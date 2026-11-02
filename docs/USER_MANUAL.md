@@ -106,6 +106,9 @@ slow serial dispatch does not time out mid-run); it is adjustable at runtime via
   `DELETE /engagement/{host}/evidence` wipe (enable `server.enable_wipe_endpoint`).
   Active file-upload / stored-XSS tests may **leave artifacts on the target** and
   there is no automatic cleanup — track and remove them manually.
+- Each `/analyze` result belongs to an `engagement_id`. If you send none, the
+  harness creates a fresh one and returns it; analyses only build on earlier
+  observations, and `/report` only shows them, when you send the same id again.
 
 ## 6. Building the Burp extension
 

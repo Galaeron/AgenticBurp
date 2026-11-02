@@ -37,8 +37,12 @@ never inferred. The Burp extension does not send them, nor a `capture_id`, yet.
 
 ## Identity and duplicates
 
-The key is `(host, engagement_id, exchange_id)`; `engagement_id` `''` is the
-site's shared pile.
+The key is `(host, engagement_id, exchange_id)`. `POST /analyze` without an
+`engagement_id` gets a fresh `passive-<hex>` id, returned in the response, so
+two unrelated requests never see each other's observations; a later request
+joins the history by sending that id back. `engagement_id` `''` is the legacy
+host-wide pile, still used by direct `Orchestrator.analyze` callers that pass
+no id; the API never selects it implicitly.
 
 - The same capture with the same digest is a duplicate (nothing is written).
 - The same id with different content is a conflict: it is rejected and the
