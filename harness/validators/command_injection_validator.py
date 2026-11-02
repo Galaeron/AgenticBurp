@@ -26,7 +26,7 @@ from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult
-from .injection_targets import param_targets, mutate, replay_headers
+from .injection_targets import param_targets, mutate, replay_headers, select_targets, coverage_note
 
 # Shell metacharacters that break out of the surrounding command, tried in order.
 # `{u}` is the collaborator URL. Covers POSIX (`;`, `|`, `$()`, backticks,
@@ -77,7 +77,7 @@ class CommandInjectionValidator(Validator):
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and host not in self.allowed_hosts:
             return self._skip(f"host {host!r} out of scope")
-        targets = param_targets(exchange)[:_MAX_PARAMS]
+        targets, coverage = select_targets(finding, param_targets(exchange), _MAX_PARAMS)
         if not targets:
             return self._skip("no parameter to inject a shell payload into")
         collab = self.collab()
@@ -149,7 +149,9 @@ class CommandInjectionValidator(Validator):
                 confirmed=False,
                 summary="No in-band command-output marker observed",
                 evidence=f"Tried {len(targets)} parameter(s) across {len(_INBAND)} "
-                         "in-band shell forms; loopback collaborator was not reachable from the target.")
+                         "in-band shell forms; loopback collaborator was not reachable from the target."
+                         + coverage_note(coverage, finding),
+                control_outcome=coverage)
         blocked = False
         for loc, param in targets:
             for tmpl in _TEMPLATES:
@@ -182,4 +184,5 @@ class CommandInjectionValidator(Validator):
             self.name, "not_confirmed", "command_injection", confidence=0.0, confirmed=False,
             summary="No out-of-band callback observed -- parameters do not appear to reach a shell",
             evidence=f"Tried {len(targets)} parameter(s) x {len(_TEMPLATES)} shell payloads; "
-                     f"no collaborator hit within the window.")
+                     f"no collaborator hit within the window." + coverage_note(coverage, finding),
+            control_outcome=coverage)

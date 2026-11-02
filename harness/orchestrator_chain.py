@@ -773,7 +773,9 @@ class ChainMixin:
             ValidationResult without any HTTP/container work."""
             key = confirmation_cache_key(
                 validator.name, exchange,
-                getattr(finding_obj, "vulnerability_class", None))
+                getattr(finding_obj, "vulnerability_class", None),
+                (getattr(finding_obj, "parameter_location", "") or "",
+                 getattr(finding_obj, "parameter_name", "") or ""))
             if key in _confirmation_cache:
                 return _confirmation_cache[key]
             result = await validator.validate(finding_obj, exchange)
@@ -892,7 +894,9 @@ class ChainMixin:
                            severity=finding.get("severity") or "medium",
                            summary=finding.get("summary") or default_class,
                            evidence=finding.get("evidence") or "",
-                           suggested_test=finding.get("suggested_test") or "", basis="derived")
+                           suggested_test=finding.get("suggested_test") or "", basis="derived",
+                           parameter_location=str(finding.get("parameter_location") or ""),
+                           parameter_name=str(finding.get("parameter_name") or ""))
 
         async def _confirm(finding, exchange):
             """Dispatch a finding to the deterministic confirmation leg for its class:
