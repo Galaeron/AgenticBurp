@@ -348,7 +348,7 @@ if sys.argv[3] == "skip-write":
     store.record_observation = lambda *a, **k: {"status": "stored", "observation_id": "", "exchange_id": ""}
 orch, _ = t._orchestrator()
 response = asyncio.run(orch.analyze(t._exchange(t._SHIPPED, state_version="shipped@3"),
-                                    force_agents=["business_logic"]))
+                                    force_agents=["business_logic"], engagement_id="review-1"))
 print(response.observation_context["write"]["status"])
 """
 
@@ -370,7 +370,7 @@ class RestartResumeTests(_ApiBase):
         self.assertEqual(self._a_in_child(), "stored")
         orch, _ = _orchestrator()
         self._use(orch)
-        b = self._post_analyze(_exchange(_PLACED))
+        b = self._post_analyze(_exchange(_PLACED), engagement_id="review-1")
         self.assertEqual(len(_cited(b)), 1)
         self.assertEqual(len(b["observation_context"]["selected"]), 1)
 
@@ -385,9 +385,25 @@ class RestartResumeTests(_ApiBase):
         self._a_in_child("skip-write")
         orch, _ = _orchestrator()
         self._use(orch)
-        b = self._post_analyze(_exchange(_PLACED))
+        b = self._post_analyze(_exchange(_PLACED), engagement_id="review-1")
         self.assertEqual(_cited(b), set(), "memory must not be synthesized after a lost write")
         self.assertEqual(b["observation_context"]["selected"], [])
+
+
+class UnnamedEngagementTests(_ApiBase):
+    """An /analyze without engagement_id gets its own fresh engagement."""
+
+    def test_unnamed_requests_do_not_share_history_until_the_id_is_reused(self):
+        self._use(_orchestrator()[0])
+        a = self._post_analyze(_exchange(_SHIPPED, state_version="shipped@3"))
+        a_id = a["observation_context"]["write"]["observation_id"]
+        self.assertTrue(a["engagement_id"])
+        # Control: a second unnamed request is a different engagement and sees nothing.
+        stranger = self._post_analyze(_exchange(_PLACED))
+        self.assertNotEqual(stranger["engagement_id"], a["engagement_id"])
+        self.assertEqual(_cited(stranger), set())
+        joined = self._post_analyze(_exchange(_PLACED), engagement_id=a["engagement_id"])
+        self.assertEqual(_cited(joined), {a_id})
 
 
 class CorrectionDeletionTests(_ApiBase):
@@ -397,14 +413,18 @@ class CorrectionDeletionTests(_ApiBase):
         self._use(orch)
         a = self._post_analyze(_exchange(_SHIPPED, state_version="shipped@3"),
                                attribution={"tenant": "tenant-one"}, force=False)
+        # /analyze mints a fresh engagement for an unnamed request; later
+        # requests join A's history by reusing the id it returned.
+        self.eng = a["engagement_id"]
+        self.assertTrue(self.eng)
         b = self._post_analyze(_exchange(_PLACED, token=_TOKEN_Y),
-                               attribution={"tenant": "tenant-one"}, force=False)
+                               engagement_id=self.eng, attribution={"tenant": "tenant-one"}, force=False)
         return a["observation_context"]["write"]["observation_id"], b
 
     def _correct(self, observation_id: str, tenant: str, expected_revision: int = 1):
         return self.client.post(f"/observations/{observation_id}/attribution",
                                 json={"tenant": tenant, "expected_revision": expected_revision,
-                                      "reason": "mislabelled"},
+                                      "reason": "mislabelled", "engagement_id": self.eng},
                                 headers={"Authorization": f"Bearer {self.token}"})
 
     def test_correction_invalidates_the_cached_comparison(self):
@@ -413,13 +433,13 @@ class CorrectionDeletionTests(_ApiBase):
         self.assertEqual(_cited(first), {a_id})
         calls = len(model.prompts)
         unchanged = self._post_analyze(_exchange(_PLACED, token=_TOKEN_Y),
-                                       attribution={"tenant": "tenant-one"}, force=False)
+                                       engagement_id=self.eng, attribution={"tenant": "tenant-one"}, force=False)
         self.assertEqual(len(model.prompts), calls, "control: an unchanged repeat is served from cache")
         self.assertEqual(_cited(unchanged), {a_id})
         self.assertEqual(self._correct(a_id, "tenant-two").status_code, 200)
         calls = len(model.prompts)
         again = self._post_analyze(_exchange(_PLACED, token=_TOKEN_Y),
-                                   attribution={"tenant": "tenant-one"}, force=False)
+                                   engagement_id=self.eng, attribution={"tenant": "tenant-one"}, force=False)
         self.assertEqual(_cited(again), set(), "a corrected tenant no longer joins")
         self.assertGreater(len(model.prompts), calls, "the stale cached comparison was not reused")
         self.assertNotEqual(again["observation_context"]["digest"], first["observation_context"]["digest"])
@@ -430,13 +450,14 @@ class CorrectionDeletionTests(_ApiBase):
         a_id, _ = self._a_then_b(orch)
         b = _exchange(_PLACED, token=_TOKEN_Y)
         stale = store.select_observations(   # what B's first analysis was given
-            _URL, captured_principal=store.captured_principal_id(b), attribution={"tenant": "tenant-one"},
+            _URL, engagement_id=self.eng, captured_principal=store.captured_principal_id(b),
+            attribution={"tenant": "tenant-one"},
             exclude_exchange_id=store.exchange_identity(b)[0])
         self.assertEqual([o["observation_id"] for o in stale["selected"]], [a_id])
         self._correct(a_id, "tenant-two")
         with patch.object(store, "select_observations", return_value=stale):
             again = self._post_analyze(_exchange(_PLACED, token=_TOKEN_Y),
-                                       attribution={"tenant": "tenant-one"}, force=False)
+                                       engagement_id=self.eng, attribution={"tenant": "tenant-one"}, force=False)
         self.assertEqual(_cited(again), {a_id}, "the stale selection replays the old citation")
 
     def test_deletion_makes_the_citation_unavailable_and_keeps_unrelated_evidence(self):
@@ -444,19 +465,20 @@ class CorrectionDeletionTests(_ApiBase):
         a_id, first = self._a_then_b(orch)
         self.assertEqual(_cited(first), {a_id})
         unrelated = self._post_analyze(_exchange(_SHIPPED, url=_OTHER_URL),
-                                       attribution={"tenant": "tenant-one"}, force=False)
+                                       engagement_id=self.eng, attribution={"tenant": "tenant-one"}, force=False)
         unrelated_id = unrelated["observation_context"]["write"]["observation_id"]
         auth = {"Authorization": f"Bearer {self.token}"}
-        deleted = self.client.delete(f"/observations/{a_id}", headers=auth)
+        pile = {"engagement_id": self.eng}
+        deleted = self.client.delete(f"/observations/{a_id}", headers=auth, params=pile)
         self.assertEqual(deleted.status_code, 200, deleted.text)
         self.assertTrue(deleted.json()["evidence_deleted"])
         again = self._post_analyze(_exchange(_PLACED, token=_TOKEN_Y),
-                                   attribution={"tenant": "tenant-one"}, force=False)
+                                   engagement_id=self.eng, attribution={"tenant": "tenant-one"}, force=False)
         self.assertEqual(_cited(again), set())
         self.assertEqual(again["observation_context"]["unavailable"],
                          [{"observation_id": a_id, "reason": "deleted"}])
-        self.assertEqual(self.client.get(f"/observations/{a_id}", headers=auth).json()["status"], "deleted")
-        kept = self.client.get(f"/observations/{unrelated_id}", headers=auth).json()
+        self.assertEqual(self.client.get(f"/observations/{a_id}", headers=auth, params=pile).json()["status"], "deleted")
+        kept = self.client.get(f"/observations/{unrelated_id}", headers=auth, params=pile).json()
         self.assertEqual((kept["status"], kept["evidence_status"]), ("active", "resolved"))
         self.assertEqual(self._correct(a_id, "tenant-two").status_code, 410)
 

@@ -621,7 +621,10 @@ async def analyze(req: AnalysisRequest, authorization: str | None = Header(defau
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     try:
-        partition = {"engagement_id": req.engagement_id} if req.engagement_id else {}
+        # An omitted engagement_id gets a fresh, request-owned partition so two
+        # unrelated passive analyses never share observations; the response
+        # returns it so the caller can reuse it for /report and later requests.
+        partition = {"engagement_id": req.engagement_id or f"passive-{secrets.token_hex(16)}"}
         if attribution:
             partition["observation_attribution"] = attribution
         return await orchestrator.analyze(req.exchange, req.force_agents, req.attempt_rediscovery,
