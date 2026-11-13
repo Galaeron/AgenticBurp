@@ -12,14 +12,14 @@ class ClassMappingTests(unittest.TestCase):
         self.t = CoverageTracker()
 
     def test_maps_canonical_and_freetext_classes(self):
-        self.assertIn("WSTG-INPV-05", self.t.checks_for_class("sqli"))
-        self.assertIn("WSTG-INPV-05", self.t.checks_for_class("SQL Injection"))
+        self.assertIn("WSTG-INJT-05", self.t.checks_for_class("sqli"))
+        self.assertIn("WSTG-INJT-05", self.t.checks_for_class("SQL Injection"))
         # free-text access-control the canonicaliser returns None for
         self.assertIn("WSTG-ATHZ-04", self.t.checks_for_class("IDOR/BOLA"))
         self.assertTrue(self.t.checks_for_class("Broken Function-Level Authorization"))
-        # mass assignment -> api_security check (internal id; WSTG-CONF-09 is a
+        # mass assignment -> api_security check (WSTG-INJT-20; WSTG-CONF-09 is a
         # different requirement -- "Test File Permission")
-        self.assertIn("AV-MASSASSIGN-01", self.t.checks_for_class("mass_assignment"))
+        self.assertIn("WSTG-INJT-20", self.t.checks_for_class("mass_assignment"))
 
     def test_unknown_class_maps_to_nothing(self):
         self.assertEqual(self.t.checks_for_class("totally-made-up-class"), [])
@@ -159,7 +159,7 @@ class BuildTests(unittest.TestCase):
             {"identity": "user", "endpoint_key": "GET /api/tickets/{id}",
              "check_id": "WSTG-ATHZ-04", "status": "not_detected"},
             {"identity": "user", "endpoint_key": "POST /api/search",
-             "check_id": "WSTG-INPV-05", "status": "error"},
+             "check_id": "WSTG-INJT-05", "status": "error"},
         ])
         t.finalize_pending_reasons(investigated_keys={"GET /api/tickets/{id}", "POST /api/search"})
         s = t.matrix.summary()
@@ -233,7 +233,7 @@ class DriveLegsTests(unittest.TestCase):
         idor_cell = t.matrix.get("user", "GET /api/tickets/{id}", "WSTG-ATHZ-04")
         self.assertEqual(idor_cell.status, CellStatus.CONFIRMED)
         # a driven-but-not-confirmed leg cell is NOT_DETECTED (attempted), not pending
-        sqli_cell = t.matrix.get("user", "POST /api/search", "WSTG-INPV-05")
+        sqli_cell = t.matrix.get("user", "POST /api/search", "WSTG-INJT-05")
         self.assertEqual(sqli_cell.status, CellStatus.NOT_DETECTED)
 
     def test_driver_respects_budget(self):
@@ -331,7 +331,7 @@ class CasesDrivenTests(unittest.TestCase):
         t.build(eps, ["user"])
         t.expand_parameter_cases(eps, per_cell_budget=8)
         # SQLi (parameter phase) -> a request-level representative + one case per input
-        sqli_cases = t.matrix.cases_for_cell("user", "POST /api/search", "WSTG-INPV-05")
+        sqli_cases = t.matrix.cases_for_cell("user", "POST /api/search", "WSTG-INJT-05")
         param_names = sorted(ck.parameter_name for ck, _ in sqli_cases if not ck.is_no_parameter)
         self.assertEqual(param_names, ["search", "sort"])
         self.assertTrue(any(ck.is_no_parameter for ck, _ in sqli_cases))  # the representative
@@ -357,18 +357,18 @@ class CasesDrivenTests(unittest.TestCase):
         async def run_case(identity, method, path, check, case_key):
             # a request-level confirm on the SQLi cell (the driver only calls the
             # no-parameter representative); no per-parameter attribution
-            if check.id == "WSTG-INPV-05":
+            if check.id == "WSTG-INJT-05":
                 self.assertTrue(case_key.is_no_parameter)   # driven at request level
                 return _Res("confirmed")
             return None
 
         asyncio.run(t.drive_coverage_cases(run_case, budget=100))
         # the cell shows endpoint RISK ...
-        self.assertEqual(t.matrix.get("user", "POST /api/search", "WSTG-INPV-05").status,
+        self.assertEqual(t.matrix.get("user", "POST /api/search", "WSTG-INJT-05").status,
                          CellStatus.CONFIRMED)
         # ... but neither parameter input is confirmed; both stay inconclusive (untested)
         cases = {ck.parameter_name: r for ck, r in
-                 t.matrix.cases_for_cell("user", "POST /api/search", "WSTG-INPV-05")}
+                 t.matrix.cases_for_cell("user", "POST /api/search", "WSTG-INJT-05")}
         self.assertEqual(cases["search"].status, CellStatus.INCONCLUSIVE)
         self.assertEqual(cases["sort"].status, CellStatus.INCONCLUSIVE)
         nt_params = {c["parameter_name"] for c in t.matrix.cases_not_tested()}
@@ -385,7 +385,7 @@ class CasesDrivenTests(unittest.TestCase):
 
         async def run_case(identity, method, path, check, case_key):
             # a not_confirmed request-level result on the SQLi cell only
-            if check.id == "WSTG-INPV-05":
+            if check.id == "WSTG-INJT-05":
                 return _Res()
             return None
 
@@ -402,8 +402,8 @@ class CasesDrivenTests(unittest.TestCase):
         # inputs 'search'/'sort' were NOT individually attributed, so they stay in the
         # honest not-tested list; the request-level result is not itself a gap.
         nt = {(c["endpoint"], c["check"], c["parameter_name"]) for c in report["cases_not_tested"]}
-        self.assertIn(("POST /api/search", "WSTG-INPV-05", "search"), nt)
-        self.assertIn(("POST /api/search", "WSTG-INPV-05", "sort"), nt)
+        self.assertIn(("POST /api/search", "WSTG-INJT-05", "search"), nt)
+        self.assertIn(("POST /api/search", "WSTG-INJT-05", "sort"), nt)
 
     def test_failing_callback_is_recorded_as_error_and_consumes_budget(self):
         # R05: a raising callback must be recorded ERROR (visible) and the budget must
@@ -452,7 +452,7 @@ class CasesDrivenTests(unittest.TestCase):
         eps = endpoint_view(st)
         t.build(eps, ["user"])
         t.expand_parameter_cases(eps, per_cell_budget=2)
-        cases = t.matrix.cases_for_cell("user", "POST /api/x", "WSTG-INPV-05")
+        cases = t.matrix.cases_for_cell("user", "POST /api/x", "WSTG-INJT-05")
         # parameter inputs are budgeted (2 of 4 pending, 2 budget-skipped); the
         # request-level representative is always present on top.
         param_pending = [r for ck, r in cases if not ck.is_no_parameter and r.status == CellStatus.PENDING]

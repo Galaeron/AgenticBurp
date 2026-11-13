@@ -1570,8 +1570,8 @@ class ChainMixin:
                     ex = worklist_investigator._seed_exchange(
                         base_url, node, _role_headers.get(identity, {}), "1")
                     res = await _cached_validate(
-                        validator, _as_finding({"vulnerability_class": check.vulnerability_class},
-                                               check.vulnerability_class), ex)
+                        validator, _as_finding({"vulnerability_class": check.leg_class or check.vulnerability_class},
+                                               check.leg_class or check.vulnerability_class), ex)
                     # T05/R26: bind a case-bound structured proof to this driven leg
                     # (concrete parameter case when the driver fanned out to one),
                     # so a coverage-driven confirmation carries a stable case id to
