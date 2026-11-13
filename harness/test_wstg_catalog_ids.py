@@ -12,8 +12,8 @@ Pins:
   - negative controls: an id in neither the current list nor the alias table is
     rejected (never silently aliased), and a current WSTG id with no catalog row
     is not mapped onto a neighbouring row;
-  - the requirement manifest still has one requirement per catalog row (49: 38 from
-    WG-1 plus the 11 WG-2 rows).
+  - the requirement manifest still has one requirement per catalog row (50: 38 from
+    WG-1, the 11 WG-2 rows and WG-3's SESS-06).
 
 A row added later must be added to the hand-checked tables below (WG-2's rows are in
 ADDED_ROWS).
@@ -103,6 +103,8 @@ ADDED_ROWS: dict[str, tuple[str, str, str]] = {
     "WSTG-BUSL-02": ("Ability to Forge Requests", "business_logic", "client_trust"),
     "WSTG-INJT-17": ("Host Header Injection", "web_cache_poisoning", "web_cache_poisoning"),
     "WSTG-CONF-13": ("Path Confusion", "web_cache_poisoning", "web_cache_poisoning"),
+    # WG-3: the Python logout-invalidation leg.
+    "WSTG-SESS-06": ("Logout Functionality", "session_timeout", "auth_sequence"),
 }
 
 
@@ -330,7 +332,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 49)
+        self.assertEqual(rep["totals"]["requirements"], 50)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)

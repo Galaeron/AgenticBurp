@@ -261,7 +261,9 @@ class CoverageSharedAuthLegEngagementTests(unittest.TestCase):
               patch.object(asv.AuthSequenceValidator, "_check_mfa_bypass",
                            sub_check("mfa", "2fa_bypass")),
               patch.object(asv.AuthSequenceValidator, "_check_session_fixation",
-                           sub_check("fixation", "session_fixation"))):
+                           sub_check("fixation", "session_fixation")),
+              patch.object(asv.AuthSequenceValidator, "_check_logout_invalidation",
+                           sub_check("logout", "session_timeout"))):
             result = asyncio.run(orch.investigate_engagement(
                 smoke.BASE_URL, smoke.ROLES, max_nodes=0, step_budget=4, max_chain_rounds=0))
         coverage = result.get("coverage") or {}
