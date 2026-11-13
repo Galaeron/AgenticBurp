@@ -198,7 +198,11 @@ class FamilyRunner:
         agent = self._primary
         label = f"family:{self.family_name}"
         try:
-            user_prompt = agent._user_prompt(exchange, max_body_chars, prior_context)
+            # SKL-5: ground every routed member, not just the primary --
+            # one built-in note per member under knowledge.FAMILY_NOTE_CAP.
+            user_prompt = agent._user_prompt(
+                exchange, max_body_chars, prior_context,
+                knowledge_members=[member.name for member in self.members])
             from harness.passive_inference import passive_chat_json
             parsed = await passive_chat_json(
                 agent.ollama, effort_budget, model=agent.model,

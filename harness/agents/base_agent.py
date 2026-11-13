@@ -193,7 +193,12 @@ class BaseAgent(ABC):
         import hashlib
         return hashlib.sha256(self.tactical_guide.encode()).hexdigest()[:12]
 
-    def _user_prompt(self, exchange: HttpExchange, max_body_chars: int, prior_context: str = "") -> str:
+    def _user_prompt(self, exchange: HttpExchange, max_body_chars: int, prior_context: str = "",
+                     *, knowledge_members: list[str] | None = None) -> str:
+        """`knowledge_members` (SKL-5) is set only by a family call
+        (agent_families.FamilyRunner): the methodology block then covers
+        every routed member via knowledge.retrieve_for_family. None (every
+        agents-mode call) keeps the per-agent knowledge.retrieve block."""
         exchange = security.sanitized_exchange(exchange)
         prior_context = security.sanitize_text(prior_context)
         def trunc(s: str) -> str:
@@ -272,7 +277,17 @@ more or less significant in light of what's already known):
 {_neutralize_fence_breakout(prior_context)}
 """
 
-        retrieved = knowledge.retrieve(self.name, exchange)
+        # Stored legacy/manual notes have no captured-principal attribution.
+        # A scoped passive analysis uses only the shared built-in methodology;
+        # exact-owned findings arrive through its filtered prior_context.
+        from harness import store
+        if knowledge_members is None:
+            retrieved = knowledge.retrieve(self.name, exchange,
+                                           include_external=not bool(store._CURRENT_CAPTURED_PRINCIPAL.get()))
+        else:
+            retrieved = knowledge.retrieve_for_family(
+                knowledge_members, exchange,
+                include_external=not bool(store._CURRENT_CAPTURED_PRINCIPAL.get()))
         retrieved = security.sanitize_text(retrieved)
         knowledge_block = ""
         if retrieved:
