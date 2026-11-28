@@ -26,6 +26,7 @@ DUPLICATE = "duplicate"
 REJECTED_PROPOSAL = "rejected_proposal"
 SESSION = "session"
 ROUTE_PAUSED = "route_paused"
+HOST_PAUSED = "host_paused"
 CANCELLED = "cancelled"
 MECHANISM = "mechanism"
 
@@ -39,6 +40,9 @@ _NEXT = {
                         "supported action (see the action list and MUTABLE PARAMETERS) or stop"),
     SESSION: "the identity this probe uses is not usable right now; change approach or stop",
     ROUTE_PAUSED: "the harness paused requests to this route for now; change approach or stop",
+    HOST_PAUSED: ("the harness is holding every request to this host after it asked for a "
+                  "slower pace (an earlier 429/503); sending more will not help; stop with "
+                  "your verdict or change approach"),
     CANCELLED: "the run was cancelled and no further request will be sent; stop",
     MECHANISM: "the harness did not run this selection; choose a different supported action or stop",
 }
@@ -52,6 +56,7 @@ _OUTCOME_CATEGORY = {
     "session_expired": SESSION,
     "unknown_session": SESSION,
     "route_unavailable": ROUTE_PAUSED,
+    "host_paused": HOST_PAUSED,      # transport_politeness: refused unsent during a host pause
     "cancelled": CANCELLED,
 }
 

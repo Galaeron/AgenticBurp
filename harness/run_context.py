@@ -51,6 +51,7 @@ import httpx
 from harness import evidence
 from harness import global_throttle
 from harness import scope_lock
+from harness import transport_politeness
 from harness.server_errors import ServerErrorLedger
 from harness.run_observations import RunObservations
 from harness.safety_gate import SafetyGate, SafetyGateConfig
@@ -61,24 +62,19 @@ from harness.target_request_policy import TargetRequestPolicy
 # ARC-9: parts of this module live in sibling modules; every name stays importable
 # from here. The siblings read this module's names at call time (patches reach them).
 from harness.run_context_sessions import (  # noqa: E402
-    HealthProbe, ManagedSession, SessionManager, _RouteState, TransportHealth,
-)
+    HealthProbe, ManagedSession, SessionManager, _RouteState, TransportHealth)
 from harness.run_context_requests import (  # noqa: E402
     TypedRequest, ExecutionOutcome, _ambient_case_ref, _ambient_send_counters, count_sends,
-    current_case_ref, case_scope,
-)
+    current_case_ref, case_scope)
 from harness.run_context_destination import (  # noqa: E402
     DestinationBlocked, _default_resolver, _is_ip_literal, special_purpose_reason, AddressPins,
-    _PinnedBackend, _pinned_backend,
-)
+    _PinnedBackend, _pinned_backend)
 
 # Redirect status codes and the ones that rewrite the method to GET.
 _REDIRECT_CODES = frozenset({301, 302, 303, 307, 308})
 _REDIRECT_TO_GET = frozenset({301, 302, 303})
-# Request headers that carry credentials and must NOT cross an origin boundary are
-# decided by security.is_credential_header (H1). This three-name set is the old,
-# narrower rule, kept only as a deprecated alias for tests that import it; nothing in
-# this module consults it.
+# Credential headers are decided by security.is_credential_header (H1). This old,
+# narrower set is a deprecated alias for tests that import it; nothing here reads it.
 _CREDENTIAL_HEADERS = frozenset({"authorization", "cookie", "proxy-authorization"})
 # ARC-6: request headers the HTTP client derives from the request itself. Host comes
 # from the URL; the hop-by-hop set (RFC 9110 7.6.1, plus every Proxy-* name) and the
@@ -463,11 +459,12 @@ class TargetTransport:
         is sent. `allow_framing_headers=True` is a per-call opt-in, for a validator
         that must write Content-Length / Transfer-Encoding / Connection itself (the
         request-smuggling probe); it never admits Host or Proxy-*. send_creds() --
-        the model-driven agent's path -- does not take it."""
-        outcome = await self._execute(request, capability=capability, session_ref=session_ref,
-                                      case_ref=case_ref, max_redirects=max_redirects,
-                                      allow_cancelled_cleanup=allow_cancelled_cleanup,
-                                      allow_framing_headers=allow_framing_headers)
+        the model-driven agent's path -- does not take it. transport_politeness may resend."""
+        outcome = await transport_politeness.with_retries(
+            self.ctx, request, capability, lambda: self._execute(
+                request, capability=capability, session_ref=session_ref, case_ref=case_ref,
+                max_redirects=max_redirects, allow_cancelled_cleanup=allow_cancelled_cleanup,
+                allow_framing_headers=allow_framing_headers))
         from harness import run_handoff
         run_handoff.observe_execution(self.ctx, request, outcome, capability=capability,
                                       case_ref=current_case_ref() or case_ref)
@@ -561,6 +558,11 @@ class TargetTransport:
             if not decision.allowed:
                 return ExecutionOutcome(outcome="blocked", final_url=url, error=decision.reason,
                                         artifact=self._artifact(url, "blocked", session_ref, case_ref=case_ref, finding_ref=finding_ref))
+            # 2a. Host pause (transport.backoff): wait out a 429/503 pause, or refuse unsent.
+            if refused := await transport_politeness.before_send(
+                    ctx, url, capability, allow_cancelled_cleanup=allow_cancelled_cleanup):
+                return ExecutionOutcome(outcome=refused[0], final_url=url, error=refused[1],
+                                        artifact=self._artifact(url, refused[0], session_ref, case_ref=case_ref, finding_ref=finding_ref))
             # 2b. ARC-3 pace -- one slot from this ORIGIN's process-wide bucket
             #     (global_throttle), shared by every run and concurrent job, so the
             #     configured rate binds the target however many callers send. Each
@@ -594,8 +596,8 @@ class TargetTransport:
             if session and credential_destination:
                 for k, v in session.headers.items():
                     send_headers.setdefault(k, v)
-            send_headers = _drop_transport_controlled(send_headers,
-                                                      allow_framing=allow_framing_headers)
+            send_headers = transport_politeness.identify(ctx, url, _drop_transport_controlled(
+                send_headers, allow_framing=allow_framing_headers))
             # The credentials this send carries. A send that raced a refresh (another
             # coroutine replaced them while it was in flight) answers for the old
             # login, so its status says nothing about the session as it now is.
@@ -609,7 +611,8 @@ class TargetTransport:
                                     "content": body if isinstance(body, str) else None}
             started = time.perf_counter()
             try:
-                resp = await client.request(method, url, **request_kwargs)
+                async with transport_politeness.in_flight(ctx, url, capability):
+                    resp = await client.request(method, url, **request_kwargs)
             except DestinationBlocked as e:   # refused at connect: nothing was sent
                 return ExecutionOutcome(outcome="blocked", final_url=url, error=str(e),
                                         artifact=self._artifact(url, "destination_blocked", session_ref,
@@ -624,6 +627,7 @@ class TargetTransport:
                 counter[0] += 1
             ctx.health.route_observed(route_key, resp.status_code,
                                       int(transport_cfg.get("route_5xx_threshold", 8)))
+            transport_politeness.observe(ctx, url, capability, resp.status_code, resp.headers)
             if capability != _HEALTH_CAPABILITY and ctx.server_errors is not None:
                 # Passive: a 5xx body is scanned for the follow-up; never raises.
                 ctx.server_errors.observe(
@@ -1085,6 +1089,7 @@ class RunContext:
                           "generation": s.generation, "auth_failures": s.auth_failures}
                          for s in self.sessions.all()],
             "routes_paused": self.health.paused_routes(),
+            "hosts_paused": self.health.paused_hosts(),
             "events": self.health.events(),
             "budget_by_label": dict(getattr(self.budget, "by_label", {}) or {}),
         }

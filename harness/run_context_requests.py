@@ -25,7 +25,8 @@ class TypedRequest:
 @dataclass
 class ExecutionOutcome:
     # ok | out_of_scope | blocked | budget_exhausted | cancelled | error, plus
-    # session_expired | route_unavailable (E5a): refused unsent, like blocked.
+    # session_expired | route_unavailable (E5a) | host_paused (transport_politeness):
+    # refused unsent, like blocked.
     outcome: str
     status: int | None = None
     body: str = ""
