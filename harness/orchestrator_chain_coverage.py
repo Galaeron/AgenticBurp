@@ -63,6 +63,10 @@ class ChainCoverageMixin:
             # E7: a caller's checkpoint wins; otherwise the journal's, when an earlier attempt
             # got far enough to write one. It is handed back every N legs of the drive.
             _coverage_kwargs: dict = {"tracker_out": ns._coverage_trackers}
+            # engagement.coverage_drive_workers: passed only above 1, so the default
+            # drive is called exactly as before.
+            if getattr(self, "coverage_drive_workers", 1) != 1:
+                _coverage_kwargs["workers"] = self.coverage_drive_workers
             if ns._journal is not None:
                 _coverage_kwargs["on_checkpoint"] = lambda cp: ns._journal_put("coverage:checkpoint", cp)
                 _stored_checkpoint = (ns._journal_read(lambda: ns._journal.get("coverage:checkpoint"), None)

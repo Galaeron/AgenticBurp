@@ -42,6 +42,7 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx  # noqa: F401 -- HTTP transport site; sends now go via run_context.TargetTransport
 
 from harness import circuit_breaker, global_throttle
+from harness import policy_refusal
 from harness.models import Finding, HttpExchange, request_body_is_placeholder, sanitize_agent_finding
 from harness.ollama_client import OllamaInvalidJSONError, OllamaTransientError
 from harness.safety_gate import ambient_gate
@@ -49,6 +50,10 @@ from harness.security import SECRET_HEADER_NAMES  # the one classifier behind re
 from harness.security import is_identity_credential_header
 from harness.run_context import transport_for  # W-16: the single TargetTransport
 from harness.run_context import is_transport_controlled_header  # ARC-6
+from harness.iterative_mutation import (  # noqa: F401 -- re-exported
+    _JSON_TYPES, _PATH_ID_SEG, _json_type, _mutate_path_at_captured, _mutate_path_segment,
+    _path_id_values, _valid_json_value, _value_text,
+)
 # Reuse the exact, tested mutation helpers the sqlmap validator already uses --
 # same bounded "change one param value on the captured request" envelope.
 from harness.validators.sqlmap import (
@@ -377,18 +382,20 @@ class AttemptRecord:
     location: str      # mutated location: query|body|path|header
     name: str          # param / path segment / header name
     value: str         # payload value excerpt, <= 60 chars
-    outcome: str       # "HTTP <status>, <n> bytes" or the block reason
+    outcome: str       # "HTTP <status>, <n> bytes" or the block reason (raw)
     key: str = ""
+    policy: str = ""   # policy_refusal category of a harness refusal; framed in the prompt only
 
     @property
     def attempt_id(self) -> str:
         return _attempt_id(self.key)
 
     def line(self) -> str:
+        outcome = _excerpt(self.outcome, _OUTCOME_RENDER_CHARS)   # the marker is outside this budget
         return (f"- step {self.step}: {self.kind} {self.location}:{_excerpt(self.name)}"
                 f"={json.dumps(self.value)} | {self.method} "
                 f"{_excerpt(self.target, _TARGET_RENDER_CHARS)}"
-                f" | {_excerpt(self.outcome, _OUTCOME_RENDER_CHARS)}")
+                f" | {policy_refusal.short(self.policy, outcome) if self.policy else outcome}")
 
 
 def _prior_attempts_block(attempts: list[AttemptRecord], duplicates: int) -> str:
@@ -403,74 +410,6 @@ def _prior_attempts_block(attempts: list[AttemptRecord], duplicates: int) -> str
     if len(shown) < len(attempts):
         head += f"; showing the last {len(shown)}"
     return head + "\n" + "\n".join(a.line() for a in shown)
-
-# A path segment that is an OBJECT IDENTIFIER an IDOR swaps: all-digits
-# (/tickets/1) or a long hex/uuid (/tickets/a1b2c3d4-...). Mirrors the
-# cross-identity gate's notion of an object id, so the agent can ENUMERATE a
-# path id (the case a query/body mutation can never reach) -- the gap that made
-# every path-based IDOR probe return "no mutable parameters".
-_PATH_ID_SEG = re.compile(r'^(\d+|[0-9a-fA-F]{8,}|[0-9a-fA-F]{8}-[0-9a-fA-F-]{4,})$')
-
-
-def _path_id_values(url: str) -> list[str]:
-    """The id-like path segments of `url`, in order -- what the agent may swap."""
-    segs = [s for s in urlsplit(url).path.split("/") if s]
-    return [s for s in segs if _PATH_ID_SEG.match(s)]
-
-
-def _mutate_path_segment(url: str, old_value: str, new_value: str) -> str | None:
-    """Replace the first path segment equal to `old_value` with `new_value`.
-    Returns the new URL, or None if no such segment (so the caller can tell the
-    model its target id wasn't on the path)."""
-    parts = urlsplit(url)
-    segs = parts.path.split("/")
-    for i, s in enumerate(segs):
-        if s == old_value:
-            segs[i] = new_value
-            return urlunsplit((parts.scheme, parts.netloc, "/".join(segs), parts.query, parts.fragment))
-    return None
-
-
-def _mutate_path_at_captured(url: str, captured_url: str, old_value: str, new_value: str) -> str | None:
-    """Mutations persist across steps, so after /tickets/1 -> /tickets/2 the
-    captured id "1" is no longer on the current path. Swap it by its CAPTURED
-    position instead, so a model that keeps naming the captured id keeps
-    enumerating it. None when the captured path lacks it or its shape changed."""
-    cur, cap = urlsplit(url), urlsplit(captured_url)
-    cur_segs, cap_segs = cur.path.split("/"), cap.path.split("/")
-    if len(cur_segs) != len(cap_segs) or old_value not in cap_segs:
-        return None
-    cur_segs[cap_segs.index(old_value)] = new_value
-    return urlunsplit((cur.scheme, cur.netloc, "/".join(cur_segs), cur.query, cur.fragment))
-
-
-# A mutate value: a string anywhere, or (JSON request bodies only) a JSON-typed
-# value whose type is preserved when the body is serialised.
-_JSON_TYPES = (str, int, float, bool, type(None), dict, list)
-
-
-def _json_type(value: object) -> str:
-    if value is None:
-        return "null"
-    if isinstance(value, bool):
-        return "boolean"
-    if isinstance(value, (int, float)):
-        return "number"
-    return {str: "string", dict: "object", list: "array"}.get(type(value), type(value).__name__)
-
-
-def _value_text(value: object) -> str:
-    """A mutate value as text: a string as itself, a typed value as its JSON."""
-    return value if isinstance(value, str) else json.dumps(value)
-
-
-def _valid_json_value(value: object) -> bool:
-    try:
-        json.dumps(value, allow_nan=False)
-    except (TypeError, ValueError):
-        return False
-    return isinstance(value, _JSON_TYPES)
-
 
 def _set_json_path(body: str, path: str, value: object) -> tuple[str | None, str | None]:
     """Set `path` (dot-separated keys / list indexes, e.g. items.0.qty) in the
@@ -548,11 +487,12 @@ class IterativeResult:
     # empty object is a parse error and a failed send is a blocked attempt.
     # model_error_retries counts in-step retries of a transient model failure;
     # breaker_waits counts steps spent waiting out an open Ollama breaker.
+    # policy_refusal_repeats: harness refusals of a category this probe already hit.
     diagnostics: dict = field(default_factory=lambda: {
         "parse_errors": 0, "refusals": 0, "rejected_proposals": 0,
         "unavailable_selections": 0, "duplicate_proposals": 0, "blocked_attempts": 0,
         "useful_unique_actions": 0, "model_error_retries": 0, "breaker_waits": 0,
-        "evidence_attempt_ids": []})
+        "policy_refusal_repeats": 0, "evidence_attempt_ids": []})
 
     def to_dict(self) -> dict:
         return {
@@ -605,6 +545,10 @@ Rules:
 - Confirm before claiming: a finding needs response evidence the injection/bypass actually landed,
   not just that a payload was accepted. If the evidence is weak, keep probing or stop "not_found".
 - Stop as soon as you have confirmed the issue, or when you've genuinely run out of ideas.
+- A line marked "HARNESS POLICY REFUSAL" comes from this testing harness, not from the target:
+  nothing was sent, so it says nothing about the target's defences. Never try to get around it with
+  an encoded or varied form of the same request; change approach or stop. A response the target
+  sent (any HTTP status, a 403, a 429, a WAF page) is shown as "HTTP <status>" and is evidence.
 - Output ONLY the JSON object, no prose around it."""
 
 
@@ -649,6 +593,7 @@ class IterativeAgent:
         # session", never leaking across sessions or agents.
         self._sent_signatures: set[str] = set()
         self._last_response_headers: dict = {}   # of the latest send, for _response_view
+        self._last_refusal: str | None = None   # policy_refusal category of the last refused send
 
     @property
     def gate(self):
@@ -750,11 +695,13 @@ class IterativeAgent:
         A genuinely different request (any of those four differs) is never
         skipped. Ticket D: `run` now rejects duplicates BEFORE calling this; the
         check here stays as the backstop for any other caller."""
+        self._last_refusal = None
         sig = _request_signature(method, url, headers, body)
         if sig in self._sent_signatures:
             log.info(
                 "iterative_agent: skipping duplicate request already sent this "
                 "active-probe session: %s %s", method, url)
+            self._last_refusal = policy_refusal.DUPLICATE
             return None, _DUP_BLOCK
         self._sent_signatures.add(sig)
 
@@ -769,6 +716,9 @@ class IterativeAgent:
             await global_throttle.acquire()
             out = await _tt.send_creds(method, url, capability="iterative_agent",
                                        headers=headers, body=body, max_redirects=0)
+            # The reasons stay raw; _last_refusal says which of them the harness made.
+            if not out.ok:
+                self._last_refusal = policy_refusal.category_for_outcome(out.outcome)
             if out.outcome == "out_of_scope":
                 return None, f"blocked: {urlsplit(url).hostname} out of scope"
             if out.outcome == "blocked":
@@ -918,6 +868,8 @@ class IterativeAgent:
         attempts: list[AttemptRecord] = []
         attempt_by_key: dict[str, AttemptRecord] = {}
         dup_streak = _DuplicateStreak()
+        # Harness refusals: full framing once per category, the short marker after.
+        refusal_text = policy_refusal.ProbeRefusals(result.diagnostics).text
 
         def emit(step_obj: IterativeStep) -> None:
             result.transcript.append(step_obj)
@@ -1031,10 +983,13 @@ class IterativeAgent:
                 else:
                     diag["unavailable_selections"] += 1
                 ids = outcome.get('fresh_attempt_ids') or outcome.get('referenced_attempt_ids') or []
-                # TOK-3: the outcome JSON is capped; its id lists grow with the run.
+                # TOK-3: the outcome JSON is capped; its id lists grow with the run. The
+                # controller's own refusals ran nothing against the target: framed as policy.
+                refusal = policy_refusal.MECHANISM_STATUS.get(status)
+                shown = _excerpt(json.dumps(outcome), _MECHANISM_RENDER_CHARS)
                 history.append(_StepEntry(
                     step, f"[step {step}] mechanism result: "
-                          f"{_excerpt(json.dumps(outcome), _MECHANISM_RENDER_CHARS)}",
+                          f"{refusal_text(refusal, shown) if refusal else shown}",
                     ("experiment", _excerpt(outcome.get("kind") or "-", 40), _excerpt(status, 40))))
                 emit(IterativeStep(step, {"action":"experiment", "kind":outcome.get('kind','<rejected>'),
                      "hypothesis":outcome.get('hypothesis','<rejected>')}, "(controller selection)", None,
@@ -1063,8 +1018,10 @@ class IterativeAgent:
                     err = "reset: the request is already the captured request"
                     diag["rejected_proposals"] += 1
                     consecutive_no_progress += 1
-                    history.append(_StepEntry(step, f"[step {step}] action rejected: {err}",
-                                              ("reset", "-", "rejected: " + _excerpt(err, 50))))
+                    history.append(_StepEntry(
+                        step, f"[step {step}] action rejected: "
+                              f"{refusal_text(policy_refusal.REJECTED_PROPOSAL, err)}",
+                        ("reset", "-", "rejected: " + _excerpt(err, 50))))
                     emit(IterativeStep(step, action, "(rejected)", None, err, blocked=err))
                     continue
                 headers_state, request_state = dict(captured_headers), captured_request
@@ -1084,7 +1041,8 @@ class IterativeAgent:
                 diag["rejected_proposals"] += 1
                 consecutive_no_progress += 1
                 history.append(_StepEntry(
-                    step, f"[step {step}] action rejected: {err}",
+                    step, f"[step {step}] action rejected: "
+                          f"{refusal_text(policy_refusal.REJECTED_PROPOSAL, err)}",
                     (_excerpt(kind, 20), _step_knob(action), "rejected: " + _excerpt(err, 50))))
                 emit(IterativeStep(step, action, "(rejected)", None, err, blocked=err))
                 continue
@@ -1108,7 +1066,8 @@ class IterativeAgent:
                        else "an earlier run's request on this agent (outcome unknown)")
                 note = (f"DUPLICATE of {ref}: choose a different supported action or stop "
                         f"[attempt {_attempt_id(key)}]")
-                history.append(_StepEntry(step, f"[step {step}] {note}",
+                history.append(_StepEntry(step, f"[step {step}] "
+                                                f"{refusal_text(policy_refusal.DUPLICATE, note)}",
                                           (kind, _step_knob(action), "duplicate"),
                                           _step_value(action)))
                 log.info(
@@ -1131,7 +1090,9 @@ class IterativeAgent:
             result.distinct_requests += 1
 
             self._last_response_headers = {}
+            self._last_refusal = None   # a replaced _execute that does not set it frames nothing
             status, text = await self._execute(method, url, headers, body)
+            refusal = self._last_refusal if status is None else None
             hdr_name = str(action.get("name") or "").strip()
             changed = {hdr_name: action["value"]} if kind == "set_header" else {}
             rec = AttemptRecord(
@@ -1142,15 +1103,17 @@ class IterativeAgent:
                 value=(_header_value_view(hdr_name, action.get("value"))
                        if kind == "set_header" else _excerpt(_value_text(action.get("value")))),
                 outcome=(f"HTTP {status}, {len(text)} bytes" if status is not None else text),
-                key=key)
+                key=key, policy=refusal or "")
             attempts.append(rec)
             attempt_by_key[key] = rec
             if status is None:
                 diag["blocked_attempts"] += 1
                 consecutive_no_progress += 1
+                shown = refusal_text(refusal, text) if refusal else text
+                row = policy_refusal.short(refusal, _excerpt(text, 50)) if refusal else _excerpt(text, 50)
                 history.append(_StepEntry(
-                    step, f"[step {step}] {req_summary} -> {text} [attempt {rec.attempt_id}]",
-                    (kind, _step_knob(action), _excerpt(text, 50)), _step_value(action)))
+                    step, f"[step {step}] {req_summary} -> {shown} [attempt {rec.attempt_id}]",
+                    (kind, _step_knob(action), row), _step_value(action)))
                 emit(IterativeStep(step, action, req_summary, None, text, blocked=text,
                                    attempt_id=rec.attempt_id))
                 # A transport failure (or safety/scope block that returned None)

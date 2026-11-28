@@ -365,6 +365,21 @@ driver_capture:
   # DEFAULT OFF. max_uploads caps the inputs tried per crawl.
   file_uploads: false
   max_uploads: 4
+  # Click exploration (needs spa_navigation): on each view, click up to
+  # max_clicks_per_view controls that are not links (buttons, [role=button],
+  # inline click handlers, pointer-styled list items/cards), in document order,
+  # at most max_clicks per crawl and within click_seconds of the first click, then
+  # put the view back. Never clicked: anything inside a form, disabled, or whose
+  # text/aria-label/title/id/class reads destructive or state-changing (delete,
+  # remove, logout, pay, checkout, submit, save, reset, clear, add to basket, ...).
+  # Reads a click fires take the browser's identity router (scope, credentials,
+  # budget) and feed discovery; every write is checked, then held, never sent. The
+  # route map keeps "open view, click control" recipes, which the stored_xss
+  # read-back replays. DEFAULT OFF (clicks send traffic).
+  click_explore: false
+  max_clicks_per_view: 8
+  max_clicks: 60
+  click_seconds: 120
 
 # Cross-site browser PoC for CSRF confirmation -- LB-5 (harness/browser_driver.py
 # PlaywrightDriver.cross_site_submit + harness/validators/csrf_validator.py).
@@ -517,6 +532,16 @@ engagement:
   # coverage_drive_legs; passive-only forces it off. false: the cell stays
   # missing_principal.
   coverage_identity_substitution: true
+  # Coverage-drive cells in flight at once (coverage_tracker._run_drive_pool). The
+  # drive's legs make no model call, so concurrency.max_parallel_agents does not
+  # bound them. Each cell is claimed once, in the drive's time-fair order; the leg
+  # budget, the run request ceiling and coverage_drive_seconds bind all workers.
+  # Legs whose oracle reads timing or target state (race, TOCTOU, rate limit,
+  # sqlmap, writes, uploads, browser legs, any cell on a write method) run alone,
+  # and one identity has at most one cell in flight. Not forced under passive-only:
+  # that profile already turns coverage_drive_legs off. An integer >= 1;
+  # 1 (the default) drives one cell at a time, as before.
+  coverage_drive_workers: 1
   # Phase time-slices of investigation_seconds (harness/phase_schedule.py). A map of
   # phase -> share for worklist, recrawl, capture_review and chain_rounds: each phase
   # gets its share of the time LEFT when it begins (time a phase leaves unused rolls

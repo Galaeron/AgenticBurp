@@ -328,6 +328,8 @@ CREATE INDEX IF NOT EXISTS idx_ledger_chain_seq ON ledger_chain(seq);
 # rather than silently served. Purely additive and read-only from every verdict/
 # severity/scope decision's perspective -- only the P0-6 resolvability assessment
 # (evidence_ledger._assess_completeness) and report/API display consult it.
+# Every byte read goes through read_evidence_blob, which re-hashes the row, so
+# no reader (leads, write-ups, the app map, exports) can serve a mismatched row.
 _EVIDENCE_BLOB_SCHEMA = """
 CREATE TABLE IF NOT EXISTS evidence_blobs (
     sha256 TEXT PRIMARY KEY,

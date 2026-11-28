@@ -140,6 +140,12 @@ class _IdentityRouter:
         # crawl_spa(file_uploads=True) while one file input's upload is tried: every
         # write the page issues is HELD and aborted, never sent (see _hold_write).
         self.hold: dict | None = None
+        # crawl_spa(clicks_per_view=...) / visit(clicks=...) while a control is
+        # clicked and its view put back: {"held": [...], "blocked": [...]}. Every
+        # write the page issues meanwhile is checked (scope, then the gate) and
+        # HELD -- dropped, never sent -- whatever the gate says; reads take the
+        # normal route, and each request the policy refuses is listed.
+        self.click_hold: dict | None = None
         extra, cookies = _bd._extra_headers_and_cookies(headers, url)
         self.identity_headers = {k.lower(): v for k, v in (extra or {}).items()}
         self.identity_cookies = {c["name"]: c["value"] for c in cookies}
@@ -218,6 +224,10 @@ class _IdentityRouter:
         if self.hold is not None and (request.method or "GET").upper() not in _bd._HELD_READS:
             await self._hold_write(route, request, self.hold)
             return
+        if (self.click_hold is not None
+                and (request.method or "GET").upper() not in _bd._HELD_READS):
+            await self._hold_click_write(route, request, self.click_hold)
+            return
         is_navigation = request.is_navigation_request()
         decision = self._decide(request.url, request.method, request.resource_type,
                                 is_navigation, account=True)
@@ -225,6 +235,10 @@ class _IdentityRouter:
             _bd.log.info("%s: blocked %s %s (%s)", self.label, request.method, request.url,
                      decision.reason)
             self._blocked(decision.reason)
+            if self.click_hold is not None and len(self.click_hold["blocked"]) < 50:
+                self.click_hold["blocked"].append(
+                    f"{(request.method or 'GET').upper()} {ScopePolicy.origin_of(request.url)}"
+                    f"{urlsplit(request.url).path or '/'} ({decision.reason})")
             await _bd._quietly(route.abort())
             return
         if self.obs is not None:
@@ -358,6 +372,34 @@ class _IdentityRouter:
                     request_body=body.decode("utf-8", "replace"),
                     analyst_note=hold["note"][:2000], capture_source=hold["capability"],
                 ).model_dump()
+        await self._drop_held(route, request)
+
+    async def _hold_click_write(self, route, request, hold: dict) -> None:
+        """A write the page issued while a control was clicked (click_hold). It is
+        checked as any browser write is -- scope and same-origin, then the run's
+        gate -- for the record, then dropped, never sent: a click may only read.
+        No budget and no mutating ceiling is spent on it."""
+        method, url = (request.method or "POST").upper(), request.url
+        where = f"{method} {ScopePolicy.origin_of(url)}{urlsplit(url).path or '/'}"
+        try:
+            navigation = request.is_navigation_request()
+        except Exception:
+            navigation = False
+        decision = self._decide(url, method, request.resource_type, navigation, account=False)
+        if not decision.allow:
+            reason = f"refused: {decision.reason}"
+            if len(hold["blocked"]) < 50:
+                hold["blocked"].append(f"{where} ({decision.reason})")
+        elif self.gate is None:
+            reason = "held: no gate"
+        else:
+            verdict = self.gate.authorize(validator_name="browser", method=method, url=url)
+            reason = ("held: the gate would allow it; a click never sends a write"
+                      if verdict.allowed else f"held: gate denied ({verdict.reason})")
+        if len(hold["held"]) < 50:
+            hold["held"].append(f"{where} ({reason})")
+        _bd.log.info("%s: click write %s %s not sent (%s)", self.label, method,
+                     urlsplit(url).path or "/", reason)
         await self._drop_held(route, request)
 
     @staticmethod

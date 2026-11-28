@@ -39,7 +39,7 @@ REPO = HARNESS.parent
 FACADES = {
     "run_context": ("_rc", ("run_context_sessions", "run_context_requests", "run_context_destination")),
     "ollama_client": ("_oc", ("ollama_client_errors", "ollama_client_context", "ollama_client_wire")),
-    "browser_driver": ("_bd", ("browser_driver_router", "browser_driver_uploads")),
+    "browser_driver": ("_bd", ("browser_driver_router", "browser_driver_uploads", "browser_driver_clicks")),
 }
 # What the test suite patched on each facade when the split landed; the live scan must
 # still find at least these (a check that the scan itself works).

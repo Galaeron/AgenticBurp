@@ -74,6 +74,10 @@ from harness.browser_driver_uploads import (  # noqa: E402
     _BENIGN_TEXT, _MAX_FILLED_FIELDS, _SUBMIT_CONTROL, _submit_script_form, _await_hold,
     _upload_refusal, _upload_file_input,
 )
+from harness.browser_driver_clicks import (  # noqa: E402
+    _CLICK_STATE_JS, _MAX_RECIPE_CLICKS, _click_control, _run_recipe_clicks, _quiet_off,
+    _end_click,
+)
 
 
 # ---------------------------------------------------------------------------
@@ -316,6 +320,10 @@ class ExecutionObservation:
     # The HTML each navigation's final answer carried (bounded): dom_xss reads it to
     # tell a payload the server reflected from one only page script could place.
     navigation_bodies: list[str] = field(default_factory=list)
+    # visit(clicks=...): one line per recipe click, "selector: clicked" or
+    # "selector: not clicked (why)", and the writes those clicks issued (held).
+    clicks: list[str] = field(default_factory=list)
+    held_writes: list[str] = field(default_factory=list)
 
     def all_text(self) -> str:
         return "\n".join(self.dialogs + self.console + self.page_errors)
@@ -534,8 +542,15 @@ class PlaywrightDriver:
                     gate: "SafetyGate | None" = None,
                     budget: "RequestBudget | None" = None,
                     observe_marker: str = "",
+                    clicks=(),
                     ) -> ExecutionObservation:
         """Navigate to `url` and report what executed.
+
+        `clicks` (a click recipe the SPA crawl recorded: selectors, in order) are
+        clicked after the load settles (_run_recipe_clicks: each element described
+        again and refused when it now looks destructive or state-changing), and
+        every write the page issues from the first click on is held, never sent
+        (obs.clicks, obs.held_writes). Empty (the default) clicks nothing.
 
         `scope` is the run's approved-origin policy (PR-10 / R01): every
         request the browser makes -- navigation, redirects, subresources,
@@ -629,6 +644,8 @@ class PlaywrightDriver:
                         obs.navigation_status = response.status if response else None
                         obs.final_url = page.url
                         await page.wait_for_timeout(wait_ms)
+                        await _run_recipe_clicks(page, router, obs, clicks, wait_ms=wait_ms,
+                                                 timeout_ms=self.launch_timeout_ms, cancel=cancel)
                         obs.cancelled = is_cancelled(cancel)
                         obs.final_url = page.url
                         if observe_marker:
@@ -753,6 +770,8 @@ class PlaywrightDriver:
                         max_captured: int = 200, extra_views=(),
                         declared_views: int = 0, route_probes: int = 0,
                         file_uploads: bool = False, max_uploads: int = 4,
+                        clicks_per_view: int = 0, max_clicks: int = 0,
+                        click_seconds: float = 120.0,
                         deadline: float | None = None):
         """`capture_requests` across the app's client-side views: load `url`, then
         follow the in-app links and router targets the rendered DOM exposes
@@ -770,10 +789,14 @@ class PlaywrightDriver:
         name the scripts read (spa_navigation.crawl_views; the rendered text and
         form values are read back). `file_uploads` also tries, up to
         `max_uploads`, each view's file inputs (_upload_file_input: a benign file
-        attached, the upload request held and captured, never sent). Returns a
-        `spa_navigation.SpaCrawlResult`."""
-        from harness.spa_navigation import (LINK_TARGETS_JS, SpaCrawlResult, ViewRefused,
-                                            crawl_views, describe_error)
+        attached, the upload request held and captured, never sent).
+        `clicks_per_view` and `max_clicks` (both > 0) also click, on each view, the
+        controls that are not links and do not look destructive or state-changing
+        (spa_navigation.crawl_views, _click_control), within `click_seconds` of
+        the first click; reads they fire take this same router, and every write
+        they fire is held, never sent. Returns a `spa_navigation.SpaCrawlResult`."""
+        from harness.spa_navigation import (CLICK_CANDIDATES_JS, LINK_TARGETS_JS, SpaCrawlResult,
+                                            ViewRefused, crawl_views, describe_error)
         effective_scope = scope if scope is not None else ScopePolicy(
             allowed_hosts=frozenset({ScopePolicy.host_of(url)}))
         if is_cancelled(cancel):
@@ -886,6 +909,21 @@ class PlaywrightDriver:
                             found = await page.evaluate(_VIEW_TEXT_JS)
                             return found if isinstance(found, str) else ""
 
+                        # Click exploration (clicks_per_view > 0): _click_control.
+                        async def click_candidates(self) -> list:
+                            found = await page.evaluate(CLICK_CANDIDATES_JS, None)
+                            return [d for d in found or [] if isinstance(d, dict)]
+
+                        async def click(self, desc: dict) -> dict:
+                            return await _click_control(page, router, desc, wait_ms=wait_ms,
+                                                        timeout_ms=timeout_ms)
+
+                        async def restore(self, target: str) -> None:
+                            await self.open_fresh(target)
+
+                        async def end_click(self) -> dict:
+                            return _end_click(router)
+
                     class _UploadAdapter(_Adapter):
                         # driver_capture.file_uploads: see _upload_file_input.
                         async def file_inputs(self) -> list:
@@ -905,6 +943,9 @@ class PlaywrightDriver:
                         extra_views=extra_views, declared_views=max(0, int(declared_views)),
                         route_probes=max(0, int(route_probes)),
                         uploads=max(0, int(max_uploads)) if file_uploads else 0,
+                        clicks_per_view=max(0, int(clicks_per_view)),
+                        max_clicks=max(0, int(max_clicks)),
+                        click_seconds=max(0.0, float(click_seconds)),
                         cancel=cancel, budget=budget, deadline=deadline)
                 finally:
                     if context is not None:

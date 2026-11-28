@@ -12,6 +12,7 @@ from __future__ import annotations
 import sqlite3
 import time
 import hashlib
+import hmac
 import json
 
 
@@ -195,20 +196,31 @@ def iter_evidence_blobs(db_path=None):
         conn.close()
 
 
-def get_evidence_blob(h: str, *, conn: "sqlite3.Connection | None" = None) -> bytes | None:
-    """The raw bytes stored under hash `h`, or None if absent. Does not
-    re-verify the hash -- see evidence_blob_resolves() for the verified
-    presence check that resolvability depends on.
+# Evidence read status values (read_evidence_blob). A hash mismatch is an error
+# state of its own: the row exists but its bytes are not the evidence the hash
+# names, so no reader may serve them. Every byte read goes through
+# read_evidence_blob, which re-hashes the row, so no reader (leads, write-ups,
+# the app map, exports) can serve a mismatched row.
+BLOB_RESOLVED = "resolved"
+BLOB_MISSING = "missing"
+BLOB_HASH_MISMATCH = "hash_mismatch"
+
+
+def read_evidence_blob(h: str, *, conn: "sqlite3.Connection | None" = None
+                       ) -> "tuple[str, bytes | None]":
+    """(status, bytes) for hash `h`, re-verified on every read.
+
+    status is BLOB_RESOLVED (bytes are returned and hash to `h`), BLOB_MISSING
+    (no row, or an empty hash) or BLOB_HASH_MISMATCH (a row exists but its bytes
+    no longer hash to `h`: corrupted, truncated or rewritten). Bytes are returned
+    only when resolved, so a caller cannot serve a mismatched row by mistake.
 
     `conn`: optional already-open connection to run this lookup on, instead
     of opening (and closing) a fresh one just for this one hash (RA-4: lets
     a batched report reuse ONE connection across every blob hash it needs to
-    resolve, rather than one fresh connection per hash). Omitted (the
-    default, and what every existing caller gets) preserves the exact prior
-    behavior; a caller-supplied `conn` is never closed here -- that stays
-    the caller's responsibility."""
+    resolve). A caller-supplied `conn` is never closed here."""
     if not h:
-        return None
+        return _store.BLOB_MISSING, None
     owns_conn = conn is None
     c = conn if conn is not None else _store._connect()
     try:
@@ -218,8 +230,22 @@ def get_evidence_blob(h: str, *, conn: "sqlite3.Connection | None" = None) -> by
         if owns_conn:
             c.close()
     if row is None:
-        return None
-    return bytes(row[0])
+        return _store.BLOB_MISSING, None
+    raw = row[0]
+    # A row rewritten as TEXT (e.g. by a SQL concatenation) is hashed as its UTF-8
+    # bytes, so it is judged on content like any other row rather than crashing.
+    data = raw.encode("utf-8", "surrogateescape") if isinstance(raw, str) else bytes(raw)
+    if not hmac.compare_digest(hashlib.sha256(data).hexdigest(), str(h)):
+        return _store.BLOB_HASH_MISMATCH, None
+    return _store.BLOB_RESOLVED, data
+
+
+def get_evidence_blob(h: str, *, conn: "sqlite3.Connection | None" = None) -> bytes | None:
+    """The bytes stored under hash `h`, or None if absent OR if they no longer
+    hash to `h` (evidence integrity, 2026-11-26: every read re-verifies, so a
+    corrupted row is never served; read_evidence_blob tells the two apart).
+    `conn`: see read_evidence_blob."""
+    return _store.read_evidence_blob(h, conn=conn)[1]
 
 
 def evidence_blob_resolves(h: str, *, conn: "sqlite3.Connection | None" = None) -> bool:
@@ -228,13 +254,9 @@ def evidence_blob_resolves(h: str, *, conn: "sqlite3.Connection | None" = None) 
     a present-but-corrupted row (or one that was deleted) resolves False,
     same as a hash that was never stored at all.
 
-    `conn`: optional shared connection, forwarded to get_evidence_blob (see
-    its docstring) -- RA-4 batched-report perf. Omitted (the default)
-    preserves the exact prior one-connection-per-call behavior."""
-    data = _store.get_evidence_blob(h, conn=conn)
-    if data is None:
-        return False
-    return hashlib.sha256(data).hexdigest() == h
+    `conn`: optional shared connection, forwarded to read_evidence_blob (see
+    its docstring) -- RA-4 batched-report perf."""
+    return _store.read_evidence_blob(h, conn=conn)[0] == _store.BLOB_RESOLVED
 
 
 def proofs_for_run(run_id: str) -> list[dict]:
