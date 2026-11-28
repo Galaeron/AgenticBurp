@@ -36,3 +36,12 @@ requests and read validation errors (`field 'x' is required`) to learn required 
 - A candidate that answers with the SPA's HTML shell is not kept.
 - A chunk manifest pointing at many chunks stops at the count/byte bound.
 - Through `build_engagement` (caller level): the harvested endpoint reaches the worklist.
+
+## Update: base is now main + pass 1 (`cac35a3`), 2026-11-28
+- `browser_driver` is split: `browser_driver.py` (facade, crawl_spa; `script_bodies` set at
+  `:817`, read at `:903`), `browser_driver_router.py` (`_IdentityRouter`), `browser_driver_clicks.py`
+  (click exploration), `browser_driver_uploads.py`. ARC-9 keeps modules under 1200 lines: put new
+  harvesting code in its own module.
+- main's a1: every route that sends target traffic needs `validators.active_enabled`; standalone
+  probes fail closed on an empty scope. Respect both for chunk fetches and candidate probes.
+- Read `.test-work/integrate-main-20261128/HANDOFF.md`. Line numbers above are pre-split; grep.

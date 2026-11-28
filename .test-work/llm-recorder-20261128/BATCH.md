@@ -26,3 +26,12 @@ persisted with timing and usage; body recording is a separate switch from size t
 - With recording on, a fake provider call produces one record with the fields above; off: none.
 - A planted secret in a captured header never reaches the record.
 - Caps truncate and mark; a write failure does not fail the call.
+
+## Update: base is now main + pass 1 (`cac35a3`), 2026-11-28
+- `ollama_client` is split: `ollama_client.py` (`_chat` `:625`, `_chat_impl` `:662`, `chat_json`
+  `:1116`, `chat_json_metered` `:1136`), `ollama_client_wire.py`, `ollama_client_context.py`,
+  `ollama_client_errors.py`. main's O11 `ollama.rate_limit` paces model calls and a3 refuses cloud
+  models (`ollama.allow_cloud_models: false`); E9 `harness/instrumentation.py` times phases and
+  reads model counters but records no prompts. Reuse its job/run identity if it has one.
+- What is redacted before a model call is documented in docs/USER_MANUAL.md section 5.
+- ARC-9 keeps modules under 1200 lines: put the recorder in its own module.

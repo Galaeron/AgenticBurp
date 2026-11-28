@@ -34,3 +34,13 @@ instructions from data; on by default.
   and otherwise unchanged.
 - Signals still fire on raw content; stop reasons and counters unchanged for a normal probe.
 - Prompt-size bound on a long probe.
+
+## Update: base is now main + pass 1 (`cac35a3`), 2026-11-28
+- main's TOK-3 history: `_StepEntry` (`harness/iterative_agent.py:241`), `_summary_table`, and
+  `_render_history` with a window that folds older steps into a summary table (`:300`); the
+  response view is `_response_view` (`:202`). Fence what the window and the summary table show.
+- Policy framing now lives in `harness/policy_refusal.py` (`ProbeRefusals`); pure mutation helpers
+  moved to `harness/iterative_mutation.py`. `iterative_agent.py` is 1164 lines with ARC-9's
+  1200-line limit: put new helpers in a sibling module if needed.
+- main's d1: model-supplied headers cannot set Host, framing or credentials; keep that intact.
+- Read `.test-work/integrate-main-20261128/HANDOFF.md`. Line numbers above are pre-split; grep.

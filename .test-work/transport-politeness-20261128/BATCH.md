@@ -45,3 +45,13 @@ optional public engagement reference.
 - In-flight cap: N concurrent sends never exceed the cap (server counts); off -> unbounded.
 - A rate-limit leg still sees its 429s.
 - Identification header on a listed origin only; unlisted origin keeps today's UA.
+
+## Update: base is now main + pass 1 (`cac35a3`), 2026-11-28
+- main's ARC-3 (audit b1) already paces sends per origin: `global_throttle.acquire_origin`
+  (`harness/global_throttle.py:165`), called from `TargetTransport._execute`
+  (`harness/run_context.py:476`, the acquire at `:569`); rate still defaults to 0 (unlimited), and
+  `runs.max_requests: 100000` bounds a run. Build the 429/503 pause, the retry rule and the
+  in-flight cap ON that per-origin bucket (one per-origin state, not a second throttle).
+- `run_context` is split: `run_context.py` (TargetTransport), `run_context_sessions.py`,
+  `run_context_requests.py`, `run_context_destination.py`. Line numbers above are pre-split; grep.
+- Read `.test-work/integrate-main-20261128/HANDOFF.md` for where pass-1 code now lives.
