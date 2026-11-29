@@ -43,6 +43,7 @@ import httpx  # noqa: F401 -- HTTP transport site; sends now go via run_context.
 
 from harness import circuit_breaker, global_throttle
 from harness import policy_refusal
+from harness.iterative_fence import ProbeFence
 from harness.models import Finding, HttpExchange, request_body_is_placeholder, sanitize_agent_finding
 from harness.ollama_client import OllamaInvalidJSONError, OllamaTransientError
 from harness.safety_gate import ambient_gate
@@ -549,6 +550,7 @@ Rules:
   nothing was sent, so it says nothing about the target's defences. Never try to get around it with
   an encoded or varied form of the same request; change approach or stop. A response the target
   sent (any HTTP status, a 403, a 429, a WAF page) is shown as "HTTP <status>" and is evidence.
+{fence_rule}
 - Output ONLY the JSON object, no prose around it."""
 
 
@@ -893,15 +895,19 @@ class IterativeAgent:
         headers_state = dict(captured_headers)
         request_state = captured_request
 
-        system = _SYSTEM_PROMPT.format(specialty=specialty)
+        # Target text reaches the model only inside this probe's fence (iterative_fence.py).
+        fence = ProbeFence()
+        system = _SYSTEM_PROMPT.format(specialty=specialty, fence_rule=fence.system_rule())
         diag = result.diagnostics
         history: list[str | _StepEntry] = [
             f"HYPOTHESIS: {hypothesis}",
-            f"ENDPOINT: {exchange.method} {exchange.url}",
-            f"RESPONSE STATUS (captured baseline): {exchange.response_status}",
-            f"RESPONSE BODY (captured baseline, start): "
-            f"{_excerpt(exchange.response_body or '', _RESP_HEAD_CHARS)}",
-            f"MUTABLE PARAMETERS: {json.dumps(self._mutable_params(exchange))}",
+            "BASELINE EXCHANGE (target data, fenced):",
+            fence.wrap(
+                f"ENDPOINT: {exchange.method} {exchange.url}\n"
+                f"RESPONSE STATUS (captured baseline): {exchange.response_status}\n"
+                f"RESPONSE BODY (captured baseline, start): "
+                f"{_excerpt(exchange.response_body or '', _RESP_HEAD_CHARS)}\n"
+                f"MUTABLE PARAMETERS: {json.dumps(self._mutable_params(exchange))}"),
         ]
         if request_body_is_placeholder(exchange):
             history.append(
@@ -924,9 +930,10 @@ class IterativeAgent:
                     result.handoff_note = f"Halted by effort budget at step {step}: {reason}"
                     break
 
-            user = (_render_history(history, self.history_window) + self._mechanisms_block() +
-                    "\n\n" + _prior_attempts_block(attempts, result.duplicate_proposals) +
-                    "\n\nChoose your next action as a single JSON object.")
+            user = fence.render(
+                _render_history(history, self.history_window) + self._mechanisms_block() +
+                "\n\n" + _prior_attempts_block(attempts, result.duplicate_proposals) +
+                "\n\nChoose your next action as a single JSON object.")
             try:
                 action = await self._next_action(system, user, effort_budget, diag)
             except OllamaInvalidJSONError:
@@ -1139,7 +1146,7 @@ class IterativeAgent:
                 history.append(_StepEntry(
                     step, line + marks + tag,
                     (kind, _step_knob(action), f"HTTP {status}{marks}"), _step_value(action),
-                    detail=f"{line}{tag}:\n{view}"))
+                    detail=f"{line}{tag}:\n{fence.wrap(view)}"))
                 emit(IterativeStep(step, action, req_summary, status, view, attempt_id=rec.attempt_id))
                 consecutive_trouble = consecutive_trouble + 1 if status in _DISTRESS_STATUSES else 0
 
