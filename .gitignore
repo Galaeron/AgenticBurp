@@ -20,6 +20,9 @@ burp-extension/build/
 burp-extension/.gradle/
 harness/*.db
 harness/run-output/
+# Opt-in model-call recordings (ollama.record): prompts and replies with
+# captured target content.
+harness/llm-recordings/
 # OPS-5: per-engagement stores and their close-time exports hold client data.
 harness/engagements/
 harness/engagement_exports/
