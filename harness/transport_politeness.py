@@ -54,7 +54,7 @@ HOST_PAUSED = "host_paused"
 # Legs whose oracle is the raw 429 / the burst itself (see the module docstring).
 RAW_ORACLE_CAPABILITIES = frozenset(global_throttle.BURST_CAPABILITIES | {"rate_limit"})
 RETRY_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
-DEFAULT_LABEL = "AgenticBurp-authorized-assessment"
+DEFAULT_LABEL = "Security-Assessment"   # product-neutral (owner, 2026-11-29)
 _WAIT_SLICE_S = 0.25        # a pause is waited in slices so a cancel is noticed
 _SLOT_POLL_S = 0.005        # in-flight cap: how often a held send looks for a slot
 _LABEL_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,47}$")

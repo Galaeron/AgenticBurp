@@ -382,6 +382,15 @@ class IdentificationTests(_Base):
         listed, _, _ = self._uas({})
         self.assertEqual(listed, self.CHROME)
 
+    def test_the_default_label_names_no_product(self):
+        # Owner decision 2026-11-29: the label a target's SOC sees is product-neutral.
+        ident = self._ident(reference="")
+        del ident["identification"]["label"]
+        listed, unlisted, _ = self._uas(ident)
+        self.assertEqual(listed, "Security-Assessment (authorized security assessment)")
+        self.assertNotIn("agenticburp", listed.lower())
+        self.assertEqual(unlisted, self.CHROME)       # unlisted origins are unaffected
+
     def test_secret_looking_reference_is_dropped(self):
         listed, _, _ = self._uas(self._ident(reference="token=abc123"))
         self.assertEqual(listed, "AcmeSec-assessment (authorized security assessment)")
