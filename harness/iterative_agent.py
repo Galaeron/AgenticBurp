@@ -44,6 +44,8 @@ import httpx  # noqa: F401 -- HTTP transport site; sends now go via run_context.
 from harness import circuit_breaker, global_throttle
 from harness import policy_refusal
 from harness.iterative_fence import ProbeFence
+from harness import iterative_budget, prompt_budget
+from harness.iterative_budget import StepEntry as _StepEntry  # noqa: F401 -- re-exported
 from harness.models import Finding, HttpExchange, request_body_is_placeholder, sanitize_agent_finding
 from harness.ollama_client import OllamaInvalidJSONError, OllamaTransientError
 from harness.safety_gate import ambient_gate
@@ -238,19 +240,6 @@ def _response_view(text: object, *, headers: dict | None = None, baseline: objec
     return view, [name for name, _ in found]
 
 
-@dataclass
-class _StepEntry:
-    """One step in the prompt's history (TOK-3): `text` is its line, `detail` the
-    full response view (responses only), and `row` (action, knob, outcome) with
-    the payload `value` is what the summary table keeps once the step has left
-    the window."""
-    step: int
-    text: str
-    row: tuple[str, str, str]
-    value: str = ""
-    detail: str | None = None
-
-
 def _step_knob(action: dict) -> str:
     """The bounded knob an action turned, as a summary row names it."""
     kind = action.get("action")
@@ -273,45 +262,16 @@ def _step_value(action: dict) -> str:
     return ""
 
 
-def _summary_table(entries: list[_StepEntry]) -> list[str]:
-    """Steps that have left the window, one row per distinct (action, knob,
-    outcome): a repeat adds to its row's count rather than a line. Only the
-    _SUMMARY_MAX_ROWS rows seen most recently are listed."""
-    rows: dict[tuple, list] = {}
-    for e in entries:
-        r = rows.setdefault(e.row, [0, e.step, e.step, ""])
-        r[0] += 1
-        r[2] = e.step
-        r[3] = e.value or r[3]
-    ordered = sorted(rows.items(), key=lambda kv: kv[1][2])
-    omitted, kept = ordered[:-_SUMMARY_MAX_ROWS], ordered[-_SUMMARY_MAX_ROWS:]
-    lines = [f"EARLIER STEPS {entries[0].step}-{entries[-1].step} (summarised, one row per "
-             "action, knob and outcome; the latest steps follow in full):",
-             "action | knob | outcome | steps | last value"]
-    if omitted:
-        lines.append(f"(+{len(omitted)} older rows covering "
-                     f"{sum(r[0] for _, r in omitted)} steps omitted)")
-    for (action, knob, outcome), (n, first, last, value) in kept:
-        span = str(first) if first == last else f"{first}-{last}"
-        lines.append(f"{action} | {knob} | {outcome} | x{n} (step {span}) | "
-                     f"{json.dumps(value) if value else '-'}")
-    return lines
+def _base_shape(window: int = DEFAULT_HISTORY_WINDOW) -> iterative_budget.Shape:
+    """The full prompt's shape (read at call time, so a patched constant applies)."""
+    return iterative_budget.Shape(_DETAILED_STEPS, max(1, int(window)), _SUMMARY_MAX_ROWS,
+                                  _PRIOR_ATTEMPTS_WINDOW)
 
 
-def _render_history(history: list, window: int = DEFAULT_HISTORY_WINDOW) -> str:
-    """The prompt's history (TOK-3): the header lines; steps older than the latest
-    `window` as a compact table; the latest `window` steps as their lines, with
-    the latest _DETAILED_STEPS responses among them in full. Its size is bounded
-    however many steps ran."""
-    head = [item for item in history if isinstance(item, str)]
-    steps = [item for item in history if isinstance(item, _StepEntry)]
-    window = max(1, int(window))
-    recent, older = steps[-window:], steps[:-window]
-    with_detail = [e for e in recent if e.detail is not None]
-    full = {id(e) for e in with_detail[-_DETAILED_STEPS:]} if _DETAILED_STEPS > 0 else set()
-    lines = head + (_summary_table(older) if older else [])
-    lines += [e.detail if id(e) in full else e.text for e in recent]
-    return "\n".join(lines)
+def _render_history(history: list, window: int = DEFAULT_HISTORY_WINDOW, fence=None) -> str:
+    """The prompt's history at its full shape (iterative_budget.render_history)."""
+    return iterative_budget.render_history(history, _base_shape(window),
+                                           fence or iterative_budget.Unfenced)
 
 
 def _sorted_query(query: str) -> str:
@@ -392,25 +352,15 @@ class AttemptRecord:
         return _attempt_id(self.key)
 
     def line(self) -> str:
+        """The harness part of the attempt's PRIOR ATTEMPTS line (outside the fence)."""
         outcome = _excerpt(self.outcome, _OUTCOME_RENDER_CHARS)   # the marker is outside this budget
-        return (f"- step {self.step}: {self.kind} {self.location}:{_excerpt(self.name)}"
-                f"={json.dumps(self.value)} | {self.method} "
-                f"{_excerpt(self.target, _TARGET_RENDER_CHARS)}"
-                f" | {policy_refusal.short(self.policy, outcome) if self.policy else outcome}")
+        return (f"- step {self.step}: {self.kind} | "
+                f"{policy_refusal.short(self.policy, outcome) if self.policy else outcome}")
 
-
-def _prior_attempts_block(attempts: list[AttemptRecord], duplicates: int) -> str:
-    """The compact "PRIOR ATTEMPTS (do not repeat)" block each prompt carries:
-    the last <=25 distinct attempts, one line each with its outcome, plus the
-    count of distinct requests tried."""
-    shown = attempts[-_PRIOR_ATTEMPTS_WINDOW:]
-    head = (f"PRIOR ATTEMPTS (do not repeat) -- distinct requests tried: {len(attempts)}; "
-            f"duplicate proposals rejected: {duplicates}")
-    if not shown:
-        return head + "\n(none yet)"
-    if len(shown) < len(attempts):
-        head += f"; showing the last {len(shown)}"
-    return head + "\n" + "\n".join(a.line() for a in shown)
+    def request_text(self) -> str:
+        """The request part (knob, payload value, normalised target): fenced."""
+        return (f"step {self.step}: {self.location}:{_excerpt(self.name)}={json.dumps(self.value)}"
+                f" | {self.method} {_excerpt(self.target, _TARGET_RENDER_CHARS)}")
 
 def _set_json_path(body: str, path: str, value: object) -> tuple[str | None, str | None]:
     """Set `path` (dot-separated keys / list indexes, e.g. items.0.qty) in the
@@ -475,7 +425,7 @@ class IterativeResult:
     findings: list[Finding] = field(default_factory=list)
     handoff_note: str = ""
     steps_used: int = 0
-    stop_reason: str = ""            # found|exhausted_steps|gave_up|refused|budget|error|target_distress|no_progress|repeated_duplicates
+    stop_reason: str = ""            # found|exhausted_steps|gave_up|refused|budget|error|target_distress|no_progress|repeated_duplicates|context_window
     transcript: list[IterativeStep] = field(default_factory=list)
     # Ticket D: proposals rejected before transport because the built request
     # was already attempted, and distinct requests actually tried (sent, or
@@ -493,7 +443,9 @@ class IterativeResult:
         "parse_errors": 0, "refusals": 0, "rejected_proposals": 0,
         "unavailable_selections": 0, "duplicate_proposals": 0, "blocked_attempts": 0,
         "useful_unique_actions": 0, "model_error_retries": 0, "breaker_waits": 0,
-        "policy_refusal_repeats": 0, "evidence_attempt_ids": []})
+        "policy_refusal_repeats": 0, "prompts_shrunk": 0, "evidence_attempt_ids": []})
+    # iterative-fit: what fitting the prompts to the context window did (iterative_budget.FitTally).
+    prompt_fit: dict | None = None
 
     def to_dict(self) -> dict:
         return {
@@ -506,6 +458,7 @@ class IterativeResult:
             "duplicate_proposals": self.duplicate_proposals,
             "distinct_requests": self.distinct_requests,
             "diagnostics": dict(self.diagnostics, duplicate_proposals=self.duplicate_proposals),
+            "prompt_fit": self.prompt_fit,
             "transcript": [
                 {"n": s.n, "action": s.action, "request": s.request_summary,
                  "status": s.response_status, "response": s.response_summary, "blocked": s.blocked,
@@ -559,8 +512,12 @@ class IterativeAgent:
                  max_steps: int = 250, run_context=None, experiment_handoff=None,
                  experiment_catalog=None,
                  model_error_retries: int | None = DEFAULT_MODEL_ERROR_RETRIES,
-                 deadline: float | None = None, history_window: int | None = None):
+                 deadline: float | None = None, history_window: int | None = None,
+                 prompt_budget=None):
         self.ollama = ollama
+        # iterative-fit: a prompt_budget.DiscoveredBudget (or PromptBudget) each prompt is
+        # fitted to (iterative_budget.fit); None (a caller that opted out) sends it unfitted.
+        self.prompt_budget = prompt_budget
         self.model = model
         self.allowed_hosts = allowed_hosts or []
         self.temperature = temperature
@@ -902,13 +859,14 @@ class IterativeAgent:
         history: list[str | _StepEntry] = [
             f"HYPOTHESIS: {hypothesis}",
             "BASELINE EXCHANGE (target data, fenced):",
-            fence.wrap(
+            lambda shape: fence.wrap(  # its excerpt is one the context fit may shorten
                 f"ENDPOINT: {exchange.method} {exchange.url}\n"
                 f"RESPONSE STATUS (captured baseline): {exchange.response_status}\n"
                 f"RESPONSE BODY (captured baseline, start): "
-                f"{_excerpt(exchange.response_body or '', _RESP_HEAD_CHARS)}\n"
+                f"{_excerpt(exchange.response_body or '', min(_RESP_HEAD_CHARS, shape.baseline_chars or _RESP_HEAD_CHARS))}\n"
                 f"MUTABLE PARAMETERS: {json.dumps(self._mutable_params(exchange))}"),
         ]
+        tally = iterative_budget.FitTally()
         if request_body_is_placeholder(exchange):
             history.append(
                 "NOTE: the captured request body is a placeholder the harness guessed; its "
@@ -930,10 +888,32 @@ class IterativeAgent:
                     result.handoff_note = f"Halted by effort budget at step {step}: {reason}"
                     break
 
-            user = fence.render(
-                _render_history(history, self.history_window) + self._mechanisms_block() +
-                "\n\n" + _prior_attempts_block(attempts, result.duplicate_proposals) +
-                "\n\nChoose your next action as a single JSON object.")
+            mechanisms = self._mechanisms_block()
+
+            def build(shape, fitted):
+                return fence.render(
+                    iterative_budget.render_history(history, shape, fence) + mechanisms + "\n\n" +
+                    iterative_budget.prior_attempts_block(attempts, result.duplicate_proposals, shape, fence) +
+                    (iterative_budget.FIT_NOTE if fitted else "") +
+                    "\n\nChoose your next action as a single JSON object.")
+            # iterative-fit: the prompt fits the window the passive agents fit theirs to.
+            window = await prompt_budget.resolve(self.prompt_budget, self.ollama, self.model)
+            base = _base_shape(self.history_window)
+            if window is None:
+                user = build(base, False)
+            else:
+                user, fit, tokens = iterative_budget.fit(system, build, base, window)
+                tally.note(window, user, fit, tokens)
+                result.prompt_fit, diag["prompts_shrunk"] = tally.to_dict(), tally.shrunk
+                if user is None:
+                    result.stop_reason = iterative_budget.STOP_REASON
+                    result.handoff_note = (
+                        f"Stopped at step {step}: even the smallest prompt ({tokens} estimated "
+                        f"tokens) does not fit the {window.prompt_tokens}-token prompt budget of "
+                        f"the {window.context_tokens}-token context window ({window.source}), so "
+                        "it was not sent. Set ollama.num_ctx to the model's real, larger window.")
+                    log.warning("iterative:%s step %d: %s", specialty, step, result.handoff_note)
+                    break
             try:
                 action = await self._next_action(system, user, effort_budget, diag)
             except OllamaInvalidJSONError:
@@ -1119,8 +1099,8 @@ class IterativeAgent:
                 shown = refusal_text(refusal, text) if refusal else text
                 row = policy_refusal.short(refusal, _excerpt(text, 50)) if refusal else _excerpt(text, 50)
                 history.append(_StepEntry(
-                    step, f"[step {step}] {req_summary} -> {shown} [attempt {rec.attempt_id}]",
-                    (kind, _step_knob(action), row), _step_value(action)))
+                    step, f"[step {step}] request -> {shown} [attempt {rec.attempt_id}]",
+                    (kind, _step_knob(action), row), _step_value(action), request=req_summary))
                 emit(IterativeStep(step, action, req_summary, None, text, blocked=text,
                                    attempt_id=rec.attempt_id))
                 # A transport failure (or safety/scope block that returned None)
@@ -1138,7 +1118,7 @@ class IterativeAgent:
                     text, headers=self._last_response_headers,
                     baseline=exchange.response_body or None,
                     probe=None if kind == "set_header" else _value_text(action.get("value")))
-                line = f"[step {step}] {req_summary} -> HTTP {status}, {len(text)} bytes"
+                line = f"[step {step}] request -> HTTP {status}, {len(text)} bytes"
                 # Shown in full while among the latest _DETAILED_STEPS, then as the short
                 # line, then (TOK-3) as a summary row once it leaves the window.
                 tag = f" [attempt {rec.attempt_id}]"
@@ -1146,7 +1126,7 @@ class IterativeAgent:
                 history.append(_StepEntry(
                     step, line + marks + tag,
                     (kind, _step_knob(action), f"HTTP {status}{marks}"), _step_value(action),
-                    detail=f"{line}{tag}:\n{fence.wrap(view)}"))
+                    detail=view, request=req_summary, head=line + tag))
                 emit(IterativeStep(step, action, req_summary, status, view, attempt_id=rec.attempt_id))
                 consecutive_trouble = consecutive_trouble + 1 if status in _DISTRESS_STATUSES else 0
 

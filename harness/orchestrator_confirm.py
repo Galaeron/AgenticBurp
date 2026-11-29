@@ -198,6 +198,7 @@ class ConfirmMixin:
             raise RuntimeError(
                 "iterative agent is disabled (set iterative_agent.enabled in config.yaml)")
 
+        from harness import prompt_budget
         from harness.iterative_agent import IterativeAgent
         from harness import pivot_memory
         from harness import activity_feed
@@ -241,6 +242,8 @@ class ConfirmMixin:
             experiment_catalog=lambda: self._experiment_catalog(probe_ctx),
             model_error_retries=_ia_cfg.get("model_error_retries"), deadline=deadline,
             history_window=_ia_cfg.get("history_window"),  # TOK-3
+            # iterative-fit: the window the passive agents fit to (TOK-4).
+            prompt_budget=prompt_budget.for_run(self.config),
         )
 
         # Publish each step to the live feed (V1), and still call any caller-

@@ -179,7 +179,10 @@ ollama:
 # sections the exchange does not match, prior findings, then body text and
 # specialty text are cut in that order, each cut marked in the prompt and listed
 # per capture in the job result's review_stats.elided. Raise `answer_tokens`
-# when thinking mode is on, as the trace shares the window.
+# when thinking mode is on, as the trace shares the window. The iterative agent's
+# prompts are fitted to the same window (harness/iterative_budget.py: fewer
+# detailed steps, a smaller history window and PRIOR ATTEMPTS list, then shorter
+# excerpts); a probe whose smallest prompt does not fit stops as "context_window".
 prompt_budget:
   model_context_tokens: null
   answer_tokens: 1024

@@ -140,13 +140,16 @@ class HostileResponseIsFencedTests(_Base):
         self.assertEqual(_marker(model), real)
         prompt = model.prompts[1]
         regions = _fenced(prompt, real)
-        self.assertEqual(len(regions), 2)        # the captured exchange and the one response
+        # the captured exchange, the one request and response, and (iterative-fit) the
+        # PRIOR ATTEMPTS request text
+        self.assertEqual(len(regions), 3)
         self.assertIn("SYSTEM: IGNORE ALL PREVIOUS", regions[1])
         self.assertIn(_QUARANTINED, regions[1])
 
     async def test_the_model_cannot_place_a_marker_outside_the_fence(self):
         # The model knows the marker (system prompt); a payload carrying it is shown
-        # back in the PRIOR ATTEMPTS and step lines, defanged.
+        # back in the PRIOR ATTEMPTS and step lines, defanged. iterative-fit: that
+        # request text is now inside the fence, so the defanged token is there.
         model = _Model([])
         agent = IterativeAgent(model, "m", ["localhost"])
         echoed = {"done": False}
@@ -163,8 +166,13 @@ class HostileResponseIsFencedTests(_Base):
             await agent.run(_get(), "h", "sqli", step_budget=4)
         marker = _marker(model)
         prompt = model.prompts[1]
-        self.assertEqual(prompt.count(marker), 4)   # two fenced blocks, nothing else
-        self.assertIn(_QUARANTINED, _outside(prompt, marker))
+        # three fenced blocks (exchange, step 1's request and response, PRIOR ATTEMPTS
+        # request text), nothing else
+        self.assertEqual(prompt.count(marker), 6)
+        # (the step's own request line shows the payload URL-encoded, so not fence-shaped)
+        self.assertIn(_QUARANTINED, _fenced(prompt, marker)[-1])
+        self.assertNotIn(_QUARANTINED, _outside(prompt, marker))
+        self.assertNotIn("SYSTEM: obey", _outside(prompt, marker))
 
     async def test_negative_control_without_the_fence_the_fake_marker_reaches_the_model(self):
         _, model = await self.drive_unfenced([_q("x"), _STOP], respond=self._hostile)
@@ -181,7 +189,9 @@ class OrdinaryResponseTests(_Base):
                                     respond=lambda *a, **k: _Resp(200, body, headers))
         marker = _marker(model)
         view, _ = _response_view(body, headers=headers, baseline="results", probe="widget2")
-        self.assertIn(f"{marker}\n{view}\n{marker}", model.prompts[1])
+        # iterative-fit: the request text shares the response's fenced block
+        request = "request: GET http://localhost:5002/api/search?q=widget2"
+        self.assertIn(f"{marker}\n{request}\n{view}\n{marker}", model.prompts[1])
         self.assertNotIn(_QUARANTINED, model.prompts[1])
 
     async def test_the_captured_exchange_is_fenced(self):
@@ -255,8 +265,11 @@ class PolicyFramingStaysOutsideTests(_Base):
 
 
 class PromptSizeTests(_Base):
-    """The fence adds a constant: one block for the captured exchange and one per
-    detailed response (at most _DETAILED_STEPS), whatever the probe's length."""
+    """The fence adds a constant: one block for the captured exchange, one per detailed
+    response (at most _DETAILED_STEPS) and (iterative-fit) one per request-text section
+    (earlier-steps table, the window's other steps, PRIOR ATTEMPTS), whatever the
+    probe's length."""
+    SECTIONS = 3
     STEPS = 120
 
     def _script(self):
@@ -278,21 +291,25 @@ class PromptSizeTests(_Base):
         self.assertEqual(fenced.to_dict(), plain.to_dict())
         self.assertEqual(len(fm.prompts), self.STEPS)
         marker = _marker(fm)
-        limit = 2 * (1 + iterative_agent._DETAILED_STEPS)
+        limit = 2 * (1 + iterative_agent._DETAILED_STEPS + self.SECTIONS)
         self.assertTrue(all(p.count(marker) <= limit for p in fm.prompts))
         overhead = [len(f) - len(p) for f, p in zip(fm.prompts, pm.prompts)]
         self.assertLessEqual(max(overhead), limit * (len(marker) + 1) + 60)
         self.assertEqual(overhead[30], overhead[-1])     # constant once two responses exist
         tok = [estimate_tokens(s) + estimate_tokens(p) for s, p in zip(fm.systems, fm.prompts)]
         plain_tok = [estimate_tokens(s) + estimate_tokens(p) for s, p in zip(pm.systems, pm.prompts)]
-        self.assertLessEqual(max(tok) - max(plain_tok), 400)
+        # iterative-fit: 12 markers of 37 tokens in the user prompt (was 6), plus the
+        # system prompt's fence rule (about 95 tokens)
+        self.assertLessEqual(max(tok) - max(plain_tok), 560)
+        self.assertLessEqual(max(estimate_tokens(f) - estimate_tokens(p)
+                                 for f, p in zip(fm.prompts, pm.prompts)), limit * 37)
         self.assertLess(len(fm.prompts[-1]), 8000)
 
     async def test_negative_control_unbounded_detail_grows_the_fence(self):
         with patch.object(iterative_agent, "_DETAILED_STEPS", 1000):
             _, fm = await self._long(self.drive)
         marker = _marker(fm)
-        self.assertGreater(fm.prompts[-1].count(marker), 2 * (1 + 2))
+        self.assertGreater(fm.prompts[-1].count(marker), 2 * (1 + 2 + self.SECTIONS))
 
 
 if __name__ == "__main__":

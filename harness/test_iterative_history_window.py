@@ -8,6 +8,7 @@ the step-25 prompt; with an unbounded window (the old render-every-step
 behaviour) it is not -- the negative control.
 """
 import itertools
+import re
 import unittest
 from unittest.mock import patch
 
@@ -115,12 +116,15 @@ class RenderHistoryTests(unittest.TestCase):
         self.assertIn("[step 20] FULL VIEW 20", text)
         self.assertNotIn("[step 12] GET", text)              # folded into the table
         # 12 earlier steps, three outcomes -> three rows, counted, last value kept
-        self.assertIn("mutate | query:q | HTTP 200 | x4 (step 3-12) | \"v12\"", text)
-        self.assertEqual(text.count("mutate | query:q |"), 3)
+        # (iterative-fit: the knob and value, request text, are in a block of their own)
+        self.assertIn("r3 | mutate | HTTP 200 | x4 (step 3-12)\n", text)
+        self.assertIn('r3 | query:q | "v12"\n', text)
+        self.assertEqual(text.count("| mutate | HTTP"), 3)
+        self.assertEqual(text.count("| query:q |"), 3)
 
     def test_summary_rows_are_capped(self):
         text = _render_history(self._entries(60, outcome=lambda i: f"HTTP {i}"), window=8)
-        rows = [ln for ln in text.splitlines() if ln.startswith("mutate | query:q |")]
+        rows = [ln for ln in text.splitlines() if re.match(r"r\d+ \| mutate \|", ln)]
         self.assertEqual(len(rows), _SUMMARY_MAX_ROWS)
         self.assertIn(f"(+{52 - _SUMMARY_MAX_ROWS} older rows covering", text)
 
