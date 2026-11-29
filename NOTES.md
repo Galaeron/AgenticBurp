@@ -18,9 +18,9 @@ In progress when this was written (worktrees `.claude/worktrees/de-*`, branches 
 SAML signature acceptance, JNDI OOB, server-side prototype pollution, then CWE ids. Each writes
 `.test-work/<batch>-20261129/HANDOFF.md`; review, merge `--no-ff`, run full, push.
 
-Verification: full exit 0 at `6eb849b` (harness 7755, native 38, evaluation 452, integrity 60), local
-Python 3.13 venv `/home/user/.venv-agb`. Full on `64fc0f3` and later: not yet recorded here. CI on
-Windows: check runs after 350 (351-354 were running).
+Verification: full exit 0 at `edba300` (harness 7787 / 8 skips, native 38, evaluation 452 / 18,
+integrity 60) and at `6eb849b` (harness 7755), local Python 3.13 venv `/home/user/.venv-agb`.
+CI (Windows 3.14 full suite, Java, audit): runs 350-356 green through `edba300`.
 
 Next:
 1. Finish, review and merge the four deep-eye batches; full suite; check CI; update this file.
