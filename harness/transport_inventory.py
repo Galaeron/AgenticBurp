@@ -165,6 +165,12 @@ TRANSPORT_SITES: tuple[TransportSite, ...] = (
                   note="ARC-9 sibling of api_surface_discovery.py (_ProbeMixin): every probe goes "
                        "through run_context.executor().execute, or through transport_for for a "
                        "standalone caller (scope, budget and the connect-time pin apply)."),
+    TransportSite("js_api_harvest.py", CHANNEL_HTTP, SCOPE_TARGET, ROUTING_EXECUTOR,
+                  owner="spa-crawl (driver_capture.api_harvest)",
+                  constructs_client=False,
+                  note="lazy-chunk fetches and one GET probe per bundle-named API candidate, "
+                       "all through run_context.target_transport().execute (scope, gate, "
+                       "budget, pins); refuses without a run, active_enabled or scope."),
     TransportSite("crawler.py", CHANNEL_HTTP, SCOPE_TARGET, ROUTING_EXECUTOR,
                   owner="astra-identity (T03/T08)",
                   constructs_client=False,

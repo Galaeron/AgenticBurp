@@ -169,6 +169,11 @@ class SpaCrawlResult:
     click_skips: list[dict] = field(default_factory=list)
     click_calls: list[tuple] = field(default_factory=list)
     click_stopped_by: str = ""
+    # driver_capture.api_harvest: the same-origin scripts the crawl loaded, as
+    # [(URL, body)] (crawl_spa(api_scripts=True); dropped once harvested), and
+    # js_api_harvest's stats (HarvestResult.stats()).
+    scripts: list = field(default_factory=list, repr=False)
+    api_harvest: dict = field(default_factory=dict)
 
     def skip(self, reason: str) -> None:
         self.skipped[reason] = self.skipped.get(reason, 0) + 1
