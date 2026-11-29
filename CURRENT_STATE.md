@@ -1,4 +1,4 @@
-# Current state — 2026-11-26 (earlier states: git history of this file)
+# Current state — 2026-11-29 (earlier states: git history of this file)
 
 ## Branch and base
 - `main` holds, merged in this order on 2026-11-26 (owner's OK): #31 (r11 post-mortem docs), #32 (r11
@@ -6,12 +6,14 @@
   chain, OPS-5 engagement stores, ARC-9 orchestrator split), #35 (wave 6: ARC-9 module splits) and
   #36 (OPS-1 follow-up: the lock clears pip-audit; four tornado ids allowlisted to 2027-01-31).
   Base before them: `0fb8cd5a` (PR #30, 2026-11-17). Owner decisions each PR lists stay open.
-- Audit and program: `reviews/2026-11-19-principal-audit/REMEDIATION_BACKLOG.md`;
-  `.test-work/audit-fix-20261120/PROGRAM.md` and one `<batch>/HANDOFF.md` per batch (main checkout,
-  untracked). What changed, by ID: [CHANGELOG.md](CHANGELOG.md) (Unreleased).
-- Not on main: `feat/scoreboard-scorer-20261116`, `fcb96d62` (rejected), `WorkingSunday`,
-  `main-checkout-snapshot-20261101` (about 70 files nowhere else; split it per
-  docs/I01_CANDIDATE_MANIFEST_2026-10-17.md) and the `origin/vibe/*` branches.
+- Branch `ccr-66c758a5-7lmduz` (no PR yet) = main `c1d0db3` + the ARTEX and deep-eye borrow batches
+  (plans `.test-work/artex-borrow-20261126/`, `artex-borrow-2-20261128/`, `deep-eye-borrow-20261129/`;
+  a HANDOFF.md per batch; the merge onto ARC-9: `integrate-main-20261128/`). New behaviour is off by
+  default except the iterative agent's policy framing, fences and context fit.
+- Audit and program: `reviews/2026-11-19-principal-audit/REMEDIATION_BACKLOG.md`,
+  `.test-work/audit-fix-20261120/PROGRAM.md` (main checkout, untracked); by ID: [CHANGELOG.md](CHANGELOG.md).
+- Not on main: `feat/scoreboard-scorer-20261116`, `fcb96d62` (rejected), `WorkingSunday`, `origin/vibe/*`,
+  `main-checkout-snapshot-20261101` (~70 files nowhere else; split per docs/I01_CANDIDATE_MANIFEST_2026-10-17.md).
 - The main checkout (`reconciliation-backlog`) has many uncommitted files, including its own
   `NOTES.md`, `CLAUDE.md`, `AGENTS.md` and `CURRENT_STATE.md`. Leave them; reconcile on merge.
 
@@ -34,20 +36,13 @@
   (`tools/backlog_index.py`). What is redacted before a model call: USER_MANUAL section 5.
 
 ## Verification (system Python 3.14.7; CI runs 3.14)
-- This branch (e1), 2026-11-23: smoke exit 0 (241 tests, coverage gate passed); precondition 74 OK;
-  the 8 new doc checks and 10 neighbouring modules OK (one process each); evaluation_integrity 60 OK.
-  The full suite was not run locally (CI runs it once on the PR).
-- Integration tip `6fe5538c`: a gate run (smoke, precondition, per-module sweep, pytest-native, Java)
-  was in progress when this was written; its result is not recorded here. Per-batch gates are in the
-  HANDOFFs and are reported, not re-run: smoke 182 to 241, precondition 74; Java 417 tests, 0 failures
-  (c3, JDK 17, Gradle 8.7 offline). Historical: PR #30 full suite green on 3.14 (CI).
-- #36, 2026-11-26, Python 3.14.6 with its lock: `pip check` OK; the blocking audit step as ci.yml runs
-  it exits 0 (4 ignored); smoke and precondition (74) exit 0; 12 modules on the bumped packages OK.
+- `ccr-66c758a5-7lmduz`, cloud container, Python 3.13.18 venv (requirements.lock + playwright 1.63.0):
+  full exit 0 at `cac35a3` (harness 7673) and `6eb849b` (harness 7755 / 8 skips, native 38, evaluation
+  452 / 18, integrity 60); later tips: NOTES.md. CI (Windows 3.14): run 349 failed on a test_idle_review
+  timing race, fixed in `074547b`; run 350 green. main's own gates (#31-#36): git history of this file.
 - Not verified: the clean-machine first-run walk-through (DOC-3), `.[dev]` in a clean venv, loading the jar in Burp, TOK-3's live yield over five repeats.
-- Verify in an in-repo worktree, `PYTHONPATH=<worktree>`, system Python (not `.venv-rationalisation`);
-  Defender deletes `file_upload_agent.py` under %TEMP%. Java: in `burp-extension/`, `gradle
-  --gradle-user-home <main>/.audit-external/gradle-cache --offline --no-daemon clean test shadowJar`,
-  `JAVA_HOME` at `.audit-external/toolchains/jdk17`.
+- Verify in an in-repo worktree, `PYTHONPATH=<worktree>`, system Python (not `.venv-rationalisation`); Defender deletes `file_upload_agent.py` under %TEMP%.
+  Java: in `burp-extension/`, `gradle --gradle-user-home <main>/.audit-external/gradle-cache --offline --no-daemon clean test shadowJar`, `JAVA_HOME` `.audit-external/toolchains/jdk17`.
 
 ## Live runs (owned Juice Shop on 127.0.0.1:3002 only; sqlmap only from `harness/sqlmap:1.10.9`)
 - r11 (job d157da1bd9fd on `0fb8cd5a`, gpt-oss-20b, :3002, 2026-11-17/18): 23.1 h, 282,316 requests,
@@ -64,11 +59,10 @@
    `GatedAsyncClient` (d2); the library-only modules of ARC-10 (wire in, move or delete); `fail_open_mode:
    curated` needs a GAP-1 recall comparison (b2); pacer defaults (O11); the Burp plane's request budget
    (c3); smoke policy for slow loopback modules (d3); tag audit `needs: full` and an allowlist lifetime (b3).
-2. WSTG review: INJT-14 has no row, ATHN-04 no bypass leg, WG-4 needs an owner decision, WG-5 a mail
+2. WSTG review: INJT-14 has no row, ATHN-04's bypass leg is the SAML batch, WG-4 needs a decision, WG-5 a mail
    sink (backlog WG-*). R11-7b (live trial) remains; R11-8 is still `[ ]` though its sub-items are done.
-3. Owner review of `8040dbf5` (policy reads a decoded NUL both ways). r6 follow-ups (coverage-drive time, end-of-run accounting, passive proofs with artifact ids; briefs
-   T1-T6 in `.test-work/r5-r6-detection-analysis-20261109/ANALYSIS.md`); sqlmap rows keep confirmed=True
-   for stop logic; a resumed journal can skip the query probe; skipped keys advance the lower-tier rotation.
+3. Owner review of `8040dbf5` (policy reads a decoded NUL both ways). r6 follow-ups (briefs T1-T6, `.test-work/r5-r6-detection-analysis-20261109/ANALYSIS.md`);
+   sqlmap rows keep confirmed=True for stop logic; a resumed journal can skip the query probe; skipped keys advance the lower-tier rotation.
 4. Owner: SESS-05 drives the csrf leg (0.4 observation without a browser PoC; replays need
    `allow_mutating_replay`). Keep it, or set the row back to manual.
 5. Proof/issue dedup (owner, 2026-10-28): one vulnerability, one proof, keyed on host, mechanism,
@@ -76,6 +70,9 @@
 6. Coverage drive: request-level legs never credit per-parameter siblings; registry-covered copies with
    0 sends never conclude. `redact_headers` has no X-CSRF-Token entry; `harness/active_verification.py`
    falls back to llama3.1:8b. Code review 02 residuals: docs/CODE_REVIEW_02_TRIAGE_2026-10-19.md.
+7. Borrow branch: no live run of any batch (Juice Shop: `coverage_drive_workers` 4 vs 1, `click_explore`,
+   `api_harvest`); discovery's soft-404 comparison keeps a path the SPA shell names; open owner questions
+   are in each batch HANDOFF. deep-eye batches (CWE ids, JNDI OOB, prototype pollution, SAML): NOTES.md.
 
 ## Owner decisions in force (detail: the triage docs, the batch HANDOFFs)
 - `/analyze`: one shared pile per site; `engagement_id` names a pile. Stored SSTI opt-in (`{ssti: 2}`).
@@ -93,6 +90,9 @@
   behind `active_enabled`, `allow_mutating_replay`, the per-check ceilings and `max_burst_size`.
 - Audit batches: no `discovery_enabled` flag (a1); `allow_cloud_models` false, fallback 4096 (a3);
   `runs.max_requests` 100000 (b1); sqlmap "not injectable" stays unverified (a2).
+- 2026-11-29: with `transport.backoff` on, a 503 pauses the whole origin; the assessment label is
+  product-neutral; iterative step lines are fenced and prompts fit the window; harvest rejects seed
+  discovery. No silent LLM fallback, so ARTEX-style failover is not adopted.
 
 ## Working rules
 - Follow AGENTS.md; never read answer keys, blind labels or blind-target code. Preserve prior edits;

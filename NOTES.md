@@ -1,21 +1,31 @@
 # Session handoff (overwrite at the end of each session; 40 lines at most)
 
-## 2026-11-26: merge the r11 and principal-audit stack to main
-Branch `ccr-eb5addff-9zxd82` (PR #36) on `integrate/audit-fixes-g-20261124` (PR #35's tip `6031d704`).
+## 2026-11-29: ARTEX and deep-eye borrow batches on `ccr-66c758a5-7lmduz` (no PR yet)
+Base: main `c1d0db3` (#36). Plans: `.test-work/artex-borrow-20261126/PLAN.md`,
+`artex-borrow-2-20261128/PLAN.md`, `deep-eye-borrow-20261129/PLAN.md`; one HANDOFF.md per batch.
 
-Done:
-- CI was green on #31 to #35 (full suite, Java, advisory pip-audit). The main-only
-  `dependency-audit-blocking` job (OPS-1) had never run; pip-audit found 29 known vulnerabilities in
-  8 lock packages. #36 bumps them within mitmproxy 12.3.1's caps and allowlists the four tornado ids
-  fixed only in 6.6+ (mitmproxy caps tornado<=6.5.10; the harness runs mitmdump, no tornado server).
-- Merge order: #31, #32, #33, #34, #35, #36, each retargeted to `main` after the one before merged.
-  The pushes for #33 to #35 fail only the blocking audit job; #36's push is the first that passes it.
+Merged (all off by default unless noted):
+- Pass 1: coverage drive worker pool (`engagement.coverage_drive_workers`, 1); click exploration
+  (`driver_capture.click_explore`); harness refusals framed as policy (on); evidence re-hashed on
+  every read (on). Ported onto ARC-9 in `integrate-main-20261128/`.
+- Pass 2: host backoff, retries, per-origin cap, assessment User-Agent (`transport.*`); iterative
+  prompt fence (on); JS bundle API harvesting (`driver_capture.api_harvest`); model-call recorder
+  (`ollama.record`).
+- Owner follow-ups 2026-11-29: neutral label; step-line fence and context fit (on); harvest rejects
+  seed SurfaceDiscovery; test_idle_review timing race fixed (`074547b`).
 
-Next (owner):
-1. Check main's CI on #36's merge commit (full suite and `dependency-audit-blocking`).
-2. The owner decisions #33, #34 and #35 list (CURRENT_STATE.md open work 0 and 1).
-3. Before 2027-01-31: drop or renew the tornado entries in `.github/pip-audit-allowlist.toml`.
+In progress when this was written (worktrees `.claude/worktrees/de-*`, branches `de-*` at `0ab5ef6`):
+SAML signature acceptance, JNDI OOB, server-side prototype pollution, then CWE ids. Each writes
+`.test-work/<batch>-20261129/HANDOFF.md`; review, merge `--no-ff`, run full, push.
 
-Not verified: the full suite on #36 locally (its CI runs it); the clean-machine first run (DOC-3).
+Verification: full exit 0 at `6eb849b` (harness 7755, native 38, evaluation 452, integrity 60), local
+Python 3.13 venv `/home/user/.venv-agb`. Full on `64fc0f3` and later: not yet recorded here. CI on
+Windows: check runs after 350 (351-354 were running).
 
-Edit the backlog through `docs/IMPROVEMENT_BACKLOG_ARCHIVE.md`, then `python tools/backlog_index.py --write`.
+Next:
+1. Finish, review and merge the four deep-eye batches; full suite; check CI; update this file.
+2. Owner: open PR from this branch to main? Questions per batch HANDOFF; question 6 (recordings under
+   the engagement directory) is unanswered.
+3. Live Juice Shop run (owner's machine, :3002): workers 4 vs 1, click_explore, api_harvest on.
+
+Not verified: any live run, real model, Java build on this branch locally (CI builds it).
