@@ -272,6 +272,11 @@ secrets and PII in captured traffic; it does not redact anything.
   LUKS) that also covers wherever you keep engagement exports. Log messages and
   the evidence objects stored for an observation go through the same sanitiser,
   but nothing else is redacted at rest.
+- **Model-call recordings (off).** `ollama.record.enabled: true` (config.local.yaml only)
+  writes every model call's messages and reply to `harness/llm-recordings/<run_id>.jsonl`
+  (git-ignored, files 0600). The texts are the redacted prompts above, redacted again;
+  no request header is written, but personal data and unlisted secrets the model saw are
+  in the file. Delete the directory with the engagement's other data.
 - **One store per engagement (OPS-5).** Set `HARNESS_ENGAGEMENT_ID` (for example
   `$env:HARNESS_ENGAGEMENT_ID = "acme-2026"`) before starting the server or a run,
   and that process stores into its own `harness/engagements/<key>/` directory

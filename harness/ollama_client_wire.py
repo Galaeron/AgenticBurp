@@ -198,12 +198,13 @@ def parse_backend_settings(api=None, max_output_tokens=None, reasoning_effort=No
 def backend_options(ollama_config: dict | None) -> dict:
     """The backend keyword arguments for OllamaClient(...) from a config's `ollama`
     block, so every construction site passes the same keys (SEC-1 added
-    allow_cloud_models: every client refuses cloud models unless it is true)."""
+    allow_cloud_models: every client refuses cloud models unless it is true; `record`
+    is the opt-in model-call recorder, harness/llm_recorder.py)."""
     cfg = ollama_config or {}
     return {"api": cfg.get("api"), "max_output_tokens": cfg.get("max_output_tokens"),
             "reasoning_effort": cfg.get("reasoning_effort"),
             "allow_cloud_models": cfg.get("allow_cloud_models"),
-            "rate_limit": cfg.get("rate_limit")}
+            "rate_limit": cfg.get("rate_limit"), "record": cfg.get("record")}
 
 
 def backend_setting(ollama_config: dict | None) -> dict:

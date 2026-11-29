@@ -115,6 +115,24 @@ ollama:
     burst_calls: 10
     calls_per_minute: 10
     max_wait_seconds: 300
+  # Model-call recording (harness/llm_recorder.py), OFF. Turn it on only in
+  # config.local.yaml, to diagnose a model miss or compare models. Each call
+  # (local client and any remote coordinator/critique provider) is appended to
+  # <directory>/<run_id>.jsonl: run id, model_stage, provider, model, the messages
+  # as sent (already redacted by name, USER_MANUAL section 5, and redacted again),
+  # the reply (never a reasoning trace), tokens, latency, outcome, error class and
+  # truncation flags. No request header is recorded. A record is cut to
+  # max_call_bytes and a run file stops at max_run_bytes, both marked. Writes run
+  # on a background thread; a full queue or a disk error drops the record, never
+  # the call. bodies: false keeps the metadata and sizes without the texts.
+  # The files hold captured target content: the directory is git-ignored and
+  # created 0700, files 0600. A relative directory is taken from the repo root.
+  record:
+    enabled: false
+    directory: "harness/llm-recordings"
+    bodies: true
+    max_call_bytes: 262144
+    max_run_bytes: 67108864
 
 # Context-window budget for agent and critique prompts (harness/prompt_budget.py).
 # TOK-4: the context is the window the model's server reports before each
