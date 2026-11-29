@@ -132,6 +132,9 @@ class _IdentityRouter:
         # crawl_spa(declared_views=...): the run origin's script bodies, for the
         # router config they declare. None (the default) keeps none.
         self.script_bodies: list[str] | None = None
+        # crawl_spa(api_scripts=True) (driver_capture.api_harvest): the same scripts,
+        # under the same bounds, as (URL, body) for js_api_harvest. None keeps none.
+        self.script_sources: list[tuple[str, str]] | None = None
         self._scripts_kept = 0
         self._script_bytes_kept = 0
         # Each script URL is kept once: a probe loads the app as a new document,
@@ -277,7 +280,8 @@ class _IdentityRouter:
                         and len(self.obs.navigation_bodies) < _MAX_NAVIGATION_BODIES):
                     self.obs.navigation_bodies.append(
                         bytes(response.content[:_NAVIGATION_BODY_BYTES]).decode("utf-8", "replace"))
-                if (self.script_bodies is not None and (resource_type or "").lower() == "script"
+                if ((self.script_bodies is not None or self.script_sources is not None)
+                        and (resource_type or "").lower() == "script"
                         and 200 <= response.status_code < 300
                         and self._scripts_kept < _bd._MAX_SCRIPT_BODIES
                         and url not in self._script_urls
@@ -287,7 +291,11 @@ class _IdentityRouter:
                         self._script_urls.add(url)
                         self._scripts_kept += 1
                         self._script_bytes_kept += len(kept)
-                        self.script_bodies.append(kept.decode("utf-8", "replace"))
+                        text = kept.decode("utf-8", "replace")
+                        if self.script_bodies is not None:
+                            self.script_bodies.append(text)
+                        if self.script_sources is not None:
+                            self.script_sources.append((url, text))
                 await route.fulfill(status=response.status_code, headers=fulfilled,
                                     body=response.content)
                 return

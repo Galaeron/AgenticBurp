@@ -367,6 +367,8 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     "driver_capture.file_uploads",
     # Click exploration clicks page controls in the browser -- active traffic.
     "driver_capture.click_explore",
+    # JS API harvest fetches lazy chunks and probes the API paths the bundles name.
+    "driver_capture.api_harvest",
 )
 
 # Profiles whose entire purpose is "no active target traffic" and which

@@ -380,6 +380,24 @@ driver_capture:
   max_clicks_per_view: 8
   max_clicks: 60
   click_seconds: 120
+  # JS API harvest (needs spa_navigation; harness/js_api_harvest.py): read the
+  # server API paths, and the input names their call sites build (a literal query,
+  # a params/data/body object), from the crawl's same-origin scripts, and fetch
+  # the lazy chunks a bundler runtime declares (webpack chunk map, Vite deps) that
+  # no visited view loaded: GET, same origin, in scope, at most
+  # api_harvest_max_chunks files and api_harvest_max_chunk_bytes bytes in all.
+  # Each GET candidate is probed ONCE as the crawling identity, at most
+  # api_harvest_max_probes, and kept only when its answer says the route exists
+  # (2xx non-HTML, or 401/403) -- it then joins the captures. A write-method call
+  # site is listed, never sent. api_harvest_infer_required: on a 400/422 that
+  # names a missing field, retry the GET with it (at most twice per candidate).
+  # Sends need validators.active_enabled; everything goes through the run's
+  # transport (scope, gate, budget). DEFAULT OFF (it sends traffic).
+  api_harvest: false
+  api_harvest_max_chunks: 40
+  api_harvest_max_chunk_bytes: 10000000
+  api_harvest_max_probes: 60
+  api_harvest_infer_required: false
 
 # Cross-site browser PoC for CSRF confirmation -- LB-5 (harness/browser_driver.py
 # PlaywrightDriver.cross_site_submit + harness/validators/csrf_validator.py).

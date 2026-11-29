@@ -123,6 +123,29 @@ def _click_kwargs(capture_config) -> dict:
     return {"clicks_per_view": per_view, "max_clicks": total, "click_seconds": seconds}
 
 
+def _harvest_kwargs(capture_config) -> dict:
+    """crawl_spa keeps its scripts for js_api_harvest (driver_capture.api_harvest),
+    passed only when on (off, the default, keeps the call as it was)."""
+    return {"api_scripts": True} if capture_config.get("api_harvest", False) else {}
+
+
+async def _harvest_crawl(crawl, base_url, run_context, role, capture_config) -> None:
+    """driver_capture.api_harvest: API paths and input names in the crawl's scripts
+    and in the lazy chunks their bundler runtime declares, each GET candidate probed
+    once through the run's transport (js_api_harvest). A candidate whose answer says
+    the route exists joins the crawl's captures, so it is bound to the crawling
+    identity and reaches the engagement like any browser capture."""
+    from harness import js_api_harvest
+    try:
+        harvest = await js_api_harvest.harvest_crawl(
+            crawl, start_url=base_url, run_context=run_context,
+            headers=role.norm_headers(), capture_config=capture_config)
+    except Exception as exc:  # discovery bookkeeping never sinks the build
+        crawl.errors.append(f"api harvest failed: {type(exc).__name__}")
+        return
+    crawl.exchanges.extend(harvest.exchanges)
+
+
 def _mine_capture_routes(routes, exchange) -> None:
     """Route links in a supplied capture's HTML document or script body."""
     body = exchange.response_body or ""
@@ -237,11 +260,15 @@ async def build_engagement(
                             extra_views=extra_views,
                             **_probe_kwargs(capture_config),
                             **_click_kwargs(capture_config),
+                            **_harvest_kwargs(capture_config),
                             # File inputs: a benign file attached, the upload held
                             # and captured (driver_capture.file_uploads; off).
                             **({"file_uploads": True, "max_uploads": max(
                                 0, int(capture_config.get("max_uploads", 4)))}
                                if capture_config.get("file_uploads", False) else {}))
+                        if _harvest_kwargs(capture_config):
+                            await _harvest_crawl(crawl, base_url, run_context, role,
+                                                 capture_config)
                         supplied.extend(crawl.exchanges[:200 - len(supplied)])
                         _collect_spa_routes(client_routes, crawl)
                         spa_views.append({"principal": role.principal_id(),
@@ -260,6 +287,9 @@ async def build_engagement(
                                               "click_stopped_by": getattr(
                                                   crawl, "click_stopped_by", "")}
                                              if _click_kwargs(capture_config) else {}),
+                                          **({"api_harvest": dict(getattr(crawl, "api_harvest", {})
+                                                                  or {})}
+                                             if _harvest_kwargs(capture_config) else {}),
                                           "stopped_by": crawl.stopped_by})
                         seed_errors.extend("browser spa crawl: " + e for e in crawl.errors)
                         continue

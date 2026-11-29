@@ -771,7 +771,7 @@ class PlaywrightDriver:
                         declared_views: int = 0, route_probes: int = 0,
                         file_uploads: bool = False, max_uploads: int = 4,
                         clicks_per_view: int = 0, max_clicks: int = 0,
-                        click_seconds: float = 120.0,
+                        click_seconds: float = 120.0, api_scripts: bool = False,
                         deadline: float | None = None):
         """`capture_requests` across the app's client-side views: load `url`, then
         follow the in-app links and router targets the rendered DOM exposes
@@ -794,7 +794,9 @@ class PlaywrightDriver:
         controls that are not links and do not look destructive or state-changing
         (spa_navigation.crawl_views, _click_control), within `click_seconds` of
         the first click; reads they fire take this same router, and every write
-        they fire is held, never sent. Returns a `spa_navigation.SpaCrawlResult`."""
+        they fire is held, never sent. `api_scripts` keeps the same-origin scripts
+        as `result.scripts` [(URL, body)] for js_api_harvest. Returns a
+        `spa_navigation.SpaCrawlResult`."""
         from harness.spa_navigation import (CLICK_CANDIDATES_JS, LINK_TARGETS_JS, SpaCrawlResult,
                                             ViewRefused, crawl_views, describe_error)
         effective_scope = scope if scope is not None else ScopePolicy(
@@ -815,6 +817,7 @@ class PlaywrightDriver:
                                  label="browser_driver.crawl_spa")
         if declared_views > 0 or route_probes > 0:
             router.script_bodies = []
+        router.script_sources = [] if api_scripts else None
         timeout_ms = self.launch_timeout_ms
         try:
             async with async_playwright() as p:
@@ -937,7 +940,7 @@ class PlaywrightDriver:
                                 wait_ms=wait_ms)
 
                     adapter = _UploadAdapter() if file_uploads else _Adapter()
-                    return await crawl_views(
+                    result = await crawl_views(
                         adapter, url, in_scope=effective_scope.in_scope,
                         max_views=max_views, max_depth=max_depth, max_captured=max_captured,
                         extra_views=extra_views, declared_views=max(0, int(declared_views)),
@@ -947,6 +950,8 @@ class PlaywrightDriver:
                         max_clicks=max(0, int(max_clicks)),
                         click_seconds=max(0.0, float(click_seconds)),
                         cancel=cancel, budget=budget, deadline=deadline)
+                    result.scripts = list(router.script_sources or [])
+                    return result
                 finally:
                     if context is not None:
                         await _close_context(context)
