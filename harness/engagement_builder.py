@@ -129,12 +129,14 @@ def _harvest_kwargs(capture_config) -> dict:
     return {"api_scripts": True} if capture_config.get("api_harvest", False) else {}
 
 
-async def _harvest_crawl(crawl, base_url, run_context, role, capture_config) -> None:
+async def _harvest_crawl(crawl, base_url, run_context, role, capture_config):
     """driver_capture.api_harvest: API paths and input names in the crawl's scripts
     and in the lazy chunks their bundler runtime declares, each GET candidate probed
     once through the run's transport (js_api_harvest). A candidate whose answer says
     the route exists joins the crawl's captures, so it is bound to the crawling
-    identity and reaches the engagement like any browser capture."""
+    identity and reaches the engagement like any browser capture. Returns the
+    HarvestResult (None when it failed): its rejected and unprobed GET candidates
+    become discovery seeds (_harvest_seeds)."""
     from harness import js_api_harvest
     try:
         harvest = await js_api_harvest.harvest_crawl(
@@ -142,8 +144,27 @@ async def _harvest_crawl(crawl, base_url, run_context, role, capture_config) -> 
             headers=role.norm_headers(), capture_config=capture_config)
     except Exception as exc:  # discovery bookkeeping never sinks the build
         crawl.errors.append(f"api harvest failed: {type(exc).__name__}")
-        return
+        return None
     crawl.exchanges.extend(harvest.exchanges)
+    return harvest
+
+
+def _harvest_seeds(harvests, base_url, run_context, scope, capture_config) -> dict:
+    """crawl_roles kwargs that hand the harvest's rejected and unprobed GET
+    candidates to SurfaceDiscovery as seed paths (owner, 2026-11-29), so its own
+    probing, status rules and recursion decide them. Same origin, in the run's
+    and the engagement's scope, at most api_harvest_max_seeds. Empty when the
+    harvest did not run or left nothing to seed."""
+    from harness import js_api_harvest
+    if not harvests or run_context is None:
+        return {}
+    config = js_api_harvest.HarvestConfig.from_capture_config(capture_config)
+    paths, prior = js_api_harvest.discovery_seeds(
+        harvests, base_url=base_url, max_seeds=config.max_seeds,
+        in_scope=lambda url: run_context.scope.in_scope(url) and scope.in_scope(url))
+    if not paths:
+        return {}
+    return {"harvest_seed_paths": paths, "harvest_responses": prior}
 
 
 def _mine_capture_routes(routes, exchange) -> None:
@@ -234,6 +255,7 @@ async def build_engagement(
     client_routes = ClientRouteMap()
     capture_config = driver_capture_config or {}
     supplied = list(seed_exchanges or [])[:200]
+    harvests = []
     if capture_config.get("enabled", False):
         if run_context is None:
             seed_errors.append("browser capture skipped: owning RunContext required")
@@ -267,8 +289,10 @@ async def build_engagement(
                                 0, int(capture_config.get("max_uploads", 4)))}
                                if capture_config.get("file_uploads", False) else {}))
                         if _harvest_kwargs(capture_config):
-                            await _harvest_crawl(crawl, base_url, run_context, role,
-                                                 capture_config)
+                            harvest = await _harvest_crawl(crawl, base_url, run_context, role,
+                                                           capture_config)
+                            if harvest is not None:
+                                harvests.append(harvest)
                         supplied.extend(crawl.exchanges[:200 - len(supplied)])
                         _collect_spa_routes(client_routes, crawl)
                         spa_views.append({"principal": role.principal_id(),
@@ -381,6 +405,7 @@ async def build_engagement(
         **({"discovery_recursion_depth": discovery_recursion_depth,
             "discovery_recursion_max_requests": discovery_recursion_max_requests}
            if discovery_recursion_depth > 0 and discovery_recursion_max_requests > 0 else {}),
+        **_harvest_seeds(harvests, base_url, run_context, scope, capture_config),
     )
 
     state = engagement.EngagementState(host=host or _host_of(base_url))

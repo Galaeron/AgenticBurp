@@ -62,6 +62,7 @@ class HarvestConfig:
     max_chunk_bytes: int = 10_000_000
     max_probes: int = 60
     infer_required: bool = False
+    max_seeds: int = 60
 
     @classmethod
     def from_capture_config(cls, capture_config: dict | None) -> "HarvestConfig":
@@ -72,7 +73,8 @@ class HarvestConfig:
                        max_chunk_bytes=max(0, int(raw.get("api_harvest_max_chunk_bytes",
                                                           10_000_000))),
                        max_probes=max(0, int(raw.get("api_harvest_max_probes", 60))),
-                       infer_required=bool(raw.get("api_harvest_infer_required", False)))
+                       infer_required=bool(raw.get("api_harvest_infer_required", False)),
+                       max_seeds=max(0, int(raw.get("api_harvest_max_seeds", 60))))
         except (TypeError, ValueError):
             return cls()
 
@@ -255,6 +257,39 @@ def _webpack_files(body: str) -> list[tuple[str, str | None]]:
             if pieces:
                 files.append(("".join(pieces), public))
     return files
+
+
+_WEBPACK_PUBLIC_ANY = re.compile(r"""(?:\b__webpack_require__\.p|\b__webpack_public_path__)\s*=\s*(""" + _STR + r""")""")
+
+
+def asset_folders(body: str, script_url: str, chunks=()) -> set[str]:
+    """Normalized paths of the folders a bundle serves its files from: the
+    script's own folder, each webpack public path (`X.p` of a chunk runtime,
+    `__webpack_require__.p`, `__webpack_public_path__`; "auto" is the script's
+    folder) and the folder of every chunk file it declares (`chunks`, resolved;
+    this covers Vite's base). An asset folder is not an API route, so none of
+    them is a harvest candidate. "/" is never one."""
+    from harness.engagement import normalize_path
+    text = (body or "")[:_MAX_BODY_SCAN]
+    urls = [urljoin(script_url, ".")]
+    publics = [_unquote(m.group(1)) for m in _WEBPACK_PUBLIC_ANY.finditer(text)]
+    for m in _WEBPACK_U.finditer(text):
+        name = m.group(1) or m.group(5)
+        pm = re.search(_PUBLIC_PATH.format(var=re.escape(name), str=_STR), text) if name else None
+        if pm:
+            publics.append(_unquote(pm.group(1)))
+    urls.extend(urljoin(script_url, p) for p in publics if p not in ("", "auto"))
+    urls.extend(urljoin(c, ".") for c in chunks or ())
+    origin = f"{urlsplit(script_url).scheme}://{urlsplit(script_url).netloc}"
+    out = set()
+    for url in urls:
+        parts = urlsplit(url)
+        if f"{parts.scheme}://{parts.netloc}" != origin:
+            continue
+        folder = normalize_path(parts.path or "/")
+        if folder != "/":
+            out.add(folder)
+    return out
 
 
 def _vite_files(body: str) -> list[str]:
@@ -507,6 +542,14 @@ class HarvestResult:
     exchanges: list = field(default_factory=list)
     refused: str = ""                                      # why nothing was sent
     stopped_by: str = ""
+    # GET candidates for SurfaceDiscovery (discovery_seeds): probed and not kept
+    # ("rejected"), or never probed because max_probes was reached ("unprobed").
+    seed_candidates: list = field(default_factory=list)    # {"path", "why"}
+    # The answer to a rejected probe that sent no query, with the session and
+    # headers it was sent with, so discovery can read it instead of re-sending
+    # the identical GET (SurfaceDiscovery prior_responses).
+    seed_responses: list = field(default_factory=list)
+    asset_folders: list = field(default_factory=list)      # excluded from candidates
 
     def skip(self, reason: str) -> None:
         self.chunk_skips[reason] = self.chunk_skips.get(reason, 0) + 1
@@ -519,6 +562,8 @@ class HarvestResult:
                 "verified": [p["path"] for p in self.probes if p.get("kept")][:100],
                 "probes": list(self.probes)[:100],
                 "write_candidates": list(self.write_candidates)[:50],
+                "discovery_seed_candidates": len(self.seed_candidates),
+                "asset_folders": list(self.asset_folders)[:50],
                 "refused": self.refused, "stopped_by": self.stopped_by}
 
 
@@ -631,7 +676,13 @@ async def harvest(sources, *, start_url: str, run_context, headers: dict | None 
                 queue.append(more)
                 result.chunks_declared += 1
 
-    # 2. Candidates from every body.
+    # 2. Candidates from every body. The bundle's asset folders (public path,
+    # script and chunk folders) are not API routes and never candidates.
+    folders: set[str] = set()
+    for url, body in bodies:
+        folders |= asset_folders(body, url, chunk_urls(body, url))
+    result.asset_folders = sorted(folders)
+    exclude = set(exclude or ()) | folders
     merged: dict[tuple, ApiCandidate] = {}
     for url, body in bodies:
         for cand in api_candidates(body, url, origin=origin, exclude=exclude):
@@ -657,6 +708,7 @@ async def harvest(sources, *, start_url: str, run_context, headers: dict | None 
         if probes >= config.max_probes:
             result.stopped_by = "max_probes"
             break
+        sent_before = probes
         names = list(cand.query_names)
         entry = {"path": cand.path, "names": list(names), "status": None, "kept": False,
                  "reason": "", "inferred": []}
@@ -690,11 +742,20 @@ async def harvest(sources, *, start_url: str, run_context, headers: dict | None 
                        and "html" not in _ctype(out.headers) else [])
             if not learned or attempt == 2:
                 entry["reason"] = "html_shell" if (200 <= (out.status or 0) < 300) else "not_found_or_error"
+                if probes == sent_before + 1 and not names:
+                    result.seed_responses.append({"url": url, "session_ref": session_ref,
+                                                  "headers": dict(extra), "outcome": out})
                 break
             entry["inferred"].extend(learned)
             names.extend(learned)
         if entry["status"] is not None or entry["reason"]:
             result.probes.append(entry)
+        if not entry["kept"] and entry["reason"] in ("html_shell", "not_found_or_error", "max_probes"):
+            result.seed_candidates.append({"path": cand.path, "why": "rejected"})
+    if result.stopped_by == "max_probes":
+        tried = {p["path"] for p in result.probes}
+        result.seed_candidates.extend({"path": c.path, "why": "unprobed"} for c in result.candidates
+                                      if c.method == "GET" and c.path not in tried)
     log.info("js_api_harvest: %d script(s), %d chunk(s) declared, %d fetched, %d candidate(s), "
              "%d probed, %d verified%s", result.scripts, result.chunks_declared,
              len(result.chunks_fetched), len(result.candidates), len(result.probes),
@@ -745,3 +806,40 @@ async def harvest_crawl(crawl, *, start_url: str, run_context, headers: dict | N
     except AttributeError:
         pass
     return result
+
+
+def discovery_seeds(results, *, base_url: str, in_scope, max_seeds: int) -> tuple[list, list]:
+    """The harvest's GET candidates that SurfaceDiscovery should decide: those the
+    route_exists probe rejected, then those left unprobed at max_probes, across
+    `results` (one HarvestResult per crawling identity). Each is a path relative
+    to `base_url` with every `{name}` slot as `{id}` (discovery fills `{id}` with
+    1, as the harvest's probe did); a path off `base_url`'s origin or path, or one
+    `in_scope(url)` refuses, is left out. At most `max_seeds`. Returns (paths,
+    prior responses): the second holds the answers of rejected probes that sent
+    exactly the URL discovery will send, for discovery to read instead of
+    sending it again. Write-method candidates are never seeds."""
+    from harness.run_context import ScopePolicy
+    origin = ScopePolicy.origin_of(base_url)
+    own = (urlsplit(base_url).path or "").rstrip("/")
+    paths: list[str] = []
+    for why in ("rejected", "unprobed"):
+        for result in results or ():
+            for seed in getattr(result, "seed_candidates", None) or ():
+                if seed.get("why") != why or len(paths) >= max(0, int(max_seeds)):
+                    continue
+                path = re.sub(r"\{[^}/]*\}", "{id}", str(seed.get("path") or ""))
+                if not path.startswith("/") or "?" in path or "#" in path:
+                    continue
+                if own:
+                    if path != own and not path.startswith(own + "/"):
+                        continue
+                    path = path[len(own):] or "/"
+                url = origin + own + path.replace("{id}", "1")
+                if not origin or ScopePolicy.origin_of(url) != origin or not in_scope(url):
+                    continue
+                if path not in paths:
+                    paths.append(path)
+    wanted = {origin + own + p.replace("{id}", "1") for p in paths}
+    prior = [r for result in results or () for r in getattr(result, "seed_responses", None) or ()
+             if r.get("url") in wanted]
+    return paths, prior
