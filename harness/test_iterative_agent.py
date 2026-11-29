@@ -373,6 +373,12 @@ def _attempt_lines(prompt):
     return [ln for ln in block.splitlines() if ln.startswith("- step ")]
 
 
+def _attempt_requests(prompt):
+    """iterative-fit: the fenced request text of the PRIOR ATTEMPTS block in `prompt`."""
+    block = prompt.split("PRIOR ATTEMPTS (do not repeat)", 1)[1]
+    return [ln for ln in block.splitlines() if ln.startswith("step ")]
+
+
 class DuplicateProposalTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         safety_gate.reset_default_gate()
@@ -408,13 +414,16 @@ class DuplicateProposalTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("[step 3] HARNESS POLICY REFUSAL [duplicate]", after_dup)
         self.assertIn("Harness reason: DUPLICATE of step 1 (outcome HTTP 200, 15 bytes): "
                       "choose a different supported action or stop", after_dup)
+        # iterative-fit: the harness part outside the fence, the request text inside it
         self.assertEqual(_attempt_lines(after_dup), [
-            '- step 1: mutate path:1="2" | GET /api/tickets/2?q=widget | HTTP 200, 15 bytes',
-            '- step 2: mutate query:q="beta" | GET /api/tickets/1?q=beta | HTTP 404, 7 bytes'])
+            '- step 1: mutate | HTTP 200, 15 bytes', '- step 2: mutate | HTTP 404, 7 bytes'])
+        self.assertEqual(_attempt_requests(after_dup), [
+            'step 1: path:1="2" | GET /api/tickets/2?q=widget',
+            'step 2: query:q="beta" | GET /api/tickets/1?q=beta'])
         self.assertIn("distinct requests tried: 2; duplicate proposals rejected: 1", after_dup)
         # the existing free-text history lines are still there
-        self.assertIn("[step 1] GET http://localhost:5002/api/tickets/2?q=widget -> HTTP 200, 15 bytes",
-                      after_dup)
+        self.assertIn("[step 1] request -> HTTP 200, 15 bytes", after_dup)
+        self.assertIn("request: GET http://localhost:5002/api/tickets/2?q=widget\n", after_dup)
         self.assertIn("HYPOTHESIS: IDOR on ticket id", after_dup)
         # final prompt: all four distinct attempts, duplicates counted not listed
         final = ollama.prompts[-1]
@@ -512,7 +521,8 @@ class DuplicateProposalTests(unittest.IsolatedAsyncioTestCase):
                          ["tenant-two", "tenant-three"])
         self.assertEqual([s[2]["X-Probe"] for s in net.sent[2:]], ["one", "two"])
         last = ollama.prompts[-1]
-        self.assertIn('- step 1: set_header header:X-Tenant="tenant-two" | ', last)
+        self.assertIn('- step 1: set_header | ', last)
+        self.assertIn('step 1: header:X-Tenant="tenant-two" | ', last)
         self.assertIn("hdr[X-Probe=two]", last)  # a non-secret header value is shown
 
     def test_secret_named_header_values_render_as_fingerprints(self):
@@ -631,8 +641,10 @@ class DuplicateProposalTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(lines[-1].startswith("- step 30: "))
         self.assertIn("distinct requests tried: 30", ollama.prompts[-1])
         self.assertIn("showing the last 25", ollama.prompts[-1])
-        self.assertIn('"' + "L" * 57 + '..."', lines[-1])      # value excerpt is 60 chars
-        self.assertNotIn("L" * 58, lines[-1].split(" | ")[0])  # the value column, not the URL
+        requests = _attempt_requests(ollama.prompts[-1])        # iterative-fit: fenced part
+        self.assertEqual(len(requests), 25)
+        self.assertIn('"' + "L" * 57 + '..."', requests[-1])   # value excerpt is 60 chars
+        self.assertNotIn("L" * 58, requests[-1].split(" | ")[0])  # the value column, not the URL
         self.assertEqual(len(_excerpt(long_value)), 60)
 
     def test_result_to_dict_carries_the_new_counters(self):
@@ -692,7 +704,8 @@ class ResponseFeedbackTests(unittest.IsolatedAsyncioTestCase):
         last = prompts[5]
         self.assertEqual(last.count("SQLITE_ERROR: near"), 2)          # steps 4 and 5 in full
         for step in (1, 2, 3):
-            self.assertRegex(last, rf"\[step {step}\] GET \S+ -> HTTP 500, \d+ bytes \[error")
+            self.assertRegex(last, rf"\[step {step}\] request -> HTTP 500, \d+ bytes \[error")
+            self.assertRegex(last, rf"\n\[step {step}\] GET \S+\n")   # its request text, fenced
         self.assertLess(len(last), 6000)
 
     async def test_control_with_every_step_detailed_all_errors_are_repeated(self):
