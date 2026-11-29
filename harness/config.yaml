@@ -445,11 +445,17 @@ driver_capture:
   # names a missing field, retry the GET with it (at most twice per candidate).
   # Sends need validators.active_enabled; everything goes through the run's
   # transport (scope, gate, budget). DEFAULT OFF (it sends traffic).
+  # A GET candidate the probe rejected, or left unprobed at api_harvest_max_probes,
+  # is handed to active discovery (api_surface_discovery) as a seed path, so its
+  # own probing and existence rules decide it: same origin and in scope only, at
+  # most api_harvest_max_seeds (0: none), never a write-method candidate. A
+  # rejected answer to the exact GET discovery would send is read, not re-sent.
   api_harvest: false
   api_harvest_max_chunks: 40
   api_harvest_max_chunk_bytes: 10000000
   api_harvest_max_probes: 60
   api_harvest_infer_required: false
+  api_harvest_max_seeds: 60
 
 # Cross-site browser PoC for CSRF confirmation -- LB-5 (harness/browser_driver.py
 # PlaywrightDriver.cross_site_submit + harness/validators/csrf_validator.py).
