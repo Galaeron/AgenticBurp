@@ -50,6 +50,40 @@ transport:
     denial_rate: 0.6
   route_5xx_threshold: 8
   route_circuit_cooldown_seconds: 300
+  # Transport politeness (harness/transport_politeness.py). Every piece is off by default
+  # (today's behaviour). Not forced by passive-only: these only slow or label traffic,
+  # and passive-only sends no target traffic. backoff: a 429/503 (`statuses`) pauses the
+  # whole origin (scheme, host, port; process-wide) for its Retry-After (seconds or an
+  # HTTP date, at most max_retry_after_seconds), else for initial_seconds doubled per
+  # consecutive 429/503 up to max_seconds (any other answer resets it). A send to a
+  # paused origin waits when the pause fits max_wait_seconds, else it is refused unsent
+  # (outcome host_paused: a harness refusal, never a negative). A bodiless
+  # GET/HEAD/OPTIONS answered 429/503 is resent at most max_retries times; nothing else
+  # is resent. The rate-limit and burst legs (race, smuggling, TOCTOU) always see their
+  # raw 429s: never resent or held, though their 429s pause the origin for other legs.
+  # The run result lists each paused origin (health.hosts_paused).
+  backoff:
+    enabled: false
+    statuses: [429, 503]
+    initial_seconds: 1.0
+    max_seconds: 60.0
+    max_retry_after_seconds: 600.0
+    max_wait_seconds: 30.0
+    max_retries: 2
+  # At most this many transport sends to one origin await a response at once,
+  # process-wide (the burst legs are counted, never held). 0 = unbounded.
+  max_in_flight_per_origin: 0
+  # Assessment identification: on the EXACT origins listed ("https://app.example:8443";
+  # no path, no wildcard) every transport send's User-Agent becomes
+  # "<label> (authorized security assessment; ref <reference>)", replacing a
+  # validator's own User-Agent. Any other origin keeps today's User-Agent. reference is
+  # optional public text (1-64 ASCII chars from letters, digits and . _ : / # -); one
+  # that looks like a credential is dropped with a warning. Never put a secret here.
+  identification:
+    enabled: false
+    origins: []
+    label: "AgenticBurp-authorized-assessment"
+    reference: ""
 
 ollama:
   base_url: "http://localhost:11434"

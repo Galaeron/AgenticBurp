@@ -25,11 +25,12 @@ from .base import ValidationResult
 _PROXY_STOP_WHY = {"budget_exhausted": "the run's request budget ran out",
                    "session_expired": "the identity's session expired during the scan",
                    "route_unavailable": "the route answered 5xx to every request and was paused",
+                   "host_paused": "the host answered 429/503 and the harness paused it",
                    "tool_cap": "the per-scan request cap was reached",
                    "mutating_ceiling": "the case's mutating-request ceiling was reached"}
 
 # Stops whose cause may clear by itself, so a later retry can finish the scan.
-_TRANSIENT_STOPS = frozenset({"session_expired", "route_unavailable"})
+_TRANSIENT_STOPS = frozenset({"session_expired", "route_unavailable", "host_paused"})
 
 
 def _transient(proxy) -> bool:
