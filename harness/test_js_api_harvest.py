@@ -363,7 +363,11 @@ class PlaywrightHarvestTest(unittest.TestCase):
         self.assertFalse([e for e in _Handler.log if e[1].startswith("/static/chunks/")])
         self.assertEqual(_gets("/api/hidden/list"), [])
         self.assertEqual(harvest.probes, [])
-        self.assertTrue(harvest.candidates)       # read from what the browser loaded: no traffic
+        # Still read from what the browser loaded (no traffic). The loaded bundles'
+        # only candidate used to be the public path `/static`, which is now an
+        # asset folder (never a candidate), so the reading shows in these instead.
+        self.assertEqual(harvest.chunks_declared, 2)
+        self.assertIn("/static", harvest.asset_folders)
         # An empty scope: the crawl itself loads nothing, and the harvest sends nothing.
         _reset()
         _crawl, harvest, _ = self._run(hosts=())

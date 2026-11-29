@@ -259,6 +259,39 @@ def _webpack_files(body: str) -> list[tuple[str, str | None]]:
     return files
 
 
+_WEBPACK_PUBLIC_ANY = re.compile(r"""(?:\b__webpack_require__\.p|\b__webpack_public_path__)\s*=\s*(""" + _STR + r""")""")
+
+
+def asset_folders(body: str, script_url: str, chunks=()) -> set[str]:
+    """Normalized paths of the folders a bundle serves its files from: the
+    script's own folder, each webpack public path (`X.p` of a chunk runtime,
+    `__webpack_require__.p`, `__webpack_public_path__`; "auto" is the script's
+    folder) and the folder of every chunk file it declares (`chunks`, resolved;
+    this covers Vite's base). An asset folder is not an API route, so none of
+    them is a harvest candidate. "/" is never one."""
+    from harness.engagement import normalize_path
+    text = (body or "")[:_MAX_BODY_SCAN]
+    urls = [urljoin(script_url, ".")]
+    publics = [_unquote(m.group(1)) for m in _WEBPACK_PUBLIC_ANY.finditer(text)]
+    for m in _WEBPACK_U.finditer(text):
+        name = m.group(1) or m.group(5)
+        pm = re.search(_PUBLIC_PATH.format(var=re.escape(name), str=_STR), text) if name else None
+        if pm:
+            publics.append(_unquote(pm.group(1)))
+    urls.extend(urljoin(script_url, p) for p in publics if p not in ("", "auto"))
+    urls.extend(urljoin(c, ".") for c in chunks or ())
+    origin = f"{urlsplit(script_url).scheme}://{urlsplit(script_url).netloc}"
+    out = set()
+    for url in urls:
+        parts = urlsplit(url)
+        if f"{parts.scheme}://{parts.netloc}" != origin:
+            continue
+        folder = normalize_path(parts.path or "/")
+        if folder != "/":
+            out.add(folder)
+    return out
+
+
 def _vite_files(body: str) -> list[str]:
     out = []
     for m in _VITE_DEPS.finditer(body):
@@ -516,6 +549,7 @@ class HarvestResult:
     # headers it was sent with, so discovery can read it instead of re-sending
     # the identical GET (SurfaceDiscovery prior_responses).
     seed_responses: list = field(default_factory=list)
+    asset_folders: list = field(default_factory=list)      # excluded from candidates
 
     def skip(self, reason: str) -> None:
         self.chunk_skips[reason] = self.chunk_skips.get(reason, 0) + 1
@@ -529,6 +563,7 @@ class HarvestResult:
                 "probes": list(self.probes)[:100],
                 "write_candidates": list(self.write_candidates)[:50],
                 "discovery_seed_candidates": len(self.seed_candidates),
+                "asset_folders": list(self.asset_folders)[:50],
                 "refused": self.refused, "stopped_by": self.stopped_by}
 
 
@@ -641,7 +676,13 @@ async def harvest(sources, *, start_url: str, run_context, headers: dict | None 
                 queue.append(more)
                 result.chunks_declared += 1
 
-    # 2. Candidates from every body.
+    # 2. Candidates from every body. The bundle's asset folders (public path,
+    # script and chunk folders) are not API routes and never candidates.
+    folders: set[str] = set()
+    for url, body in bodies:
+        folders |= asset_folders(body, url, chunk_urls(body, url))
+    result.asset_folders = sorted(folders)
+    exclude = set(exclude or ()) | folders
     merged: dict[tuple, ApiCandidate] = {}
     for url, body in bodies:
         for cand in api_candidates(body, url, origin=origin, exclude=exclude):

@@ -21,6 +21,14 @@ those left unprobed at `api_harvest_max_probes`, go to `SurfaceDiscovery` as see
 | `harness/api_surface_discovery.py`, `api_surface_probe.py` | `SurfaceDiscovery(prior_responses=)`; `_probe` reads a prior answer once in place of the IDENTICAL GET (same URL, session ref, headers case-insensitively, redirects followed), else sends as before. A reused answer still counts against discovery's `max_probes`. `prior_responses_reused` counter. |
 | `harness/config.yaml` | `driver_capture.api_harvest_max_seeds: 60` with a comment. Defaults unchanged in effect (api_harvest false). |
 
+Review fix (second commit): the bundle's asset folders are never harvest candidates, so never
+seeds. `js_api_harvest.asset_folders(body, script_url, chunks)`: each script's own folder, each
+webpack public path (`X.p` of a chunk runtime, `__webpack_require__.p`, `__webpack_public_path__`;
+`auto` is the script folder) and the folder of every chunk file the runtime declares (this covers
+Vite's base and any prefix the harvest used to fetch chunks). Same origin only; `/` is never one.
+They join `exclude` before `api_candidates`; stats gain `asset_folders`. Only the exact folder is
+excluded, not paths under it.
+
 Seeds take discovery's normal path: its scope check, the run executor (scope, gate, budget),
 calibration, soft-404 and wildcard rules, and its namespace derivation (`_derive_prefixes`), so a
 seed can make discovery sweep its wordlist under a new prefix, within discovery's budget.
@@ -32,12 +40,19 @@ redirects followed). Discovery reads that answer instead of re-sending it. A har
 sent a query (`?page=1`) or an inferred retry is a different request, so discovery sends its own.
 
 ## Tests
-New `harness/test_harvest_discovery_seeds.py`, 12 tests:
+New `harness/test_harvest_discovery_seeds.py`, 15 tests (12 in the first commit, 3 from the fix):
+- Asset folder: the original `/static` fixture (public path `/static/`, shell loads
+  `/static/runtime.js`) with the option on: `/static` is in `asset_folders`, never probed by the
+  harvest or discovery, not an endpoint; control: the ledger in the same chunk is still passed
+  (passed 2) and kept. Unit: public path, script and chunk folders; control: `/`, another origin
+  and an API path are not asset folders. Defect injection: exclusion removed -> 3 failures.
+  With the fix, `/assets` (the default fixture's public path) is no longer seeded either, so
+  the counts below are now passed 2 and reused 2.
 - build_engagement + real Chromium, 127.0.0.1 fixture (lazy chunk names `/api/zq-internal/ledger`
   -> 400 JSON, `/api/zq-internal/ghost` -> SPA shell, an off-origin absolute URL on 127.0.0.2,
   a POST call site): on -> the harvest rejects the ledger (400) and `GET /api/zq-internal/ledger`
-  is an endpoint; `harvest_seeds` passed 3 (ledger, ghost, `/assets`), kept `[ledger]`; the
-  ghost stays out; 3 responses reused, the bare GET of the ledger is sent twice (harvest +
+  is an endpoint; `harvest_seeds` passed 2 (ledger, ghost), kept `[ledger]`; the
+  ghost stays out; 2 responses reused, the bare GET of the ledger is sent twice (harvest +
   access-matrix probe), not three times. Cap (`api_harvest_max_probes: 0`): unprobed ledger still
   kept, discovery sends its own GET. Controls: switch off -> no seeds, ledger never requested;
   the off-origin server gets no request; no POST is ever sent.
@@ -58,14 +73,27 @@ Commands (worktree root, `/home/user/.venv-agb/bin/python`, `PLAYWRIGHT_BROWSERS
   role_crawl 42, engagement_builder 4, config_schema 21, orchestrator_precondition 74,
   orchestrator_split_guard 16, runtime_split_facade 34, pipeline_gate 10.
 
-## Found along the way (not changed)
+Fix re-run (second commit), one process each: test_harvest_discovery_seeds 15 OK,
+test_js_api_harvest 20 OK (after the assertion change below; it failed once before it),
+test_api_surface_discovery 51, test_role_crawl 42, test_crawl_loop 61,
+test_orchestrator_precondition 74, test_orchestrator_split_guard 16, test_runtime_split_facade 34,
+test_engagement_builder 4, test_config_schema 21, test_discovery_spa_wildcards 12,
+test_discovery_recursion_caller 9, test_discovery_ffuf_in_run 20: all OK. `python -m harness.suite
+smoke`: exit 0, Ran 241, OK. The 128-module sweep was not repeated for the fix.
+
+Changed assertion: `test_js_api_harvest.test_fail_closed_without_active_enabled_or_scope` asserted
+`harvest.candidates` is non-empty when nothing may be sent. In that fixture the only candidate the
+loaded bundles named was the public path `/static`, now an asset folder. The test now checks the
+bundle was still read without traffic (`chunks_declared == 2`, `/static` in `asset_folders`); its
+no-traffic assertions are unchanged.
+
+## Found along the way (not changed in this batch; open work)
 - Discovery false positive: `_norm_body_hash` replaces the probed path in the body with `PATH`.
   When the SPA shell itself contains the probed string (`/static` probed, shell names
   `/static/runtime.js`), the shell no longer matches the soft-404 signature and discovery keeps
-  `/static` as a route. The first fixture draft hit this (a webpack `r.p="/static/"` makes
-  `/static` a harvest candidate); the fixture now uses `/assets/`. Real SPAs will hit it: the
-  public path is a harvest candidate and the shell names it. Worth a fix in discovery (e.g.
-  compare a segment-boundary replace, or also try the raw body hash).
+  `/static` as a route. The harvest no longer feeds it (asset folders excluded, above), but
+  discovery's comparison itself is unchanged by instruction (orchestrator lists it as open work):
+  any other seed or wordlist path that appears in the shell can still be kept this way.
 
 ## Not verified
 - No live target. `harness.suite full`, Java, `testing/` and `evaluation_integrity/` not run.
@@ -74,6 +102,5 @@ Commands (worktree root, `/home/user/.venv-agb/bin/python`, `PLAYWRIGHT_BROWSERS
   allows mutating replay). Discovery itself only sends GET and OPTIONS for seeds.
 
 ## Open questions
-1. Should the public-path candidate (`/static`, `/assets`) be dropped from harvest candidates
-   (see the false positive above)?
+1. Discovery's soft-404 comparison (path substituted in the body) is open work.
 2. `api_harvest_max_seeds` reuses 60 (the probe cap); owner may want it tied to discovery's budget.

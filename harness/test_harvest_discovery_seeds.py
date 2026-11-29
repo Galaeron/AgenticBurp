@@ -23,6 +23,9 @@ real Chromium crawl:
     the identical GET again; the ghost is passed and rejected;
   - unprobed at the cap (api_harvest_max_probes 0): the ledger is still seeded
     and kept, and discovery sends its own GET;
+  - the bundle's public path (`r.p="/static/"`, the shell loads /static/...)
+    is an asset folder: never a candidate, seed or endpoint, while the ledger
+    in the same chunk is still kept;
   - controls: the switch off seeds nothing and the ledger is never requested;
     the off-origin URL is never requested or seeded; the POST is never sent.
 Unit: discovery_seeds' scope, origin, base path and count rules; the prior
@@ -41,7 +44,8 @@ from urllib.parse import urlsplit
 
 from harness import cache, engagement_builder, global_throttle, store
 from harness.api_surface_discovery import SurfaceDiscovery
-from harness.js_api_harvest import HarvestConfig, HarvestResult, discovery_seeds
+from harness.js_api_harvest import (HarvestConfig, HarvestResult, api_candidates, asset_folders,
+                                    chunk_urls, discovery_seeds)
 from harness.role_crawl import RoleSession
 from harness.test_spa_declared_views import _CHROMIUM, _config
 
@@ -54,12 +58,12 @@ ORDERS = "/api/zq-internal/orders"
 _SHELL = ("<!doctype html><html><head><meta charset=\"utf-8\"><title>Books</title></head>"
           "<body><main id=\"view\">home</main><script src=\"/static/runtime.js\"></script>"
           "<script src=\"/static/main.js\"></script></body></html>")
-# The public path is not a prefix of anything the shell names: `/assets` is a
-# harvest candidate, and the shell answering it must not contain that string
-# (SurfaceDiscovery normalizes the probed path out of a body before comparing it
-# with the soft-404 signature, so a shell naming `/static/...` would not match a
-# probe of `/static`).
-_RUNTIME = 'var r={};r.p="/assets/";r.u=function(e){return "chunks/"+e+"."+{7:"f00d"}[e]+".js"};'
+# The public path is __PUBLIC__: `/assets/` by default; `/static/` for the
+# asset-folder test, where the shell (which loads /static/runtime.js) answering a
+# probe of `/static` would not match discovery's soft-404 signature
+# (SurfaceDiscovery normalizes the probed path out of a body before comparing),
+# so discovery would keep `/static` if the harvest offered it as a seed.
+_RUNTIME = 'var r={};r.p="__PUBLIC__";r.u=function(e){return "chunks/"+e+"."+{7:"f00d"}[e]+".js"};'
 _MAIN = ('fetch("/api/visible").catch(function(){});'
          'window.openBooks=function(){var s=document.createElement("script");'
          's.src=r.p+r.u(7);document.head.appendChild(s);};')
@@ -73,16 +77,17 @@ _CHUNK7 = ('(function(){var http={get:function(){}};'
 class _Handler(BaseHTTPRequestHandler):
     log: list = []
     off_port = 0
+    public = "/assets/"
 
     def do_GET(self):
         parts = urlsplit(self.path)
         _Handler.log.append(("GET", parts.path, parts.query))
         js = "application/javascript"
         if parts.path == "/static/runtime.js":
-            return self._reply(_RUNTIME, js)
+            return self._reply(_RUNTIME.replace("__PUBLIC__", _Handler.public), js)
         if parts.path == "/static/main.js":
             return self._reply(_MAIN, js)
-        if parts.path == "/assets/chunks/7.f00d.js":
+        if parts.path == _Handler.public + "chunks/7.f00d.js":
             return self._reply(_CHUNK7.replace("__OFF__", f"http://127.0.0.2:{_Handler.off_port}"), js)
         if parts.path == "/api/visible":
             return self._reply('{"ok": true}', "application/json")
@@ -144,6 +149,11 @@ class BuildEngagementSeedsTest(unittest.TestCase):
         cls.on = cls._build({"api_harvest": True})
         cls.unprobed = cls._build({"api_harvest": True, "api_harvest_max_probes": 0})
         cls.off = cls._build({})
+        _Handler.public = "/static/"
+        try:
+            cls.static = cls._build({"api_harvest": True})
+        finally:
+            _Handler.public = "/assets/"
 
     @classmethod
     def tearDownClass(cls):
@@ -173,6 +183,19 @@ class BuildEngagementSeedsTest(unittest.TestCase):
         state, result = asyncio.run(build())
         return state, result, list(_Handler.log), list(_OffHandler.hits)
 
+    def test_the_bundles_public_path_is_not_a_candidate_seed_or_endpoint(self):
+        state, result, log, _hits = self.static
+        spa = next(v for v in result.spa_views if v["principal"] == "low-user")
+        self.assertIn("/static/chunks/7.f00d.js", spa["api_harvest"]["chunks_fetched"])
+        self.assertIn("/static", spa["api_harvest"]["asset_folders"])
+        self.assertFalse([p for p in spa["api_harvest"]["probes"] if p["path"].startswith("/static")])
+        self.assertEqual(_gets(log, "/static"), [])          # never probed by harvest or discovery
+        self.assertNotIn("GET /static", state.endpoints)
+        # Control: the real seed in the same chunk is still passed and kept.
+        self.assertEqual(result.harvest_seeds["kept"], [LEDGER])
+        self.assertEqual(result.harvest_seeds["passed"], 2)  # ledger and ghost
+        self.assertIn(f"GET {LEDGER}", state.endpoints)
+
     def test_a_route_the_harvest_rejects_and_discovery_accepts_becomes_an_endpoint(self):
         state, result, log, _hits = self.on
         spa = next(v for v in result.spa_views if v["principal"] == "low-user")
@@ -180,10 +203,11 @@ class BuildEngagementSeedsTest(unittest.TestCase):
         self.assertEqual((ledger["status"], ledger["kept"]), (400, False))   # the harvest said no
         self.assertIn(f"GET {LEDGER}", state.endpoints)                        # discovery said yes
         self.assertEqual(result.harvest_seeds["kept"], [LEDGER])
-        # Every rejected probe is passed: the ledger, the ghost and `/assets`.
+        # Every rejected probe is passed: the ledger and the ghost (the public
+        # path `/assets` is an asset folder, never a candidate).
         rejected = [p["path"] for p in spa["api_harvest"]["probes"] if not p["kept"]]
-        self.assertEqual(sorted(rejected), sorted([LEDGER, GHOST, "/assets"]))
-        self.assertEqual(result.harvest_seeds["passed"], 3)
+        self.assertEqual(sorted(rejected), sorted([LEDGER, GHOST]))
+        self.assertEqual(result.harvest_seeds["passed"], 2)
         self.assertEqual(result.to_dict()["harvest_seeds"], result.harvest_seeds)
         # The ghost (the SPA shell) is passed, and discovery's soft-404 rule rejects it.
         self.assertNotIn(f"GET {GHOST}", state.endpoints)
@@ -191,8 +215,8 @@ class BuildEngagementSeedsTest(unittest.TestCase):
 
     def test_discovery_reads_the_harvests_answer_instead_of_resending_it(self):
         _state, result, log, _hits = self.on
-        # All three seeds were probed by the harvest with no query: discovery read all.
-        self.assertEqual(result.harvest_seeds["responses_reused"], 3)
+        # Both seeds were probed by the harvest with no query: discovery read both.
+        self.assertEqual(result.harvest_seeds["responses_reused"], 2)
         # The bare GET: once by the harvest, once by the access-matrix probe that
         # every endpoint gets (role_crawl step 2); never by discovery's seed check.
         self.assertEqual(len(_gets(log, LEDGER, "")), 2, _gets(log, LEDGER))
@@ -223,6 +247,28 @@ class BuildEngagementSeedsTest(unittest.TestCase):
             self.assertFalse([e for e in log if e[0] == "POST"])
             self.assertNotIn(f"POST {ORDERS}", state.endpoints)
             self.assertNotIn(ORDERS, result.harvest_seeds["kept"])
+
+
+class AssetFoldersTest(unittest.TestCase):
+    def test_public_path_script_and_chunk_folders(self):
+        body = 'var r={};r.p="/static/";r.u=function(e){return "chunks/"+e+"."+{7:"a"}[e]+".js"};'
+        url = "http://app.test/static/runtime.js"
+        self.assertEqual(asset_folders(body, url, chunk_urls(body, url)), {"/static", "/static/chunks"})
+        self.assertEqual(asset_folders('__webpack_require__.p="/pub/"', "http://app.test/main.js"),
+                         {"/pub"})
+        self.assertEqual(asset_folders("", "http://app.test/assets/index.js",
+                                       ["http://app.test/assets/Admin-x1.js"]), {"/assets"})
+
+    def test_control_api_paths_root_and_other_origins_are_not_asset_folders(self):
+        body = 'fetch("/api/x");r.p="/";'
+        folders = asset_folders(body, "http://app.test/main.js", ["http://cdn.test/js/1.js"])
+        self.assertEqual(folders, set())
+        cands = {c.path for c in api_candidates(
+            'r.p="/static/";r.u=e=>"c/"+e+"."+{1:"a"}[e]+".js";fetch("/api/x");',
+            "http://app.test/static/rt.js", origin="http://app.test",
+            exclude={"/static", "/static/c"})}
+        self.assertIn("/api/x", cands)
+        self.assertNotIn("/static", cands)
 
 
 class DiscoverySeedsTest(unittest.TestCase):
