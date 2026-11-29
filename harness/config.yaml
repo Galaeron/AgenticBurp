@@ -82,7 +82,7 @@ transport:
   identification:
     enabled: false
     origins: []
-    label: "AgenticBurp-authorized-assessment"
+    label: "Security-Assessment"   # product-neutral default (owner, 2026-11-29)
     reference: ""
 
 ollama:
