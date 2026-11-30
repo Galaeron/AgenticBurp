@@ -26,9 +26,8 @@ Three defects this closes, together:
     discovery-confirm reads and the iterative agent are on it too, and callers with
     no run of their own reach it via `standalone_context()` / `transport_for()`.
 
-Backward compatible: nothing here runs unless a caller builds a RunContext and uses
-its executor. Browser/container adapters are T08, not claimed here. Cookie jars are
-per session, never shared across principals.
+Nothing here runs unless a caller builds a RunContext. Cookie jars are per session;
+an anonymous send keeps none past its own call (run_context_cookies).
 """
 from __future__ import annotations
 
@@ -69,6 +68,7 @@ from harness.run_context_requests import (  # noqa: E402
 from harness.run_context_destination import (  # noqa: E402
     DestinationBlocked, _default_resolver, _is_ip_literal, special_purpose_reason, AddressPins,
     _PinnedBackend, _pinned_backend)
+from harness import run_context_cookies as _anon_cookies  # noqa: E402  anonymous jars, flows
 
 # Redirect status codes and the ones that rewrite the method to GET.
 _REDIRECT_CODES = frozenset({301, 302, 303, 307, 308})
@@ -512,10 +512,8 @@ class TargetTransport:
         headers = dict(request.headers or {})
         body = request.body
 
-        # P0-1: PLANNED_ACTION -- the "what we intend to send" half of a finding's
-        # audit trail, recorded once per execute() call before any scope/gate/
-        # budget decision. Read-only (case_ref-gated no-op otherwise); never
-        # affects what is actually sent below.
+        # P0-1: PLANNED_ACTION, the "what we intend to send" half of a finding's audit
+        # trail, once per call before any decision; read-only, never changes the send.
         if case_ref:
             try:
                 from harness import evidence_ledger
@@ -526,6 +524,7 @@ class TargetTransport:
             except Exception:
                 pass
 
+        keeps, jar = _anon_cookies.send_cookies(session)   # this send's (or flow's) anonymous jar
         for _hop in range(max_redirects + 1):
             if ctx.cancel.cancelled and not allow_cancelled_cleanup:
                 return ExecutionOutcome(outcome="cancelled", final_url=url,
@@ -579,10 +578,8 @@ class TargetTransport:
                     else ctx.budget.reserve(1)):
                 return ExecutionOutcome(outcome="budget_exhausted", final_url=url,
                                         artifact=self._artifact(url, "budget_exhausted", session_ref, case_ref=case_ref, finding_ref=finding_ref))
-            # 3b. I05-B: the CONNECT target is pinned by the run's clients themselves
-            #     (AddressPins, at the socket): one address per name for the whole
-            #     run, special-purpose addresses refused. Scope, gate and credential
-            #     forwarding keep keying on the name.
+            # 3b. I05-B: the run's clients pin the CONNECT target (AddressPins): one address
+            #     per name per run; scope, gate and credentials keep keying on the name.
             # 4. Credential-forwarding rule: attach the session's auth headers ONLY
             #    when this hop is the session's own origin. Cross-origin -> no creds.
             credential_destination = bool(
@@ -598,6 +595,8 @@ class TargetTransport:
                     send_headers.setdefault(k, v)
             send_headers = transport_politeness.identify(ctx, url, _drop_transport_controlled(
                 send_headers, allow_framing=allow_framing_headers))
+            anonymous = not (keeps and credential_destination)   # on the default client
+            send_headers = _anon_cookies.with_jar_cookies(jar, anonymous, method, url, send_headers)
             # The credentials this send carries. A send that raced a refresh (another
             # coroutine replaced them while it was in flight) answers for the old
             # login, so its status says nothing about the session as it now is.
@@ -606,7 +605,7 @@ class TargetTransport:
             client = (session.client(ctx.timeout, http2=use_http2,
                                      trust_policy=ctx.tls_policy, destination=url,
                                      address_pins=ctx.address_pins)
-                      if session and credential_destination else ctx.default_client(destination=url))
+                      if not anonymous else ctx.default_client(destination=url))
             request_kwargs: dict = {"headers": send_headers or None,
                                     "content": body if isinstance(body, str) else None}
             started = time.perf_counter()
@@ -622,6 +621,7 @@ class TargetTransport:
                                         artifact=self._artifact(url, f"error:{type(e).__name__}", session_ref, case_ref=case_ref, finding_ref=finding_ref))
 
             elapsed_ms = (time.perf_counter() - started) * 1000.0
+            _anon_cookies.keep_cookies(jar, anonymous, resp)
             self.sent_count += 1
             for counter in _ambient_send_counters.get():
                 counter[0] += 1
@@ -1068,13 +1068,13 @@ class RunContext:
         use_http2 = bool((self.config.get("transport", {}) or {}).get("http2", False))
         if profile.pool_key:
             if profile.pool_key not in self._fixture_clients:
-                self._fixture_clients[profile.pool_key] = _target_client(
+                self._fixture_clients[profile.pool_key] = _anon_cookies.no_store(_target_client(
                     verify=profile.context, timeout=self.timeout, http2=use_http2,
-                    pins=self.address_pins)
+                    pins=self.address_pins))
             return self._fixture_clients[profile.pool_key]
         if self._default_client is None:
-            self._default_client = _target_client(verify=profile.context, timeout=self.timeout,
-                                                  http2=use_http2, pins=self.address_pins)
+            self._default_client = _anon_cookies.no_store(_target_client(
+                verify=profile.context, timeout=self.timeout, http2=use_http2, pins=self.address_pins))
         return self._default_client
 
     def target_transport(self) -> "TargetTransport":

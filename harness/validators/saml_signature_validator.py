@@ -5,8 +5,8 @@ signed login of the operator's own test account (the operator's capture). Withou
 one the leg is unavailable (a readiness reason, never a negative).
 
 Procedure, every send through the run's gate-routed transport. Each ACS post and the
-anonymous read carry only a unique, meaningless probe cookie (never an earlier
-session's), so each post starts its own session:
+anonymous read carry no cookie: the run's anonymous sends keep no cookie past their
+own call (run_context_cookies), so each post starts its own session:
 
   1. positive control: post the captured SAMLResponse unchanged. The session the SP
      issues must read an authenticated-only page: a 2xx naming the captured
@@ -157,15 +157,6 @@ def _session_cookies(headers: dict) -> dict:
     return out
 
 
-def _isolated() -> dict:
-    """The Cookie header of a send that must carry no session: one meaningless,
-    unique probe cookie. An explicit Cookie header is never merged with a client's
-    jar, and the run's anonymous client keeps the Set-Cookie of earlier answers, so
-    without it an ACS post or the anonymous control could ride an earlier session.
-    Unique per send, so each send gets its own ephemeral transport session."""
-    return {"Cookie": f"agb_isolated={secrets.token_hex(6)}"}
-
-
 class SamlSignatureValidator(Validator):
     name = "saml_signature"
     finding_classes = {
@@ -216,7 +207,7 @@ class SamlSignatureValidator(Validator):
         body = urlencode(dict(fields, SAMLResponse=encode_saml_message(xml_text)))
         outcome = await self.run_context.target_transport().send_creds(
             "POST", exchange.url.split("#", 1)[0], capability=self.name,
-            headers={"Content-Type": "application/x-www-form-urlencoded", **_isolated()},
+            headers={"Content-Type": "application/x-www-form-urlencoded"},
             body=body, case_ref=case_ref, max_redirects=0)
         if not getattr(outcome, "executed", True) or not outcome.ok or outcome.status is None:
             return None, {}, str(outcome.error or outcome.outcome or "not sent")
@@ -225,7 +216,7 @@ class SamlSignatureValidator(Validator):
     async def _read(self, url, cookies):
         transport = self.run_context.target_transport()
         headers = ({"Cookie": "; ".join(f"{k}={v}" for k, v in cookies.items())} if cookies
-                   else _isolated())
+                   else {})
         outcome = await transport.send_creds("GET", url, capability=self.name, headers=headers)
         if not getattr(outcome, "executed", True) or not outcome.ok or outcome.status is None:
             return None, None
