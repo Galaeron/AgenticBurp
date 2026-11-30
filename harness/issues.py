@@ -598,8 +598,7 @@ def issue_class(vulnerability_class: str) -> str:
     return finding_class(vulnerability_class)
 
 
-from harness.categories import CANONICAL_CATEGORIES as _CANONICAL_CATEGORIES  # noqa: E402
-from harness.categories import GROUPING_CLASSES as _GROUPING_CLASSES  # noqa: E402
+from harness.categories import CANONICAL_CATEGORIES as _CANONICAL_CATEGORIES, GROUPING_CLASSES as _GROUPING_CLASSES  # noqa: E402,E501
 
 # Classes that name one issue on (host, family, method, class, boundary) by themselves.
 _CANONICAL_SET = frozenset(_CANONICAL_CATEGORIES) | frozenset(_GROUPING_CLASSES)
@@ -1067,6 +1066,7 @@ def export_issue(issue: Issue, *, proofs_by_case: dict | None = None) -> dict:
         "title": f"{issue.vulnerability_class} on {redact_url(issue.host)}{issue.endpoint_family or '/'}"
                  + (f" [{issue.affected_input}]" if issue.affected_input else ""),
         "vulnerability_class": issue.vulnerability_class,
+        **__import__("harness.cwe_ids", fromlist=["cwe_fields"]).cwe_fields(issue.vulnerability_class),  # by class
         "severity": issue.severity,
         "confidence": round(issue.confidence, 3),
         "confirmed": confirmed,
