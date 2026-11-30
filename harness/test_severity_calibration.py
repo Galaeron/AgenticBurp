@@ -403,3 +403,64 @@ class CallerLevelTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NewLegFactTests(unittest.TestCase):
+    """The qli and identity-drift legs' own result wording feeds their CVSS (merge of the
+    Strix batches, 2026-11-30). Each case has a control on the same class."""
+
+    _TAKEOVER_I = ("Account identity confusion (CWE-289): registering run identity 'alice''s "
+                   "address as variant 2 (upper-case domain) was accepted and then (i) held -- the "
+                   "variant address with its new password logs in as the original principal. The "
+                   "observed equivalence is reported as observed; no normaliser or collation is "
+                   "named. LEFT CHANGED: ...")
+    _LOCKOUT_II = ("Account identity confusion (CWE-289): registering run identity 'alice''s "
+                   "address as variant 1 (trailing dot) was accepted and then (ii) held -- the "
+                   "original address and password no longer select the original principal. The "
+                   "observed equivalence is reported as observed.")
+
+    @staticmethod
+    def _qli(other_owner: int) -> str:
+        tail = (f" {other_owner} of the added records are declared to another owner "
+                f"(authz.owners): r1, r2." if other_owner else "")
+        return ("Query language injection (CWE-943, jsonpath family) in the query input 'status' "
+                "of GET /api/items: the always-true value 'x' returned 14 records, 12 of them "
+                "absent from the 2-record baseline for 'active', twice; the paired always-false "
+                "value 'y' returned 0; the syntax-inert twin 'z' did not broaden." + tail)
+
+    def test_the_phrases_are_the_legs_own_wording(self):
+        from pathlib import Path
+        here = Path(__file__).resolve().parent / "validators"
+        drift = (here / "identity_drift_validator.py").read_text(encoding="utf-8")
+        for phrase in ("the variant address with its new ", "password logs in as the original",
+                       "the original address with the variant's new password selects the ",
+                       "Account identity confusion ({CWE})"):
+            self.assertIn(phrase, drift)
+        qli = (here / "query_injection_validator.py").read_text(encoding="utf-8")
+        self.assertIn("of the added records are declared to another ", qli)
+
+    def test_identity_takeover_is_critical_and_needs_no_prior_privilege(self):
+        row = _row("account_identity_confusion", observed=self._TAKEOVER_I,
+                   validator="identity_drift", principal="alice", method="POST")
+        derived = cvss_profiles.derive(row, confirmed=True)
+        self.assertIn("account_takeover", derived.impact_facts)
+        self.assertEqual(derived.vector.string, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N")
+        self.assertIn("registers its own account", derived.basis["PR"])
+        self.assertEqual(severity_calibration.calibrate(row, confirmed=True)["to"], "critical")
+        # control: (ii) alone is no takeover, so the base triad stands and it drops.
+        lockout = cvss_profiles.derive({**row, "proof_observed_result": self._LOCKOUT_II},
+                                       confirmed=True)
+        self.assertNotIn("account_takeover", lockout.facts)
+        self.assertEqual((lockout.vector.C, lockout.vector.I, lockout.vector.PR), ("L", "L", "N"))
+
+    def test_qli_other_owner_records_raise_confidentiality_from_ten(self):
+        many = cvss_profiles.derive(_row("query_language_injection", observed=self._qli(12),
+                                         validator="query_injection"), confirmed=True)
+        self.assertIn("query_other_owner_records", many.impact_facts)
+        self.assertEqual(many.vector.C, "H")
+        # controls: fewer than ten, or none, keep the base triad (C:L).
+        for count in (3, 0):
+            few = cvss_profiles.derive(_row("query_language_injection", observed=self._qli(count),
+                                            validator="query_injection"), confirmed=True)
+            self.assertEqual(few.vector.C, "L", count)
+            self.assertEqual(few.impact_facts, ())

@@ -66,12 +66,13 @@ Every metric of a vector carries a basis:
 2. **N** if the principal is `anonymous`.
 3. **L** for any other named run identity.
 4. For the unnamed capture:
-   - access-control classes (`idor`, `bfla`, `account_identity_confusion`) get **L**,
-     because their legs confirm only when the anonymous control was denied;
+   - access-control classes (`idor`, `bfla`) get **L**, because their legs confirm only
+     when the anonymous control was denied;
    - other classes get the class default, with the basis `assumed`.
 
 For `jwt` and `saml_signature_bypass`, PR stays at the class default N, because the leg
-forges the credential.
+forges the credential. For `account_identity_confusion` it is N too: the attacker registers
+its own variant account, and the run identity the proof names is the victim.
 
 **UI** is R for these classes, and N for every other class:
 
@@ -109,7 +110,7 @@ The profile defaults, and the score of the "if confirmed" vector:
 
 | Class | AC | PR | UI | S | Default C/I/A | Base C/I/A | If confirmed |
 |---|---|---|---|---|---|---|---|
-| account_identity_confusion | L | L | N | U | H/H/N | L/L/N | 8.1 high |
+| account_identity_confusion | L | N | N | U | H/H/N | L/L/N | 9.1 critical |
 | bfla | L | L | N | U | H/H/N | L/N/N | 8.1 high |
 | command_injection | L | N | N | U | H/H/H | L/L/L | 9.8 critical |
 | cors | L | N | R | U | H/N/N | L/N/N | 6.5 medium |
@@ -190,6 +191,8 @@ finding stay High or Critical.
 | `records_read` | `N other-owner records read`, with N of 10 or more | C:H, *impact*. No leg writes this today |
 | `sensitive_field` | `returns N unmasked credential field` | C:H, *impact* |
 | `object_read_crossing` | an IDOR or cross-identity read | C:L ("one other-owner record read") |
+| `query_other_owner_records` | `N of the added records are declared to another owner` (query injection), N of 10 or more | C:H, *impact* |
+| `account_takeover` | identity drift condition (i) or (iii): the variant's new password reaches the original account | C:H/I:H, *impact*. (ii) alone keeps the base L/L/N |
 | `object_write_crossing` | a cross-identity write | I:L |
 | `function_crossing` | BFLA | C:L |
 | `privilege_escalation` | a mass-assignment or TOCTOU escalation | C:H/I:H, *impact* |

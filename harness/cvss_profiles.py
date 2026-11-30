@@ -55,6 +55,7 @@ class Profile:
     # False: the leg forges or needs no principal (a forged token stands in for any one),
     # so the proof's principal does not set PR.
     pr_from_principal: bool = True
+    pr_basis: str = ""     # the PR basis when pr_from_principal is False
     note: str = ""
 
 
@@ -125,7 +126,11 @@ PROFILES: dict[str, Profile] = {
     # -- access control ----------------------------------------------------------------
     "idor": _p("H", "H", "N", _LNN, pr="L"),
     "bfla": _p("H", "H", "N", _LNN, pr="L"),
-    "account_identity_confusion": _p("H", "H", "N", _LLN, pr="L"),
+    # The attacker registers its own variant account: no prior privilege, whichever run
+    # identity the proof names (that identity is the victim, not the attacker).
+    "account_identity_confusion": _p("H", "H", "N", _LLN, pr_from_principal=False,
+                                     pr_basis=f"{CLASS_DEFAULT}: the attacker registers its "
+                                              f"own account; no prior privilege"),
     # -- authentication and session ---------------------------------------------------
     "jwt": _p("H", "H", "N", _LLN, pr_from_principal=False),
     "saml_signature_bypass": _p("H", "H", "N", _LLN, pr_from_principal=False),
@@ -260,6 +265,16 @@ FACTS: tuple[Fact, ...] = (
     Fact("self_xss", "only the victim's own input carries the payload", r"\bself-XSS\b"),
     Fact("client_trust", "the server trusted a client-side control",
          r"^Excessive trust in client-side controls confirmed", i="L"),
+    # query_injection_validator: added records authz.owners declares to another owner.
+    Fact("query_other_owner_records", "many other-owner records came back from the injected query",
+         r"\b(\d+) of the added records are declared to another owner",
+         c="H", impact=True, min_count=10),
+    # identity_drift_validator: condition (i) or (iii) -- the variant's own password reaches
+    # the original account. (ii) alone (the original login stops selecting it) is the base.
+    Fact("account_takeover", "a self-registered variant address reached the original account",
+         r"^Account identity confusion \(CWE-289\).*?(?:the variant address with its new "
+         r"password logs in as the original principal|the original address with the variant's "
+         r"new password selects the original principal)", c="H", i="H", impact=True),
     Fact("verbose_error", "a verbose error was shown", r"^Verbose error/debug info confirmed",
          c="L"),
 )
@@ -268,7 +283,7 @@ _COMPILED = {f.name: re.compile(f.pattern) for f in FACTS if f.pattern}
 
 # Access-control classes: their legs refuse a crossing unless the anonymous control was
 # denied, so a confirmation proves an identity was needed (PR:L at least).
-_ANON_CONTROL_CLASSES = frozenset({"idor", "bfla", "account_identity_confusion"})
+_ANON_CONTROL_CLASSES = frozenset({"idor", "bfla"})
 _READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS", ""})
 _PRIVILEGED_TRUST = 3   # principals.TRUST_BY_ROLE: manager / admin / administrator
 
@@ -358,7 +373,7 @@ def _is_privileged(principal: str, privileged: frozenset) -> str:
 
 def _pr(row: dict, cls: str, profile: Profile, facts, privileged: frozenset) -> tuple[str, str]:
     if not profile.pr_from_principal:
-        return profile.pr, f"{CLASS_DEFAULT}: the leg forged the credential"
+        return profile.pr, profile.pr_basis or f"{CLASS_DEFAULT}: the leg forged the credential"
     principal = (row.get("principal_id") or "").strip()
     why = _is_privileged(principal, privileged) if principal else ""
     if why:
