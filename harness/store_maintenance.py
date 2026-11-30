@@ -15,6 +15,7 @@ import time
 import json
 import os
 import secrets
+import sys
 from pathlib import Path
 
 
@@ -437,7 +438,13 @@ def list_engagement_stores() -> list[dict]:
         except ValueError:
             continue
         mtimes = []
-        for entry in directory.iterdir():
+        recordings = directory / "llm-recordings"   # data_maintenance._RECORDINGS_DIRNAME
+        try:
+            entries = list(directory.iterdir()) + (
+                list(recordings.iterdir()) if recordings.is_dir() and not recordings.is_symlink() else [])
+        except OSError:   # removed by a concurrent close
+            entries = []
+        for entry in entries:
             try:
                 if entry.is_file():
                     mtimes.append(entry.stat().st_mtime)
@@ -486,6 +493,11 @@ def close_engagement(engagement_id: str, *, export_root: Path | str | None = Non
         raise ValueError("the export directory must not be inside the engagement stores")
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now if now is not None else time.time()))
     export_dir = root / f"{_store.engagement_store_key(engagement_id)}-{stamp}-{secrets.token_hex(3)}"
+    recorder = sys.modules.get("harness.llm_recorder")
+    if recorder is not None and store_dir is not None:
+        # Model-call recordings live in the store directory (llm-recordings/):
+        # this process's recorder writes out and closes its files there first.
+        recorder.release_engagement_directory(store_dir)
     try:
         receipt = data_maintenance.close_engagement_store(
             engagement_id, store_dir=store_dir, legacy_db=legacy_db, export_dir=export_dir)

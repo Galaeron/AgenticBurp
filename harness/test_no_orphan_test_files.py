@@ -18,6 +18,7 @@ CASE_BASE_MODULES = frozenset({
     'harness.test_pairing_contract',
     'harness.test_param_dispatch_caller',
     'harness.test_experiment_cycle',
+    'harness.test_llm_recorder',
     'harness.test_retry_rounds',
     'harness.test_role_crawl',
     'harness.test_run_journal',

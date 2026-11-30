@@ -273,10 +273,18 @@ secrets and PII in captured traffic; it does not redact anything.
   the evidence objects stored for an observation go through the same sanitiser,
   but nothing else is redacted at rest.
 - **Model-call recordings (off).** `ollama.record.enabled: true` (config.local.yaml only)
-  writes every model call's messages and reply to `harness/llm-recordings/<run_id>.jsonl`
-  (git-ignored, files 0600). The texts are the redacted prompts above, redacted again;
-  no request header is written, but personal data and unlisted secrets the model saw are
-  in the file. Delete the directory with the engagement's other data.
+  writes every model call's messages and reply to one `<run_id>.jsonl` per run (git-ignored,
+  folder 0700, files 0600). With an engagement bound (`HARNESS_ENGAGEMENT_ID`, below) the
+  file goes to that engagement's `harness/engagements/<key>/llm-recordings/`, whatever
+  `ollama.record.directory` says, so close-engagement exports it (copied byte for byte to
+  `engagement_store/llm-recordings/` in the export, listed with its SHA-256 in
+  `export_manifest.json`) and then deletes it with the engagement's other data. Without an
+  engagement it goes to `ollama.record.directory` (default `harness/llm-recordings/`), which
+  nothing deletes for you: remove it with the engagement's other data. The host-keyed
+  evidence wipe (`DELETE /engagement/{host}/evidence`) does not touch recordings. The texts
+  are the redacted prompts above, redacted again when written (the export does not redact
+  them a second time); no request header is written, but personal data and unlisted secrets
+  the model saw are in the file.
 - **One store per engagement (OPS-5).** Set `HARNESS_ENGAGEMENT_ID` (for example
   `$env:HARNESS_ENGAGEMENT_ID = "acme-2026"`) before starting the server or a run,
   and that process stores into its own `harness/engagements/<key>/` directory

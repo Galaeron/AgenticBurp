@@ -32,6 +32,17 @@ Safety properties:
   stops at `max_run_bytes` with one `run_cap_reached` marker line.
 - Files are created 0600 in a 0700 directory (POSIX); the default directory
   `harness/llm-recordings/` is git-ignored.
+
+Where the files go (owner decision 2026-11-30): when the process stores into an
+engagement (OPS-5, `HARNESS_ENGAGEMENT_ID` or store.select_engagement_store),
+a call is written to `harness/engagements/<key>/llm-recordings/<run_id>.jsonl`,
+inside that engagement's own store directory, so close-engagement exports and
+removes it with the engagement's other data. This wins over `directory`, which
+is used only when no engagement is bound: an operator-set path outside the
+engagement would survive the close and break the per-engagement data handling.
+The engagement is read when the call starts (on the call path, no disk access);
+a call whose engagement directory is gone by the time the writer runs (closed
+meanwhile) is dropped and counted, never written elsewhere or re-created.
 """
 from __future__ import annotations
 
@@ -67,6 +78,8 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 _TRUNC_MARK = "...[recorder truncated {n} bytes]"
 _SAFE_RUN_ID = re.compile(r"[^A-Za-z0-9_.-]")
 _PROCESS_RUN_ID = f"no-run-{os.getpid()}-{time.strftime('%Y%m%dT%H%M%S')}"
+
+ENGAGEMENT_SUBDIR = "llm-recordings"   # data_maintenance._RECORDINGS_DIRNAME
 
 _SLOT: contextvars.ContextVar["dict | None"] = contextvars.ContextVar(
     "harness_llm_record_slot", default=None)
@@ -141,6 +154,31 @@ def current_run_id() -> str | None:
         return None
     run_id = getattr(run, "run_id", None)
     return str(run_id) if run_id else None
+
+
+def current_engagement_dir() -> Path | None:
+    """The bound engagement's store directory (OPS-5), or None for the legacy
+    single store, read from harness.store when it is loaded (path arithmetic
+    only, no disk access, never raises). When the store is not loaded yet, see
+    _pending_engagement_id."""
+    module = sys.modules.get("harness.store")
+    try:
+        if module is not None:
+            engagement_id = module.active_engagement()
+            return module.engagement_store_dir(engagement_id) if engagement_id else None
+    except Exception:
+        return None
+    return None
+
+
+def _pending_engagement_id() -> str | None:
+    """HARNESS_ENGAGEMENT_ID while harness.store is not loaded yet: the store
+    selects that engagement when first imported, so the writer thread imports it
+    and writes into that engagement (the call path never imports the store)."""
+    if "harness.store" in sys.modules:
+        return None
+    value = os.environ.get("HARNESS_ENGAGEMENT_ID")
+    return value or None
 
 
 @contextlib.contextmanager
@@ -220,7 +258,8 @@ class Recorder:
         self._files: dict[str, object] = {}
         self._warned = False
         self.counts = {"submitted": 0, "written": 0, "dropped_queue_full": 0,
-                       "dropped_run_cap": 0, "truncated": 0, "write_errors": 0}
+                       "dropped_run_cap": 0, "dropped_engagement_gone": 0, "truncated": 0,
+                       "write_errors": 0}
 
     # -- call path (must never raise, never block) ---------------------------------
     def submit(self, slot: dict) -> None:
@@ -243,7 +282,10 @@ class Recorder:
         if error is not None and type(error).__name__ == "CancelledError":
             outcome = "cancelled"
         messages = slot.get("messages") or []
+        engagement_dir = current_engagement_dir()
         return {
+            "engagement_dir": str(engagement_dir) if engagement_dir is not None else None,
+            "engagement_env": None if engagement_dir is not None else _pending_engagement_id(),
             "run_id": slot.get("run_id"),
             "ts": slot.get("ts"),
             "stage": slot.get("stage"),
@@ -353,47 +395,88 @@ class Recorder:
             self.counts["truncated"] += 1
         return line
 
+    def _target_directory(self, item: dict) -> tuple[Path, Path | None]:
+        """(directory to write into, the engagement store directory or None)."""
+        engagement_dir = item.pop("engagement_dir", None)
+        pending = item.pop("engagement_env", None)
+        if engagement_dir is None and pending:
+            from harness import store  # noqa: F401  selects HARNESS_ENGAGEMENT_ID, as any store use would
+            engagement_dir = current_engagement_dir()
+        if engagement_dir is None:
+            return self.directory, None
+        return Path(engagement_dir) / ENGAGEMENT_SUBDIR, Path(engagement_dir)
+
     def _write(self, item: dict) -> None:
+        directory, engagement_dir = self._target_directory(item)
+        if engagement_dir is not None and (engagement_dir.is_symlink() or not engagement_dir.is_dir()):
+            self.counts["dropped_engagement_gone"] += 1
+            return
         run_key = _SAFE_RUN_ID.sub("_", item.get("run_id") or _PROCESS_RUN_ID)[:120]
-        path = self.directory / f"{run_key}.jsonl"
+        path = directory / f"{run_key}.jsonl"
+        file_key = os.path.abspath(path)
         with self._lock:
-            if run_key in self._run_capped:
+            if file_key in self._run_capped:
                 self.counts["dropped_run_cap"] += 1
                 return
-            seq = self._seq.get(run_key, 0) + 1
+            seq = self._seq.get(file_key, 0) + 1
             line = self.build_line(item, seq) + "\n"
-            used = self._run_bytes.get(run_key)
+            used = self._run_bytes.get(file_key)
             if used is None:
                 used = path.stat().st_size if path.exists() else 0
             size = _utf8_len(line)
             if used + size > self.max_run_bytes - _RUN_CAP_RESERVE:
-                self._run_capped.add(run_key)
+                self._run_capped.add(file_key)
                 self.counts["dropped_run_cap"] += 1
                 line = json.dumps({"v": RECORD_VERSION, "type": "run_cap_reached", "seq": seq,
                                    "run_id": item.get("run_id"),
                                    "max_run_bytes": self.max_run_bytes,
                                    "note": "later calls of this run were not recorded"}) + "\n"
                 size = _utf8_len(line)
-            handle = self._handle(run_key, path)
+            handle = self._handle(file_key, path, engagement_dir is not None)
             handle.write(line)
             handle.flush()
-            self._seq[run_key] = seq
-            self._run_bytes[run_key] = used + size
-            if run_key not in self._run_capped:
+            self._seq[file_key] = seq
+            self._run_bytes[file_key] = used + size
+            if file_key not in self._run_capped:
                 self.counts["written"] += 1
 
-    def _handle(self, run_key: str, path: Path):
-        handle = self._files.get(run_key)
+    def _handle(self, file_key: str, path: Path, in_engagement: bool = False):
+        handle = self._files.get(file_key)
         if handle is not None:
             return handle
         while len(self._files) >= _OPEN_FILES:
             _, old = self._files.popitem()
             with contextlib.suppress(Exception):
                 old.close()
-        self.directory.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if in_engagement:
+            # Only the llm-recordings/ folder is created: the engagement directory
+            # itself (claimed by the store, with its manifest) must already exist.
+            path.parent.mkdir(exist_ok=True, mode=0o700)
+            if os.name != "nt":
+                path.parent.chmod(0o700)
+        else:
+            path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-        handle = self._files[run_key] = os.fdopen(fd, "a", encoding="utf-8")
+        handle = self._files[file_key] = os.fdopen(fd, "a", encoding="utf-8")
         return handle
+
+    def release_directory(self, directory: Path) -> None:
+        """Write out what is queued, then close every file under `directory` and
+        forget its run budgets (store.close_engagement calls this before it moves
+        an engagement's store aside). Never raises."""
+        try:
+            self.flush(timeout=2.0)
+            root = os.path.abspath(directory) + os.sep
+            with self._lock:
+                for key in [k for k in self._files if k.startswith(root)]:
+                    with contextlib.suppress(Exception):
+                        self._files.pop(key).close()
+                for state in (self._run_bytes, self._seq):
+                    for key in [k for k in state if k.startswith(root)]:
+                        state.pop(key, None)
+                self._run_capped = {k for k in self._run_capped if not k.startswith(root)}
+        except Exception:
+            self._warn("could not release an engagement's recordings")
 
     def _warn(self, what: str) -> None:
         level = logging.DEBUG if self._warned else logging.WARNING
@@ -402,7 +485,8 @@ class Recorder:
                 what, self.counts)
 
     def stats(self) -> dict:
-        return {"directory": str(self.directory), "bodies": self.bodies,
+        return {"directory": str(self.directory), "engagement_subdir": ENGAGEMENT_SUBDIR,
+                "bodies": self.bodies,
                 "max_call_bytes": self.max_call_bytes, "max_run_bytes": self.max_run_bytes,
                 **self.counts}
 
@@ -428,6 +512,12 @@ class RecordingProvider:
             return result
 
     chat_json_metered = chat_json
+
+
+def release_engagement_directory(directory) -> None:
+    """Every recorder in this process lets go of files under `directory`."""
+    for recorder in list(_RECORDERS.values()):
+        recorder.release_directory(Path(directory))
 
 
 def _flush_all_at_exit() -> None:

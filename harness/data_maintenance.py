@@ -29,7 +29,7 @@ def maintenance_plan() -> dict:
                  "retention": "explicit global evidence-blob expiry only; default keep forever",
                  "deletion": "opt-in host subset; explicit engagement-attributed subset (wipe-context, "
                              "close-engagement exports it first)"},
-                {"store": "engagement SQLite (engagements/<key>/)",
+                {"store": "engagement SQLite (engagements/<key>/, with llm-recordings/ model-call recordings)",
                  "supported": "one store per engagement, selected per process (HARNESS_ENGAGEMENT_ID)",
                  "retention": "optional store.engagement_retention_days; default 0 keeps forever; "
                               "applied only by the explicit retention --apply command",
@@ -155,6 +155,8 @@ _ENGAGEMENT_LOCK = "engagement.lock"
 _LEGACY_SUBSET = "legacy_store_subset.db"
 _EXPORT_MANIFEST = "export_manifest.json"
 _EXPORT_FORMAT = "sqlite-snapshot-v1"
+# Model-call recordings (harness/llm_recorder.py) written while the engagement was bound.
+_RECORDINGS_DIRNAME = "llm-recordings"
 
 
 def _validated_context(engagement_id) -> str:
@@ -363,11 +365,15 @@ def close_context(source: Path, engagement_id: str, destination: Path) -> dict:
 
 def _store_entries(directory: Path) -> list[Path]:
     """The SQLite databases of one engagement store. Anything besides them, their
-    sidecars and the manifest fails closed, before anything is exported or moved."""
+    sidecars, the manifest and the model-call recordings folder fails closed,
+    before anything is exported or moved."""
     entries = sorted(directory.iterdir())
     names = {entry.name for entry in entries}
     databases = []
     for entry in entries:
+        if entry.name == _RECORDINGS_DIRNAME and not entry.is_symlink() and entry.is_dir():
+            _recording_entries(entry)
+            continue
         if entry.is_symlink() or not entry.is_file():
             raise ValueError("Engagement store holds an unexpected entry")
         if entry.name.endswith(".db"):
@@ -376,6 +382,42 @@ def _store_entries(directory: Path) -> list[Path]:
                 entry.name.endswith(suffix) and entry.name[:-len(suffix)] in names for suffix in _SQLITE_SIDECARS)):
             raise ValueError("Engagement store holds an unexpected entry")
     return databases
+
+
+def _recording_entries(directory: Path) -> list[Path]:
+    """The per-run model-call recordings (llm_recorder) in an engagement store's
+    llm-recordings/ folder: regular *.jsonl files only, anything else fails closed."""
+    if not directory.is_dir() or directory.is_symlink():
+        return []
+    entries = sorted(directory.iterdir())
+    for entry in entries:
+        if entry.is_symlink() or not entry.is_file() or not entry.name.endswith(".jsonl"):
+            raise ValueError("Engagement store holds an unexpected entry")
+    return entries
+
+
+def _copy_private(source: Path, destination: Path) -> dict:
+    """Stream `source` into a new 0600 file at `destination`; its digest and size."""
+    if destination.exists() or destination.is_symlink():
+        raise FileExistsError("Destination already exists")
+    temporary = _private_temporary(destination.parent, ".export-")
+    digest, size = hashlib.sha256(), 0
+    try:
+        with source.open("rb") as reader, temporary.open("wb") as writer:
+            for chunk in iter(lambda: reader.read(1 << 20), b""):
+                digest.update(chunk)
+                size += len(chunk)
+                writer.write(chunk)
+        _publish(temporary, destination)
+    finally:
+        temporary.unlink(missing_ok=True)
+    return {"sha256": digest.hexdigest(), "bytes": size}
+
+
+def _private_dir(path: Path) -> None:
+    path.mkdir()
+    if os.name != "nt":
+        path.chmod(0o700)
 
 
 class StoreInUse(RuntimeError):
@@ -418,8 +460,10 @@ def close_engagement_store(engagement_id: str, *, store_dir: Path | None, legacy
     close_context (or None). `export_dir` must not exist yet. The store
     directory is first renamed aside, so no writer can add rows the export would
     miss (on Windows the rename fails, and nothing changes, while a handle is
-    open). Every database is exported before any file or row is removed; if an
-    export fails the directory is renamed back. Removal is a file delete, not
+    open). Every database, and every model-call recording in llm-recordings/
+    (copied byte for byte: the recorder redacted it when writing), is exported
+    before any file or row is removed; if an export fails the directory is
+    renamed back. Removal is a file delete, not
     secure erasure."""
     engagement_id = _validated_context(engagement_id)
     export_dir = Path(export_dir).absolute()
@@ -443,6 +487,13 @@ def close_engagement_store(engagement_id: str, *, store_dir: Path | None, legacy
             for database in databases:
                 exported["engagement_store/" + database.name] = snapshot(
                     closing / database.name, target / database.name)
+            recordings = _recording_entries(closing / _RECORDINGS_DIRNAME)
+            if recordings:
+                # Copied byte for byte: the recorder redacted them when it wrote them.
+                _private_dir(target / _RECORDINGS_DIRNAME)
+                for recording in recordings:
+                    name = f"engagement_store/{_RECORDINGS_DIRNAME}/{recording.name}"
+                    exported[name] = _copy_private(recording, target / _RECORDINGS_DIRNAME / recording.name)
             manifest = closing / _ENGAGEMENT_MANIFEST
             if manifest.is_file():
                 exported["engagement_store/" + _ENGAGEMENT_MANIFEST] = {
@@ -464,7 +515,7 @@ def close_engagement_store(engagement_id: str, *, store_dir: Path | None, legacy
                 pass
         shutil.rmtree(export_dir, ignore_errors=True)
         raise
-    files = {name: {key: report[key] for key in ("sha256", "tables", "blob_count") if key in report}
+    files = {name: {key: report[key] for key in ("sha256", "tables", "blob_count", "bytes") if key in report}
              for name, report in exported.items()}
     # The legacy rows may already be gone (committed above), so a failed manifest
     # write is reported in the receipt, which carries the same digests.
@@ -480,7 +531,15 @@ def close_engagement_store(engagement_id: str, *, store_dir: Path | None, legacy
     if closing is not None:
         for entry in sorted(closing.iterdir()):
             try:
-                entry.unlink()
+                if entry.name == _RECORDINGS_DIRNAME and entry.is_dir() and not entry.is_symlink():
+                    for recording in sorted(entry.iterdir()):
+                        try:
+                            recording.unlink()
+                        except OSError:
+                            remaining.append(f"{entry.name}/{recording.name}")
+                    entry.rmdir()
+                else:
+                    entry.unlink()
             except OSError:
                 remaining.append(entry.name)
         if not remaining:
