@@ -722,7 +722,7 @@ ROOT_CAUSE_MECHANISMS: dict[str, tuple[str, ...]] = {
     # Session and token policy.
     "jwt_forge": ("jwt",), "password_change_session": ("session_after_password_change",),
     "auth_sequence": ("auth", "session_fixation", "session_timeout", "session_expiry"),
-    "reset_token": ("reset_token",), "oauth_validator": ("oauth",),
+    "reset_token": ("reset_token",), "oauth_validator": ("oauth",), "saml_signature": ("saml_signature_bypass",),
     "websocket_validator": ("websocket",),
     # Exposure.
     "api_security_validator": ("api_security",),

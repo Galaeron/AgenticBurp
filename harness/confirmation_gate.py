@@ -151,6 +151,9 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     "session_after_password_change",
     "token survives password change",
     "session survives password change",
+    # SAML signature acceptance (saml_signature): session-oracle confirmation.
+    "saml_signature_bypass",
+    "saml signature bypass",
     "session expiry",
     "token never expires",
     "missing exp claim",

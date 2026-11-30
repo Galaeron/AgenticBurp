@@ -693,6 +693,15 @@ def shape_precondition_findings(exchange: HttpExchange) -> list[Finding]:
             vulnerability_class="race_condition", confidence=0.3, severity="high",
             summary=f"Race-condition precondition: settable email transition on {exchange.url}",
             evidence="", suggested_test="", basis="derived"))
+    # WSTG-ATHN-12: a captured SAML ACS post is the signature leg's input; kept only
+    # when the session oracle confirms (the leg's own gates decide whether it sends).
+    from harness.saml_surface import saml_shape
+    if saml_shape(exchange) == "acs":
+        out.append(Finding(
+            vulnerability_class="saml_signature_bypass", confidence=0.3, severity="critical",
+            summary=f"SAML precondition: captured AssertionConsumerService post to "
+                    f"{exchange.url.split('?', 1)[0]}",
+            evidence="", suggested_test="", basis="derived"))
     out.extend(_r11_detection_shapes(exchange))
     return out
 

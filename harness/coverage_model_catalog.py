@@ -14,7 +14,7 @@ from harness.coverage_model_checks import (
     _always_applicable, _flow_shape, _has_auth_endpoint, _has_auth_endpoint_or_lookup,
     _has_client_value_field, _has_denied_role, _has_file_path_segment, _has_oauth_params,
     _has_url_param, _is_authed, _is_authed_get, _is_file_upload_write, _is_get, _is_object_scoped,
-    _is_websocket_endpoint, _issues_session_cookie,
+    _is_saml_acs, _is_websocket_endpoint, _issues_session_cookie,
 )
 
 
@@ -278,6 +278,25 @@ CHECK_CATALOG: tuple[Check, ...] = (
                           version="4.2"),
               ExternalRef("CWE", "CWE-613", "https://cwe.mitre.org/data/definitions/613.html",
                           "Insufficient Session Expiration"),
+          )),
+    # SAML signature acceptance: the captured assertion of the operator's own login,
+    # posted unsigned and with signed content altered, judged by an authenticated read
+    # against the original (must log in) and a broken assertion (must not).
+    Check("WSTG-ATHN-12", "SAML authentication (assertion signature acceptance)", Phase.ENDPOINT,
+          "saml_signature_bypass", _is_saml_acs, "saml_signature",
+          "Post the captured SAMLResponse unchanged (must log in), with its assertion removed "
+          "(must not), with every signature removed and with signed content altered; a "
+          "variant whose session reads an authenticated-only page as the captured account "
+          "confirms. The subject is never changed",
+          "Authentication vulnerabilities",
+          external_refs=(
+              ExternalRef("WSTG", "WSTG-ATHN-04",
+                          "https://owasp.org/www-project-web-security-testing-guide/latest/"
+                          "4-Web_Application_Security_Testing/04-Authentication_Testing/"
+                          "04-Testing_for_Bypassing_Authentication_Schema",
+                          "Testing for Bypassing Authentication Schema"),
+              ExternalRef("CWE", "CWE-347", "https://cwe.mitre.org/data/definitions/347.html",
+                          "Improper Verification of Cryptographic Signature"),
           )),
     # The file_upload leg uploads only a BENIGN disallowed-extension (.html) file and
     # checks it is stored and served back: BUSL-08 (unexpected file types). In

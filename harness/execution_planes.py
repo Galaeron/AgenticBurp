@@ -334,6 +334,11 @@ _PYTHON_ONLY: tuple[CapabilityOwnership, ...] = (
                  note="R11-8(b) AV-PWCHANGE-01: a token that survives its own password change, "
                       "with the password restored; needs mutating replay and a ceiling >= 2 "
                       "(password_change_validator.py). No Java case."),
+    _python_only("saml_signature", "saml_signature",
+                 note="WSTG-ATHN-12 leg: a captured SAMLResponse posted unsigned and altered, "
+                      "judged by an authenticated read against the original and a broken "
+                      "assertion; needs mutating replay and a ceiling >= 4 "
+                      "(saml_signature_validator.py). No Java case."),
 )
 
 CAPABILITY_MATRIX: dict[str, CapabilityOwnership] = {

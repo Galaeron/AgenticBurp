@@ -59,6 +59,8 @@ _EXCLUSIVE_LEG_CONFIRMATIONS = frozenset({
     # main's R11 legs: multi-step writes on run-owned accounts (business flows, the
     # settlement race) and a password change plus restore -- target state
     "business_flow", "password_change_session",
+    # SAML ACS posts start sessions and may consume one-time assertion ids
+    "saml_signature",
     # one browser driver per validator; overlapping visits are not established safe
     "browser_xss", "dom_xss",
     # multi-step protocol flows, not established safe to overlap

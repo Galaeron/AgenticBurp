@@ -35,6 +35,7 @@ no reflection, no evaluated product, no file contents and no sqlmap verdict.
 | `auth_sequence`, weak password | the policy-rejection message was observed |
 | `auth_sequence`, username enumeration via lookup | the account known to exist got a 2xx that matched the non-existent account's answer |
 | `file_upload`, .html stored and served inert | always. The stored copy was served back with our marker, and the inert content type or attachment disposition was observed on that copy. |
+| `saml_signature`, every variant refused | the original assertion's session read the authenticated-only page (an anonymous read of it denied), the broken control was refused, and every variant sent was refused with a denial. A broken control that logs in is `control_failed`; a failed positive control is `not_run`. |
 | `cross_identity`, `write_integrity` (pre-existing) | unchanged. Already `control_held` or `inconclusive`. |
 
 ## Results that now say `control_failed` or `not_run`
