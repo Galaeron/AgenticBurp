@@ -709,7 +709,7 @@ ROOT_CAUSE_MECHANISMS: dict[str, tuple[str, ...]] = {
     "file_upload": ("file_upload",), "header_injection_validator": ("header_injection",),
     "browser_xss": ("xss",), "stored_xss": ("xss",), "dom_xss": ("dom_xss",),
     "deserialization_validator": ("deserialization",), "prototype_pollution": ("prototype_pollution",),
-    "deserialization_oob": ("deserialization",),
+    "deserialization_oob": ("deserialization",), "identity_drift": ("account_identity_confusion",),
     "http_request_smuggling_validator": ("http_request_smuggling",),
     "web_cache_poisoning_validator": ("web_cache_poisoning",),
     # Access control and business rules.

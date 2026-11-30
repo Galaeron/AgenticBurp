@@ -98,6 +98,26 @@ def _has_auth_endpoint_or_lookup(endpoint: dict) -> tuple[bool, str]:
     return False, reason
 
 
+def _is_registration(endpoint: dict) -> tuple[bool, str]:
+    """WSTG-IDNT-02: a captured account registration -- a POST/PUT to a registration-like
+    path, or a POST to a users/accounts collection whose capture carried an email and a
+    password field. The leg re-checks the capture itself (validators/identity_drift)."""
+    path = (endpoint.get("path", "") or "").lower()
+    methods = {str(m).upper() for m in (endpoint.get("methods") or ())}
+    if not methods & {"POST", "PUT"}:
+        return False, "registration is a captured POST/PUT"
+    if re.search(r"log[-_]?in|sign[-_]?in|session|token|password|reset|forgot", path):
+        return False, "a login, session or password endpoint, not a registration"
+    if re.search(r"regist|sign[-_]?up|create[-_]?account|/join\b|enrol", path):
+        return True, "registration-like path"
+    names = {n.split(":", 1)[-1].lower() for n in captured_parameter_names(endpoint)
+             if n.startswith("body_")}
+    if ("POST" in methods and re.search(r"/(users?|accounts?|members?)/?$", path)
+            and any("mail" in n for n in names) and any("pass" in n for n in names)):
+        return True, "a POST to an accounts collection with an email and a password field"
+    return False, "not a registration endpoint"
+
+
 def _has_file_path_segment(endpoint: dict) -> tuple[bool, str]:
     path = endpoint.get("path", "")
     if re.search(r"/(upload|file|download|media|attachment|avatar|image|doc|asset)s?(/|$)", path, re.I):

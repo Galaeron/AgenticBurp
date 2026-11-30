@@ -209,6 +209,8 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         "prototype_pollution",
         # JNDI lookup injection: a standalone class, no chain rule yet.
         "jndi_injection",
+        # Account identity confusion: a standalone takeover class, no chain rule yet.
+        "account_identity_confusion",
     })
 
     def test_categories_with_no_chain_rule_are_the_known_documented_set(self):

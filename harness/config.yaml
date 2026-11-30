@@ -1200,6 +1200,18 @@ validators:
     # and a business_flow ceiling that pays for 2 * cart steps + 2 + race_copies.
     settlement_race: false
     race_copies: 2
+  # Email / account identity drift (WSTG-IDNT-02, CWE-289) on run-owned identities
+  # (a declared login whose user field is an email). Phase A logs in with bounded
+  # address variants (case, trailing dot, compatibility forms, IDNA labels) and the
+  # identity's own password; phase B replays the run's own captured registration with
+  # each variant. Off by default. Registrations also need allow_mutating_replay, an
+  # explicit mutating_ceiling_by_check.identity_drift >= 2 and the identity's domain in
+  # mail_domains (registration can send mail; empty = phase B unavailable). Accounts it
+  # creates are LEFT IN PLACE. See docs/WRITE_CHECKS.md.
+  identity_drift:
+    enabled: false
+    max_variants: 4
+    mail_domains: []
 
 # Autonomous scope-discovery MVP (harness/scope_discovery.py). Off by
 # default -- the harness has never, until this option exists, decided on

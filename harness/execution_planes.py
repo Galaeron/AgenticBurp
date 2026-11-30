@@ -347,6 +347,11 @@ _PYTHON_ONLY: tuple[CapabilityOwnership, ...] = (
                       "constructor.prototype probe with an inert-key control, each set back "
                       "in the same attempt; needs mutating replay and a ceiling >= 5 "
                       "(prototype_pollution_validator.py). No Java case."),
+    _python_only("identity_drift", "identity_drift",
+                 note="WSTG-IDNT-02 / CWE-289: login lookups with bounded address variants, "
+                      "then registration collisions on a run-owned identity behind a positive "
+                      "control; needs mutating replay, a ceiling >= 2 and an operator-listed "
+                      "mail domain (identity_drift_validator.py). No Java case."),
 )
 
 CAPABILITY_MATRIX: dict[str, CapabilityOwnership] = {

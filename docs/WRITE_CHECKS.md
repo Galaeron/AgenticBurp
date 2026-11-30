@@ -255,3 +255,72 @@ process restarts, so it uses one property whose only effect is response formatti
   through a class other than `Object`).
 
 Tests: `harness/test_prototype_pollution.py` (a Python emulation of an Express merge).
+
+# Email and account identity drift (`identity_drift`, WSTG-IDNT-02, CWE-289)
+
+`harness/validators/identity_drift_validator.py` asks whether two non-identical email
+addresses can select the same account: one component (registration uniqueness) treats
+them as different while another (the login lookup, the session binding) treats them as
+the same. It reports the equivalence it observes and never names a normaliser or a
+collation the evidence does not show. Off by default (`validators.identity_drift.enabled:
+false`).
+
+- **Identity.** Only a run-owned identity: a declared login (`role.login`, see
+  `validators/owned_login.py`) whose user field is an email address. Its password stays
+  in memory. Which principal a session is: the account `id` its self-read (whoami-style,
+  the same rule `self_ownership.py` uses) names, else a hash of the exact stored address.
+  A 2xx alone proves nothing.
+- **Variants** (`max_variants`, default 4, hard cap 8), always on the identity's own
+  domain: the IDNA A-label or U-label (only for an IDN), upper-case local part, one
+  compatibility / case-fold character that normalises back (U+212A KELVIN SIGN for k,
+  U+017F LONG S for s, else a fullwidth letter), a trailing dot, upper-case domain, a
+  capitalised local part, the whole address upper-cased. No other domain is ever used.
+
+| Phase | Sent | Decides |
+|---|---|---|
+| baseline | the declared login, then self-reads until one names an account | the original principal |
+| A | the declared login with each variant and the identity's own password | which variants select the original (an observation only) |
+| baseline | the declared login again | it still selects the original |
+| positive control | the captured registration with a fresh `agb<hex>@<domain>` and a fresh password, then its login | a new, different principal; else phase B is unavailable |
+| B, per variant | the captured registration with the variant and a fresh password Pv; then logins (ii) original + original password, (i) variant + Pv, (iii) original + Pv | (i), (ii) or (iii) holding confirms |
+| restore | only after (iii): the run's captured change-password request, Pv back to the original | `Restored`, else `LEFT CHANGED` |
+| baseline | the declared login (when nothing confirmed) | it still selects the original |
+
+- **Registration capture.** The run's own: POST/PUT, a registration-like path (regist,
+  signup, sign-up, create-account, join, enrol) or a POST to a users/accounts/members
+  collection, an email field equal (case-insensitively) to the identity's address, a
+  password field and a 2xx. Repeat/confirm password fields get the same fresh password;
+  a separate username field gets a fresh value. Without such a capture phase B is
+  unavailable.
+- **Verdicts.** Confirmed `account_identity_confusion` when, after a variant
+  registration, (i) the variant and its new password log in as the original principal,
+  (ii) the original address and password no longer select it, or (iii) the original
+  address and the new password select it; the leg stops at the first. A registration
+  that accepted a variant phase A showed selecting the original, with none of (i)-(iii),
+  is a LEAD (`supported`): a duplicate account by equivalence. Otherwise `not_confirmed`.
+- **Gates.** `validators.active_enabled` for anything; the declared login is a POST, so
+  `allow_mutating_replay` for phase A too (without it nothing is sent). Phase B needs an
+  explicit `validators.mutating_ceiling_by_check.identity_drift >= 2` (the positive
+  control and one variant; one more write is reserved for a restore when a change
+  capture exists, the rest pay for variants) and the identity's domain in
+  `validators.identity_drift.mail_domains` (registration can send mail; empty = phase B
+  unavailable, reason recorded). Logins that may fail are bounded for the whole leg by
+  `authorize_burst` (`validators.max_burst_size`); sends are paced by the transport, and
+  a 429/503, Retry-After or lockout wording on a refusal stops the leg.
+- **Residue.** No DELETE is sent: every created account (positive control, accepted
+  variants) is named `LEFT IN PLACE` in the result and the run's change log. A password
+  changed by (iii) is restored only through a captured change-password request that
+  carries the passwords in its body; one that carries them in its URL is not used (the
+  gate and the HTTP client log URLs), so the identity is named `LEFT CHANGED` and later
+  logins of it in the run fail. A (ii) shadowing cannot be undone without a delete and is
+  named `LEFT CHANGED` too.
+- **Secrets.** Addresses, passwords and tokens never appear in a result or a log line;
+  variants are named by their transformation, the identity by its run label. Evidence
+  bodies are redacted by field name; `security.SECRET_FIELD_NAMES` now includes the
+  repeat/confirm/new/current password spellings (`passwordRepeat`, `confirm_password`,
+  ...).
+- **Not covered** (`needs_follow_up` in the result, never a negative): password
+  recovery, magic links and invitations need a mail sink (backlog WG-5).
+
+Tests: `harness/test_identity_drift.py` (an account-store fixture with upsert, newest,
+correct, distinct and oldest modes).

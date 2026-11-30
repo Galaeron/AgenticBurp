@@ -285,6 +285,10 @@ _LEG_CONFIRMATIONS = {
     "prototype_pollution",
     # JNDI lookup injection: readiness needs a DNS-capable listener the target reaches.
     "jndi_injection",
+    # WSTG-IDNT-02: login lookups and registrations on a run-owned identity; readiness
+    # needs allow_mutating_replay, mutating_ceiling_by_check.identity_drift >= 2 and
+    # the identity's domain in validators.identity_drift.mail_domains.
+    "identity_drift",
 }
 # Catalog confirmation kinds that name a registered validator but are NOT drive legs,
 # each with the reason. Driving one would write a cell verdict its probe does not
