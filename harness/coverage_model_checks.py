@@ -110,6 +110,10 @@ def _has_file_path_segment(endpoint: dict) -> tuple[bool, str]:
 def _always_applicable(_endpoint: dict) -> tuple[bool, str]:
     return True, "domain-level check (applies to all endpoints)"
 
+def _any_request(_endpoint: dict) -> tuple[bool, str]:
+    # jndi-oob: per-endpoint (not domain-level), as a logged header rides every request.
+    return True, "every request carries headers a server may log"
+
 def _has_cookie_or_session(endpoint: dict) -> tuple[bool, str]:
     if _has_auth_endpoint(endpoint)[0]:
         return True, "authentication endpoint likely involves sessions"

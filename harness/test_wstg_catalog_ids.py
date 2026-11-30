@@ -15,8 +15,8 @@ Pins:
   - the requirement manifest still has one requirement per catalog row (38 from
     WG-1, the 11 WG-2 rows, WG-3's SESS-06, WG-2's BUSL-08, the 11 internal
     rows main added before the port, R11-7's BUSL-10, BUSL-06 and AV-BUSL-COUPON-01,
-    R11-8(b)'s SESS-07 and AV-PWCHANGE-01, the SAML row ATHN-12 and INJT-22 prototype
-    pollution: 69).
+    R11-8(b)'s SESS-07 and AV-PWCHANGE-01, the SAML row ATHN-12, INJT-22 prototype
+    pollution and jndi-oob's INJT-11: 70).
 
 A row added later must be added to the hand-checked tables below (WG-2's rows are in
 ADDED_ROWS; internal AV-* rows are in INTERNAL_ROWS).
@@ -119,6 +119,9 @@ ADDED_ROWS: dict[str, tuple[str, str, str]] = {
     # deep-eye borrow (2026-11-29): SAML assertion signature acceptance (CWE-347).
     "WSTG-ATHN-12": ("SAML Authentication", "saml_signature_bypass", "saml_signature"),
     "WSTG-INJT-22": ("Prototype Pollution", "prototype_pollution", "prototype_pollution"),
+    # jndi-oob: the DNS-only JNDI lookup leg (Log4Shell class), the one code-injection
+    # mechanism a leg proves.
+    "WSTG-INJT-11": ("Code Injection", "jndi_injection", "jndi_injection"),
 }
 
 
@@ -382,7 +385,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 69)
+        self.assertEqual(rep["totals"]["requirements"], 70)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)

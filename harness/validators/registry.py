@@ -16,6 +16,7 @@ from .websocket_validator import WebsocketValidator
 from .race_condition_validator import RaceConditionValidator
 from .deserialization_validator import DeserializationValidator
 from .deserialization_oob_validator import DeserializationOobValidator
+from .jndi_injection_validator import JndiInjectionValidator
 from .browser_xss_validator import BrowserXssValidator
 from .cross_identity_validator import CrossIdentityValidator
 from .jwt_forge_validator import JwtForgeValidator
@@ -264,6 +265,17 @@ class ValidatorRegistry:
         if deser_oob_cfg.get("enabled", True):
             self.validators["deserialization_oob"] = DeserializationOobValidator(
                 allowed_hosts=_allowed, timeout=float(deser_oob_cfg.get("timeout", 10.0)), collaborator=self.collaborator)
+        # JNDI lookup injection (Log4Shell class, CWE-917): a DNS-only lookup of a
+        # per-attempt collaborator token in logged headers and parameters, with an
+        # inert held control. Active; needs a DNS-capable listener the target reaches.
+        jndi_cfg = cfg.get("jndi_injection", {})
+        if jndi_cfg.get("enabled", True):
+            self.validators["jndi_injection"] = JndiInjectionValidator(
+                allowed_hosts=_allowed, timeout=float(jndi_cfg.get("timeout", 10.0)),
+                collaborator=self.collaborator,
+                oob_callbacks_enabled=bool(cfg.get("oob_callbacks_enabled", True)),
+                max_headers=int(jndi_cfg.get("max_headers", 4)),
+                max_params=int(jndi_cfg.get("max_params", 4)))
         # Auth-mechanism legs -- session fixation / weak-password / username enum
         # multi-request flows. Active; POST sends need allow_mutating_replay.
         auth_cfg = cfg.get("auth_sequence", {})
@@ -634,6 +646,15 @@ class ValidatorRegistry:
                                 "no session JWT in the capture or the run's identities")
             return decision("ready", "ready", "decode-only token expiry check") | {
                 "mechanism_id": "auth.token_expiry"}
+        if family == "jndi_injection":
+            # A readiness reason, never a negative: no I/O (the listener is not bound).
+            from .jndi_injection_validator import callback_unavailable_reason
+            settings = getattr(self.collaborator, "settings", None)
+            why = callback_unavailable_reason(
+                oob_enabled=getattr(validator, "oob_callbacks_enabled", True),
+                advertise_host=getattr(settings, "advertise_host", None), target_url=exchange.url)
+            if why:
+                return decision("needs_prerequisite", "missing_callback_listener", why)
         if check.id == "AV-PWCHANGE-01":
             from .password_change_validator import change_shape
             if change_shape(exchange) is None:

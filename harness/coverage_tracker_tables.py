@@ -282,6 +282,8 @@ _LEG_CONFIRMATIONS = {
     # Prototype pollution (WSTG-INJT-22): control, probe and revert writes; readiness
     # needs allow_mutating_replay and mutating_ceiling_by_check.prototype_pollution >= 3.
     "prototype_pollution",
+    # JNDI lookup injection: readiness needs a DNS-capable listener the target reaches.
+    "jndi_injection",
 }
 # Catalog confirmation kinds that name a registered validator but are NOT drive legs,
 # each with the reason. Driving one would write a cell verdict its probe does not

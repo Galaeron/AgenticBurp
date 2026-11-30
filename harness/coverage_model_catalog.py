@@ -11,7 +11,7 @@ import dataclasses
 from harness.coverage_model_cells import Phase
 from harness.coverage_model_checks import (
     Check, ExternalRef, _accepts_body, _accepts_create, _accepts_input, _accepts_xml,
-    _always_applicable, _flow_shape, _has_auth_endpoint, _has_auth_endpoint_or_lookup,
+    _always_applicable, _any_request, _flow_shape, _has_auth_endpoint, _has_auth_endpoint_or_lookup,
     _has_client_value_field, _has_denied_role, _has_file_path_segment, _has_oauth_params,
     _has_url_param, _is_authed, _is_authed_get, _is_file_upload_write, _is_get, _is_object_scoped,
     _is_saml_acs, _is_websocket_endpoint, _issues_session_cookie,
@@ -636,6 +636,19 @@ CHECK_CATALOG: tuple[Check, ...] = (
           "deserialization", _accepts_body, "deserialization_oob",
           "Test for unsafe deserialization of user-supplied data",
           "Insecure deserialization"),
+    # JNDI lookup injection (Log4Shell class) is the one code-injection mechanism a
+    # leg proves; eval-style and remote-file code injection stay untested here. Logged
+    # headers ride every request, so the row is per endpoint, not per parameter.
+    Check("WSTG-INJT-11", "Code injection (JNDI lookup, Log4Shell class)", Phase.ENDPOINT,
+          "jndi_injection", _any_request, "jndi_injection",
+          "Place a DNS-only ${jndi:dns://...} lookup of a per-attempt collaborator token in "
+          "commonly logged headers and the captured parameters; the collaborator recording "
+          "that token, with an inert held control drawing none, confirms",
+          external_refs=(
+              ExternalRef("CWE", "CWE-917", "https://cwe.mitre.org/data/definitions/917.html",
+                          "Improper Neutralization of Special Elements used in an Expression "
+                          "Language Statement ('Expression Language Injection')"),
+          )),
     Check("WSTG-BUSL-05", "Race conditions", Phase.PARAMETER,
           "race_condition", _accepts_body, "race_condition",
           "Test for TOCTOU and concurrent-request bugs",
@@ -786,6 +799,7 @@ _CALLER_INDEPENDENT_CHECKS = frozenset({
     "WSTG-INJT-07", "WSTG-INJT-19", "WSTG-CLNT-04", "WSTG-INJT-05.6", "WSTG-INJT-23",
     # The probe touches the server process's Object.prototype, whoever sends it.
     "WSTG-INJT-22",
+    "WSTG-INJT-11",
     # Input handling that is the same for any caller.
     "WSTG-IDNT-04", "WSTG-BUSL-08", "WSTG-BUSL-02", "AV-WRITE-BIZ-01",
     "AV-WRITE-VALID-01",

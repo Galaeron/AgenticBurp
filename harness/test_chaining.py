@@ -207,6 +207,8 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         "saml_signature_bypass",
         # Prototype pollution: a standalone server-process finding, no chain rule yet.
         "prototype_pollution",
+        # JNDI lookup injection: a standalone class, no chain rule yet.
+        "jndi_injection",
     })
 
     def test_categories_with_no_chain_rule_are_the_known_documented_set(self):

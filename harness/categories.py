@@ -53,6 +53,8 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     "saml_signature_bypass",
     # Server-side prototype pollution (CWE-1321, WSTG-INJT-22).
     "prototype_pollution",
+    # JNDI lookup injection (Log4Shell class, CWE-917): jndi_injection_validator.
+    "jndi_injection",
 )
 
 # Deliberately generous but not promiscuous: each entry is a phrase an
@@ -232,6 +234,10 @@ _SYNONYMS: dict[str, str] = {
     "server_side_prototype_pollution": "prototype_pollution",
     "proto pollution": "prototype_pollution", "__proto__ pollution": "prototype_pollution",
     "object prototype pollution": "prototype_pollution",
+    "jndi_injection": "jndi_injection", "jndi injection": "jndi_injection",
+    "jndi lookup injection": "jndi_injection", "jndi_lookup_injection": "jndi_injection",
+    "log4shell": "jndi_injection", "log4j injection": "jndi_injection",
+    "log4j jndi injection": "jndi_injection", "cve-2021-44228": "jndi_injection",
     "behavioral anomaly": "anomaly", "suspicious behavior": "anomaly",
 }
 

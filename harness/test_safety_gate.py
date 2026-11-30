@@ -367,6 +367,9 @@ _GATE_ROUTED_EXCEPTIONS = {
     # deserialization_oob replays the captured method carrying the pickle
     # beacon, gate-routed + self-gated on allow_mutating_replay.
     "deserialization_oob_validator.py",
+    # jndi_injection replays the captured method carrying a DNS-only lookup,
+    # through the run executor or GatedAsyncClient.
+    "jndi_injection_validator.py",
     # auth_sequence replays the captured auth method (login/register) for
     # its multi-request flow, gate-routed + self-gated.
     "auth_sequence_validator.py",
@@ -659,6 +662,7 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
                      "path_traversal_validator.py", "open_redirect_validator.py",
                      "sequence_validator.py", "deserialization_oob_validator.py",
                      "auth_sequence_validator.py", "stored_xss_validator.py",
+                     "jndi_injection_validator.py",
                      # client_trust replays the captured write with a tampered value
                      # field through the gate; verify it too routes through it.
                      "client_trust_validator.py",
