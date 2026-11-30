@@ -24,8 +24,8 @@ Merged (all off by default unless noted):
   identity drift (IDNT-02; `validators.identity_drift`, off, writes behind the gates); CVSS 3.1
   and SARIF security-severity (`reporting.cvss`, on); calibration (`reporting.severity_calibration`, off).
 
-Verification: full exit 0 at `e3fccc1` (harness 7911 / 8 skips, native 38, evaluation 452 / 18,
-integrity 60; 57 min), local Python 3.13 venv `/home/user/.venv-agb`; earlier tips `7eebc4e`, `6eb849b`.
+Verification: full exit 0 at `b5d87f9` (harness 7984 / 8 skips, native 38, evaluation 452 / 18,
+integrity 60; 58 min), local Python 3.13 venv `/home/user/.venv-agb`; earlier tips `e3fccc1`, `7eebc4e`.
 CI (Windows 3.14 full suite, Java, audit): green through `83bd1e4` (runs 350-384); later runs:
 `gh api repos/Galaeron/AgenticBurp/commits/<sha>/check-runs`.
 
