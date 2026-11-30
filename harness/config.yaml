@@ -1070,6 +1070,16 @@ validators:
   command_injection:
     enabled: true
     timeout: 10.0
+  # JNDI lookup injection (Log4Shell class, CWE-917): a DNS-only ${jndi:dns://...}
+  # lookup of a per-attempt collaborator token in commonly logged headers and the
+  # captured parameters; only the collaborator recording that token confirms, and
+  # an inert held control must draw none. Runs only under active_enabled; needs a
+  # collaborator the target can reach (its UDP recorder shares the collaborator's host).
+  jndi_injection:
+    enabled: true
+    timeout: 10.0
+    max_headers: 4
+    max_params: 4
   # SSTI leg: injects a nonce-wrapped arithmetic expression and confirms on the
   # evaluated product in the response (proves template evaluation, not RCE).
   ssti:

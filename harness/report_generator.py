@@ -88,6 +88,7 @@ _REMEDIATION_HINTS: dict[str, str] = {
     "deserialization": "Avoid deserializing untrusted data with a format that carries type information (Java serialization, pickle, etc.); use a data-only format (JSON) instead, or a strict allowlist deserializer.",
     "session_fixation": "Issue a new session identifier immediately after successful authentication; never continue using a pre-login session ID.",
     "session_timeout": "Invalidate the session server-side on logout (not just client-side cookie clearing), and enforce an absolute/idle session timeout.",
+    "jndi_injection": "Upgrade Log4j to 2.17.1 or later (or remove the JndiLookup class) and never evaluate lookups in logged or user-supplied text; disable JNDI lookups in any expression or logging library that offers them.",
     "session_after_password_change": "Revoke every session and token of an account when its password changes (keep a per-account token generation or issued-at floor and reject tokens issued before the change).",
     "session_expiry": "Give every session token an expiry: set an exp claim on issued JWTs (with a short lifetime and a refresh flow), and reject tokens without one server-side.",
     "reset_token": "Generate password-reset/session tokens from a cryptographically secure RNG with at least 128 bits of entropy; never derive them from a timestamp, user id, email, or a sequential counter, and expire them after a short single use.",

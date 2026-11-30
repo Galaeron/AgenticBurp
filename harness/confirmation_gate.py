@@ -214,6 +214,8 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     # Business flows (business_flow_validator -- replayed flow, read back, restored)
     "payment_tamper", "coupon_misuse", "mfa_disable_stepup",
     "payment tamper", "coupon misuse", "mfa disable stepup",
+    # JNDI lookup injection (jndi_injection_validator -- DNS-only OOB lookup, held control)
+    "jndi_injection", "jndi injection", "jndi lookup injection", "log4shell",
 })
 
 # The subset of confirmable classes whose leg is LIVE-VERIFIED -- proven to
@@ -303,6 +305,8 @@ PROVISIONAL_MARKERS = frozenset({
     # business flows: fixture-verified only
     "payment_tamper", "coupon_misuse", "mfa_disable_stepup",
     "payment tamper", "coupon misuse", "mfa disable stepup",
+    # JNDI lookup injection: fixture-verified only (no live Log4j target run)
+    "jndi_injection", "jndi injection", "jndi lookup injection", "log4shell",
 })
 
 

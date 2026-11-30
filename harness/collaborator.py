@@ -11,6 +11,9 @@ and nothing lands on host disk -- it's a plain HTTP server. It binds an ephemera
 loopback port; a target running on the host reaches it at http://127.0.0.1:<port>/
 <token>. (Full internet-facing OOB with DNS would want a real interactsh-style
 service; for a local target a loopback HTTP listener is sufficient and simpler.)
+`dns_endpoint()` adds a UDP recorder on the same host for the JNDI-lookup leg: a
+`dns://host:port/<token>` lookup sends a query for `<token>` straight to it, so no
+delegated DNS zone is needed. It records the token and answers NXDOMAIN.
 
 Usage:
     c = collaborator.shared()
@@ -28,6 +31,8 @@ import ipaddress
 import os
 import re
 import secrets
+import socket
+import struct
 import threading
 import time
 from dataclasses import dataclass
@@ -121,6 +126,89 @@ class _Recorder(http.server.BaseHTTPRequestHandler):
         pass
 
 
+def dns_query_name(packet: bytes) -> str | None:
+    """The first question's name of a DNS query, lower-cased, or None when the
+    packet is not a standard query with one uncompressed question."""
+    if len(packet) < 12:
+        return None
+    flags, qdcount = struct.unpack("!H", packet[2:4])[0], struct.unpack("!H", packet[4:6])[0]
+    if flags & 0x8000 or (flags >> 11) & 0xF or qdcount < 1:
+        return None                     # a response, a non-QUERY opcode or no question
+    labels, pos = [], 12
+    while pos < len(packet):
+        size = packet[pos]
+        if size == 0:
+            return ".".join(labels).lower() if labels else None
+        if size > 63 or pos + 1 + size > len(packet):
+            return None                 # a compression pointer or a truncated label
+        try:
+            labels.append(packet[pos + 1:pos + 1 + size].decode("ascii"))
+        except UnicodeDecodeError:
+            return None
+        pos += 1 + size
+    return None
+
+
+def _nxdomain(packet: bytes) -> bytes:
+    """The answer to a recorded query: the query's id and question, QR set, RCODE 3
+    (name does not exist), no records. It names no host and serves nothing."""
+    end = 12
+    while end < len(packet) and packet[end] != 0:
+        end += 1 + packet[end]
+    question = packet[12:end + 5]
+    rd = struct.unpack("!H", packet[2:4])[0] & 0x0100
+    return packet[:2] + struct.pack("!HHHHH", 0x8003 | rd, 1, 0, 0, 0) + question
+
+
+class _DnsRecorder:
+    """A UDP listener that records DNS query names, the DNS half of the collaborator.
+
+    The JNDI-lookup leg names `dns://<advertise_host>:<port>/<token>`: a target that
+    evaluates the lookup sends one DNS query for `<token>` to this socket. A query
+    whose first label is a registered token is recorded as that token's hit (the
+    same record an HTTP callback writes); every query is answered NXDOMAIN. It never
+    resolves a name, returns an address or serves an object."""
+
+    def __init__(self, host: str, port: int, server):
+        self._server = server
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            self.sock.bind((host, port))
+        except OSError:
+            self.sock.close()
+            raise
+        self.sock.settimeout(0.2)
+        self.port = self.sock.getsockname()[1]
+        self._stopped = threading.Event()
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _serve(self):
+        while not self._stopped.is_set():
+            try:
+                packet, peer = self.sock.recvfrom(512)
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            name = dns_query_name(packet)
+            if name is None:
+                continue
+            path = "/" + name.split(".", 1)[0]
+            with self._server.hit_lock:
+                if path in self._server.tokens:
+                    self._server.hits.add(path)
+            try:
+                self.sock.sendto(_nxdomain(packet), peer)
+            except OSError:
+                pass
+
+    def stop(self):
+        self._stopped.set()
+        self._thread.join(timeout=2.0)
+        self.sock.close()
+
+
 class _OwnedServer(http.server.ThreadingHTTPServer):
     # HTTPServer enables SO_REUSEADDR, which permits competing binds on Windows.
     allow_reuse_address = False
@@ -141,6 +229,8 @@ class Collaborator:
         self.host, self.port = self._srv.server_address
         self.advertise_host = settings.advertise_host
         self._stopped = False
+        self._dns: _DnsRecorder | None = None
+        self._dns_lock = threading.Lock()
         self._reachable_targets: set[str] = set()
         self._thread = threading.Thread(target=self._srv.serve_forever, daemon=True)
         self._thread.start()
@@ -153,6 +243,17 @@ class Collaborator:
 
     def url(self, token: str) -> str:
         return f"http://{self.advertise_host}:{self.port}/{token}"
+
+    def dns_endpoint(self) -> tuple[str, int]:
+        """(advertised host, UDP port) of the DNS recorder, bound on first use. A
+        configured fixed port is reused for UDP (the approved origin's host and
+        port); the default ephemeral listener gets its own ephemeral UDP port."""
+        with self._dns_lock:
+            if self._stopped:
+                raise OSError("callback listener is stopped")
+            if self._dns is None:
+                self._dns = _DnsRecorder(self.settings.bind_host, self.settings.port, self._srv)
+            return self.advertise_host, self._dns.port
 
     def was_hit(self, token: str) -> bool:
         with self._srv.hit_lock:
@@ -170,6 +271,7 @@ class Collaborator:
 
     def health(self) -> dict:
         return {"available": not self._stopped, "origin": self.url("").rstrip("/"),
+                "dns_port": self._dns.port if self._dns is not None else None,
                 "verified_target_origins": sorted(self._reachable_targets)}
 
     def unavailable_reason(self, target_url: str) -> str:
@@ -217,6 +319,9 @@ class Collaborator:
         if self._stopped:
             return
         self._stopped = True
+        with self._dns_lock:
+            if self._dns is not None:
+                self._dns.stop()
         try:
             self._srv.shutdown()
         except Exception:

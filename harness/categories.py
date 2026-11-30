@@ -49,6 +49,8 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     "session_expiry",
     # R11-8 (b): a token issued before a password change still works after it.
     "session_after_password_change",
+    # JNDI lookup injection (Log4Shell class, CWE-917): jndi_injection_validator.
+    "jndi_injection",
 )
 
 # Deliberately generous but not promiscuous: each entry is a phrase an
@@ -217,6 +219,10 @@ _SYNONYMS: dict[str, str] = {
     "sessions not invalidated on password change": "session_after_password_change",
     "session not invalidated after password change": "session_after_password_change",
     "token valid after password change": "session_after_password_change",
+    "jndi_injection": "jndi_injection", "jndi injection": "jndi_injection",
+    "jndi lookup injection": "jndi_injection", "jndi_lookup_injection": "jndi_injection",
+    "log4shell": "jndi_injection", "log4j injection": "jndi_injection",
+    "log4j jndi injection": "jndi_injection", "cve-2021-44228": "jndi_injection",
     "behavioral anomaly": "anomaly", "suspicious behavior": "anomaly",
 }
 
