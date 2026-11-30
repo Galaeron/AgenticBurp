@@ -90,9 +90,9 @@
   behind `active_enabled`, `allow_mutating_replay`, the per-check ceilings and `max_burst_size`.
 - Audit batches: no `discovery_enabled` flag (a1); `allow_cloud_models` false, fallback 4096 (a3);
   `runs.max_requests` 100000 (b1); sqlmap "not injectable" stays unverified (a2).
-- 2026-11-29/30: with `transport.backoff` on a 503 pauses the origin; neutral assessment label; iterative step
-  lines fenced, prompts fit the window; harvest rejects seed discovery; the collaborator may listen on UDP and
-  TCP on its approved host; CWE choices as in cwe_ids.py; SAML ACS posts count as mutating. No silent LLM fallback.
+- 2026-11-29/30: backoff → a 503 pauses the origin; neutral label; iterative step lines fenced, prompts fit; harvest rejects
+  seed discovery; collaborator may use UDP and TCP on its host; CWE as in cwe_ids.py; SAML ACS posts are mutating; anonymous
+  sends keep cookies only across their own redirects; a headerless role is anonymous. No silent LLM fallback.
 
 ## Working rules
 - Follow AGENTS.md; never read answer keys, blind labels or blind-target code. Preserve prior edits;

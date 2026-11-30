@@ -29,8 +29,8 @@ CI (Windows 3.14 full suite, Java, audit): green through `edba300` (runs 350-356
 Next:
 1. PR #37 (open, watched): keep CI green; owner review and merge. A drive-pool timing control
    (`test_coverage_drive_pool` overspend case) failed once under 6-way load; watch it on Windows CI.
-2. Owner questions left: anonymous redirect hops share a jar (browser-like) or never; a headerless
-   role is now anonymous with no persistent jar.
+2. Decided 2026-11-30: anonymous redirect hops share one jar (browser-like); a headerless role is
+   anonymous with no persistent jar (it needs a Cookie header or `role.login`).
 3. Live Juice Shop run (owner's machine, :3002): workers 4 vs 1, click_explore, api_harvest on.
 
 Not verified: any live run, real model, Java build locally (CI builds it).
