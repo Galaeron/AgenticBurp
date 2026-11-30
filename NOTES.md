@@ -21,8 +21,8 @@ Merged (all off by default unless noted):
 - Follow-ups 2026-11-30: JNDI ldap mode; constructor.prototype probe (ceiling >= 5); recordings under
   the engagement directory; export format v2; anonymous sends keep no cookies (`f245b99`, on).
 
-Verification: full exit 0 at `7eebc4e` (harness 7854 / 8 skips, native 38, evaluation 452 / 18,
-integrity 60), local Python 3.13 venv `/home/user/.venv-agb`; earlier tips `edba300`, `6eb849b`.
+Verification: full exit 0 at `e3fccc1` (harness 7911 / 8 skips, native 38, evaluation 452 / 18,
+integrity 60; 57 min), local Python 3.13 venv `/home/user/.venv-agb`; earlier tips `7eebc4e`, `6eb849b`.
 CI (Windows 3.14 full suite, Java, audit): green through `edba300` (runs 350-356); later runs:
 `gh api repos/Galaeron/AgenticBurp/commits/<sha>/check-runs`.
 
