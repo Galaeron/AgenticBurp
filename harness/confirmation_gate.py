@@ -151,6 +151,11 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     "session_after_password_change",
     "token survives password change",
     "session survives password change",
+    # Server-side prototype pollution (a write; gated by the mutating ceiling).
+    # Provisional: fixture-verified only.
+    "prototype_pollution",
+    "prototype pollution",
+    "server-side prototype pollution",
     "session expiry",
     "token never expires",
     "missing exp claim",

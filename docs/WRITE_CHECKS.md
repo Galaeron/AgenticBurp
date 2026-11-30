@@ -207,3 +207,31 @@ Tests: `harness/test_business_flows.py` (loopback shop). It covers:
   not replayed; variant spread and caps; 2FA re-enabled with a declared TOTP secret,
   and named left disabled with none or a wrong one, with the secret never printed.
 
+
+# Server-side prototype pollution (`prototype_pollution`, WSTG-INJT-22, CWE-1321)
+
+`harness/validators/prototype_pollution_validator.py` probes a captured JSON write of
+merge/update style (PUT, PATCH, or a POST to an object; never a collection create or a
+GET) once per endpoint per run. Pollution of `Object.prototype` lasts until the server
+process restarts, so it uses one property whose only effect is response formatting:
+`Object.prototype["json spaces"]` (Express's `res.json` indentation), set to 5, 7 or 9.
+
+| Step | Sent | Required |
+|---|---|---|
+| baseline | GET the endpoint (else its parent) | a non-empty JSON body, compact; otherwise nothing is written |
+| control | the captured body plus `{"agb_inert_<hex>": {"json spaces": N}}` | the read stays compact |
+| probe | the captured body plus `{"__proto__": {"json spaces": N}}` | the read is indented by exactly N |
+| revert | the captured body plus `{"__proto__": {"json spaces": 0}}`, sent whenever the probe was | the read is compact again |
+
+- Confirmed only when all four hold. A revert that does not restore the compact read is
+  named in the result (`RESTORE FAILED: Object.prototype["json spaces"] left at N ...`),
+  its limitation and the change log (`restore_failed`). The key stays on the prototype
+  with the no-op value 0 even after a good revert (a merge cannot delete it).
+- An inert key the merge stored on the object is named as left in place.
+- Gates: `validators.active_enabled`, `validators.allow_mutating_replay` and
+  `validators.mutating_ceiling_by_check.prototype_pollution >= 3`, all checked before
+  the first send. passive-only forces the two flags off. All sends use the run's transport.
+- Not tried: other properties (status, content-type, spawn/shell/env options, anything
+  that changes control flow), `constructor.prototype` paths.
+
+Tests: `harness/test_prototype_pollution.py` (a Python emulation of an Express merge).

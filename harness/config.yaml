@@ -1142,6 +1142,15 @@ validators:
   write_integrity:
     enabled: true
     restore_routes: []
+  # Server-side prototype pollution (WSTG-INJT-22, CWE-1321): on a captured JSON
+  # PUT/PATCH (or POST to an object), an inert-key control, then __proto__ setting
+  # only "json spaces" (response indentation), then set back to 0, each judged on a
+  # JSON GET read. Sends nothing unless active_enabled, allow_mutating_replay AND
+  # mutating_ceiling_by_check: {prototype_pollution: 3} are set. One attempt per
+  # endpoint per run. See docs/WRITE_CHECKS.md.
+  prototype_pollution:
+    enabled: true
+    timeout: 10.0
   # R11-7 multi-step business flows (checkout tamper, coupon misuse, 2FA disable
   # without step-up) on run-owned identities. Sends nothing unless active_enabled,
   # allow_mutating_replay AND mutating_ceiling_by_check.business_flow are all set

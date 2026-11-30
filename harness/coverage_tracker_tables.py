@@ -276,6 +276,9 @@ _LEG_CONFIRMATIONS = {
     # R11-8 (b): a write with its restore; readiness needs allow_mutating_replay and
     # mutating_ceiling_by_check.password_change_session >= 2 (capability_for_check).
     "password_change_session",
+    # Prototype pollution (WSTG-INJT-22): control, probe and revert writes; readiness
+    # needs allow_mutating_replay and mutating_ceiling_by_check.prototype_pollution >= 3.
+    "prototype_pollution",
 }
 # Catalog confirmation kinds that name a registered validator but are NOT drive legs,
 # each with the reason. Driving one would write a cell verdict its probe does not

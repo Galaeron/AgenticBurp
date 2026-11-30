@@ -203,6 +203,8 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         # R11-8 (b): a never-expiring session token is standalone hardening, no rule.
         "session_expiry",
         "session_after_password_change",
+        # Prototype pollution: a standalone server-process finding, no chain rule yet.
+        "prototype_pollution",
     })
 
     def test_categories_with_no_chain_rule_are_the_known_documented_set(self):

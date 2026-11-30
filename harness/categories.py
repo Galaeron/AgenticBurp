@@ -49,6 +49,8 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     "session_expiry",
     # R11-8 (b): a token issued before a password change still works after it.
     "session_after_password_change",
+    # Server-side prototype pollution (CWE-1321, WSTG-INJT-22).
+    "prototype_pollution",
 )
 
 # Deliberately generous but not promiscuous: each entry is a phrase an
@@ -217,6 +219,12 @@ _SYNONYMS: dict[str, str] = {
     "sessions not invalidated on password change": "session_after_password_change",
     "session not invalidated after password change": "session_after_password_change",
     "token valid after password change": "session_after_password_change",
+    "prototype_pollution": "prototype_pollution", "prototype pollution": "prototype_pollution",
+    "server-side prototype pollution": "prototype_pollution",
+    "server side prototype pollution": "prototype_pollution",
+    "server_side_prototype_pollution": "prototype_pollution",
+    "proto pollution": "prototype_pollution", "__proto__ pollution": "prototype_pollution",
+    "object prototype pollution": "prototype_pollution",
     "behavioral anomaly": "anomaly", "suspicious behavior": "anomaly",
 }
 

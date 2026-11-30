@@ -44,6 +44,7 @@ from .security_headers_validator import SecurityHeadersValidator
 from .error_handling_validator import ErrorHandlingValidator
 from .content_exposure_validator import ContentExposureValidator
 from .write_integrity_validator import WriteIntegrityValidator
+from .prototype_pollution_validator import PrototypePollutionValidator
 from harness.safety_gate import get_default_gate, record_active_enabled, reset_default_gate
 
 log = logging.getLogger(__name__)
@@ -362,6 +363,13 @@ class ValidatorRegistry:
             self.validators["write_integrity"] = WriteIntegrityValidator(
                 allowed_hosts=_allowed, restore_routes=wi_cfg.get("restore_routes") or (),
                 allow_writes=parse_validators_flags(cfg)["allow_mutating_replay"])
+        # Server-side prototype pollution (CWE-1321): one formatting-only probe
+        # property, set back in the same attempt. A write: allow_mutating_replay and
+        # mutating_ceiling_by_check.prototype_pollution >= 3 (control, probe, revert).
+        pp_cfg = cfg.get("prototype_pollution", {})
+        if pp_cfg.get("enabled", True):
+            self.validators["prototype_pollution"] = PrototypePollutionValidator(
+                allowed_hosts=_allowed, timeout=float(pp_cfg.get("timeout", 10.0)))
         # R11-7 business flows -- checkout tamper, coupon misuse, 2FA disable without
         # step-up, replayed from the run's own captured flow on run-owned identities.
         # Sends nothing unless allow_mutating_replay, active_enabled and an explicit
@@ -764,6 +772,18 @@ class ValidatorRegistry:
                 return decision("policy_denied", "mutating_policy_denied",
                                 "client-trust tampers require explicit mutating replay permission")
             mechanism = "client_trust.tamper"
+        if family == "prototype_pollution":
+            from .prototype_pollution_validator import WRITES_NEEDED, candidate_shape
+            why = candidate_shape(exchange)
+            if why:
+                return decision("unsupported", "unsupported_boundary", why)
+            gate = getattr(run_context, "gate", None)
+            if gate is None or not gate.config.allow_mutating_replay or \
+                    gate.mutating_headroom(None, "prototype_pollution")[2] < WRITES_NEEDED:
+                return decision("policy_denied", "mutating_policy_denied",
+                                "the control, probe and revert need allow_mutating_replay and "
+                                "mutating_ceiling_by_check.prototype_pollution >= 3")
+            mechanism = "prototype_pollution.json_spaces"
         if family == "business_flow":
             from .business_flow_validator import kind_for
             if method not in {"POST", "PUT", "PATCH"}:

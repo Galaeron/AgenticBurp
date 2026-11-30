@@ -334,6 +334,10 @@ _PYTHON_ONLY: tuple[CapabilityOwnership, ...] = (
                  note="R11-8(b) AV-PWCHANGE-01: a token that survives its own password change, "
                       "with the password restored; needs mutating replay and a ceiling >= 2 "
                       "(password_change_validator.py). No Java case."),
+    _python_only("prototype_pollution", "prototype_pollution",
+                 note="WSTG-INJT-22 / CWE-1321: a formatting-only __proto__ probe with an "
+                      "inert-key control, set back in the same attempt; needs mutating replay "
+                      "and a ceiling >= 3 (prototype_pollution_validator.py). No Java case."),
 )
 
 CAPABILITY_MATRIX: dict[str, CapabilityOwnership] = {
