@@ -411,7 +411,8 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
                               gate_uncorroborated_catchall: bool = False,
                               engagement_id: str | None = None,
                               captured_principal: str | None = None,
-                              scanner_overlap_appendix: bool = False) -> str:
+                              scanner_overlap_appendix: bool = False,
+                              severity_options=None) -> str:
     """
     Build a submission-ready Markdown report from store.all_host_findings()
     -shaped dicts (or anything with the same keys). Chain hypotheses
@@ -459,6 +460,10 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
     a counted appendix at the end, unless a recorded proof shows impact
     (scanner_overlap.is_proven_exception, e.g. a credentialed CORS read). Nothing
     is dropped. SHIPPED OFF (False): the report is byte-for-byte unchanged.
+
+    `severity_options` (severity_calibration.Options): the CVSS vector and basis
+    (reporting.cvss) and the calibrated label or the CVSS band (reporting.severity_calibration)
+    of each finding. None (the default) renders neither.
     """
     from harness.confirmation_gate import (
         should_quarantine_as_lead, is_low_confidence_generic_guess,
@@ -606,7 +611,7 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
                 lines.append("### Confirmed Exploits")
                 lines.append("")
             for f in confirmed_exploits:
-                lines.extend(_render_finding(f, recon_map))
+                lines.extend(_render_finding(f, recon_map, severity_options))
         if confirmed_observations:
             lines.append("### Confirmed Observations")
             lines.append("")
@@ -614,7 +619,7 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
                         "findings, but not live-exploited the way the findings above were._")
             lines.append("")
             for f in confirmed_observations:
-                lines.extend(_render_finding(f, recon_map))
+                lines.extend(_render_finding(f, recon_map, severity_options))
 
     if tool_reported:
         lines.append("## Tool-Reported Findings (not reproduced)")
@@ -624,7 +629,7 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
                      "before reporting it._")
         lines.append("")
         for f in tool_reported:
-            lines.extend(_render_finding(f, recon_map))
+            lines.extend(_render_finding(f, recon_map, severity_options))
 
     if unconfirmed:
         lines.append("## Unconfirmed Findings")
@@ -633,7 +638,7 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
                      "them in a submission._")
         lines.append("")
         for f in unconfirmed:
-            lines.extend(_render_finding(f, recon_map))
+            lines.extend(_render_finding(f, recon_map, severity_options))
 
     if chains:
         lines.append("## Potential Attack Chains")
@@ -669,7 +674,7 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
                      "as real findings._")
         lines.append("")
         for f in leads_bucket:
-            lines.extend(_render_finding(f, recon_map))
+            lines.extend(_render_finding(f, recon_map, severity_options))
 
     if not individual and not chains and not leads_bucket and not appendix:
         lines.append("_No findings recorded for this host._")
@@ -801,7 +806,8 @@ _VERIFICATION_BADGE = {
 }
 
 
-def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None) -> list[str]:
+def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None,
+                    severity_options=None) -> list[str]:
     # R03: this Markdown path did not share issues.py's redaction (redact/
     # redact_url) with the structured issue-export path -- a captured
     # ?token=... query string or an Authorization/Cookie-shaped value quoted
@@ -865,6 +871,9 @@ def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None
     cwe = cwe_ids.cwe_for_class(issues.issue_class(f.vulnerability_class))
     if cwe is not None:
         lines.append(f"**CWE:** [{cwe.id}]({cwe.url}) {cwe.name}")
+    # cvss-calibration: harness facts only (severity_calibration); [] when off.
+    lines.extend(__import__("harness.severity_calibration", fromlist=["report_lines"]).report_lines(
+        vars(f), severity_options))
     if f.owasp_category:
         lines.append(f"**OWASP category:** {f.owasp_category}")
     if len(f.principals) > 1:
@@ -971,7 +980,7 @@ def generate_report_for_host(url: str, effort_ledger: EffortLedger | None = None
     The gates only re-bucket a finding to "leads", never drop it, so an
     opt-in never loses recall.
     """
-    from harness import store
+    from harness import severity_calibration, store
     findings = store.all_host_findings(url, engagement_id=engagement_id, captured_principal=captured_principal,
                                        include_chains=True)
     all_including_suppressed = store.all_host_findings(url, include_suppressed=True, engagement_id=engagement_id,
@@ -988,6 +997,7 @@ def generate_report_for_host(url: str, effort_ledger: EffortLedger | None = None
         engagement_id=engagement_id,
         captured_principal=captured_principal,
         scanner_overlap_appendix=bool(reporting.get("scanner_overlap_appendix", False)),
+        severity_options=severity_calibration.options_from_config(config),
     )
     from harness import access_matrix, app_map, run_handoff
     # HU-1 / HU-5 / HU-3: each section is "" unless its report option is on.
@@ -998,7 +1008,7 @@ def generate_report_for_host(url: str, effort_ledger: EffortLedger | None = None
 
 
 def issue_exports(findings: list[dict], proofs_by_case: dict | None = None,
-                   merges: dict[str, str] | None = None) -> list[dict]:
+                   merges: dict[str, str] | None = None, severity_options=None) -> list[dict]:
     """Group store-shaped findings into stable issues and render each as a
     reproducible, secret-free export (T06). This is the machine-readable
     counterpart to the Markdown report: it keeps EVERY affected case/instance
@@ -1008,12 +1018,19 @@ def issue_exports(findings: list[dict], proofs_by_case: dict | None = None,
     `merges` (P1.8), when given, applies operator-declared REVERSIBLE
     root-cause merges on top of the automatic grouping -- see
     issues.apply_merge_overrides. Omitted/empty -> unchanged automatic
-    grouping, exactly as before this parameter existed."""
+    grouping, exactly as before this parameter existed.
+
+    `severity_options` (severity_calibration.Options, cvss-calibration): adds the CVSS
+    and calibration fields from each issue's best member. None adds nothing."""
     from harness import issues
     grouped = issues.group_findings_into_issues(findings)
     if merges:
         grouped = issues.apply_merge_overrides(grouped, merges)
-    return [issues.export_issue(i, proofs_by_case=proofs_by_case) for i in grouped]
+    from harness.severity_calibration import export_fields
+    exports = [issues.export_issue(i, proofs_by_case=proofs_by_case) for i in grouped]
+    for issue, exp in zip(grouped, exports):
+        exp.update(export_fields(issue.best_member, exp, severity_options))
+    return exports
 
 
 def _demoted_by_reporting_gates(finding: dict, reporting: dict) -> bool:
@@ -1093,10 +1110,12 @@ def export_issues_for_host(url: str, *, config: dict | None = None, engagement_i
     # Legacy host-wide overrides have no engagement authority.
     merges = store.all_issue_merges(store.host_of(url)) if not engagement_id else {}
     from harness import writeups   # HU-6: no-op unless writeups.export_markdown is on
-    exports = issue_exports(findings, proofs_by_case=proofs_by_case, merges=merges)
+    options = __import__("harness.severity_calibration", fromlist=["x"]).options_from_config(config)
+    exports = issue_exports(findings, proofs_by_case=proofs_by_case, merges=merges, severity_options=options)
     if appendix_rows:
         from harness import scanner_overlap
-        for exp in issue_exports(appendix_rows, proofs_by_case=proofs_by_case, merges=merges):
+        for exp in issue_exports(appendix_rows, proofs_by_case=proofs_by_case, merges=merges,
+                                 severity_options=options):
             exp["report_section"] = SCANNER_APPENDIX_SECTION
             exp["scanner_overlap_class"] = scanner_overlap.overlap_class(exp) or "other"
             exports.append(exp)

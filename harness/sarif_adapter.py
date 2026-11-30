@@ -23,6 +23,13 @@ cwe-ids (2026-11-29): a rule whose class has a CWE (cwe_ids.CWE_BY_CLASS) carrie
 tag `external/cwe/cwe-<n>` and a relationship to that taxon in run.taxonomies[0]
 ("CWE"); an unmapped class carries neither. The rule id is the issue's harness class.
 
+cvss-calibration (2026-11-30): when the issue exports carry CVSS fields (reporting.cvss),
+every result and rule gets `security-severity` (the 0.0-10.0 string GitHub code scanning
+ranks by): the proof vector's score for a confirmed issue, else a label map; a rule takes
+the highest of its results. The vector, score, basis and calibration ride in the result
+properties. With reporting.severity_calibration on, `level` follows the calibrated label;
+`originalSeverity` stays the export's own label, so an import is unchanged.
+
 An imported finding is ALWAYS advisory: `confirmed`, `verification_state`,
 and `oracle_verified` are unconditionally reset to the unconfirmed/candidate
 defaults on import, regardless of what the source SARIF claimed (even a
@@ -41,6 +48,7 @@ from __future__ import annotations
 
 from harness import __version__ as _HARNESS_VERSION
 from harness import cwe_ids
+from harness import severity_calibration
 
 SARIF_SCHEMA_URI = "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json"
 SARIF_VERSION = "2.1.0"
@@ -179,14 +187,23 @@ def export_issues_to_sarif(issue_exports: list[dict], *, source_revision: str = 
                 cwe_refs.append(ref)
             rules_by_id[rule_id] = rule
         props = {}
+        security_severity = severity_calibration.security_severity(exp)
+        if security_severity is not None:
+            rule = rules_by_id[rule_id]["properties"]
+            rule["security-severity"] = max(rule.get("security-severity", "0.0"), security_severity,
+                                            key=float)
+            props.update({"security-severity": security_severity, "cvss": exp.get("cvss"),
+                          **({"cvssReason": exp["cvss_reason"]} if exp.get("cvss_reason") else {})})
+        if exp.get("calibration"):
+            props["calibration"] = exp["calibration"]
         if exp.get("report_section"):
             # HU-8: the report section this issue sits in (only set when the
             # scanner-overlap appendix moved it), so a consumer can make the split.
-            props = {"reportSection": exp["report_section"],
-                     "scannerOverlapClass": exp.get("scanner_overlap_class", "")}
+            props.update({"reportSection": exp["report_section"],
+                          "scannerOverlapClass": exp.get("scanner_overlap_class", "")})
         results.append({
             "ruleId": rule_id,
-            "level": _LEVEL_BY_SEVERITY.get((exp.get("severity") or "info").lower(), "note"),
+            "level": _LEVEL_BY_SEVERITY.get(severity_calibration.sarif_level_label(exp), "note"),
             "message": {"text": _message_marker(exp) + (exp.get("title", "") or exp.get("evidence", ""))},
             "locations": [{
                 "physicalLocation": {"artifactLocation": {"uri": _uri_for(exp)}},
