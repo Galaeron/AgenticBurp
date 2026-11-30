@@ -1080,6 +1080,22 @@ validators:
   command_injection:
     enabled: true
     timeout: 10.0
+  # Query-language injection (WSTG-INJT-06 LDAP, WSTG-INJT-09 XPath, AV-QLI-01
+  # JSONPath/OData/Lucene/Cypher): per scalar input, the captured value twice and a
+  # no-match value, then a balanced always-true / always-false pair per family and
+  # quote style, judged on the identities of the records returned; a syntax-inert
+  # twin is the held control. GET/HEAD query inputs; a POST search body needs
+  # allow_mutating_replay. Runs only under active_enabled. See docs/CONTROL_OUTCOME_INVENTORY.md.
+  query_injection:
+    # OFF by default (2026-11-30, qli batch): an input with no JSON collection baseline
+    # costs 1 send, a mapped input up to 15 on the generic row (more with LDAP/XPath
+    # evidence) and 5 / 7 on the LDAP / XPath rows. Turn on in config.local.yaml.
+    enabled: false
+    timeout: 10.0
+    # Hard cap on sends per input; an input it cuts short is inconclusive, never a negative.
+    max_sends_per_input: 24
+    # Scalar inputs tried per request (a named or per-parameter case always comes first).
+    max_inputs: 3
   # JNDI lookup injection (Log4Shell class, CWE-917): a DNS-only ${jndi:dns://...}
   # lookup of a per-attempt collaborator token in commonly logged headers and the
   # captured parameters; only the collaborator recording that token confirms, and

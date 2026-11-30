@@ -36,6 +36,7 @@ no reflection, no evaluated product, no file contents and no sqlmap verdict.
 | `auth_sequence`, username enumeration via lookup | the account known to exist got a 2xx that matched the non-existent account's answer |
 | `file_upload`, .html stored and served inert | always. The stored copy was served back with our marker, and the inert content type or attachment disposition was observed on that copy. |
 | `saml_signature`, every variant refused | the original assertion's session read the authenticated-only page (an anonymous read of it denied), the broken control was refused, and every variant sent was refused with a denial. A broken control that logs in is `control_failed`; a failed positive control is `not_run`. |
+| `query_injection`, refuted (fuzzy search) | the true cell broadened, its paired false cell narrowed and the true cell repeated, and then the syntax-inert twin broadened too. A clean negative (no broadening pair) stays unset. |
 | `cross_identity`, `write_integrity` (pre-existing) | unchanged. Already `control_held` or `inconclusive`. |
 
 ## Results that now say `control_failed` or `not_run`
@@ -85,3 +86,38 @@ refute a live-class finding:
 - the username-enumeration lookup lead in `auth_sequence`
 
 They are now unknown.
+
+## Query-language injection oracle (`query_injection`, qli 2026-11-30)
+
+`harness/validators/query_injection_validator.py` (families in
+`query_injection_grammar.py`) tests scalar search and filter inputs: GET/HEAD query
+parameters, or a POST search body's fields under `allow_mutating_replay`.
+
+- Baselines: the captured value `V` is sent twice. Both sends must return the same
+  non-empty JSON collection in the same order, `S_V`. Each record's identity is an
+  id-like key, or a digest when there is none. `V` is mapped to the record property
+  `p` that it equals or is contained in. A random no-match value gives `S_0`. If any
+  of this is missing, the input is `inconclusive` (`not_run`) with the reason. That
+  is never a negative.
+- Matrix: each grammar family gets one balanced always-true and always-false pair
+  per quote style. The families are JSONPath/JS, XPath, OData, LDAP (one
+  paren-balanced pair), Lucene and Cypher. Each value is a field comparison and
+  rebalances the suffix. Families with evidence go first (a `$filter` parameter, or
+  a parser name in a response); otherwise JSONPath goes first. A finding of class
+  `ldap_injection` or `xpath_injection` (WSTG-INJT-06 or -09) runs only that family.
+- Confirmed when all of these hold:
+  - the true cell adds records absent from `S_V`;
+  - the false cell returns an empty set or a subset of `S_V`, and a set different
+    from the true cell's;
+  - the true cell repeats exactly;
+  - the held control, the true value with each delimiter replaced by a letter, does
+    not broaden.
+- Other outcomes:
+  - The twin also broadens: refuted (`control_held`), because the endpoint is a
+    fuzzy or intended advanced search.
+  - A parser error with no differential: "Lead, not confirmed" (unset outcome).
+  - A clean negative: unset outcome, because it is no proof of safety.
+  - The send cap (`max_sends_per_input`) cuts an input short: `inconclusive`.
+- Proof (`raw_output`): every transmitted value, with its status, count and identity
+  list. `other_owner_records` lists broadened records that `authz.owners` declares
+  to another owner.

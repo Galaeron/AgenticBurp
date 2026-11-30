@@ -209,6 +209,8 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         "prototype_pollution",
         # JNDI lookup injection: a standalone class, no chain rule yet.
         "jndi_injection",
+        # Query-language injection (qli): standalone classes, no chain rule yet.
+        "ldap_injection", "xpath_injection", "query_language_injection",
     })
 
     def test_categories_with_no_chain_rule_are_the_known_documented_set(self):

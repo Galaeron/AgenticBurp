@@ -709,8 +709,8 @@ ROOT_CAUSE_MECHANISMS: dict[str, tuple[str, ...]] = {
     "file_upload": ("file_upload",), "header_injection_validator": ("header_injection",),
     "browser_xss": ("xss",), "stored_xss": ("xss",), "dom_xss": ("dom_xss",),
     "deserialization_validator": ("deserialization",), "prototype_pollution": ("prototype_pollution",),
-    "deserialization_oob": ("deserialization",),
-    "http_request_smuggling_validator": ("http_request_smuggling",),
+    "query_injection": ("ldap_injection", "xpath_injection", "query_language_injection"),
+    "http_request_smuggling_validator": ("http_request_smuggling",), "deserialization_oob": ("deserialization",),
     "web_cache_poisoning_validator": ("web_cache_poisoning",),
     # Access control and business rules.
     "cross_identity": ("idor", "bfla"), "idor_read": ("idor",),

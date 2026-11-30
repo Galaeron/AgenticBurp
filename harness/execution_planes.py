@@ -291,6 +291,11 @@ _PYTHON_ONLY: tuple[CapabilityOwnership, ...] = (
     _python_only("jndi_injection", "jndi_injection",
                  note="ACTIVE DNS-only JNDI lookup leg (Log4Shell class, CWE-917): the "
                       "collaborator's UDP recorder confirms the attempt token; no Java case."),
+    _python_only("query_language_injection", "query_injection",
+                 note="ACTIVE balanced true/false matrix per scalar input (JSONPath, XPath, "
+                      "OData, LDAP, Lucene, Cypher) judged on record identities, with a "
+                      "syntax-inert twin as the held control (query_injection_validator.py; "
+                      "WSTG-INJT-06, -09, AV-QLI-01). No Java case."),
     _python_only("weak_password_policy", "auth_sequence",
                  note="One of AuthSequenceValidator's dispatched classes; no Java case."),
     _python_only("username_enumeration", "auth_sequence",

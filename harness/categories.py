@@ -55,6 +55,10 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     "prototype_pollution",
     # JNDI lookup injection (Log4Shell class, CWE-917): jndi_injection_validator.
     "jndi_injection",
+    # Query-language injection (query_injection_validator): LDAP filters (CWE-90,
+    # WSTG-INJT-06), XPath (CWE-643, WSTG-INJT-09), and JSONPath/OData/Lucene/Cypher
+    # (CWE-943, AV-QLI-01).
+    "ldap_injection", "xpath_injection", "query_language_injection",
 )
 
 # Deliberately generous but not promiscuous: each entry is a phrase an
@@ -238,6 +242,20 @@ _SYNONYMS: dict[str, str] = {
     "jndi lookup injection": "jndi_injection", "jndi_lookup_injection": "jndi_injection",
     "log4shell": "jndi_injection", "log4j injection": "jndi_injection",
     "log4j jndi injection": "jndi_injection", "cve-2021-44228": "jndi_injection",
+    "ldap_injection": "ldap_injection", "ldap injection": "ldap_injection",
+    "ldap filter injection": "ldap_injection", "ldap_filter_injection": "ldap_injection",
+    "xpath_injection": "xpath_injection", "xpath injection": "xpath_injection",
+    "query_language_injection": "query_language_injection",
+    "query language injection": "query_language_injection",
+    "query-language injection": "query_language_injection",
+    "jsonpath injection": "query_language_injection",
+    "jmespath injection": "query_language_injection",
+    "odata injection": "query_language_injection",
+    "odata filter injection": "query_language_injection",
+    "lucene injection": "query_language_injection",
+    "lucene query injection": "query_language_injection",
+    "cypher injection": "query_language_injection",
+    "filter expression injection": "query_language_injection",
     "behavioral anomaly": "anomaly", "suspicious behavior": "anomaly",
 }
 

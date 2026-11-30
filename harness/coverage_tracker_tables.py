@@ -285,6 +285,9 @@ _LEG_CONFIRMATIONS = {
     "prototype_pollution",
     # JNDI lookup injection: readiness needs a DNS-capable listener the target reaches.
     "jndi_injection",
+    # Query-language injection (WSTG-INJT-06, -09, AV-QLI-01): GET/HEAD query inputs;
+    # a POST search body needs allow_mutating_replay (capability_for_check).
+    "query_injection",
 }
 # Catalog confirmation kinds that name a registered validator but are NOT drive legs,
 # each with the reason. Driving one would write a cell verdict its probe does not

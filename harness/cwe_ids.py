@@ -109,6 +109,13 @@ CWE_BY_CLASS: dict[str, CweRef] = {
     # deep-eye borrow classes merged after this table was written (2026-11-30).
     "prototype_pollution": CweRef(1321, "Improperly Controlled Modification of Object "
                                         "Prototype Attributes ('Prototype Pollution')"),
+    # query_injection_validator, by grammar family.
+    "ldap_injection": CweRef(90, "Improper Neutralization of Special Elements used in an LDAP "
+                                 "Query ('LDAP Injection')", _A03),
+    "xpath_injection": CweRef(643, "Improper Neutralization of Data within XPath Expressions "
+                                   "('XPath Injection')", _A03),
+    "query_language_injection": CweRef(943, "Improper Neutralization of Special Elements in "
+                                            "Data Query Logic", _A03),
     "jndi_injection": CweRef(917, "Improper Neutralization of Special Elements used in an "
                                   "Expression Language Statement ('Expression Language "
                                   "Injection')", _A03),
