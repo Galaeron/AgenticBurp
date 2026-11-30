@@ -161,6 +161,10 @@ ollama:
   # the call. bodies: false keeps the metadata and sizes without the texts.
   # The files hold captured target content: the directory is git-ignored and
   # created 0700, files 0600. A relative directory is taken from the repo root.
+  # With an engagement bound (HARNESS_ENGAGEMENT_ID, OPS-5) the files go to
+  # harness/engagements/<key>/llm-recordings/ instead, and `directory` is used
+  # only when no engagement is bound: close-engagement then exports and removes
+  # them with the engagement's other data (owner decision 2026-11-30).
   record:
     enabled: false
     directory: "harness/llm-recordings"
