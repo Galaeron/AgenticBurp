@@ -36,7 +36,16 @@ plans under `.test-work/artex-borrow-20261126/`, `artex-borrow-2-20261128/` and
   `allow_mutating_replay` and a per-check ceiling.
 - *On*: CWE ids in issue exports, the Markdown report and SARIF (`harness/cwe_ids.py`).
 - Tests: test_idle_review cancels on an event, not a 1.2 s delay; test_report_generator no longer
-  leaks its store path into later modules.
+  leaks its store path into later modules; the LDAP listener tests accept a Windows connection abort.
+- Follow-ups (2026-11-30): JNDI `modes` may add a detection-only `ldap` listener
+  (`collaborator.ldap_port`; bind success and noSuchObject only); prototype pollution tries
+  `constructor.prototype` after a clean `__proto__` negative (ceiling now >= 5); with an engagement
+  bound, model-call recordings live under `harness/engagements/<key>/llm-recordings/` and close
+  exports and removes them; the engagement export format is `sqlite-snapshot-v2`.
+- Fixed, *on*: anonymous sends no longer keep cookies past their own call. One run-wide jar made
+  later anonymous sends (cross_identity's anonymous baseline, the missing-auth replay, the anonymous
+  writer and crawl) ride a session an earlier answer set; flows that need shared anonymous cookies
+  opt in with `anonymous_cookie_flow()`. Earlier anonymous-control results may need re-measuring.
 
 ### Upgrade notes
 

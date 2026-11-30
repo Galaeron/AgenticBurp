@@ -71,8 +71,8 @@
    0 sends never conclude. `redact_headers` has no X-CSRF-Token entry; `harness/active_verification.py`
    falls back to llama3.1:8b. Code review 02 residuals: docs/CODE_REVIEW_02_TRIAGE_2026-10-19.md.
 7. Borrow branch: no live run of any batch (Juice Shop: `coverage_drive_workers` 4 vs 1, `click_explore`,
-   `api_harvest`); discovery's soft-404 comparison keeps a path the SPA shell names; the anonymous client
-   keeps cookies between sends (SAML HANDOFF); owner questions in each batch HANDOFF and NOTES.md.
+   `api_harvest`); discovery's soft-404 comparison keeps a path the SPA shell names; anonymous-control
+   results before the cookie fix (`f245b99`) may need re-measuring; owner questions per HANDOFF and NOTES.md.
 
 ## Owner decisions in force (detail: the triage docs, the batch HANDOFFs)
 - `/analyze`: one shared pile per site; `engagement_id` names a pile. Stored SSTI opt-in (`{ssti: 2}`).

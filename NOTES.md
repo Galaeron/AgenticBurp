@@ -18,6 +18,8 @@ Merged (all off by default unless noted):
   prototype pollution also need `allow_mutating_replay` and a per-check ceiling.
 - Test fixes: test_idle_review timing race (`074547b`); a leaked store path in
   test_report_generator that broke test_saml_signature_leg in suite order (`7eebc4e`).
+- Follow-ups 2026-11-30: JNDI ldap mode; constructor.prototype probe (ceiling >= 5); recordings under
+  the engagement directory; export format v2; anonymous sends keep no cookies (`f245b99`, on).
 
 Verification: full exit 0 at `7eebc4e` (harness 7854 / 8 skips, native 38, evaluation 452 / 18,
 integrity 60), local Python 3.13 venv `/home/user/.venv-agb`; earlier tips `edba300`, `6eb849b`.
@@ -25,10 +27,10 @@ CI (Windows 3.14 full suite, Java, audit): green through `edba300` (runs 350-356
 `gh api repos/Galaeron/AgenticBurp/commits/<sha>/check-runs`.
 
 Next:
-1. Owner: open a PR to main? Questions per batch HANDOFF (UDP for the collaborator, JNDI ldap mode,
-   constructor.prototype probe, CWE judgement calls, SAML posts as mutating, recordings location).
-2. Investigate: the run's anonymous client keeps cookies between sends (found by the SAML batch);
-   anonymous controls of other legs may ride a session.
+1. PR #37 (open, watched): keep CI green; owner review and merge. A drive-pool timing control
+   (`test_coverage_drive_pool` overspend case) failed once under 6-way load; watch it on Windows CI.
+2. Owner questions left: anonymous redirect hops share a jar (browser-like) or never; a headerless
+   role is now anonymous with no persistent jar.
 3. Live Juice Shop run (owner's machine, :3002): workers 4 vs 1, click_explore, api_harvest on.
 
 Not verified: any live run, real model, Java build locally (CI builds it).
