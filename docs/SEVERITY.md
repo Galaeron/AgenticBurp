@@ -1,0 +1,288 @@
+# CVSS and severity calibration
+
+Code: `harness/cvss.py` (the CVSS 3.1 math), `harness/cvss_profiles.py` (the per-class
+metrics, the proof facts and the derivation), and `harness/severity_calibration.py` (the
+calibration rubric and where its results are shown). Tests: `harness/test_cvss.py` and
+`harness/test_severity_calibration.py`. Batch: `.test-work/cvss-calibration-20261130/`.
+
+## What it is
+
+- **A CVSS 3.1 base vector and score for each finding.** The harness derives the metrics
+  from its own facts. The model's severity, summary, evidence, confidence and CWE never
+  feed a metric (owner rule c1).
+- **A calibrated label for each confirmed finding.** It is Strix's severity rubric made
+  deterministic. "Downgrade, don't delete" applies: nothing is dropped, and the original
+  label is kept beside the calibrated one.
+
+## Inputs (all harness-owned)
+
+| Input | Where it comes from |
+|---|---|
+| Class | `categories.finding_class` of the stored label, which is the reading `issues.issue_class` groups on |
+| Confirming leg | `validator` of the linked proof record |
+| Principal | `principal_id` of the proof's case |
+| Impact facts | Phrases of the leg's own result template in `proof_observed_result`, the validator summary stored on the proof |
+| Method | The method of the captured request |
+
+## Basis
+
+Every metric of a vector carries a basis:
+
+- `proof:<fact>`: the leg recorded the fact. For example, `proof:object_read_crossing`,
+  `proof:principal alice is a run identity` or `proof:ssrf_other_host`.
+- `class default`: no proof fact decides the metric, so the class's value stands. Every
+  metric of an "if confirmed" vector has this basis.
+- `assumed`: a fact would decide the metric but it is unknown, so the class default
+  stands in. Today this happens only for PR, when the proof ran as the unnamed capture
+  (`captured` or no principal).
+- `proof:confirmed (no impact fact recorded)`: C, I or A is the class's `base` triad,
+  which is what a bare confirmation proves.
+
+## How each metric is set
+
+**Which vector a finding gets:**
+
+- **Confirmed** (not tool-reported, proof resolved): the **proof** vector.
+- **Candidate:** the **if confirmed** vector, from class defaults only.
+
+**AV** is always N.
+
+**AC** is H only when one of these holds:
+
+- the class is a race or timing class (`race_condition`, `toctou`,
+  `http_request_smuggling`);
+- the class needs a condition the attacker cannot set: a victim's session token
+  (`session_timeout`, `session_expiry`, `session_after_password_change`), or a network
+  position (`crypto`, `insecure_transport`).
+
+**PR** is set from the proof's principal, in this order:
+
+1. **H** if the principal is privileged. A principal is privileged when it is:
+   - named in `reporting.privileged_principals`;
+   - a stored identity (POST `/identities`) whose role is `principals.TRUST_BY_ROLE` 3 or
+     more (manager, admin, administrator);
+   - a role-session id with such a role prefix (`admin#1a2b3c4d`, from
+     `role_crawl.RoleSession.principal_id`).
+2. **N** if the principal is `anonymous`.
+3. **L** for any other named run identity.
+4. For the unnamed capture:
+   - access-control classes (`idor`, `bfla`, `account_identity_confusion`) get **L**,
+     because their legs confirm only when the anonymous control was denied;
+   - other classes get the class default, with the basis `assumed`.
+
+For `jwt` and `saml_signature_bypass`, PR stays at the class default N, because the leg
+forges the credential.
+
+**UI** is R for these classes, and N for every other class:
+
+- `xss`, `dom_xss`, `csrf`, `open_redirect`;
+- `csp` (clickjacking), `cors`, `websocket`;
+- `header_injection`, `session_fixation`, `subdomain_takeover`, `missing_headers`.
+
+**Decision on stored XSS:** it keeps UI:R. A victim must still load the page, and FIRST's
+own 3.1 examples score stored XSS with UI:R. What distinguishes stored XSS (no link needs
+delivering) is not a base metric.
+
+**S** is C in two cases, and U otherwise:
+
+- the class is browser-context: `xss`, `dom_xss` or `subdomain_takeover`;
+- the leg recorded one of these facts:
+  - `ssrf_other_host`: the server fetched the collaborator, which is another host;
+  - `active_upload`: an uploaded file is served as active content, which also sets UI:R.
+
+**C, I and A** start from the class's `base` triad, which is what a bare confirmation
+proves:
+
+- an impact fact the leg recorded raises a metric, but never above the class default;
+- an access-control crossing made with a state-changing method raises I to L.
+
+**C:H means a broad read, never one record.** An IDOR or cross-identity read of one
+other-owner object is C:L. C:H needs one of these:
+
+- `records_read` with a count of 10 or more;
+- `sensitive_field` (an unmasked credential field);
+- a file read, code execution or query-output fact.
+
+## Per-class table
+
+The profile defaults, and the score of the "if confirmed" vector:
+
+| Class | AC | PR | UI | S | Default C/I/A | Base C/I/A | If confirmed |
+|---|---|---|---|---|---|---|---|
+| account_identity_confusion | L | L | N | U | H/H/N | L/L/N | 8.1 high |
+| bfla | L | L | N | U | H/H/N | L/N/N | 8.1 high |
+| command_injection | L | N | N | U | H/H/H | L/L/L | 9.8 critical |
+| cors | L | N | R | U | H/N/N | L/N/N | 6.5 medium |
+| crypto | H | N | N | U | L/N/N | L/N/N | 3.7 low |
+| csp | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
+| csrf | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
+| deserialization | L | N | N | U | H/H/H | L/L/L | 9.8 critical |
+| dom_xss | L | N | R | C | L/L/N | L/L/N | 6.1 medium |
+| file_upload | L | N | N | U | H/H/H | N/L/N | 9.8 critical |
+| header_injection | L | N | R | U | L/L/N | N/L/N | 5.4 medium |
+| http_request_smuggling | H | N | N | U | H/H/N | L/L/N | 7.4 high |
+| idor | L | L | N | U | H/H/N | L/N/N | 8.1 high |
+| info_disclosure | L | N | N | U | L/N/N | L/N/N | 5.3 medium |
+| insecure_transport | H | N | N | U | L/L/N | L/L/N | 4.8 medium |
+| jndi_injection | L | N | N | U | H/H/H | L/L/N | 9.8 critical |
+| jwt | L | N (forged) | N | U | H/H/N | L/L/N | 9.1 critical |
+| ldap_injection | L | N | N | U | H/L/N | L/N/N | 8.2 high |
+| metrics_exposure | L | N | N | U | L/N/N | L/N/N | 5.3 medium |
+| missing_headers | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
+| nosql | L | N | N | U | H/L/N | L/N/N | 8.2 high |
+| open_redirect | L | N | R | U | L/L/N | N/L/N | 5.4 medium |
+| path_traversal | L | N | N | U | H/N/N | L/N/N | 7.5 high |
+| prototype_pollution | L | N | N | U | L/L/L | N/L/N | 7.3 high |
+| query_language_injection | L | N | N | U | H/L/N | L/N/N | 8.2 high |
+| race_condition | H | L | N | U | N/H/N | N/L/N | 5.3 medium |
+| rate_limit | L | N | N | U | L/L/N | L/L/N | 6.5 medium |
+| reset_token | L | N | N | U | H/H/N | L/L/N | 9.1 critical |
+| saml_signature_bypass | L | N (forged) | N | U | H/H/N | L/L/N | 9.1 critical |
+| session_after_password_change | H | N | N | U | L/L/N | L/L/N | 4.8 medium |
+| session_expiry | H | N | N | U | L/L/N | L/L/N | 4.8 medium |
+| session_fixation | L | N | R | U | H/H/N | L/L/N | 8.1 high |
+| session_timeout | H | N | N | U | L/L/N | L/L/N | 4.8 medium |
+| sqli | L | N | N | U | H/H/H | L/L/N | 9.8 critical |
+| ssrf | L | N | N | U | H/L/N | L/N/N | 8.2 high |
+| ssti | L | N | N | U | H/H/H | L/L/N | 9.8 critical |
+| subdomain_takeover | L | N | R | C | L/L/N | L/L/N | 6.1 medium |
+| toctou | H | L | N | U | H/H/N | N/L/N | 6.8 medium |
+| web_cache_poisoning | L | N | N | U | L/L/N | N/L/N | 6.5 medium |
+| websocket | L | N | R | U | H/L/N | L/N/N | 7.1 high |
+| xpath_injection | L | N | N | U | H/N/N | L/N/N | 7.5 high |
+| xss | L | N | R | C | L/L/N | L/L/N | 6.1 medium |
+| xxe | L | N | N | U | H/N/L | L/N/N | 8.2 high |
+
+**Classes with no vector.** These get `cvss: null` and a reason:
+
+- `misconfig`, `oauth`, `ai_llm`, `anomaly`, `recon`;
+- `supply_chain`, because the component's own advisory carries its vector.
+
+**Umbrella classes.** `auth`, `api_security`, `business_logic` and
+`business_logic_enhanced` get a vector only when the leg recorded a fact that names what
+it proved:
+
+| Fact | Profile |
+|---|---|
+| `username_enumeration` | L/N/N |
+| `mfa_bypass` | H/H/N |
+| `weak_password_policy` | L/L/N |
+| `privilege_escalation` | H/H/N with PR L |
+| `sensitive_field` | H/N/N |
+| `client_trust` | N/L/N with PR L |
+
+## Proof facts
+
+Each fact below is a phrase of a leg's own result template. Facts marked *impact* let a
+finding stay High or Critical.
+
+| Fact | Matches | Effect |
+|---|---|---|
+| `os_command_executed` | `OS command injection confirmed` | H/H/H, *impact* |
+| `code_executed` | `Insecure deserialization RCE confirmed` | H/H/H, *impact* |
+| `template_evaluated` | `SSTI confirmed` or `Stored SSTI confirmed` | H/H/H, *impact* |
+| `jndi_lookup` | `JNDI lookup injection ... confirmed` | C:L/I:L. A callback is not code execution |
+| `sql_query_output` | a UNION column marker returned as data | C:H, *impact* |
+| `sql_boolean_differential` | boolean differential | C:L/I:L |
+| `arbitrary_file_read` | the path traversal or in-band XXE file read | C:H, *impact* |
+| `xxe_external_fetch` | XXE out-of-band fetch | C:L |
+| `ssrf_other_host` | `SSRF confirmed: the server fetched ...` | C:L, S:C |
+| `records_read` | `N other-owner records read`, with N of 10 or more | C:H, *impact*. No leg writes this today |
+| `sensitive_field` | `returns N unmasked credential field` | C:H, *impact* |
+| `object_read_crossing` | an IDOR or cross-identity read | C:L ("one other-owner record read") |
+| `object_write_crossing` | a cross-identity write | I:L |
+| `function_crossing` | BFLA | C:L |
+| `privilege_escalation` | a mass-assignment or TOCTOU escalation | C:H/I:H, *impact* |
+| `signature_not_verified` | `JWT signature not verified`, or the `saml_signature` leg | C:H/I:H, *impact* |
+| `mfa_bypass` | the second factor was skipped | C:H/I:H, *impact* |
+| `session_fixation` | `Session fixation confirmed` | C:H/I:H, *impact* |
+| `stored_xss` | stored XSS | C:L/I:L |
+| `script_executed` | the `browser_xss` or `dom_xss` leg | C:L/I:L |
+| `active_upload` | an uploaded `.html` file is served as active content | C:L/I:L, S:C, UI:R |
+| `redirect_controlled` | open redirect | C:L/I:L |
+| `redirect_token_leak` | a token leaked through the redirect | Lifts the open-redirect cap. No leg writes this today |
+| `self_xss` | `self-XSS` | Low cap. No leg writes this today |
+| others | enumeration, weak password, no expiry, no attempt limit, race read-back, CSRF PoC, client trust, verbose error | L-level C or I |
+
+## Calibration (confirmed findings only)
+
+Calibration takes these steps in order:
+
+1. **CVSS band.** The calibrated label starts as the CVSS band of the proof vector. This
+   can be lower or higher than the original label, because the original label never feeds
+   it.
+2. **Rubric caps** (the rubric's "usually not High" list). The lowest cap that applies
+   wins:
+
+   | Condition | Cap |
+   |---|---|
+   | `open_redirect` with no `redirect_token_leak` | low |
+   | `missing_headers`, `csp`, `crypto` (missing headers, CSP, framing, cookie flags) | low |
+   | `self_xss` | low |
+   | `username_enumeration` with no impact fact (enumeration only) | low |
+   | `rate_limit` with no impact fact | low |
+   | `info_disclosure` whose only fact is `verbose_error` | low |
+   | `session_timeout`, `session_expiry`, `session_after_password_change` (needs the victim's token) | medium |
+   | a proof vector with PR:H (already needs a privileged identity) | medium |
+
+3. **High or Critical needs an impact fact.** A held control is already true of every
+   confirmed finding. Without an impact fact, the label drops one level and the reason is
+   recorded.
+4. **Result.** The result is `calibration: {from, to, reasons, vector, score}`, for
+   example "High → Medium: one other-owner record read; CVSS band of the proof vector
+   (4.3)". `from` is the stored label. The finding is never dropped.
+
+Candidates are not calibrated. The report labels their vector "if confirmed (class
+defaults)".
+
+A class with no vector keeps its label, with the reason recorded.
+
+## What is and is not calibrated
+
+These surfaces show CVSS and calibration (when the config switches are on):
+
+| Surface | What it shows |
+|---|---|
+| Markdown report (`/report`) | A `**CVSS 3.1:**` line and its basis. A `**Calibrated severity:**` line when calibration is on, else a `**CVSS band:**` line beside the label |
+| Issue export (`export_issues_for_host`, `report_generator.issue_exports`) | `cvss` (or `cvss: null` with `cvss_reason`), `calibration` and `calibrated_severity` |
+| SARIF (`/report/sarif`) | `security-severity` on every result and rule; `cvss` and `calibration` in the result properties; `level` follows the calibrated label when calibration is on |
+| Investigation job result | `severity_calibration` |
+
+**Unchanged:**
+
+- The stored and in-run `severity` read by `risk_allocator`, `task_graph`,
+  `plan_dispatch`, `resource_governor` and `leads`. Budgets and ordering do not change.
+- The export's own `severity`.
+- The SARIF `originalSeverity`, so a SARIF import round-trips.
+- `original_severity` and `impact_severity`, which belong to `header_noise_gate`.
+- The Markdown report's sort order.
+
+The `Finding.calibration` field and the names `calibration` and `cvss` are in
+`AGENT_AUTHORITY_FIELDS`, so a model cannot set them.
+
+**SARIF `security-severity` values:**
+
+- a confirmed issue with a proof vector gets the proof score;
+- every other issue gets a label map value (the calibrated label when calibration ran):
+
+  | Label | `security-severity` |
+  |---|---|
+  | critical | 9.0 |
+  | high | 7.5 |
+  | medium | 5.0 |
+  | low | 2.5 |
+  | info | 0.0 |
+
+## Config (`reporting.*`)
+
+| Key | Default | Effect |
+|---|---|---|
+| `cvss` | `true` | Adds the vector, score, basis and `security-severity`. Metadata only |
+| `severity_calibration` | `false` | Shows the calibrated label and makes SARIF `level` follow it |
+| `privileged_principals` | `[]` | Run identities whose proofs score PR:H |
+
+A key the config does not set takes its shipped value, and so does a call with no config
+(`severity_calibration.SHIPPED`, which a test checks against `config.yaml`). This means
+omitting the config gives the same export as the shipped config. Only the lower-level
+helpers (`generate_markdown_report` and `issue_exports` called with no
+`severity_options`) add nothing.
