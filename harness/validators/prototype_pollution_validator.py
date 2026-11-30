@@ -25,17 +25,24 @@ Oracle, one bounded attempt per endpoint (method + templated path) per run:
                the read is indented by exactly N spaces.
   4. revert    the captured JSON body plus {"__proto__": {"json spaces": 0}}, sent
                whenever the probe was sent; the read must be compact again.
+  5. only when 3 read compact (a clean negative; any other read stops with
+     `inconclusive`) and 4 restored the compact read, steps 3-4 again
+     with the second shape, {"constructor": {"prototype": {"json spaces": N}}} and
+     its revert {"constructor": {"prototype": {"json spaces": 0}}} (a merge that
+     filters `__proto__` but follows obj.constructor -> Object.prototype).
 
-Confirmed only when 1-4 hold (the revert read decides `restored`). A revert that
+Confirmed when 1-4 hold for one shape (the result names it; the revert read decides
+`restored`); a `__proto__` confirmation never sends the second shape. A revert that
 does not restore the baseline is reported by name (the result, its limitation and
 the run's change log), never hidden. Candidates are captured JSON-object writes of
 merge/update style: PUT, PATCH, or a POST to an object (not a collection create,
 which would make a new object on each write). GET-only endpoints are not probed.
 
 Gated: active validation (registry), `validators.allow_mutating_replay` and a
-mutating ceiling of at least 3 for this check
-(`validators.mutating_ceiling_by_check.prototype_pollution`), checked before the
-first send so the revert is always paid for. Every send goes through the run's
+mutating ceiling of at least 5 for this check
+(`validators.mutating_ceiling_by_check.prototype_pollution`: the control plus a probe
+and a revert per shape), checked before the first send so every revert is paid for;
+a ceiling of 3 (one shape only) is refused, not run short. Every send goes through the run's
 transport (scope, gate, budget, pacing, backoff). The passive-only profile forces
 both flags off, so it sends nothing.
 """
@@ -56,7 +63,18 @@ PROBE_PROPERTY = "json spaces"
 PROBE_NAME = f'Object.prototype["{PROBE_PROPERTY}"]'
 NEUTRAL_VALUE = 0
 _INDENTS = (5, 7, 9)
-WRITES_NEEDED = 3          # control, probe, revert
+# The two key paths to Object.prototype a recursive merge may follow, tried in order.
+SHAPES = ("__proto__", "constructor.prototype")
+WRITES_NEEDED = 1 + 2 * len(SHAPES)   # control, then a probe and its revert per shape (5)
+
+
+def shape_body(shape: str, value) -> dict:
+    """The JSON fragment for one shape, carrying only the probe property."""
+    if shape == "__proto__":
+        return {"__proto__": {PROBE_PROPERTY: value}}
+    if shape == "constructor.prototype":
+        return {"constructor": {"prototype": {PROBE_PROPERTY: value}}}
+    raise ValueError(f"unknown prototype pollution shape {shape!r}")
 _PROTO_KEYS = frozenset({"__proto__", "constructor", "prototype"})
 _DROP_HEADERS = frozenset({"content-length", "host", "transfer-encoding", "connection"})
 
@@ -126,7 +144,7 @@ class PrototypePollutionValidator(Validator):
         "proto pollution", "__proto__ pollution", "object prototype pollution",
     }
     active = True
-    mechanism_version = "1"
+    mechanism_version = "2"
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
                  run_context=None):
@@ -179,7 +197,8 @@ class PrototypePollutionValidator(Validator):
                               "validators.allow_mutating_replay. Nothing was sent")
         ceiling = gate.mutating_headroom(None, self.name)[2]
         if ceiling < WRITES_NEEDED:
-            return self._skip(f"the control, probe and revert need {WRITES_NEEDED} writes "
+            return self._skip(f"the control and a probe and revert for each of "
+                              f"{len(SHAPES)} shapes need {WRITES_NEEDED} writes "
                               f"(validators.mutating_ceiling_by_check.{self.name} >= "
                               f"{WRITES_NEEDED}; ceiling is {ceiling}). Nothing was sent")
         from harness.run_context import ScopePolicy
@@ -278,86 +297,175 @@ class PrototypePollutionValidator(Validator):
                 f"probe would prove nothing. The probe was not sent.", raw=raw,
                 limitation="the inert-key control changed the read", control="control_failed")
 
-        # 3. Probe, then 4. the revert, which is sent whenever the probe was.
-        probe_write = await self._write(exchange, {"__proto__": {PROBE_PROPERTY: n}}, case_ref)
-        probe_read, probe_indent = (None, None)
-        if probe_write.executed:
-            probe_read, probe_indent = await self._read(read_url, read_headers, case_ref)
-        raw["probe"] = {"sent": probe_write.executed, "write_status": probe_write.status,
-                        "read_indent": probe_indent}
-        if not probe_write.executed:
-            reason = probe_write.error or probe_write.outcome
+        # 3./4. Each shape in order: a probe, then its revert (sent whenever the probe
+        # was). The next shape only after a clean negative: the probe read compact and
+        # the revert read compact. Any other probe read (an unexpected indent, an
+        # unreadable or non-JSON read, a non-2xx status) leaves the prototype state
+        # unknown, so no further shape is sent.
+        tried, confirmed, stop_why = [], None, ""
+        for shape in SHAPES:
+            rec = await self._try_shape(exchange, shape, n, read_url, read_headers, case_ref)
+            tried.append(rec)
+            if not rec["sent"]:
+                stop_why = f"the {shape} probe write was not sent ({rec['reason']})"
+                break
+            if rec["indent"] == n:
+                confirmed = rec
+                break
+            if rec["indent"] != 0:
+                stop_why = (f"the {shape} probe read was "
+                            + (f"indented by {rec['indent']}, not {n} or compact"
+                               if rec["indent"] else
+                               f"unreadable ({self._read_state(rec['probe_read'])})")
+                            + ", so the server's prototype state is unknown")
+                break
+            if not rec["restored"]:
+                stop_why = f"the {shape} revert did not restore the baseline"
+                break
+        if not tried[0]["sent"]:
+            reason = tried[0]["reason"]
+            raw["shapes"] = [self._shape_raw(r) for r in tried]
             return self._result("inconclusive", f"Prototype pollution not probed at {where}: "
                                 f"the probe write was not sent ({reason}).", raw=raw,
                                 limitation=str(reason), control="not_run")
-        with run_handoff.restore_scope(f"{self.name}: revert {PROBE_NAME}"):
-            revert_write = await self._write(
-                exchange, {"__proto__": {PROBE_PROPERTY: NEUTRAL_VALUE}}, case_ref, cleanup=True)
-            after_read, after_indent = (None, None)
-            if revert_write.executed:
-                after_read, after_indent = await self._read(read_url, read_headers, case_ref,
-                                                            cleanup=True)
-        restored = revert_write.executed and after_indent == 0
-        left = []
-        if not restored:
-            state = (f"left at {n} (an indent of {after_indent})" if after_indent
-                     else "not verified (the revert or its read did not complete)")
-            left.append(f"{PROBE_NAME} {state} in the server process at "
-                        f"{urlsplit(exchange.url).netloc}; it lasts until that process restarts")
-        if after_read is not None and inert in (after_read.body or ""):
+        sent = [r for r in tried if r["sent"]]
+        untried = [s for s in SHAPES if s not in {r["shape"] for r in sent}]
+        last = sent[-1]
+        left = [r["left"] for r in sent if not r["restored"]]
+        if last["after_read"] is not None and inert in (last["after_read"].body or ""):
             left.append(f"inert control key {inert!r} stored on the object read at GET {read_path}")
-        raw |= {"revert": {"sent": revert_write.executed, "write_status": revert_write.status,
-                           "read_indent": after_indent},
-                "restored": restored, "left_in_place": left}
-        detail = (f"{PROBE_NAME} set back to {NEUTRAL_VALUE}; GET {read_path} compact again"
-                  if restored else left[0])
-        try:
-            run_handoff.mark_restore(self.run_context, [probe_write.artifact_id],
-                                     ok=restored, detail=detail)
-        except Exception:
-            pass
-        restore_note = (f"Reverted: {PROBE_NAME} set to {NEUTRAL_VALUE} (no indentation) and "
-                        f"GET {read_path} verified compact again; the key stays on the "
-                        f"prototype with that no-op value until the process restarts."
+        failed = [r for r in sent if not r["restored"]]
+        restored = not failed
+        raw |= {"shapes": [self._shape_raw(r) for r in tried],
+                "confirmed_shape": confirmed["shape"] if confirmed else None,
+                "probe": self._shape_raw(last)["probe"],
+                "revert": self._shape_raw(last)["revert"],
+                "restored": restored, "left_in_place": left, "stopped": stop_why or None}
+        for r in sent:
+            detail = (f"{PROBE_NAME} set back to {NEUTRAL_VALUE} through {r['shape']}; "
+                      f"GET {read_path} compact again" if r["restored"] else r["left"])
+            try:
+                run_handoff.mark_restore(self.run_context, [r["artifact"]],
+                                         ok=r["restored"], detail=detail)
+            except Exception:
+                pass
+        restore_note = (f"Reverted: {PROBE_NAME} set to {NEUTRAL_VALUE} (no indentation) "
+                        f"through each shape sent and GET {read_path} verified compact again; "
+                        f"the key stays on the prototype with that no-op value until the "
+                        f"process restarts."
                         if restored else
-                        f"RESTORE FAILED: {left[0]}. Restart the target process to clear it.")
+                        f"RESTORE FAILED: {failed[0]['left']}. Restart the target process to "
+                        f"clear it.")
         for item in (i for i in left if inert in i):
             restore_note += f" Left in place: {item}."
+        not_tried = ""
+        if untried and not confirmed:
+            not_tried = (f" Not tried: {', '.join(untried)} ({stop_why}).")
         evidence = (
             f"Baseline GET {read_path}: compact JSON. Control {where} with the inert key "
             f"{inert!r} = {{{PROBE_PROPERTY!r}: {n}}} (HTTP {control_write.status}): GET "
-            f"{read_path} still compact. Probe {where} with __proto__ = "
-            f"{{{PROBE_PROPERTY!r}: {n}}} (HTTP {probe_write.status}): GET {read_path} "
-            + ("indented by exactly %d spaces" % n if probe_indent == n else
-               "unchanged" if probe_indent == 0 else
-               f"indented by {probe_indent}" if probe_indent else "unreadable")
-            + f". Revert with __proto__ = {{{PROBE_PROPERTY!r}: {NEUTRAL_VALUE}}} (HTTP "
-            f"{revert_write.status}). {restore_note} {CWE}.")
-        limitation = "" if restored else left[0]
+            f"{read_path} still compact. "
+            + " ".join(self._shape_evidence(r, where, read_path, n) for r in sent)
+            + f" {restore_note}{not_tried} {CWE}.")
+        limitation = "" if restored else failed[0]["left"]
+        if not limitation and not_tried:
+            limitation = not_tried.strip()
         result_kwargs = dict(raw=raw, limitation=limitation)
-        if probe_indent == n:
+        tail = "" if restored else f" {restore_note}"
+        if confirmed:
             result = self._result(
                 "confirmed",
-                f"Server-side prototype pollution ({CWE}) at {where}: a __proto__ key in the "
-                f"JSON body set {PROBE_NAME}, indenting every JSON response of the process "
-                f"(GET {read_path} by {n} spaces) where an inert key of the same shape "
-                f"changed nothing." + ("" if restored else f" {restore_note}"),
+                f"Server-side prototype pollution ({CWE}) at {where}: the "
+                f"{confirmed['shape']} shape in the JSON body set {PROBE_NAME}, indenting "
+                f"every JSON response of the process (GET {read_path} by {n} spaces) where an "
+                f"inert key of the same shape changed nothing." + tail,
                 evidence, confidence=0.9, **result_kwargs)
-        elif probe_indent == 0:
+        elif not untried and all(r["indent"] == 0 for r in sent):
             result = self._result(
                 "not_confirmed",
-                f"No prototype pollution observed at {where}: the __proto__ probe left GET "
-                f"{read_path} compact (a merge that drops prototype keys, or a server that "
-                f"does not read {PROBE_PROPERTY!r}; not a proof of safety)."
-                + ("" if restored else f" {restore_note}"),
+                f"No prototype pollution observed at {where}: neither the __proto__ nor the "
+                f"constructor.prototype probe changed GET {read_path} (a merge that drops "
+                f"prototype keys, or a server that does not read {PROBE_PROPERTY!r}; not a "
+                f"proof of safety)." + tail,
                 evidence, **result_kwargs)
         else:
+            odd = [r for r in sent if r["indent"] != 0]
+            what = "; ".join(
+                f"after the {r['shape']} probe GET {read_path} was "
+                + (f"indented by {r['indent']}, not {n}" if r["indent"] else "unreadable")
+                for r in odd)
             result = self._result(
                 "inconclusive",
-                f"Prototype pollution inconclusive at {where}: after the probe GET "
-                f"{read_path} was "
-                + (f"indented by {probe_indent}, not {n}" if probe_indent else "unreadable")
-                + "." + ("" if restored else f" {restore_note}"),
+                f"Prototype pollution inconclusive at {where}: "
+                + (what + "." if what else "") + not_tried + tail,
                 evidence, **result_kwargs)
-        return result.with_artifacts(baseline=baseline, attack=probe_read,
-                                     controls=(control_read, after_read))
+        attack = (confirmed or last)["probe_read"]
+        return result.with_artifacts(baseline=baseline, attack=attack,
+                                     controls=(control_read, last["after_read"]))
+
+    async def _try_shape(self, exchange, shape, n, read_url, read_headers, case_ref):
+        """One shape: the probe write and its read, then the revert and its read
+        (under restore_scope, through a cancel), whenever the probe was sent."""
+        from harness import run_handoff
+        rec = {"shape": shape, "sent": False, "reason": "", "write_status": None,
+               "indent": None, "probe_read": None, "artifact": None, "revert_sent": False,
+               "revert_status": None, "after_indent": None, "after_read": None,
+               "restored": False, "left": ""}
+        probe_write = await self._write(exchange, shape_body(shape, n), case_ref)
+        rec |= {"sent": bool(probe_write.executed), "write_status": probe_write.status,
+                "artifact": probe_write.artifact_id}
+        if not probe_write.executed:
+            rec["reason"] = str(probe_write.error or probe_write.outcome)
+            return rec
+        rec["probe_read"], rec["indent"] = await self._read(read_url, read_headers, case_ref)
+        with run_handoff.restore_scope(f"{self.name}: revert {PROBE_NAME} ({shape})"):
+            revert_write = await self._write(exchange, shape_body(shape, NEUTRAL_VALUE),
+                                             case_ref, cleanup=True)
+            if revert_write.executed:
+                rec["after_read"], rec["after_indent"] = await self._read(
+                    read_url, read_headers, case_ref, cleanup=True)
+        rec |= {"revert_sent": bool(revert_write.executed),
+                "revert_status": revert_write.status}
+        rec["restored"] = rec["revert_sent"] and rec["after_indent"] == 0
+        if not rec["restored"]:
+            after = rec["after_indent"]
+            state = (f"left at {n} (an indent of {after}; set through the {shape} shape)"
+                     if after else f"not verified after the {shape} shape (the revert or "
+                     f"its read did not complete)")
+            rec["left"] = (f"{PROBE_NAME} {state} in the server process at "
+                           f"{urlsplit(exchange.url).netloc}; it lasts until that process "
+                           f"restarts")
+        return rec
+
+    @staticmethod
+    def _read_state(outcome) -> str:
+        if outcome is None:
+            return "no read"
+        if not outcome.ok or outcome.status is None:
+            return f"the read did not complete: {outcome.error or outcome.outcome}"
+        if not 200 <= outcome.status < 300:
+            return f"HTTP {outcome.status}"
+        return "not a non-empty JSON body"
+
+    @staticmethod
+    def _shape_raw(rec) -> dict:
+        return {"shape": rec["shape"],
+                "probe": {"sent": rec["sent"], "write_status": rec["write_status"],
+                          "read_indent": rec["indent"]},
+                "revert": {"sent": rec["revert_sent"], "write_status": rec["revert_status"],
+                           "read_indent": rec["after_indent"]},
+                "restored": rec["restored"]}
+
+    @staticmethod
+    def _shape_evidence(rec, where, read_path, n) -> str:
+        indent = rec["indent"]
+        seen = ("indented by exactly %d spaces" % n if indent == n else
+                "unchanged" if indent == 0 else
+                f"indented by {indent}" if indent else "unreadable")
+        after = ("compact again" if rec["restored"] else
+                 f"indented by {rec['after_indent']}" if rec["after_indent"] else
+                 "not verified")
+        return (f"Probe {where} with {json.dumps(shape_body(rec['shape'], n))} (HTTP "
+                f"{rec['write_status']}): GET {read_path} {seen}. Revert with "
+                f"{json.dumps(shape_body(rec['shape'], NEUTRAL_VALUE))} (HTTP "
+                f"{rec['revert_status']}): GET {read_path} {after}.")

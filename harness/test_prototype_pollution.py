@@ -11,9 +11,14 @@ The fixture emulates an Express app in Python (no Node runtime is assumed):
   - PUT /api/profile merges the JSON body into the stored profile with a recursive
     merge. "vulnerable" follows a "__proto__" key into proto (as lodash.merge < 4.6.2
     or a hand-written merge does); "safe" drops __proto__/constructor/prototype keys;
-    "sticky" is vulnerable but skips falsy values, so the revert (0) cannot land.
+    "sticky" is vulnerable but skips falsy values, so the revert (0) cannot land;
+    "constructor" drops "__proto__" but follows "constructor" -> "prototype" into proto
+    (target.constructor is Object, Object.prototype is proto); "constructor_sticky" is
+    that and skips falsy values; "anomalous" answers any "__proto__" key with an
+    unexpected indent of 2 (an own setting, cleared again by the 0 revert) and never
+    follows "constructor".
 What it does not emulate: real JS semantics beyond this key lookup (other inherited
-reads, getters, constructor.prototype paths, a Node process).
+reads, getters, a constructor reached through a class other than Object, a Node process).
 """
 import asyncio
 import json
@@ -25,7 +30,8 @@ from urllib.parse import urlsplit
 from harness.models import AgentReport, Finding, HttpExchange
 from harness.test_r11_8b_session_legs import _LegBase
 
-_CEILING = {"mutating_ceiling_by_check": {"prototype_pollution": 3}}
+_CEILING = {"mutating_ceiling_by_check": {"prototype_pollution": 5}}
+_CTOR_PROBE = lambda n: {"constructor": {"prototype": {"json spaces": n}}}   # noqa: E731
 
 
 class _ExpressLike:
@@ -34,7 +40,7 @@ class _ExpressLike:
         self.write_reformats = write_reformats   # any write switches formatting (control fails)
         self.proto, self.own_settings = {}, {}
         self.profile = {"name": "ann", "theme": "light", "prefs": {"lang": "en"}}
-        self.received = []
+        self.received, self.sent = [], []   # requests in; rendered bodies out
         app = self
 
         class H(BaseHTTPRequestHandler):
@@ -48,6 +54,7 @@ class _ExpressLike:
                 app.received.append((self.command, path, body))
                 status, doc = app.handle(self.command, path, body)
                 raw = app.render(doc).encode()
+                app.sent.append((self.command, raw.decode()))
                 self.send_response(status)
                 self.send_header("Content-Type", "application/json")
                 self.send_header("Content-Length", str(len(raw)))
@@ -71,14 +78,23 @@ class _ExpressLike:
         return json.dumps(doc, separators=(",", ":"))
 
     def merge(self, target, source):
+        follows_proto = self.mode in ("vulnerable", "sticky")
+        follows_ctor = self.mode in ("constructor", "constructor_sticky")
         for key, value in source.items():
-            if key in ("__proto__", "constructor", "prototype"):
-                if self.mode == "safe":
-                    continue
-                if key == "__proto__" and isinstance(value, dict):
-                    self.merge(self.proto, value)
+            if key == "__proto__" and self.mode == "anomalous" and isinstance(value, dict):
+                if value.get("json spaces"):
+                    self.own_settings["json spaces"] = 2
+                else:
+                    self.own_settings.pop("json spaces", None)
                 continue
-            if self.mode == "sticky" and not value:
+            if key in ("__proto__", "constructor", "prototype"):
+                if key == "__proto__" and follows_proto and isinstance(value, dict):
+                    self.merge(self.proto, value)
+                elif key == "constructor" and follows_ctor and isinstance(value, dict) \
+                        and isinstance(value.get("prototype"), dict):
+                    self.merge(self.proto, value["prototype"])
+                continue
+            if self.mode in ("sticky", "constructor_sticky") and not value:
                 continue
             if isinstance(value, dict):
                 target[key] = self.merge(dict(target.get(key) or {}), value)
@@ -170,8 +186,20 @@ class PrototypePollutionDispatchTests(_LegBase, unittest.TestCase):   # named fo
         self.assertFalse(report.confirmed)
         self.assertEqual(app.proto, {})
         self.assertIn("not a proof of safety", report.summary)
-        # The revert is sent whenever the probe was.
-        self.assertEqual(self.methods(app).count("PUT"), 3)
+        self.assertIn("constructor.prototype", report.summary)
+        # Both shapes were tried, each probe followed by its revert.
+        self.assertEqual(self.methods(app), ["GET"] + ["PUT", "GET"] * 5)
+        bodies = [json.loads(b) for m, _p, b in app.received if m == "PUT"]
+        width = next(v["json spaces"] for k, v in bodies[0].items() if k.startswith("agb_inert_"))
+        self.assertEqual(bodies[1]["__proto__"], {"json spaces": width})
+        self.assertEqual(bodies[2]["__proto__"], {"json spaces": 0})
+        self.assertEqual(bodies[3]["constructor"], _CTOR_PROBE(width)["constructor"])
+        self.assertEqual(bodies[4]["constructor"], _CTOR_PROBE(0)["constructor"])
+        # Negative control: the inert-key read stayed compact, as did every read.
+        self.assertEqual(app.sent[2][0], "GET")
+        self.assertEqual(app.sent[2][1], json.dumps(app.profile, separators=(",", ":")))
+        for method, text in app.sent:
+            self.assertNotIn("\n", text, method)
 
     def test_mutating_replay_off_sends_nothing_and_says_why(self):
         app = self.fixture()
@@ -258,6 +286,103 @@ class PrototypePollutionDispatchTests(_LegBase, unittest.TestCase):   # named fo
         self.assertIn("already probed", second.summary)
         self.assertEqual(self.methods(app).count("PUT"), 3)
 
+    # -- the constructor.prototype shape ------------------------------------------
+    def test_constructor_prototype_merge_confirms_on_the_second_shape(self):
+        app = self.fixture(mode="constructor")
+        holder = {}
+        report = self.run_leg(app, setup=lambda run: holder.setdefault("run", run))
+        self.assertEqual(report.status, "confirmed", report.summary)
+        self.assertIn("constructor.prototype shape", report.summary)
+        self.assertNotIn("RESTORE FAILED", report.summary + report.evidence)
+        # Baseline, control, the __proto__ pair (no change), the constructor pair.
+        self.assertEqual(self.methods(app), ["GET"] + ["PUT", "GET"] * 5)
+        bodies = [json.loads(b) for m, _p, b in app.received if m == "PUT"]
+        width = bodies[1]["__proto__"]["json spaces"]
+        self.assertEqual(bodies[3]["constructor"], _CTOR_PROBE(width)["constructor"])
+        self.assertEqual(bodies[4]["constructor"], _CTOR_PROBE(0)["constructor"])
+        self.assertNotIn("__proto__", bodies[3])
+        # Negative controls: the inert-key read and the __proto__ probe read stayed
+        # compact; only the constructor probe read was indented by exactly the width.
+        reads = [text for m, text in app.sent if m == "GET"]
+        compact = json.dumps(app.profile, separators=(",", ":"))
+        self.assertEqual(reads[1], compact)          # control
+        self.assertNotIn("\n", reads[2])             # __proto__ probe: not followed
+        self.assertEqual(reads[4].split("\n")[1], " " * width + '"name": "ann",')
+        self.assertEqual(reads[5], compact)          # after the constructor revert
+        self.assertEqual(app.proto, {"json spaces": 0})
+        restores = holder["run"].change_log.failed_restores()
+        self.assertEqual(restores, [])
+        # Only the one property was ever sent in any shape.
+        for body in bodies[1:]:
+            key = "__proto__" if "__proto__" in body else "constructor"
+            inner = body[key] if key == "__proto__" else body[key]["prototype"]
+            self.assertEqual(set(inner), {"json spaces"})
+
+    def test_proto_merge_confirms_first_and_never_sends_the_second_shape(self):
+        app = self.fixture()
+        report = self.run_leg(app)
+        self.assertEqual(report.status, "confirmed", report.summary)
+        self.assertIn("__proto__ shape", report.summary)
+        self.assertEqual(self.methods(app), ["GET", "PUT", "GET", "PUT", "GET", "PUT", "GET"])
+        self.assertFalse(any("constructor" in b for _m, _p, b in app.received))
+        # Negative control: the inert-key read stayed compact.
+        self.assertNotIn("\n", app.sent[2][1])
+
+    def test_unexpected_first_shape_read_stops_before_the_second_shape(self):
+        """An __proto__ probe read that is neither compact nor exactly N leaves the
+        prototype state unknown: the revert is still sent, constructor never is."""
+        app = self.fixture(mode="anomalous")
+        report = self.run_leg(app)
+        self.assertEqual(report.status, "inconclusive", report.summary)
+        self.assertFalse(report.confirmed)
+        self.assertIn("indented by 2", report.summary)
+        self.assertIn("Not tried: constructor.prototype", report.summary)
+        self.assertIn("prototype state is unknown", report.summary)
+        # Baseline, control, the __proto__ probe and its revert; no constructor payload.
+        self.assertEqual(self.methods(app), ["GET", "PUT", "GET", "PUT", "GET", "PUT", "GET"])
+        self.assertFalse(any("constructor" in b for _m, _p, b in app.received))
+        bodies = [json.loads(b) for m, _p, b in app.received if m == "PUT"]
+        self.assertEqual(bodies[2]["__proto__"], {"json spaces": 0})
+        self.assertNotIn("\n", app.sent[-1][1])        # the revert read is compact again
+        # Negative control: the inert-key read stayed compact, and a merge that drops
+        # __proto__ with a compact first read does go on to confirm on shape 2.
+        self.assertNotIn("\n", app.sent[2][1])
+        other = self.fixture(mode="constructor")
+        self.assertEqual(self.run_leg(other).status, "confirmed")
+        self.assertTrue(any("constructor" in b for _m, _p, b in other.received))
+
+    def test_one_shape_ceiling_is_refused_before_any_send(self):
+        app = self.fixture(mode="constructor")
+        report = self.run_leg(app, gate={"mutating_ceiling_by_check":
+                                         {"prototype_pollution": 3}})
+        self.assertEqual(report.status, "skipped", report.summary)
+        self.assertIn("need 5 writes", report.summary)
+        self.assertIn("ceiling is 3", report.summary)
+        self.assertIn("Nothing was sent", report.summary)
+        self.assertEqual(app.received, [])
+        # Negative control: the same fixture with the full ceiling does send and confirm.
+        other = self.fixture(mode="constructor")
+        self.assertEqual(self.run_leg(other).status, "confirmed")
+        self.assertTrue(other.received)
+
+    def test_failed_revert_on_the_second_shape_is_named(self):
+        app = self.fixture(mode="constructor_sticky")
+        holder = {}
+        report = self.run_leg(app, setup=lambda run: holder.setdefault("run", run))
+        self.assertEqual(report.status, "confirmed", report.summary)
+        self.assertIn("RESTORE FAILED", report.summary)
+        self.assertIn('Object.prototype["json spaces"] left at', report.summary)
+        self.assertIn("constructor.prototype shape", report.summary)
+        self.assertIn("until that process restarts", report.summary)
+        self.assertNotEqual(app.proto.get("json spaces"), 0)
+        log = holder["run"].change_log
+        failed = log.failed_restores()
+        self.assertEqual(len(failed), 1, log.entries())
+        self.assertIn("constructor.prototype", failed[0]["restore_detail"])
+        # Negative control: the __proto__ pair before it changed nothing and is not named.
+        self.assertNotIn("__proto__ shape", report.summary)
+        self.assertNotIn("\n", app.sent[4][1])   # read after the __proto__ probe
+
 
 class PrototypePollutionRowTests(_LegBase, unittest.TestCase):
     def _run(self, **gate):
@@ -282,9 +407,12 @@ class PrototypePollutionRowTests(_LegBase, unittest.TestCase):
         self.assertEqual(ready["mechanism_id"], "prototype_pollution.json_spaces")
         denied = registry.capability_for_check(row, ex, run_context=self._run(**_CEILING))
         self.assertEqual(denied["status"], "policy_denied", denied)
-        short = registry.capability_for_check(row, ex, run_context=self._run(
-            allow_mutating_replay=True, mutating_ceiling_by_check={"prototype_pollution": 2}))
-        self.assertEqual(short["status"], "policy_denied", short)
+        for ceiling in (2, 3, 4):   # 3 was enough for one shape; both need 5
+            short = registry.capability_for_check(row, ex, run_context=self._run(
+                allow_mutating_replay=True,
+                mutating_ceiling_by_check={"prototype_pollution": ceiling}))
+            self.assertEqual(short["status"], "policy_denied", (ceiling, short))
+            self.assertIn("prototype_pollution >= 5", short["reason"], short)
         create = registry.capability_for_check(
             row, _write("http://127.0.0.1:1", "POST", "/api/things"),
             run_context=self._run(allow_mutating_replay=True, **_CEILING))
@@ -298,7 +426,7 @@ class PrototypePollutionRowTests(_LegBase, unittest.TestCase):
         from harness.validators.registry import ValidatorRegistry
         cfg = _config()
         cfg["validators"].update(active_enabled=True, allow_mutating_replay=True,
-                                 mutating_ceiling_by_check={"prototype_pollution": 3})
+                                 mutating_ceiling_by_check={"prototype_pollution": 5})
         effective = resolve_operating_profile(cfg, "passive-only")
         self.assertFalse(effective["validators"]["active_enabled"])
         self.assertFalse(effective["validators"]["allow_mutating_replay"])

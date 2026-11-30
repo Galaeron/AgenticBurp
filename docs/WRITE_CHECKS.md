@@ -222,16 +222,36 @@ process restarts, so it uses one property whose only effect is response formatti
 | control | the captured body plus `{"agb_inert_<hex>": {"json spaces": N}}` | the read stays compact |
 | probe | the captured body plus `{"__proto__": {"json spaces": N}}` | the read is indented by exactly N |
 | revert | the captured body plus `{"__proto__": {"json spaces": 0}}`, sent whenever the probe was | the read is compact again |
+| probe 2 | only when probe 1's read stayed compact and its revert restored the compact read: the captured body plus `{"constructor": {"prototype": {"json spaces": N}}}` | the read is indented by exactly N |
+| revert 2 | the captured body plus `{"constructor": {"prototype": {"json spaces": 0}}}`, sent whenever probe 2 was | the read is compact again |
 
-- Confirmed only when all four hold. A revert that does not restore the compact read is
-  named in the result (`RESTORE FAILED: Object.prototype["json spaces"] left at N ...`),
-  its limitation and the change log (`restore_failed`). The key stays on the prototype
-  with the no-op value 0 even after a good revert (a merge cannot delete it).
+- Two shapes, in order: `__proto__`, then `constructor.prototype` (a merge that filters
+  the `__proto__` key but follows `obj.constructor` -> `Object.prototype`). A `__proto__`
+  confirmation never sends the second shape, and neither does any first read other than
+  compact or exactly N (an unexpected indent, an unreadable or non-JSON read, a non-2xx
+  status): the prototype state is then unknown, so the leg sends the first revert and
+  stops with `inconclusive` naming the anomaly (raw `stopped`). A failed first revert
+  also stops before the second shape.
+  Same property, value N, inert-key control (sent once) and read for both shapes.
+- Confirmed when the baseline, the control and one shape's probe and revert hold; the
+  result names the shape that confirmed (summary, raw `confirmed_shape`, per-shape raw
+  `shapes`). Neither shape changing the read is `not_confirmed`; anything else is
+  `inconclusive`, naming the shape not tried and why.
+- A revert that does not restore the compact read is named in the result
+  (`RESTORE FAILED: Object.prototype["json spaces"] left at N (...; set through the
+  <shape> shape) ...`), its limitation and the change log (`restore_failed`, one entry
+  per probe write). The key stays on the prototype with the no-op value 0 even after a
+  good revert (a merge cannot delete it).
 - An inert key the merge stored on the object is named as left in place.
 - Gates: `validators.active_enabled`, `validators.allow_mutating_replay` and
-  `validators.mutating_ceiling_by_check.prototype_pollution >= 3`, all checked before
-  the first send. passive-only forces the two flags off. All sends use the run's transport.
+  `validators.mutating_ceiling_by_check.prototype_pollution >= 5` (the control, then a
+  probe and a revert per shape), all checked before the first send, by the leg and by
+  readiness (`capability_for_check`). A ceiling of 3 (enough for one shape only) is
+  refused with nothing sent, not run without the second revert's budget. passive-only
+  forces the two flags off. All sends use the run's transport. One attempt per endpoint
+  per run covers both shapes.
 - Not tried: other properties (status, content-type, spawn/shell/env options, anything
-  that changes control flow), `constructor.prototype` paths.
+  that changes control flow), other key paths (for example a constructor reached
+  through a class other than `Object`).
 
 Tests: `harness/test_prototype_pollution.py` (a Python emulation of an Express merge).
