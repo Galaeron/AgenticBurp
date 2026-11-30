@@ -25,7 +25,8 @@ Oracle, one bounded attempt per endpoint (method + templated path) per run:
                the read is indented by exactly N spaces.
   4. revert    the captured JSON body plus {"__proto__": {"json spaces": 0}}, sent
                whenever the probe was sent; the read must be compact again.
-  5. only when 3 did not confirm and 4 restored the compact read, steps 3-4 again
+  5. only when 3 read compact (a clean negative; any other read stops with
+     `inconclusive`) and 4 restored the compact read, steps 3-4 again
      with the second shape, {"constructor": {"prototype": {"json spaces": N}}} and
      its revert {"constructor": {"prototype": {"json spaces": 0}}} (a merge that
      filters `__proto__` but follows obj.constructor -> Object.prototype).
@@ -297,7 +298,10 @@ class PrototypePollutionValidator(Validator):
                 limitation="the inert-key control changed the read", control="control_failed")
 
         # 3./4. Each shape in order: a probe, then its revert (sent whenever the probe
-        # was). The next shape only after one that did not confirm and was set back.
+        # was). The next shape only after a clean negative: the probe read compact and
+        # the revert read compact. Any other probe read (an unexpected indent, an
+        # unreadable or non-JSON read, a non-2xx status) leaves the prototype state
+        # unknown, so no further shape is sent.
         tried, confirmed, stop_why = [], None, ""
         for shape in SHAPES:
             rec = await self._try_shape(exchange, shape, n, read_url, read_headers, case_ref)
@@ -307,6 +311,13 @@ class PrototypePollutionValidator(Validator):
                 break
             if rec["indent"] == n:
                 confirmed = rec
+                break
+            if rec["indent"] != 0:
+                stop_why = (f"the {shape} probe read was "
+                            + (f"indented by {rec['indent']}, not {n} or compact"
+                               if rec["indent"] else
+                               f"unreadable ({self._read_state(rec['probe_read'])})")
+                            + ", so the server's prototype state is unknown")
                 break
             if not rec["restored"]:
                 stop_why = f"the {shape} revert did not restore the baseline"
@@ -329,7 +340,7 @@ class PrototypePollutionValidator(Validator):
                 "confirmed_shape": confirmed["shape"] if confirmed else None,
                 "probe": self._shape_raw(last)["probe"],
                 "revert": self._shape_raw(last)["revert"],
-                "restored": restored, "left_in_place": left}
+                "restored": restored, "left_in_place": left, "stopped": stop_why or None}
         for r in sent:
             detail = (f"{PROBE_NAME} set back to {NEUTRAL_VALUE} through {r['shape']}; "
                       f"GET {read_path} compact again" if r["restored"] else r["left"])
@@ -425,6 +436,16 @@ class PrototypePollutionValidator(Validator):
                            f"{urlsplit(exchange.url).netloc}; it lasts until that process "
                            f"restarts")
         return rec
+
+    @staticmethod
+    def _read_state(outcome) -> str:
+        if outcome is None:
+            return "no read"
+        if not outcome.ok or outcome.status is None:
+            return f"the read did not complete: {outcome.error or outcome.outcome}"
+        if not 200 <= outcome.status < 300:
+            return f"HTTP {outcome.status}"
+        return "not a non-empty JSON body"
 
     @staticmethod
     def _shape_raw(rec) -> dict:

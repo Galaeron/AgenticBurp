@@ -222,12 +222,16 @@ process restarts, so it uses one property whose only effect is response formatti
 | control | the captured body plus `{"agb_inert_<hex>": {"json spaces": N}}` | the read stays compact |
 | probe | the captured body plus `{"__proto__": {"json spaces": N}}` | the read is indented by exactly N |
 | revert | the captured body plus `{"__proto__": {"json spaces": 0}}`, sent whenever the probe was | the read is compact again |
-| probe 2 | only when probe 1 did not confirm and its revert restored the compact read: the captured body plus `{"constructor": {"prototype": {"json spaces": N}}}` | the read is indented by exactly N |
+| probe 2 | only when probe 1's read stayed compact and its revert restored the compact read: the captured body plus `{"constructor": {"prototype": {"json spaces": N}}}` | the read is indented by exactly N |
 | revert 2 | the captured body plus `{"constructor": {"prototype": {"json spaces": 0}}}`, sent whenever probe 2 was | the read is compact again |
 
 - Two shapes, in order: `__proto__`, then `constructor.prototype` (a merge that filters
   the `__proto__` key but follows `obj.constructor` -> `Object.prototype`). A `__proto__`
-  confirmation never sends the second shape; a failed first revert stops before it.
+  confirmation never sends the second shape, and neither does any first read other than
+  compact or exactly N (an unexpected indent, an unreadable or non-JSON read, a non-2xx
+  status): the prototype state is then unknown, so the leg sends the first revert and
+  stops with `inconclusive` naming the anomaly (raw `stopped`). A failed first revert
+  also stops before the second shape.
   Same property, value N, inert-key control (sent once) and read for both shapes.
 - Confirmed when the baseline, the control and one shape's probe and revert hold; the
   result names the shape that confirmed (summary, raw `confirmed_shape`, per-shape raw
