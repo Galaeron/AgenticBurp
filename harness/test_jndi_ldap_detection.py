@@ -169,11 +169,13 @@ class LdapListenerTests(unittest.TestCase):
     def _raw(self, payload: bytes, *, wait: float = 3.0) -> bytes:
         host, port = self.listener.ldap_endpoint()
         with socket.create_connection((host, port), timeout=wait) as sock:
-            if payload:
-                sock.sendall(payload)
+            # A refused input closes the socket: an empty read, a reset (Linux) or an abort
+            # (Windows, WinError 10053) all mean "no reply".
             try:
+                if payload:
+                    sock.sendall(payload)
                 return sock.recv(4096)
-            except (ConnectionResetError, socket.timeout):
+            except (ConnectionError, socket.timeout):
                 return b""
 
     def test_malformed_oversized_and_slow_input_is_refused_and_the_listener_survives(self):
@@ -209,10 +211,12 @@ class LdapListenerTests(unittest.TestCase):
         try:
             time.sleep(0.3)
             with socket.create_connection((host, port), timeout=2) as extra:
-                extra.sendall(bind_request(1))
+                # Over the cap the listener closes the socket unread: that reads as an empty
+                # recv, a reset (Linux) or an abort (Windows, WinError 10053); never a reply.
                 try:
+                    extra.sendall(bind_request(1))
                     self.assertEqual(extra.recv(64), b"", "over the cap: closed unread")
-                except ConnectionResetError:
+                except ConnectionError:
                     pass
         finally:
             for sock in held:
