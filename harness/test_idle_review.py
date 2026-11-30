@@ -248,13 +248,18 @@ class _Run:
                 while (len(facts["analyzed"]) < self.cancel_when_reviewed
                        and time.monotonic() < bound):
                     await asyncio.sleep(0.005)
+                # Which ended the wait: the reviews, or the bound (no review recorded).
+                facts["cancel_trigger"] = (
+                    "review" if len(facts["analyzed"]) >= self.cancel_when_reviewed else "bound")
             else:
                 await asyncio.sleep(self.cancel_after)
+                facts["cancel_trigger"] = "delay"
             facts["cancelled_at"] = time.monotonic()
             facts["sweep_finished_at_cancel"] = facts["sweep"] is not None
             facts["engagement"].cancel()
 
         async def go():
+            facts["t0"] = time.monotonic()
             try:
                 async with rc:
                     facts["engagement"] = asyncio.create_task(orch.investigate_engagement(
@@ -268,6 +273,7 @@ class _Run:
                     except asyncio.CancelledError:
                         if asyncio.current_task().cancelling():
                             raise
+                        facts["engagement_saw_cancel"] = True
                         return None    # the engagement itself was cancelled
                     finally:
                         if canceller is not None:
@@ -443,11 +449,24 @@ class IdleReviewBoundsCallerTest(unittest.TestCase):
         self.assertEqual(len(errors(on)), 1)
 
     def test_an_engagement_cancelled_mid_sweep_leaves_no_review_running(self):
-        # Cancel on the first reviewed capture, while the sweep (bounded at
-        # _CANCEL_WAIT_BOUND, far longer than any runner needs) is still sending.
-        result, facts = _Run(dict(IDLE), [("model", 2), ("send", _CANCEL_WAIT_BOUND)],
+        # Cancel on the first reviewed capture, while the sweep is still sending. The
+        # sweep outlasts the canceller's own bound (_CANCEL_WAIT_BOUND, far longer than
+        # any runner needs), so even a cancel the bound forces lands mid-sweep, and a
+        # failure says which happened (CI run 388: an engagement that returned instead
+        # of being cancelled, with no way to tell whether the cancel had fired).
+        result, facts = _Run(dict(IDLE), [("model", 2), ("send", 2 * _CANCEL_WAIT_BOUND)],
                              cancel_when_reviewed=1).run()
-        self.assertIsNone(result)
+        t0 = facts.get("t0") or 0.0
+        sweep = facts.get("sweep")
+        diagnosis = (
+            f"cancel trigger={facts.get('cancel_trigger')!r}, cancelled at "
+            f"{(facts.get('cancelled_at') or t0) - t0:.2f}s, engagement saw the cancel="
+            f"{facts.get('engagement_saw_cancel', False)}, captures analyzed="
+            f"{len(facts['analyzed'])}, sweep="
+            f"{None if sweep is None else (round(sweep[0] - t0, 2), round(sweep[1] - t0, 2))}")
+        self.assertEqual(facts.get("cancel_trigger"), "review",
+                         f"the first review was never recorded: {diagnosis}")
+        self.assertIsNone(result, f"the engagement returned instead of being cancelled: {diagnosis}")
         self.assertEqual(facts["leftover_tasks"], [])
         cancelled_at = facts["cancelled_at"]
         self.assertFalse(facts["sweep_finished_at_cancel"], "cancelled mid-sweep")
