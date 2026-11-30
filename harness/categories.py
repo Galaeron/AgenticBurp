@@ -51,6 +51,8 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     "session_after_password_change",
     # SAML SP accepts an unsigned or altered assertion (WSTG-ATHN-12, CWE-347).
     "saml_signature_bypass",
+    # Server-side prototype pollution (CWE-1321, WSTG-INJT-22).
+    "prototype_pollution",
 )
 
 # Deliberately generous but not promiscuous: each entry is a phrase an
@@ -224,6 +226,12 @@ _SYNONYMS: dict[str, str] = {
     "saml signature wrapping": "saml_signature_bypass",
     "unsigned saml assertion": "saml_signature_bypass",
     "saml assertion signature bypass": "saml_signature_bypass",
+    "prototype_pollution": "prototype_pollution", "prototype pollution": "prototype_pollution",
+    "server-side prototype pollution": "prototype_pollution",
+    "server side prototype pollution": "prototype_pollution",
+    "server_side_prototype_pollution": "prototype_pollution",
+    "proto pollution": "prototype_pollution", "__proto__ pollution": "prototype_pollution",
+    "object prototype pollution": "prototype_pollution",
     "behavioral anomaly": "anomaly", "suspicious behavior": "anomaly",
 }
 

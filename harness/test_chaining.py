@@ -205,6 +205,8 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         "session_after_password_change",
         # SAML signature acceptance: standalone authentication bypass, no rule.
         "saml_signature_bypass",
+        # Prototype pollution: a standalone server-process finding, no chain rule yet.
+        "prototype_pollution",
     })
 
     def test_categories_with_no_chain_rule_are_the_known_documented_set(self):

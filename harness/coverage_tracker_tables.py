@@ -279,6 +279,9 @@ _LEG_CONFIRMATIONS = {
     # WSTG-ATHN-12: ACS posts (POST); readiness needs allow_mutating_replay and
     # mutating_ceiling_by_check.saml_signature >= 4 (capability_for_check).
     "saml_signature",
+    # Prototype pollution (WSTG-INJT-22): control, probe and revert writes; readiness
+    # needs allow_mutating_replay and mutating_ceiling_by_check.prototype_pollution >= 3.
+    "prototype_pollution",
 }
 # Catalog confirmation kinds that name a registered validator but are NOT drive legs,
 # each with the reason. Driving one would write a cell verdict its probe does not

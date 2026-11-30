@@ -154,6 +154,11 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     # SAML signature acceptance (saml_signature): session-oracle confirmation.
     "saml_signature_bypass",
     "saml signature bypass",
+    # Server-side prototype pollution (a write; gated by the mutating ceiling).
+    # Provisional: fixture-verified only.
+    "prototype_pollution",
+    "prototype pollution",
+    "server-side prototype pollution",
     "session expiry",
     "token never expires",
     "missing exp claim",

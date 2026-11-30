@@ -485,6 +485,28 @@ CHECK_CATALOG: tuple[Check, ...] = (
               "mass assignment", "mass_assignment", "mass assignment update",
               "mass_assignment_update",
           )),
+    # Server-side prototype pollution (CWE-1321): one formatting-only probe property
+    # (Object.prototype["json spaces"]) behind an inert-key control, set back in the
+    # same attempt; a write, so it needs allow_mutating_replay and a ceiling >= 3.
+    Check("WSTG-INJT-22", "Server-side prototype pollution", Phase.ENDPOINT,
+          "prototype_pollution", _accepts_body, "prototype_pollution",
+          "Send the captured JSON write with an inert key, then with __proto__ setting "
+          "\"json spaces\", then set it back to 0; confirm only when a JSON read is "
+          "indented by exactly the probe's width after the probe, not after the control, "
+          "and compact again after the revert.",
+          "Server-side prototype pollution",
+          external_refs=(
+              ExternalRef("CWE", "CWE-1321", "https://cwe.mitre.org/data/definitions/1321.html",
+                          "Improperly Controlled Modification of Object Prototype Attributes "
+                          "('Prototype Pollution')"),
+              ExternalRef("PortSwigger Academy", "",
+                          "https://portswigger.net/web-security/prototype-pollution/server-side",
+                          "Server-side prototype pollution"),
+          ),
+          specific_classes=(
+              "prototype_pollution", "prototype pollution", "server-side prototype pollution",
+              "server side prototype pollution", "server_side_prototype_pollution",
+          )),
     Check("WSTG-INJT-16", "HTTP request smuggling", Phase.ENDPOINT,
           "http_request_smuggling", _accepts_body, "http_request_smuggling",
           "Test CL/TE and TE/CL desync",
@@ -762,6 +784,8 @@ _CALLER_INDEPENDENT_CHECKS = frozenset({
     "WSTG-INJT-16", "WSTG-INJT-15", "WSTG-INJT-17", "WSTG-CONF-13", "WSTG-INJT-05",
     "WSTG-INJT-01", "WSTG-INJT-02", "WSTG-CLNT-01", "WSTG-INJT-12", "WSTG-INJT-18",
     "WSTG-INJT-07", "WSTG-INJT-19", "WSTG-CLNT-04", "WSTG-INJT-05.6", "WSTG-INJT-23",
+    # The probe touches the server process's Object.prototype, whoever sends it.
+    "WSTG-INJT-22",
     # Input handling that is the same for any caller.
     "WSTG-IDNT-04", "WSTG-BUSL-08", "WSTG-BUSL-02", "AV-WRITE-BIZ-01",
     "AV-WRITE-VALID-01",

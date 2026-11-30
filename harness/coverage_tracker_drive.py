@@ -61,6 +61,8 @@ _EXCLUSIVE_LEG_CONFIRMATIONS = frozenset({
     "business_flow", "password_change_session",
     # SAML ACS posts start sessions and may consume one-time assertion ids
     "saml_signature",
+    # a process-wide prototype probe and its revert: never overlapped
+    "prototype_pollution",
     # one browser driver per validator; overlapping visits are not established safe
     "browser_xss", "dom_xss",
     # multi-step protocol flows, not established safe to overlap
