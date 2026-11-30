@@ -1310,6 +1310,19 @@ reporting:
   # recorded proof shows impact (a credentialed CORS read, an accepted forged JWT)
   # stays in the main report. SHIPPED OFF so a default report and sweep are unchanged.
   scanner_overlap_appendix: false
+  # cvss-calibration (docs/SEVERITY.md): a CVSS 3.1 vector, score and per-metric basis
+  # derived from harness facts only (never the model's label) in the issue export, the
+  # Markdown report, SARIF (plus `security-severity`) and the job result. Metadata
+  # only: verdicts, in-run severity, budgets and ordering are unchanged.
+  cvss: true
+  # Show the calibrated label of each confirmed finding (the proof vector's CVSS band,
+  # the rubric caps, High/Critical only with an impact fact) beside its original label,
+  # and let SARIF `level` follow it. Off: the report shows the CVSS band beside the
+  # label only. SHIPPED OFF so a default report's labels are unchanged.
+  severity_calibration: false
+  # Run identities (principal ids or stored identity names) whose proofs score PR:H.
+  # Stored identities with an admin role and "admin#..." role-session ids count too.
+  privileged_principals: []
 
 # HU-1: the operator access matrix (harness/access_matrix.py; GET/PUT
 # /engagement/{host}/access-matrix). The draft and the questions send nothing.
