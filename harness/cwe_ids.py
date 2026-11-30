@@ -111,6 +111,13 @@ CWE_BY_CLASS: dict[str, CweRef] = {
                                         "Prototype Attributes ('Prototype Pollution')"),
     # identity-drift-20261130: an alternate spelling of the address selects the account.
     "account_identity_confusion": CweRef(289, "Authentication Bypass by Alternate Name", _A07),
+    # query_injection_validator, by grammar family.
+    "ldap_injection": CweRef(90, "Improper Neutralization of Special Elements used in an LDAP "
+                                 "Query ('LDAP Injection')", _A03),
+    "xpath_injection": CweRef(643, "Improper Neutralization of Data within XPath Expressions "
+                                   "('XPath Injection')", _A03),
+    "query_language_injection": CweRef(943, "Improper Neutralization of Special Elements in "
+                                            "Data Query Logic", _A03),
     "jndi_injection": CweRef(917, "Improper Neutralization of Special Elements used in an "
                                   "Expression Language Statement ('Expression Language "
                                   "Injection')", _A03),

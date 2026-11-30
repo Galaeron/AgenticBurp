@@ -47,6 +47,7 @@ from .error_handling_validator import ErrorHandlingValidator
 from .content_exposure_validator import ContentExposureValidator
 from .write_integrity_validator import WriteIntegrityValidator
 from .prototype_pollution_validator import PrototypePollutionValidator
+from .query_injection_validator import QueryInjectionValidator
 from harness.safety_gate import get_default_gate, record_active_enabled, reset_default_gate
 
 log = logging.getLogger(__name__)
@@ -56,7 +57,7 @@ log = logging.getLogger(__name__)
 # (volatile_params.is_polling_transport). Matches planner.POLLING_EXCLUDED_CAPABILITIES.
 POLLING_EXCLUDED_VALIDATORS = frozenset({
     "sqlmap", "nosql", "command_injection", "ssti", "xxe", "header_injection_validator",
-    "path_traversal", "open_redirect", "stored_xss", "csrf",
+    "path_traversal", "open_redirect", "stored_xss", "csrf", "query_injection",
 })
 
 
@@ -338,6 +339,16 @@ class ValidatorRegistry:
         if nosql_cfg.get("enabled", True):
             self.validators["nosql"] = NosqlValidator(
                 allowed_hosts=_allowed, timeout=float(nosql_cfg.get("timeout", 10.0)))
+        # Query-language injection (JSONPath, XPath, OData, LDAP, Lucene, Cypher): a
+        # balanced true/false matrix per scalar input, judged on record identities,
+        # with a syntax-inert twin as the held control. Active; GET/HEAD query inputs,
+        # a POST search body only under allow_mutating_replay.
+        qli_cfg = cfg.get("query_injection", {})
+        if qli_cfg.get("enabled", True):
+            self.validators["query_injection"] = QueryInjectionValidator(
+                allowed_hosts=_allowed, timeout=float(qli_cfg.get("timeout", 10.0)),
+                max_sends_per_input=int(qli_cfg.get("max_sends_per_input", 24)),
+                max_inputs=int(qli_cfg.get("max_inputs", 3)))
         # File-upload extension bypass -- uploads a benign .html file and checks
         # if it is stored and retrievable. Active; the upload is mutating.
         fu_cfg = cfg.get("file_upload", {})
@@ -532,7 +543,7 @@ class ValidatorRegistry:
         registered and the auto-armed cross-identity validator alike; the cached
         auto-armed instance is rebuilt so a declaration made after arming counts."""
         self.ownership = ledger
-        for name in ("cross_identity", "idor_read", "write_integrity"):
+        for name in ("cross_identity", "idor_read", "write_integrity", "query_injection"):
             validator = self.validators.get(name)
             if validator is not None:
                 validator.ownership = ledger
@@ -749,6 +760,19 @@ class ValidatorRegistry:
             else:
                 return decision("needs_prerequisite", "missing_parameter",
                                 "a captured query or body parameter is required")
+        if family == "query_injection":
+            from .query_injection_validator import method_reason, query_targets
+            why = method_reason(exchange)
+            if why:
+                return decision("unsupported", "unsupported_boundary", why)
+            if not query_targets(exchange):
+                return decision("needs_prerequisite", "missing_parameter",
+                                "a captured scalar query parameter (or POST search field) is required")
+            if (method not in {"GET", "HEAD"} and run_context is not None
+                    and not run_context.gate.config.allow_mutating_replay):
+                return decision("policy_denied", "mutating_policy_denied",
+                                "a POST search body needs explicit mutating replay permission")
+            mechanism = "query_injection.balanced_matrix"
         if family == "csp":
             content_type = next((str(v).lower() for k,v in exchange.response_headers.items()
                                  if k.lower() == "content-type"), "")

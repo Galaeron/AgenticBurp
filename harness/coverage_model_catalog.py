@@ -643,6 +643,44 @@ CHECK_CATALOG: tuple[Check, ...] = (
           "nosql", _accepts_input, "nosql",
           "Test for NoSQL query manipulation",
           "NoSQL injection"),
+    # Query-language injection (query_injection_validator): per scalar input, the
+    # captured value twice and a no-match value, then a balanced always-true and
+    # always-false pair per quote style, judged on the identities of the records
+    # returned, with a syntax-inert twin as the held control. One row per class.
+    Check("WSTG-INJT-06", "LDAP injection", Phase.PARAMETER,
+          "ldap_injection", _accepts_input, "query_injection",
+          "Send a paren-balanced presence-OR value and a negated-presence AND value in place "
+          "of a captured filter value; confirm only when the first returns records absent "
+          "from the value's own (stable) result set, the second returns a subset, the first "
+          "repeats, and the same value with its parentheses replaced by letters does not "
+          "broaden",
+          external_refs=(
+              ExternalRef("CWE", "CWE-90", "https://cwe.mitre.org/data/definitions/90.html",
+                          "Improper Neutralization of Special Elements used in an LDAP Query "
+                          "('LDAP Injection')"),
+          )),
+    Check("WSTG-INJT-09", "XPath injection", Phase.PARAMETER,
+          "xpath_injection", _accepts_input, "query_injection",
+          "Send a quote-closing `or p=p` value and an `and p!=p` value in each quote style in "
+          "place of a captured search value; confirm only when the first broadens the record "
+          "set, the second narrows it, the first repeats, and its quote-free twin does not "
+          "broaden",
+          external_refs=(
+              ExternalRef("CWE", "CWE-643", "https://cwe.mitre.org/data/definitions/643.html",
+                          "Improper Neutralization of Data within XPath Expressions "
+                          "('XPath Injection')"),
+          )),
+    Check("AV-QLI-01", "Query-language injection (JSONPath, OData, Lucene, Cypher)",
+          Phase.PARAMETER, "query_language_injection", _accepts_input, "query_injection",
+          "Send balanced always-true and always-false field comparisons (JSONPath/JS filter, "
+          "OData $filter, Lucene, Cypher) in each quote style in place of a captured search "
+          "value; confirm only when the true value broadens the record identities, the false "
+          "value narrows them, the true value repeats, and its quote-free twin does not "
+          "broaden (a twin that broadens is a fuzzy search: refuted)",
+          external_refs=(
+              ExternalRef("CWE", "CWE-943", "https://cwe.mitre.org/data/definitions/943.html",
+                          "Improper Neutralization of Special Elements in Data Query Logic"),
+          )),
     Check("WSTG-SESS-10", "JWT weaknesses", Phase.PARAMETER,
           "jwt", _is_authed, "jwt_forge",
           "Test JWT algorithm confusion, key disclosure, claim tampering",

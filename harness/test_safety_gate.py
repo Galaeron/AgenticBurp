@@ -539,6 +539,11 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             # gate-routed transport, charged to the check's mutating ceiling; it
             # holds no raw client.
             "prototype_pollution_validator.py",
+            # query_injection (WSTG-INJT-06/-09, AV-QLI-01): the captured GET/HEAD
+            # (or a POST search, only under allow_mutating_replay and the check's
+            # mutating ceiling) is resent with its own method through the run's
+            # gate-routed executor; PUT/PATCH/DELETE are refused. No raw client.
+            "query_injection_validator.py",
         }
 
         violations = []

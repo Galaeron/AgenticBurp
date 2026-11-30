@@ -709,9 +709,9 @@ ROOT_CAUSE_MECHANISMS: dict[str, tuple[str, ...]] = {
     "file_upload": ("file_upload",), "header_injection_validator": ("header_injection",),
     "browser_xss": ("xss",), "stored_xss": ("xss",), "dom_xss": ("dom_xss",),
     "deserialization_validator": ("deserialization",), "prototype_pollution": ("prototype_pollution",),
-    "deserialization_oob": ("deserialization",), "identity_drift": ("account_identity_confusion",),
+    "deserialization_oob": ("deserialization",), "web_cache_poisoning_validator": ("web_cache_poisoning",),
+    "query_injection": ("ldap_injection", "xpath_injection", "query_language_injection"),
     "http_request_smuggling_validator": ("http_request_smuggling",),
-    "web_cache_poisoning_validator": ("web_cache_poisoning",),
     # Access control and business rules.
     "cross_identity": ("idor", "bfla"), "idor_read": ("idor",),
     "write_integrity": ("business_logic", "idor", "bfla", "api_security"),
@@ -722,7 +722,7 @@ ROOT_CAUSE_MECHANISMS: dict[str, tuple[str, ...]] = {
     "jwt_forge": ("jwt",), "password_change_session": ("session_after_password_change",),
     "auth_sequence": ("auth", "session_fixation", "session_timeout", "session_expiry"),
     "reset_token": ("reset_token",), "oauth_validator": ("oauth",), "saml_signature": ("saml_signature_bypass",),
-    "websocket_validator": ("websocket",),
+    "websocket_validator": ("websocket",), "identity_drift": ("account_identity_confusion",),
     # Exposure.
     "api_security_validator": ("api_security",),
     "metrics_exposure_validator": ("metrics_exposure",),

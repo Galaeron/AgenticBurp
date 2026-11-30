@@ -229,6 +229,10 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     "payment tamper", "coupon misuse", "mfa disable stepup",
     # JNDI lookup injection (jndi_injection_validator -- DNS-only OOB lookup, held control)
     "jndi_injection", "jndi injection", "jndi lookup injection", "log4shell",
+    # Query-language injection (query_injection_validator -- balanced true/false matrix
+    # on record identities, syntax-inert twin as the held control)
+    "ldap_injection", "ldap injection", "xpath_injection", "xpath injection",
+    "query_language_injection", "query language injection",
 })
 
 # The subset of confirmable classes whose leg is LIVE-VERIFIED -- proven to
@@ -322,6 +326,9 @@ PROVISIONAL_MARKERS = frozenset({
     "jndi_injection", "jndi injection", "jndi lookup injection", "log4shell",
     # account identity confusion: fixture-verified only (no live run)
     "account_identity_confusion", "account identity confusion", "email identity drift",
+    # Query-language injection: fixture-verified only (no live target run)
+    "ldap_injection", "ldap injection", "xpath_injection", "xpath injection",
+    "query_language_injection", "query language injection",
 })
 
 
