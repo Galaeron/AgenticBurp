@@ -10,7 +10,7 @@ checks a signature itself, so this stands in for real XML-DSig.
   vulnerable SP (verifies a signature only when one is present): the unsigned
       variant confirms through the session oracle; the altered-content variant is
       refused and reported separately; the broken control is refused; the original
-      logs in. Every post carries the captured subject and no cookie.
+      logs in. Every post carries the captured subject and no cookie (no probe cookie).
   never-verifying SP: both variants confirm.
   correct SP: no variant confirms, a held negative.
   an SP that logs in any post (the broken control too): inconclusive, never confirmed.
@@ -251,9 +251,15 @@ class VulnerableSpTests(_Base):
         self.assertRedacted(report, exchange)
         posts = sp.posts()
         self.assertEqual(len(posts), 4)                    # original, broken, two variants
-        # No post rides an earlier session: only the probe cookie, unique per post.
-        self.assertTrue(all("sp_session" not in (p["cookie"] or "") for p in posts))
-        self.assertEqual(len({p["cookie"] for p in posts}), 4)
+        # No post rides an earlier session: no post carries any cookie (the run's
+        # anonymous sends keep none between calls; no probe cookie is needed).
+        self.assertEqual([p["cookie"] for p in posts], [None] * 4)
+        # The anonymous control read carries no cookie; every other read carries
+        # exactly the one session its own post was issued.
+        reads = [r["cookie"] for r in sp.received if r["method"] == "GET"]
+        self.assertIn(None, reads)
+        self.assertTrue(all(c is None or (c.startswith("sp_session=") and ";" not in c)
+                            for c in reads), reads)
         # Never another identity: every post names the captured subject or none (broken).
         self.assertEqual([p["subjects"] for p in posts], [[_ANN], [], [_ANN], [_ANN]])
 

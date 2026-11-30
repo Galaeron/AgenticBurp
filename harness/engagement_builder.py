@@ -555,6 +555,7 @@ async def feature_crawl_captures(
     review_captured_exchanges)."""
     import hashlib
     from harness import feature_workflow
+    from harness.run_context_cookies import anonymous_cookie_flow
     from urllib.parse import urlsplit
 
     def _h(*parts: str) -> str:
@@ -577,11 +578,14 @@ async def feature_crawl_captures(
                 fx = feature_workflow.run_context_fetch_fn(run_context, session_ref)
             else:  # unreachable: refused before the loop
                 raise AssertionError("no fetch path")
-            res = await feature_workflow.crawl_features(
-                base_url, r.role, r.norm_headers(), fetch_fn=fx,
-                allowed_hosts=allowed_hosts, submit_forms=submit_forms,
-                seed_paths=seed_paths,
-                max_steps=max_steps, max_depth=max_depth, max_captured=max_captured)
+            # A role's walk is one user's visit: an anonymous one keeps the cookies its
+            # own pages set (a form token bound to them) for this walk only.
+            with anonymous_cookie_flow(f"feature_crawl:{r.role}"):
+                res = await feature_workflow.crawl_features(
+                    base_url, r.role, r.norm_headers(), fetch_fn=fx,
+                    allowed_hosts=allowed_hosts, submit_forms=submit_forms,
+                    seed_paths=seed_paths,
+                    max_steps=max_steps, max_depth=max_depth, max_captured=max_captured)
         except Exception as e:  # a role's feature crawl must not sink the build
             if errors is not None:
                 errors.append({"phase": "feature_crawl", "error": f"{r.role}: {type(e).__name__}"})
