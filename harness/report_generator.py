@@ -856,6 +856,12 @@ def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None
     elif f.duplicate_count > 1:
         lines.append(f"**Also observed on {f.duplicate_count - 1} other instance(s)** of this endpoint "
                      f"family (same class, different object id) -- collapsed into this one finding.")
+    # cwe-ids: the CWE of the harness's class reading of the label (issues.issue_class),
+    # never a model-written CWE; an unmapped class shows none.
+    from harness import cwe_ids
+    cwe = cwe_ids.cwe_for_class(issues.issue_class(f.vulnerability_class))
+    if cwe is not None:
+        lines.append(f"**CWE:** [{cwe.id}]({cwe.url}) {cwe.name}")
     if f.owasp_category:
         lines.append(f"**OWASP category:** {f.owasp_category}")
     if len(f.principals) > 1:
