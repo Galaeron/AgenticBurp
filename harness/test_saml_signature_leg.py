@@ -28,11 +28,32 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlencode, urlsplit
 
-from harness import global_throttle
+import tempfile
+from pathlib import Path
+
+from harness import global_throttle, store
 from harness.models import AgentReport, Finding, HttpExchange
 from harness.orchestrator import Orchestrator
 from harness.orchestrator_helpers import _SHAPE_LEG_AGENT, shape_precondition_findings
 from harness.test_default_history_caller import _config, _RecordingModel
+
+# The leg persists its proofs through the store: give this module its own database so it
+# neither writes into the developer's state.db nor depends on another module's store path.
+_STORE_DIR: tempfile.TemporaryDirectory | None = None
+_ORIGINAL_DB_PATH = None
+
+
+def setUpModule():
+    global _STORE_DIR, _ORIGINAL_DB_PATH
+    _STORE_DIR = tempfile.TemporaryDirectory(prefix="saml_leg_")
+    _ORIGINAL_DB_PATH = store._DB_PATH
+    store._DB_PATH = Path(_STORE_DIR.name) / "state.db"
+
+
+def tearDownModule():
+    store._DB_PATH = _ORIGINAL_DB_PATH
+    if _STORE_DIR is not None:
+        _STORE_DIR.cleanup()
 
 _ANN = "ann@example.test"
 _KEY = b"fixture-idp-key"
