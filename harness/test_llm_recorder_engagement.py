@@ -162,6 +162,9 @@ class CloseTests(_EngagementRecorderCase):
         self.assertEqual(entry["bytes"], len(original))
         manifest = json.loads((Path(receipt["export_dir"]) / "export_manifest.json").read_text())
         self.assertIn(f"engagement_store/llm-recordings/{_RUN}.jsonl", manifest["files"])
+        # An export that can hold recordings carries the bumped format (owner, 2026-11-30).
+        self.assertEqual(receipt["export_format"], "sqlite-snapshot-v2")
+        self.assertEqual(manifest["format"], "sqlite-snapshot-v2")
         if os.name != "nt":
             self.assertEqual(_mode(exported.parent), 0o700)
             self.assertEqual(_mode(exported), 0o600)

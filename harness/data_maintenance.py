@@ -154,7 +154,9 @@ _ENGAGEMENT_MANIFEST = "engagement.json"
 _ENGAGEMENT_LOCK = "engagement.lock"
 _LEGACY_SUBSET = "legacy_store_subset.db"
 _EXPORT_MANIFEST = "export_manifest.json"
-_EXPORT_FORMAT = "sqlite-snapshot-v1"
+# v2 (2026-11-30, owner): an export may also hold engagement_store/llm-recordings/*.jsonl,
+# each listed with its sha256 and size; v1 exports held the SQLite snapshot only.
+_EXPORT_FORMAT = "sqlite-snapshot-v2"
 # Model-call recordings (harness/llm_recorder.py) written while the engagement was bound.
 _RECORDINGS_DIRNAME = "llm-recordings"
 
