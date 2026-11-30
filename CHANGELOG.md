@@ -11,6 +11,33 @@ no release tag exists yet. How a release is meant to be cut: [docs/RELEASING.md]
 The principal audit of 2026-11-19 (`reviews/2026-11-19-principal-audit/`) and its remediation
 batches. The IDs are the audit's; each line names the behaviour that changed.
 
+### Borrowed from ARTEX and deep-eye (2026-11-26 to 2026-11-30)
+
+Ideas only, from reads of ARTEX (`acheong08/artex`, `BaaRai/artex`) and `zakirkun/deep-eye`;
+plans under `.test-work/artex-borrow-20261126/`, `artex-borrow-2-20261128/` and
+`deep-eye-borrow-20261129/`, one HANDOFF.md per batch. Off by default unless marked *on*.
+
+- Coverage drive worker pool: `engagement.coverage_drive_workers` (1 = the former loop); timing,
+  state, write and browser legs run alone. Also fixes two session-refresh races in TargetTransport.
+- Click exploration in the SPA crawl (`driver_capture.click_explore`): bounded, denylisted controls
+  never clicked, click-fired writes held; click recipes reach the stored XSS read-back.
+- *On*: the iterative agent frames harness refusals as policy, fences target and request text with
+  a per-probe nonce, and fits every prompt to the model's window (`stop_reason: context_window`).
+- *On*: every evidence blob read re-verifies its sha256; the app map and leads name unresolved ones.
+- `transport.backoff`, `max_in_flight_per_origin` and `identification`: a 429/503 pauses the origin
+  (Retry-After honoured), bodiless GET/HEAD/OPTIONS retried, an assessment User-Agent on listed
+  origins only (`Security-Assessment`).
+- JS bundle API harvesting (`driver_capture.api_harvest`): lazy chunks fetched, API paths and
+  call-site inputs extracted, GET candidates probed; rejects seed SurfaceDiscovery.
+- Model-call recorder (`ollama.record`): one redacted, capped JSONL record per call per run.
+- New legs: SAML signature acceptance (WSTG-ATHN-12, CWE-347), server-side prototype pollution
+  (WSTG-INJT-22, CWE-1321) and a DNS-only JNDI lookup check (WSTG-INJT-11, CWE-917;
+  `validators.jndi_injection.enabled: false`). The SAML and prototype legs also need
+  `allow_mutating_replay` and a per-check ceiling.
+- *On*: CWE ids in issue exports, the Markdown report and SARIF (`harness/cwe_ids.py`).
+- Tests: test_idle_review cancels on an event, not a 1.2 s delay; test_report_generator no longer
+  leaks its store path into later modules.
+
 ### Upgrade notes
 
 - **Upgrade the harness and the Burp jar together.** Plan dispatch (ARC-4), the readiness
