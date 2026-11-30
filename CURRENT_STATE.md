@@ -37,8 +37,8 @@
 
 ## Verification (system Python 3.14.7; CI runs 3.14)
 - `ccr-66c758a5-7lmduz`, cloud container, Python 3.13.18 venv (requirements.lock + playwright 1.63.0):
-  full exit 0 at `cac35a3` (harness 7673) and `6eb849b` (harness 7755 / 8 skips, native 38, evaluation
-  452 / 18, integrity 60); later tips: NOTES.md. CI (Windows 3.14): run 349 failed on a test_idle_review
+  full exit 0 at `cac35a3` (harness 7673), `6eb849b` (7755) and `7eebc4e` (harness 7854 / 8 skips,
+  native 38, evaluation 452 / 18, integrity 60); later tips: NOTES.md. CI (Windows 3.14): run 349 failed on a test_idle_review
   timing race, fixed in `074547b`; run 350 green. main's own gates (#31-#36): git history of this file.
 - Not verified: the clean-machine first-run walk-through (DOC-3), `.[dev]` in a clean venv, loading the jar in Burp, TOK-3's live yield over five repeats.
 - Verify in an in-repo worktree, `PYTHONPATH=<worktree>`, system Python (not `.venv-rationalisation`); Defender deletes `file_upload_agent.py` under %TEMP%.
@@ -59,7 +59,7 @@
    `GatedAsyncClient` (d2); the library-only modules of ARC-10 (wire in, move or delete); `fail_open_mode:
    curated` needs a GAP-1 recall comparison (b2); pacer defaults (O11); the Burp plane's request budget
    (c3); smoke policy for slow loopback modules (d3); tag audit `needs: full` and an allowlist lifetime (b3).
-2. WSTG review: INJT-14 has no row, ATHN-04's bypass leg is the SAML batch, WG-4 needs a decision, WG-5 a mail
+2. WSTG review: INJT-14 has no row, ATHN-04 no bypass leg (SAML is ATHN-12), WG-4 needs a decision, WG-5 a mail
    sink (backlog WG-*). R11-7b (live trial) remains; R11-8 is still `[ ]` though its sub-items are done.
 3. Owner review of `8040dbf5` (policy reads a decoded NUL both ways). r6 follow-ups (briefs T1-T6, `.test-work/r5-r6-detection-analysis-20261109/ANALYSIS.md`);
    sqlmap rows keep confirmed=True for stop logic; a resumed journal can skip the query probe; skipped keys advance the lower-tier rotation.
@@ -71,8 +71,8 @@
    0 sends never conclude. `redact_headers` has no X-CSRF-Token entry; `harness/active_verification.py`
    falls back to llama3.1:8b. Code review 02 residuals: docs/CODE_REVIEW_02_TRIAGE_2026-10-19.md.
 7. Borrow branch: no live run of any batch (Juice Shop: `coverage_drive_workers` 4 vs 1, `click_explore`,
-   `api_harvest`); discovery's soft-404 comparison keeps a path the SPA shell names; open owner questions
-   are in each batch HANDOFF. deep-eye batches (CWE ids, JNDI OOB, prototype pollution, SAML): NOTES.md.
+   `api_harvest`); discovery's soft-404 comparison keeps a path the SPA shell names; the anonymous client
+   keeps cookies between sends (SAML HANDOFF); owner questions in each batch HANDOFF and NOTES.md.
 
 ## Owner decisions in force (detail: the triage docs, the batch HANDOFFs)
 - `/analyze`: one shared pile per site; `engagement_id` names a pile. Stored SSTI opt-in (`{ssti: 2}`).

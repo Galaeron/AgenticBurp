@@ -1,6 +1,6 @@
 # Session handoff (overwrite at the end of each session; 40 lines at most)
 
-## 2026-11-29: ARTEX and deep-eye borrow batches on `ccr-66c758a5-7lmduz` (no PR yet)
+## 2026-11-30: ARTEX and deep-eye borrow batches on `ccr-66c758a5-7lmduz` (no PR yet)
 Base: main `c1d0db3` (#36). Plans: `.test-work/artex-borrow-20261126/PLAN.md`,
 `artex-borrow-2-20261128/PLAN.md`, `deep-eye-borrow-20261129/PLAN.md`; one HANDOFF.md per batch.
 
@@ -10,22 +10,25 @@ Merged (all off by default unless noted):
   every read (on). Ported onto ARC-9 in `integrate-main-20261128/`.
 - Pass 2: host backoff, retries, per-origin cap, assessment User-Agent (`transport.*`); iterative
   prompt fence (on); JS bundle API harvesting (`driver_capture.api_harvest`); model-call recorder
-  (`ollama.record`).
-- Owner follow-ups 2026-11-29: neutral label; step-line fence and context fit (on); harvest rejects
-  seed SurfaceDiscovery; test_idle_review timing race fixed (`074547b`).
+  (`ollama.record`). Owner follow-ups: neutral label; step-line fence and context fit (on);
+  harvest rejects seed SurfaceDiscovery.
+- deep-eye: SAML signature acceptance (ATHN-12, CWE-347); prototype pollution (INJT-22, CWE-1321);
+  JNDI DNS-only lookup (INJT-11, CWE-917; `validators.jndi_injection.enabled: false` by default,
+  set in the merge for drive cost); CWE ids in issue exports, Markdown and SARIF (on). SAML and
+  prototype pollution also need `allow_mutating_replay` and a per-check ceiling.
+- Test fixes: test_idle_review timing race (`074547b`); a leaked store path in
+  test_report_generator that broke test_saml_signature_leg in suite order (`7eebc4e`).
 
-In progress when this was written (worktrees `.claude/worktrees/de-*`, branches `de-*` at `0ab5ef6`):
-SAML signature acceptance, JNDI OOB, server-side prototype pollution, then CWE ids. Each writes
-`.test-work/<batch>-20261129/HANDOFF.md`; review, merge `--no-ff`, run full, push.
-
-Verification: full exit 0 at `edba300` (harness 7787 / 8 skips, native 38, evaluation 452 / 18,
-integrity 60) and at `6eb849b` (harness 7755), local Python 3.13 venv `/home/user/.venv-agb`.
-CI (Windows 3.14 full suite, Java, audit): runs 350-356 green through `edba300`.
+Verification: full exit 0 at `7eebc4e` (harness 7854 / 8 skips, native 38, evaluation 452 / 18,
+integrity 60), local Python 3.13 venv `/home/user/.venv-agb`; earlier tips `edba300`, `6eb849b`.
+CI (Windows 3.14 full suite, Java, audit): green through `edba300` (runs 350-356); later runs:
+`gh api repos/Galaeron/AgenticBurp/commits/<sha>/check-runs`.
 
 Next:
-1. Finish, review and merge the four deep-eye batches; full suite; check CI; update this file.
-2. Owner: open PR from this branch to main? Questions per batch HANDOFF; question 6 (recordings under
-   the engagement directory) is unanswered.
+1. Owner: open a PR to main? Questions per batch HANDOFF (UDP for the collaborator, JNDI ldap mode,
+   constructor.prototype probe, CWE judgement calls, SAML posts as mutating, recordings location).
+2. Investigate: the run's anonymous client keeps cookies between sends (found by the SAML batch);
+   anonymous controls of other legs may ride a session.
 3. Live Juice Shop run (owner's machine, :3002): workers 4 vs 1, click_explore, api_harvest on.
 
-Not verified: any live run, real model, Java build on this branch locally (CI builds it).
+Not verified: any live run, real model, Java build locally (CI builds it).
