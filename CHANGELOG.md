@@ -47,6 +47,44 @@ plans under `.test-work/artex-borrow-20261126/`, `artex-borrow-2-20261128/` and
   writer and crawl) ride a session an earlier answer set; flows that need shared anonymous cookies
   opt in with `anonymous_cookie_flow()`. Earlier anonymous-control results may need re-measuring.
 
+### Borrowed from Strix (2026-11-30)
+
+These are ideas only, from a read of `usestrix/strix` (`aa66dc2`). There Strix's LLM applies
+them; here each one is a deterministic harness rule. Plans are in
+`.test-work/strix-borrow-20261130/`, with one HANDOFF.md per batch. All of it is off by default
+unless marked *on*.
+
+- **Query-language injection** (`validators.query_injection.enabled: false`). New catalog rows:
+  WSTG-INJT-06 (LDAP, CWE-90), WSTG-INJT-09 (XPath, CWE-643) and AV-QLI-01 (JSONPath, OData,
+  Lucene and Cypher, CWE-943).
+  - Each input gets a balanced always-true and always-false pair per grammar family and quote
+    style. Verdicts compare the identities of the records returned, never status or length.
+  - The same string with its quotes swapped for letters is the held control. If it also widens
+    the results, the finding is refuted as a fuzzy search.
+  - A parser error alone is a LEAD.
+- **Email and account identity drift** on run-owned identities (WSTG-IDNT-02, CWE-289;
+  `validators.identity_drift.enabled: false`).
+  - Login lookups with a bounded set of address variants are an observation only.
+  - Registering a variant confirms only if it reaches or displaces the original account.
+  - Registrations go only to domains listed in `mail_domains`, behind the write gates. Accounts it
+    creates are LEFT IN PLACE.
+  - `SECRET_FIELD_NAMES` now also redacts the repeat, confirm, new and current password
+    spellings.
+- *On*: **a CVSS 3.1 vector, score and per-metric basis**, derived from harness facts only, in:
+  - issue exports;
+  - the Markdown report;
+  - SARIF, which also gets `security-severity`;
+  - the job result.
+
+  The score code is `harness/cvss.py`, with no new dependency. The per-class profiles and
+  impact facts are in `harness/cvss_profiles.py` and `docs/SEVERITY.md`.
+- **Severity calibration** (`reporting.severity_calibration: false`).
+  - A confirmed finding's label becomes its proof vector's band, capped by the rubric. High or
+    Critical needs a recorded impact fact.
+  - The original label and the reason are kept, and no finding is dropped.
+  - In-run severity, budgets and ordering are unchanged.
+  - When calibration is off, the report shows the band beside the label.
+
 ### Upgrade notes
 
 - **Upgrade the harness and the Burp jar together.** Plan dispatch (ARC-4), the readiness

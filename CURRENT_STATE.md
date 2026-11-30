@@ -1,4 +1,4 @@
-# Current state — 2026-11-29 (earlier states: git history of this file)
+# Current state — 2026-11-30 (earlier states: git history of this file)
 
 ## Branch and base
 - `main` holds, merged in this order on 2026-11-26 (owner's OK): #31 (r11 post-mortem docs), #32 (r11
@@ -6,10 +6,10 @@
   chain, OPS-5 engagement stores, ARC-9 orchestrator split), #35 (wave 6: ARC-9 module splits) and
   #36 (OPS-1 follow-up: the lock clears pip-audit; four tornado ids allowlisted to 2027-01-31).
   Base before them: `0fb8cd5a` (PR #30, 2026-11-17). Owner decisions each PR lists stay open.
-- Branch `ccr-66c758a5-7lmduz` (no PR yet) = main `c1d0db3` + the ARTEX and deep-eye borrow batches
-  (plans `.test-work/artex-borrow-20261126/`, `artex-borrow-2-20261128/`, `deep-eye-borrow-20261129/`;
-  a HANDOFF.md per batch; the merge onto ARC-9: `integrate-main-20261128/`). New behaviour is off by
-  default except the iterative agent's policy framing, fences and context fit.
+- Branch `ccr-66c758a5-7lmduz` (PR #37) = main `c1d0db3` + the ARTEX, deep-eye and Strix borrow batches
+  (plans `.test-work/artex-borrow-20261126/`, `artex-borrow-2-20261128/`, `deep-eye-borrow-20261129/`,
+  `strix-borrow-20261130/`; a HANDOFF.md per batch; onto ARC-9: `integrate-main-20261128/`). New behaviour
+  is off by default except the iterative agent's framing, fences and fit, CWE ids and CVSS metadata.
 - Audit and program: `reviews/2026-11-19-principal-audit/REMEDIATION_BACKLOG.md`,
   `.test-work/audit-fix-20261120/PROGRAM.md` (main checkout, untracked); by ID: [CHANGELOG.md](CHANGELOG.md).
 - Not on main: `feat/scoreboard-scorer-20261116`, `fcb96d62` (rejected), `WorkingSunday`, `origin/vibe/*`,
@@ -71,7 +71,7 @@
    0 sends never conclude. `redact_headers` has no X-CSRF-Token entry; `harness/active_verification.py`
    falls back to llama3.1:8b. Code review 02 residuals: docs/CODE_REVIEW_02_TRIAGE_2026-10-19.md.
 7. Borrow branch: no live run of any batch (Juice Shop: `coverage_drive_workers` 4 vs 1, `click_explore`,
-   `api_harvest`); discovery's soft-404 comparison keeps a path the SPA shell names; anonymous-control
+   `api_harvest`, `query_injection`; a report with the CVSS band to decide calibration); discovery's soft-404 comparison keeps a path the SPA shell names; anonymous-control
    results before the cookie fix (`f245b99`) may need re-measuring; owner questions per HANDOFF and NOTES.md.
 
 ## Owner decisions in force (detail: the triage docs, the batch HANDOFFs)
