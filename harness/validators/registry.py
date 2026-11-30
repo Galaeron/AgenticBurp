@@ -411,6 +411,17 @@ class ValidatorRegistry:
                 race_copies=int(bf_cfg.get("race_copies", 2) or 2),
                 max_variants=int(bf_cfg.get("max_variants", 2) or 2),
                 allow_writes=parse_validators_flags(cfg)["allow_mutating_replay"])
+        # Email / account identity drift (WSTG-IDNT-02, CWE-289) on run-owned identities:
+        # login lookups with address variants, then registration collisions. Off by
+        # default; registrations also need allow_mutating_replay, an explicit
+        # mutating_ceiling_by_check.identity_drift >= 2 and the domain in mail_domains.
+        idd_cfg = cfg.get("identity_drift", {}) or {}
+        if idd_cfg.get("enabled", False) is True:
+            from .identity_drift_validator import IdentityDriftValidator, MAX_VARIANTS_DEFAULT
+            self.validators["identity_drift"] = IdentityDriftValidator(
+                allowed_hosts=_allowed, mail_domains=idd_cfg.get("mail_domains") or (),
+                max_variants=int(idd_cfg.get("max_variants", MAX_VARIANTS_DEFAULT)
+                                 or MAX_VARIANTS_DEFAULT))
 
         # DOM-based XSS leg -- drives a real browser with the payload in the URL
         # FRAGMENT (never sent to the server), so execution proves a client-side
@@ -672,6 +683,12 @@ class ValidatorRegistry:
                                 "mutating_ceiling_by_check.password_change_session >= 2")
             return decision("ready", "ready", "password change with restore") | {
                 "mechanism_id": "auth.password_change_session"}
+        if family == "identity_drift":
+            from .identity_drift_validator import readiness as identity_drift_readiness
+            status, code, reason = identity_drift_readiness(
+                exchange, run_context, getattr(validator, "mail_domains", ()))
+            return decision(status, code, reason) | (
+                {"mechanism_id": "identity_drift.registration_collision"} if status == "ready" else {})
         if check.id == "WSTG-ATHN-12":
             from .saml_signature_validator import saml_readiness
             status, code, reason = saml_readiness(exchange, run_context)

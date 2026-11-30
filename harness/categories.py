@@ -55,6 +55,8 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     "prototype_pollution",
     # JNDI lookup injection (Log4Shell class, CWE-917): jndi_injection_validator.
     "jndi_injection",
+    # Two non-identical email addresses select one account (CWE-289, WSTG-IDNT-02).
+    "account_identity_confusion",
 )
 
 # Deliberately generous but not promiscuous: each entry is a phrase an
@@ -238,6 +240,13 @@ _SYNONYMS: dict[str, str] = {
     "jndi lookup injection": "jndi_injection", "jndi_lookup_injection": "jndi_injection",
     "log4shell": "jndi_injection", "log4j injection": "jndi_injection",
     "log4j jndi injection": "jndi_injection", "cve-2021-44228": "jndi_injection",
+    "account_identity_confusion": "account_identity_confusion",
+    "account identity confusion": "account_identity_confusion",
+    "email identity drift": "account_identity_confusion",
+    "account identity drift": "account_identity_confusion",
+    "email normalization account takeover": "account_identity_confusion",
+    "email normalisation account takeover": "account_identity_confusion",
+    "duplicate account by email equivalence": "account_identity_confusion",
     "behavioral anomaly": "anomaly", "suspicious behavior": "anomaly",
 }
 

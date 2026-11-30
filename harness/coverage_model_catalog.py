@@ -14,7 +14,7 @@ from harness.coverage_model_checks import (
     _always_applicable, _any_request, _flow_shape, _has_auth_endpoint, _has_auth_endpoint_or_lookup,
     _has_client_value_field, _has_denied_role, _has_file_path_segment, _has_oauth_params,
     _has_url_param, _is_authed, _is_authed_get, _is_file_upload_write, _is_get, _is_object_scoped,
-    _is_saml_acs, _is_websocket_endpoint, _issues_session_cookie,
+    _is_registration, _is_saml_acs, _is_websocket_endpoint, _issues_session_cookie,
 )
 
 
@@ -180,6 +180,21 @@ CHECK_CATALOG: tuple[Check, ...] = (
     # or MFA, so both carry "auth" like ATHN-04/07. The coverage driver passes that
     # class to the leg, which routes bare "auth" to no check; a narrower synonym in
     # categories.py is the follow-up that lets the driver fire these legs.
+    # identity-drift-20261130: two non-identical email addresses select one account. On a
+    # run-owned identity only: login lookups with bounded address variants, then the run's
+    # own captured registration replayed with each variant behind a positive control.
+    Check("WSTG-IDNT-02", "User registration (email identity uniqueness)", Phase.ENDPOINT,
+          "account_identity_confusion", _is_registration, "identity_drift",
+          "For a run-owned identity: log in with bounded variants of its address (case, "
+          "trailing dot, compatibility forms, IDNA labels) and its own password, then register "
+          "each variant with a fresh password after a fresh-address positive control; confirm "
+          "only when the variant logs in as the original principal, or the original login "
+          "stops selecting it, or selects it with the variant's password",
+          "Authentication vulnerabilities",
+          external_refs=(
+              ExternalRef("CWE", "CWE-289", "https://cwe.mitre.org/data/definitions/289.html",
+                          "Authentication Bypass by Alternate Name"),
+          )),
     Check("WSTG-IDNT-04", "Account enumeration", Phase.ENDPOINT,
           "auth", _has_auth_endpoint_or_lookup, "auth_sequence",
           "Test whether login/registration/reset responses distinguish existing from "

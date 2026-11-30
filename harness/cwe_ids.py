@@ -109,6 +109,8 @@ CWE_BY_CLASS: dict[str, CweRef] = {
     # deep-eye borrow classes merged after this table was written (2026-11-30).
     "prototype_pollution": CweRef(1321, "Improperly Controlled Modification of Object "
                                         "Prototype Attributes ('Prototype Pollution')"),
+    # identity-drift-20261130: an alternate spelling of the address selects the account.
+    "account_identity_confusion": CweRef(289, "Authentication Bypass by Alternate Name", _A07),
     "jndi_injection": CweRef(917, "Improper Neutralization of Special Elements used in an "
                                   "Expression Language Statement ('Expression Language "
                                   "Injection')", _A03),

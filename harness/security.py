@@ -147,6 +147,11 @@ SECRET_FIELD_NAMES: set[str] = {
     "private_key",
     "cookie", "set_cookie", "proxy_authorization", "x_auth_token", "x_api_key",
     "id_token", "csrf", "csrf_token", "xsrf_token", "jsessionid", "session_id", "sid", "xsrf", "bearer",
+    # identity-drift-20261130: the repeat / confirm / change spellings of a password field
+    # (a registration or password change carries the same secret under these names).
+    "passwordrepeat", "password_repeat", "repeat_password", "password_confirmation",
+    "password_confirm", "confirm_password", "password2", "new_password", "newpassword",
+    "current_password", "currentpassword", "old_password", "oldpassword",
 }
 
 # Placeholder used by the secret-NAME redactors below. Deliberately a

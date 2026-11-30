@@ -16,7 +16,7 @@ Pins:
     WG-1, the 11 WG-2 rows, WG-3's SESS-06, WG-2's BUSL-08, the 11 internal
     rows main added before the port, R11-7's BUSL-10, BUSL-06 and AV-BUSL-COUPON-01,
     R11-8(b)'s SESS-07 and AV-PWCHANGE-01, the SAML row ATHN-12, INJT-22 prototype
-    pollution and jndi-oob's INJT-11: 70).
+    pollution, jndi-oob's INJT-11 and identity drift's IDNT-02: 71).
 
 A row added later must be added to the hand-checked tables below (WG-2's rows are in
 ADDED_ROWS; internal AV-* rows are in INTERNAL_ROWS).
@@ -122,6 +122,8 @@ ADDED_ROWS: dict[str, tuple[str, str, str]] = {
     # jndi-oob: the DNS-only JNDI lookup leg (Log4Shell class), the one code-injection
     # mechanism a leg proves.
     "WSTG-INJT-11": ("Code Injection", "jndi_injection", "jndi_injection"),
+    # identity-drift-20261130: email identity uniqueness on registration (CWE-289).
+    "WSTG-IDNT-02": ("User Registration Process", "account_identity_confusion", "identity_drift"),
 }
 
 
@@ -385,7 +387,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 70)
+        self.assertEqual(rep["totals"]["requirements"], 71)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)

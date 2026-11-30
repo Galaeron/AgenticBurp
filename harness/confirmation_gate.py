@@ -159,6 +159,11 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     "prototype_pollution",
     "prototype pollution",
     "server-side prototype pollution",
+    # Email / account identity drift (identity_drift; registrations gated by the
+    # mutating ceiling).
+    "account_identity_confusion",
+    "account identity confusion",
+    "email identity drift",
     "session expiry",
     "token never expires",
     "missing exp claim",
@@ -315,6 +320,8 @@ PROVISIONAL_MARKERS = frozenset({
     "payment tamper", "coupon misuse", "mfa disable stepup",
     # JNDI lookup injection: fixture-verified only (no live Log4j target run)
     "jndi_injection", "jndi injection", "jndi lookup injection", "log4shell",
+    # account identity confusion: fixture-verified only (no live run)
+    "account_identity_confusion", "account identity confusion", "email identity drift",
 })
 
 

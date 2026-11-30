@@ -63,6 +63,8 @@ _EXCLUSIVE_LEG_CONFIRMATIONS = frozenset({
     "saml_signature",
     # a process-wide prototype probe and its revert: never overlapped
     "prototype_pollution",
+    # login lookups and registrations on one run-owned identity: never overlapped
+    "identity_drift",
     # one browser driver per validator; overlapping visits are not established safe
     "browser_xss", "dom_xss",
     # multi-step protocol flows, not established safe to overlap
