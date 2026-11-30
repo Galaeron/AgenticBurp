@@ -279,8 +279,9 @@ _LEG_CONFIRMATIONS = {
     # WSTG-ATHN-12: ACS posts (POST); readiness needs allow_mutating_replay and
     # mutating_ceiling_by_check.saml_signature >= 4 (capability_for_check).
     "saml_signature",
-    # Prototype pollution (WSTG-INJT-22): control, probe and revert writes; readiness
-    # needs allow_mutating_replay and mutating_ceiling_by_check.prototype_pollution >= 3.
+    # Prototype pollution (WSTG-INJT-22): control, then probe and revert writes per shape
+    # (__proto__, constructor.prototype); readiness needs allow_mutating_replay and
+    # mutating_ceiling_by_check.prototype_pollution >= 5.
     "prototype_pollution",
     # JNDI lookup injection: readiness needs a DNS-capable listener the target reaches.
     "jndi_injection",

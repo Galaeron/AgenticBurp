@@ -343,9 +343,10 @@ _PYTHON_ONLY: tuple[CapabilityOwnership, ...] = (
                       "assertion; needs mutating replay and a ceiling >= 4 "
                       "(saml_signature_validator.py). No Java case."),
     _python_only("prototype_pollution", "prototype_pollution",
-                 note="WSTG-INJT-22 / CWE-1321: a formatting-only __proto__ probe with an "
-                      "inert-key control, set back in the same attempt; needs mutating replay "
-                      "and a ceiling >= 3 (prototype_pollution_validator.py). No Java case."),
+                 note="WSTG-INJT-22 / CWE-1321: a formatting-only __proto__ then "
+                      "constructor.prototype probe with an inert-key control, each set back "
+                      "in the same attempt; needs mutating replay and a ceiling >= 5 "
+                      "(prototype_pollution_validator.py). No Java case."),
 )
 
 CAPABILITY_MATRIX: dict[str, CapabilityOwnership] = {

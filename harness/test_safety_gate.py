@@ -535,7 +535,7 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             # ceiling; it holds no raw client.
             "password_change_validator.py",
             # prototype_pollution (WSTG-INJT-22): the captured JSON write is resent
-            # with its own method (control, probe, revert) through the run's
+            # with its own method (control, then probe and revert per shape) through the run's
             # gate-routed transport, charged to the check's mutating ceiling; it
             # holds no raw client.
             "prototype_pollution_validator.py",

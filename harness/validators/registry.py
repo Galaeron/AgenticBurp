@@ -385,8 +385,10 @@ class ValidatorRegistry:
                 allowed_hosts=_allowed, restore_routes=wi_cfg.get("restore_routes") or (),
                 allow_writes=parse_validators_flags(cfg)["allow_mutating_replay"])
         # Server-side prototype pollution (CWE-1321): one formatting-only probe
-        # property, set back in the same attempt. A write: allow_mutating_replay and
-        # mutating_ceiling_by_check.prototype_pollution >= 3 (control, probe, revert).
+        # property, set back in the same attempt, through __proto__ then
+        # constructor.prototype. A write: allow_mutating_replay and
+        # mutating_ceiling_by_check.prototype_pollution >= 5 (control, then a probe
+        # and a revert per shape).
         pp_cfg = cfg.get("prototype_pollution", {})
         if pp_cfg.get("enabled", True):
             self.validators["prototype_pollution"] = PrototypePollutionValidator(
@@ -816,8 +818,9 @@ class ValidatorRegistry:
             if gate is None or not gate.config.allow_mutating_replay or \
                     gate.mutating_headroom(None, "prototype_pollution")[2] < WRITES_NEEDED:
                 return decision("policy_denied", "mutating_policy_denied",
-                                "the control, probe and revert need allow_mutating_replay and "
-                                "mutating_ceiling_by_check.prototype_pollution >= 3")
+                                f"the control and a probe and revert per shape need "
+                                f"allow_mutating_replay and mutating_ceiling_by_check."
+                                f"prototype_pollution >= {WRITES_NEEDED}")
             mechanism = "prototype_pollution.json_spaces"
         if family == "business_flow":
             from .business_flow_validator import kind_for
