@@ -14,6 +14,10 @@ service; for a local target a loopback HTTP listener is sufficient and simpler.)
 `dns_endpoint()` adds a UDP recorder on the same host for the JNDI-lookup leg: a
 `dns://host:port/<token>` lookup sends a query for `<token>` straight to it, so no
 delegated DNS zone is needed. It records the token and answers NXDOMAIN.
+`ldap_endpoint()` adds a detection-only TCP listener for the leg's opt-in `ldap`
+mode: it reads an LDAP BindRequest/SearchRequest just far enough to take the token
+from the DN, records it, and answers bind success then searchResDone(noSuchObject)
+with no entry. It never returns an entry, a referral or any attribute.
 
 Usage:
     c = collaborator.shared()
@@ -62,6 +66,9 @@ class Settings:
     advertise_host: str = "127.0.0.1"
     port: int = 0
     approved_origin: str = ""
+    # The LDAP detection listener's TCP port (the HTTP listener holds `port`). 0 is
+    # ephemeral: fine on loopback; an external collaborator names it explicitly.
+    ldap_port: int = 0
 
     @classmethod
     def load(cls, config=None, environ=None):
@@ -71,7 +78,7 @@ class Settings:
         if not isinstance(cfg, dict):
             raise ValueError("collaborator must be a mapping")
         values = {}
-        for name in ("bind_host", "advertise_host", "port", "approved_origin"):
+        for name in ("bind_host", "advertise_host", "port", "approved_origin", "ldap_port"):
             key = "AGENTICVIBE_OOB_" + name.upper()
             if key in env:
                 values[name] = env[key]
@@ -79,10 +86,11 @@ class Settings:
                 values[name] = cfg[name]
         if "advertise_host" not in values:
             values["advertise_host"] = values.get("bind_host", "127.0.0.1")
-        port = values.get("port", 0)
-        if isinstance(port, bool) or not re.fullmatch(r"[0-9]+", str(port)):
-            raise ValueError("collaborator port must be an integer in 0..65535")
-        values["port"] = int(port)
+        for key in ("port", "ldap_port"):
+            port = values.get(key, 0)
+            if isinstance(port, bool) or not re.fullmatch(r"[0-9]+", str(port)):
+                raise ValueError(f"collaborator {key} must be an integer in 0..65535")
+            values[key] = int(port)
         result = cls(**values)
         result.validate()
         return result
@@ -90,6 +98,10 @@ class Settings:
     def validate(self):
         if not 0 <= self.port <= 65535:
             raise ValueError("collaborator port must be in 0..65535")
+        if not 0 <= self.ldap_port <= 65535:
+            raise ValueError("collaborator ldap_port must be in 0..65535")
+        if self.ldap_port and self.ldap_port == self.port:
+            raise ValueError("collaborator ldap_port must differ from the HTTP port")
         for host in (self.bind_host, self.advertise_host):
             if not isinstance(host, str) or not re.fullmatch(r"[a-zA-Z0-9.-]+", host):
                 raise ValueError("collaborator host must be an IPv4 address or DNS name")
@@ -209,6 +221,203 @@ class _DnsRecorder:
         self.sock.close()
 
 
+# --- LDAP detection listener (the JNDI leg's opt-in `ldap` mode) -------------
+# Bounds: one message is at most LDAP_MAX_MESSAGE bytes, a connection lives at most
+# LDAP_CONN_DEADLINE seconds and carries at most LDAP_MAX_MESSAGES requests, and at
+# most LDAP_MAX_CONNECTIONS are served at once (the rest are closed unread).
+LDAP_MAX_MESSAGE = 4096
+LDAP_READ_TIMEOUT = 2.0
+LDAP_CONN_DEADLINE = 5.0
+LDAP_MAX_MESSAGES = 4
+LDAP_MAX_CONNECTIONS = 8
+LDAP_BIND_REQUEST, LDAP_BIND_RESPONSE = 0x60, 0x61
+LDAP_SEARCH_REQUEST, LDAP_SEARCH_DONE = 0x63, 0x65
+LDAP_UNBIND_REQUEST = 0x42
+LDAP_SUCCESS, LDAP_NO_SUCH_OBJECT = 0, 32
+
+
+def _ber_header(data: bytes, pos: int) -> tuple[int, int, int] | None:
+    """(tag, content length, content start) of the BER element at `pos`, or None
+    when it is truncated, uses an indefinite or over-long length, or overruns."""
+    if pos + 2 > len(data):
+        return None
+    tag, first = data[pos], data[pos + 1]
+    pos += 2
+    if first < 0x80:
+        length = first
+    else:
+        count = first & 0x7F
+        if not 1 <= count <= 2 or pos + count > len(data):
+            return None                 # indefinite (0x80) or longer than 65535
+        length = int.from_bytes(data[pos:pos + count], "big")
+        pos += count
+    if pos + length > len(data):
+        return None
+    return tag, length, pos
+
+
+def ldap_request(message: bytes) -> tuple[int, int, str | None] | None:
+    """(messageID, protocolOp tag, DN) of one complete LDAPMessage, or None when it
+    is malformed. The DN is a BindRequest's name or a SearchRequest's baseObject
+    (None for any other operation); nothing past it is read."""
+    outer = _ber_header(message, 0)
+    if outer is None or outer[0] != 0x30 or outer[2] + outer[1] != len(message):
+        return None
+    head = _ber_header(message, outer[2])
+    if head is None or head[0] != 0x02 or not 1 <= head[1] <= 4:
+        return None
+    raw_id = message[head[2]:head[2] + head[1]]
+    if raw_id[0] & 0x80:
+        return None                     # a negative messageID
+    msg_id = int.from_bytes(raw_id, "big")
+    op = _ber_header(message, head[2] + head[1])
+    if op is None:
+        return None
+    tag, length, start = op
+    pos = start
+    if tag == LDAP_BIND_REQUEST:
+        version = _ber_header(message, pos)
+        if version is None or version[0] != 0x02 or version[1] != 1:
+            return None
+        pos = version[2] + 1
+    elif tag != LDAP_SEARCH_REQUEST:
+        return msg_id, tag, None
+    name = _ber_header(message, pos)
+    if name is None or name[0] != 0x04 or name[2] + name[1] > start + length:
+        return None
+    try:
+        return msg_id, tag, message[name[2]:name[2] + name[1]].decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+
+
+def ldap_result(msg_id: int, op_tag: int, code: int) -> bytes:
+    """An LDAPResult-shaped response: resultCode `code`, empty matchedDN and
+    diagnosticMessage, no referral, no controls. The listener's ONLY reply shape:
+    it carries no entry, reference or attribute."""
+    raw_id = msg_id.to_bytes(max(1, (msg_id.bit_length() + 8) // 8), "big")
+    result = bytes([0x0A, 0x01, code, 0x04, 0x00, 0x04, 0x00])
+    body = bytes([0x02, len(raw_id)]) + raw_id + bytes([op_tag, len(result)]) + result
+    return bytes([0x30, len(body)]) + body
+
+
+class _LdapRecorder:
+    """A TCP listener that records the DN an LDAP client names: detection only.
+
+    The JNDI-lookup leg's `ldap` mode names `ldap://<advertise_host>:<port>/<token>`;
+    a JNDI client that evaluates it connects, binds and searches baseObject `<token>`.
+    A bind or search whose DN is exactly a registered token is recorded as that
+    token's hit. Replies are only BindResponse(success) and
+    SearchResultDone(noSuchObject): never an entry, a referral or an attribute, so a
+    client has nothing to load or deserialize. Any other operation, or malformed,
+    oversized or slow input, closes the connection."""
+
+    def __init__(self, host: str, port: int, server):
+        self._server = server
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        try:
+            self.sock.bind((host, port))
+            self.sock.listen(16)
+        except OSError:
+            self.sock.close()
+            raise
+        self.sock.settimeout(0.2)
+        self.port = self.sock.getsockname()[1]
+        self.connections = 0            # accepted connections (tests and health)
+        self.refused = 0                # malformed, oversized, slow or over the cap
+        self._slots = threading.BoundedSemaphore(LDAP_MAX_CONNECTIONS)
+        self._count_lock = threading.Lock()
+        self._stopped = threading.Event()
+        self._thread = threading.Thread(target=self._serve, daemon=True)
+        self._thread.start()
+
+    def _count(self, field: str):
+        with self._count_lock:
+            setattr(self, field, getattr(self, field) + 1)
+
+    def _serve(self):
+        while not self._stopped.is_set():
+            try:
+                conn, _peer = self.sock.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            self._count("connections")
+            if not self._slots.acquire(blocking=False):
+                self._count("refused")
+                conn.close()
+                continue
+            threading.Thread(target=self._handle, args=(conn,), daemon=True).start()
+
+    def _read(self, conn, size: int, deadline: float) -> bytes | None:
+        data = b""
+        while len(data) < size:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            conn.settimeout(min(LDAP_READ_TIMEOUT, remaining))
+            chunk = conn.recv(size - len(data))
+            if not chunk:
+                return None
+            data += chunk
+        return data
+
+    def _message(self, conn, deadline: float) -> bytes | None:
+        head = self._read(conn, 2, deadline)
+        if head is None or head[0] != 0x30:
+            return None
+        extra = b""
+        if head[1] & 0x80:
+            count = head[1] & 0x7F
+            if not 1 <= count <= 2:
+                return None
+            extra = self._read(conn, count, deadline)
+            if extra is None:
+                return None
+            length = int.from_bytes(extra, "big")
+        else:
+            length = head[1]
+        if length > LDAP_MAX_MESSAGE:
+            return None                 # refused before the body is read
+        body = self._read(conn, length, deadline)
+        return None if body is None else head + extra + body
+
+    def _handle(self, conn):
+        deadline = time.monotonic() + LDAP_CONN_DEADLINE
+        try:
+            for _ in range(LDAP_MAX_MESSAGES):
+                message = self._message(conn, deadline)
+                parsed = ldap_request(message) if message is not None else None
+                if parsed is None:
+                    self._count("refused")
+                    return
+                msg_id, tag, dn = parsed
+                if tag not in (LDAP_BIND_REQUEST, LDAP_SEARCH_REQUEST):
+                    return              # unbind, abandon, extended (StartTLS), ...
+                path = "/" + dn.strip().lower()
+                with self._server.hit_lock:
+                    if path in self._server.tokens:
+                        self._server.hits.add(path)
+                if tag == LDAP_BIND_REQUEST:
+                    conn.sendall(ldap_result(msg_id, LDAP_BIND_RESPONSE, LDAP_SUCCESS))
+                else:
+                    conn.sendall(ldap_result(msg_id, LDAP_SEARCH_DONE, LDAP_NO_SUCH_OBJECT))
+        except (OSError, ValueError):
+            self._count("refused")
+        finally:
+            self._slots.release()
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+    def stop(self):
+        self._stopped.set()
+        self._thread.join(timeout=2.0)
+        self.sock.close()
+
+
 class _OwnedServer(http.server.ThreadingHTTPServer):
     # HTTPServer enables SO_REUSEADDR, which permits competing binds on Windows.
     allow_reuse_address = False
@@ -230,6 +439,7 @@ class Collaborator:
         self.advertise_host = settings.advertise_host
         self._stopped = False
         self._dns: _DnsRecorder | None = None
+        self._ldap: _LdapRecorder | None = None
         self._dns_lock = threading.Lock()
         self._reachable_targets: set[str] = set()
         self._thread = threading.Thread(target=self._srv.serve_forever, daemon=True)
@@ -255,6 +465,18 @@ class Collaborator:
                 self._dns = _DnsRecorder(self.settings.bind_host, self.settings.port, self._srv)
             return self.advertise_host, self._dns.port
 
+    def ldap_endpoint(self) -> tuple[str, int]:
+        """(advertised host, TCP port) of the LDAP detection listener, bound on first
+        use on the collaborator's host and `settings.ldap_port` (0: ephemeral).
+        Raises OSError when it cannot be bound or the collaborator is stopped."""
+        with self._dns_lock:
+            if self._stopped:
+                raise OSError("callback listener is stopped")
+            if self._ldap is None:
+                self._ldap = _LdapRecorder(self.settings.bind_host, self.settings.ldap_port,
+                                           self._srv)
+            return self.advertise_host, self._ldap.port
+
     def was_hit(self, token: str) -> bool:
         with self._srv.hit_lock:
             return "/" + token in self._srv.hits
@@ -272,6 +494,7 @@ class Collaborator:
     def health(self) -> dict:
         return {"available": not self._stopped, "origin": self.url("").rstrip("/"),
                 "dns_port": self._dns.port if self._dns is not None else None,
+                "ldap_port": self._ldap.port if self._ldap is not None else None,
                 "verified_target_origins": sorted(self._reachable_targets)}
 
     def unavailable_reason(self, target_url: str) -> str:
@@ -322,6 +545,8 @@ class Collaborator:
         with self._dns_lock:
             if self._dns is not None:
                 self._dns.stop()
+            if self._ldap is not None:
+                self._ldap.stop()
         try:
             self._srv.shutdown()
         except Exception:

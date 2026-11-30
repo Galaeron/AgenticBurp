@@ -265,9 +265,10 @@ class ValidatorRegistry:
         if deser_oob_cfg.get("enabled", True):
             self.validators["deserialization_oob"] = DeserializationOobValidator(
                 allowed_hosts=_allowed, timeout=float(deser_oob_cfg.get("timeout", 10.0)), collaborator=self.collaborator)
-        # JNDI lookup injection (Log4Shell class, CWE-917): a DNS-only lookup of a
-        # per-attempt collaborator token in logged headers and parameters, with an
-        # inert held control. Active; needs a DNS-capable listener the target reaches.
+        # JNDI lookup injection (Log4Shell class, CWE-917): a DNS-only lookup (plus the
+        # opt-in detection-only `ldap` mode) of a per-attempt collaborator token in logged
+        # headers and parameters, with an inert held control. Active; needs a listener
+        # the target reaches.
         jndi_cfg = cfg.get("jndi_injection", {})
         if jndi_cfg.get("enabled", True):
             self.validators["jndi_injection"] = JndiInjectionValidator(
@@ -275,7 +276,8 @@ class ValidatorRegistry:
                 collaborator=self.collaborator,
                 oob_callbacks_enabled=bool(cfg.get("oob_callbacks_enabled", True)),
                 max_headers=int(jndi_cfg.get("max_headers", 4)),
-                max_params=int(jndi_cfg.get("max_params", 4)))
+                max_params=int(jndi_cfg.get("max_params", 4)),
+                modes=jndi_cfg.get("modes", ["dns"]))
         # Auth-mechanism legs -- session fixation / weak-password / username enum
         # multi-request flows. Active; POST sends need allow_mutating_replay.
         auth_cfg = cfg.get("auth_sequence", {})
@@ -648,11 +650,11 @@ class ValidatorRegistry:
                 "mechanism_id": "auth.token_expiry"}
         if family == "jndi_injection":
             # A readiness reason, never a negative: no I/O (the listener is not bound).
-            from .jndi_injection_validator import callback_unavailable_reason
-            settings = getattr(self.collaborator, "settings", None)
-            why = callback_unavailable_reason(
+            from .jndi_injection_validator import readiness_reason
+            why = readiness_reason(
                 oob_enabled=getattr(validator, "oob_callbacks_enabled", True),
-                advertise_host=getattr(settings, "advertise_host", None), target_url=exchange.url)
+                settings=getattr(self.collaborator, "settings", None), target_url=exchange.url,
+                modes=getattr(validator, "modes", ("dns",)))
             if why:
                 return decision("needs_prerequisite", "missing_callback_listener", why)
         if check.id == "AV-PWCHANGE-01":

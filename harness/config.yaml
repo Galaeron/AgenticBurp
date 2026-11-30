@@ -1089,6 +1089,13 @@ validators:
     timeout: 10.0
     max_headers: 4
     max_params: 4
+    # Detection modes. `dns` (default): ${jndi:dns://...}, Log4j 2.0-2.14.1 defaults.
+    # Add `ldap` for targets that refuse jndi:dns but resolve jndi:ldap (later 2.x
+    # defaults): the collaborator then binds a detection-only TCP listener that records
+    # the token and answers bind success + searchResDone(noSuchObject), never an entry
+    # or referral. It doubles the probes per point. An external collaborator also needs
+    # collaborator.ldap_port (the HTTP listener holds collaborator.port).
+    modes: [dns]
   # SSTI leg: injects a nonce-wrapped arithmetic expression and confirms on the
   # evaluated product in the response (proves template evaluation, not RCE).
   ssti:
