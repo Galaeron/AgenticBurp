@@ -276,6 +276,9 @@ _LEG_CONFIRMATIONS = {
     # R11-8 (b): a write with its restore; readiness needs allow_mutating_replay and
     # mutating_ceiling_by_check.password_change_session >= 2 (capability_for_check).
     "password_change_session",
+    # WSTG-ATHN-12: ACS posts (POST); readiness needs allow_mutating_replay and
+    # mutating_ceiling_by_check.saml_signature >= 4 (capability_for_check).
+    "saml_signature",
 }
 # Catalog confirmation kinds that name a registered validator but are NOT drive legs,
 # each with the reason. Driving one would write a cell verdict its probe does not

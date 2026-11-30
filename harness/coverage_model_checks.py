@@ -182,6 +182,18 @@ def _has_oauth_params(endpoint: dict) -> tuple[bool, str]:
         return True, "OAuth authorization endpoint"
     return False, "no OAuth parameters or authorization endpoint"
 
+def _is_saml_acs(endpoint: dict) -> tuple[bool, str]:
+    """WSTG-ATHN-12: a captured AssertionConsumerService POST carrying a SAMLResponse.
+    An SSO redirect (SAMLRequest) or a metadata document is recognised but named as
+    such: the signature leg needs the ACS post with the captured assertion."""
+    from harness.saml_surface import endpoint_saml_shape
+    shape = endpoint_saml_shape(endpoint)
+    if shape == "acs":
+        return True, "captured SAML AssertionConsumerService POST (SAMLResponse)"
+    if shape:
+        return False, f"SAML {shape.replace('_', ' ')} endpoint; the signature check needs the ACS post"
+    return False, "no SAML assertion consumer post"
+
 def _has_denied_role(endpoint: dict) -> tuple[bool, str]:
     access = endpoint.get("access") or {}
     if any(str(v) in ("401", "403", "405") for v in access.values()):

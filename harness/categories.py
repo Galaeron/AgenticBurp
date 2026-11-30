@@ -49,6 +49,8 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     "session_expiry",
     # R11-8 (b): a token issued before a password change still works after it.
     "session_after_password_change",
+    # SAML SP accepts an unsigned or altered assertion (WSTG-ATHN-12, CWE-347).
+    "saml_signature_bypass",
 )
 
 # Deliberately generous but not promiscuous: each entry is a phrase an
@@ -217,6 +219,11 @@ _SYNONYMS: dict[str, str] = {
     "sessions not invalidated on password change": "session_after_password_change",
     "session not invalidated after password change": "session_after_password_change",
     "token valid after password change": "session_after_password_change",
+    "saml_signature_bypass": "saml_signature_bypass", "saml signature bypass": "saml_signature_bypass",
+    "saml signature not verified": "saml_signature_bypass",
+    "saml signature wrapping": "saml_signature_bypass",
+    "unsigned saml assertion": "saml_signature_bypass",
+    "saml assertion signature bypass": "saml_signature_bypass",
     "behavioral anomaly": "anomaly", "suspicious behavior": "anomaly",
 }
 

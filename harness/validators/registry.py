@@ -29,6 +29,7 @@ from .sequence_validator import SequenceValidator
 from .auth_sequence_validator import AuthSequenceValidator
 from .challenge_echo_validator import ChallengeEchoValidator
 from .password_change_validator import PasswordChangeSessionValidator
+from .saml_signature_validator import SamlSignatureValidator
 from .stored_xss_validator import StoredXssValidator
 from .verb_tamper_validator import VerbTamperValidator
 from .csrf_validator import CsrfValidator
@@ -284,6 +285,14 @@ class ValidatorRegistry:
         if pc_cfg.get("enabled", True):
             self.validators["password_change_session"] = PasswordChangeSessionValidator(
                 allowed_hosts=_allowed, timeout=float(pc_cfg.get("timeout", 10.0)))
+        # SAML signature acceptance (WSTG-ATHN-12, CWE-347): the captured ACS post's
+        # assertion unsigned / altered, judged by an authenticated read against the
+        # original (must log in) and a broken one (must not). ACS posts are POSTs:
+        # allow_mutating_replay and mutating_ceiling_by_check.saml_signature >= 4.
+        saml_cfg = cfg.get("saml_signature", {})
+        if saml_cfg.get("enabled", True):
+            self.validators["saml_signature"] = SamlSignatureValidator(
+                allowed_hosts=_allowed, timeout=float(saml_cfg.get("timeout", 10.0)))
         # Stored/second-order XSS leg -- plant via a write, confirm on an
         # independent HTML render. Active; mutating plant needs allow_mutating_replay.
         sxss_cfg = cfg.get("stored_xss", {})
@@ -630,6 +639,11 @@ class ValidatorRegistry:
                                 "mutating_ceiling_by_check.password_change_session >= 2")
             return decision("ready", "ready", "password change with restore") | {
                 "mechanism_id": "auth.password_change_session"}
+        if check.id == "WSTG-ATHN-12":
+            from .saml_signature_validator import saml_readiness
+            status, code, reason = saml_readiness(exchange, run_context)
+            return decision(status, code, reason) | (
+                {"mechanism_id": "saml.signature_acceptance"} if status == "ready" else {})
         method = (exchange.method or "GET").upper()
         path = urlsplit(exchange.url).path.lower()
         if check.id in {"WSTG-ATHN-07", "WSTG-SESS-03", "WSTG-IDNT-04", "WSTG-ATHN-11", "WSTG-SESS-06"}:
