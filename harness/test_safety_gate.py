@@ -539,6 +539,10 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             # gate-routed transport, charged to the check's mutating ceiling; it
             # holds no raw client.
             "prototype_pollution_validator.py",
+            # authz_reads (authz-reads-20261201): its only exchange.method reference
+            # is the GET-only guard in candidate_shape; every send hardcodes "GET"
+            # through the run's gate-routed transport. No raw client.
+            "authz_reads_validator.py",
             # query_injection (WSTG-INJT-06/-09, AV-QLI-01): the captured GET/HEAD
             # (or a POST search, only under allow_mutating_replay and the check's
             # mutating ceiling) is resent with its own method through the run's

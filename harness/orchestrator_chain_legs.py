@@ -160,6 +160,10 @@ class ChainLegsMixin:
             candidate_ids=(list(_idor_cfg.get("candidate_ids", []) or [])
                            + _harvest_object_ids(ns._all_captured, {r.principal_id() for r in ns.roles})),
             ownership=ns.ownership, run_context=ns.run_context)
+        # authz-reads check 3: duplicated / retyped query ids (validators.authz_reads).
+        from harness.validators.authz_id_variants import variants_settings
+        ns._xval.authz_variants = ns._idor_read.authz_variants = variants_settings(
+            self.config.get("validators", {}) or {})
         ns._bxss = BrowserXssValidator(allowed_hosts=self.allowed_hosts, run_context=ns.run_context)
         ns._jwt = JwtForgeValidator(allowed_hosts=self.allowed_hosts,
                                     run_context=ns.run_context)

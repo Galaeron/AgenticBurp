@@ -120,7 +120,7 @@ class ChainCoverageMixin:
                              "metrics_exposure", "sensitive_file", "well_known",
                              "client_trust", "websocket", "oauth", "business_flow",
                              "saml_signature", "prototype_pollution", "jndi_injection",
-                             "identity_drift", "query_injection"):
+                             "identity_drift", "query_injection", "authz_reads"):
                     registered = self.validator_registry.validators.get(name)
                     if registered is not None:
                         _val_by_conf[name] = self.validator_registry.bind_run_context(

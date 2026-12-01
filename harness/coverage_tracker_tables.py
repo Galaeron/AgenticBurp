@@ -292,6 +292,8 @@ _LEG_CONFIRMATIONS = {
     # Query-language injection (WSTG-INJT-06, -09, AV-QLI-01): GET/HEAD query inputs;
     # a POST search body needs allow_mutating_replay (capability_for_check).
     "query_injection",
+    # authz-reads (AV-ATHN-HDR-01): GET-only header probes on a self-scoped read.
+    "authz_reads",
 }
 # Catalog confirmation kinds that name a registered validator but are NOT drive legs,
 # each with the reason. Driving one would write a cell verdict its probe does not

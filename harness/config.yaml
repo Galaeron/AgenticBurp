@@ -1096,6 +1096,23 @@ validators:
     max_sends_per_input: 24
     # Scalar inputs tried per request (a named or per-parameter case always comes first).
     max_inputs: 3
+  # Read-only authorization checks (authz-reads-20261201), judged by who owns what comes
+  # back: identity from a request header (X-User-Id ...; CWE-290, AV-ATHN-HDR-01), hidden
+  # owner filters on collection reads (?userId= ...; CWE-639), duplicated / retyped ids
+  # inside idor_read and cross_identity (WSTG-ATHZ-04), and expansion parameters
+  # (expand=* ...). GET only; needs active_enabled and a second run identity whose own
+  # account id self_ownership observed (authz.self_observed_ownership) or `account_ids`
+  # declares ({identity name or principal id: account id}). OFF by default.
+  authz_reads:
+    enabled: false
+    header_identity: true
+    owner_filters: true
+    id_variants: true
+    expansion: true
+    # Sends per endpoint per run, all checks together (id variants included).
+    max_sends_per_endpoint: 24
+    timeout: 10.0
+    account_ids: {}
   # JNDI lookup injection (Log4Shell class, CWE-917): a DNS-only ${jndi:dns://...}
   # lookup of a per-attempt collaborator token in commonly logged headers and the
   # captured parameters; only the collaborator recording that token confirms, and

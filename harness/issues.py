@@ -713,7 +713,7 @@ ROOT_CAUSE_MECHANISMS: dict[str, tuple[str, ...]] = {
     "query_injection": ("ldap_injection", "xpath_injection", "query_language_injection"),
     "http_request_smuggling_validator": ("http_request_smuggling",),
     # Access control and business rules.
-    "cross_identity": ("idor", "bfla"), "idor_read": ("idor",),
+    "cross_identity": ("idor", "bfla"), "idor_read": ("idor",), "authz_reads": ("header_identity_trust", "idor", "info_disclosure"),
     "write_integrity": ("business_logic", "idor", "bfla", "api_security"),
     "client_trust": ("business_logic",), "business_flow": ("business_logic",),
     "csrf": ("csrf",), "rate_limit": ("rate_limit",), "verb_tamper": ("misconfig",),

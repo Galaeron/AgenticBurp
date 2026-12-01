@@ -126,6 +126,10 @@ PROFILES: dict[str, Profile] = {
     # -- access control ----------------------------------------------------------------
     "idor": _p("H", "H", "N", _LNN, pr="L"),
     "bfla": _p("H", "H", "N", _LNN, pr="L"),
+    # authz-reads: the back end reads the caller's identity from a request header. A swap
+    # with the caller's own credential reads one other account (base L/N/N); the
+    # no-credential form is an authentication bypass (a recorded fact raises it).
+    "header_identity_trust": _p("H", "H", "N", _LNN, pr="L"),
     # The attacker registers its own variant account: no prior privilege, whichever run
     # identity the proof names (that identity is the victim, not the attacker).
     "account_identity_confusion": _p("H", "H", "N", _LLN, pr_from_principal=False,
@@ -275,6 +279,19 @@ FACTS: tuple[Fact, ...] = (
          r"^Account identity confusion \(CWE-289\).*?(?:the variant address with its new "
          r"password logs in as the original principal|the original address with the variant's "
          r"new password selects the original principal)", c="H", i="H", impact=True),
+    # authz_reads_validator: the result templates of its three checks.
+    Fact("header_identity_swap", "one other account answered through an identity header",
+         r"^Header identity trust confirmed \(CWE-290\): the ", c="L"),
+    Fact("header_auth_bypass", "an identity header alone authenticated as another account",
+         r"^Header identity trust confirmed \(CWE-290\), authentication bypass by header",
+         c="H", i="H", impact=True),
+    Fact("header_any_account", "any account id in the header was accepted",
+         r"a made-up id of the same shape also answered as some other account",
+         c="H", impact=True),
+    Fact("owner_filter_crossing", "other-owner records listed through an owner filter",
+         r"^IDOR confirmed \(hidden owner filter\)", c="L"),
+    Fact("expansion_crossing", "another account's record nested through an expansion parameter",
+         r"^IDOR confirmed \(expansion parameter\)", c="L"),
     Fact("verbose_error", "a verbose error was shown", r"^Verbose error/debug info confirmed",
          c="L"),
 )

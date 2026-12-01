@@ -61,6 +61,9 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     # WSTG-INJT-06), XPath (CWE-643, WSTG-INJT-09), and JSONPath/OData/Lucene/Cypher
     # (CWE-943, AV-QLI-01).
     "ldap_injection", "xpath_injection", "query_language_injection",
+    # A back end takes the caller's identity from a request header (X-User-Id ...)
+    # over its credential (CWE-290; authz_reads_validator, AV-ATHN-HDR-01).
+    "header_identity_trust",
 )
 
 # Deliberately generous but not promiscuous: each entry is a phrase an
@@ -251,6 +254,14 @@ _SYNONYMS: dict[str, str] = {
     "email normalization account takeover": "account_identity_confusion",
     "email normalisation account takeover": "account_identity_confusion",
     "duplicate account by email equivalence": "account_identity_confusion",
+    "header_identity_trust": "header_identity_trust",
+    "header identity trust": "header_identity_trust",
+    "identity header trust": "header_identity_trust",
+    "header_identity": "header_identity_trust", "header-based identity": "header_identity_trust",
+    "header based identity": "header_identity_trust",
+    "gateway header trust": "header_identity_trust",
+    "trusted identity header": "header_identity_trust", "x-user-id trust": "header_identity_trust",
+    "identity from request header": "header_identity_trust",
     "ldap_injection": "ldap_injection", "ldap injection": "ldap_injection",
     "ldap filter injection": "ldap_injection", "ldap_filter_injection": "ldap_injection",
     "xpath_injection": "xpath_injection", "xpath injection": "xpath_injection",

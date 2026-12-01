@@ -111,6 +111,8 @@ CWE_BY_CLASS: dict[str, CweRef] = {
                                         "Prototype Attributes ('Prototype Pollution')"),
     # identity-drift-20261130: an alternate spelling of the address selects the account.
     "account_identity_confusion": CweRef(289, "Authentication Bypass by Alternate Name", _A07),
+    # authz-reads-20261201: the identity is read from a spoofable request header.
+    "header_identity_trust": CweRef(290, "Authentication Bypass by Spoofing", _A07),
     # query_injection_validator, by grammar family.
     "ldap_injection": CweRef(90, "Improper Neutralization of Special Elements used in an LDAP "
                                  "Query ('LDAP Injection')", _A03),
