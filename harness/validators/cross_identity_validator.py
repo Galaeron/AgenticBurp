@@ -65,8 +65,7 @@ from dataclasses import dataclass
 from urllib.parse import urlparse, parse_qs
 
 log = logging.getLogger(__name__)
-
-
+from . import authz_id_variants as _id_variants  # check 3: duplicated/retyped ids
 from harness import access_control_gate
 from harness import identity_compare
 from harness import identity_headers
@@ -1322,6 +1321,7 @@ class CrossIdentityValidator(Validator):
                 if undeclared is None:
                     undeclared = (ident, ev.detail)
                 continue
+            if hit := await _id_variants.cross_identity(self, fc, exchange, ident, candidate, attempt): return hit  # noqa: E701,E501
             if ev.verdict == identity_compare.Verdict.REJECTED:
                 rejects += 1
 

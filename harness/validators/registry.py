@@ -47,6 +47,8 @@ from .error_handling_validator import ErrorHandlingValidator
 from .content_exposure_validator import ContentExposureValidator
 from .write_integrity_validator import WriteIntegrityValidator
 from .prototype_pollution_validator import PrototypePollutionValidator
+from .authz_reads_validator import AuthzReadsValidator
+from .authz_id_variants import settings as authz_settings, variants_settings
 from .query_injection_validator import QueryInjectionValidator
 from harness.safety_gate import get_default_gate, record_active_enabled, reset_default_gate
 
@@ -241,6 +243,16 @@ class ValidatorRegistry:
             from .idor_read_validator import IdorReadValidator
             self.validators["idor_read"] = IdorReadValidator(
                 allowed_hosts=_allowed, timeout=float(idor_cfg.get("timeout", 10.0)))
+            # authz-reads check 3: duplicated / retyped query ids (off by default).
+            self.validators["idor_read"].authz_variants = variants_settings(cfg)
+        # authz-reads-20261201: header identity trust, hidden owner filters and
+        # expansion parameters on a run identity's own GET reads, judged by who owns
+        # what comes back. Off by default (validators.authz_reads.enabled); active.
+        ar_cfg = authz_settings(cfg)
+        if ar_cfg.get("enabled") is True:
+            self.validators["authz_reads"] = AuthzReadsValidator(
+                allowed_hosts=_allowed, timeout=float(ar_cfg.get("timeout", 10.0)),
+                config=ar_cfg)
         # Path-traversal leg -- reads a canonical system file via a traversal payload. Active.
         pt_cfg = cfg.get("path_traversal", {})
         if pt_cfg.get("enabled", True):
@@ -514,6 +526,7 @@ class ValidatorRegistry:
         # config-file edit -- in-memory only, gone on restart, matching how the
         # identities it needs are supplied (identity_headers.py).
         self._xid_cfg = cfg.get("cross_identity", {})
+        self._authz_variants = variants_settings(cfg)
         # B1-T2: a captured write arms cross_identity only with mutating replay on.
         from harness.config_schema import parse_validators_flags
         self._allow_mutating_replay = parse_validators_flags(cfg)["allow_mutating_replay"]
@@ -529,7 +542,7 @@ class ValidatorRegistry:
             self.validators["cross_identity"] = self._build_cross_identity()
 
     def _build_cross_identity(self) -> CrossIdentityValidator:
-        return CrossIdentityValidator(
+        validator = CrossIdentityValidator(
             allowed_hosts=self._allowed_hosts,
             timeout=float(self._xid_cfg.get("timeout", 10.0)),
             max_identities=int(self._xid_cfg.get("max_identities", 3)),
@@ -537,13 +550,17 @@ class ValidatorRegistry:
             delete_restore_method=str(self._xid_cfg.get("delete_restore_method", "")),
             allow_writes=getattr(self, "_allow_mutating_replay", False),
         )
+        # authz-reads check 3: duplicated / retyped query ids on a refused GET.
+        validator.authz_variants = getattr(self, "_authz_variants", None)
+        return validator
 
     def set_ownership(self, ledger) -> None:
         """Inject the declared-ownership source (WL-04 / D1 seam). Applies to the
         registered and the auto-armed cross-identity validator alike; the cached
         auto-armed instance is rebuilt so a declaration made after arming counts."""
         self.ownership = ledger
-        for name in ("cross_identity", "idor_read", "write_integrity", "query_injection"):
+        for name in ("cross_identity", "idor_read", "write_integrity", "query_injection",
+                     "authz_reads"):
             validator = self.validators.get(name)
             if validator is not None:
                 validator.ownership = ledger
@@ -760,6 +777,12 @@ class ValidatorRegistry:
             else:
                 return decision("needs_prerequisite", "missing_parameter",
                                 "a captured query or body parameter is required")
+        if family == "authz_reads":
+            from .authz_reads_validator import candidate_shape as authz_reads_shape
+            why = authz_reads_shape(exchange)
+            if why:
+                return decision("unsupported", "unsupported_boundary", why)
+            mechanism = "authz_reads.header_identity"
         if family == "query_injection":
             from .query_injection_validator import method_reason, query_targets
             why = method_reason(exchange)

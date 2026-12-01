@@ -13,7 +13,7 @@ from harness.coverage_model_checks import (
     Check, ExternalRef, _accepts_body, _accepts_create, _accepts_input, _accepts_xml,
     _always_applicable, _any_request, _flow_shape, _has_auth_endpoint, _has_auth_endpoint_or_lookup,
     _has_client_value_field, _has_denied_role, _has_file_path_segment, _has_oauth_params,
-    _has_url_param, _is_authed, _is_authed_get, _is_file_upload_write, _is_get, _is_object_scoped,
+    _has_url_param, _is_authed, _is_authed_get, _is_authed_self_read, _is_file_upload_write, _is_get, _is_object_scoped,
     _is_registration, _is_saml_acs, _is_websocket_endpoint, _issues_session_cookie,
 )
 
@@ -133,7 +133,9 @@ CHECK_CATALOG: tuple[Check, ...] = (
     # access-control free-text words, which resolve through specific_classes too.
     Check("WSTG-ATHZ-04", "IDOR / Broken Object-Level Authorization", Phase.ENDPOINT,
           "idor", _is_object_scoped, "cross_identity",
-          "Test access to other users' objects by varying identifiers",
+          "Test access to other users' objects by varying identifiers: swap the id; with "
+          "validators.authz_reads id variants also duplicate it (own and foreign, both "
+          "orders), send it as id[] / id[0] and retype a JSON-ish value",
           "Insecure direct object references (IDOR)",
           specific_classes=(
               "idor", "bola", "broken object level authorization",
@@ -669,6 +671,30 @@ CHECK_CATALOG: tuple[Check, ...] = (
               ExternalRef("CWE", "CWE-643", "https://cwe.mitre.org/data/definitions/643.html",
                           "Improper Neutralization of Data within XPath Expressions "
                           "('XPath Injection')"),
+          )),
+    # authz-reads-20261201: a back end that reads the caller's identity from a request
+    # header (X-User-Id ...) over its credential. Internal: WSTG has no sub-test for it;
+    # ATHN-04 (bypassing the authentication schema) is the closest, since the header
+    # replaces the credential, and its no-credential form is an authentication bypass.
+    Check("AV-ATHN-HDR-01", "Identity taken from a request header", Phase.ENDPOINT,
+          "header_identity_trust", _is_authed_self_read, "authz_reads",
+          "As A, send A's own self-scoped read with one identity header (X-User-Id, "
+          "X-Forwarded-User, X-Remote-User, X-Auth-User, X-Tenant-ID, X-Organization) set to "
+          "another identity B's observed or declared account id, with and without A's "
+          "credential; confirm only when the answer binds to B's account while the header "
+          "set to A's id answers as A and a made-up id answers as A or is refused",
+          external_refs=(
+              ExternalRef("WSTG", "WSTG-ATHN-04",
+                          "https://owasp.org/www-project-web-security-testing-guide/latest/"
+                          "4-Web_Application_Security_Testing/04-Authentication_Testing/"
+                          "04-Testing_for_Bypassing_Authentication_Schema",
+                          "Testing for Bypassing Authentication Schema"),
+              ExternalRef("CWE", "CWE-290", "https://cwe.mitre.org/data/definitions/290.html",
+                          "Authentication Bypass by Spoofing"),
+          ),
+          specific_classes=(
+              "header_identity_trust", "header identity trust", "identity header trust",
+              "header-based identity", "gateway header trust", "trusted identity header",
           )),
     Check("AV-QLI-01", "Query-language injection (JSONPath, OData, Lucene, Cypher)",
           Phase.PARAMETER, "query_language_injection", _accepts_input, "query_injection",

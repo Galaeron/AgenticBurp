@@ -357,6 +357,11 @@ _PYTHON_ONLY: tuple[CapabilityOwnership, ...] = (
                       "then registration collisions on a run-owned identity behind a positive "
                       "control; needs mutating replay, a ceiling >= 2 and an operator-listed "
                       "mail domain (identity_drift_validator.py). No Java case."),
+    _python_only("header_identity_trust", "authz_reads",
+                 note="AV-ATHN-HDR-01 / CWE-290 (with hidden owner filters and expansion "
+                      "parameters, CWE-639 / CWE-200): GET-only reads judged by who owns what "
+                      "comes back, behind own-id and made-up-id controls; off by default "
+                      "(authz_reads_validator.py). No Java case."),
 )
 
 CAPABILITY_MATRIX: dict[str, CapabilityOwnership] = {

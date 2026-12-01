@@ -121,6 +121,7 @@ The profile defaults, and the score of the "if confirmed" vector:
 | dom_xss | L | N | R | C | L/L/N | L/L/N | 6.1 medium |
 | file_upload | L | N | N | U | H/H/H | N/L/N | 9.8 critical |
 | header_injection | L | N | R | U | L/L/N | N/L/N | 5.4 medium |
+| header_identity_trust | L | L | N | U | H/H/N | L/N/N | 8.1 high |
 | http_request_smuggling | H | N | N | U | H/H/N | L/L/N | 7.4 high |
 | idor | L | L | N | U | H/H/N | L/N/N | 8.1 high |
 | info_disclosure | L | N | N | U | L/N/N | L/N/N | 5.3 medium |
@@ -188,11 +189,16 @@ finding stay High or Critical.
 | `arbitrary_file_read` | the path traversal or in-band XXE file read | C:H, *impact* |
 | `xxe_external_fetch` | XXE out-of-band fetch | C:L |
 | `ssrf_other_host` | `SSRF confirmed: the server fetched ...` | C:L, S:C |
-| `records_read` | `N other-owner records read`, with N of 10 or more | C:H, *impact*. No leg writes this today |
-| `sensitive_field` | `returns N unmasked credential field` | C:H, *impact* |
+| `records_read` | `N other-owner records read` (or `returned`), with N of 10 or more | C:H, *impact*. authz_reads' owner-filter summary writes it |
+| `sensitive_field` | `returns N unmasked credential field` (the exposure oracle; authz_reads' expansion check) | C:H, *impact* |
 | `object_read_crossing` | an IDOR or cross-identity read | C:L ("one other-owner record read") |
 | `query_other_owner_records` | `N of the added records are declared to another owner` (query injection), N of 10 or more | C:H, *impact* |
 | `account_takeover` | identity drift condition (i) or (iii): the variant's new password reaches the original account | C:H/I:H, *impact*. (ii) alone keeps the base L/L/N |
+| `header_identity_swap` | `Header identity trust confirmed (CWE-290): the ...` (authz_reads, with the caller's own credential) | C:L ("one other account answered through an identity header") |
+| `header_auth_bypass` | `Header identity trust confirmed (CWE-290), authentication bypass by header` (authz_reads, no credential at all) | C:H/I:H, *impact* |
+| `header_any_account` | `a made-up id of the same shape also answered as some other account` (authz_reads) | C:H, *impact* |
+| `owner_filter_crossing` | `IDOR confirmed (hidden owner filter)` (authz_reads); its `N other-owner records returned` also matches `records_read` | C:L |
+| `expansion_crossing` | `IDOR confirmed (expansion parameter)` (authz_reads) | C:L |
 | `object_write_crossing` | a cross-identity write | I:L |
 | `function_crossing` | BFLA | C:L |
 | `privilege_escalation` | a mass-assignment or TOCTOU escalation | C:H/I:H, *impact* |

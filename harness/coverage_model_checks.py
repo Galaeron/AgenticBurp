@@ -273,6 +273,19 @@ def _is_get(endpoint: dict) -> tuple[bool, str]:
         return True, "GET response can be cached"
     return False, "not a GET/HEAD endpoint (not cached)"
 
+def _is_authed_self_read(endpoint: dict) -> tuple[bool, str]:
+    """An authenticated GET whose last path segment is a self-scoped read (/me,
+    /whoami, /userinfo ...): the identity-from-header check's input."""
+    from harness.self_ownership import is_self_read
+    if not any(m == "GET" for m in endpoint.get("methods", ())):
+        return False, "not a GET endpoint"
+    if not is_self_read("http://endpoint" + str(endpoint.get("path") or "")):
+        return False, "not a self-scoped read (/me, /whoami, /userinfo ...)"
+    if not _is_authed(endpoint)[0]:
+        return False, "no role/access information available"
+    return True, "an authenticated self-scoped read: where its identity comes from can be tested"
+
+
 def _is_authed_get(endpoint: dict) -> tuple[bool, str]:
     if not _is_get(endpoint)[0]:
         return False, "not a GET/HEAD endpoint (not cached)"

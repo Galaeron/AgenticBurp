@@ -162,6 +162,9 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     # Email / account identity drift (identity_drift; registrations gated by the
     # mutating ceiling).
     "account_identity_confusion",
+    # Identity read from a request header (authz_reads; GET only).
+    "header_identity_trust",
+    "header identity trust",
     "account identity confusion",
     "email identity drift",
     "session expiry",
@@ -329,6 +332,8 @@ PROVISIONAL_MARKERS = frozenset({
     # Query-language injection: fixture-verified only (no live target run)
     "ldap_injection", "ldap injection", "xpath_injection", "xpath injection",
     "query_language_injection", "query language injection",
+    # Header identity trust (authz_reads): fixture-verified only (no live target run)
+    "header_identity_trust", "header identity trust",
 })
 
 

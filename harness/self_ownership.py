@@ -473,6 +473,11 @@ class SelfOwnership:
                 return hit
         return None
 
+    def account_keys(self, principal_id: str) -> frozenset:
+        """Every account key ("id:<x>", "email:<hash>", "id@<collection>:<x>") this run
+        observed `principal_id` bound to; empty when it observed none."""
+        return frozenset(self._accounts.get(principal_id or "", ()))
+
     def account_ids(self, principal_id: str) -> list[str]:
         """The account ids ("id:<x>" bindings) this run observed `principal_id` holding."""
         return sorted(k.split(":", 1)[1] for k in self._accounts.get(principal_id or "", ())
@@ -527,6 +532,23 @@ class SelfOwnership:
         if same is False:
             return AuthzDecision.UNAUTHORIZED, provenance
         return AuthzDecision.UNKNOWN, provenance
+
+
+def is_self_read(url: str) -> bool:
+    """Whether a URL's last path segment is a self-scoped read (/me, /whoami, ...)."""
+    segments = [s for s in urlsplit(url or "").path.split("/") if s]
+    return bool(segments) and bool(_WHOAMI.match(segments[-1]))
+
+
+def response_account_keys(body: str) -> frozenset:
+    """The account keys a self-scoped read's JSON body names, by the same rule
+    `observe` binds a principal with: its first `id`, and its email as a hash."""
+    doc = _json(body)
+    if not isinstance(doc, dict):
+        return frozenset()
+    uid = _find(doc, ("id",))
+    return frozenset(k for k in (f"id:{uid}" if uid else "",
+                                 _email_key(_find(doc, _EMAIL_KEYS))) if k)
 
 
 def enabled(config: dict | None) -> bool:

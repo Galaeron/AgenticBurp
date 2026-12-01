@@ -225,6 +225,52 @@ class CalibrationTests(unittest.TestCase):
         self.assertEqual([e["calibrated_severity"] for e in calibrated], ["medium", "low"])
 
 
+class AuthzReadsFactTests(unittest.TestCase):
+    """authz-reads-20261201: each fact's phrase is the authz_reads leg's own wording."""
+
+    def test_facts_match_the_legs_own_result_templates(self):
+        src = (Path(__file__).parent / "validators" / "authz_reads_validator.py").read_text(
+            encoding="utf-8")
+        for phrase in ("Header identity trust confirmed ({HEADER_CWE}): the ",
+                       "Header identity trust confirmed ({HEADER_CWE}), authentication bypass ",
+                       "by header: with no credential at all",
+                       "a made-up id of the same shape also answered as some other account",
+                       "IDOR confirmed (hidden owner filter)", "other-owner records returned",
+                       "IDOR confirmed (expansion parameter)", "unmasked credential field(s)"):
+            self.assertIn(phrase, src)
+        facts = cvss_profiles.proof_facts
+        swap = ("Header identity trust confirmed (CWE-290): the X-User-Id request header set to "
+                "another run identity's account id made GET /api/me answer as that account (bob) "
+                "despite this session's own credentials")
+        self.assertEqual(facts({"proof_observed_result": swap}), ("header_identity_swap",))
+        bypass = ("Header identity trust confirmed (CWE-290), authentication bypass by header: "
+                  "with no credential at all, the X-User-Id request header set to ...")
+        self.assertEqual(facts({"proof_observed_result": bypass}), ("header_auth_bypass",))
+        many = ("IDOR confirmed (hidden owner filter): the query parameter 'userId' set to another "
+                "run identity's account id made GET /api/orders list records this principal's own "
+                "read does not (12 other-owner records returned)")
+        self.assertEqual(set(facts({"proof_observed_result": many})),
+                         {"owner_filter_crossing", "records_read"})
+        # control: two records stay below records_read's count of 10.
+        self.assertEqual(facts({"proof_observed_result": many.replace("12 other", "2 other")}),
+                         ("owner_filter_crossing",))
+        self.assertEqual(facts({"proof_observed_result": "IDOR confirmed (expansion parameter): "
+                                "expand=* made GET /api/projects/5 return ..."}),
+                         ("expansion_crossing",))
+
+    def test_header_trust_bypass_calibrates_high_and_a_swap_medium(self):
+        bypass = severity_calibration.calibrate(_row(
+            "header_identity_trust", validator="authz_reads", principal="alice",
+            observed="Header identity trust confirmed (CWE-290), authentication bypass by header: "
+                     "with no credential at all ..."), confirmed=True)
+        self.assertIn("C:H/I:H", bypass["vector"])
+        swap = severity_calibration.calibrate(_row(
+            "header_identity_trust", validator="authz_reads", principal="alice",
+            observed="Header identity trust confirmed (CWE-290): the X-User-Id request header ..."),
+            confirmed=True)
+        self.assertEqual(swap["vector"], "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N")
+
+
 class InRunUnchangedTests(unittest.TestCase):
     def test_in_run_severity_and_allocator_inputs_are_unchanged(self):
         rows = [_row("idor", observed=_IDOR_READ, principal="alice"),
