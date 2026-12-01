@@ -46,7 +46,10 @@ R11-7c additions (all inside the same gates):
   allows), then refilled once and settled by N concurrent copies, N authorized by
   the gate's `authorize_burst` (so `validators.max_burst_size` caps it). Confirmed
   only when the read-back shows more settled entries, or more balance spent, from
-  the one filled basket than the sequential control allowed.
+  the one filled basket than the sequential control allowed. The N copies are sent
+  as `transport.burst_sync` says (TargetTransport.execute_burst: last_byte or
+  single_packet release them together on pre-opened connections; gather, the
+  default, is one execute() per copy); the evidence names the mode and its spread.
 - 2FA restore with the identity's declared TOTP secret (`role.login.totp_secret`):
   the captured enable request is replayed with a freshly computed one-time code.
   The secret and the codes are never logged or put in a finding.
@@ -498,17 +501,7 @@ class BusinessFlowValidator(Validator):
             refill = await self._send(case, m, u, _encode(fields, kind), hdrs)
             if not getattr(refill, "executed", False):
                 return None, f"not run: a cart step of the refill was not sent ({refill.outcome})"
-        release = asyncio.Event()
-
-        async def one():
-            await release.wait()
-            return await self._send(case, method, url, body)
-
-        tasks = [asyncio.ensure_future(one()) for _ in range(copies)]
-        await asyncio.sleep(0)
-        release.set()
-        outs = [o if not isinstance(o, BaseException) else None
-                for o in await asyncio.gather(*tasks, return_exceptions=True)]
+        outs, sync_note = await self._race_burst(case, method, url, body, copies)
         after = await self._snapshot(case, case.reads)
         race_eff = _effect(seq, after)
         accepted = [o for o in outs if _ok(o)]
@@ -534,7 +527,7 @@ class BusinessFlowValidator(Validator):
                     f"{', '.join(_path(u) for u in case.reads)}: sequential control HTTP "
                     f"{first.status} then HTTP {getattr(second, 'status', None)}; refilled once, then "
                     f"{copies} concurrent settlements (burst authorized by the safety gate) answered "
-                    f"{statuses}.")
+                    f"{statuses}.{sync_note}")
         if excess and accepted:
             res = self._result(
                 "confirmed", case,
@@ -545,7 +538,42 @@ class BusinessFlowValidator(Validator):
             return res.with_artifacts(attack=accepted[0], baseline=first,
                                       controls=[o for o in (second, *outs[1:]) if o is not None][:3]), ""
         return None, (f"held: {copies} concurrent settlements of one filled basket ({statuses}) "
-                      f"settled no more than the sequential control allowed")
+                      f"settled no more than the sequential control allowed"
+                      + (f" ({sync_note.strip().rstrip('.')})" if sync_note else ""))
+
+    async def _race_burst(self, case: _Case, method: str, url: str, body, copies: int):
+        """(outcomes, evidence note) of the race's concurrent settlements. Under
+        transport.burst_sync gather (the default) each copy is one execute(),
+        released together on an Event; last_byte / single_packet send them as one
+        TargetTransport.execute_burst and the note names the mode and its spread."""
+        from harness import transport_burst
+        sync = transport_burst.mode_for(self.run_context)
+        if sync == transport_burst.GATHER:
+            release = asyncio.Event()
+
+            async def one():
+                await release.wait()
+                return await self._send(case, method, url, body)
+
+            tasks = [asyncio.ensure_future(one()) for _ in range(copies)]
+            await asyncio.sleep(0)
+            release.set()
+            return [o if not isinstance(o, BaseException) else None
+                    for o in await asyncio.gather(*tasks, return_exceptions=True)], ""
+        from harness.run_context import TypedRequest
+        burst = await self.run_context.executor().execute_burst(
+            [TypedRequest(method, url, headers=dict(case.headers), body=body) for _ in range(copies)],
+            capability=self.name, session_ref=case.actor.session_id, case_ref=case.case_ref,
+            sync=sync)
+        case.sent.extend(o for o in burst if getattr(o, "executed", False))
+        d = burst.dispatch
+        spread = d.get("spread_ms")
+        note = (f" The concurrent settlements were sent with burst_sync {d.get('mode')}"
+                + (f" (single_packet fell back: {d['fallback']})" if d.get("fallback") else "")
+                + (f", release spread {spread:.3f} ms (first to last final-byte write; responses "
+                   f"at {d.get('complete_ms')} ms after release)." if spread is not None
+                   else ", but no copy was released."))
+        return list(burst), note
 
     def _pick_variants(self, tampers: list[_Tamper]) -> list[_Tamper]:
         """R11-7c: one variant per value family first (amount, quantity, delivery, in

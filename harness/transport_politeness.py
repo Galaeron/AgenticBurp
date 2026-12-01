@@ -247,16 +247,18 @@ async def before_send(ctx, url: str, capability: str, *,
 
 
 @contextlib.asynccontextmanager
-async def in_flight(ctx, url: str, capability: str):
+async def in_flight(ctx, url: str, capability: str, *, burst: bool = False):
     """Hold a send until its origin has fewer than `max_in_flight_per_origin` in
-    flight. An oracle burst is counted but never held."""
+    flight. An oracle burst is counted but never held, and so is every copy of a
+    synchronised burst (`burst`, transport_burst): a copy held back would wait on
+    its own siblings, which wait for it to be primed before any is released."""
     cap = policy(ctx).max_in_flight
     origin = _origin(url) if cap > 0 and not global_throttle._UNPACED.get() else ""
     if not origin:
         yield
         return
     throttle = global_throttle.throttle
-    force = capability in RAW_ORACLE_CAPABILITIES
+    force = burst or capability in RAW_ORACLE_CAPABILITIES
     while not throttle.enter_origin(origin, cap, force=force):
         await _slot_sleep(_SLOT_POLL_S)
     try:
