@@ -11,7 +11,7 @@ import dataclasses
 from harness.coverage_model_cells import Phase
 from harness.coverage_model_checks import (
     Check, ExternalRef, _accepts_body, _accepts_create, _accepts_input, _accepts_xml,
-    _always_applicable, _any_request, _flow_shape, _has_auth_endpoint, _has_auth_endpoint_or_lookup,
+    _always_applicable, _any_request, _declared_workflow_only, _flow_shape, _has_auth_endpoint, _has_auth_endpoint_or_lookup,
     _has_client_value_field, _has_denied_role, _has_file_path_segment, _has_oauth_params,
     _has_url_param, _is_authed, _is_authed_get, _is_file_upload_write, _is_get, _is_object_scoped,
     _is_registration, _is_saml_acs, _is_websocket_endpoint, _issues_session_cookie,
@@ -826,6 +826,31 @@ CHECK_CATALOG: tuple[Check, ...] = (
               "mfa_disable_stepup", "mfa disable stepup", "2fa_disable", "2fa disable",
               "mfa_disable", "two_factor_disable", "mfa_step_up_bypass",
               "2fa_disable_without_password",
+          )),
+    # workflow-misuse-20261201: the circumvention of work flows on an operator-declared
+    # workflow (WSTG-BUSL-06 beyond the 2FA case above; the repeat variant is BUSL-05's
+    # function-use limit). Internal id: BUSL-06's row id is the 2FA leg's.
+    Check("AV-BUSL-WORKFLOW-01",
+          "Workflow circumvention (declared step skipped, repeated or done by another principal)",
+          Phase.ENDPOINT, "workflow_circumvention", _declared_workflow_only, "workflow_misuse",
+          "Run the declared workflow normally (end_state must hold) and stopped before its "
+          "final step (end_state must not hold); then skip a declared prerequisite, repeat a "
+          "declared once-only step, or send a declared owner-bound step as another principal, "
+          "each on a fresh object; confirm only on the end-state or counter read-back.",
+          "Business logic vulnerabilities",
+          external_refs=(
+              ExternalRef("CWE", "CWE-841", "https://cwe.mitre.org/data/definitions/841.html",
+                          "Improper Enforcement of Behavioral Workflow"),
+              ExternalRef("WSTG", "WSTG-BUSL-06",
+                          "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/10-Business_Logic_Testing/06-Testing_for_the_Circumvention_of_Work_Flows",
+                          "Testing for the Circumvention of Work Flows"),
+              ExternalRef("WSTG", "WSTG-BUSL-05",
+                          "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/10-Business_Logic_Testing/05-Test_Number_of_Times_a_Function_Can_Be_Used_Limits",
+                          "Test Number of Times a Function Can Be Used Limits (repeat)"),
+          ),
+          specific_classes=(
+              "workflow_circumvention", "workflow circumvention", "workflow_bypass",
+              "workflow bypass", "circumvention of work flows", "step skipping",
           )),
 )
 

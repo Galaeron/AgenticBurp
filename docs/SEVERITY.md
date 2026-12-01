@@ -150,6 +150,7 @@ The profile defaults, and the score of the "if confirmed" vector:
 | toctou | H | L | N | U | H/H/N | N/L/N | 6.8 medium |
 | web_cache_poisoning | L | N | N | U | L/L/N | N/L/N | 6.5 medium |
 | websocket | L | N | R | U | H/L/N | L/N/N | 7.1 high |
+| workflow_circumvention | L | L | N | U | L/H/N | N/L/N | 7.1 high |
 | xpath_injection | L | N | N | U | H/N/N | L/N/N | 7.5 high |
 | xss | L | N | R | C | L/L/N | L/L/N | 6.1 medium |
 | xxe | L | N | N | U | H/N/L | L/N/N | 8.2 high |
@@ -199,6 +200,7 @@ finding stay High or Critical.
 | `signature_not_verified` | `JWT signature not verified`, or the `saml_signature` leg | C:H/I:H, *impact* |
 | `mfa_bypass` | the second factor was skipped | C:H/I:H, *impact* |
 | `session_fixation` | `Session fixation confirmed` | C:H/I:H, *impact* |
+| `workflow_step_skipped`, `workflow_step_repeated`, `workflow_principal_switched` | the workflow-misuse leg's skip, repeat and switch confirmations | I:L (the base; one object's state) |
 | `stored_xss` | stored XSS | C:L/I:L |
 | `script_executed` | the `browser_xss` or `dom_xss` leg | C:L/I:L |
 | `active_upload` | an uploaded `.html` file is served as active content | C:L/I:L, S:C, UI:R |

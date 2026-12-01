@@ -131,6 +131,10 @@ PROFILES: dict[str, Profile] = {
     "account_identity_confusion": _p("H", "H", "N", _LLN, pr_from_principal=False,
                                      pr_basis=f"{CLASS_DEFAULT}: the attacker registers its "
                                               f"own account; no prior privilege"),
+    # workflow_misuse: a declared step skipped, repeated or done by another principal and
+    # the operator's end state (or counter) read back. One object's state, so I:L by
+    # default proof; I:H only as the "if confirmed" default (money or approval flows).
+    "workflow_circumvention": _p("L", "H", "N", _NLN, pr="L"),
     # -- authentication and session ---------------------------------------------------
     "jwt": _p("H", "H", "N", _LLN, pr_from_principal=False),
     "saml_signature_bypass": _p("H", "H", "N", _LLN, pr_from_principal=False),
@@ -275,6 +279,15 @@ FACTS: tuple[Fact, ...] = (
          r"^Account identity confusion \(CWE-289\).*?(?:the variant address with its new "
          r"password logs in as the original principal|the original address with the variant's "
          r"new password selects the original principal)", c="H", i="H", impact=True),
+    # workflow_misuse_validator: which variant reached the end state (labels only; one
+    # object's state each, so none raises the impact above the base N/L/N).
+    Fact("workflow_step_skipped", "a declared prerequisite step was skipped and the end "
+         "state still reached",
+         r"^Workflow circumvention confirmed: skipping the prerequisite step", i="L"),
+    Fact("workflow_step_repeated", "a declared once-only step took effect twice",
+         r"^Workflow circumvention confirmed: the once-only step", i="L"),
+    Fact("workflow_principal_switched", "another principal performed a declared owner-bound "
+         "step", r"^Workflow circumvention confirmed: another principal", i="L"),
     Fact("verbose_error", "a verbose error was shown", r"^Verbose error/debug info confirmed",
          c="L"),
 )

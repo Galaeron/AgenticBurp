@@ -433,6 +433,14 @@ class ValidatorRegistry:
                 allowed_hosts=_allowed, mail_domains=idd_cfg.get("mail_domains") or (),
                 max_variants=int(idd_cfg.get("max_variants", MAX_VARIANTS_DEFAULT)
                                  or MAX_VARIANTS_DEFAULT))
+        # workflow-misuse-20261201 (AV-BUSL-WORKFLOW-01, CWE-841): skip, repeat and
+        # switch-principal variants of declared workflows that carry a misuse block. Off by
+        # default. It runs from the engagement's legs stage (run_declared_misuse), never on
+        # a captured exchange; this entry only names the leg (applies() is always False).
+        wm_cfg = cfg.get("workflow_misuse", {}) or {}
+        if wm_cfg.get("enabled", False) is True:
+            from .workflow_misuse_validator import WorkflowMisuseValidator
+            self.validators["workflow_misuse"] = WorkflowMisuseValidator(allowed_hosts=_allowed)
 
         # DOM-based XSS leg -- drives a real browser with the payload in the URL
         # FRAGMENT (never sent to the server), so execution proves a client-side

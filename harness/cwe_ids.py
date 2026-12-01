@@ -118,6 +118,8 @@ CWE_BY_CLASS: dict[str, CweRef] = {
                                    "('XPath Injection')", _A03),
     "query_language_injection": CweRef(943, "Improper Neutralization of Special Elements in "
                                             "Data Query Logic", _A03),
+    # workflow-misuse-20261201: a declared step skipped, repeated or switched.
+    "workflow_circumvention": CweRef(841, "Improper Enforcement of Behavioral Workflow", _A04),
     "jndi_injection": CweRef(917, "Improper Neutralization of Special Elements used in an "
                                   "Expression Language Statement ('Expression Language "
                                   "Injection')", _A03),

@@ -428,9 +428,6 @@ class CallerLevelTests(unittest.TestCase):
                                                            self.server.config))
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class NewLegFactTests(unittest.TestCase):
     """The qli and identity-drift legs' own result wording feeds their CVSS (merge of the
@@ -491,3 +488,48 @@ class NewLegFactTests(unittest.TestCase):
                                             validator="query_injection"), confirmed=True)
             self.assertEqual(few.vector.C, "L", count)
             self.assertEqual(few.impact_facts, ())
+
+
+class WorkflowMisuseFactTests(unittest.TestCase):
+    """workflow-misuse-20261201: the leg's three confirmation templates are the facts' own
+    phrases, and each fact keeps the class's base triad (one object's state)."""
+
+    _SUMMARIES = {
+        "workflow_step_skipped": "Workflow circumvention confirmed: skipping the prerequisite "
+                                 "step 'pay' of workflow 'order' still reached the end state",
+        "workflow_step_repeated": "Workflow circumvention confirmed: the once-only step "
+                                  "'confirm' of workflow 'order' took effect twice",
+        "workflow_principal_switched": "Workflow circumvention confirmed: another principal "
+                                       "('bob') performed the owner-bound step 'confirm'",
+    }
+
+    def test_the_phrases_are_the_legs_own_wording(self):
+        source = (Path(__file__).resolve().parent / "validators"
+                  / "workflow_misuse_validator.py").read_text(encoding="utf-8")
+        for phrase in ('f"Workflow circumvention confirmed: skipping the prerequisite step',
+                       'f"Workflow circumvention confirmed: the once-only step',
+                       'f"Workflow circumvention confirmed: another principal'):
+            self.assertIn(phrase, source)
+
+    def test_each_variant_names_its_fact_and_keeps_the_base_triad(self):
+        for fact, observed in self._SUMMARIES.items():
+            with self.subTest(fact=fact):
+                derived = cvss_profiles.derive(_row("workflow_circumvention", observed=observed,
+                                                    validator="workflow_misuse",
+                                                    principal="alice", method="POST"),
+                                               confirmed=True)
+                self.assertEqual(derived.facts, (fact,))
+                self.assertEqual(derived.vector.string,
+                                 "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N")
+        # control: a held control's wording names no fact.
+        held = cvss_profiles.derive(_row("workflow_circumvention",
+                                         observed="workflow_misuse skip pay: the final step "
+                                                  "'confirm' was refused", validator="workflow_misuse"),
+                                    confirmed=True)
+        self.assertEqual(held.facts, ())
+        candidate = cvss_profiles.derive(_row("workflow_circumvention"), confirmed=False)
+        self.assertEqual(candidate.vector.string, "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:H/A:N")
+
+
+if __name__ == "__main__":
+    unittest.main()

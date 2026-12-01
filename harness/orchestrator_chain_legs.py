@@ -750,3 +750,24 @@ class ChainLegsMixin:
         _precondition.warranted = lambda node, exchange: any(
             not ns.objective_class or vclass == ns.objective_class
             for vclass, _ in shape_precondition_legs(node, exchange, ns.roles, ns.base_url))
+
+        # workflow-misuse-20261201: the declared workflows' misuse blocks (skip, repeat,
+        # switch principal), after the declared workflows ran. Off by default and gated in
+        # the leg; a confirmation is filed like any leg's (_apply), class set by the harness.
+        _misuse_decls = (self.config.get("engagement", {}) or {}).get("declared_workflows", [])
+        if ns.run_context is not None and any(isinstance(d, dict) and d.get("misuse")
+                                              for d in _misuse_decls or []):
+            from harness.validators import workflow_misuse_validator as _wm
+            try:
+                for report in await _wm.run_declared_misuse(_misuse_decls, ns.run_context, self.config):
+                    entry = next((w for w in ns.workflow_results
+                                  if w.get("workflow_id") == report.workflow_id), None)
+                    if entry is None:
+                        ns.workflow_results.append(entry := {"workflow_id": report.workflow_id})
+                    entry["misuse"] = report.to_dict()
+                    for finding, res, exchange in _wm.finding_records(report):
+                        await _apply(finding, res, _wm.LEG, 0.9, exchange)
+                        from harness.engagement import normalize_path as _norm_path
+                        ns.state._ep(exchange.method, _norm_path(exchange.url)).add_finding(finding)
+            except Exception as e:
+                ns._errors.append({"phase": "workflow_misuse", "error": f"{type(e).__name__}: {e}"})

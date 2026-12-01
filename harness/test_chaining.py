@@ -213,6 +213,8 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         "account_identity_confusion",
         # Query-language injection (qli): standalone classes, no chain rule yet.
         "ldap_injection", "xpath_injection", "query_language_injection",
+        # Workflow circumvention (workflow_misuse): a declared flow's own finding, no rule yet.
+        "workflow_circumvention",
     })
 
     def test_categories_with_no_chain_rule_are_the_known_documented_set(self):

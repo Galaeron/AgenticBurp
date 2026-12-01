@@ -240,6 +240,12 @@ def _flow_shape(kind: str):
     return predicate
 
 
+def _declared_workflow_only(_endpoint: dict) -> tuple[bool, str]:
+    """workflow_misuse runs from engagement.declared_workflows misuse blocks, never on a
+    captured endpoint, so no endpoint cell applies (its findings carry their own step)."""
+    return False, "runs only from a declared workflow's misuse block, not per endpoint"
+
+
 def _has_client_value_field(endpoint: dict) -> tuple[bool, str]:
     if not _accepts_body(endpoint)[0]:
         return False, "no body-bearing write to tamper"

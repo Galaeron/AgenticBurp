@@ -61,6 +61,9 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     # WSTG-INJT-06), XPath (CWE-643, WSTG-INJT-09), and JSONPath/OData/Lucene/Cypher
     # (CWE-943, AV-QLI-01).
     "ldap_injection", "xpath_injection", "query_language_injection",
+    # A declared workflow's step skipped, repeated or done by another principal and the
+    # end state still reached (CWE-841, WSTG-BUSL-06): workflow_misuse_validator.
+    "workflow_circumvention",
 )
 
 # Deliberately generous but not promiscuous: each entry is a phrase an
@@ -265,6 +268,12 @@ _SYNONYMS: dict[str, str] = {
     "lucene query injection": "query_language_injection",
     "cypher injection": "query_language_injection",
     "filter expression injection": "query_language_injection",
+    "workflow_circumvention": "workflow_circumvention",
+    "workflow circumvention": "workflow_circumvention",
+    "circumvention of work flows": "workflow_circumvention",
+    "workflow bypass": "workflow_circumvention", "workflow_bypass": "workflow_circumvention",
+    "workflow step skip": "workflow_circumvention", "step skipping": "workflow_circumvention",
+    "improper enforcement of behavioral workflow": "workflow_circumvention",
     "behavioral anomaly": "anomaly", "suspicious behavior": "anomaly",
 }
 

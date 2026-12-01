@@ -715,7 +715,7 @@ ROOT_CAUSE_MECHANISMS: dict[str, tuple[str, ...]] = {
     # Access control and business rules.
     "cross_identity": ("idor", "bfla"), "idor_read": ("idor",),
     "write_integrity": ("business_logic", "idor", "bfla", "api_security"),
-    "client_trust": ("business_logic",), "business_flow": ("business_logic",),
+    "client_trust": ("business_logic",), "business_flow": ("business_logic",), "workflow_misuse": ("workflow_circumvention",),
     "csrf": ("csrf",), "rate_limit": ("rate_limit",), "verb_tamper": ("misconfig",),
     "race_condition_validator": ("race_condition", "toctou"), "toctou": ("toctou",),
     # Session and token policy.

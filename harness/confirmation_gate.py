@@ -233,6 +233,9 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     # on record identities, syntax-inert twin as the held control)
     "ldap_injection", "ldap injection", "xpath_injection", "xpath injection",
     "query_language_injection", "query language injection",
+    # Workflow circumvention (workflow_misuse_validator -- declared flow, end-state read):
+    # fixture-verified only (no live target run)
+    "workflow_circumvention", "workflow circumvention",
 })
 
 # The subset of confirmable classes whose leg is LIVE-VERIFIED -- proven to
@@ -329,6 +332,9 @@ PROVISIONAL_MARKERS = frozenset({
     # Query-language injection: fixture-verified only (no live target run)
     "ldap_injection", "ldap injection", "xpath_injection", "xpath injection",
     "query_language_injection", "query language injection",
+    # Workflow circumvention (workflow_misuse_validator -- declared flow, end-state read):
+    # fixture-verified only (no live target run)
+    "workflow_circumvention", "workflow circumvention",
 })
 
 

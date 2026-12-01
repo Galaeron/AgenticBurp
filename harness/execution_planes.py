@@ -352,6 +352,12 @@ _PYTHON_ONLY: tuple[CapabilityOwnership, ...] = (
                       "constructor.prototype probe with an inert-key control, each set back "
                       "in the same attempt; needs mutating replay and a ceiling >= 5 "
                       "(prototype_pollution_validator.py). No Java case."),
+    _python_only("workflow_misuse", "workflow_misuse",
+                 note="AV-BUSL-WORKFLOW-01 / CWE-841 (WSTG-BUSL-06, BUSL-05): skip, repeat and "
+                      "switch-principal variants of a declared workflow's misuse block behind a "
+                      "positive and a prefix control, judged on its end-state or counter read; "
+                      "needs mutating replay and an explicit per-case ceiling "
+                      "(workflow_misuse_validator.py). No Java case."),
     _python_only("identity_drift", "identity_drift",
                  note="WSTG-IDNT-02 / CWE-289: login lookups with bounded address variants, "
                       "then registration collisions on a run-owned identity behind a positive "

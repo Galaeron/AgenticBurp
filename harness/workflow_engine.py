@@ -94,11 +94,69 @@ class WorkflowStep:
 
 
 @dataclass(frozen=True)
+class CounterRead:
+    """A GET whose `json_pointer` names a number, or an array whose length is the count."""
+    url_template: str
+    json_pointer: str
+    session_ref: str = ""   # "" = the once step's own session
+
+    def __post_init__(self):
+        if not self.url_template or not self.json_pointer.startswith("/"):
+            raise ValueError("misuse counter read requires url_template and a /json_pointer")
+
+
+@dataclass(frozen=True)
+class OnceStep:
+    step_id: str
+    counter: CounterRead
+
+
+@dataclass(frozen=True)
+class WorkflowMisuse:
+    """workflow-misuse-20261201: the operator's oracle for misuse variants. Nothing is
+    guessed: only the steps named here are skipped, repeated or switched, and a verdict
+    rests on `end_state` (a GET with assertions that hold only when the flow completed
+    for THAT object) or a declared counter read."""
+    end_state: WorkflowStep
+    skippable: tuple[str, ...] = ()
+    once: tuple[OnceStep, ...] = ()
+    owner_bound: tuple[str, ...] = ()
+    alternate_session_ref: str = ""
+
+    def __post_init__(self):
+        if self.end_state.method != "GET" or not self.end_state.assertions:
+            raise ValueError("misuse end_state must be a GET with at least one assertion")
+        if not (self.skippable or self.once or self.owner_bound):
+            raise ValueError("misuse block names no skippable, once or owner_bound step")
+        if self.owner_bound and not self.alternate_session_ref:
+            raise ValueError("misuse owner_bound steps require alternate_session_ref")
+
+    def check_steps(self, steps) -> None:
+        normal = [s for s in steps if not s.cleanup]
+        by_id = {s.id: s for s in normal}
+        final = normal[-1].id if normal else ""
+        named = (("skippable", self.skippable), ("once", tuple(o.step_id for o in self.once)),
+                 ("owner_bound", self.owner_bound))
+        for label, ids in named:
+            unknown = [i for i in ids if i not in by_id]
+            if unknown:
+                raise ValueError(f"misuse {label} names unknown or cleanup step(s): {unknown}")
+        if final in self.skippable:
+            raise ValueError(f"misuse skippable cannot name the final step {final!r}")
+        if len(normal) < 2:
+            raise ValueError("misuse needs a workflow of at least two steps (prefix control)")
+        for sid in self.owner_bound:
+            if by_id[sid].session_ref == self.alternate_session_ref:
+                raise ValueError(f"misuse alternate_session_ref is step {sid!r}'s own session")
+
+
+@dataclass(frozen=True)
 class Workflow:
     id: str
     steps: tuple[WorkflowStep, ...]
     version: int = 1
     invariant: str = ""
+    misuse: WorkflowMisuse | None = None
 
     def __post_init__(self):
         if self.version == 1 and any(s.action != "http" or s.observation_marker or s.require_success for s in self.steps):
@@ -112,6 +170,8 @@ class Workflow:
             if missing:
                 raise ValueError(f"step {step.id} has forward/unknown prerequisites: {sorted(missing)}")
             known.add(step.id)
+        if self.misuse is not None:
+            self.misuse.check_steps(self.steps)
 
 
 @dataclass
@@ -399,7 +459,10 @@ class MisuseVariant:
 
 
 def misuse_variants(workflow: Workflow, *, alternate_session_ref: str = "") -> tuple[MisuseVariant, ...]:
-    """Deterministic initial T07 variants; these are plans, not confirmations."""
+    """Deterministic initial T07 variants; these are plans, not confirmations. The
+    workflow-misuse leg (validators/workflow_misuse_validator.py) confirms from an
+    operator-declared `misuse` block instead: only named steps, judged on its end-state
+    or counter read behind a positive and a prefix control."""
     out: list[MisuseVariant] = []
     for step in workflow.steps:
         if step.cleanup:
@@ -465,6 +528,22 @@ def _load_assertion(a: dict) -> Assertion:
     return Assertion(kind, str(a.get("expression", "")), a.get("expected"))
 
 
+def misuse_from_dict(raw: dict) -> WorkflowMisuse:
+    """Parse a declared workflow's optional `misuse` block (workflow-misuse-20261201)."""
+    end = raw["end_state"]
+    end_state = WorkflowStep(
+        id="__end_state", method=str(end.get("method", "GET")).upper(),
+        url_template=str(end["url_template"]), session_ref=str(end["session_ref"]),
+        assertions=tuple(_load_assertion(a) for a in end.get("assertions", [])))
+    once = tuple(OnceStep(str(o["step"]), CounterRead(
+        str(o["counter"]["url_template"]), str(o["counter"]["json_pointer"]),
+        str(o["counter"].get("session_ref", "")))) for o in raw.get("once", []))
+    return WorkflowMisuse(
+        end_state=end_state, skippable=tuple(str(x) for x in raw.get("skippable", [])),
+        once=once, owner_bound=tuple(str(x) for x in raw.get("owner_bound", [])),
+        alternate_session_ref=str(raw.get("alternate_session_ref", "")))
+
+
 def workflow_from_dict(data: dict) -> Workflow:
     """Parse the declarative config/API representation without accepting code."""
     steps = []
@@ -482,5 +561,6 @@ def workflow_from_dict(data: dict) -> Workflow:
             transition=str(raw.get("transition", "")), cleanup=bool(raw.get("cleanup", False)),
             action=str(raw.get("action", "http")),
             observation_marker=str(raw.get("observation_marker", "")), require_success=bool(raw.get("require_success", False))))
+    misuse = misuse_from_dict(data["misuse"]) if data.get("misuse") else None
     return Workflow(str(data["id"]), tuple(steps), int(data.get("version", 1)),
-                    str(data.get("invariant", "")))
+                    str(data.get("invariant", "")), misuse)

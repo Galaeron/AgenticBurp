@@ -324,3 +324,52 @@ false`).
 
 Tests: `harness/test_identity_drift.py` (an account-store fixture with upsert, newest,
 correct, distinct and oldest modes).
+
+
+# Workflow misuse on declared workflows (`workflow_misuse`, AV-BUSL-WORKFLOW-01, CWE-841)
+
+`harness/validators/workflow_misuse_validator.py` runs after the declared workflows
+(`engagement.declared_workflows`, in `orchestrator_chain_legs.py`) for each one that
+carries a `misuse` block. The block is the operator's oracle; nothing is guessed:
+
+```yaml
+misuse:
+  end_state:                 # a GET that holds only when the flow completed for THAT object
+    url_template: "https://shop.example/api/orders/{{order_id}}"
+    session_ref: alice
+    assertions: [{kind: json_pointer, expression: /status, expected: confirmed}]
+  skippable: [pay]           # security-relevant prerequisites; only these are skip-tested
+  once:                      # effects that must happen at most once, each with a counter
+    - step: confirm
+      counter: {url_template: "https://shop.example/api/me/points", json_pointer: /points}
+  owner_bound: [confirm]     # only the workflow's principal may do these
+  alternate_session_ref: bob # another run identity
+```
+
+| Case | Sent | Required |
+|---|---|---|
+| positive control | the flow, then `end_state` | every step passes and `end_state` holds; else the leg is unavailable |
+| prefix control | the flow without its final step, then `end_state` | `end_state` does not hold; else unavailable |
+| skip | every step but one `skippable` (later steps keep the values still available), then `end_state` | confirmed when the final step is accepted and `end_state` holds; held when the final step (or an earlier one) is refused or `end_state` does not hold |
+| repeat | counter, the `once` step, the rest of the flow, counter, the step again, counter | the first send must move the counter; confirmed when the repeat moved it again; held when the repeat is refused or it did not move |
+| switch | the flow with the `owner_bound` step sent as `alternate_session_ref` (later steps as the owner), then `end_state` as declared | confirmed when the alternate's attempt is accepted and `end_state` holds; held when it is refused and `end_state` does not hold. A non-final step also needs the flow without it to stay short of `end_state` (the skip shape) |
+
+- Each case is its own run of the flow on a fresh object; extracted values never cross
+  cases. A 2xx with no read-back answer is a lead (`not_confirmed`, no control outcome),
+  never a confirmation.
+- Gates, checked before the first send: `validators.workflow_misuse.enabled` (false),
+  `validators.active_enabled`, `validators.allow_mutating_replay` and an explicit
+  `validators.mutating_ceiling_by_check.workflow_misuse`. The ceiling is per case and must
+  cover its writes (non-GET steps plus cleanup steps; 5 for the example: the repeat).
+  A case it does not pay for is not run; a control it does not pay for makes the leg
+  unavailable. Every send goes through the workflow engine (the run's TargetTransport) as
+  capability `workflow_misuse`.
+- Cleanup: the workflow's own cleanup steps run after every case (the engine registers
+  them once their prerequisite step passed and records each restore). Objects a case could
+  not clean (no cleanup step declared, or it failed) are named `LEFT IN PLACE` in the
+  verdict and the change log.
+- The result is in the engagement's `workflows[*].misuse` (cases with sends and writes,
+  verdicts); a confirmation or lead becomes a `workflow_circumvention` finding on the
+  final step (skip) or the variant's own step (repeat, switch).
+
+Tests: `harness/test_workflow_misuse.py` (a loopback order shop with two principals).
