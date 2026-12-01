@@ -210,6 +210,7 @@ _ASPECT_OR_CONTROL = ("harness OpenRedirectValidator returns a controlled negati
 _LEG = "harness.test_leg_live_verification.LiveLegVerificationTest"
 _AUTHZ = "harness.test_smoke_authorization_workflow.AuthorizationSliceSmokeTest"
 _LOGOUT = "harness.test_auth_logout_invalidation.LogoutInvalidationCallerTests"
+_FIXATION = "harness.test_session_fixation_probes.SessionFixationProbeCallerTests"
 _UPLOAD = "harness.test_file_upload_busl08.FileUploadCallerTests"
 _RACE = "harness.test_oracle_gaps_race.OracleGapRaceTests"
 _NOSQL = "harness.test_oracle_gaps_nosql.OracleGapNosqlTests"
@@ -246,7 +247,30 @@ _CALLER_EVIDENCE: dict[str, tuple[str, str, str, str, str]] = {
     "fixation_control": ("WSTG-SESS-03", _LEG, "test_auth_session_fixation_silent_on_rotating_control",
                          _CONTROL,
                          "harness AuthSequenceValidator returns a controlled negative where the "
-                         "session token rotates at login"),
+                         "session token rotates at login (the new id reaches the account page, the "
+                         "old and a made-up id alone are denied)"),
+    # fixation-20261201: F1 (the old id after a rotation) on the shared fixture; F2 (session
+    # adoption) and URL session ids on the dedicated loopback app.
+    "fixation_old_id_confirm": ("WSTG-SESS-03", _LEG,
+                                "test_auth_session_fixation_confirms_old_id_kept_after_rotation",
+                                _CONFIRM,
+                                "harness AuthSequenceValidator confirms session fixation where the "
+                                "login rotates the id but the old pre-login id alone still reaches "
+                                "the account page (anonymous denied)"),
+    "fixation_adopt_confirm": ("WSTG-SESS-03", _FIXATION, "test_login_adopting_a_made_up_sid_confirms",
+                               _CONFIRM,
+                               "harness AuthSequenceValidator confirms session adoption (a login "
+                               "presenting a made-up sid keeps it and that sid alone reaches the "
+                               "account page, anonymous denied)"),
+    "fixation_adopt_control": ("WSTG-SESS-03", _FIXATION,
+                               "test_login_replacing_a_made_up_sid_is_a_held_control", _CONTROL,
+                               "harness AuthSequenceValidator, adoption control: a login that "
+                               "replaces a made-up sid with a fresh one (which reaches the account "
+                               "page while the made-up sid is denied) is a controlled negative"),
+    "fixation_url_confirm": ("WSTG-SESS-03", _FIXATION, "test_login_adopting_a_made_up_url_id_confirms",
+                             _CONFIRM,
+                             "harness AuthSequenceValidator confirms session adoption of a made-up "
+                             "jsessionid carried in the URL"),
     # WG-3: the logout-invalidation leg's caller-level confirm and control.
     "logout_confirm": ("WSTG-SESS-06", _LOGOUT, "test_client_side_only_logout_confirms", _CONFIRM,
                        "harness AuthSequenceValidator confirms missing logout invalidation (a "

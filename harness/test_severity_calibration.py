@@ -157,6 +157,33 @@ class CalibrationTests(unittest.TestCase):
             "file"), principal="anonymous"), confirmed=True)
         self.assertEqual(xxe["to"], "high")
 
+    def test_every_fixation_confirmation_keeps_the_session_fixation_fact(self):
+        # fixation-20261201: the old-id-after-rotation (F1) and adoption (F2, cookie or URL)
+        # confirmations keep the `Session fixation confirmed` prefix the fact keys on.
+        for observed in (
+                "Session fixation confirmed: the pre-login sid survived login and alone reaches "
+                "the authenticated /account.",
+                "Session fixation confirmed: the login rotated sid, but the old pre-login id was "
+                "not invalidated and alone still reaches the authenticated /account.",
+                "Session fixation confirmed: the server adopted a client-chosen session id (sid, "
+                "in the cookie) at login, and that made-up id alone reaches the authenticated "
+                "/my-account.",
+                "Session fixation confirmed: the server adopted a client-chosen session id "
+                "(jsessionid, in the URL as jsessionid (a path parameter)) at login, and that "
+                "made-up id alone reaches the authenticated /my-account."):
+            with self.subTest(observed=observed[:60]):
+                result = severity_calibration.calibrate(
+                    _row("session_fixation", observed=observed, validator="auth_sequence",
+                         principal="anonymous"), confirmed=True)
+                self.assertEqual(result["to"], "high")
+                self.assertIn("C:H/I:H", result["vector"])
+        # control: the URL-id lead's candidate wording is not the fact.
+        lead = severity_calibration.calibrate(_row(
+            "session_fixation", observed="Candidate only, not confirmed: the session id travels "
+            "in the URL as jsessionid (a path parameter) (a lead).", validator="auth_sequence",
+            principal="anonymous"), confirmed=True)
+        self.assertEqual(lead["to"], "medium")
+
     def test_open_redirect_is_capped(self):
         result = severity_calibration.calibrate(
             _row("open_redirect", observed=_REDIRECT, severity="medium"), confirmed=True)

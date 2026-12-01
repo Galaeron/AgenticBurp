@@ -399,7 +399,9 @@ class SafetyGate:
         )
         self.audit_log.append(entry)
         level = logging.INFO if decision.allowed else logging.WARNING
-        log.log(level, f"[safety_gate] {validator_name} {method} {url[:120]} "
+        # fixation-20261201: a session id carried in the URL is never logged.
+        from harness.security import redact_session_ids_in_url
+        log.log(level, f"[safety_gate] {validator_name} {method} {redact_session_ids_in_url(url)[:120]} "
                         f"-> {'ALLOWED' if decision.allowed else 'BLOCKED'} ({decision.reason})")
 
 
