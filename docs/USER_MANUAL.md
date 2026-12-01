@@ -180,7 +180,15 @@ anything; `/analyze` (review of the traffic you supply) and a plan-only
 
 Mutating/amplifying probes (race/TOCTOU bursts, mass-assignment) need
 `allow_mutating_replay` *and* `max_burst_size` raised above its default of 1,
-and are still capped by `safety_gate.py`'s hard ceilings. The OOB
+and are still capped by `safety_gate.py`'s hard ceilings. How a burst is sent is
+`transport.burst_sync`: `gather` (default) releases one transport send per copy
+together; `last_byte` pre-opens one HTTP/1.1 connection per copy and releases every
+request's final byte at once, so connection set-up and TLS no longer spread the
+arrivals (`harness/test_transport_burst.py` prints the spreads it measures);
+`single_packet` uses one HTTP/2
+connection when the target negotiates h2 and the optional `h2` package is installed,
+else falls back to `last_byte` and says so. The leg's evidence names the mode run and
+its release spread. The OOB
 deserialization validator proves RCE by making the target call back to a
 local collaborator — treat that as a different class of test that your rules
 of engagement may require explicit sign-off for.

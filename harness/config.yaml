@@ -73,6 +73,15 @@ transport:
   # At most this many transport sends to one origin await a response at once,
   # process-wide (the burst legs are counted, never held). 0 = unbounded.
   max_in_flight_per_origin: 0
+  # How a race leg's burst (race_condition, toctou, the business-flow settlement race)
+  # is sent (harness/transport_burst.py). gather: today's path, one transport send per
+  # copy released together. last_byte: HTTP/1.1 on pre-opened connections; each copy is
+  # written but its final byte, then every final byte is released in one tight loop.
+  # single_packet: one HTTP/2 connection, all final frames in one write, when the server
+  # selects h2 by ALPN and the optional h2 package is installed; else last_byte (the leg
+  # records why). Every copy passes the same policy as a single send; no redirects, no
+  # retries. Bursts still need validators.max_burst_size >= 2 and each leg's write gates.
+  burst_sync: gather
   # Assessment identification: on the EXACT origins listed ("https://app.example:8443";
   # no path, no wildcard) every transport send's User-Agent becomes
   # "<label> (authorized security assessment; ref <reference>)", replacing a

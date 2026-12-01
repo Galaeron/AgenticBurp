@@ -279,6 +279,14 @@ TRANSPORT_SITES: tuple[TransportSite, ...] = (
                        "invocation scope, budget, cancellation and executor routing."),
 
     # ---- target: raw socket ----
+    TransportSite("transport_burst.py", CHANNEL_SOCKET, SCOPE_INFRA, ROUTING_ADAPTER,
+                  owner="astra-identity (T03)", constructs_client=False,
+                  note="R1: TargetTransport.execute_burst's last_byte / single_packet modes "
+                       "write a race burst on raw asyncio sockets (TLS per the run's policy, "
+                       "connect address from the run's AddressPins). Every copy is admitted by "
+                       "run_context_send first (scope, gate, budget, pacing, credentials) and "
+                       "recorded by it after; no redirects, no retries. Default gather mode "
+                       "sends through execute() and opens no socket here."),
     TransportSite("validators/websocket_validator.py", CHANNEL_SOCKET, SCOPE_TARGET, ROUTING_CAPABILITY_ADAPTER,
                   owner="confirmation",
                   note="raw WebSocket Upgrade adapter applies invocation scope, cancellation, "
