@@ -308,6 +308,9 @@ UNDRIVEN_ROW_CONFIRMATIONS: dict[str, str] = {
     "web_cache_poisoning": "never confirms (retired verdict) and reports a found reflection as "
                            "not_confirmed; one aggregate verdict runs both the INJT-17 and CONF-13 "
                            "probes, and the deception probe drops the identity's credentials",
+    "workflow_misuse": "runs only from engagement.declared_workflows misuse blocks (the "
+                       "operator's end_state and counter oracle), never on a captured endpoint; "
+                       "the row applies to no endpoint cell",
     "subdomain_takeover": "fetches third-party hosts named in a response body (outside the "
                           "engagement scope) and does no DNS lookup, so its negative does not "
                           "answer CONF-10; the row applies to every endpoint, one skip each",

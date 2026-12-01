@@ -1245,6 +1245,14 @@ validators:
     enabled: false
     max_variants: 4
     mail_domains: []
+  # Workflow misuse (AV-BUSL-WORKFLOW-01, CWE-841; WSTG-BUSL-06/-05) on declared workflows
+  # (engagement.declared_workflows) that carry a `misuse` block: a positive and a prefix
+  # control, then skip / repeat / switch-principal variants judged on the block's
+  # end_state or counter read. Off by default. Also needs active_enabled,
+  # allow_mutating_replay and an explicit mutating_ceiling_by_check.workflow_misuse that
+  # pays for one case's writes (its steps and cleanup steps). See docs/WRITE_CHECKS.md.
+  workflow_misuse:
+    enabled: false
 
 # Autonomous scope-discovery MVP (harness/scope_discovery.py). Off by
 # default -- the harness has never, until this option exists, decided on

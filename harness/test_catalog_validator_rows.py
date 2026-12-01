@@ -4,7 +4,7 @@ no row names a confirmation kind that is not a registered validator.
 Pins:
   - `coverage_model.catalog_kind_problems` is empty for the shipped catalog against
     the validators `validators/registry.py` really registers (cross_identity,
-    identity_drift and authz_reads armed, since each is registered on opt-in);
+    identity_drift, authz_reads and workflow_misuse armed, since each is registered on opt-in);
   - negative controls: an injected row naming an unregistered validator, a
     registered validator with neither a row nor an exclusion reason, a stale
     exclusion, and an excluded row id that has a row are each reported;
@@ -39,7 +39,8 @@ def _registered_names() -> set[str]:
     try:
         reg = ValidatorRegistry({"validators": {"cross_identity": {"enabled": True},
                                                 "identity_drift": {"enabled": True},
-                                                "authz_reads": {"enabled": True}}})
+                                                "authz_reads": {"enabled": True},
+                                                "workflow_misuse": {"enabled": True}}})
         return set(reg.validators)
     finally:
         reset_default_gate()
@@ -110,7 +111,8 @@ class DriveLegTableTests(unittest.TestCase):
         for name in ("client_trust", "websocket", "oauth"):
             self.assertIn(name, _LEG_CONFIRMATIONS)
         self.assertEqual(set(UNDRIVEN_ROW_CONFIRMATIONS),
-                         {"crypto", "recon", "web_cache_poisoning", "subdomain_takeover"})
+                         {"crypto", "recon", "web_cache_poisoning", "subdomain_takeover",
+                          "workflow_misuse"})
         for name, why in UNDRIVEN_ROW_CONFIRMATIONS.items():
             self.assertNotIn(name, _LEG_CONFIRMATIONS)
             self.assertTrue(why.strip(), name)

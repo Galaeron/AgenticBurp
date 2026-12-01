@@ -215,6 +215,8 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         "ldap_injection", "xpath_injection", "query_language_injection",
         # Header identity trust (authz_reads): a standalone class, no chain rule yet.
         "header_identity_trust",
+        # Workflow circumvention (workflow_misuse): a declared flow's own finding, no rule yet.
+        "workflow_circumvention",
     })
 
     def test_categories_with_no_chain_rule_are_the_known_documented_set(self):
