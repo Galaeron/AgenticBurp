@@ -293,15 +293,20 @@ def make_app(file_base: str | None = None) -> Flask:
     # fixed id is USED authenticated, not just that it was not rotated).
     fixation_sessions: dict[str, str] = {}
 
-    def _fixation_login(rotate: bool):
+    def _fixation_login(rotate: bool, keep_old: bool = False, redirect: bool = True):
         body = request.get_json(silent=True, force=True) or {}
         if body.get("username") != "alice" or body.get("password") != "x":
             return jsonify({"ok": False, "error": "invalid credentials"}), 401
         presented = request.cookies.get("sid")
         sid = _secrets.token_hex(8) if (rotate or not presented) else presented
         fixation_sessions[sid] = "alice"
-        resp = make_response("", 302)
-        resp.headers["Location"] = "/auth/account"
+        if keep_old and presented:
+            # VULNERABLE (F1): a new id is issued, but the presented (attacker-planted)
+            # one stays bound to the account, like session_regenerate_id(false).
+            fixation_sessions[presented] = "alice"
+        resp = make_response("", 302) if redirect else make_response(jsonify({"ok": True}))
+        if redirect:
+            resp.headers["Location"] = "/auth/account"
         resp.set_cookie("sid", sid)  # TP: the presented sid, now authenticated
         return resp
 
@@ -312,6 +317,16 @@ def make_app(file_base: str | None = None) -> Flask:
     @app.route("/auth/login-rotate", methods=["POST"])
     def login_rotate():
         return _fixation_login(rotate=True)  # rotates -> safe
+
+    @app.route("/auth/login-rotate-keep-old", methods=["POST"])
+    def login_rotate_keep_old():
+        return _fixation_login(rotate=True, keep_old=True)  # VULNERABLE: old id not invalidated
+
+    @app.route("/auth/login-rotate-nopage", methods=["POST"])
+    def login_rotate_nopage():
+        # Rotates, but answers JSON with no redirect: /auth/account is not a page the
+        # leg probes, so no page shows the new id authenticated (no positive control).
+        return _fixation_login(rotate=True, redirect=False)
 
     @app.get("/auth/account")
     def fixation_account():

@@ -6,11 +6,17 @@ single-request replay-and-diff shape -- each needs a multi-request FLOW with a
 state boundary. This leg confirms the three that have a clean, deterministic
 oracle, dispatched by the finding's class:
 
-  - session_fixation      -- the session identifier does NOT change across a
-                             SUCCESSFUL login and that pre-auth id alone then
-                             reaches an authenticated page an anonymous request
-                             cannot (an unrotated id without that proof, or after
-                             a failed login, is only a candidate).
+  - session_fixation      -- an attacker-plantable id carries a SUCCESSFUL login:
+                             the pre-auth id is not rotated, or is rotated but the
+                             OLD id is not invalidated (F1), or the login adopts a
+                             made-up id the client chose, in a cookie or in the
+                             URL (F2); that id alone then reaches an authenticated
+                             page an anonymous request cannot. An unrotated or
+                             adopted id without that proof, a failed login or a
+                             URL session id alone is only a candidate. A held
+                             control needs every probe to hold: the new id reaches
+                             the page while the old (F1) and made-up (F2) ids alone
+                             are denied there.
   - weak_password_policy   -- a trivially weak password is ACCEPTED at registration
                              (throwaway account), i.e. no strength policy.
   - username_enumeration   -- a login/reset response DISCRIMINATES a valid account
@@ -46,15 +52,18 @@ from harness import scope_lock
 import json
 import re
 import secrets
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 
 from harness import global_throttle
 from harness.control_outcome import CONTROL_HELD
 from harness.models import Finding, HttpExchange
+from harness.security import redact_session_ids_in_url
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult
+from .auth_fixation_probes import (_cookie, _FixationProbesMixin, _observed_url_session_id,
+                                   _with_url_session_id, _without_url_session_id)
 # ARC-9: these helpers moved verbatim into sibling modules. The names below are what this
 # module's own code reads, or what callers import from it.
 from .auth_sequence_support import (
@@ -68,7 +77,7 @@ from .auth_sequence_support import (
 )
 
 
-class AuthSequenceValidator(Validator):
+class AuthSequenceValidator(_FixationProbesMixin, Validator):
     name = "auth_sequence"
     finding_classes = {
         "session_fixation", "session fixation",
@@ -231,8 +240,10 @@ class AuthSequenceValidator(Validator):
         login must succeed, and the fixed identifier ALONE (no other cookie, no
         captured credential header) must then reach an authenticated page that
         an anonymous request is denied (E3: a healthy denial, not a 5xx or a
-        timeout) -- the planted id is now a logged-in session. Rotation of
-        every pre-login cookie is the negative."""
+        timeout) -- the planted id is now a logged-in session. A rotation alone
+        refutes nothing (a2): F1 replays the OLD id on a page the NEW id is shown
+        to reach, F2 logs in with a made-up id per session cookie, and a URL
+        session id gets the same adoption test (auth_fixation_probes)."""
         fc = "session_fixation"
         method = (exchange.method or "POST").upper()
         async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
@@ -251,7 +262,13 @@ class AuthSequenceValidator(Validator):
             resp = await self._send(client, method, exchange.url, self._headers(exchange, extra),
                                     exchange.request_body)
             post_cookies = _session_cookies(resp.headers.get_list("set-cookie"))
+        url_sid = _observed_url_session_id(
+            exchange.url, urljoin(exchange.url, resp.headers.get("location") or ""),
+            urljoin(exchange.url, (exchange.response_headers or {}).get("Location")
+                    or (exchange.response_headers or {}).get("location") or ""))
         if not pre_cookies and not post_cookies:
+            if url_sid is not None and resp.status_code < 400:
+                return await self._probe_url_adoption(exchange, method, url_sid)
             minted = _login_token(resp) if resp.status_code < 400 else None
             if minted is None:
                 return self._not("no session cookie issued (token-based auth?) -- fixation N/A", fc)
@@ -280,11 +297,8 @@ class AuthSequenceValidator(Validator):
                 f"beforehand -- session fixation N/A", fc)
         # Pre-auth cookies that survive login: re-issued unchanged, or not replaced.
         fixed = {n: v for n, v in pre_cookies.items() if post_cookies.get(n, v) == v}
-        if not fixed:
-            # EFF-1: a held control only when a pre-login id existed and a login that
-            # succeeded replaced it; with no pre-login cookie nothing was rotated.
-            return self._not("session id rotated on login (no fixation)", fc,
-                             CONTROL_HELD if pre_cookies and resp.status_code < 400 else "")
+        if not fixed and resp.status_code >= 400:
+            return self._not("session id rotated on login (no fixation)", fc)
         names = ", ".join(sorted(fixed))
         if resp.status_code >= 400:
             return self._candidate(
@@ -292,48 +306,69 @@ class AuthSequenceValidator(Validator):
                 f"(HTTP {resp.status_code})",
                 f"No authenticated session was established, so an unrotated pre-login id proves "
                 f"nothing about fixation. Retry with working credentials.")
-        proof, failed_control = await self._fixed_id_authenticates(exchange, resp, fixed)
-        if proof is None and failed_control:
-            return self._candidate(
-                f"pre-login session cookie ({names}) survived login and alone reached an authenticated "
-                f"page, but the anonymous control was not a healthy denial",
-                f"Login answered HTTP {resp.status_code}. Presenting only the fixed {names} reached a page "
-                f"showing an authenticated session, but {failed_control}, so the page was not shown to "
-                f"need the session. A 5xx, a timeout or a transport error is not an authorization "
-                f"denial; retry when the target answers normally.")
-        if proof is None:
-            return self._candidate(
-                f"pre-login session cookie ({names}) was not rotated across login, but that id alone "
-                f"never reached an authenticated page",
-                f"Login answered HTTP {resp.status_code}. Presenting only the fixed {names} reached no "
-                f"page showing an authenticated session (a logout control or the account's username) "
-                f"that an anonymous request is denied, so the fixed id is not shown to carry the login.")
-        url, status, denial, fixed_read, anon_read = proof
-        return ValidationResult(
-            self.name, "confirmed", fc, confidence=0.9, confirmed=True,
-            summary=f"Session fixation confirmed: the pre-login {names} survived login and alone "
-                    f"reaches the authenticated {urlsplit(url).path}.",
-            evidence=f"Pre-auth {names} was not rotated by a successful login (HTTP {resp.status_code}). "
-                     f"GET {url} with only that cookie returned an authenticated page (HTTP {status}, a "
-                     f"logout control or the account's username), while the same request with no session "
-                     f"was denied ({denial}): an attacker-planted id becomes a logged-in session."
-        # Ticket 6: the login that kept the id (baseline), the fixed id alone reaching
-        # the page (attack), and the same page denied with no session (control).
-        ).with_artifacts(baseline=resp, attack=fixed_read, controls=[anon_read])
+        # fixation-20261201: every probe that can run runs, and only a probe that saw its
+        # control hold refutes (a2). R20 (an unrotated id), F1 (the old id after a rotation),
+        # F2 (a client-chosen id presented at login) and a URL-carried id.
+        results = []
+        if fixed:
+            results.append(await self._unrotated_id_result(exchange, resp, fixed))
+        elif pre_cookies:
+            results.append(await self._probe_old_id(exchange, resp, pre_cookies, post_cookies))
+        if results and results[0].confirmed:
+            return results[0]
+        if post_cookies:  # F2 runs only when the login itself sets a session cookie
+            issued = set(pre_cookies.values()) | set(post_cookies.values())
+            results.append(await self._probe_adoption(exchange, method, post_cookies, issued))
+        if url_sid is not None and not results[-1].confirmed:
+            results.append(await self._probe_url_adoption(exchange, method, url_sid))
+        return self._combine_fixation(results)
+
+    def _combine_fixation(self, results: list) -> ValidationResult:
+        """Confirm if any probe confirmed; held only when every probe that ran held;
+        otherwise the most informative result that did not hold (a candidate first)."""
+        for r in results:
+            if r.confirmed:
+                return r
+        if all(r.control_outcome == CONTROL_HELD for r in results):
+            return ValidationResult(
+                self.name, "not_confirmed", "session_fixation", confidence=0.0, confirmed=False,
+                summary="; ".join(r.summary.rstrip(".") for r in results) + ".",
+                evidence=" ".join(r.evidence for r in results if r.evidence),
+                control_outcome=CONTROL_HELD)
+        for status in ("inconclusive", "not_confirmed"):
+            for r in results:
+                if r.status == status and r.control_outcome != CONTROL_HELD:
+                    return r
+        return next(r for r in results if r.control_outcome != CONTROL_HELD)
+
+    def _fixation_outcome(self, status: str, summary: str, evidence: str = "", *, held: bool = False,
+                          artifacts: dict | None = None) -> ValidationResult:
+        """The one place a fixation probe's verdict, and its held control, is built."""
+        result = ValidationResult(
+            self.name, status, "session_fixation", confidence={"confirmed": 0.9}.get(status, 0.0),
+            confirmed=status == "confirmed", summary=summary, evidence=evidence or summary,
+            control_outcome=CONTROL_HELD if held and status == "not_confirmed" else "")
+        return result.with_artifacts(**artifacts) if artifacts else result
+
+    async def _send_alone(self, method, url, headers, body=None):
+        """One request in a fresh gated client, so no cookie jar carries over."""
+        async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+                                    follow_redirects=False, verify=False) as client:
+            return await self._send(client, method, url, headers, body)
 
     def _candidate(self, why: str, evidence: str, fc: str = "session_fixation") -> ValidationResult:
         return ValidationResult(self.name, "inconclusive", fc, confidence=0.4, confirmed=False,
                                 summary=f"Candidate only, not confirmed: {why}.", evidence=evidence)
 
-    async def _fixed_id_authenticates(self, exchange, login_resp, fixed: dict
+    async def _fixed_id_authenticates(self, exchange, login_resp, fixed: dict, url_id=None
                                       ) -> tuple[tuple | None, str]:
         """GET-only proof that the fixed cookie(s) carry the login: the login's
         same-origin redirect target, then common account pages, each fetched in
         a fresh client with only the fixed cookie, and an anonymous control.
         Returns ((url, status, denial, fixed-id response, anonymous response), "")
         on proof, else (None, why the first failed anonymous control did not
-        count, or "")."""
-        from urllib.parse import urljoin
+        count, or ""). `url_id` (UrlSessionId, value) carries the id in each
+        target's URL instead (the anonymous control and the returned url drop it)."""
         fields, _ = _parse_body(exchange)
         ukey = _find_key(fields, _USER_KEYS)
         username = str(fields.get(ukey) or "").strip().lower() if ukey else ""
@@ -353,28 +388,28 @@ class AuthSequenceValidator(Validator):
 
         seen, failed = set(), ""
         for url in targets:
+            if url_id is not None:
+                url = _without_url_session_id(url, url_id[0])
             if url in seen:
                 continue
             seen.add(url)
-            async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
-                                        follow_redirects=False, verify=False) as fixed_client:
-                try:
-                    got = await self._send(fixed_client, "GET", url, dict(
-                        headers, Cookie="; ".join(f"{n}={v}" for n, v in fixed.items())), None)
-                except httpx.HTTPError:
-                    continue
+            probe = url if url_id is None else _with_url_session_id(url, *url_id)
+            id_headers = dict(headers, Cookie=_cookie(fixed)) if fixed else dict(headers)
+            try:
+                got = await self._send_alone("GET", probe, id_headers)
+            except httpx.HTTPError:
+                continue
             if not authed(got.status_code, got.text):
                 continue
             # E3: a timeout or an HTTP 500 is not the anonymous request being
             # denied. Only a completed, interpretable denial shows the page needs
             # the session.
-            async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
-                                        follow_redirects=False, verify=False) as anon:
-                try:
-                    anon_got = await self._send(anon, "GET", url, dict(headers), None)
-                except httpx.HTTPError as e:
-                    failed = failed or f"the anonymous control GET {url} failed ({type(e).__name__})"
-                    continue
+            try:
+                anon_got = await self._send_alone("GET", url, dict(headers))
+            except httpx.HTTPError as e:
+                failed = failed or (f"the anonymous control GET {redact_session_ids_in_url(url)} "
+                                    f"failed ({type(e).__name__})")
+                continue
             if authed(anon_got.status_code, anon_got.text):
                 continue  # the same page with no session: public, not the fixed id
             denial = _anonymous_denial(anon_got.status_code, anon_got.text or "",
@@ -382,7 +417,8 @@ class AuthSequenceValidator(Validator):
             if denial:
                 return (url, got.status_code, denial, got, anon_got), ""
             failed = failed or (
-                f"the anonymous control GET {url} answered HTTP {anon_got.status_code}, which is not an "
+                f"the anonymous control GET {redact_session_ids_in_url(url)} answered HTTP "
+                f"{anon_got.status_code}, which is not an "
                 f"authorization denial (only 401/403, a redirect to a login page or a login page is)")
         return None, failed
 
