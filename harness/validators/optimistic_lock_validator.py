@@ -58,10 +58,11 @@ import re
 import secrets
 from urllib.parse import urlsplit
 
-from harness import scope_lock
+from harness import guardrails, scope_lock
 from harness.control_outcome import CONTROL_HELD
 from harness.models import Finding, HttpExchange
 from .base import Validator, ValidationResult
+from .send_failures import attach_guardrail, ceiling_guardrail, refusal_guardrail
 
 log = logging.getLogger(__name__)
 
@@ -172,21 +173,23 @@ class OptimisticLockValidator(Validator):
 
     # -- results -------------------------------------------------------------------
     def _result(self, status, summary, evidence="", *, raw=None, confidence=0.0,
-                control="", limitation="", manual=""):
+                control="", limitation="", manual="", guardrail=None):
         raw = {"cwe": CWE, "check": CHECK_ID, **(raw or {})}
         res = ValidationResult(
             self.name, status, FINDING_CLASS, confidence=confidence,
             confirmed=status == "confirmed", summary=summary, evidence=evidence,
             raw_output=json.dumps(raw, sort_keys=True, default=str), control_outcome=control,
-            manual_verification=manual,
+            manual_verification=manual, guardrail=guardrail,
             limitation=limitation or ("" if status in ("confirmed", "not_confirmed")
                                       else summary[:400]))
         if status == "confirmed":
             res.mechanism_classes = (FINDING_CLASS,)
         return res
 
-    def _skip(self, why, raw=None):
-        return self._result("skipped", f"optimistic_lock: {why}", raw=raw)
+    def _skip(self, why, raw=None, guardrail=None):
+        if isinstance(guardrail, guardrails.Guardrail):
+            guardrail = guardrail.to_dict()
+        return self._result("skipped", f"optimistic_lock: {why}", raw=raw, guardrail=guardrail)
 
     # -- dispatch ------------------------------------------------------------------
     def _refusal(self, exchange: HttpExchange):
@@ -201,20 +204,23 @@ class OptimisticLockValidator(Validator):
                               "nothing was sent")
         gate = run.gate.config
         if not gate.active_enabled:
-            return self._skip("it needs validators.active_enabled; nothing was sent")
+            return self._skip("it needs validators.active_enabled; nothing was sent",
+                              guardrail=guardrails.make("active_disabled"))
         if not gate.allow_mutating_replay:
             return self._skip("the controls and the stale write are state changes; it needs "
-                              "validators.allow_mutating_replay. Nothing was sent")
+                              "validators.allow_mutating_replay. Nothing was sent",
+                              guardrail=guardrails.make("mutating_replay_off"))
         ceiling = run.gate.mutating_headroom(None, self.name)[2]
         if self.name not in (gate.mutating_ceiling_by_check or {}) or ceiling < WRITES_CORE:
             return self._skip(f"the positive control, the stale write and the restore need an "
                               f"explicit validators.mutating_ceiling_by_check.{self.name} >= "
                               f"{WRITES_CORE} ({WRITES_WITH_NO_TOKEN} adds the no-token write; "
-                              f"ceiling is {ceiling}). Nothing was sent")
+                              f"ceiling is {ceiling}). Nothing was sent",
+                              guardrail=ceiling_guardrail(run.gate, None, self.name, WRITES_CORE))
         if not run.scope.in_scope(exchange.url) or (
                 self.allowed_hosts and not scope_lock.host_in_scope(exchange.url,
                                                                     self.allowed_hosts)):
-            return self._skip("the target is out of scope; nothing was sent")
+            return self._skip("the target is out of scope; nothing was sent", guardrail=guardrails.make("scope"))
         from .cross_identity_validator import _auth_signature
         signature = _auth_signature(exchange.request_headers)
         actor = next((s for s in run.sessions.identities()
@@ -346,6 +352,7 @@ class _Attempt:
             decision = gate.authorize(validator_name=self.leg.name, method=self.method,
                                       url=self.url, body=body)
             if not decision.allowed:
+                self.refused_guardrail = refusal_guardrail(decision)   # G2a
                 return decision.reason
         return ""
 
@@ -378,7 +385,7 @@ class _Attempt:
         refused = self._preflight(snapshot, field, v1)
         if refused:
             return leg._skip(f"write preflight refused at {self.where}: {refused}; nothing was "
-                             f"written", raw)
+                             f"written", raw, guardrail=getattr(self, "refused_guardrail", None))
         tag = secrets.token_hex(3)
         marks = {"positive": f"agb-ol-{tag}-p", "attack": f"agb-ol-{tag}-a",
                  "no_token": f"agb-ol-{tag}-n"}
@@ -389,7 +396,11 @@ class _Attempt:
             restored = await self._restore(snapshot, field, original)
         raw |= {"steps": self.steps, "restored": restored,
                 "left_changed": self.left or None}
-        return self._finish(verdict, restored, raw)
+        result = self._finish(verdict, restored, raw)
+        if (self.steps.get("no_token") or {}).get("reason") == "ceiling below 4":   # G2a: a partial run
+            attach_guardrail(result, ceiling_guardrail(leg.run_context.gate, self.case_ref, leg.name,
+                                                       WRITES_WITH_NO_TOKEN), "the no-token write")
+        return result
 
     async def _steps(self, snapshot, field, v1, marks, no_token_paid, raw):
         # 1. Positive control: the current version V1 is accepted and moves to V2.

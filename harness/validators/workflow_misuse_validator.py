@@ -49,6 +49,7 @@ import logging
 import secrets
 from dataclasses import dataclass, field, replace
 
+from harness import guardrails
 from harness.models import Finding, HttpExchange
 from harness.workflow_engine import (
     Extractor, ExtractorKind, StepStatus, Workflow, WorkflowResult, WorkflowStep,
@@ -186,6 +187,7 @@ class MisuseReport:
     reason: str = ""
     cases: list[CaseRecord] = field(default_factory=list)
     verdicts: list[Verdict] = field(default_factory=list)
+    guardrail: dict | None = None    # G2a: the first guardrail that held the block or a case
 
     @property
     def sends(self) -> int:
@@ -199,7 +201,7 @@ class MisuseReport:
         return {"workflow_id": self.workflow_id, "leg": LEG, "available": self.available,
                 "reason": self.reason, "sends": self.sends, "writes": self.writes,
                 "cases": [c.to_dict() for c in self.cases],
-                "verdicts": [v.to_dict() for v in self.verdicts]}
+                "verdicts": [v.to_dict() for v in self.verdicts], "guardrail": self.guardrail}
 
 
 # -- gates -------------------------------------------------------------------------------
@@ -225,6 +227,28 @@ def gate_refusal(run_context, enabled: bool) -> str:
         return ("it needs an explicit validators.mutating_ceiling_by_check.workflow_misuse "
                 "(the writes of one case: its steps and cleanup steps)")
     return ""
+
+
+def gate_guardrail(run_context, enabled: bool) -> dict | None:
+    """G2a: the guardrail behind gate_refusal (None when it names none)."""
+    gate = getattr(getattr(run_context, "gate", None), "config", None)
+    g = (guardrails.make("check_disabled", check=LEG) if not enabled else
+         None if gate is None else
+         guardrails.make("active_disabled") if not gate.active_enabled else
+         guardrails.make("mutating_replay_off") if not gate.allow_mutating_replay else
+         guardrails.make("ceiling_missing", check=LEG, required=1)
+         if LEG not in (gate.mutating_ceiling_by_check or {}) else None)
+    return g.to_dict() if g else None
+
+
+def _note(run_context, workflow: Workflow, guardrail: dict | None, reason: str) -> None:
+    """G2a: a misuse block or case a guardrail held, in the run's handoff."""
+    if guardrail and run_context is not None:
+        from harness import run_handoff
+        first = workflow.steps[0] if workflow.steps else None
+        run_handoff.note_guardrail(run_context, method=getattr(first, "method", "POST"),
+                                   url=getattr(first, "url_template", ""), capability=LEG,
+                                   guardrail=guardrail, reason=reason)
 
 
 # -- the runner --------------------------------------------------------------------------
@@ -304,6 +328,9 @@ class _Runner:
         if need > self.ceiling:
             record.note = (f"not run: the case makes up to {need} writes and "
                            f"mutating_ceiling_by_check.workflow_misuse is {self.ceiling}")
+            held = guardrails.make("ceiling_too_low", check=LEG, required=need).to_dict()
+            self.report.guardrail = self.report.guardrail or held
+            _note(self.ctx, self.wf, held, record.note)
             self.report.cases.append(record)
             return record
         record.case_ref = f"{LEG}:{self.wf.id}:{label}:{secrets.token_hex(4)}"
@@ -604,6 +631,8 @@ async def run_workflow_misuse(workflow: Workflow, run_context, *, enabled: bool)
     why = gate_refusal(run_context, enabled)
     if why:
         report.reason = f"not run: {why}; nothing was sent"
+        report.guardrail = gate_guardrail(run_context, enabled)
+        _note(run_context, workflow, report.guardrail, report.reason)
         return report
     return await _Runner(workflow, run_context).run()
 

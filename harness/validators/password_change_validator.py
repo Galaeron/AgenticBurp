@@ -22,9 +22,10 @@ import re
 import secrets
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from harness import scope_lock
+from harness import guardrails, scope_lock
 from harness.models import Finding, HttpExchange
 from .base import Validator, ValidationResult
+from .send_failures import ceiling_guardrail
 
 FINDING_CLASS = "session_after_password_change"
 
@@ -78,15 +79,17 @@ class PasswordChangeSessionValidator(Validator):
         return ((super().applies(finding, exchange) or _is_class(low))
                 and change_shape(exchange) is not None)
 
-    def _result(self, status, summary, evidence="", *, confidence=0.0, raw=None, limitation=""):
+    def _result(self, status, summary, evidence="", *, confidence=0.0, raw=None, limitation="",
+                guardrail=None):
         return ValidationResult(
             self.name, status, FINDING_CLASS, confidence=confidence,
             confirmed=status == "confirmed", summary=summary, evidence=evidence,
             raw_output=json.dumps(raw) if raw is not None else "", limitation=limitation,
-            mechanism_classes=(FINDING_CLASS,) if status == "confirmed" else ())
+            mechanism_classes=(FINDING_CLASS,) if status == "confirmed" else (),
+            guardrail=guardrail.to_dict() if guardrail else None)
 
-    def _skip(self, why):
-        return self._result("skipped", why)
+    def _skip(self, why, guardrail=None):
+        return self._result("skipped", why, guardrail=guardrail)
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         from harness.run_context import ScopePolicy
@@ -95,19 +98,19 @@ class PasswordChangeSessionValidator(Validator):
         if run is None:
             return self._skip("the password-change check needs a run context (run-owned identities)")
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
-            return self._skip(f"host {urlsplit(exchange.url).hostname!r} out of scope")
+            return self._skip(f"host {urlsplit(exchange.url).hostname!r} out of scope", guardrails.make("scope"))
         shape = change_shape(exchange)
         if shape is None:
             return self._skip("no captured change-password request (current and new password fields)")
         gate = run.gate
         if not gate.config.allow_mutating_replay:
             return self._skip("the password change is a write; needs validators.allow_mutating_replay. "
-                              "Nothing was sent")
+                              "Nothing was sent", guardrails.make("mutating_replay_off"))
         _, _, ceiling = gate.mutating_headroom(None, self.name)
         if ceiling < 2:
             return self._skip(f"the change and its restore need 2 writes "
                               f"(validators.mutating_ceiling_by_check.{self.name} >= 2; ceiling is "
-                              f"{ceiling}). Nothing was sent")
+                              f"{ceiling}). Nothing was sent", ceiling_guardrail(gate, None, self.name, 2))
         origin = ScopePolicy.origin_of(exchange.url)
         login = next((l for l in owned_logins(run) if ScopePolicy.origin_of(l.url) == origin), None)
         if login is None:

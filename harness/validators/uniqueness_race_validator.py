@@ -46,7 +46,9 @@ import logging
 import re
 import secrets
 
+from harness import guardrails
 from harness.models import Finding, HttpExchange
+from .send_failures import burst_guardrail, ceiling_guardrail, refusal_guardrail
 from .cross_identity_validator import _auth_signature, _source_identity
 from .write_integrity_support import (
     _absent, _Case, _ends_with_id, _field_of, _flat, _ID_KEYS, _item_url, _json_object,
@@ -129,8 +131,11 @@ class UniquenessRaceValidator(WriteIntegrityValidator):
         # The class is the harness's, never the label that routed the finding here.
         return super()._result(status, LEG, summary, **kw)
 
-    def _skip(self, fc: str, why: str):
-        return self._result("skipped", fc, f"uniqueness_race: {why}; nothing was written")
+    def _skip(self, fc: str, why: str, guardrail=None):
+        if isinstance(guardrail, guardrails.Guardrail):
+            guardrail = guardrail.to_dict()
+        return self._result("skipped", fc, f"uniqueness_race: {why}; nothing was written",
+                            guardrail=guardrail)
 
     # -- gates ---------------------------------------------------------------------
 
@@ -155,12 +160,14 @@ class UniquenessRaceValidator(WriteIntegrityValidator):
         cfg = getattr(self.run_context, "config", None) or {}
         return (cfg.get("validators") or {}) if isinstance(cfg, dict) else {}
 
-    def _refuse(self, case: _Case) -> str:
+    def _refuse(self, case: _Case) -> tuple[str, dict | None]:
+        """(why not, the guardrail behind it (G2a), or None); ("", None) when the case may run."""
         run = self.run_context
         gate = run.gate.config
         if self.name not in (gate.mutating_ceiling_by_check or {}):
             return ("it needs an explicit validators.mutating_ceiling_by_check.uniqueness_race "
-                    "(two control creates, N concurrent creates and their deletes)")
+                    "(two control creates, N concurrent creates and their deletes)",
+                    guardrails.make("ceiling_missing", check=self.name, required=1).to_dict())
         if not self._restore_route(case.exchange.url):
             why = self._registration_domain_ok(case)
             if why:
@@ -168,15 +175,15 @@ class UniquenessRaceValidator(WriteIntegrityValidator):
                 return (f"no restore path is known for objects created at "
                         f"{normalize_path(case.exchange.url)} (needs DELETE "
                         f"{normalize_path(_item_url(case.exchange.url, '1'))} in the route inventory or "
-                        f"validators.write_integrity.restore_routes), so the attack is NOT sent; {why}")
+                        f"validators.write_integrity.restore_routes), so the attack is NOT sent; {why}", None)
             case.unrestorable = True
         for verb, url in (("POST", case.exchange.url),) + (
                 () if case.unrestorable else (("DELETE", _item_url(case.exchange.url, "1")),)):
             decision = run.gate.authorize(validator_name=self.name, method=verb, url=url,
                                           body=json.dumps(case.body) if verb == "POST" else None)
             if not decision.allowed:
-                return f"{verb} preflight refused: {decision.reason}"
-        return ""
+                return f"{verb} preflight refused: {decision.reason}", refusal_guardrail(decision)
+        return "", None
 
     def _fresh(self, case: _Case, label: str) -> tuple[dict, str, str]:
         """(body, unique key, its fresh value) of one fresh create."""
@@ -196,12 +203,13 @@ class UniquenessRaceValidator(WriteIntegrityValidator):
         gate = run.gate.config
         if not self.allow_writes or not gate.active_enabled or not gate.allow_mutating_replay:
             return self._skip(fc, "it runs only with validators.active_enabled and "
-                                  "validators.allow_mutating_replay on")
+                                  "validators.allow_mutating_replay on",
+                              guardrails.make("mutating_replay_off" if gate.active_enabled else "active_disabled"))
         why = candidate_shape(exchange)
         if why:
             return self._skip(fc, why)
         if not run.scope.in_scope(exchange.url):
-            return self._skip(fc, "the target is out of scope")
+            return self._skip(fc, "the target is out of scope", guardrails.make("scope"))
         from harness.security import is_identity_credential_header
         idents = _run_identities(run)
         signature = _auth_signature(exchange.request_headers)
@@ -215,22 +223,24 @@ class UniquenessRaceValidator(WriteIntegrityValidator):
         case_ref = finding.finding_id or finding.case_id or "uniqueness-race-" + secrets.token_hex(8)
         case = _Case(finding, exchange, "uniqueness_race", case_ref, actor, idents, headers,
                      _json_object(exchange.request_body))
-        refusal = self._refuse(case)
+        refusal, held = self._refuse(case)
         if refusal:
-            return self._skip(fc, refusal)
+            return self._skip(fc, refusal, held)
         decision = run.gate.authorize_burst(validator_name=self.name, method="POST", url=exchange.url,
                                             requested_burst_size=self.burst_size,
                                             body=json.dumps(case.body))
         copies = int(decision.allowed_burst_size or 0) if decision.allowed else 0
         if copies < 2:
             return self._skip(fc, "the concurrent creates need validators.max_burst_size >= 2 ("
-                                  + (decision.reason if not decision.allowed else f"allowed {copies}") + ")")
+                                  + (decision.reason if not decision.allowed else f"allowed {copies}") + ")",
+                              burst_guardrail(decision, self.burst_size))
         per = 1 if case.unrestorable else 2
         headroom, _u, ceiling = run.gate.mutating_headroom(case_ref, self.name)
         copies = min(copies, (headroom - 2 * per) // per)
         if copies < 2:
             return self._skip(fc, f"the ceiling {ceiling} does not pay for two control creates, a "
-                                  f"burst of two and their deletes ({4 * per} mutating sends)")
+                                  f"burst of two and their deletes ({4 * per} mutating sends)",
+                              ceiling_guardrail(run.gate, case_ref, self.name, 4 * per))
         return await self._run(case, copies)
 
     async def _list(self, case: _Case, *, cleanup: bool = False):

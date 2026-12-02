@@ -31,7 +31,7 @@ GETs, so it respects max_mutating_requests_per_finding. Scope-gated; the mutatin
 send is routed through the safety gate (needs validators.allow_mutating_replay).
 """
 from __future__ import annotations
-from harness import scope_lock
+from harness import guardrails, scope_lock
 
 import json
 import re
@@ -45,6 +45,7 @@ from harness.models import Finding, HttpExchange, request_body_is_placeholder
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult
 from . import body_encoding, encoding_parity
+from .send_failures import ceiling_guardrail, refusal_guardrail
 from harness.validators.sqlmap import _looks_like_json, _content_type_of
 
 # Canonical privilege/authority fields to inject. value = the privileged value.
@@ -181,8 +182,10 @@ class SequenceValidator(Validator):
         kind, _ = self._parse_body(exchange)
         return kind is not None
 
-    def _skip(self, why: str) -> ValidationResult:
-        return ValidationResult(self.name, "skipped", "mass_assignment", summary=why)
+    def _skip(self, why: str, guardrail=None) -> ValidationResult:
+        if isinstance(guardrail, guardrails.Guardrail):
+            guardrail = guardrail.to_dict()
+        return ValidationResult(self.name, "skipped", "mass_assignment", summary=why, guardrail=guardrail)
 
     def _not_confirmed(self, why: str, control_outcome: str = "") -> ValidationResult:
         # EFF-1: control_outcome stays "" (unknown) unless the caller observed the
@@ -222,7 +225,7 @@ class SequenceValidator(Validator):
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
-            return self._skip(f"host {host!r} out of scope")
+            return self._skip(f"host {host!r} out of scope", guardrails.make("scope"))
         method = (exchange.method or "").upper()
         if needs_read_body(exchange):
             return await self.validate_from_read(exchange)
@@ -284,7 +287,8 @@ class SequenceValidator(Validator):
                     await client.request(method, exchange.url, headers=headers,
                                          content=self._encode(kind, {**base_body, **cands}))
                 except SafetyGateBlocked as e:
-                    return self._skip(f"mutating replay not authorized: {e.decision.reason}")
+                    return self._skip(f"mutating replay not authorized: {e.decision.reason}",
+                                      refusal_guardrail(e.decision))
                 # 3. verify read (B): independent GET -- did any field persist (at any depth)?
                 v_status, after = await self._get_json(client, exchange.url, headers)
                 if not isinstance(after, dict):
@@ -360,19 +364,19 @@ class SequenceValidator(Validator):
         method, url = (exchange.method or "").upper(), exchange.url
         path = normalize_path(url)
         if self.allowed_hosts and not scope_lock.host_in_scope(url, self.allowed_hosts):
-            return self._skip(f"host {urlsplit(url).hostname!r} out of scope")
+            return self._skip(f"host {urlsplit(url).hostname!r} out of scope", guardrails.make("scope"))
         gate = get_default_gate()
         _, _, ceiling = gate.mutating_headroom(None, self.name)
         if ceiling < 2:
             return self._skip(f"a write built from the read and its restore need 2 mutating sends "
                               f"(validators.mutating_ceiling_by_check.sequence >= 2; ceiling is {ceiling}); "
-                              f"nothing was written")
+                              f"nothing was written", ceiling_guardrail(gate, None, self.name, 2))
         headers = {k: v for k, v in (exchange.request_headers or {}).items()
                    if k.lower() not in ("content-length", "host", "content-type")}
         headers["Content-Type"] = "application/json"
         read_headers = {k: v for k, v in headers.items() if k.lower() != "content-type"}
         wrote = after_doc = restored = check_doc = alt = None
-        attempted, failure, cancelled = False, "", False
+        attempted, failure, cancelled, held = False, "", False, None
         try:
             async with GatedAsyncClient(gate, self.name, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
@@ -394,7 +398,7 @@ class SequenceValidator(Validator):
                                               body=json.dumps(body))
                     if not decision.allowed:
                         return self._skip(f"write/restore preflight refused: {decision.reason}; "
-                                          f"nothing was written")
+                                          f"nothing was written", refusal_guardrail(decision))
 
                 async def restore():
                     nonlocal restored, check_doc
@@ -423,6 +427,7 @@ class SequenceValidator(Validator):
                 except SafetyGateBlocked as e:
                     attempted = wrote is not None
                     failure = f"write not authorized: {e.decision.reason}"
+                    held = refusal_guardrail(e.decision)
                 except asyncio.CancelledError:
                     cancelled = True
                 except Exception as e:
@@ -473,7 +478,7 @@ class SequenceValidator(Validator):
         if cancelled:
             raise asyncio.CancelledError
         if wrote is None:
-            return self._skip(f"mutating replay not authorized ({failure}); nothing was written")
+            return self._skip(f"mutating replay not authorized ({failure}); nothing was written", held)
         stored = read_object(after_doc) or {}
         flipped = self._flipped(after_doc, cands, original)
         if alt is not None:

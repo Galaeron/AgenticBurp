@@ -27,8 +27,8 @@ logic (authorization_boundary_compare):
   - not_confirmed (deterministic REJECT) -> every other identity AND anon were
                  denied: the control held. The orchestrator downgrades the
                  single-exchange hypothesis (mirroring access_control_gate).
-  - skipped    -> no identities configured, out of scope, or a write while
-                 mutating replay is off.
+  - skipped    -> no identities configured, out of scope, or a write while mutating replay is off
+                 (a guardrail's skip names it in `guardrail`, G2a).
 
 Write leg (B1-T2, PUT/PATCH/DELETE): only with validators.allow_mutating_replay
 and the run's safety gate. Owner baseline read, one write as a non-privileged
@@ -49,12 +49,11 @@ undeclared/shared object is a `supported` lead. Not restored: a server that
 scopes the write to the SESSION user changes the writer's own record, which this
 leg cannot locate; that case is reported in the not_confirmed summary.
 
-Off by default: gated by validators.cross_identity.enabled AND
-validators.active_enabled (it sends live requests), and scoped to
-server.allowed_hosts. Reads are GET-only; writes need the mutating gate.
+Off by default: gated by validators.cross_identity.enabled AND validators.active_enabled (it sends
+live requests), and scoped to server.allowed_hosts. Reads are GET-only; writes need the mutating gate.
 """
 from __future__ import annotations
-from harness import scope_lock
+from harness import guardrails, scope_lock
 import re
 import asyncio
 import json
@@ -65,10 +64,8 @@ from dataclasses import dataclass
 from urllib.parse import urlparse, parse_qs
 
 log = logging.getLogger(__name__)
-from . import authz_id_variants as _id_variants  # check 3: duplicated/retyped ids
-from harness import access_control_gate
-from harness import identity_compare
-from harness import identity_headers
+from . import authz_id_variants as _id_variants, send_failures  # check 3: duplicated/retyped ids
+from harness import access_control_gate, identity_compare, identity_headers
 from harness.models import Finding, HttpExchange
 from .base import Validator, ValidationResult
 
@@ -590,14 +587,14 @@ class CrossIdentityValidator(Validator):
             return None
         return probe
 
-    def _skip(self, fc: str, why: str) -> ValidationResult:
-        return ValidationResult(validator=self.name, status="skipped", finding_class=fc, summary=why)
+    def _skip(self, fc: str, why: str, g=None) -> ValidationResult:  # g: G2a guardrail dict
+        return ValidationResult(validator=self.name, status="skipped", finding_class=fc, summary=why, guardrail=g)
 
-    def _blocked(self, fc: str, why: str, evidence: str = "") -> ValidationResult:
+    def _blocked(self, fc: str, why: str, evidence: str = "", g=None) -> ValidationResult:
         """The access-control check was refused or never sent (R10). Not a negative:
         no control_outcome, so it is never read as a held control."""
         return ValidationResult(validator=self.name, status="blocked", finding_class=fc,
-                                confidence=0.0, confirmed=False, summary=why, evidence=evidence)
+                                confidence=0.0, confirmed=False, summary=why, evidence=evidence, guardrail=g)
 
     def _ownership_decision(self, principal, url: str):
         """WL-04 ownership gate: what the declared/observed ownership of the object
@@ -865,20 +862,23 @@ class CrossIdentityValidator(Validator):
             # those that call validate() without applies().
             return self._skip(fc, "Write authorization skipped: this validator was not built with "
                                   "mutating replay permission (validators.allow_mutating_replay) "
-                                  "or, for DELETE, a delete_restore_method=PUT contract")
+                                  "or, for DELETE, a delete_restore_method=PUT contract",
+                              None if self.allow_writes else guardrails.make("mutating_replay_off").to_dict())
         if run is None:
             return self._skip(fc, "Write authorization requires a run transport and registered sessions")
         if not run.gate.config.active_enabled or not run.gate.config.allow_mutating_replay:
-            return self._skip(fc, "Write authorization skipped: mutating replay permission is off")
+            return self._skip(fc, "Write authorization skipped: mutating replay permission is off", guardrails.make(
+                "mutating_replay_off" if run.gate.config.active_enabled else "active_disabled").to_dict())
         if not run.scope.in_scope(exchange.url) or not self.shape_applies(exchange):
-            return self._skip(fc, "Write authorization requires an in-scope object reference")
+            return self._skip(fc, "Write authorization requires an in-scope object reference",
+                              None if run.scope.in_scope(exchange.url) else guardrails.make("scope").to_dict())
         # Refuse before changing anything when known ceilings cannot pay for undo.
         case_ref = finding.finding_id or finding.case_id or "write-authz-" + secrets.token_hex(8)
         headroom, _, _ = run.gate.mutating_headroom(case_ref, self.name)
         if headroom < 2 or (run.budget.remaining is not None and run.budget.remaining < 6):
             return self._skip(fc, "Write and verified restore need two mutating sends for this case "
                                   "(validators.mutating_ceiling_by_check.cross_identity >= 2) and "
-                                  "six request slots; nothing was written")
+                                  "six request slots; nothing was written", None if headroom >= 2 else send_failures.ceiling_guardrail(run.gate, case_ref, self.name, 2).to_dict())  # noqa: E501
         idents = self._run_identities(urlparse(exchange.url).hostname or "")
         source = _source_identity(idents, _auth_signature(exchange.request_headers))
         fact = self.ownership.lookup(self._object_ref(exchange.url), method) if self.ownership else None
@@ -1001,7 +1001,7 @@ class CrossIdentityValidator(Validator):
             decision = run.gate.authorize(validator_name=self.name, method=verb,
                                           url=exchange.url, body=json.dumps(body))
             if not decision.allowed:
-                return self._skip(fc, "Write/restore preflight refused: " + decision.reason)
+                return self._skip(fc, "Write/restore preflight refused: " + decision.reason, send_failures.refusal_guardrail(decision))  # noqa: E501
 
         def matches_original(obj) -> bool:
             # The whole object minus volatile keys (timestamps, versions, etags the
@@ -1189,9 +1189,9 @@ class CrossIdentityValidator(Validator):
             return self._skip(fc, "cross-identity replay is GET-only (safe); a mutating request is not replayed here")
         host = urlparse(exchange.url).hostname or ""
         if self.run_context is not None and not self.run_context.scope.in_scope(exchange.url):
-            return self._skip(fc, f"host {host!r} is outside the run scope")
+            return self._skip(fc, f"host {host!r} is outside the run scope", guardrails.make("scope").to_dict())
         if self.run_context is None and self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
-            return self._skip(fc, f"host {host!r} is outside server.allowed_hosts scope")
+            return self._skip(fc, f"host {host!r} is outside server.allowed_hosts scope", guardrails.make("scope").to_dict())
         object_scoped = has_object_identifier(exchange.url)
         function_level = not object_scoped and is_admin_namespaced(exchange.url)
         if not object_scoped and not function_level:
@@ -1236,7 +1236,7 @@ class CrossIdentityValidator(Validator):
             return self._blocked(
                 fc, f"cross-identity access control NOT tested: the anonymous baseline request was "
                     f"not sent ({self._unsent_reason(anon)}); a refused request is not evidence "
-                    f"that the control held",
+                    f"that the control held", g=guardrails.from_outcome(anon),
                 evidence=f"No response was obtained for {exchange.url}; this is not a negative result.")
 
         # Function-level authorization (BFLA): an admin-namespaced function reached

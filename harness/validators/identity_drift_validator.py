@@ -72,9 +72,10 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
-from harness import scope_lock
+from harness import guardrails, scope_lock
 from harness.models import Finding, HttpExchange
 from .base import Validator, ValidationResult
+from .send_failures import ceiling_guardrail
 
 log = logging.getLogger(__name__)
 
@@ -353,7 +354,12 @@ def account_key(body: str) -> str:
 
 
 class _Stop(Exception):
-    """A throttle or a refused send: the leg stops sending."""
+    """A throttle or a refused send: the leg stops sending. `guardrail` (G2a): the
+    guardrail that stopped it, when one did."""
+
+    def __init__(self, why, guardrail=None):
+        super().__init__(why)
+        self.guardrail = guardrail
 
 
 @dataclass
@@ -399,7 +405,7 @@ class IdentityDriftValidator(Validator):
     # -- results ---------------------------------------------------------------------
 
     def _result(self, status, summary, evidence="", *, raw=None, confidence=0.0, limitation="",
-                control="", manual=""):
+                control="", manual="", guardrail=None):
         follow = ("Not covered, needs_follow_up (a mail sink, backlog WG-5): "
                   + ", ".join(NEEDS_FOLLOW_UP) + ".")
         raw = dict(raw or {}) | {"needs_follow_up": list(NEEDS_FOLLOW_UP), "cwe": CWE}
@@ -410,10 +416,11 @@ class IdentityDriftValidator(Validator):
             raw_output=json.dumps(raw), limitation=limitation or (
                 summary[:400] if status not in ("confirmed", "not_confirmed") else ""),
             control_outcome=control, manual_verification=manual,
-            mechanism_classes=(FINDING_CLASS,) if status == "confirmed" else ())
+            mechanism_classes=(FINDING_CLASS,) if status == "confirmed" else (),
+            guardrail=guardrail.to_dict() if isinstance(guardrail, guardrails.Guardrail) else guardrail)
 
-    def _skip(self, why):
-        return self._result("skipped", f"identity_drift: {why}; nothing was sent")
+    def _skip(self, why, guardrail=None):
+        return self._result("skipped", f"identity_drift: {why}; nothing was sent", guardrail=guardrail)
 
     # -- entry -----------------------------------------------------------------------
 
@@ -424,10 +431,10 @@ class IdentityDriftValidator(Validator):
             return self._skip("it needs the run's transport and run-owned identities")
         cfg = run.gate.config
         if not cfg.active_enabled:
-            return self._skip("it runs only with validators.active_enabled")
+            return self._skip("it runs only with validators.active_enabled", guardrails.make("active_disabled"))
         if not run.scope.in_scope(exchange.url) or (
                 self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts)):
-            return self._skip("the target is out of scope")
+            return self._skip("the target is out of scope", guardrails.make("scope"))
         origin = ScopePolicy.origin_of(exchange.url)
         logins = email_logins(run, origin)
         captured = registration_shape(exchange)
@@ -439,7 +446,7 @@ class IdentityDriftValidator(Validator):
                               "field is an email address; none is configured at this origin")
         if login.method not in ("GET", "HEAD") and not cfg.allow_mutating_replay:
             return self._skip(f"the declared login is a {login.method}, which the gate admits only "
-                              "with validators.allow_mutating_replay")
+                              "with validators.allow_mutating_replay", guardrails.make("mutating_replay_off"))
         address = str(login.fields.get(login.user_key))
         variants = derive_variants(address, self.max_variants)
         if not variants:
@@ -447,7 +454,8 @@ class IdentityDriftValidator(Validator):
         budget = run.gate.authorize_burst(validator_name=self.name, method=login.method,
                                           url=login.url, requested_burst_size=len(variants) * 4)
         if not budget.allowed:
-            return self._skip(f"failed logins not authorized by the safety gate: {budget.reason}")
+            return self._skip(f"failed logins not authorized by the safety gate: {budget.reason}",
+                              guardrails.from_authorization(budget))
         case = _Case(login, address, login.password, f"{self.name}:{secrets.token_hex(6)}",
                      budget.allowed_burst_size)
         try:
@@ -457,7 +465,7 @@ class IdentityDriftValidator(Validator):
             return self._result(
                 "inconclusive", f"Identity-drift check stopped for run identity {login.label!r}: "
                 f"{stop}." + (f" {left}" if left else ""), raw=self._raw(case),
-                limitation=f"{stop}. {left}".strip())
+                limitation=f"{stop}. {left}".strip(), guardrail=stop.guardrail)
         finally:
             self._record_residue(case)
 
@@ -468,7 +476,8 @@ class IdentityDriftValidator(Validator):
             method, url, capability=self.name, headers=dict(headers or {}), body=body,
             case_ref=case.case_ref if write else "")
         if not getattr(outcome, "executed", False) or not outcome.ok or outcome.status is None:
-            raise _Stop(f"a send was refused or failed ({outcome.outcome or outcome.error or 'not sent'})")
+            raise _Stop(f"a send was refused or failed ({outcome.outcome or outcome.error or 'not sent'})",
+                        guardrails.from_outcome(outcome))
         case.sends += 1
         if _throttled(outcome):
             raise _Stop(f"HTTP {outcome.status} with a throttle or lockout signal; nothing more was sent")
@@ -480,7 +489,8 @@ class IdentityDriftValidator(Validator):
         """The account key the login (address, password) selects, "" when it selects none."""
         if may_fail:
             if case.failures_left <= 0:
-                raise _Stop("the failed-login budget (validators.max_burst_size) is spent")
+                raise _Stop("the failed-login budget (validators.max_burst_size) is spent",
+                            guardrails.make("burst_limit", reason="the failed-login budget is spent"))
         login = case.login
         fields = dict(login.fields)
         fields[login.user_key], fields[login.pass_key] = address, password
@@ -544,8 +554,19 @@ class IdentityDriftValidator(Validator):
                 "inconclusive", f"Identity-drift phase B unavailable for run identity {label!r}: "
                 f"{why_b}; no registration was sent. Phase A observed {len(equivalent)} of "
                 f"{len(case.observations)} variant(s) selecting the identity's own principal "
-                f"(an observation, not a finding).", evidence_a, raw=self._raw(case))
+                f"(an observation, not a finding).", evidence_a, raw=self._raw(case),
+                guardrail=self._phase_b_guardrail(case))
         return await self._phase_b(case, exchange, variants, evidence_a)
+
+    def _phase_b_guardrail(self, case):
+        """G2a: the guardrail behind a phase-B refusal (None for a non-guardrail reason)."""
+        cfg = self.run_context.gate.config
+        if not cfg.allow_mutating_replay:
+            return guardrails.make("mutating_replay_off", reason="registration is a write")
+        if (self.name not in (cfg.mutating_ceiling_by_check or {}) or
+                self.run_context.gate.mutating_headroom(case.case_ref, self.name)[0] < MIN_CEILING):
+            return ceiling_guardrail(self.run_context.gate, case.case_ref, self.name, MIN_CEILING)
+        return None
 
     def _phase_b_refusal(self, case, exchange) -> str:
         cfg = self.run_context.gate.config
@@ -587,7 +608,10 @@ class IdentityDriftValidator(Validator):
                 "inconclusive", f"Identity-drift phase B unavailable for run identity {label!r}: "
                 f"the ceiling leaves no write for a variant after the positive control"
                 + (" and the reserved restore" if change else "") + "; no registration was sent.",
-                evidence_a, raw=self._raw(case))
+                evidence_a, raw=self._raw(case),
+                guardrail=ceiling_guardrail(self.run_context.gate, case.case_ref, self.name,
+                                            2 + (1 if change else 0))
+                if room < 1 else None)
         how = case.shape.how
         # Positive control: a fresh unique address registers and logs in as a new principal.
         fresh = f"agb{secrets.token_hex(5)}@{domain}"

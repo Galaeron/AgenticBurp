@@ -59,10 +59,11 @@ from dataclasses import dataclass
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from harness import graphql_document as gql
-from harness import identity_compare, scope_lock
+from harness import guardrails, identity_compare, scope_lock
 from harness.models import Finding, HttpExchange
 from .authz_id_variants import SendBudget
 from .base import ValidationResult, Validator
+from .send_failures import attach_guardrail, ceiling_guardrail
 
 NAME = "graphql_authz"
 CHECKS = ("replay", "id_swap", "alias_batch")
@@ -295,15 +296,16 @@ class GraphQLAuthzValidator(Validator):
 
     # -- results -------------------------------------------------------------------
     def _result(self, status, summary, *, evidence="", raw=None, confidence=0.0,
-                control="", limitation=""):
+                control="", limitation="", guardrail=None):
         return ValidationResult(
             self.name, status, "idor", confidence=confidence, confirmed=status == "confirmed",
             summary=summary, evidence=evidence, raw_output=json.dumps(raw or {}, sort_keys=True),
             control_outcome=control, limitation=limitation,
+            guardrail=guardrail.to_dict() if guardrail else None,
             mechanism_classes=("idor",) if status == "confirmed" else ())
 
-    def _skip(self, why: str) -> ValidationResult:
-        return self._result("skipped", why + "; nothing was sent", limitation=why)
+    def _skip(self, why: str, guardrail=None) -> ValidationResult:
+        return self._result("skipped", why + "; nothing was sent", limitation=why, guardrail=guardrail)
 
     # -- sends ---------------------------------------------------------------------
     def _request(self, text: str, variables: dict) -> tuple[str, str, str | None]:
@@ -365,6 +367,7 @@ class GraphQLAuthzValidator(Validator):
             case_ref=self._case, max_redirects=0)
         if not out.executed:
             self._refused.append(out.error or out.outcome)
+            self._held = self._held or guardrails.from_outcome(out)   # G2a: the first guardrail met
             return None
         return out
 
@@ -376,11 +379,13 @@ class GraphQLAuthzValidator(Validator):
         if run is None:
             return self._skip("the GraphQL authorization checks need a run context")
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
-            return self._skip(f"host {urlsplit(exchange.url).hostname!r} out of scope")
+            return self._skip(f"host {urlsplit(exchange.url).hostname!r} out of scope", guardrails.make("scope"))
         if self.settings.get("enabled") is not True:
-            return self._skip("validators.graphql_authz.enabled is off")
+            return self._skip("validators.graphql_authz.enabled is off",
+                              guardrails.make("check_disabled", check=self.name))
         if not run.gate.config.active_enabled:
-            return self._skip("the GraphQL authorization checks need validators.active_enabled")
+            return self._skip("the GraphQL authorization checks need validators.active_enabled",
+                              guardrails.make("active_disabled"))
         req, why = captured_request(exchange)
         if req is None:
             return self._skip(f"not a GraphQL request this leg replays: {why}")
@@ -405,18 +410,22 @@ class GraphQLAuthzValidator(Validator):
             method, url, body = self._request(req.query, req.variables)
             tier = run.gate.classify(method, body=body, url=url, validator_name=self.name)
             if tier == ActionRiskTier.HARD_DENIED:
-                return self._skip("the captured query matches a hard-denied pattern")
+                return self._skip("the captured query matches a hard-denied pattern", guardrails.make("hard_deny"))
             if tier != ActionRiskTier.SAFE:
                 gate = run.gate.config
                 if not gate.allow_mutating_replay:
                     return self._skip(
                         "a POSTed GraphQL query is MUTATING to the safety gate: it needs "
                         "validators.graphql_authz.query_as_read (owner decision, off) or "
-                        "validators.allow_mutating_replay")
+                        "validators.allow_mutating_replay",
+                        guardrails.make("owner_flag", setting=guardrails.OWNER_FLAGS[self.name][0],
+                                        consequence=guardrails.OWNER_FLAGS[self.name][1] + "; or set "
+                                        "validators.allow_mutating_replay, which sends it as a write"))
                 if run.gate.mutating_headroom(None, self.name)[2] < MIN_MUTATING_SENDS:
                     return self._skip(
                         "a POSTed GraphQL query is MUTATING to the safety gate and "
-                        f"mutating_ceiling_by_check.{self.name} is below {MIN_MUTATING_SENDS}")
+                        f"mutating_ceiling_by_check.{self.name} is below {MIN_MUTATING_SENDS}",
+                        ceiling_guardrail(run.gate, None, self.name, MIN_MUTATING_SENDS))
         target = find_target(req)
         parts = urlsplit(exchange.url)
         op = req.operation()
@@ -442,6 +451,7 @@ class GraphQLAuthzValidator(Validator):
         self._budget = table.setdefault(budget_key,
                                         SendBudget(self.settings["max_sends_per_operation"]))
         self._spent, self._ephemeral, self._refused, self.sends = False, {}, [], 0
+        self._held = None
         self._case = f"{self.name}:{secrets.token_hex(4)}"
         self._anon_ref = next((s.session_id for s in run.sessions.identities()
                                if s.principal_id == "anonymous"), None)
@@ -553,7 +563,7 @@ class GraphQLAuthzValidator(Validator):
             for c in self.settings["checks"]:
                 lines[c] = (f"unavailable: A's own query did not return an object at "
                             f"data.{target.key} ({own[1]})")
-            return self._finish(target, lines, None)
+            return attach_guardrail(self._finish(target, lines, None), self._held, "the refused sends")
         anon_out = await self._send(req.query, req.variables, {}, bound=False)
         anon = field_outcome(anon_out, target.key)
         ctx = {"own": own, "own_out": own_out, "anon": anon, "anon_out": anon_out, "a": a,
@@ -571,7 +581,7 @@ class GraphQLAuthzValidator(Validator):
                 found = got
             if found is not None and found[0] == "confirmed":
                 break
-        return self._finish(target, lines, found, own_out)
+        return attach_guardrail(self._finish(target, lines, found, own_out), self._held, "the refused sends")
 
     async def _replay(self, target, ctx, others):
         from harness.principals import AuthzDecision
