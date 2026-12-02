@@ -273,6 +273,66 @@ class OptimisticLockDispatchTests(_LegBase, unittest.TestCase):   # named for th
         self.assertIn("the version token is declared required", report.summary)
         self.assert_restored(app, 3)
 
+    # -- owner answer 2026-12-02 (q23): a 428 elsewhere in the capture advertises the token
+    @staticmethod
+    def _capture(*items):
+        def setup(run):
+            run.experiment_context = {"captured": list(items)}
+        return setup
+
+    @staticmethod
+    def _captured_write(origin, path, status, headers=None):
+        return HttpExchange(url=origin + path, method="PUT",
+                            request_headers={"Content-Type": "application/json", **_AUTH,
+                                             **(headers or {})},
+                            request_body='{"title":"x"}', response_status=status,
+                            response_body='{"error":"precondition required"}')
+
+    def test_no_token_accepted_confirms_when_the_api_answers_428_elsewhere(self):
+        app = self.store("etag", enforce=True, missing="accept")
+        report = self.run_leg(app, setup=self._capture(
+            self._captured_write(app.origin, "/api/profiles/3", 428)))
+        self.assertEqual(report.status, "confirmed", report.summary)
+        self.assertTrue(report.confirmed)
+        self.assertIn("the version token is declared required by the API itself", report.summary)
+        self.assertIn("428 Precondition Required to a token-less PUT /api/profiles/3",
+                      report.summary)
+        # The held control still ran first: the stale ETag was refused before the bare write.
+        writes = self.writes(app)
+        self.assertEqual([im for _m, im, _b in writes], ['"v3"', '"v3"', None, '"v5"'])
+        self.assert_restored(app, 3)
+        from harness import cvss_profiles
+        row = {"vulnerability_class": "lost_update", "validator": "optimistic_lock",
+               "proof_observed_result": report.summary, "principal_id": "p0", "method": "PUT"}
+        self.assertEqual(cvss_profiles.proof_facts(row), ("required_token_omitted",))
+
+    def test_no_428_in_the_capture_stays_a_lead(self):
+        # Negative controls: no 428 at all; a 428 to a write that carried If-Match; a 428
+        # from another origin; a 428 to a read. Each behaves as today: a lead.
+        app = self.store("etag", enforce=True, missing="accept")
+        for name, items in (
+                ("no 428", [self._captured_write(app.origin, "/api/profiles/3", 200)]),
+                ("428 with If-Match", [self._captured_write(app.origin, "/api/profiles/3", 428,
+                                                            {"If-Match": '"v1"'})]),
+                ("428 elsewhere", [self._captured_write("http://127.0.0.2:9", "/api/x", 428)]),
+                ("428 to a GET", [HttpExchange(url=app.origin + "/api/x", method="GET",
+                                               response_status=428)])):
+            with self.subTest(capture=name):
+                app.doc = dict(_SNAPSHOT, version=3)
+                app.received.clear()
+                report = self.run_leg(app, setup=self._capture(*items))
+                self.assertEqual(report.status, "not_confirmed", report.summary)
+                self.assertTrue(report.summary.startswith("Lead, not confirmed"), report.summary)
+                self.assertNotIn("declared required by the API", report.summary)
+
+    def test_a_428_does_not_confirm_in_field_mode(self):
+        # The 428 speaks of conditional request headers; a body version field is not one.
+        app = self.store("field", enforce=True, missing="accept")
+        report = self.run_leg(app, "field", setup=self._capture(
+            self._captured_write(app.origin, "/api/profiles/3", 428)))
+        self.assertEqual(report.status, "not_confirmed", report.summary)
+        self.assertTrue(report.summary.startswith("Lead, not confirmed"), report.summary)
+
     def test_ceiling_of_three_skips_the_no_token_write(self):
         app = self.store("etag", enforce=True, missing="accept")
         report = self.run_leg(app, gate={"mutating_ceiling_by_check": {"optimistic_lock": 3}})

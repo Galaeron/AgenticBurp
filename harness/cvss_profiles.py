@@ -331,6 +331,12 @@ FACTS: tuple[Fact, ...] = (
     Fact("workflow_step_skipped", "a declared prerequisite step was skipped and the end "
          "state still reached",
          r"^Workflow circumvention confirmed: skipping the prerequisite step", i="L"),
+    # Owner answer 2026-12-02 (q13): the misuse block declares the skipped step a payment
+    # (`impact: {<step>: payment}`); the leg adds that clause to the skip confirmation.
+    Fact("workflow_payment_skipped", "a step the operator declares a payment was skipped "
+         "and the end state still reached",
+         r"^Workflow circumvention confirmed: skipping the prerequisite step .*? The operator "
+         r"declares the skipped step '[^']+' a payment", i="H", impact=True),
     Fact("workflow_step_repeated", "a declared once-only step took effect twice",
          r"^Workflow circumvention confirmed: the once-only step", i="L"),
     Fact("workflow_principal_switched", "another principal performed a declared owner-bound "

@@ -33,6 +33,15 @@ fresh object; extracted values are never carried from one case to another):
            without that step must not reach `end_state` (the skip shape, run as a
            control), else the switch cannot be judged.
 
+   Before a skip or switch is confirmed, `end_state` is read a second time (owner answer
+   2026-12-02, q14; Strix's "still present on a later read"): the re-read is sent only
+   when the first read held, and the variant confirms only when both reads hold. A state
+   gone (or unreadable) on the second read is inconclusive, with that reason. The
+   re-read is one more GET per such case (not a write, so the ceiling below is
+   unchanged; it counts against the run's request budget).
+   Declared impact (q13): the block's optional `impact` maps a step id to `payment`;
+   a confirmed skip of that step says so, and its CVSS proof fact scores I:H.
+
 Gates, all checked before the first send of a workflow: `validators.workflow_misuse.
 enabled` (false by default), `validators.active_enabled`, `validators.allow_mutating_
 replay`, and an explicit `validators.mutating_ceiling_by_check.workflow_misuse` that pays
@@ -64,6 +73,7 @@ FINDING_CLASS = "workflow_circumvention"
 CWE = "CWE-841"
 _READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 _END = "__end_state"
+_END_AGAIN = "__end_state_reread"
 _COUNTER_BEFORE, _COUNTER_AFTER, _COUNTER_REPEAT = (
     "__wm_counter_before", "__wm_counter_after", "__wm_counter_repeat")
 
@@ -275,6 +285,20 @@ class _Runner:
     def _end(self) -> WorkflowStep:
         return replace(self.misuse.end_state, id=_END, prerequisites=())
 
+    def _end_again(self) -> WorkflowStep:
+        """The second end_state read: sent only when the first one held."""
+        return replace(self.misuse.end_state, id=_END_AGAIN, prerequisites=(_END,))
+
+    def _reread(self, r, kind: str, step_id: str) -> str:
+        """Why the second end_state read does not confirm ("" when it held again)."""
+        again = end_state_of(_step(r, _END_AGAIN))
+        if again == "holds":
+            return ""
+        return (f"{LEG} {kind} {step_id}: end_state held on the first read but "
+                + ("was gone on a second read" if again == "absent"
+                   else "the second read gave no answer")
+                + ", so the end state is not shown to have persisted")
+
     def _with_cleanup(self, steps: list[WorkflowStep]) -> list[WorkflowStep]:
         return steps + self._cleanups({s.id for s in steps})
 
@@ -296,7 +320,7 @@ class _Runner:
                     if q not in prereqs:
                         prereqs.append(q)
             kept.append(replace(s, prerequisites=tuple(prereqs)))
-        return self._with_cleanup(kept + [self._end()])
+        return self._with_cleanup(kept + [self._end(), self._end_again()])
 
     def _counter_step(self, once, step_id: str) -> WorkflowStep:
         owner = next(s for s in self.normal if s.id == once.step_id)
@@ -318,7 +342,7 @@ class _Runner:
     def shape_switch(self, step_id: str) -> list[WorkflowStep]:
         steps = [replace(s, session_ref=self.misuse.alternate_session_ref)
                  if s.id == step_id else s for s in self.normal]
-        return self._with_cleanup(steps + [self._end()])
+        return self._with_cleanup(steps + [self._end(), self._end_again()])
 
     # running ----------------------------------------------------------------------------
 
@@ -470,8 +494,9 @@ class _Runner:
         later = [s for s in r.steps if s.step_id in {x.id for x in self.normal}]
         wf, fid = self.wf.id, self.final.id
         art = dict(attack=getattr(final, "artifact_id", ""), baseline=self.baseline_end,
-                   controls=(self.prefix_end, getattr(end, "artifact_id", "")), values=r.values,
-                   at=self.final)
+                   controls=(self.prefix_end, getattr(end, "artifact_id", ""),
+                             getattr(_step(r, _END_AGAIN), "artifact_id", "")),
+                   values=r.values, at=self.final)
         left = (" " + " ".join(record.left_in_place)) if record.left_in_place else ""
         if final is None or not final.executed:
             stopper = next((s for s in later if refused(s)), None)
@@ -492,12 +517,20 @@ class _Runner:
                 f"{LEG} skip {step_id}: the final step '{fid}' was refused without "
                 f"'{step_id}' (HTTP {final.status_code}) and end_state does not hold.{left}"), **art)
         if state == "holds":
+            gone = self._reread(r, "skip", step_id)
+            if gone:
+                return self._verdict("skip", step, INCONCLUSIVE, (
+                    f"{gone} (the final step '{fid}' answered HTTP {final.status_code} "
+                    f"without '{step_id}').{left}"), **art)
+            payment = (f" The operator declares the skipped step '{step_id}' a payment "
+                       f"(misuse impact: payment)."
+                       if self.misuse.impact_of(step_id) == "payment" else "")
             return self._verdict("skip", step, CONFIRMED, (
                 f"Workflow circumvention confirmed: skipping the prerequisite step '{step_id}' "
                 f"of workflow '{wf}' still reached the end state for {_objects(r.values)}: the "
                 f"final step '{fid}' answered HTTP {final.status_code} and the end-state read "
                 f"held; the normal flow reached it and the flow stopped before '{fid}' did "
-                f"not ({CWE}).{left}"), **art)
+                f"not ({CWE}). A second end-state read held too.{payment}{left}"), **art)
         if state == "absent":
             return self._verdict("skip", step, HELD, (
                 f"{LEG} skip {step_id}: the final step '{fid}' answered HTTP "
@@ -584,8 +617,9 @@ class _Runner:
         attempt, end = _step(r, step_id), _step(r, _END)
         state = end_state_of(end)
         art = dict(attack=getattr(attempt, "artifact_id", ""), baseline=self.baseline_end,
-                   controls=(self.prefix_end, getattr(end, "artifact_id", "")), values=r.values,
-                   session_ref=alt)
+                   controls=(self.prefix_end, getattr(end, "artifact_id", ""),
+                             getattr(_step(r, _END_AGAIN), "artifact_id", "")),
+                   values=r.values, session_ref=alt)
         if attempt is None or not attempt.executed:
             return self._verdict("switch", step, INCONCLUSIVE, (
                 f"{LEG} switch {step_id}: the step was not sent as '{alt}' "
@@ -599,11 +633,15 @@ class _Runner:
                 f"{LEG} switch {step_id}: '{alt}' was refused (HTTP {attempt.status_code}) "
                 f"but end_state is {state}.{left}"), **art)
         if state == "holds":
+            gone = self._reread(r, "switch", step_id)
+            if gone:
+                return self._verdict("switch", step, INCONCLUSIVE, (
+                    f"{gone} ('{alt}' got HTTP {attempt.status_code}).{left}"), **art)
             return self._verdict("switch", step, CONFIRMED, (
                 f"Workflow circumvention confirmed: another principal ('{alt}') performed the "
                 f"owner-bound step '{step_id}' of workflow '{wf}' on {_objects(r.values)} "
                 f"(HTTP {attempt.status_code}) and the end-state read as '{owner}' held "
-                f"({CWE}).{left}"), **art)
+                f"({CWE}). A second end-state read held too.{left}"), **art)
         return self._verdict("switch", step, LEAD, (
             f"{LEG} switch {step_id}: '{alt}' got HTTP {attempt.status_code} but end_state is "
             f"{state}; a 2xx alone is a lead.{left}"), **art)

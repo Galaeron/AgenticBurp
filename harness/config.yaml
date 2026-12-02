@@ -81,6 +81,9 @@ transport:
   # selects h2 by ALPN and the optional h2 package is installed; else last_byte (the leg
   # records why). Every copy passes the same policy as a single send; no redirects, no
   # retries. Bursts still need validators.max_burst_size >= 2 and each leg's write gates.
+  # A run cancelled after a last_byte/single_packet burst is primed abandons it: the
+  # primed connections close unreleased, the copies are `cancelled` (burst_abandoned)
+  # and the budget they reserved stays spent.
   burst_sync: gather
   # Assessment identification: on the EXACT origins listed ("https://app.example:8443";
   # no path, no wildcard) every transport send's User-Agent becomes
@@ -1285,7 +1288,11 @@ validators:
   # control, then skip / repeat / switch-principal variants judged on the block's
   # end_state or counter read. Off by default. Also needs active_enabled,
   # allow_mutating_replay and an explicit mutating_ceiling_by_check.workflow_misuse that
-  # pays for one case's writes (its steps and cleanup steps). See docs/WRITE_CHECKS.md.
+  # pays for one case's writes (its steps and cleanup steps). A skip or switch whose
+  # end_state read holds reads it once more before confirming (one extra GET per such case,
+  # counted in the run's request budget, not the write ceiling). The block's optional
+  # `impact: {<step>: payment}` scores a confirmed skip of that step I:H. See
+  # docs/WRITE_CHECKS.md.
   workflow_misuse:
     enabled: false
   # Uniqueness race (AV-RACE-UNIQUE-01, CWE-362; WSTG-BUSL-05): on a captured create with a
@@ -1320,7 +1327,8 @@ validators:
   # default. Also needs active_enabled, allow_mutating_replay and an explicit
   # mutating_ceiling_by_check: {optimistic_lock: 3} (4 adds the no-token write). A write
   # with no token accepted is a lead unless its path is in token_required_paths (path or
-  # {id} template). See docs/WRITE_CHECKS.md.
+  # {id} template), or (If-Match mode) the capture shows the same origin answering 428
+  # Precondition Required to a token-less write. See docs/WRITE_CHECKS.md.
   optimistic_lock:
     enabled: false
     token_required_paths: []

@@ -700,6 +700,147 @@ class CallerTests(_Base):
         self.assertEqual(ast.literal_eval(result.raw_output)["dispatch"]["mode"], "last_byte")
 
 
+class CancelAfterPrimingTests(_Base):
+    """Owner answer 2026-12-02 (question 9): a run cancelled after a synchronised burst
+    is primed and before its release abandons the burst. The primed connections are
+    closed with their final bytes unwritten (the fixture sees no complete request), the
+    copies are `cancelled` / `burst_abandoned`, the dispatch record says so, and the
+    budget reserved at admission stays spent. Negative control: the same hook without the
+    cancel releases every copy."""
+
+    def _burst(self, srv, mode, *, cancel, n=4, ctx_kw=None):
+        ctx = _ctx(srv.base, mode=mode, **(ctx_kw or {}))
+        primes = {"n": 0, "cancelled_at": None}
+        real_connect = transport_burst._connect
+
+        async def connect(c, url, alpn):
+            reader, writer, selected = await real_connect(c, url, alpn)
+            real_write = writer.write
+
+            def write(data, real_write=real_write):
+                out = real_write(data)
+                if len(data) > 1 and primes["cancelled_at"] is None:
+                    primes["n"] += 1
+                    # last_byte: the last copy's prime; single_packet: the one prime write.
+                    if cancel and (mode == "single_packet" or primes["n"] == n):
+                        primes["cancelled_at"] = primes["n"]
+                        ctx.cancel.cancel()
+                return out
+            writer.write = write
+            return reader, writer, selected
+
+        with patch.object(transport_burst, "_connect", connect):
+            outs = self.run_ctx(ctx, lambda: ctx.executor().execute_burst(
+                [_post(srv.base, i) for i in range(n)], capability="race_condition_validator",
+                session_ref="user"))
+        return ctx, outs, primes
+
+    def test_last_byte_cancel_between_priming_and_release_abandons_the_burst(self):
+        srv = self.server()
+        ctx, outs, primes = self._burst(srv, "last_byte", cancel=True)
+        self.assertEqual(primes["cancelled_at"], 4)          # every copy was primed first
+        self.assertEqual([o.outcome for o in outs], ["cancelled"] * 4)
+        self.assertEqual({o.artifact.transport_outcome for o in outs}, {"burst_abandoned"})
+        self.assertTrue(all(not o.executed and not o.ok for o in outs))
+        self.assertIn("burst abandoned: the run was cancelled after 4 copies were primed",
+                      outs[0].error)
+        d = outs.dispatch
+        self.assertIn("nothing was released", d["abandoned"])
+        self.assertEqual((d["connections"], d["sent"], d["spread_ms"]), (4, 0, None))
+        self.assertEqual(d["release_ms"], [None] * 4)
+        self.assertEqual(ctx.budget.used, 4)                 # spent at admission, stays spent
+        time.sleep(0.2)                                      # let the fixture see the closes
+        self.assertEqual(srv.connections, 4)
+        self.assertEqual(srv.requests, [], "the fixture saw a completed request")
+
+    def test_without_the_cancel_the_same_burst_is_released(self):
+        srv = self.server()
+        _ctx_, outs, primes = self._burst(srv, "last_byte", cancel=False)
+        self.assertEqual(primes["n"], 4)
+        self.assertTrue(all(o.ok and o.status == 200 for o in outs), [o.error for o in outs])
+        self.assertNotIn("abandoned", outs.dispatch)
+        self.assertEqual(outs.dispatch["sent"], 4)
+        self.assertEqual(len(srv.requests), 4)
+
+    def test_cleanup_burst_is_released_despite_the_cancel(self):
+        srv = self.server()
+        ctx = _ctx(srv.base)
+
+        async def go():
+            real = transport_burst._abandon_if_cancelled
+
+            def cancel_then_check(c, primed, dispatch):
+                ctx.cancel.cancel()
+                return real(c, primed, dispatch)
+            with patch.object(transport_burst, "_abandon_if_cancelled", cancel_then_check):
+                return await ctx.executor().execute_burst(
+                    [_post(srv.base, i) for i in range(2)], capability="race_condition_validator",
+                    session_ref="user", allow_cancelled_cleanup=True)
+        outs = self.run_ctx(ctx, go)
+        self.assertTrue(all(o.ok for o in outs), [o.error for o in outs])
+        self.assertNotIn("abandoned", outs.dispatch)
+
+    def test_single_packet_cancel_after_priming_abandons_the_burst(self):
+        if transport_burst._h2_module() is None:
+            self.skipTest("the optional h2 package is not installed")
+        srv = self.server(tls=_server_context(self.tmp, ["h2", "http/1.1"]))
+        ctx, outs, primes = self._burst(srv, "single_packet", cancel=True, n=3,
+                                        ctx_kw={"fixture_tls": True})
+        self.assertEqual(outs.dispatch["mode"], "single_packet", outs.dispatch)
+        self.assertEqual(primes["cancelled_at"], 1)
+        self.assertEqual([o.outcome for o in outs], ["cancelled"] * 3)
+        self.assertEqual({o.artifact.transport_outcome for o in outs}, {"burst_abandoned"})
+        self.assertIn("nothing was released", outs.dispatch["abandoned"])
+        self.assertEqual(outs.dispatch["sent"], 0)
+        self.assertEqual(ctx.budget.used, 3)
+        time.sleep(0.2)
+        self.assertEqual(srv.requests, [])
+
+    def test_gather_default_is_unchanged_by_a_cancel(self):
+        # gather: each copy is one execute() call, which checks the token itself; no
+        # abandonment record, no priming.
+        srv = self.server()
+        ctx = _ctx(srv.base, mode="gather")
+        ctx.cancel.cancel()
+        outs = self.run_ctx(ctx, lambda: ctx.executor().execute_burst(
+            [_post(srv.base, i) for i in range(2)], capability="race_condition_validator",
+            session_ref="user"))
+        self.assertEqual([o.outcome for o in outs], ["cancelled"] * 2)
+        self.assertEqual({o.artifact.transport_outcome for o in outs}, {"cancelled"})
+        self.assertNotIn("abandoned", outs.dispatch)
+        self.assertEqual(outs.dispatch["mode"], "gather")
+        self.assertEqual(srv.requests, [])
+
+    def test_race_leg_reports_the_abandoned_burst(self):
+        # Caller level: the race leg's burst cancelled after priming is not a negative;
+        # its result names the abandoned copies.
+        shop = _ClaimShop()
+        srv = self.server(shop)
+        ctx = _ctx(srv.base, max_requests=40, burst=6)
+        exchange = HttpExchange(url=srv.base + "/api/items/4242/claim", method="POST",
+                                request_headers={"Authorization": _TOKEN,
+                                                 "Content-Type": "application/json"},
+                                request_body=json.dumps({"note": "x"}), response_status=200,
+                                response_body='{"ok":true}')
+        finding = Finding(vulnerability_class="race_condition", severity="medium", confidence=0.5,
+                          summary="race", evidence="candidate", suggested_test="burst",
+                          basis="derived")
+        real = transport_burst._abandon_if_cancelled
+
+        def cancel_then_check(c, primed, dispatch):
+            ctx.cancel.cancel()
+            return real(c, primed, dispatch)
+        leg = RaceConditionValidator(burst_size=6, run_context=ctx)
+        with patch.object(transport_burst, "_abandon_if_cancelled", cancel_then_check):
+            result = self.run_ctx(ctx, lambda: leg.validate(finding, exchange))
+        self.assertFalse(result.confirmed)
+        self.assertNotEqual(result.control_outcome, "control_held")
+        self.assertIn("burst_abandoned", result.summary)
+        self.assertIn("not a negative result", result.summary)
+        self.assertEqual(shop.posts, 0)
+        self.assertEqual(shop.claims, 0)
+
+
 from harness.test_business_flows import SettlementRaceTests  # noqa: E402
 
 

@@ -36,10 +36,12 @@ class Shop:
     """The shop's state and its flaws (each a switch; all False is the correct shop)."""
 
     def __init__(self, *, skip_pay=False, repeat_confirm=False, foreign_confirm=False,
-                 status_leak=False, confirm_noop=False):
+                 status_leak=False, confirm_noop=False, revert_unpaid=False):
+        # revert_unpaid: a confirmed but unpaid order reads "confirmed" once, then reverts
+        # to "created" (a late payment check undoing it): gone on a second read.
         self.flaws = dict(skip_pay=skip_pay, repeat_confirm=repeat_confirm,
                           foreign_confirm=foreign_confirm, status_leak=status_leak,
-                          confirm_noop=confirm_noop)
+                          confirm_noop=confirm_noop, revert_unpaid=revert_unpaid)
         self.orders: dict[int, dict] = {}
         self.points: dict[str, int] = {"alice": 0, "bob": 0}
         self.hits: list[tuple[str, str, str]] = []
@@ -67,6 +69,9 @@ class Shop:
                 shown = dict(order)
                 if self.flaws["status_leak"] and order["status"] != "cancelled":
                     shown["status"] = "confirmed"
+                if self.flaws["revert_unpaid"] and order["status"] == "confirmed" \
+                        and not order["paid"]:
+                    order["status"] = "created"
                 return 200, shown
             if method != "POST" or action is None:
                 return 405, {"error": "method"}
@@ -219,11 +224,12 @@ class VariantVerdictTests(_ShopTest):
                           "switch_confirm"])
         self.assertEqual(len(shop.orders), 5)
         self.assertEqual(len({c.result.values["order_id"] for c in report.cases}), 5)
-        # Sends and writes (HANDOFF): 5+4+4+8+5 sends, 4+3+3+5+4 writes.
+        # Sends and writes (HANDOFF): 5+4+5+8+6 sends, 4+3+3+5+4 writes. The confirmed
+        # skip and switch each read end_state a second time (owner answer q14).
         self.assertEqual([(c.sends, c.writes) for c in report.cases],
-                         [(5, 4), (4, 3), (4, 3), (8, 5), (5, 4)])
-        self.assertEqual((report.sends, report.writes), (26, 19))
-        self.assertEqual(len(shop.hits), 26)
+                         [(5, 4), (4, 3), (5, 3), (8, 5), (6, 4)])
+        self.assertEqual((report.sends, report.writes), (28, 19))
+        self.assertEqual(len(shop.hits), 28)
         self.assertEqual(shop.writes(), 19)
         # The workflow's own cleanup ran after every case, controls included.
         self.assertEqual([c.result.cleanup_completed for c in report.cases], [["cancel"]] * 5)
@@ -277,6 +283,127 @@ class VariantVerdictTests(_ShopTest):
         self.assertFalse(got["skip"].result.confirmed)
         self.assertIn("answered HTTP 200 without 'pay', but end_state does not hold",
                       got["skip"].summary)
+
+
+class SecondReadTests(_ShopTest):
+    """Owner answer 2026-12-02 (q14): end_state is read twice before a skip or switch
+    confirms; the re-read is sent only when the first read held."""
+
+    def _order_reads(self, shop, report, label):
+        oid = next(c.result.values["order_id"] for c in report.cases if c.label == label)
+        return [h for h in shop.hits if h[0] == "GET" and h[1] == f"/orders/{oid}"]
+
+    def test_both_reads_hold_so_confirmed(self):
+        shop, base = self.shop(skip_pay=True)
+        report = _run(declaration(base, once=False, owner_bound=()), base)
+        skip = _verdicts(report)["skip"]
+        self.assertEqual(skip.verdict, wm.CONFIRMED, skip.summary)
+        self.assertIn("A second end-state read held too.", skip.summary)
+        self.assertEqual(len(self._order_reads(shop, report, "skip_pay")), 2)
+        self.assertEqual(len(skip.result.control_artifact_ids), 3)
+        self.assert_cleaned(shop)
+
+    def test_state_gone_on_the_second_read_is_inconclusive(self):
+        shop, base = self.shop(skip_pay=True, revert_unpaid=True)
+        report = _run(declaration(base, once=False, owner_bound=()), base)
+        skip = _verdicts(report)["skip"]
+        self.assertEqual(skip.verdict, wm.INCONCLUSIVE, skip.summary)
+        self.assertFalse(skip.result.confirmed)
+        self.assertEqual(skip.result.control_outcome, "inconclusive")
+        self.assertIn("end_state held on the first read but was gone on a second read",
+                      skip.summary)
+        self.assertEqual(len(self._order_reads(shop, report, "skip_pay")), 2)
+        self.assertEqual(list(wm.finding_records(report)), [])
+        self.assert_cleaned(shop)
+
+    def test_switch_gone_on_the_second_read_is_inconclusive(self):
+        shop, base = self.shop(foreign_confirm=True)
+        real = shop.handle
+        reads: dict[str, int] = {}
+
+        def handle(method, path, user):
+            status, body = real(method, path, user)
+            if method == "GET" and status == 200 and body.get("status") == "confirmed":
+                reads[path] = reads.get(path, 0) + 1
+                if reads[path] == 2 and shop.orders[body["id"]].get("switched"):
+                    return 200, dict(body, status="created")
+            if method == "POST" and path.endswith("/confirm") and user == "bob":
+                shop.orders[int(path.split("/")[2])]["switched"] = True
+            return status, body
+        shop.handle = handle
+        report = _run(declaration(base, once=False, skippable=()), base)
+        switch = _verdicts(report)["switch"]
+        self.assertEqual(switch.verdict, wm.INCONCLUSIVE, switch.summary)
+        self.assertIn("was gone on a second read", switch.summary)
+
+    def test_no_second_read_when_the_first_does_not_hold(self):
+        # Negative control: a held skip sends no re-read (as before).
+        shop, base = self.shop()
+        report = _run(declaration(base, once=False, owner_bound=()), base)
+        self.assertEqual(_verdicts(report)["skip"].verdict, wm.HELD)
+        self.assertEqual([(c.sends, c.writes) for c in report.cases if c.label == "skip_pay"],
+                         [(4, 3)])
+        self.assertEqual(len(self._order_reads(shop, report, "skip_pay")), 1)
+
+
+class DeclaredImpactTests(_ShopTest):
+    """Owner answer 2026-12-02 (q13): `impact: {pay: payment}` scores a confirmed skip of
+    the payment step I:H; without it the vector is unchanged."""
+
+    @staticmethod
+    def _vector(report):
+        from harness import cvss_profiles
+        (finding, result, _ex), = [r for r in wm.finding_records(report)
+                                   if r[1].validator == wm.LEG]
+        row = dict(finding, proof_observed_result=result.summary, principal_id="alice",
+                   method="POST")
+        return cvss_profiles.derive(row, confirmed=True)
+
+    def test_declared_payment_skip_scores_integrity_high(self):
+        shop, base = self.shop(skip_pay=True)
+        decl = declaration(base, once=False, owner_bound=())
+        decl["misuse"]["impact"] = {"pay": "payment"}
+        report = _run(decl, base)
+        skip = _verdicts(report)["skip"]
+        self.assertEqual(skip.verdict, wm.CONFIRMED, skip.summary)
+        self.assertIn("The operator declares the skipped step 'pay' a payment", skip.summary)
+        derived = self._vector(report)
+        self.assertEqual(derived.facts, ("workflow_step_skipped", "workflow_payment_skipped"))
+        self.assertEqual(derived.vector.string, "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:H/A:N")
+        self.assertEqual(derived.basis["I"], "proof:workflow_payment_skipped")
+        self.assertEqual(derived.score, 6.5)
+
+    def test_without_the_declaration_scoring_is_unchanged(self):
+        shop, base = self.shop(skip_pay=True)
+        report = _run(declaration(base, once=False, owner_bound=()), base)
+        skip = _verdicts(report)["skip"]
+        self.assertEqual(skip.verdict, wm.CONFIRMED, skip.summary)
+        self.assertNotIn("a payment", skip.summary)
+        derived = self._vector(report)
+        self.assertEqual(derived.facts, ("workflow_step_skipped",))
+        self.assertEqual(derived.vector.string, "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:N/I:L/A:N")
+        self.assertEqual(derived.score, 4.3)
+
+    def test_a_held_skip_of_a_declared_payment_names_no_fact(self):
+        shop, base = self.shop()
+        decl = declaration(base, once=False, owner_bound=())
+        decl["misuse"]["impact"] = {"pay": "payment"}
+        report = _run(decl, base)
+        self.assertEqual(_verdicts(report)["skip"].verdict, wm.HELD)
+        self.assertEqual(list(wm.finding_records(report)), [])
+
+    def test_impact_schema(self):
+        decl = declaration("http://127.0.0.1:1")
+        decl["misuse"]["impact"] = {"pay": "payment"}
+        self.assertEqual(workflow_from_dict(decl).misuse.impact_of("pay"), "payment")
+        self.assertIsNotNone(_validate_workflow_strict(copy.deepcopy(decl)).misuse)
+        for bad, why in (({"pay": "refund"}, "must be one of"), ({"nope": "payment"},
+                                                                 "unknown or cleanup"),
+                         (["pay"], "must map step ids")):
+            with self.subTest(impact=bad), self.assertRaisesRegex(ValueError, why):
+                d = copy.deepcopy(decl)
+                d["misuse"]["impact"] = bad
+                workflow_from_dict(d)
 
 
 class NonFinalOwnerBoundTests(_ShopTest):

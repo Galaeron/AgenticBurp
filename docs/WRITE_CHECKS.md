@@ -344,6 +344,7 @@ misuse:
       counter: {url_template: "https://shop.example/api/me/points", json_pointer: /points}
   owner_bound: [confirm]     # only the workflow's principal may do these
   alternate_session_ref: bob # another run identity
+  impact: {pay: payment}     # optional: a confirmed skip of `pay` is scored I:H
 ```
 
 | Case | Sent | Required |
@@ -354,6 +355,16 @@ misuse:
 | repeat | counter, the `once` step, the rest of the flow, counter, the step again, counter | the first send must move the counter; confirmed when the repeat moved it again; held when the repeat is refused or it did not move |
 | switch | the flow with the `owner_bound` step sent as `alternate_session_ref` (later steps as the owner), then `end_state` as declared | confirmed when the alternate's attempt is accepted and `end_state` holds; held when it is refused and `end_state` does not hold. A non-final step also needs the flow without it to stay short of `end_state` (the skip shape) |
 
+- Second read (owner answer 2026-12-02): when a skip or switch case's `end_state` read
+  holds, it is read once more; the variant confirms only when both reads hold. Gone (or
+  unanswered) on the second read is `inconclusive` with that reason. The re-read is one
+  GET (counted in the run's request budget, not the write ceiling): 5 sends for the
+  example's confirmed skip, 6 for a confirmed switch.
+- Declared impact (owner answer 2026-12-02): `impact` maps a step to `payment`, the only
+  impact understood. A confirmed skip of that step adds "The operator declares the
+  skipped step '<step>' a payment" to its summary, whose CVSS fact
+  `workflow_payment_skipped` raises the proof vector to I:H (6.5). Without it the skip
+  scores I:L (4.3) as before.
 - Each case is its own run of the flow on a fresh object; extracted values never cross
   cases. A 2xx with no read-back answer is a lead (`not_confirmed`, no control outcome),
   never a confirmation.
@@ -469,7 +480,7 @@ per object per run, under the per-object lock other write legs use.
 | snapshot | GET the object | a JSON object with the token (the `ETag` header, or the field with a scalar value); else `skipped` as not applicable, nothing written |
 | positive | the benign field := `agb-ol-<hex>-p` with the current version V1 | 2xx, the read shows the value and a NEW version V2; an unchanged token is not a concurrency token (`skipped`, not applicable); any other failure is `inconclusive` (`control_failed`) |
 | attack | the field := `agb-ol-<hex>-a` with the stale V1 | confirmed when 2xx and the read shows the attack value; held when 412/409 (or a 4xx naming a version conflict) and the read still shows the positive value; anything else `inconclusive` |
-| no token | only after a held attack and with a ceiling of 4: the field := `agb-ol-<hex>-n` with no `If-Match` / no version field | 2xx and stored is a LEAD (`not_confirmed`, raw `lead`, no control outcome, manual guidance); it confirms only when the path is in `token_required_paths` |
+| no token | only after a held attack and with a ceiling of 4: the field := `agb-ol-<hex>-n` with no `If-Match` / no version field | 2xx and stored is a LEAD (`not_confirmed`, raw `lead`, no control outcome, manual guidance); it confirms only when the path is in `token_required_paths`, or (If-Match mode, owner answer 2026-12-02) the engagement's capture shows the same origin answering 428 Precondition Required to a write sent with no If-Match (the API advertises the token; raw `token_advertised_by_428`) |
 | restore | GET the current version, write the field back to its snapshot value with it, GET again | the object equals the snapshot (version, timestamp and etag keys ignored); else `LEFT CHANGED` in the result, its limitation and the change log |
 
 - The benign field is a top-level string field of the read that the captured body also

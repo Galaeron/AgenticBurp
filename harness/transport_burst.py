@@ -36,6 +36,16 @@ change). Every answered copy is fed back and recorded like a normal send
 counted in flight (transport.max_in_flight_per_origin) and never held: a held copy
 would wait on its own primed siblings.
 
+Cancellation (owner answer 2026-12-02, question 9). Admission checks the run's cancel
+token as a single send does. A synchronised burst checks it once more after every copy
+is primed and before the release: a run cancelled in between abandons the burst. The
+primed connections are closed with each final byte (or HTTP/2 final frame) unwritten,
+so the server never sees a complete request; each primed copy's outcome is `cancelled`
+(artifact outcome `burst_abandoned`) and the dispatch record carries `abandoned` with
+the reason. The budget the copies reserved at admission stays spent. A burst sent with
+`allow_cancelled_cleanup` is released as before. `gather` is unchanged (each copy is an
+execute() call, which checks the token itself).
+
 The request bytes are what the copy's httpx client would send (`build_request`:
 its default headers, the session's cookie jar), with `Connection: close`.
 Bursts still need the gate's `authorize_burst` (validators.max_burst_size >= 2,
@@ -114,6 +124,7 @@ class _Copy:
     data: bytes = b""
     released_at: float | None = None
     completed_at: float | None = None
+    abandoned: bool = False
     response: httpx.Response | None = None
     error: BaseException | None = None
     alpn: str | None = None
@@ -183,6 +194,10 @@ async def execute_burst(transport, requests: list, *, capability: str,
             await _last_byte(ctx, copies, dispatch)
     # 3. Each copy's outcome, fed back and recorded like a normal send.
     for c in copies:
+        if c.abandoned:   # primed, never released: refused as cancelled, nothing completed
+            outcomes[c.index] = c.call.refuse(transport, "cancelled", c.hop.url,
+                                              "burst_abandoned", dispatch["abandoned"])
+            continue
         if c.response is None:
             outcomes[c.index] = rc.send_failed(transport, c.call, c.hop.url,
                                                c.error or RuntimeError("no response"))
@@ -289,6 +304,24 @@ def _close(copy: _Copy) -> None:
             copy.writer.close()
 
 
+def _abandon_if_cancelled(ctx, primed: list[_Copy], dispatch: dict) -> bool:
+    """After priming, before the release: a run cancelled meanwhile abandons the burst.
+    Each primed copy is marked abandoned and its connection closed with the final byte
+    unwritten; nothing is released. True when the burst was abandoned."""
+    if not primed or not ctx.cancel.cancelled or primed[0].call.allow_cancelled_cleanup:
+        return False
+    for c in primed:
+        c.abandoned = True
+        _close(c)
+    dispatch["abandoned"] = (
+        f"burst abandoned: the run was cancelled after {len(primed)} cop"
+        f"{'y was' if len(primed) == 1 else 'ies were'} primed and before the release; "
+        f"the primed connection(s) were closed and nothing was released (the request "
+        f"budget reserved at admission stays spent)")
+    log.info("transport_burst: %s", dispatch["abandoned"])
+    return True
+
+
 async def _last_byte(ctx, copies: list[_Copy], dispatch: dict) -> None:
     timeout = float(ctx.timeout)
 
@@ -314,6 +347,8 @@ async def _last_byte(ctx, copies: list[_Copy], dispatch: dict) -> None:
         await asyncio.gather(*(primed(c) for c in live))
         ready = [c for c in live if c.error is None]
         dispatch["connections"] = len(ready)
+        if _abandon_if_cancelled(ctx, ready, dispatch):
+            return
         # Every copy is primed: write every final byte in one tight loop.
         for c in ready:
             c.writer.write(c.data[-1:])
@@ -422,6 +457,8 @@ async def _single_packet(ctx, copies: list[_Copy], dispatch: dict) -> str:
                 c.error = e
         writer.write(conn.data_to_send())
         await asyncio.wait_for(writer.drain(), timeout)
+        if _abandon_if_cancelled(ctx, [c for c, _last in finals if c.error is None], dispatch):
+            return ""   # the finally closes the connection: no stream ends
         # Every stream is primed: all final frames go out in one write.
         for c, last in finals:
             if c.error is None:
