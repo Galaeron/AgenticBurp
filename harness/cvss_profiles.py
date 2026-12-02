@@ -296,6 +296,13 @@ FACTS: tuple[Fact, ...] = (
          r"^IDOR confirmed \(hidden owner filter\)", c="L"),
     Fact("expansion_crossing", "another account's record nested through an expansion parameter",
          r"^IDOR confirmed \(expansion parameter\)", c="L"),
+    # graphql_authz_validator: one other account's object read per check (class idor).
+    Fact("graphql_replay_crossing", "another identity read the owner's GraphQL object",
+         r"^IDOR confirmed \(GraphQL cross-identity replay\)", c="L"),
+    Fact("graphql_id_swap_crossing", "another account's object read through a GraphQL id",
+         r"^IDOR confirmed \(GraphQL id swap\)", c="L"),
+    Fact("graphql_alias_crossing", "another account's object read through a GraphQL alias",
+         r"^IDOR confirmed \(GraphQL alias batch\)", c="L"),
     # workflow_misuse_validator: which variant reached the end state (labels only; one
     # object's state each, so none raises the impact above the base N/L/N).
     Fact("workflow_step_skipped", "a declared prerequisite step was skipped and the end "

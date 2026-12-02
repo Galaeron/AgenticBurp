@@ -292,6 +292,17 @@ def _is_authed_self_read(endpoint: dict) -> tuple[bool, str]:
     return True, "an authenticated self-scoped read: where its identity comes from can be tested"
 
 
+def _is_graphql_endpoint(endpoint: dict) -> tuple[bool, str]:
+    """A GET or POST endpoint whose last path segment is graphql / gql: the GraphQL
+    authorization leg's input (graphql_authz_validator; it parses the capture itself)."""
+    if not any(m in ("GET", "POST") for m in endpoint.get("methods", ())):
+        return False, "not a GET or POST endpoint"
+    segments = [s for s in str(endpoint.get("path") or "").split("?")[0].split("/") if s]
+    if not segments or segments[-1].lower() not in ("graphql", "gql"):
+        return False, "not a GraphQL endpoint (/graphql, /gql)"
+    return True, "a GraphQL endpoint: its queries' object authorization can be tested"
+
+
 def _is_authed_get(endpoint: dict) -> tuple[bool, str]:
     if not _is_get(endpoint)[0]:
         return False, "not a GET/HEAD endpoint (not cached)"

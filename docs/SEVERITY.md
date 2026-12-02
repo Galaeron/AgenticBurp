@@ -200,6 +200,9 @@ finding stay High or Critical.
 | `header_any_account` | `a made-up id of the same shape also answered as some other account` (authz_reads) | C:H, *impact* |
 | `owner_filter_crossing` | `IDOR confirmed (hidden owner filter)` (authz_reads); its `N other-owner records returned` also matches `records_read` | C:L |
 | `expansion_crossing` | `IDOR confirmed (expansion parameter)` (authz_reads) | C:L |
+| `graphql_replay_crossing` | `IDOR confirmed (GraphQL cross-identity replay)` (graphql_authz) | C:L |
+| `graphql_id_swap_crossing` | `IDOR confirmed (GraphQL id swap)` (graphql_authz) | C:L |
+| `graphql_alias_crossing` | `IDOR confirmed (GraphQL alias batch)` (graphql_authz) | C:L |
 | `object_write_crossing` | a cross-identity write | I:L |
 | `function_crossing` | BFLA | C:L |
 | `privilege_escalation` | a mass-assignment or TOCTOU escalation | C:H/I:H, *impact* |
