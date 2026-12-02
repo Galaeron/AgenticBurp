@@ -373,3 +373,24 @@ misuse:
   final step (skip) or the variant's own step (repeat, switch).
 
 Tests: `harness/test_workflow_misuse.py` (a loopback order shop with two principals).
+
+## Encoding parity (`validators.encoding_parity.enabled`, off by default)
+
+A write that `sequence` (an update built from the object's read), `write_integrity`
+(`business_rule_tamper` on an update or a create, `mass_assignment_create`) or `client_trust`
+(a tamper on an update, or on a create it deletes) REFUSED in the captured body encoding is
+retried as form, multipart or JSON (at most two), from `harness/validators/encoding_parity.py`:
+
+- only when the body survives the encoding (`body_encoding.fidelity`: no null, boolean, empty
+  object or array, array of objects, or bracketed key in a form or multipart body); a
+  mass-assignment create carries only its privileged fields with a single form spelling;
+- only after a parity control: the check's benign write in that encoding succeeds and reads
+  back as the captured one did (every sent leaf stored, or not, the same way);
+- confirmed only by the owning check's own read-back and judge; the summary keeps the check's
+  wording and adds "refused as JSON (...), stored as form";
+- every extra write is undone by the check's own restore (delete + verify gone, or write-back
+  + verify), and counts against the check's `mutating_ceiling_by_check` entry. Extra mutating
+  sends per input: `write_integrity` update tamper 2 per encoding (needs headroom 3 including
+  the restore), create 4 per encoding (two creates, two deletes); `client_trust`
+  (1 + tampers) per encoding on an update, twice that on a create, and it needs an explicit
+  `mutating_ceiling_by_check.client_trust`; `sequence` 2 per encoding.

@@ -267,9 +267,14 @@ class ValidatorRegistry:
         # privilege escalation the single-shot echo check misses). Active; the write
         # is mutating, so it also needs allow_mutating_replay.
         seq_cfg = cfg.get("sequence", {})
+        # validators.encoding_parity.enabled (off by default): sequence, write_integrity and
+        # client_trust retry a refused write in another body encoding (encoding_parity.py).
+        from .encoding_parity import enabled as _parity_enabled
+        _encoding_parity = _parity_enabled(cfg)
         if seq_cfg.get("enabled", True):
             self.validators["sequence"] = SequenceValidator(
-                allowed_hosts=_allowed, timeout=float(seq_cfg.get("timeout", 10.0)))
+                allowed_hosts=_allowed, timeout=float(seq_cfg.get("timeout", 10.0)),
+                encoding_parity=_encoding_parity)
         # Active deserialization leg -- Python-pickle OOB beacon (benign loopback
         # fetch proving code execution). Active; executes code, so self-gated on
         # allow_mutating_replay. Distinct from the passive format-fingerprint
@@ -373,7 +378,8 @@ class ValidatorRegistry:
         ct_cfg = cfg.get("client_trust", {})
         if ct_cfg.get("enabled", True):
             self.validators["client_trust"] = ClientTrustValidator(
-                allowed_hosts=_allowed, timeout=float(ct_cfg.get("timeout", 10.0)))
+                allowed_hosts=_allowed, timeout=float(ct_cfg.get("timeout", 10.0)),
+                encoding_parity=_encoding_parity)
         # Rate-limit / lockout absence -- replays the captured auth request N times
         # (safe subset: unchanged, valid creds) via authorize_burst and confirms no
         # 429/lockout after min_attempts. Active; gated by max_burst_size + mutating.
@@ -408,7 +414,8 @@ class ValidatorRegistry:
             from harness.config_schema import parse_validators_flags
             self.validators["write_integrity"] = WriteIntegrityValidator(
                 allowed_hosts=_allowed, restore_routes=wi_cfg.get("restore_routes") or (),
-                allow_writes=parse_validators_flags(cfg)["allow_mutating_replay"])
+                allow_writes=parse_validators_flags(cfg)["allow_mutating_replay"],
+                encoding_parity=_encoding_parity)
         # Server-side prototype pollution (CWE-1321): one formatting-only probe
         # property, set back in the same attempt, through __proto__ then
         # constructor.prototype. A write: allow_mutating_replay and

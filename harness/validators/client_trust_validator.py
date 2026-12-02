@@ -45,7 +45,7 @@ import json
 import re
 import secrets
 from dataclasses import dataclass, field as dc_field
-from urllib.parse import quote, urljoin, urlsplit, urlunsplit, parse_qsl, urlencode
+from urllib.parse import quote, urljoin, urlsplit, urlunsplit, parse_qsl
 
 import httpx
 
@@ -53,6 +53,7 @@ from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult
+from . import body_encoding, encoding_parity
 from .injection_targets import replay_headers
 
 # Fields whose value the SERVER should own; a client-supplied one is the bug.
@@ -79,7 +80,7 @@ def _parse(body: str):
 
 
 def _encode(fields: dict, kind: str) -> str:
-    return json.dumps(fields) if kind == "json" else urlencode(fields)
+    return body_encoding.encode(fields, kind).body
 
 
 def _value_field(fields: dict) -> str | None:
@@ -480,9 +481,11 @@ class ClientTrustValidator(Validator):
     }
     active = True
 
-    def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0):
+    def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
+                 encoding_parity: bool = False):
         self.allowed_hosts = allowed_hosts or []
         self.timeout = timeout
+        self.encoding_parity = encoding_parity is True   # validators.encoding_parity.enabled
 
     def _skip(self, why: str) -> ValidationResult:
         return ValidationResult(self.name, "skipped", "business_logic", summary=why)
@@ -652,7 +655,7 @@ class ClientTrustValidator(Validator):
         tries: list[_Obs] = []
         before = after = None
         restored: bool | None = None
-        refused_by_gate = ""
+        refused_by_gate, alt = "", None
 
         async def read(client, target):
             try:
@@ -673,12 +676,14 @@ class ClientTrustValidator(Validator):
             check, _ = await read(client, target)
             return _gone(check)
 
-        async def write(client, body_fields: dict, obs: _Obs):
+        async def write(client, body_fields: dict, obs: _Obs, enc_kind: str | None = None):
             if ckey is not None:
                 body_fields = await self._refresh_csrf(client, exchange, body_fields, ckey, kind,
                                                        refresh_failures)
+            enc = body_encoding.encode(body_fields, enc_kind or kind)
             try:
-                resp = await self._send(client, method, url, headers, _encode(body_fields, kind))
+                resp = await self._send(client, method, url, headers if enc_kind is None else
+                                        body_encoding.with_content_type(headers, enc), enc.body)
             except httpx.HTTPError as e:
                 obs.error = f"{method} {url}: {e.__class__.__name__}"
                 errors.append(obs.error)
@@ -735,14 +740,20 @@ class ClientTrustValidator(Validator):
                         after = await state(client)
                         last = accepted[-1]
                         last.strong, last.weak = self._evidence(cand, last, ctl, session, before, after)
-                    if on_item and accepted:
+                    if encoding_parity.state_retry_applies(self, cand, ctl, tries, stateful, on_item,
+                                                           errors, refresh_failures):
+                        alt = await encoding_parity.retry_state(self, client, write, cand, fields, kind, ctl,
+                                                                tries, session, on_item, get_default_gate(),
+                                                                method, url)
+                    if on_item and (accepted or (alt is not None and alt.wrote)):
                         restored = await self._write_back(client, write, read, fields, cand, url)
         except SafetyGateBlocked as e:
             refused_by_gate = e.decision.reason
         except httpx.HTTPError as e:
             errors.append(f"{e.__class__.__name__}")
-        return self._state_verdict(exchange, cand, label, ctl, tries, leftovers, restored, errors,
-                                   refresh_failures, refused_by_gate, stateful, on_item)
+        return encoding_parity.state_result(self, alt, [exchange, cand, label, ctl, tries, leftovers, restored,
+                                                        errors, refresh_failures, refused_by_gate, stateful,
+                                                        on_item])
 
     async def _write_back(self, client, write, read, fields, cand, url) -> bool | None:
         """Re-send the untampered body to an updated object; True when the read-back

@@ -79,6 +79,7 @@ from .write_integrity_support import (
     _number, _object_of, _ok2xx, _PASSWORD_KEY, _pid, _Plan, _polluted, _RATING, _refused,
     route_set, _run_identities, _same_value, _TAMPER_VALUE, UNAUTHORIZED_UPDATE, _unique_keys,
 )
+from . import encoding_parity
 from .write_integrity_plans import _PlanningMixin
 from .write_integrity_judges import _JudgingMixin
 
@@ -135,12 +136,14 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
     mechanism_version = "1"
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, run_context=None,
-                 restore_routes=(), route_inventory=None, allow_writes: bool = False):
+                 restore_routes=(), route_inventory=None, allow_writes: bool = False,
+                 encoding_parity: bool = False):
         self.allowed_hosts = list(allowed_hosts or [])
         self.run_context = run_context
         # The validators.allow_mutating_replay policy frozen at construction (as
         # cross_identity's): off, this leg is never dispatched and never writes.
         self.allow_writes = bool(allow_writes)
+        self.encoding_parity = encoding_parity is True   # validators.encoding_parity.enabled
         # Operator-declared undo routes ("DELETE /api/things/{id}"), plus a callable
         # the chain supplies that returns the routes this engagement observed.
         self.restore_routes = tuple(restore_routes or ())
@@ -587,6 +590,10 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                  MASS_ASSIGNMENT_CREATE: self._judge_mass_assignment,
                  CREATE_VALIDATION: self._judge_validation}[case.kind]
         status, summary, control_outcome = judge(case, plan)
+        retried, note = await encoding_parity.retry_creates(self, case, plan, status, control_outcome, evidence)
+        if retried is not None:
+            return retried
+        evidence += note
         tried = plan.attacks + plan.sent
         controls = [control.read, control.check] + [x for m in tried for x in (m.read, m.check)]
         landed = next((m for m in tried if case.kind == CROSS_IDENTITY_WRITE and self._landed(plan, m)), None)
@@ -672,7 +679,8 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
             if not decision.allowed:
                 return self._skip(fc, "write_integrity business_rule_tamper: write/restore preflight "
                                       "refused: " + decision.reason)
-        control = control_read = attack = attack_read = undo = check = None
+        alt_kinds = encoding_parity.update_kinds(self, case, method, url, payload, before, _TAMPER_VALUE)
+        control = control_read = attack = attack_read = undo = check = alt = None
         failure, cancelled = "", False
 
         async def restore():
@@ -688,6 +696,9 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
             if _ok2xx(control) and _same_value(_field_of(_object_of(control_read), key)[1], in_range):
                 attack = await self._send(case, method, url, payload(_TAMPER_VALUE))
                 attack_read = await self._send(case, "GET", url)
+                alt = await encoding_parity.retry_update_tamper(
+                    self, case, method, url, payload, key, before, in_range, _TAMPER_VALUE, control_read,
+                    attack, attack_read, alt_kinds) if alt_kinds else None
         except asyncio.CancelledError:
             cancelled = True
         except Exception as exc:
@@ -723,7 +734,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                     f"attack_status={getattr(attack, 'status', None)}; stored={stored!r}; "
                     f"restore={'sent' if restore_sent else 'not_needed'}; "
                     f"restore_status={getattr(undo, 'status', None)}; "
-                    f"restore_succeeded={str(restore_ok).lower()}")
+                    f"restore_succeeded={str(restore_ok).lower()}") + (alt.note() if alt else "")
         if not restore_ok:
             message = (f"RESTORE FAILED: write_integrity could not restore {key}={before!r} on {url} "
                        f"and verify it -- restore it manually. " + evidence
@@ -745,6 +756,9 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                                 f"Positive control failed: an in-range {method} of {key} returned HTTP "
                                 f"{getattr(control, 'status', None)} and did not read back; no tamper "
                                 f"was sent." + undone, evidence=evidence)
+        if alt is not None and alt.hit is not None:
+            return encoding_parity.update_tamper_result(self, fc, alt, key, label, in_range, evidence,
+                                                        undone, artifacts)
         if _refused(attack):
             return self._result("not_confirmed", fc,
                                 f"The server refused {key}={_TAMPER_VALUE} (HTTP {attack.status}) after "

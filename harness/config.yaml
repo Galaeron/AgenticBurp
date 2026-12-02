@@ -1214,6 +1214,14 @@ validators:
   write_integrity:
     enabled: true
     restore_routes: []
+  # Encoding parity (off by default): after sequence (an update built from the object's
+  # read), write_integrity (business_rule_tamper, mass_assignment_create) or client_trust
+  # (a tamper on an update or a deleted create) REFUSED an attack in the captured body
+  # encoding, retry it as form / multipart (or JSON) -- at most two encodings, each only
+  # when the benign write in that encoding reads back as the captured one did. Same gates;
+  # the extra writes count against the owning check's mutating_ceiling_by_check entry.
+  encoding_parity:
+    enabled: false
   # Server-side prototype pollution (WSTG-INJT-22, CWE-1321): on a captured JSON
   # PUT/PATCH (or POST to an object), an inert-key control, then __proto__ setting
   # only "json spaces" (response indentation), then set back to 0, each judged on a

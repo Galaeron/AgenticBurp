@@ -406,6 +406,11 @@ _GATE_ROUTED_EXCEPTIONS = {
     # needs allow_mutating_replay plus an explicit per-check ceiling, and its one
     # send helper refuses DELETE.
     "business_flow_validator.py",
+    # encoding_parity holds the retry of a refused write for sequence, write_integrity and
+    # client_trust: it sends only through the owning check's own send (the run executor via
+    # write_integrity's _send, client_trust's write(), sequence's GatedAsyncClient), preflights
+    # each extra body with gate.authorize, opens no client and holds no httpx.
+    "encoding_parity.py",
 }
 
 
@@ -657,6 +662,12 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
         self.assertIn("gate.authorize(", write)
         self.assertIn("allow_mutating_replay", write)
         self.assertNotIn("httpx", write, "write_integrity_validator.py must not hold a raw client")
+
+        parity = (here / "validators" / "encoding_parity.py").read_text()
+        self.assertIn("gate.authorize(", parity, "encoding_parity preflights its extra bodies")
+        self.assertIn("v._send(", parity, "encoding_parity sends through write_integrity's own executor send")
+        self.assertNotIn("httpx", parity, "encoding_parity must not hold a raw client")
+        self.assertNotIn("GatedAsyncClient(", parity, "encoding_parity must not open a client")
 
         flows = (here / "validators" / "business_flow_validator.py").read_text()
         self.assertIn("executor().execute(", flows,
