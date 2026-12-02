@@ -17,8 +17,8 @@ Pins:
     rows main added before the port, R11-7's BUSL-10, BUSL-06 and AV-BUSL-COUPON-01,
     R11-8(b)'s SESS-07 and AV-PWCHANGE-01, the SAML row ATHN-12, INJT-22 prototype
     pollution, jndi-oob's INJT-11, identity drift's IDNT-02, and the qli batch's INJT-06,
-    INJT-09 and AV-QLI-01, authz-reads' AV-ATHN-HDR-01, and workflow misuse's
-    AV-BUSL-WORKFLOW-01: 76).
+    INJT-09 and AV-QLI-01, authz-reads' AV-ATHN-HDR-01, workflow misuse's
+    AV-BUSL-WORKFLOW-01, and graphql-authz's APIT-99: 77).
 
 A row added later must be added to the hand-checked tables below (WG-2's rows are in
 ADDED_ROWS; internal AV-* rows are in INTERNAL_ROWS).
@@ -129,6 +129,8 @@ ADDED_ROWS: dict[str, tuple[str, str, str]] = {
     # qli (Strix borrow, 2026-11-30): the balanced true/false matrix leg.
     "WSTG-INJT-06": ("LDAP Injection", "ldap_injection", "query_injection"),
     "WSTG-INJT-09": ("XPath Injection", "xpath_injection", "query_injection"),
+    # graphql-authz-20261201: GraphQL object-level authorization (class idor).
+    "WSTG-APIT-99": ("GraphQL", "idor", "graphql_authz"),
 }
 
 
@@ -399,7 +401,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 76)
+        self.assertEqual(rep["totals"]["requirements"], 77)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)

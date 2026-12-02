@@ -577,5 +577,39 @@ class WorkflowMisuseFactTests(unittest.TestCase):
         self.assertEqual(candidate.vector.string, "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:H/A:N")
 
 
+class GraphQLAuthzFactTests(unittest.TestCase):
+    """graphql-authz-20261201: each fact's phrase is the graphql_authz leg's own wording."""
+
+    def test_facts_match_the_legs_own_result_templates(self):
+        src = (Path(__file__).parent / "validators" / "graphql_authz_validator.py").read_text(
+            encoding="utf-8")
+        for phrase in ("IDOR confirmed (GraphQL cross-identity replay): identity ",
+                       'f"IDOR confirmed ({label}): ', '"id_swap": "GraphQL id swap"',
+                       '"alias_batch": "GraphQL alias batch"'):
+            self.assertIn(phrase, src)
+        facts = cvss_profiles.proof_facts
+        for observed, fact in (
+                ("IDOR confirmed (GraphQL cross-identity replay): identity bob replayed ann's "
+                 "query Order and data.order returned the protected order 11 ...",
+                 "graphql_replay_crossing"),
+                ("IDOR confirmed (GraphQL id swap): the id argument of order set to another "
+                 "account's id returned another account's protected order 12 to this session",
+                 "graphql_id_swap_crossing"),
+                ("IDOR confirmed (GraphQL alias batch): one request asking order for this "
+                 "session's own id and another account's id as two aliases returned ...",
+                 "graphql_alias_crossing")):
+            self.assertEqual(facts({"proof_observed_result": observed}), (fact,))
+        # control: a held result records no fact.
+        self.assertEqual(facts({"proof_observed_result": "GraphQL object authorization held "
+                                                          "on POST /graphql Order"}), ())
+
+    def test_one_object_read_calibrates_as_c_low(self):
+        row = severity_calibration.calibrate(_row(
+            "idor", validator="graphql_authz", principal="ann",
+            observed="IDOR confirmed (GraphQL id swap): the id argument of order ..."),
+            confirmed=True)
+        self.assertEqual(row["vector"], "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -253,6 +253,16 @@ class ValidatorRegistry:
             self.validators["authz_reads"] = AuthzReadsValidator(
                 allowed_hosts=_allowed, timeout=float(ar_cfg.get("timeout", 10.0)),
                 config=ar_cfg)
+        # graphql-authz-20261201 (WSTG-APIT-99): cross-identity replay, id swap and alias
+        # batch on captured GraphQL queries. Off by default (validators.graphql_authz.
+        # enabled); a POSTed query also needs query_as_read or allow_mutating_replay.
+        from .graphql_authz_validator import settings as graphql_settings
+        gq_cfg = graphql_settings(cfg)
+        if gq_cfg.get("enabled") is True:
+            from .graphql_authz_validator import GraphQLAuthzValidator
+            self.validators["graphql_authz"] = GraphQLAuthzValidator(
+                allowed_hosts=_allowed, timeout=float(gq_cfg.get("timeout", 10.0)),
+                config=gq_cfg)
         # Path-traversal leg -- reads a canonical system file via a traversal payload. Active.
         pt_cfg = cfg.get("path_traversal", {})
         if pt_cfg.get("enabled", True):
@@ -575,7 +585,7 @@ class ValidatorRegistry:
         auto-armed instance is rebuilt so a declaration made after arming counts."""
         self.ownership = ledger
         for name in ("cross_identity", "idor_read", "write_integrity", "query_injection",
-                     "authz_reads"):
+                     "authz_reads", "graphql_authz"):
             validator = self.validators.get(name)
             if validator is not None:
                 validator.ownership = ledger
@@ -811,6 +821,22 @@ class ValidatorRegistry:
                 return decision("policy_denied", "mutating_policy_denied",
                                 "a POST search body needs explicit mutating replay permission")
             mechanism = "query_injection.balanced_matrix"
+        if family == "graphql_authz":
+            from .graphql_authz_validator import candidate_shape as graphql_shape
+            why = graphql_shape(exchange)
+            if why:
+                return decision("unsupported", "unsupported_boundary", why)
+            if method == "POST" and run_context is not None:
+                from .graphql_authz_validator import NAME as _gq
+                from harness.safety_gate import ActionRiskTier
+                gate = run_context.gate
+                tier = gate.classify("POST", body=exchange.request_body, url=exchange.url,
+                                     validator_name=_gq)
+                if tier != ActionRiskTier.SAFE and not gate.config.allow_mutating_replay:
+                    return decision("policy_denied", "mutating_policy_denied",
+                                    "a POSTed GraphQL query needs validators.graphql_authz."
+                                    "query_as_read or allow_mutating_replay")
+            mechanism = "graphql_authz.object_authorization"
         if family == "csp":
             content_type = next((str(v).lower() for k,v in exchange.response_headers.items()
                                  if k.lower() == "content-type"), "")

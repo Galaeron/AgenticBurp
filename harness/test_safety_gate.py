@@ -411,6 +411,11 @@ _GATE_ROUTED_EXCEPTIONS = {
     # write_integrity's _send, client_trust's write(), sequence's GatedAsyncClient), preflights
     # each extra body with gate.authorize, opens no client and holds no httpx.
     "encoding_parity.py",
+    # graphql_authz (graphql-authz-20261201) sends a captured GraphQL query in its own
+    # form (POST or GET) only through the run's transport, whose gate classifies every
+    # POST MUTATING unless validators.graphql_authz.query_as_read admits a parsed
+    # query-only document; each document it builds is checked query-only first.
+    "graphql_authz_validator.py",
 }
 
 
@@ -655,6 +660,12 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
         self.assertIn("get_default_gate", sqlmap_src,
                        "sqlmap.py uses exchange.method for --method but doesn't call the safety gate")
         self.assertIn(".authorize(", sqlmap_src)
+
+        graphql = (here / "validators" / "graphql_authz_validator.py").read_text()
+        self.assertIn("target_transport().send(", graphql)
+        self.assertIn("query_only_body", graphql)
+        self.assertIn("allow_mutating_replay", graphql)
+        self.assertNotIn("httpx", graphql)
 
         write = (here / "validators" / "write_integrity_validator.py").read_text()
         self.assertIn("executor().execute(", write,

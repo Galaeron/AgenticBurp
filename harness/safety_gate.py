@@ -76,6 +76,11 @@ HARD_MAX_MUTATING_REQUESTS_PER_FINDING = 20
 # Operators can lower an entry (e.g. back to 1) via validators.mutating_ceiling_by_check.
 DEFAULT_MUTATING_CEILING_BY_CHECK = {"second_order_plant": 2}
 
+# graphql-authz-20261201: the ONE capability whose POST may be read as a read, and only
+# with validators.graphql_authz.query_as_read: true (off by default, an open owner
+# decision). See SafetyGate._graphql_query_read; every other POST stays MUTATING.
+GRAPHQL_QUERY_READ_CAPABILITIES = frozenset({"graphql_authz"})
+
 # Patterns the harness must never itself send in a body/URL it
 # constructs, regardless of any config flag. This is defense in depth
 # for the case where a future validator (or a bug in an existing one)
@@ -135,6 +140,9 @@ class SafetyGateConfig:
     # check, or follows an off-scope redirect, is still stopped at the transport.
     allowed_hosts: frozenset = field(default_factory=frozenset)
     target_policy: TargetRequestPolicy = field(default_factory=TargetRequestPolicy)
+    # graphql-authz-20261201: validators.graphql_authz.query_as_read. Only a literal
+    # True turns it on (a quoted "true" stays off: fail closed).
+    graphql_query_as_read: bool = False
 
     @classmethod
     def from_dict(cls, cfg: dict) -> "SafetyGateConfig":
@@ -155,6 +163,8 @@ class SafetyGateConfig:
                 **{str(k): int(v) for k, v in (cfg.get("mutating_ceiling_by_check") or {}).items()}},
             allowed_hosts=configured_entries(cfg.get("allowed_hosts")),
             target_policy=cfg.get('target_policy') or TargetRequestPolicy(),
+            graphql_query_as_read=(isinstance(cfg.get("graphql_authz"), dict)
+                                   and cfg["graphql_authz"].get("query_as_read") is True),
         )
 
 
@@ -230,7 +240,29 @@ class SafetyGate:
         else:
             self._mutating_counts.pop(finding_id, None)
 
-    def classify(self, method: str, body: str | None = None, url: str | None = None) -> ActionRiskTier:
+    def _graphql_query_read(self, validator_name, method: str, body, url) -> str:
+        """graphql-authz-20261201: the narrow exception to "a POST is MUTATING". Returns
+        the reason a POST may be classified SAFE, or "" (the POST stays MUTATING). All of:
+        validators.graphql_authz.query_as_read is literally true; active testing is on
+        (validators.active_enabled, so the read is still an active send); the send is the
+        graphql_authz leg's (GRAPHQL_QUERY_READ_CAPABILITIES); the method is POST; and
+        graphql_document.query_only_body accepts the body and URL (a parsed document
+        whose operations are all `query`, operationName naming a query, no persisted-
+        query reference or stored-document key, every entry of a batched array alike).
+        Anything that does not parse is MUTATING. Hard-deny patterns run before this."""
+        if not (self.config.graphql_query_as_read is True and self.config.active_enabled
+                and validator_name in GRAPHQL_QUERY_READ_CAPABILITIES
+                and (method or "").upper() == "POST" and isinstance(body, str)):
+            return ""
+        from harness.graphql_document import query_only_body
+        try:
+            ok, why = query_only_body(body, url or "")
+        except Exception:   # a parser fault is never a read
+            return ""
+        return why if ok else ""
+
+    def classify(self, method: str, body: str | None = None, url: str | None = None,
+                 *, validator_name: str | None = None) -> ActionRiskTier:
         # Check both the raw string AND a URL-decoded version of it.
         # Found via the safety_proxy_addon test suite, not a prior audit:
         # a destructive pattern with its spaces percent-encoded (%20) or
@@ -258,6 +290,8 @@ class SafetyGate:
 
         method_upper = (method or "").upper()
         if method_upper in _SAFE_METHODS:
+            return ActionRiskTier.SAFE
+        if validator_name and self._graphql_query_read(validator_name, method_upper, body, url):
             return ActionRiskTier.SAFE
         if method_upper in _MUTATING_METHODS:
             return ActionRiskTier.MUTATING
@@ -296,7 +330,8 @@ class SafetyGate:
                                              reason=restriction)
             self._log(validator_name, method, url, decision)
             return decision
-        tier = self.classify(method, body=body, url=url)
+        tier = self.classify(method, body=body, url=url, validator_name=validator_name)
+        graphql_read = (tier == ActionRiskTier.SAFE and (method or "").upper() not in _SAFE_METHODS)
 
         if tier == ActionRiskTier.HARD_DENIED:
             decision = AuthorizationDecision(
@@ -305,6 +340,12 @@ class SafetyGate:
                        "(e.g. DROP TABLE, DELETE without WHERE, rm -rf). This is never "
                        "allowed regardless of configuration.",
             )
+        elif tier == ActionRiskTier.SAFE and graphql_read:
+            decision = AuthorizationDecision(
+                allowed=True, tier=tier,
+                reason="GraphQL query-only POST classified as a read "
+                       "(validators.graphql_authz.query_as_read): "
+                       + self._graphql_query_read(validator_name, method, body, url))
         elif tier == ActionRiskTier.SAFE:
             decision = AuthorizationDecision(allowed=True, tier=tier,
                                              reason="Nominally safe method allowed under scope and endpoint policy; side effects are not established.")

@@ -81,6 +81,9 @@ _SYNONYMS: dict[str, str] = {
     "idor": "idor", "insecure direct object reference": "idor",
     "insecure direct object references": "idor", "broken object level authorization": "idor",
     "bola": "idor", "object level authorization": "idor",
+    # graphql-authz-20261201 (WSTG-APIT-99 row's specific classes).
+    "graphql idor": "idor", "graphql_idor": "idor", "graphql bola": "idor", "graphql_bola": "idor",
+    "graphql object level authorization": "idor", "graphql_object_level_authorization": "idor",
     "ssrf": "ssrf", "server-side request forgery": "ssrf", "server side request forgery": "ssrf",
     "auth": "auth", "authentication": "auth", "broken authentication": "auth",
     "session management": "auth", "broken session management": "auth",

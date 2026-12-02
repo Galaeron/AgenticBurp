@@ -13,7 +13,7 @@ from harness.coverage_model_checks import (
     Check, ExternalRef, _accepts_body, _accepts_create, _accepts_input, _accepts_xml,
     _always_applicable, _any_request, _declared_workflow_only, _flow_shape, _has_auth_endpoint, _has_auth_endpoint_or_lookup,
     _has_client_value_field, _has_denied_role, _has_file_path_segment, _has_oauth_params,
-    _has_url_param, _is_authed, _is_authed_get, _is_authed_self_read, _is_file_upload_write, _is_get, _is_object_scoped,
+    _has_url_param, _is_authed, _is_authed_get, _is_authed_self_read, _is_graphql_endpoint, _is_file_upload_write, _is_get, _is_object_scoped,
     _is_registration, _is_saml_acs, _is_websocket_endpoint, _issues_session_cookie,
 )
 
@@ -695,6 +695,23 @@ CHECK_CATALOG: tuple[Check, ...] = (
           specific_classes=(
               "header_identity_trust", "header identity trust", "identity header trust",
               "header-based identity", "gateway header trust", "trusted identity header",
+          )),
+    # graphql-authz-20261201: WSTG-APIT-99 (GraphQL) had no row; its object-level
+    # authorization part gains the graphql_authz leg. Class idor (the verdict is
+    # cross_identity's and idor_read's); introspection, depth and batching limits stay
+    # with the graphql agent.
+    Check("WSTG-APIT-99", "GraphQL object-level authorization", Phase.ENDPOINT,
+          "idor", _is_graphql_endpoint, "graphql_authz",
+          "On a run identity's captured GraphQL query: replay it as another identity, swap "
+          "its id argument (relay node ids decoded and re-encoded) to another account's "
+          "object id, and ask own and foreign ids as two aliases in one request; confirm "
+          "only when the other account's object comes back, the anonymous replay is denied "
+          "(HTTP 200 with a null field and an authorization error is a denial) and the "
+          "ownership ledger places the object with another account",
+          "Access control vulnerabilities",
+          specific_classes=(
+              "graphql idor", "graphql_idor", "graphql bola", "graphql_bola",
+              "graphql object level authorization", "graphql_object_level_authorization",
           )),
     Check("AV-QLI-01", "Query-language injection (JSONPath, OData, Lucene, Cypher)",
           Phase.PARAMETER, "query_language_injection", _accepts_input, "query_injection",

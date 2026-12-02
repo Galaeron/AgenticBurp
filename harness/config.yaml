@@ -1122,6 +1122,24 @@ validators:
     max_sends_per_endpoint: 24
     timeout: 10.0
     account_ids: {}
+  # GraphQL object-level authorization (graphql-authz-20261201, WSTG-APIT-99): on a captured
+  # GraphQL query of a run identity A, B replays it, the id argument is swapped to another
+  # account's object id, and own + foreign ids are asked as two aliases in one request;
+  # judged by the cross_identity / idor_read rules and the ownership ledger. Query
+  # operations only (a mutation is never sent). OFF by default; needs active_enabled.
+  graphql_authz:
+    enabled: false
+    # OWNER DECISION, off: whether a POSTed document that parses as query-only counts as a
+    # read for the safety gate (this leg only). While false every POSTed GraphQL send is
+    # MUTATING and needs allow_mutating_replay plus mutating_ceiling_by_check.graphql_authz.
+    query_as_read: false
+    checks: [replay, id_swap, alias_batch]
+    # Sends per operation per run, every check together (measured worst case 14).
+    max_sends_per_operation: 16
+    max_identities: 2
+    max_foreign_ids: 3
+    candidate_ids: []
+    timeout: 10.0
   # JNDI lookup injection (Log4Shell class, CWE-917): a DNS-only ${jndi:dns://...}
   # lookup of a per-attempt collaborator token in commonly logged headers and the
   # captured parameters; only the collaborator recording that token confirms, and

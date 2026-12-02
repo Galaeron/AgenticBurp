@@ -294,6 +294,9 @@ _LEG_CONFIRMATIONS = {
     "query_injection",
     # authz-reads (AV-ATHN-HDR-01): GET-only header probes on a self-scoped read.
     "authz_reads",
+    # graphql-authz (WSTG-APIT-99): query operations only; a POSTed query needs
+    # graphql_authz.query_as_read or allow_mutating_replay (capability_for_check).
+    "graphql_authz",
 }
 # Catalog confirmation kinds that name a registered validator but are NOT drive legs,
 # each with the reason. Driving one would write a cell verdict its probe does not
