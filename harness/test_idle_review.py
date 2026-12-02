@@ -453,7 +453,10 @@ class IdleReviewBoundsCallerTest(unittest.TestCase):
         # sweep outlasts the canceller's own bound (_CANCEL_WAIT_BOUND, far longer than
         # any runner needs), so even a cancel the bound forces lands mid-sweep, and a
         # failure says which happened (CI run 388: an engagement that returned instead
-        # of being cancelled, with no way to tell whether the cancel had fired).
+        # of being cancelled, with no way to tell whether the cancel had fired). The
+        # race-sync merge's run then showed trigger 'review' and saw_cancel False: anyio's
+        # connect_tcp swallowed the cancel, fixed in run_context_destination's
+        # _CancelSafeBackend (test_connect_address_pin.CancelSafeConnectTests).
         result, facts = _Run(dict(IDLE), [("model", 2), ("send", 2 * _CANCEL_WAIT_BOUND)],
                              cancel_when_reviewed=1).run()
         t0 = facts.get("t0") or 0.0
