@@ -57,7 +57,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
-from harness import global_throttle
+from harness import global_throttle, guardrails
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult
@@ -166,6 +166,18 @@ def _keep(candidate, payload: str, rurl: str, note: str):
     return candidate
 
 
+class _Attempts(list):
+    """G2b: every send as (kind, description), plus the guardrail (a dict) of the
+    first refusal that named one."""
+    guardrail = None
+
+
+def _hold(attempts, decision) -> None:
+    if isinstance(attempts, _Attempts) and attempts.guardrail is None:
+        found = guardrails.from_authorization(decision)
+        attempts.guardrail = found.to_dict() if found else None
+
+
 class _Recorded:
     """A client whose sends are recorded in `attempts`, for a helper that
     swallows its own transport errors (fetch_source_form skips a page it could
@@ -179,6 +191,7 @@ class _Recorded:
             resp = await self._client.request(method, url, **kwargs)
         except SafetyGateBlocked as e:
             self._attempts.append(("blocked", f"{self._stage} {url}: refused ({e.decision.reason})"))
+            _hold(self._attempts, e.decision)
             raise
         except httpx.HTTPError as e:
             self._attempts.append(("error", f"{self._stage} {url}: {e.__class__.__name__}"))
@@ -233,8 +246,9 @@ class StoredXssValidator(Validator):
         # execution-grade browser confirm below.
         self.run_context = run_context
 
-    def _skip(self, why: str) -> ValidationResult:
-        return ValidationResult(self.name, "skipped", "xss", summary=why)
+    def _skip(self, why: str, guardrail=None) -> ValidationResult:
+        return ValidationResult(self.name, "skipped", "xss", summary=why,
+                                guardrail=guardrail.to_dict() if guardrail else None)
 
     async def _request(self, client, method: str, url: str, attempts: list, stage: str, **kwargs):
         """One throttled send, recorded in `attempts` as ("ok" | "blocked" |
@@ -245,6 +259,7 @@ class StoredXssValidator(Validator):
             resp = await client.request(method, url, **kwargs)
         except SafetyGateBlocked as e:
             attempts.append(("blocked", f"{stage}: refused ({e.decision.reason})"))
+            _hold(attempts, e.decision)
             raise
         except httpx.HTTPError as e:
             attempts.append(("error", f"{stage}: {e.__class__.__name__}"))
@@ -490,12 +505,23 @@ class StoredXssValidator(Validator):
             return None
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
+        attempts = _Attempts()
+        result = await self._validate(finding, exchange, attempts)
+        if (result is not None and attempts.guardrail and result.guardrail is None
+                and result.status != "confirmed"):
+            result.guardrail = attempts.guardrail   # G2b: a plant or render a guardrail refused
+        return result
+
+    async def _validate(self, finding: Finding, exchange: HttpExchange,
+                        attempts: list) -> ValidationResult:
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
-            return self._skip(f"host {host!r} out of scope")
+            return self._skip(f"host {host!r} out of scope",
+                              guardrails.make("scope", reason=f"host {host!r} out of scope"))
         gate = self.run_context.gate if self.run_context is not None else get_default_gate()
         if not gate.config.allow_mutating_replay:
-            return self._skip("stored-XSS plant is a mutating write; needs validators.allow_mutating_replay")
+            return self._skip("stored-XSS plant is a mutating write; needs validators.allow_mutating_replay",
+                              guardrails.make("mutating_replay_off", reason="the plant is a write"))
 
         method = (exchange.method or "POST").upper()
         headers = {k: v for k, v in (exchange.request_headers or {}).items()
@@ -503,7 +529,7 @@ class StoredXssValidator(Validator):
         render_urls = self._render_urls(exchange.url)
         # Every send, as ("ok" | "blocked" | "error", description): a plant that
         # never landed, or a render never read back, is not a negative (RV-L rule).
-        attempts: list[tuple[str, str]] = []
+        # `attempts` (an _Attempts) also keeps the first refusal's guardrail.
 
         # Form (urlencoded) writes are commonly CSRF-token-bound: the captured
         # token belongs to the crawl's session, so a fresh client is rejected

@@ -35,7 +35,7 @@ import logging
 import secrets
 from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
-from harness import global_throttle
+from harness import global_throttle, guardrails
 from harness.models import Finding, HttpExchange
 from .base import Validator, ValidationResult
 from harness.client_routes import PAGE, ROUTE, SEGMENT, fragment_route
@@ -248,7 +248,8 @@ class BrowserXssValidator(Validator):
                                     summary="unsupported URL scheme", evidence=exchange.url[:200])
         if not self._host_allowed(exchange.url):
             return ValidationResult(validator=self.name, status="skipped", finding_class="xss",
-                                    summary="target out of scope", evidence=urlsplit(exchange.url).hostname or "")
+                                    summary="target out of scope", evidence=urlsplit(exchange.url).hostname or "",
+                                    guardrail=guardrails.make("scope", reason="target out of scope").to_dict())
 
         only, location = None, ""
         if getattr(finding, "parameter_only", False):

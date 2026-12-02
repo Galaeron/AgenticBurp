@@ -54,7 +54,7 @@ from __future__ import annotations
 import json
 from urllib.parse import parse_qsl, urlsplit, urlunsplit
 
-from harness import global_throttle
+from harness import global_throttle, guardrails
 from harness.control_outcome import CONTROL_HELD, CONTROL_NOT_RUN, PARTIAL_COVERAGE
 from harness.models import Finding, HttpExchange
 from . import query_injection_grammar as g
@@ -140,9 +140,9 @@ class _CapReached(Exception):
 
 
 class _NotSent(Exception):
-    def __init__(self, reason):
+    def __init__(self, reason, guardrail=None):
         super().__init__(reason)
-        self.reason = reason
+        self.reason, self.guardrail = reason, guardrail
 
 
 class QueryInjectionValidator(Validator):
@@ -178,7 +178,7 @@ class QueryInjectionValidator(Validator):
 
     # -- results ---------------------------------------------------------------
     def _result(self, status, summary, *, cls=g.QLI_CLASS, raw=None, evidence="",
-                confidence=0.0, control="", limitation="", manual="", tested=()):
+                confidence=0.0, control="", limitation="", manual="", tested=(), guardrail=None):
         raw = {"cwe": g.CWE_BY_CLASS[cls], "class": cls, **(raw or {})}
         return ValidationResult(
             self.name, status, cls, confidence=confidence, confirmed=status == "confirmed",
@@ -186,7 +186,8 @@ class QueryInjectionValidator(Validator):
             raw_output=json.dumps(raw, sort_keys=True, default=str),
             control_outcome=control, limitation=limitation, manual_verification=manual,
             tested_parameters=tuple(tested),
-            mechanism_classes=(cls,) if status == "confirmed" else ())
+            mechanism_classes=(cls,) if status == "confirmed" else (),
+            guardrail=guardrail.to_dict() if guardrail else None)
 
     def _skip(self, why, **kw):
         return self._result("skipped", why + "; nothing was sent", limitation=why, **kw)
@@ -199,10 +200,13 @@ class QueryInjectionValidator(Validator):
             return self._skip("query-language injection needs a run context (the run's "
                               "transport)")
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
-            return self._skip(f"host {urlsplit(exchange.url).hostname!r} out of scope")
+            why = f"host {urlsplit(exchange.url).hostname!r} out of scope"
+            return self._skip(why, guardrail=guardrails.make("scope", reason=why))
         gate = run.gate
         if not gate.config.active_enabled:
-            return self._skip("query-language injection needs validators.active_enabled")
+            return self._skip("query-language injection needs validators.active_enabled",
+                              guardrail=guardrails.make("active_disabled",
+                                                        reason="active validation is off"))
         why = method_reason(exchange)
         if why:
             return self._skip(why)
@@ -212,15 +216,22 @@ class QueryInjectionValidator(Validator):
         if method not in _READ_METHODS:
             if not gate.config.allow_mutating_replay:
                 return self._skip("a POST search body is a state-changing method to the "
-                                  "gate; it needs validators.allow_mutating_replay")
+                                  "gate; it needs validators.allow_mutating_replay",
+                                  guardrail=guardrails.make("mutating_replay_off",
+                                                            reason="a POST search body is a write"))
             try:
-                left = gate.mutating_headroom(finding_id or None, self.name)[0]
+                left, used, _ = gate.mutating_headroom(finding_id or None, self.name)
             except Exception:
-                left = 0
+                left = used = 0
             if left < MIN_SENDS:
+                entry = self.name in (gate.config.mutating_ceiling_by_check or {})
                 return self._skip(f"the per-finding mutating ceiling leaves {left} POST "
                                   f"sends; one verdict needs at least {MIN_SENDS} (raise "
-                                  f"validators.mutating_ceiling_by_check.{self.name})")
+                                  f"validators.mutating_ceiling_by_check.{self.name})",
+                                  guardrail=guardrails.make(
+                                      "ceiling_reached" if used else "ceiling_too_low" if entry
+                                      else "ceiling_missing", check=self.name, required=MIN_SENDS,
+                                      reason=f"the ceiling leaves {left} POST send(s)"))
             cap = min(cap, left)
         available = query_targets(exchange)
         targets, coverage = select_targets(finding, available, self.max_inputs)
@@ -256,7 +267,7 @@ class QueryInjectionValidator(Validator):
                     capability=self.name, session_ref=session_ref, case_ref=case_ref,
                     max_redirects=0)
                 if not out.executed:
-                    raise _NotSent(out.error or out.outcome)
+                    raise _NotSent(out.error or out.outcome, guardrails.from_outcome(out))
                 _state["sends"] += 1
                 return out
 
@@ -266,7 +277,11 @@ class QueryInjectionValidator(Validator):
             verdicts.append(rec)
             if rec["verdict"] == "confirmed":
                 break
-        return self._decide(finding, exchange, verdicts, coverage)
+        result = self._decide(finding, exchange, verdicts, coverage)
+        held = next((v["_guardrail"] for v in verdicts if v.get("_guardrail")), None)
+        if held and result.status != "confirmed":
+            result.guardrail = held   # an input a guardrail held is named in the summary's lines
+        return result
 
     @staticmethod
     def _cell(kind, value, out, *, family="", style="", baseline_body=""):
@@ -295,6 +310,7 @@ class QueryInjectionValidator(Validator):
         except _NotSent as exc:
             rec["verdict"] = "incomplete" if rec["cells"] else "unavailable"
             rec["reason"] = f"the run's transport did not send a probe ({exc.reason})"
+            rec["_guardrail"] = exc.guardrail   # G2b: the guardrail that refused it, if any
         return rec
 
     async def _matrix(self, exchange, rec, send, families):

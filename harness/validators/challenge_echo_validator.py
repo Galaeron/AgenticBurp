@@ -43,7 +43,7 @@ import re
 import secrets
 from urllib.parse import urlsplit
 
-from harness import scope_lock
+from harness import guardrails, scope_lock
 from harness.models import Finding, HttpExchange
 from .base import Validator, ValidationResult
 
@@ -158,10 +158,11 @@ class ChallengeEchoValidator(Validator):
         return super().applies(finding, exchange) and is_challenge_shape(exchange)
 
     def _result(self, status, summary, *, evidence="", confidence=0.0, confirmed=False,
-                manual="", limitation=""):
+                manual="", limitation="", guardrail=None):
         return ValidationResult(self.name, status, "challenge_echo", confidence=confidence,
                                 confirmed=confirmed, summary=summary, evidence=evidence,
-                                manual_verification=manual, limitation=limitation)
+                                manual_verification=manual, limitation=limitation,
+                                guardrail=guardrail.to_dict() if guardrail else None)
 
     def _verdict(self, summary: str, evidence: str, *, strong: bool) -> ValidationResult:
         manual = ("Fetch a fresh challenge, submit the value of the named field as the "
@@ -178,7 +179,8 @@ class ChallengeEchoValidator(Validator):
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
-            return self._result("skipped", "host out of scope")
+            return self._result("skipped", "host out of scope",
+                                guardrail=guardrails.make("scope", reason="host out of scope"))
         if not is_challenge_shape(exchange):
             return self._result("skipped", "not a JSON challenge-shaped GET response")
         route = _route(exchange)
@@ -207,7 +209,12 @@ class ChallengeEchoValidator(Validator):
                 f"Challenge-echo candidate: {submissions[0][0].method.upper()} "
                 f"{urlsplit(submissions[0][0].url).path} fills field '{submissions[0][1]}' "
                 f"that {where} also returns, but no captured submission was accepted. "
-                f"The active check is off (validators.challenge_echo.active_submit).")
+                f"The active check is off (validators.challenge_echo.active_submit).",
+                guardrail=guardrails.make(
+                    "owner_flag", setting="validators.challenge_echo.active_submit",
+                    reason="the active challenge check is off",
+                    consequence="submits a wrong-value control, then the echoed candidates, "
+                                "to the challenge's submission route (writes)"))
             # No manual_verification: a shared field name alone is too common (an
             # object read and its update) to surface as a lead. The proof keeps it.
         return await self._active(exchange, submissions, where)
@@ -271,7 +278,9 @@ class ChallengeEchoValidator(Validator):
         gate = getattr(run, "gate", None) or get_default_gate()
         if not gate.config.allow_mutating_replay:
             return self._result("skipped", "the active challenge check submits writes; needs "
-                                           "validators.allow_mutating_replay")
+                                           "validators.allow_mutating_replay",
+                                guardrail=guardrails.make("mutating_replay_off",
+                                                          reason="the challenge submissions are writes"))
         executor = run.executor()
         get_headers = {k: v for k, v in (exchange.request_headers or {}).items()
                        if k.lower() not in ("content-length", "host")}
@@ -292,7 +301,7 @@ class ChallengeEchoValidator(Validator):
             return self._result("not_confirmed",
                                 f"{where} answers with the same fields on every call: a static "
                                 f"resource, not an issued challenge", confidence=0.0)
-        sent = 0
+        sent, held = 0, []   # held: the guardrail of each submission the run refused
         for template, slot in submissions:
             if slot not in {k for k in first} and slot.lower() not in {k.lower() for k in first}:
                 continue
@@ -320,6 +329,7 @@ class ChallengeEchoValidator(Validator):
                     TypedRequest(method, template.url, headers=bound, body=_encode(fields, kind)),
                     capability=self.name, session_ref=ref)
                 if not result.executed:
+                    held.append(guardrails.from_outcome(result))
                     return None
                 return result
 
@@ -328,7 +338,8 @@ class ChallengeEchoValidator(Validator):
                 continue
             control = await submit("wrong-" + secrets.token_hex(3), fresh)
             if control is None:
-                return self._result("skipped", "the run refused the control submission")
+                g = guardrails.Guardrail.from_dict(held[-1] if held else None)
+                return self._result("skipped", "the run refused the control submission", guardrail=g)
             if _accepted(control.status, control.body or ""):
                 return self._result(
                     "not_confirmed",
@@ -353,6 +364,9 @@ class ChallengeEchoValidator(Validator):
                         strong=True)
             if sent >= self.max_submissions:
                 break
+        first = guardrails.Guardrail.from_dict(next((g for g in held if g), None))
         return self._result("not_confirmed",
                             f"No field of {where} passed the challenge ({sent} submission(s), "
-                            f"each control rejected)", confidence=0.0)
+                            f"each control rejected)"
+                            + (f"; a guardrail ({first.code}) refused the rest" if first else ""),
+                            confidence=0.0, guardrail=first)

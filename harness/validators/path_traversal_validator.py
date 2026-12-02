@@ -29,7 +29,7 @@ from urllib.parse import urlsplit, urlunsplit, parse_qsl
 
 import httpx
 
-from harness import global_throttle
+from harness import global_throttle, guardrails
 from harness.categories import canonicalize
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked, ActionRiskTier
@@ -142,8 +142,9 @@ class PathTraversalValidator(Validator):
         this validator's class only for a finding of that class."""
         return Validator.applies(self, finding, exchange)
 
-    def _skip(self, why: str) -> ValidationResult:
-        return ValidationResult(self.name, "skipped", "path_traversal", summary=why)
+    def _skip(self, why: str, guardrail=None) -> ValidationResult:
+        return ValidationResult(self.name, "skipped", "path_traversal", summary=why,
+                                guardrail=guardrail.to_dict() if guardrail else None)
 
     def _targets(self, exchange: HttpExchange, finding: Finding) -> tuple[list[tuple[str, str]], str]:
         params = param_targets(exchange)
@@ -209,7 +210,8 @@ class PathTraversalValidator(Validator):
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
-            return self._skip(f"host {host!r} out of scope")
+            return self._skip(f"host {host!r} out of scope",
+                              guardrails.make("scope", reason=f"host {host!r} out of scope"))
         targets, coverage = self._targets(exchange, finding)
         if not targets and coverage == NAMED_PARAMETER_UNTESTED:
             skipped = self._skip(f"the input this dispatch is bound to ({finding.parameter_location}:"
@@ -243,10 +245,14 @@ class PathTraversalValidator(Validator):
         # and says the check is partial; with nothing left it sends nothing.
         allowance = self._write_allowance(finding, method)
         limited = allowance is not None and allowance < planned
+        # G2b: the per-finding write ceiling that holds every probe past the allowance.
+        ceiling = guardrails.make("ceiling_reached", check=self.name, required=planned,
+                                  reason=f"the write ceiling left room for {allowance} of "
+                                         f"{planned} probe(s)") if limited else None
         if limited:
             if allowance == 0:
                 return self._skip("path-traversal replay declined: this finding's mutating-request "
-                                  "ceiling (R16) is spent; nothing sent")
+                                  "ceiling (R16) is spent; nothing sent", ceiling)
             rank = {p: i for i, p in enumerate(_PREFIXES)}
             files = {t: i for i, t in enumerate(_TARGETS)}
             plan = sorted(plan, key=lambda step: (rank[step[2]], files[step[3]]))
@@ -258,7 +264,7 @@ class PathTraversalValidator(Validator):
         answered = 0
         unsendable: list[str] = []
         errors: list[str] = []
-        refused = ""
+        refused, held = "", None   # held: the guardrail of the refusal that stopped the leg
         # BM-2: the captured answer is the benign baseline for this endpoint. A
         # file signature it already carries (a default page quoting a passwd line,
         # a viewer that ignores the parameter) is not a read the payload caused, so
@@ -287,10 +293,13 @@ class PathTraversalValidator(Validator):
                                        and self._ceiling_spent(finding, method))
                         if outcome.outcome in ("out_of_scope", "blocked") and not ceiling_cut:
                             unsendable.append(f"{label}: {outcome.outcome}")
+                            if outcome.outcome == "blocked" and held is None:   # e.g. writes off
+                                held = guardrails.Guardrail.from_dict(guardrails.from_outcome(outcome))
                             continue
                         why = getattr(outcome, "error", "") or ""
                         refused = (f"path-traversal replay declined: {outcome.outcome}"
                                    + (f" ({why})" if why else ""))
+                        held = guardrails.Guardrail.from_dict(guardrails.from_outcome(outcome))
                         break
                     if not outcome.ok:
                         art = getattr(outcome, "artifact", None)
@@ -320,6 +329,7 @@ class PathTraversalValidator(Validator):
                     continue
                 refused = (f"path-traversal replay not authorized by the safety gate "
                            f"({blocked.decision.reason})")
+                held = guardrails.from_authorization(blocked.decision)
                 break
             except httpx.HTTPError as e:
                 errors.append(f"{label}: {e.__class__.__name__}")
@@ -340,7 +350,8 @@ class PathTraversalValidator(Validator):
         if not answered and not errors:
             # Nothing reached the target: a declined leg, as before.
             return self._skip(refused or f"path-traversal replay declined: every payload was "
-                                         f"refused ({unsendable[0] if unsendable else 'none sent'})")
+                                         f"refused ({unsendable[0] if unsendable else 'none sent'})",
+                              held)
         if refused or errors:
             unanswered = planned - answered - len(unsendable)
             why = "; ".join(([refused] if refused else []) + errors[:3])
@@ -349,7 +360,8 @@ class PathTraversalValidator(Validator):
                 summary=f"Path-traversal check incomplete: {unanswered} of {planned} probe(s) got no "
                         f"response ({why}); not a negative result",
                 evidence=f"{answered} answered probe(s) returned no system-file contents, but a "
-                         f"probe that never answered cannot show them.", tested_parameters=tested)
+                         f"probe that never answered cannot show them.", tested_parameters=tested,
+                guardrail=(held or ceiling).to_dict() if (held or ceiling) else None)
         skipped = (f" {len(unsendable)} payload(s) could not be sent at all (e.g. {unsendable[0]})."
                    if unsendable else "")
         if baseline_echoes:
@@ -362,11 +374,12 @@ class PathTraversalValidator(Validator):
                         f"(R16) left room for {stepped} of {planned} probe(s); not a negative result",
                 evidence=f"{answered} answered probe(s) across {points}, the strongest encodings "
                          f"first, returned no system-file contents.{skipped}",
-                tested_parameters=tested)
+                tested_parameters=tested, guardrail=ceiling.to_dict())
         return ValidationResult(
             self.name, "not_confirmed", "path_traversal", confidence=0.0, confirmed=False,
             summary="No system-file contents returned -- traversal appears blocked or not a file read",
             evidence=f"Tried {len(targets)} injection point(s) ({points}) across {len(_PREFIXES)} traversal "
                      f"encodings; neither /etc/passwd nor win.ini contents appeared.{skipped}"
                      + coverage_note(coverage, finding),
-            control_outcome=coverage, tested_parameters=tested)
+            control_outcome=coverage, tested_parameters=tested,
+            guardrail=held.to_dict() if held else None)

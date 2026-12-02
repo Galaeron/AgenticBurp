@@ -38,7 +38,7 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
-from harness import global_throttle, upload_files
+from harness import global_throttle, guardrails, upload_files
 from harness.control_outcome import CONTROL_HELD
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
@@ -174,8 +174,9 @@ class FileUploadValidator(Validator):
         method = (exchange.method or "GET").upper()
         return method in ("POST", "PUT", "PATCH")
 
-    def _skip(self, why: str) -> ValidationResult:
-        return ValidationResult(self.name, "skipped", "file_upload", summary=why)
+    def _skip(self, why: str, guardrail=None) -> ValidationResult:
+        return ValidationResult(self.name, "skipped", "file_upload", summary=why,
+                                guardrail=guardrail.to_dict() if guardrail else None)
 
     def _source_page_candidates(self, exchange: HttpExchange) -> list[str]:
         """Where the multipart upload form (with its fresh CSRF token and its real
@@ -260,7 +261,8 @@ class FileUploadValidator(Validator):
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
-            return self._skip(f"host {host!r} out of scope")
+            return self._skip(f"host {host!r} out of scope",
+                              guardrails.make("scope", reason=f"host {host!r} out of scope"))
 
         method = (exchange.method or "GET").upper()
         if method not in ("POST", "PUT", "PATCH"):
@@ -272,7 +274,8 @@ class FileUploadValidator(Validator):
         run = self.run_context
         gate = run.gate if run is not None else get_default_gate()
         if not gate.config.allow_mutating_replay:
-            return self._skip("mutating file upload not authorized (set validators.allow_mutating_replay)")
+            return self._skip("mutating file upload not authorized (set validators.allow_mutating_replay)",
+                              guardrails.make("mutating_replay_off", reason="the upload is a write"))
 
         url = exchange.url
         headers = replay_headers(exchange)
@@ -330,9 +333,11 @@ class FileUploadValidator(Validator):
                 return await self._after_upload(client, resp, url, read_headers, marker, filename,
                                                 source_failures, policy_ctx=policy_ctx)
         except SafetyGateBlocked as e:
+            held = guardrails.from_authorization(e.decision)
             if run is not None:
-                return self._skip(f"file upload not sent: refused by the run ({e.decision.reason})")
-            return self._skip("mutating file upload not authorized (set validators.allow_mutating_replay)")
+                return self._skip(f"file upload not sent: refused by the run ({e.decision.reason})", held)
+            return self._skip("mutating file upload not authorized (set validators.allow_mutating_replay)",
+                              held)
         except httpx.HTTPError as e:
             return ValidationResult(
                 self.name, "error", "file_upload", summary=f"upload HTTP error: {e}")
@@ -398,14 +403,14 @@ class FileUploadValidator(Validator):
                 seen.add(u); ordered.append(u)
 
         retrieve, upload_url = None, None
-        refused, errors, answered = "", [], 0
+        refused, errors, answered, held = "", [], 0, None
         for cand in ordered:
             try:
                 await global_throttle.acquire()
                 r = await client.request("GET", cand, headers=headers or None)
             except SafetyGateBlocked as e:
                 # Nothing more can send once the gate refuses (budget, scope).
-                refused = e.decision.reason
+                refused, held = e.decision.reason, guardrails.from_authorization(e.decision)
                 break
             except httpx.HTTPError as e:
                 errors.append(f"GET {cand}: {e.__class__.__name__}")
@@ -423,7 +428,7 @@ class FileUploadValidator(Validator):
                         f"fetch-back(s) got no response ({why}); not a negative result",
                 evidence=f"Upload succeeded ({resp.status_code}); {answered} answered candidate "
                          f"serving URL(s) did not return the marker, but a URL that never answered "
-                         f"cannot show it.")
+                         f"cannot show it.", guardrail=held.to_dict() if held else None)
 
         if retrieve is None:
             if policy_ctx is not None:
@@ -553,12 +558,13 @@ class FileUploadValidator(Validator):
         upload = policy_ctx["upload"]
         html_allowed = not tokens or upload_files._allows(tokens, "html", ("htm",), ("text/html",))
         benign = upload_files.benign_file(",".join(tokens), secrets.token_hex(6))
-        notes, leads, held = [], [], []
+        notes, leads, held, refusals = [], [], [], []
 
         async def send(name, data, mime):
             try:
                 return await upload(name, data, mime), ""
             except SafetyGateBlocked as e:
+                refusals.append(guardrails.from_authorization(e.decision))
                 return None, f"refused by the safety gate ({e.decision.reason})"
             except httpx.HTTPError as e:
                 return None, e.__class__.__name__
@@ -623,6 +629,8 @@ class FileUploadValidator(Validator):
                      f"{extra}None of {n_candidates} candidate serving URL(s) returned the "
                      f"uploaded marker.")
         result.control_outcome = "inconclusive"
+        first = next((g for g in refusals if g), None)   # G2b: a policy probe a guardrail held
+        result.guardrail = first.to_dict() if first else None
         result.limitation = ("The server accepted an upload its own declared policy forbids, but "
                              "the stored copy could not be fetched back, so the owner rule "
                              "(stored and served) is not met; client-side-only enforcement is a "
