@@ -189,10 +189,12 @@ class _Fixture(unittest.IsolatedAsyncioTestCase):
 
 
 class _WriteIntegrityFixture(_Fixture):
+    restore_routes = ["DELETE /api/items/{id}"]
+
     def build(self, *, parity=True, ceiling=16):
         cfg = {"validators": {"active_enabled": True, "allow_mutating_replay": True,
                               "write_integrity": {"enabled": True,
-                                                  "restore_routes": ["DELETE /api/items/{id}"]},
+                                                  "restore_routes": list(self.restore_routes)},
                               "encoding_parity": {"enabled": parity}},
                "server": {"allowed_hosts": ["127.0.0.1"]}}
         gate = {"active_enabled": True, "allow_mutating_replay": True,
@@ -445,6 +447,259 @@ class BodyEncodingTests(unittest.TestCase):
         from pathlib import Path
         cfg = yaml.safe_load((Path(__file__).parent / "config.yaml").read_text(encoding="utf-8"))
         self.assertIs(cfg["validators"]["encoding_parity"]["enabled"], False)
+
+
+# -- O7 (owner questions 28, 31, 32) ------------------------------------------------------
+
+class SequenceCapturedRestoreTests(_GateFixture):
+    """Owner question 28: sequence's captured-body path snapshots the object by its read,
+    writes the snapshot back after the attack and verifies it; only then may encoding
+    parity retry it."""
+
+    async def check(self, *, parity=True, ceiling=6, method="PUT", path="/api/profiles/1"):
+        self.gate("sequence", ceiling)
+        ex = HttpExchange(url=self.origin + path, method=method,
+                          request_body=json.dumps({"name": "ann", "role": "user"}),
+                          request_headers={"Authorization": "Bearer a", "Content-Type": "application/json"})
+        finding = Finding(vulnerability_class="mass_assignment", confidence=0.5, summary="x",
+                          evidence="capture", suggested_test="flip", basis="derived")
+        leg = SequenceValidator(allowed_hosts=["127.0.0.1"], encoding_parity=parity)
+        self.assertTrue(leg.applies(finding, ex))
+        return await leg.validate(finding, ex)
+
+    def last_write(self):
+        return self.mutating_writes()[-1]
+
+    async def test_restore_verified_and_the_retry_runs(self):
+        result = await self.check()
+        self.assertEqual(result.status, "confirmed", result.summary)
+        self.assertTrue(result.summary.startswith("Mass-assignment / privilege escalation confirmed"))
+        self.assertIn("refused as JSON (HTTP 400), stored as form", result.summary)
+        self.assertIn("Snapshot restored and verified.", result.summary)
+        self.assertIn("restore_succeeded=true", result.evidence)
+        self.assertTrue(self.other_encoding_attacks())
+        # the last write is the snapshot, in the captured encoding
+        self.assertEqual(self.last_write()[2:], ("json", {"name": "ann", "role": "user"}))
+        self.assert_restored()
+
+    async def test_a_correct_server_holds_and_the_snapshot_is_restored(self):
+        self.server.modes.add("strict")
+        result = await self.check()
+        self.assertEqual(result.status, "not_confirmed", result.summary)
+        self.assertIn("snapshot restored and verified", result.summary)
+        self.assertIn("form: parity passed; attack HTTP 400", result.evidence)
+        self.assertIn("multipart: parity passed; attack HTTP 400", result.evidence)
+        self.assertEqual(self.last_write()[2:], ("json", {"name": "ann", "role": "user"}))
+        self.assert_restored()
+
+    async def test_a_confirmation_in_the_captured_encoding_is_not_retried_but_restored(self):
+        self.server.modes.add("json_lax")
+        result = await self.check()
+        self.assertEqual(result.status, "confirmed", result.summary)
+        self.assertNotIn("encoding_parity", result.evidence)
+        self.assertEqual(self.other_encoding_writes(), [])
+        self.assertIn("restore_succeeded=true", result.evidence)
+        self.assert_restored()
+
+    async def test_negative_control_no_restore_available_means_no_retry(self):
+        # A ceiling of 1 pays for the attack only: no restore, so today's path runs.
+        result = await self.check(ceiling=1)
+        self.assertEqual(result.status, "not_confirmed", result.summary)
+        self.assertEqual(result.summary, "no injected privileged field persisted across the "
+                                         "write->re-read differential")
+        self.assertEqual(self.other_encoding_writes(), [])
+        self.assertEqual(len(self.mutating_writes()), 1)
+        self.assertNotIn("restore", result.evidence or "")
+
+    async def test_negative_control_switch_off_is_todays_path(self):
+        result = await self.check(parity=False)
+        self.assertEqual(result.status, "not_confirmed", result.summary)
+        self.assertEqual(len(self.mutating_writes()), 1)
+        self.assertEqual(self.other_encoding_writes(), [])
+
+    async def test_negative_control_a_post_has_no_restore(self):
+        result = await self.check(method="POST")
+        self.assertEqual(len(self.mutating_writes()), 1)
+        self.assertEqual(self.other_encoding_writes(), [])
+        self.assertNotIn("Snapshot restored", result.summary)
+
+
+_EMAILS = {"Bearer a": "alice@example.test", "Bearer b": "bob@example.test"}
+
+
+def _owned_seed():
+    return {"items": {1: {"id": 1, "name": "desk", "quantity": 2}},
+            "profiles": {1: {"id": 1, "name": "ann", "role": "user"}},
+            "lists": {1: {"id": 1, "name": "alice's list"}, 2: {"id": 2, "name": "bob's list"}},
+            "notes": {}}
+
+
+class _OwnedStore(_Store):
+    """The parity store plus an owner rule (a listId must name the caller's own list) and an
+    author rule (author must be the caller), enforced on JSON only (the flaw) unless strict."""
+    _OWNERS = {1: "Bearer a", 2: "Bearer b"}
+
+    def violates(self, enc, data):
+        if super().violates(enc, data):
+            return True
+        if enc != "json" and "strict" not in self.server.modes:
+            return False
+        who = self.headers.get("Authorization") or ""
+        if "listId" in data:
+            refs = data["listId"] if isinstance(data["listId"], list) else [data["listId"]]
+            if any(self._OWNERS.get(r) != who for r in refs):
+                return True
+        if "author" in data and data["author"] != _EMAILS.get(who):
+            return True
+        return False
+
+
+class WriteIntegrityOwnershipCreateTests(_WriteIntegrityFixture):
+    """Owner question 31: forged_authorship and cross_identity_write creates are retried
+    in another encoding on the same rules as the existing modes."""
+
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        self.server.shutdown()
+        self.server.server_close()
+        srv = self.server = ThreadingHTTPServer(("127.0.0.1", 0), _OwnedStore)
+        srv.data, srv.received, srv.modes, srv.multipart, srv.next_id = _owned_seed(), [], set(), [], 100
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.origin = f"http://127.0.0.1:{srv.server_port}"
+
+    def assert_restored(self):
+        self.assertEqual(self.server.data, _owned_seed(), "the store was not returned to its seed state")
+
+    restore_routes = ["DELETE /api/items/{id}", "DELETE /api/notes/{id}"]
+
+    def build(self, *, parity=True, ceiling=20):
+        from harness import principals
+        reg, run = super().build(parity=parity, ceiling=ceiling)
+        run.sessions.register("b", "bob", {"Authorization": "Bearer b"}, allowed_origins=[self.origin])
+        ledger = principals.OwnershipLedger()
+        ledger.declare(self.origin + "/api/lists/1", owner="alice")
+        ledger.declare(self.origin + "/api/lists/2", owner="bob")
+        reg.set_ownership(ledger)
+        return reg, run
+
+    def other_encoding_attacks(self):
+        return [w for w in self.other_encoding_writes() if isinstance(w[3], dict)
+                and (w[3].get("listId") == 2 or str(w[3].get("author", "")).startswith("wi-"))]
+
+    _NOTE = {"author": "alice@example.test", "text": "hello"}
+    _ITEM = {"listId": 1, "name": "pen", "quantity": 2}
+
+    async def test_forged_author_refused_as_json_stored_as_form_is_confirmed(self):
+        result = await self.dispatch("forged_authorship", self._NOTE, path="/api/notes")
+        self.assertEqual(result.status, "confirmed", result.summary)
+        self.assertTrue(result.summary.startswith("Forged authorship"), result.summary)
+        self.assertIn("refused as JSON (HTTP 400), stored as form", result.summary)
+        self.assertTrue(self.other_encoding_attacks())
+        self.assert_restored()
+
+    async def test_control_author_bound_in_every_encoding_holds(self):
+        self.server.modes.add("strict")
+        result = await self.dispatch("forged_authorship", self._NOTE, path="/api/notes")
+        self.assertEqual(result.status, "not_confirmed", result.summary)
+        self.assertEqual(result.control_outcome, "control_held")
+        self.assertIn("form: parity passed; attack not_confirmed", result.evidence)
+        self.assertIn("multipart: parity passed; attack not_confirmed", result.evidence)
+        self.assert_restored()
+
+    async def test_forged_author_switch_off_sends_nothing_more(self):
+        result = await self.dispatch("forged_authorship", self._NOTE, path="/api/notes", parity=False)
+        self.assertEqual(result.status, "not_confirmed", result.summary)
+        self.assertNotIn("encoding_parity", result.evidence)
+        self.assertEqual(self.other_encoding_writes(), [])
+        self.assert_restored()
+
+    async def test_forged_author_extra_writes_count_against_the_ceiling(self):
+        self.server.modes.add("strict")
+        result = await self.dispatch("forged_authorship", self._NOTE, path="/api/notes", ceiling=8)
+        self.assertIn("form: parity passed", result.evidence)
+        self.assertIn("multipart: not tried (mutating headroom", result.evidence)
+        self.assertEqual({w[2] for w in self.other_encoding_writes()}, {"form"})
+        self.assert_restored()
+
+    async def test_cross_identity_reference_refused_as_json_lands_as_form(self):
+        result = await self.dispatch("cross_identity_write", self._ITEM)
+        self.assertEqual(result.status, "confirmed", result.summary)
+        self.assertTrue(result.summary.startswith("Cross-identity write"), result.summary)
+        self.assertIn("stored as form", result.summary)
+        self.assertTrue(self.other_encoding_attacks())
+        self.assert_restored()
+
+    async def test_control_cross_identity_owner_enforced_in_every_encoding(self):
+        self.server.modes.add("strict")
+        result = await self.dispatch("cross_identity_write", self._ITEM)
+        self.assertEqual(result.status, "not_confirmed", result.summary)
+        self.assertIn("form: parity passed; attack not_confirmed", result.evidence)
+        self.assert_restored()
+
+    async def test_cross_identity_switch_off_and_a_short_ceiling_send_nothing_more(self):
+        off = await self.dispatch("cross_identity_write", self._ITEM, parity=False)
+        self.assertEqual(off.status, "not_confirmed", off.summary)
+        self.assertEqual(self.other_encoding_writes(), [])
+        self.server.received.clear()
+        low = await self.dispatch("cross_identity_write", self._ITEM, ceiling=10)
+        self.assertIn("not tried (mutating headroom", low.evidence)
+        self.assertEqual(self.other_encoding_writes(), [])
+        self.assert_restored()
+
+
+class ClientTrustDefaultCeilingTests(_GateFixture):
+    """Owner question 32: switch on and no mutating_ceiling_by_check.client_trust entry ->
+    a built-in default of 2 more writes for the retries; an explicit entry wins."""
+
+    async def check(self, *, parity=True, ceiling=None):
+        safety_gate.reset_default_gate()
+        cfg = {"active_enabled": True, "allow_mutating_replay": True, "allowed_hosts": ["127.0.0.1"]}
+        if ceiling is not None:
+            cfg["mutating_ceiling_by_check"] = {"client_trust": ceiling}
+        safety_gate.get_default_gate(cfg)
+        ex = HttpExchange(url=self.origin + "/api/profiles/1", method="PUT",
+                          request_body=json.dumps({"name": "ann", "role": "user"}),
+                          request_headers={"Content-Type": "application/json"})
+        finding = Finding(vulnerability_class="client-side controls", confidence=0.5, summary="x",
+                          evidence="capture", suggested_test="tamper", basis="derived")
+        return await ClientTrustValidator(allowed_hosts=["127.0.0.1"], encoding_parity=parity).validate(finding, ex)
+
+    def test_the_default_is_the_validators_constant(self):
+        from harness.validators import client_trust_validator
+        self.assertEqual(client_trust_validator.PARITY_RETRY_DEFAULT_WRITES, 2)
+
+    async def test_switch_on_and_no_entry_the_default_applies(self):
+        result = await self.check()
+        self.assertEqual(result.status, "confirmed", result.summary)
+        self.assertIn("refused as JSON (HTTP 400), stored as form", result.summary)
+        self.assert_restored()
+
+    async def test_the_default_bounds_the_retry_to_one_encoding(self):
+        self.server.modes.add("strict")
+        result = await self.check()
+        self.assertEqual(result.status, "not_confirmed", result.summary)
+        self.assertIn("form: parity passed", result.evidence)
+        self.assertIn("multipart: not tried (needs 7 mutating sends; no validators.mutating_ceiling_by_check."
+                      "client_trust entry: the built-in retry default pays for 2 more, 5 in all)", result.evidence)
+        self.assertEqual({w[2] for w in self.other_encoding_writes()}, {"form"})
+        self.assert_restored()
+
+    async def test_an_explicit_entry_wins(self):
+        low = await self.check(ceiling=4)
+        self.assertIn("form: not tried (needs 5 mutating sends; "
+                      "validators.mutating_ceiling_by_check.client_trust is 4)", low.evidence)
+        self.assertEqual(self.other_encoding_writes(), [])
+        self.server.modes.add("strict")
+        high = await self.check(ceiling=7)
+        self.assertIn("multipart: parity passed", high.evidence)
+        self.assert_restored()
+
+    async def test_switch_off_unchanged(self):
+        off = await self.check(parity=False)
+        self.assertEqual(off.status, "not_confirmed", off.summary)
+        self.assertNotIn("encoding_parity", off.evidence or "")
+        self.assertEqual(self.other_encoding_writes(), [])
+        self.assert_restored()
 
 
 if __name__ == "__main__":

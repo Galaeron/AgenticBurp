@@ -387,8 +387,10 @@ Tests: `harness/test_workflow_misuse.py` (a loopback order shop with two princip
 
 ## Encoding parity (`validators.encoding_parity.enabled`, off by default)
 
-A write that `sequence` (an update built from the object's read), `write_integrity`
-(`business_rule_tamper` on an update or a create, `mass_assignment_create`) or `client_trust`
+A write that `sequence` (an update built from the object's read, or a captured-body PUT/PATCH
+whose snapshot restore is available), `write_integrity` (`business_rule_tamper` on an update or
+a create, `mass_assignment_create`, `forged_authorship` and `cross_identity_write` creates) or
+`client_trust`
 (a tamper on an update, or on a create it deletes) REFUSED in the captured body encoding is
 retried as form, multipart or JSON (at most two), from `harness/validators/encoding_parity.py`:
 
@@ -403,8 +405,16 @@ retried as form, multipart or JSON (at most two), from `harness/validators/encod
   + verify), and counts against the check's `mutating_ceiling_by_check` entry. Extra mutating
   sends per input: `write_integrity` update tamper 2 per encoding (needs headroom 3 including
   the restore), create 4 per encoding (two creates, two deletes); `client_trust`
-  (1 + tampers) per encoding on an update, twice that on a create, and it needs an explicit
-  `mutating_ceiling_by_check.client_trust`; `sequence` 2 per encoding.
+  (1 + tampers) per encoding on an update, twice that on a create, within its
+  `mutating_ceiling_by_check.client_trust` entry or, with none, 2 more than the captured attempt
+  used (the built-in default); `sequence` 2 per encoding. A `cross_identity_write` create needs
+  headroom 3 + one delete per reader principal (its attack may land on another principal's
+  object), and the retry sends the plain attack only, not the pollution variants.
+- `sequence`'s captured-body path (PUT/PATCH) gains a restore only with the switch on: the
+  baseline read is the snapshot, written back in the captured encoding after the attack and
+  verified (its settable fields equal the snapshot, no injected field left privileged). It
+  needs a ceiling of 2 and a body the read yields; without them the path runs as before, with
+  no restore and no retry. The retry injects only the fields the snapshot holds.
 
 # Uniqueness race (`uniqueness_race`, AV-RACE-UNIQUE-01, CWE-362)
 
