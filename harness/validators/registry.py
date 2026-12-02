@@ -63,6 +63,22 @@ POLLING_EXCLUDED_VALIDATORS = frozenset({
 })
 
 
+def _disabled_setting(registry, family: str) -> str:
+    """The config key that names `family` off, or "" (not registered: not a guardrail)."""
+    if not registry.enabled:
+        return "validators.enabled"
+    return f"validators.{family}.enabled" if family in getattr(registry, "_disabled_capabilities", ()) else ""
+
+
+def _readiness_guardrail(registry, decision: dict, check, run_context) -> dict | None:
+    """G1: the guardrail behind a disabled / policy_denied readiness decision (None if none)."""
+    from harness import guardrails
+    gate = getattr(run_context, "gate", None) or get_default_gate()
+    found = guardrails.from_readiness(decision, check, gate_config=getattr(gate, "config", None),
+                                      disabled_setting=_disabled_setting(registry, check.confirmation))
+    return found.to_dict() if found else None
+
+
 class ValidatorRegistry:
     def __init__(self, config: dict):
         from harness.collaborator import ConfiguredCollaborator
@@ -676,6 +692,17 @@ class ValidatorRegistry:
             "registered": sorted(self.validators.keys()),
         }
 
+    def guardrail_preflight(self, gate_config=None) -> dict:
+        """G1: every leg this configuration keeps from running, grouped by setting.
+        Reads the configuration and the registry only; sends nothing."""
+        from harness import guardrails
+        gate_config = gate_config or get_default_gate().config
+        disabled = {name: _disabled_setting(self, name)
+                    for name in (getattr(self, "_disabled_capabilities", set()) | (
+                        set(self.validators) if not self.enabled else set()))}
+        return guardrails.preflight(gate_config=gate_config, active_enabled=self.active_enabled,
+                                    registered=dict(self.validators), disabled=disabled)
+
     def _auto_cross_identity(self):
         # W-12: lazily build the auto-armed cross-identity validator once and
         # reuse it (bind_run_context copies it per-dispatch like the others).
@@ -696,9 +723,12 @@ class ValidatorRegistry:
         finding_class = getattr(check, "leg_class", "") or check.vulnerability_class
         mechanism = "legacy:" + family
         def decision(status, code, reason):
-            return {"status": status, "reason_code": code, "reason": reason,
-                    "mechanism_id": mechanism if status != "unsupported" else None,
-                    "mechanism_version": 1, "finding_class": finding_class if status == "ready" else None}
+            out = {"status": status, "reason_code": code, "reason": reason,
+                   "mechanism_id": mechanism if status != "unsupported" else None,
+                   "mechanism_version": 1, "finding_class": finding_class if status == "ready" else None}
+            if status in ("disabled", "policy_denied"):   # G1: which setting held it back
+                out["guardrail"] = _readiness_guardrail(self, out, check, run_context)
+            return out
         unavailable = {
             "WSTG-CONF-06": "method enumeration is not a security verdict",
             "WSTG-CONF-07": "HTTP absence does not prove HTTPS HSTS policy",

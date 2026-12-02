@@ -414,6 +414,52 @@ def _record_no_applicable_leg(finding: dict, leg: str, reason: str) -> None:
     finding.setdefault("leg_disposition_reason", f"{leg}: {reason}" if leg else reason)
 
 
+def guardrail_preflight(orchestrator, run_context) -> dict | None:
+    """G1: before testing starts, every leg the configuration will keep from running
+    this run (harness.guardrails.preflight), grouped by setting. From the config and
+    the registry only: sends nothing. Logged once at INFO with the count, published on
+    the activity feed and given to the run's handoff. None without a registry."""
+    from harness.orchestrator_helpers import log
+    registry = getattr(orchestrator, "validator_registry", None)
+    if registry is None or not hasattr(registry, "guardrail_preflight"):
+        return None
+    try:
+        gate = getattr(run_context, "gate", None)
+        result = registry.guardrail_preflight(getattr(gate, "config", None))
+    except Exception:
+        log.debug("guardrail preflight failed", exc_info=True)
+        return None
+    settings = sorted({g["setting"] or g["code"] for g in result["groups"]})
+    message = (f"guardrail preflight: {result['count']} check(s) will not be tested this run "
+               f"because of guardrails (not a negative result); settings: "
+               f"{', '.join(settings) or 'none'}")
+    log.info(message)
+    try:
+        from harness import activity_feed, run_handoff
+        activity_feed.publish("note", message, level="info", guardrail_preflight=result["count"])
+        handoff = run_handoff.for_run(run_context)
+        if handoff is not None:
+            handoff.set_guardrail_preflight(result)
+    except Exception:
+        log.debug("guardrail preflight publication failed", exc_info=True)
+    return result
+
+
+def guardrail_result(ns) -> dict:
+    """G1: the job result's `guardrails` block: the preflight, and this run's held
+    cells (the coverage ledger) and refused sends (the handoff), grouped by setting."""
+    from harness import guardrails, run_handoff
+    groups = guardrails.Groups()
+    coverage = ns.__dict__.get("coverage") or {}
+    groups.merge(((coverage.get("phase_ledger") or {}) if isinstance(coverage, dict) else {})
+                 .get("guardrails"))
+    handoff = run_handoff.for_run(ns.__dict__.get("run_context"))
+    if handoff is not None:
+        groups.merge(handoff.send_guardrails())
+    return {"preflight": ns.__dict__.get("_guardrail_preflight"), "groups": groups.as_list(),
+            "note": guardrails.HEADING}
+
+
 class EngagementRun:
     """The locals `investigate_engagement` shares between its stages, as attributes of one object.
 

@@ -761,6 +761,7 @@ async def investigate_worklist(
         #    for a node whose shape warrants nothing (returns [] with no network).
         precond_findings: list[dict] = []
         policy_blocked_leg = False
+        blocked_guardrail = None   # G1: the setting the gate's refusal names
         if do_precond:
             # R23: the precondition budget bounds ATTEMPTS, not confirmations. Count
             # the attempt here (a leg was run on this node) regardless of whether it
@@ -770,11 +771,14 @@ async def investigate_worklist(
             leg_raised = False
             try:
                 precond_findings = await precondition_fn(node, exchange) or []
-            except SafetyGateBlocked:
+            except SafetyGateBlocked as blocked:
                 # The leg was attempted but the safety gate denied the send --
                 # a concrete, reportable reason (policy_blocked), distinct from
                 # "this node's shape warranted nothing."
                 policy_blocked_leg = True
+                from harness.guardrails import from_authorization
+                found = from_authorization(getattr(blocked, "decision", None))
+                blocked_guardrail = found.to_dict() if found else None
                 precond_findings = []
             except Exception as e:  # a leg failure must not sink the sweep
                 log.debug("precondition_fn failed on %s %s: %s",
@@ -815,9 +819,12 @@ async def investigate_worklist(
             node_findings.extend(agent_findings)
 
         if not do_agent and not precond_findings:
+            skip_reason = _skip_reason(node, eligible, investigated, max_nodes,
+                                       policy_blocked_leg, overlap_skip)
             skipped.append({"path": node.get("path"), "method": node.get("method", "GET"),
-                            "reason": _skip_reason(node, eligible, investigated, max_nodes,
-                                                   policy_blocked_leg, overlap_skip)})
+                            "reason": skip_reason,
+                            **({"guardrail": blocked_guardrail}
+                               if skip_reason == SKIP_POLICY_BLOCKED and blocked_guardrail else {})})
             continue  # a shape-scan that confirmed nothing -- don't record an empty outcome
 
         if node_findings:

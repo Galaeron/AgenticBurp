@@ -1426,6 +1426,13 @@ reporting:
   # in runs.output_dir (<run_id>.handoff.json / .changes.json) and at
   # GET /engagement/{host}/handoff. SHIPPED OFF so a default report is unchanged.
   handoff_section: false
+  # G1: append "Not tested because of guardrails (not a negative result)": the checks
+  # the newest run for the host could not test because a setting held them back
+  # (validators.active_enabled, a leg's enabled flag, allow_mutating_replay, a
+  # mutating_ceiling_by_check entry, max_burst_size, scope, an owner flag), grouped by
+  # the setting that would allow them. Report text only; it changes no testing, so it
+  # ships ON. Set false to leave it out.
+  guardrail_section: true
   # HU-8: move scanner-equivalent classes (missing security headers, CSP, CORS,
   # clickjacking, cookie flags, verbose errors, server banners, JWT header/alg
   # hygiene -- harness/scanner_overlap.py) out of the main report into a counted

@@ -25,6 +25,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from harness import guardrails as _guardrails
+
 
 @dataclass
 class SendCall:
@@ -41,10 +43,13 @@ class SendCall:
     allow_cancelled_cleanup: bool = False
     allow_framing_headers: bool = False
 
-    def refuse(self, transport, outcome: str, url: str, kind: str, error: str = ""):
-        """An outcome for a send refused unsent (`kind` is the artifact's outcome)."""
+    def refuse(self, transport, outcome: str, url: str, kind: str, error: str = "",
+               guardrail=None):
+        """An outcome for a send refused unsent (`kind` is the artifact's outcome;
+        `guardrail`, a harness.guardrails.Guardrail, when a guardrail refused it)."""
         return _rc.ExecutionOutcome(
             outcome=outcome, final_url=url, error=error,
+            guardrail=guardrail.to_dict() if guardrail is not None else None,
             artifact=transport._artifact(url, kind, self.session_ref, case_ref=self.case_ref,
                                          finding_ref=self.finding_ref))
 
@@ -118,10 +123,12 @@ async def admit_hop(transport, call: SendCall, method: str, url: str, headers: d
         return call.refuse(transport, "cancelled", url, "cancelled")
     # 1. Scope -- BEFORE any send, so an off-scope (redirect) target is never contacted.
     if not ctx.scope.in_scope(url):
-        return call.refuse(transport, "out_of_scope", url, "out_of_scope")
+        return call.refuse(transport, "out_of_scope", url, "out_of_scope",
+                           guardrail=_guardrails.make("scope", reason="outside the run's scope"))
     reason = ctx.target_policy.denial_reason(url)
     if reason:
-        return call.refuse(transport, "blocked", url, "blocked", reason)
+        return call.refuse(transport, "blocked", url, "blocked", reason,
+                           guardrail=_guardrails.make("target_policy", reason=reason))
     # 1b. E5a route circuit -- a route that has only ever answered 5xx is not
     #     probed further (after the gate-free checks above so an unsent request
     #     spends neither gate nor budget). One send per cooldown is let through.
@@ -138,7 +145,8 @@ async def admit_hop(transport, call: SendCall, method: str, url: str, headers: d
                                   body=body if isinstance(body, str) else None,
                                   finding_id=call.mutation_key or None)
     if not decision.allowed:
-        return call.refuse(transport, "blocked", url, "blocked", decision.reason)
+        return call.refuse(transport, "blocked", url, "blocked", decision.reason,
+                           guardrail=_guardrails.from_authorization(decision))
     # 2a. Host pause (transport.backoff): wait out a 429/503 pause, or refuse unsent.
     if refused := await _rc.transport_politeness.before_send(
             ctx, url, capability, allow_cancelled_cleanup=cleanup):
@@ -157,7 +165,12 @@ async def admit_hop(transport, call: SendCall, method: str, url: str, headers: d
     # Only RequestBudget (and the driver child budget forwarding to it) takes a label.
     if not (ctx.budget.reserve(1, label=capability) if hasattr(ctx.budget, "by_label")
             else ctx.budget.reserve(1)):
-        return call.refuse(transport, "budget_exhausted", url, "budget_exhausted")
+        # G1: the run's request ceiling (runs.max_requests) is a guardrail; a share
+        # the run holds back for a later stage is its own scheduling, not one.
+        ceiling = (type(ctx.budget).__name__ == "RequestBudget" and not getattr(ctx.budget, "_held", 0))
+        return call.refuse(transport, "budget_exhausted", url, "budget_exhausted",
+                           guardrail=_guardrails.make("run_budget", reason="the run's request ceiling "
+                                                      "is spent") if ceiling else None)
     # 3b. I05-B: the run's clients pin the CONNECT target (AddressPins): one address
     #     per name per run; scope, gate and credentials keep keying on the name.
     # 4. Credential-forwarding rule: attach the session's auth headers ONLY
@@ -200,7 +213,8 @@ def client_for(transport, call: SendCall, hop: SendHop):
 def send_failed(transport, call: SendCall, url: str, exc: BaseException):
     """The outcome of a hop whose send raised (DestinationBlocked: nothing was sent)."""
     if isinstance(exc, _rc.DestinationBlocked):
-        return call.refuse(transport, "blocked", url, "destination_blocked", str(exc))
+        return call.refuse(transport, "blocked", url, "destination_blocked", str(exc),
+                           guardrail=_guardrails.make("destination_blocked", reason=str(exc)))
     # transport error -> honest error artifact, never a crash
     return call.refuse(transport, "error", url, f"error:{type(exc).__name__}", str(exc))
 

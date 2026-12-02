@@ -14,6 +14,8 @@ Two records per run, both pure bookkeeping: nothing here sends a request.
   every phase boundary so a cancelled or timed-out run still leaves one:
   unreviewed captures (by review tier), untouched worklist nodes (worklist rank),
   legs skipped with the reason (count), and the phases that never ran (run order).
+  G1: `untested.guardrails` comes first, the checks a guardrail held back (not tested,
+  never a negative), grouped by the setting that would allow them (harness.guardrails).
   `lead_recommendations` is a named slot for the manual checks HU-2's leads give;
   this module fills nothing there itself.
 
@@ -41,7 +43,8 @@ from urllib.parse import urlsplit
 log = logging.getLogger("harness.run_handoff")
 
 __all__ = ["ChangeLog", "RunHandoff", "RUN_PHASES", "attach", "finish", "for_run",
-           "restore_scope", "mark_restore", "report_section", "latest_for_host"]
+           "restore_scope", "mark_restore", "report_section", "latest_for_host",
+           "note_guardrail", "guardrail_report_section"]
 
 SCHEMA_VERSION = 1
 
@@ -277,6 +280,12 @@ class RunHandoff:
         self._touched: set[tuple[str, str]] = set()
         self._skipped: dict[tuple[str, str], dict] = {}
         self._worklist_skipped: list[dict] = []
+        # G1: checks a guardrail held back, grouped by setting (harness.guardrails):
+        # refused sends as they happen, the ledger's cells and the preflight at finish.
+        from harness.guardrails import Groups
+        self._guardrail_sends = Groups()
+        self._guardrail_ledger: list[dict] = []
+        self._guardrail_preflight: dict | None = None
         self.lead_recommendations: dict = {
             "status": "not_provided",
             "note": "Slot for the manual checks HU-2's leads recommend "
@@ -331,8 +340,12 @@ class RunHandoff:
         self.persist()
 
     def note_send(self, *, method: str, url: str, executed: bool, outcome: str = "",
-                  reason: str = "", capability: str = "") -> None:
+                  reason: str = "", capability: str = "", guardrail: dict | None = None) -> None:
         method = (method or "GET").upper()
+        if guardrail and not executed:
+            with self._lock:
+                self._guardrail_sends.add(guardrail, check=capability or "unknown", sends=1,
+                                     example=f"{method} {_redacted_path(url)}")
         if executed:
             with self._lock:
                 testing = _TESTING_FROM in self._phases_begun
@@ -356,6 +369,27 @@ class RunHandoff:
                 row["examples"].append(example)
         self.persist(throttle=1.0)
 
+    def set_guardrail_preflight(self, preflight: dict | None) -> None:
+        """G1: the run-start preflight (what the configuration keeps from running)."""
+        with self._lock:
+            self._guardrail_preflight = dict(preflight) if isinstance(preflight, dict) else None
+        self.persist()
+
+    def send_guardrails(self) -> list[dict]:
+        """G1: the sends a guardrail refused so far, grouped by setting."""
+        with self._lock:
+            return self._guardrail_sends.as_list()
+
+    def guardrail_groups(self) -> list[dict]:
+        """G1: refused sends, the ledger's held cells and the preflight, merged by setting."""
+        from harness.guardrails import Groups
+        merged = Groups()
+        with self._lock:
+            merged.merge(self._guardrail_sends.as_list())
+            merged.merge(self._guardrail_ledger)
+            merged.merge((self._guardrail_preflight or {}).get("groups"))
+        return merged.as_list()
+
     def set_lead_recommendations(self, items: list[dict], *, source: str = "") -> None:
         self.lead_recommendations = {"status": "provided", "source": source,
                                      "items": list(items or [])}
@@ -369,6 +403,9 @@ class RunHandoff:
                 {"method": (s.get("method") or "GET").upper(), "path": s.get("path") or "",
                  "reason": s.get("reason") or ""}
                 for s in (summary.get("skipped") or []) if isinstance(s, dict)][:_LIST_CAP]
+            ledger = (((result or {}).get("coverage") or {}).get("phase_ledger") or {})
+            if isinstance(ledger, dict) and isinstance(ledger.get("guardrails"), list):
+                self._guardrail_ledger = list(ledger["guardrails"])
         self.persist()
 
     # -- views --------------------------------------------------------------
@@ -428,8 +465,10 @@ class RunHandoff:
             phases = self._phases()
             enumerated = self._captures_enumerated
             worklist_skipped = list(self._worklist_skipped)
+            preflight = dict(self._guardrail_preflight) if self._guardrail_preflight else None
         changes = self.change_log.summary()
         failed = self.change_log.failed_restores()
+        guardrails = self.guardrail_groups()
         return {
             "schema_version": SCHEMA_VERSION, "run_id": self.run_id, "host": self.host,
             "netloc": self.netloc, "base_url": self.base_url, "status": self.status,
@@ -438,6 +477,9 @@ class RunHandoff:
             # Ranked by value, highest first within each list; the lists themselves are
             # in the order a tester should pick up the work.
             "untested": {
+                # G1: first, because a held check is the cheapest to unlock; never a negative.
+                "guardrails": guardrails,
+                "guardrail_preflight": preflight,
                 "unreviewed_captures": {"enumerated": enumerated, "count": len(captures),
                                         "items": captures[:_LIST_CAP]},
                 "untouched_worklist_nodes": self._untouched_nodes(),
@@ -536,9 +578,26 @@ def observe_execution(ctx, request, outcome, *, capability: str, case_ref: str =
             if handoff is not None:
                 handoff.note_send(method=method, url=url, executed=executed,
                                   outcome=outcome.outcome, reason=outcome.error or "",
-                                  capability=capability)
+                                  capability=capability,
+                                  guardrail=getattr(outcome, "guardrail", None))
     except Exception:
         log.debug("observe_execution failed", exc_info=True)
+
+
+def note_guardrail(run_context, *, method: str, url: str, capability: str,
+                   guardrail: dict | None, reason: str = "") -> None:
+    """G1: a refusal made outside the run transport (a leg's own gate call, e.g.
+    authorize_burst), noted in the run's handoff. Never raises."""
+    if not guardrail:
+        return
+    try:
+        handoff = for_run(run_context)
+        if handoff is not None:
+            handoff.note_send(method=method, url=url, executed=False, outcome="blocked",
+                              reason=reason or guardrail.get("reason", ""), capability=capability,
+                              guardrail=guardrail)
+    except Exception:
+        log.debug("note_guardrail failed", exc_info=True)
 
 
 def mark_restore(run_context, artifact_ids, *, ok: bool, detail: str = "") -> int:
@@ -649,6 +708,8 @@ def render_markdown(bundle: dict, *, limit: int = 25) -> str:
     if handoff:
         phases = handoff.get("phases") or {}
         untested = handoff.get("untested") or {}
+        from harness.guardrails import render_lines
+        lines.extend(render_lines(untested.get("guardrails") or [], limit=limit))
         lines.append(f"Latest run `{_md_escape(handoff.get('run_id'))}`: status "
                      f"**{_md_escape(handoff.get('status'))}**, "
                      f"{'completed every phase' if phases.get('run_completed') else 'did not complete'}.")
@@ -711,4 +772,28 @@ def report_section(host: str, config: dict | None) -> str:
         return security.sanitize_text(text)
     except Exception as exc:
         log.warning("handoff report section failed (%s)", type(exc).__name__)
+        return ""
+
+
+def guardrail_report_section(host: str, config: dict | None) -> str:
+    """G1: the report's "Not tested because of guardrails" section, from the newest
+    run recorded for `host`. On by default (`reporting.guardrail_section`); it adds
+    report text only. "" when the key is false."""
+    reporting = (config or {}).get("reporting") or {}
+    if reporting.get("guardrail_section", True) is False:
+        return ""
+    from harness.guardrails import render_lines
+    try:
+        docs = handoffs_for_host(host, output_dir_for(config))
+        if not docs:
+            text = "\n".join(["", *render_lines(None, heading_level="##")[:2],
+                               "_No run recorded for this host, so nothing to report here._", ""])
+        else:
+            groups = (docs[0].get("untested") or {}).get("guardrails") or []
+            text = "\n".join(["", *render_lines(groups, heading_level="##"),
+                               f"_From run `{_md_escape(docs[0].get('run_id'))}`._", ""])
+        from harness import security
+        return security.sanitize_text(text)
+    except Exception as exc:
+        log.warning("guardrail report section failed (%s)", type(exc).__name__)
         return ""

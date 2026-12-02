@@ -208,6 +208,40 @@ The server-error ledger itself is passive and on by default. The result's
 `server_errors` key lists every route that answered 5xx, even when no lead is
 sent. `passive-only` forces both opt-ins off.
 
+### Reading what was not tested
+
+A check a safety setting held back was **not tested**. That is not a negative
+result, not a pass and not evidence that the target is safe. The harness names the
+setting each time, so you can tell it apart from "not applicable", "no capture" or
+"no adapter":
+
+- **Before testing starts**, the run logs one INFO line (and an activity-feed note)
+  with how many checks the configuration will keep from running, and the job result
+  carries them in `guardrails.preflight`, grouped by setting: legs that are off
+  (`validators.<leg>.enabled`), `validators.active_enabled`, legs that need
+  `validators.allow_mutating_replay`, a missing or too-low
+  `validators.mutating_ceiling_by_check.<leg>`, `validators.max_burst_size` for race
+  legs, and owner flags such as `validators.graphql_authz.query_as_read`. Nothing is
+  sent to work this out.
+- **During the run**, every coverage-ledger row
+  (`coverage.phase_ledger.cells[]`) has a `guardrail` key (None when the gap is not a
+  guardrail), and `coverage.phase_ledger.guardrails` and the result's
+  `guardrails.groups` group them by setting: the checks, the cells and refused sends,
+  up to five redacted example endpoints, what would allow them and what turning that
+  on does. Sends the safety gate or the transport refused (scope, target policy,
+  mutating replay, a spent ceiling, a burst, a hard-denied payload, the request
+  ceiling `runs.max_requests`) are counted there too.
+- **After the run**, the run handoff (`GET /engagement/{host}/handoff`,
+  `untested.guardrails`) lists them first, and the Markdown report ends with a
+  section titled "Not tested because of guardrails (not a negative result)" built
+  from the newest run for the host. `reporting.guardrail_section` is on by default
+  (it only adds report text); set it false to leave the section out.
+
+To allow a held check, change the named setting in `harness/config.local.yaml`, never
+in `config.yaml`, and read that setting's comment first: most of them send writes or
+bursts to the target. Hard-denied payloads and special-purpose addresses have no
+setting.
+
 **Set a request rate limit** for any real engagement (the default is unlimited):
 
 ```yaml

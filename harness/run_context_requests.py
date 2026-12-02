@@ -34,6 +34,10 @@ class ExecutionOutcome:
     final_url: str = ""
     error: str = ""
     artifact: "evidence.ExchangeArtifact | None" = None
+    # G1 (harness/guardrails.py): a refusal a guardrail made (scope, target policy,
+    # the gate, a special-purpose destination, the run's request ceiling) carries
+    # Guardrail.to_dict(); None for a send or a refusal that is not a guardrail.
+    guardrail: dict | None = None
 
     @property
     def ok(self) -> bool:

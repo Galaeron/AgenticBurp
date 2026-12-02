@@ -84,6 +84,11 @@ class ValidationResult:
     # R11-1 (b): an observation ("not a vulnerability", severity info) never
     # confirms a vulnerability-class finding, whatever routed it.
     observation: bool = False
+    # G1 (harness/guardrails.py): a `skipped` result a guardrail held back (a setting
+    # that is off, a ceiling, a policy) carries Guardrail.to_dict() here, so the
+    # ledger reports it as "not tested because of a guardrail", never a negative.
+    # None: not a guardrail refusal (or the leg did not say). Build with guardrails.skip.
+    guardrail: dict | None = None
 
     def with_artifacts(self, *, baseline=None, attack=None, controls=()) -> "ValidationResult":
         """Name the sends behind this verdict; each is an ExecutionOutcome, a

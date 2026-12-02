@@ -325,8 +325,18 @@ def _finding_facts(finding: dict, events: list[dict], investigation: dict) -> li
         category = _SKIP_CATEGORY.get(skip.get("reason") or "")
         if category and _same_endpoint(key, _endpoint_key(skip.get("method") or "GET",
                                                           skip.get("path") or "")):
-            facts.append({"category": category, "fact": f"worklist skipped: {skip['reason']}"})
+            guardrail = skip.get("guardrail") if category == OPERATOR_INPUT else None
+            facts.append({"category": category, "fact": f"worklist skipped: {skip['reason']}"
+                          + (_guardrail_fact(guardrail) if isinstance(guardrail, dict) else "")})
     return _dedupe(facts)
+
+
+def _guardrail_fact(guardrail: dict) -> str:
+    """G1: name the setting that held the check back. Not tested, never a negative."""
+    setting = guardrail.get("setting") or ""
+    return (f" (not tested: held by {guardrail.get('code') or 'a guardrail'}"
+            + (f"; to allow it set {setting} in harness/config.local.yaml" if setting else "")
+            + ")")
 
 
 def _dedupe(facts: list[dict]) -> list[dict]:

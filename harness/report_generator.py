@@ -1008,8 +1008,10 @@ def generate_report_for_host(url: str, effort_ledger: EffortLedger | None = None
         severity_options=severity_calibration.options_from_config(config),
     )
     from harness import access_matrix, app_map, run_handoff
-    # HU-1 / HU-5 / HU-3: each section is "" unless its report option is on.
+    # HU-1 / HU-5 / HU-3: each section is "" unless its report option is on. G1: the
+    # guardrail section is on by default (reporting.guardrail_section; text only).
     return (report
+            + run_handoff.guardrail_report_section(host, config)
             + access_matrix.report_section(host, config=config, engagement_id=engagement_id)
             + run_handoff.report_section(host, config)
             + app_map.report_section(host, config=config, engagement_id=engagement_id))
