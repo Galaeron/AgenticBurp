@@ -165,6 +165,10 @@ class ChainLegsMixin:
         ns._xval.authz_variants = ns._idor_read.authz_variants = variants_settings(
             self.config.get("validators", {}) or {})
         ns._xval.role_header_variant = _xid_cfg.get("role_header_variant", False) is True
+        # Owner answer 5 (2026-12-02): auto_arm false holds this finding-driven run of the
+        # cross-user check too, unless validators.cross_identity.enabled names it on.
+        ns._xid_held = (_xid_cfg.get("auto_arm", True) is False
+                        and _xid_cfg.get("enabled", False) is not True)
         ns._bxss = BrowserXssValidator(allowed_hosts=self.allowed_hosts, run_context=ns.run_context)
         ns._jwt = JwtForgeValidator(allowed_hosts=self.allowed_hosts,
                                     run_context=ns.run_context)
@@ -549,7 +553,15 @@ class ChainLegsMixin:
                         if _owned is not None:
                             await _owned.aclose()
                 try:
-                    await _apply(finding, await ns._cached_validate(ns._xval, _as_finding(finding, "idor"), exchange, routed_class="idor"), "cross-identity", 0.9, exchange)
+                    if ns._xid_held:   # not tested, never a negative; the handoff names the switch
+                        from harness import guardrails, run_handoff
+                        run_handoff.note_guardrail(
+                            ns.run_context, method=_method, url=exchange.url, capability="cross_identity",
+                            guardrail=guardrails.make(
+                                "check_disabled", setting="validators.cross_identity.auto_arm",
+                                reason="auto_arm is false and cross_identity.enabled is not true").to_dict())
+                    else:
+                        await _apply(finding, await ns._cached_validate(ns._xval, _as_finding(finding, "idor"), exchange, routed_class="idor"), "cross-identity", 0.9, exchange)
                     # Single-principal follow-up: if no second identity confirmed a
                     # cross-identity breach, run the object-id read differential
                     # (own vs foreign vs absent) as the captured principal. It never
