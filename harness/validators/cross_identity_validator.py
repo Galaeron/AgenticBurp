@@ -64,7 +64,7 @@ from dataclasses import dataclass
 from urllib.parse import urlparse, parse_qs
 
 log = logging.getLogger(__name__)
-from . import authz_id_variants as _id_variants, send_failures  # check 3: duplicated/retyped ids
+from . import authz_id_variants as _id_variants, cross_identity_role_header as _role_header, send_failures  # noqa: E501
 from harness import access_control_gate, identity_compare, identity_headers
 from harness.models import Finding, HttpExchange
 from .base import Validator, ValidationResult
@@ -1243,8 +1243,8 @@ class CrossIdentityValidator(Validator):
         # by a NON-privileged identity while anonymous is denied. The namespace
         # declares the intended admin-only boundary; a non-admin role crossing it
         # is a real bypass. Distinct from the BOLA object-swap path below.
-        if function_level:
-            return await self._confirm_bfla(fc, exchange, idents_distinct, anon)
+        if function_level:   # owner answer 17: a role-header variant after a non-confirming BFLA
+            return await _role_header.after_bfla(self, fc, exchange, idents_distinct, anon)
 
         import harness.principals as _pr
         considered = 0

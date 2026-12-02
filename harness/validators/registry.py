@@ -627,6 +627,8 @@ class ValidatorRegistry:
         )
         # authz-reads check 3: duplicated / retyped query ids on a refused GET.
         validator.authz_variants = getattr(self, "_authz_variants", None)
+        # Owner answer 17: the role-header BFLA variant (off by default).
+        validator.role_header_variant = self._xid_cfg.get("role_header_variant", False) is True
         return validator
 
     def set_ownership(self, ledger) -> None:
@@ -888,7 +890,8 @@ class ValidatorRegistry:
             why = authz_reads_shape(exchange)
             if why:
                 return decision("unsupported", "unsupported_boundary", why)
-            mechanism = "authz_reads.header_identity"
+            mechanism = "authz_reads." + {"AV-ATHZ-FILTER-01": "owner_filters",
+                                          "AV-ATHZ-EXPAND-01": "expansion"}.get(check.id, "header_identity")
         if family == "query_injection":
             from .query_injection_validator import method_reason, query_targets
             why = method_reason(exchange)

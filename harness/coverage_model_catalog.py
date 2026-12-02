@@ -14,7 +14,7 @@ from harness.coverage_model_checks import (
     _always_applicable, _any_request, _declared_workflow_only, _flow_shape, _has_unique_create,
     _is_refresh_grant, _is_second_factor_submit, _has_auth_endpoint, _has_auth_endpoint_or_lookup,
     _has_client_value_field, _has_denied_role, _has_file_path_segment, _has_oauth_params,
-    _has_url_param, _is_authed, _is_authed_get, _is_authed_self_read, _is_graphql_endpoint, _is_file_upload_write, _is_get, _is_object_scoped,
+    _has_url_param, _is_authed, _is_authed_get, _is_authed_self_read, _is_authed_collection_read, _is_authed_read, _is_graphql_endpoint, _is_file_upload_write, _is_get, _is_object_scoped,
     _is_object_update, _is_registration, _is_saml_acs, _is_websocket_endpoint, _issues_session_cookie,
 )
 
@@ -697,6 +697,55 @@ CHECK_CATALOG: tuple[Check, ...] = (
               "header_identity_trust", "header identity trust", "identity header trust",
               "header-based identity", "gateway header trust", "trusted identity header",
           )),
+    # Owner answer 16 (2026-12-02): the authz_reads leg's owner-filter and expansion
+    # checks get rows of their own, so the coverage drive reaches them (before, they ran
+    # only when an access-control finding reached the leg). Internal ids: ATHZ-04 is the
+    # id-swap row; both cite it and the CWE their verdict proves.
+    Check("AV-ATHZ-FILTER-01", "Hidden owner filter on a collection read", Phase.ENDPOINT,
+          "idor", _is_authed_collection_read, "authz_reads",
+          "As A, read A's own collection with one owner parameter it does not carry (userId, "
+          "ownerId, accountId, as_user, customer_id, tenant) set to another identity B's "
+          "observed or declared account id; confirm only when records come back that A's "
+          "unmodified read does not list and that belong to B (the ownership ledger, or B's "
+          "own read of the collection), while the parameter set to A's id and a made-up id "
+          "add nothing and the filtered read without credentials is denied",
+          external_refs=(
+              ExternalRef("WSTG", "WSTG-ATHZ-04",
+                          "https://owasp.org/www-project-web-security-testing-guide/latest/"
+                          "4-Web_Application_Security_Testing/05-Authorization_Testing/"
+                          "04-Testing_for_Insecure_Direct_Object_References",
+                          "Testing for Insecure Direct Object References"),
+              ExternalRef("CWE", "CWE-639", "https://cwe.mitre.org/data/definitions/639.html",
+                          "Authorization Bypass Through User-Controlled Key"),
+          ),
+          specific_classes=(
+              "hidden owner filter", "hidden_owner_filter", "hidden owner filters",
+              "owner filter parameter", "authz_reads_owner_filters",
+          ),
+          leg_class="authz_reads_owner_filters"),
+    Check("AV-ATHZ-EXPAND-01", "Expansion parameter on a read", Phase.ENDPOINT,
+          "idor", _is_authed_read, "authz_reads",
+          "As A, repeat A's own JSON read with expand/include/fields/embed/populate = * and "
+          "expand=<relation> for up to 3 relation keys it carries; confirm only when the "
+          "expanded answer nests a record of another run identity's account (IDOR, CWE-639) "
+          "or an unmasked credential field (excessive data exposure, CWE-200) that the "
+          "unexpanded read does not",
+          external_refs=(
+              ExternalRef("WSTG", "WSTG-ATHZ-04",
+                          "https://owasp.org/www-project-web-security-testing-guide/latest/"
+                          "4-Web_Application_Security_Testing/05-Authorization_Testing/"
+                          "04-Testing_for_Insecure_Direct_Object_References",
+                          "Testing for Insecure Direct Object References"),
+              ExternalRef("CWE", "CWE-639", "https://cwe.mitre.org/data/definitions/639.html",
+                          "Authorization Bypass Through User-Controlled Key"),
+              ExternalRef("CWE", "CWE-200", "https://cwe.mitre.org/data/definitions/200.html",
+                          "Exposure of Sensitive Information to an Unauthorized Actor"),
+          ),
+          specific_classes=(
+              "expansion parameter", "expansion_parameter", "relation expansion",
+              "expand parameter", "authz_reads_expansion",
+          ),
+          leg_class="authz_reads_expansion"),
     # graphql-authz-20261201: WSTG-APIT-99 (GraphQL) had no row; its object-level
     # authorization part gains the graphql_authz leg. Class idor (the verdict is
     # cross_identity's and idor_read's); introspection, depth and batching limits stay

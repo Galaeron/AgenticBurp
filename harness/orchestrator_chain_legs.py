@@ -164,6 +164,7 @@ class ChainLegsMixin:
         from harness.validators.authz_id_variants import variants_settings
         ns._xval.authz_variants = ns._idor_read.authz_variants = variants_settings(
             self.config.get("validators", {}) or {})
+        ns._xval.role_header_variant = _xid_cfg.get("role_header_variant", False) is True
         ns._bxss = BrowserXssValidator(allowed_hosts=self.allowed_hosts, run_context=ns.run_context)
         ns._jwt = JwtForgeValidator(allowed_hosts=self.allowed_hosts,
                                     run_context=ns.run_context)

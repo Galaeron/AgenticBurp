@@ -1082,6 +1082,12 @@ validators:
     enabled: false
     timeout: 10.0
     max_identities: 3
+    # OWNER DECISION, off (owner answer 17, 2026-12-02): on an admin-namespaced function a
+    # low-privilege identity was denied, also send its request with a role header (X-Role,
+    # X-User-Role, X-Roles, X-Forwarded-Role: admin; X-Admin: true). Confirms only when the
+    # same request without the header and with an unrelated header value are both denied.
+    # GET only; off, the result and the run-start preflight name this switch.
+    role_header_variant: false
   # OOB command-injection leg: injects a shell payload whose only effect is to
   # fetch a unique collaborator URL, and confirms on the callback (blind-safe, no
   # destructive payload). Registered here; runs only under active_enabled, and a

@@ -20,7 +20,7 @@ Pins:
     INJT-09 and AV-QLI-01, authz-reads' AV-ATHN-HDR-01, workflow misuse's
     AV-BUSL-WORKFLOW-01, graphql-authz's APIT-99, race-unique-otc's
     AV-RACE-UNIQUE-01, AV-OTP-REUSE-01 and AV-REFRESH-REUSE-01, and optimistic-lock's
-    AV-BUSL-LOCK-01: 81).
+    AV-BUSL-LOCK-01, and the owner answers' AV-ATHZ-FILTER-01 and AV-ATHZ-EXPAND-01: 83).
 
 A row added later must be added to the hand-checked tables below (WG-2's rows are in
 ADDED_ROWS; internal AV-* rows are in INTERNAL_ROWS).
@@ -157,6 +157,10 @@ INTERNAL_ROWS: dict[str, tuple[str, str]] = {
     "AV-QLI-01": ("query_language_injection", "query_injection"),
     # authz-reads: identity read from a request header (CWE-290); closest WSTG: ATHN-04.
     "AV-ATHN-HDR-01": ("header_identity_trust", "authz_reads"),
+    # owner answer 16 (2026-12-02): the leg's owner-filter and expansion checks; the
+    # id-swap row WSTG-ATHZ-04 is their external ref.
+    "AV-ATHZ-FILTER-01": ("idor", "authz_reads"),
+    "AV-ATHZ-EXPAND-01": ("idor", "authz_reads"),
     # workflow-misuse-20261201: BUSL-06 beyond 2FA (the row id is taken by the 2FA leg);
     # WSTG-BUSL-06, -05 and CWE-841 are its external refs.
     "AV-BUSL-WORKFLOW-01": ("workflow_circumvention", "workflow_misuse"),
@@ -411,7 +415,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 81)
+        self.assertEqual(rep["totals"]["requirements"], 83)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)

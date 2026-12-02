@@ -88,7 +88,10 @@ OWNER_FLAGS = {"graphql_authz": ("validators.graphql_authz.query_as_read",
                                  "reads a query-only GraphQL POST as a read, not a write"),
                "verb_tamper": ("validators.verb_tamper.try_mutating_methods",
                                "also sends PUT/PATCH/DELETE to an endpoint that refuses GET or POST "
-                               "(each still needs validators.allow_mutating_replay)")}
+                               "(each still needs validators.allow_mutating_replay)"),
+               "cross_identity": ("validators.cross_identity.role_header_variant",
+                                  "also sends a denied low-privilege request to an admin function "
+                                  "with a role header (X-Role: admin ...)")}
 # Legs that need a callback listener (validators.oob_callbacks_enabled): leg -> every
 # case needs one (True), or only the out-of-band cases do and the in-band ones run.
 CALLBACK_LEGS = {"ssrf": True, "jndi_injection": True, "xxe": False, "command_injection": False}
@@ -372,6 +375,11 @@ def preflight(*, gate_config, active_enabled: bool, registered: dict,
             groups.add(make("owner_flag", setting=setting, consequence=decides,
                             reason="the mutating-method cases are off; the safe methods still run"),
                        check=leg + " (mutating methods)")
+        if leg == "cross_identity" and getattr(validator, "role_header_variant", True) is False:
+            setting, decides = OWNER_FLAGS[leg]
+            groups.add(make("owner_flag", setting=setting, consequence=decides,
+                            reason="the role-header variant is off; the plain check still runs"),
+                       check=leg + " (role headers)")
         if leg in CALLBACK_LEGS and getattr(validator, "oob_callbacks_enabled", True) is False:
             if CALLBACK_LEGS[leg]:
                 hold(make("callbacks_disabled", reason="every case of this leg needs a callback"), leg)
