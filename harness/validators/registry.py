@@ -67,7 +67,14 @@ def _disabled_setting(registry, family: str) -> str:
     """The config key that names `family` off, or "" (not registered: not a guardrail)."""
     if not registry.enabled:
         return "validators.enabled"
+    if family == "cross_identity" and _xid_held(registry):
+        return "validators.cross_identity.auto_arm"
     return f"validators.{family}.enabled" if family in getattr(registry, "_disabled_capabilities", ()) else ""
+
+
+def _xid_held(registry) -> bool:
+    """O1: cross_identity not registered and its W-12 auto-arm switched off."""
+    return not getattr(registry, "_xid_auto_arm", True) and "cross_identity" not in registry.validators
 
 
 def _readiness_guardrail(registry, decision: dict, check, run_context) -> dict | None:
@@ -601,6 +608,7 @@ class ValidatorRegistry:
         # config-file edit -- in-memory only, gone on restart, matching how the
         # identities it needs are supplied (identity_headers.py).
         self._xid_cfg = cfg.get("cross_identity", {})
+        self._xid_auto_arm = self._xid_cfg.get("auto_arm", True) is not False   # O1: W-12
         self._authz_variants = variants_settings(cfg)
         # B1-T2: a captured write arms cross_identity only with mutating replay on.
         from harness.config_schema import parse_validators_flags
@@ -699,7 +707,8 @@ class ValidatorRegistry:
         gate_config = gate_config or get_default_gate().config
         disabled = {name: _disabled_setting(self, name)
                     for name in (getattr(self, "_disabled_capabilities", set()) | (
-                        set(self.validators) if not self.enabled else set()))}
+                        set(self.validators) if not self.enabled else set()) | (
+                        {"cross_identity"} if self.active_enabled and _xid_held(self) else set()))}
         return guardrails.preflight(gate_config=gate_config, active_enabled=self.active_enabled,
                                     registered=dict(self.validators), disabled=disabled)
 
@@ -756,6 +765,8 @@ class ValidatorRegistry:
             return decision("disabled", "validator_unavailable", "validator unavailable or disabled: " + family)
         if getattr(validator, "active", False) and not self.active_enabled:
             return decision("disabled", "active_disabled", "active validation is disabled")
+        if family == "cross_identity" and _xid_held(self):   # O1: not registered, auto_arm off
+            return decision("disabled", "validator_unavailable", "validators.cross_identity.auto_arm is off")
         if exchange is None:
             return decision("needs_prerequisite", "missing_capture", "an authorized capture is required")
         if run_context is not None and not run_context.scope.in_scope(exchange.url):
@@ -1104,7 +1115,8 @@ class ValidatorRegistry:
         # here, so with no active engagement or no identities, nothing fires.
         # Only auto-armed when it is not already explicitly registered (avoids a
         # duplicate and leaves the runtime toggle / config opt-in untouched).
-        if self.active_enabled and "cross_identity" not in self.validators:
+        # O1: validators.cross_identity.auto_arm false (default true) turns this off.
+        if self.active_enabled and not _xid_held(self) and "cross_identity" not in self.validators:
             from harness import identity_headers
             from urllib.parse import urlsplit
             host = urlsplit(exchange.url).hostname or ""

@@ -26,12 +26,17 @@ __all__ = ["Guardrail", "CODES", "HEADING", "LOCAL_CONFIG", "make", "unlock_text
            "from_readiness", "from_authorization", "from_outcome",
            "burst_clamped", "skip", "Groups", "group_rows", "preflight", "render_lines",
            "MUTATING_LEGS", "PARTIAL_WRITE_LEGS", "CEILING_LEGS", "BURST_LEGS", "OWNER_FLAGS",
-           "CALLBACK_LEGS"]
+           "CALLBACK_LEGS", "COLLAPSE_CHECKS", "checks_text", "XID_AUTO_ARM"]
 
 HEADING = "Not tested because of guardrails (not a negative result)"
 LOCAL_CONFIG = "harness/config.local.yaml"
 HARD_MAX_CEILING = 20      # safety_gate.HARD_MAX_MUTATING_REQUESTS_PER_FINDING
 _EXAMPLES = 5
+# O1 (owner question 3): a group naming more checks than this renders as a count;
+# the JSON (job result, handoff snapshot, ledger groups) keeps every name.
+COLLAPSE_CHECKS = 10
+# O1 (owner question 5): the W-12 switch that arms cross_identity automatically.
+XID_AUTO_ARM = "validators.cross_identity.auto_arm"
 
 # code -> (default setting, unlockable, consequence of allowing it)
 CODES: dict[str, tuple[str, bool, str]] = {
@@ -62,6 +67,9 @@ CODES: dict[str, tuple[str, bool, str]] = {
     "destination_blocked": ("", False, "special-purpose addresses are never contacted"),
     "hard_deny": ("", False, "destructive payloads are never sent, whatever the configuration"),
     "policy_other": ("", False, "a fixed transport rule; no setting allows it"),
+    # O1 (owner question 1): a session's credentials to an origin it was not registered for.
+    "credential_policy": ("", False, "a session's credentials are only sent to the origins it "
+                                     "was registered for"),
 }
 
 # Legs whose every case is a write (readiness needs validators.allow_mutating_replay).
@@ -393,6 +401,15 @@ def _md(text) -> str:
     return str(text if text is not None else "").replace("|", "\\|").replace("\n", " ")
 
 
+def checks_text(group: dict) -> str:
+    """A group's checks for a line of text: the names, or past COLLAPSE_CHECKS a count
+    (the JSON keeps the names)."""
+    checks = list(group.get("checks") or [])
+    if len(checks) > COLLAPSE_CHECKS:
+        return f"{len(checks)} checks (names in the JSON)"
+    return ", ".join(checks) or "unnamed checks"
+
+
 def render_lines(groups, *, heading_level: str = "###", limit: int = 25) -> list[str]:
     """The guardrail section: the heading, then one line per group naming the
     setting and what turning it on does. Says "nothing held back" when empty."""
@@ -405,7 +422,7 @@ def render_lines(groups, *, heading_level: str = "###", limit: int = 25) -> list
                  "never in config.yaml.")
     lines.append("")
     for g in groups[:limit]:
-        checks = ", ".join(g.get("checks") or []) or "unnamed checks"
+        checks = checks_text(g)
         counts = []
         if g.get("cells"):
             counts.append(f"{g['cells']} cell(s)")
