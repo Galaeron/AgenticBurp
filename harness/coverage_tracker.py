@@ -48,7 +48,7 @@ from harness.coverage_tracker_drive import (  # noqa: F401
     _DriveMixin, _drive_lane, _drive_order, _drive_workers, _run_drive_pool,
 )
 from harness.coverage_tracker_matrix import _MatrixMixin  # noqa: F401
-from harness.coverage_tracker_report import _ReportMixin  # noqa: F401
+from harness.coverage_tracker_report import _ReportMixin, _guardrail_groups  # noqa: F401
 from harness.coverage_tracker_tables import (  # noqa: F401
     CHECKPOINT_EVERY_LEGS, DRIVE_LABELS, UNDRIVEN_ROW_CONFIRMATIONS, _CASE_STATUS, _CONCLUSIVE,
     _LEG_CONFIRMATIONS, _LEG_EXECUTED, _LEG_STATUS, _LEG_STATUS_UNKNOWN, _NO_CAPTURE_CODES,
@@ -73,6 +73,9 @@ class CoverageTracker(_MatrixMixin, _DriveMixin, _ReportMixin):
         self.queued = set()
         self.reused = set()
         self.readiness: dict[tuple, dict] = {}
+        # G1: cell key -> the guardrail a leg's own skipped result carried
+        # (ValidationResult.guardrail); the ledger row reports it.
+        self.leg_guardrails: dict[tuple, dict] = {}
         # R11-10: cell key -> {"identity", "outcome", "peer_status"} for a cell of an
         # identity with no capture of the endpoint, on a caller-independent check that
         # another identity holds a capture for (credit_caller_independent).

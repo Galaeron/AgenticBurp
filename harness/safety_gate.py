@@ -117,6 +117,11 @@ class AuthorizationDecision:
     tier: ActionRiskTier
     reason: str
     allowed_burst_size: int = 1
+    # G1 (harness/guardrails.py): on a refusal, the guardrail code and the dotted
+    # config key that would allow the send ("" when none would). Allowed decisions
+    # leave both "".
+    guardrail_code: str = ""
+    setting: str = ""
 
 
 @dataclass
@@ -233,6 +238,12 @@ class SafetyGate:
         used = self._mutating_counts.get(finding_id, 0) if finding_id else 0
         return max(ceiling - used, 0), used, ceiling
 
+    def _ceiling_setting(self, validator_name: str | None) -> str:
+        """G1: the config key of the ceiling a refused mutating send ran into."""
+        if validator_name and validator_name in (self.config.mutating_ceiling_by_check or {}):
+            return f"validators.mutating_ceiling_by_check.{validator_name}"
+        return "validators.max_mutating_requests_per_finding"
+
     def reset_finding_budget(self, finding_id: str | None = None) -> None:
         """Clear the mutating-request budget for one finding, or all of them."""
         if finding_id is None:
@@ -320,6 +331,7 @@ class SafetyGate:
             decision = AuthorizationDecision(
                 allowed=False, tier=ActionRiskTier.OUT_OF_SCOPE,
                 reason="Refused by scope lock: " + scope_lock.out_of_scope_reason(url, self.config.allowed_hosts),
+                guardrail_code="scope", setting="validators.allowed_hosts",
             )
             self._log(validator_name, method, url, decision)
             return decision
@@ -327,7 +339,8 @@ class SafetyGate:
         restriction = self.config.target_policy.denial_reason(url)
         if restriction:
             decision = AuthorizationDecision(allowed=False, tier=ActionRiskTier.HARD_DENIED,
-                                             reason=restriction)
+                                             reason=restriction, guardrail_code="target_policy",
+                                             setting="transport.excluded_path_prefixes")
             self._log(validator_name, method, url, decision)
             return decision
         tier = self.classify(method, body=body, url=url, validator_name=validator_name)
@@ -339,6 +352,7 @@ class SafetyGate:
                 reason="Request content matches a hard-denied destructive pattern "
                        "(e.g. DROP TABLE, DELETE without WHERE, rm -rf). This is never "
                        "allowed regardless of configuration.",
+                guardrail_code="hard_deny",
             )
         elif tier == ActionRiskTier.SAFE and graphql_read:
             decision = AuthorizationDecision(
@@ -355,6 +369,7 @@ class SafetyGate:
                     allowed=False, tier=tier,
                     reason="Mutating method requires active testing to be enabled "
                            "(validators.active_enabled), which is off.",
+                    guardrail_code="active_disabled", setting="validators.active_enabled",
                 )
             elif not self.config.allow_mutating_replay:
                 decision = AuthorizationDecision(
@@ -364,6 +379,7 @@ class SafetyGate:
                            "This flag exists specifically because a mutating replay can cause "
                            "real side effects (a real purchase, a real account change) on the "
                            "live target, distinct from ordinary read-only active probing.",
+                    guardrail_code="mutating_replay_off", setting="validators.allow_mutating_replay",
                 )
             else:
                 # Enforce the per-finding mutating-request ceiling (R16) when a
@@ -377,7 +393,8 @@ class SafetyGate:
                                f"mutating send(s) already authorized for finding {finding_id!r} "
                                f"(max_mutating_requests_per_finding, capped at "
                                f"{HARD_MAX_MUTATING_REQUESTS_PER_FINDING}). Refusing further "
-                               f"mutating replay for this finding.")
+                               f"mutating replay for this finding.",
+                        guardrail_code="ceiling_reached", setting=self._ceiling_setting(validator_name))
                 else:
                     decision = AuthorizationDecision(allowed=True, tier=tier,
                                                       reason="Mutating method explicitly authorized.")
@@ -404,6 +421,7 @@ class SafetyGate:
         # atomic unit below (not one-per-authorize), so pass no finding_id here.
         base = self.authorize(validator_name=validator_name, method=method, url=url, body=body)
         if not base.allowed:
+            _note_guardrail(validator_name, method, url, base, requested_burst_size)
             return base
 
         effective_burst = min(requested_burst_size, self.config.max_burst_size, HARD_MAX_BURST_SIZE)
@@ -411,6 +429,7 @@ class SafetyGate:
             decision = AuthorizationDecision(
                 allowed=False, tier=base.tier,
                 reason="Configured max_burst_size is below 1 -- bursts are disabled.",
+                guardrail_code="burst_limit", setting="validators.max_burst_size",
             )
         else:
             reserve_ok, used, ceiling = (
@@ -420,7 +439,8 @@ class SafetyGate:
                 decision = AuthorizationDecision(
                     allowed=False, tier=base.tier,
                     reason=f"Per-finding mutating budget exhausted: {used}/{ceiling} already used "
-                           f"for finding {finding_id!r}; a burst of {effective_burst} would exceed it (R16).")
+                           f"for finding {finding_id!r}; a burst of {effective_burst} would exceed it (R16).",
+                    guardrail_code="ceiling_reached", setting=self._ceiling_setting(validator_name))
             else:
                 decision = AuthorizationDecision(
                     allowed=True, tier=base.tier,
@@ -429,6 +449,7 @@ class SafetyGate:
                     allowed_burst_size=effective_burst,
                 )
         self._log(validator_name, method, url, decision, burst_size=decision.allowed_burst_size)
+        _note_guardrail(validator_name, method, url, decision, requested_burst_size)
         return decision
 
     def _log(self, validator_name: str, method: str, url: str,
@@ -444,6 +465,21 @@ class SafetyGate:
         from harness.security import redact_session_ids_in_url
         log.log(level, f"[safety_gate] {validator_name} {method} {redact_session_ids_in_url(url)[:120]} "
                         f"-> {'ALLOWED' if decision.allowed else 'BLOCKED'} ({decision.reason})")
+
+
+def _note_guardrail(validator_name, method, url, decision, requested: int) -> None:
+    """G1: a burst the gate refused, or clamped below a race (< 2 copies), is noted in
+    the ambient run's handoff as guardrail-held. A leg calls authorize_burst itself,
+    outside the run transport, so the transport never sees it. Bookkeeping only: the
+    decision is returned unchanged; never raises."""
+    try:
+        from harness import guardrails, run_handoff
+        found = guardrails.burst_clamped(decision, requested)
+        if found is not None:
+            run_handoff.note_guardrail(None, method=method, url=url, capability=validator_name,
+                                       guardrail=found.to_dict(), reason=decision.reason)
+    except Exception:
+        log.debug("guardrail note failed", exc_info=True)
 
 
 class SafetyGateBlocked(Exception):
@@ -545,9 +581,11 @@ class GatedAsyncClient:
         tier = ActionRiskTier.OUT_OF_SCOPE if outcome.outcome == "out_of_scope" else (
             ActionRiskTier.SAFE if method.upper() in ("GET", "HEAD", "OPTIONS", "TRACE")
             else ActionRiskTier.MUTATING)
+        guardrail = getattr(outcome, "guardrail", None) or {}
         raise SafetyGateBlocked(AuthorizationDecision(
             False, tier, f"run transport refused the send: {outcome.outcome}"
-                         + (f" ({outcome.error})" if outcome.error else "")))
+                         + (f" ({outcome.error})" if outcome.error else ""),
+            guardrail_code=guardrail.get("code", ""), setting=guardrail.get("setting", "")))
 
 
 _default_gate: SafetyGate | None = None

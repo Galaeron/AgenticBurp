@@ -118,6 +118,10 @@ class ReportAppendixTests(_Store):
         direct = report_generator.generate_markdown_report(
             store.host_of(_URL), findings,
             severity_options=severity_calibration.options_from_config(None))
+        # G1: the guardrail section is on by default (reporting.guardrail_section) and
+        # is the only addition to the direct render.
+        from harness import run_handoff
+        direct += run_handoff.guardrail_report_section(store.host_of(_URL), None)
         self.assertEqual(_undated(default), _undated(direct))
         self.assertNotIn(_APPENDIX, default)
         for marker in ("HDR-2", "HDR-3", "CSP-1", "CORS-1", "ERR-1", "SQLI-1"):
