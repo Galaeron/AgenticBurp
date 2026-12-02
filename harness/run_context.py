@@ -67,7 +67,7 @@ from harness.run_context_requests import (  # noqa: E402
     current_case_ref, case_scope)
 from harness.run_context_destination import (  # noqa: E402
     DestinationBlocked, _default_resolver, _is_ip_literal, special_purpose_reason, AddressPins,
-    _PinnedBackend, _pinned_backend)
+    _CancelSafeBackend, _CLOSING, _close_unused, _PinnedBackend, _pinned_backend)
 from harness import run_context_cookies as _anon_cookies  # noqa: E402  anonymous jars, flows
 from harness.run_context_send import (  # noqa: E402  the per-send policy (_execute, bursts)
     SendCall, SendHop, admit_call, admit_hop, client_for, send_failed, after_response, ok_outcome)
