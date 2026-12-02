@@ -4,7 +4,8 @@ no row names a confirmation kind that is not a registered validator.
 Pins:
   - `coverage_model.catalog_kind_problems` is empty for the shipped catalog against
     the validators `validators/registry.py` really registers (cross_identity,
-    identity_drift, authz_reads and workflow_misuse armed, since each is registered on opt-in);
+    identity_drift, authz_reads, workflow_misuse and optimistic_lock armed, since each is
+    registered on opt-in);
   - negative controls: an injected row naming an unregistered validator, a
     registered validator with neither a row nor an exclusion reason, a stale
     exclusion, and an excluded row id that has a row are each reported;
@@ -40,7 +41,8 @@ def _registered_names() -> set[str]:
         reg = ValidatorRegistry({"validators": {"cross_identity": {"enabled": True},
                                                 "identity_drift": {"enabled": True},
                                                 "authz_reads": {"enabled": True},
-                                                "workflow_misuse": {"enabled": True}}})
+                                                "workflow_misuse": {"enabled": True},
+                                                "optimistic_lock": {"enabled": True}}})
         return set(reg.validators)
     finally:
         reset_default_gate()

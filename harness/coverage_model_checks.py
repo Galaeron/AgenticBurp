@@ -246,6 +246,17 @@ def _declared_workflow_only(_endpoint: dict) -> tuple[bool, str]:
     return False, "runs only from a declared workflow's misuse block, not per endpoint"
 
 
+def _is_object_update(endpoint: dict) -> tuple[bool, str]:
+    """optimistic_lock: a PUT or PATCH of one object. Whether the capture carries a
+    version token (If-Match or a version field) is decided at readiness from the capture
+    itself: none marks the cell not applicable (protocol_inapplicable)."""
+    if not any(m in ("PUT", "PATCH") for m in endpoint.get("methods", ())):
+        return False, "no PUT or PATCH update"
+    if not _is_object_scoped(endpoint)[0]:
+        return False, "the update does not name one object"
+    return True, "PUT/PATCH of one object (a version token is checked at readiness)"
+
+
 def _has_client_value_field(endpoint: dict) -> tuple[bool, str]:
     if not _accepts_body(endpoint)[0]:
         return False, "no body-bearing write to tamper"

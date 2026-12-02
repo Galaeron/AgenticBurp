@@ -368,6 +368,12 @@ _PYTHON_ONLY: tuple[CapabilityOwnership, ...] = (
                       "parameters, CWE-639 / CWE-200): GET-only reads judged by who owns what "
                       "comes back, behind own-id and made-up-id controls; off by default "
                       "(authz_reads_validator.py). No Java case."),
+    _python_only("optimistic_lock", "optimistic_lock",
+                 note="AV-BUSL-LOCK-01 / CWE-362: a captured versioned PUT/PATCH (If-Match or a "
+                      "version field) re-sent with the superseded version behind a positive "
+                      "control, judged on the read-back, then restored and verified; off by "
+                      "default, needs mutating replay and a ceiling >= 3 "
+                      "(optimistic_lock_validator.py). No Java case."),
 )
 
 CAPABILITY_MATRIX: dict[str, CapabilityOwnership] = {

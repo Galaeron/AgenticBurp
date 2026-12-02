@@ -122,6 +122,10 @@ CWE_BY_CLASS: dict[str, CweRef] = {
                                             "Data Query Logic", _A03),
     # workflow-misuse-20261201: a declared step skipped, repeated or switched.
     "workflow_circumvention": CweRef(841, "Improper Enforcement of Behavioral Workflow", _A04),
+    # optimistic-lock-20261201: two writers' updates interleave and one is silently lost
+    # (the shared-resource race; the stale-token write is the unsynchronized access).
+    "lost_update": CweRef(362, "Concurrent Execution using Shared Resource with Improper "
+                               "Synchronization ('Race Condition')", _A04),
     "jndi_injection": CweRef(917, "Improper Neutralization of Special Elements used in an "
                                   "Expression Language Statement ('Expression Language "
                                   "Injection')", _A03),

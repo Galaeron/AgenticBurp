@@ -217,6 +217,8 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         "header_identity_trust",
         # Workflow circumvention (workflow_misuse): a declared flow's own finding, no rule yet.
         "workflow_circumvention",
+        # Lost update (optimistic_lock): a standalone write-integrity finding, no rule yet.
+        "lost_update",
     })
 
     def test_categories_with_no_chain_rule_are_the_known_documented_set(self):

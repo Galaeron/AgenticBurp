@@ -294,6 +294,10 @@ _LEG_CONFIRMATIONS = {
     "query_injection",
     # authz-reads (AV-ATHN-HDR-01): GET-only header probes on a self-scoped read.
     "authz_reads",
+    # optimistic-lock (AV-BUSL-LOCK-01): positive, stale and restore writes; readiness needs
+    # a version token on the capture, allow_mutating_replay and
+    # mutating_ceiling_by_check.optimistic_lock >= 3.
+    "optimistic_lock",
 }
 # Catalog confirmation kinds that name a registered validator but are NOT drive legs,
 # each with the reason. Driving one would write a cell verdict its probe does not

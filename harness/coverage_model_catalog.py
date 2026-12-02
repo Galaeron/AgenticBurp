@@ -14,7 +14,7 @@ from harness.coverage_model_checks import (
     _always_applicable, _any_request, _declared_workflow_only, _flow_shape, _has_auth_endpoint, _has_auth_endpoint_or_lookup,
     _has_client_value_field, _has_denied_role, _has_file_path_segment, _has_oauth_params,
     _has_url_param, _is_authed, _is_authed_get, _is_authed_self_read, _is_file_upload_write, _is_get, _is_object_scoped,
-    _is_registration, _is_saml_acs, _is_websocket_endpoint, _issues_session_cookie,
+    _is_object_update, _is_registration, _is_saml_acs, _is_websocket_endpoint, _issues_session_cookie,
 )
 
 
@@ -877,6 +877,27 @@ CHECK_CATALOG: tuple[Check, ...] = (
           specific_classes=(
               "workflow_circumvention", "workflow circumvention", "workflow_bypass",
               "workflow bypass", "circumvention of work flows", "step skipping",
+          )),
+    # optimistic-lock-20261201: a stale version token accepted on an update (lost update,
+    # CWE-362). Internal id: WSTG has no optimistic-concurrency sub-test, and the
+    # catalog's WSTG-BUSL-05 row is the generic race leg's (ids are unique).
+    Check("AV-BUSL-LOCK-01", "Unenforced optimistic locking (stale version write accepted)",
+          Phase.ENDPOINT, "lost_update", _is_object_update, "optimistic_lock",
+          "On a captured PUT/PATCH carrying If-Match or a version field: write a benign field "
+          "with the current version (it must be stored and the version must change), then "
+          "write it again with the superseded version; confirm only when the stale write is "
+          "accepted and the read-back shows its value; restore the snapshot and verify it.",
+          "Business logic vulnerabilities",
+          external_refs=(
+              ExternalRef("CWE", "CWE-362", "https://cwe.mitre.org/data/definitions/362.html",
+                          "Concurrent Execution using Shared Resource with Improper "
+                          "Synchronization ('Race Condition')"),
+              ExternalRef("IETF", "RFC 9110", "https://www.rfc-editor.org/rfc/rfc9110#name-if-match",
+                          "HTTP Semantics, 13.1.1 If-Match (412 Precondition Failed)"),
+          ),
+          specific_classes=(
+              "lost_update", "lost update", "optimistic_lock_bypass", "optimistic lock bypass",
+              "optimistic locking", "unenforced optimistic locking", "stale version write",
           )),
 )
 

@@ -548,6 +548,11 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             # mutating ceiling) is resent with its own method through the run's
             # gate-routed executor; PUT/PATCH/DELETE are refused. No raw client.
             "query_injection_validator.py",
+            # optimistic_lock (optimistic-lock-20261201): the captured PUT/PATCH is
+            # resent with its own method (positive control, stale write, optional
+            # no-token write, restore) through the run's gate-routed executor, charged
+            # to the check's mutating ceiling and preflighted; it holds no raw client.
+            "optimistic_lock_validator.py",
         }
 
         violations = []

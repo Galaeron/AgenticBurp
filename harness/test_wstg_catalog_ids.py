@@ -17,8 +17,8 @@ Pins:
     rows main added before the port, R11-7's BUSL-10, BUSL-06 and AV-BUSL-COUPON-01,
     R11-8(b)'s SESS-07 and AV-PWCHANGE-01, the SAML row ATHN-12, INJT-22 prototype
     pollution, jndi-oob's INJT-11, identity drift's IDNT-02, and the qli batch's INJT-06,
-    INJT-09 and AV-QLI-01, authz-reads' AV-ATHN-HDR-01, and workflow misuse's
-    AV-BUSL-WORKFLOW-01: 76).
+    INJT-09 and AV-QLI-01, authz-reads' AV-ATHN-HDR-01, workflow misuse's
+    AV-BUSL-WORKFLOW-01, and optimistic-lock's AV-BUSL-LOCK-01: 77).
 
 A row added later must be added to the hand-checked tables below (WG-2's rows are in
 ADDED_ROWS; internal AV-* rows are in INTERNAL_ROWS).
@@ -156,6 +156,9 @@ INTERNAL_ROWS: dict[str, tuple[str, str]] = {
     # workflow-misuse-20261201: BUSL-06 beyond 2FA (the row id is taken by the 2FA leg);
     # WSTG-BUSL-06, -05 and CWE-841 are its external refs.
     "AV-BUSL-WORKFLOW-01": ("workflow_circumvention", "workflow_misuse"),
+    # optimistic-lock-20261201: stale version write (CWE-362); WSTG has no optimistic-
+    # concurrency sub-test and BUSL-05 is the generic race row.
+    "AV-BUSL-LOCK-01": ("lost_update", "optimistic_lock"),
 }
 
 
@@ -399,7 +402,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 76)
+        self.assertEqual(rep["totals"]["requirements"], 77)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)

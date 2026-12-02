@@ -67,6 +67,9 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     # A declared workflow's step skipped, repeated or done by another principal and the
     # end state still reached (CWE-841, WSTG-BUSL-06): workflow_misuse_validator.
     "workflow_circumvention",
+    # A write with a stale version token (If-Match / version field) accepted: the
+    # optimistic lock is not enforced (CWE-362, AV-BUSL-LOCK-01): optimistic_lock_validator.
+    "lost_update",
 )
 
 # Deliberately generous but not promiscuous: each entry is a phrase an
@@ -285,6 +288,11 @@ _SYNONYMS: dict[str, str] = {
     "workflow bypass": "workflow_circumvention", "workflow_bypass": "workflow_circumvention",
     "workflow step skip": "workflow_circumvention", "step skipping": "workflow_circumvention",
     "improper enforcement of behavioral workflow": "workflow_circumvention",
+    "lost_update": "lost_update", "lost update": "lost_update",
+    "optimistic_lock_bypass": "lost_update", "optimistic lock bypass": "lost_update",
+    "unenforced optimistic locking": "lost_update", "optimistic locking": "lost_update",
+    "missing optimistic locking": "lost_update", "stale version write": "lost_update",
+    "concurrent update overwrite": "lost_update",
     "behavioral anomaly": "anomaly", "suspicious behavior": "anomaly",
 }
 

@@ -239,6 +239,9 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     # Workflow circumvention (workflow_misuse_validator -- declared flow, end-state read):
     # fixture-verified only (no live target run)
     "workflow_circumvention", "workflow circumvention",
+    # Lost update (optimistic_lock_validator -- stale version write, read-back):
+    # fixture-verified only (no live target run)
+    "lost_update", "lost update", "optimistic_lock_bypass",
 })
 
 # The subset of confirmable classes whose leg is LIVE-VERIFIED -- proven to
@@ -340,6 +343,9 @@ PROVISIONAL_MARKERS = frozenset({
     # Workflow circumvention (workflow_misuse_validator -- declared flow, end-state read):
     # fixture-verified only (no live target run)
     "workflow_circumvention", "workflow circumvention",
+    # Lost update (optimistic_lock_validator -- stale version write, read-back):
+    # fixture-verified only (no live target run)
+    "lost_update", "lost update", "optimistic_lock_bypass",
 })
 
 
