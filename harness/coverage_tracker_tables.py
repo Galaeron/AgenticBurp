@@ -297,6 +297,9 @@ _LEG_CONFIRMATIONS = {
     # graphql-authz (WSTG-APIT-99): query operations only; a POSTed query needs
     # graphql_authz.query_as_read or allow_mutating_replay (capability_for_check).
     "graphql_authz",
+    # race-unique-otc (AV-RACE-UNIQUE-01, AV-OTP-REUSE-01, AV-REFRESH-REUSE-01): writes and
+    # logins; readiness needs allow_mutating_replay and an explicit per-check ceiling.
+    "uniqueness_race", "one_time_credential",
 }
 # Catalog confirmation kinds that name a registered validator but are NOT drive legs,
 # each with the reason. Driving one would write a cell verdict its probe does not

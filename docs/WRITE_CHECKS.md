@@ -394,3 +394,62 @@ retried as form, multipart or JSON (at most two), from `harness/validators/encod
   the restore), create 4 per encoding (two creates, two deletes); `client_trust`
   (1 + tampers) per encoding on an update, twice that on a create, and it needs an explicit
   `mutating_ceiling_by_check.client_trust`; `sequence` 2 per encoding.
+
+# Uniqueness race (`uniqueness_race`, AV-RACE-UNIQUE-01, CWE-362)
+
+Off by default (`validators.uniqueness_race.enabled`). Question: is a unique field (email,
+username, login, handle) checked in application code rather than by a unique index, so two
+creates arriving together both insert? Class `uniqueness_race` (canonical `race_condition`;
+WSTG-BUSL-05 is its external reference).
+
+- **Input:** a captured POST create to a collection with a JSON body carrying a unique-looking
+  field; the collection read is a GET of the same URL (write_integrity's location rule).
+- **Gates:** `active_enabled`, `allow_mutating_replay`, an explicit
+  `mutating_ceiling_by_check.uniqueness_race` (it pays for 2 control creates, N creates and a
+  delete per object: 4 + 2N; N is lowered to fit) and `max_burst_size >= 2`
+  (`authorize_burst`). Every write goes through the run's transport.
+- **Order:** create with a fresh value U1 (the listing must show one), the same create again
+  in sequence (must be refused or a no-op; two objects stop the case: that is write_integrity's
+  `create_validation` finding), delete every U1 object and verify it gone, then
+  `burst_size` (default 5) identical creates with a second fresh value U2 as one
+  `execute_burst` (`transport.burst_sync`; the mode and spread are in the evidence).
+- **Verdict:** two or more listed objects carrying U2 confirm; exactly one is the held control.
+- **Restore:** in `finally`, every U2 object is DELETEd, its item read must answer 404/410 or
+  empty, and a final listing must show none. A failure is a loud `error` naming the objects.
+- **No DELETE route** (route inventory or `validators.write_integrity.restore_routes`): nothing
+  is sent, except an anonymous self-service registration (unique email plus password) whose
+  domain is on `validators.uniqueness_race.mail_domains` (empty: `identity_drift.mail_domains`);
+  those accounts are named LEFT IN PLACE. Password fields always get a fresh random value.
+
+Sends per input (restorable, all answered): POST 2 + N, DELETE 2 + N (one per object), GET 7
+listings plus one item read per delete.
+
+# One-time credential reuse (`one_time_credential`, AV-OTP-REUSE-01 / AV-REFRESH-REUSE-01)
+
+Off by default (`validators.one_time_credential.enabled`). Acts only on a run identity's
+declared login (`role.login`, on the capture's origin). Judged by an authenticated read: the
+identity's health probe, else a captured /me-style GET, else `read_path`; that read must deny an
+anonymous caller first. Gates: `active_enabled`, `allow_mutating_replay`, an explicit
+`mutating_ceiling_by_check.one_time_credential`, and `max_burst_size >= 2` for the concurrent
+parts (else they are not sent and the summary says so). Codes, tokens and passwords are never
+logged or reported.
+
+- **TOTP (`otp_reuse`, CWE-294; WSTG-ATHN-11):** needs `role.login.totp_secret` (optionally
+  `totp_step`) and a captured second-factor POST (2fa/mfa/totp/otp path, a 6-8 digit code
+  field). Each attempt is a fresh ephemeral session: the declared login, then the captured
+  submission with the code and the first factor's same-named fields (a tmpToken). The first
+  factor alone must not reach the read; a fresh code must (positive control); the same code on a
+  second first-factor session (sequential reuse); then N first-factor sessions submit the next
+  step's code together. More than one authenticated session from one code confirms; the second
+  use refused is the held control (if the step rolled over first, inconclusive). The leg waits
+  for a step boundary when fewer than `totp_margin_seconds` remain; it never guesses a code.
+  POSTs: 4 + 2N.
+- **Refresh (`refresh_token_reuse`, CWE-613; WSTG-SESS-07):** needs a captured refresh POST
+  (`refresh_token` or `grant_type=refresh_token`) and a declared login whose answer carries a
+  refresh token. Login (R0), refresh once (its access token must reach the read, and R1 must
+  differ from R0, else inconclusive: not a rotating server), present R0 again (its access token
+  reaching the read confirms), then R1 (refused afterwards: the server revoked the family, named
+  as a positive property), then a fresh login and N concurrent refreshes of one token (more than
+  one working access token confirms). After a family revocation the run's own session for the
+  identity is re-read and refreshed through its login refresher, or named LEFT REVOKED.
+  POSTs: 5 + N.

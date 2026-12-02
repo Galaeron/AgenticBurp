@@ -65,6 +65,8 @@ _EXCLUSIVE_LEG_CONFIRMATIONS = frozenset({
     "prototype_pollution",
     # login lookups and registrations on one run-owned identity: never overlapped
     "identity_drift",
+    # concurrent creates with their deletes, and one-time credential bursts: never overlapped
+    "uniqueness_race", "one_time_credential",
     # one browser driver per validator; overlapping visits are not established safe
     "browser_xss", "dom_xss",
     # multi-step protocol flows, not established safe to overlap

@@ -121,13 +121,16 @@ class ChainCoverageMixin:
                              "client_trust", "websocket", "oauth", "business_flow",
                              "saml_signature", "prototype_pollution", "jndi_injection",
                              "identity_drift", "query_injection", "authz_reads",
-                             "graphql_authz"):
+                             "graphql_authz", "uniqueness_race", "one_time_credential"):
                     registered = self.validator_registry.validators.get(name)
                     if registered is not None:
                         _val_by_conf[name] = self.validator_registry.bind_run_context(
                             [registered], ns.run_context)[0]
                 if "graphql_authz" in _val_by_conf:   # other identities' captured reads
                     _val_by_conf["graphql_authz"].captured = list(getattr(ns, "_all_captured", None) or [])
+                if "uniqueness_race" in _val_by_conf:
+                    # write_integrity's restore rule: the engagement's observed routes too.
+                    _val_by_conf["uniqueness_race"].route_inventory = lambda: list(ns.state.endpoints)
                 # An explicit disabled setting also applies to locally assembled
                 # legs. Never advertise an unavailable validator as executable.
                 # cross_identity is the exception: its flag arms the registry's

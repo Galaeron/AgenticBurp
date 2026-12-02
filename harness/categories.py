@@ -67,6 +67,9 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     # A declared workflow's step skipped, repeated or done by another principal and the
     # end state still reached (CWE-841, WSTG-BUSL-06): workflow_misuse_validator.
     "workflow_circumvention",
+    # One TOTP code completing the second factor twice (CWE-294) and a rotated refresh
+    # token accepted again (CWE-613): one_time_credential_validator (race-unique-otc).
+    "otp_reuse", "refresh_token_reuse",
 )
 
 # Deliberately generous but not promiscuous: each entry is a phrase an
@@ -288,6 +291,16 @@ _SYNONYMS: dict[str, str] = {
     "workflow bypass": "workflow_circumvention", "workflow_bypass": "workflow_circumvention",
     "workflow step skip": "workflow_circumvention", "step skipping": "workflow_circumvention",
     "improper enforcement of behavioral workflow": "workflow_circumvention",
+    # race-unique-otc-20261201: R2 is a race_condition (uniqueness checked in code, not
+    # by an index); R3's two one-time credential classes.
+    "uniqueness_race": "race_condition", "uniqueness race": "race_condition",
+    "unique constraint race": "race_condition", "duplicate creation race": "race_condition",
+    "otp_reuse": "otp_reuse", "otp reuse": "otp_reuse", "totp reuse": "otp_reuse",
+    "totp_reuse": "otp_reuse", "otp replay": "otp_reuse", "one-time password reuse": "otp_reuse",
+    "one time password reuse": "otp_reuse", "2fa code reuse": "otp_reuse",
+    "refresh_token_reuse": "refresh_token_reuse", "refresh token reuse": "refresh_token_reuse",
+    "refresh token replay": "refresh_token_reuse",
+    "rotated refresh token reuse": "refresh_token_reuse",
     "behavioral anomaly": "anomaly", "suspicious behavior": "anomaly",
 }
 

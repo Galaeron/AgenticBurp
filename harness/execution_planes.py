@@ -374,6 +374,16 @@ _PYTHON_ONLY: tuple[CapabilityOwnership, ...] = (
                       "foreign ids batched as aliases, judged by the cross_identity / idor_read "
                       "rules and the ledger; query operations only, off by default "
                       "(graphql_authz_validator.py). No Java case."),
+    _python_only("uniqueness_race", "uniqueness_race",
+                 note="AV-RACE-UNIQUE-01 / CWE-362 (WSTG-BUSL-05): N identical creates with one "
+                      "fresh unique value sent together, behind a sequential-duplicate control, "
+                      "every object deleted and verified gone; needs mutating replay, an explicit "
+                      "ceiling and max_burst_size >= 2 (uniqueness_race_validator.py). No Java case."),
+    _python_only("one_time_credential", "one_time_credential",
+                 note="AV-OTP-REUSE-01 / CWE-294 and AV-REFRESH-REUSE-01 / CWE-613: a TOTP code or "
+                      "a rotated refresh token presented again, in sequence and concurrently, on a "
+                      "run-owned identity, judged by an authenticated read; needs mutating replay "
+                      "and an explicit ceiling (one_time_credential_validator.py). No Java case."),
 )
 
 CAPABILITY_MATRIX: dict[str, CapabilityOwnership] = {

@@ -52,7 +52,8 @@ Every metric of a vector carries a basis:
 - the class is a race or timing class (`race_condition`, `toctou`,
   `http_request_smuggling`);
 - the class needs a condition the attacker cannot set: a victim's session token
-  (`session_timeout`, `session_expiry`, `session_after_password_change`), or a network
+  (`session_timeout`, `session_expiry`, `session_after_password_change`), a first factor
+  and a used code (`otp_reuse`), a rotated refresh token (`refresh_token_reuse`), or a network
   position (`crypto`, `insecure_transport`).
 
 **PR** is set from the proof's principal, in this order:
@@ -133,11 +134,13 @@ The profile defaults, and the score of the "if confirmed" vector:
 | missing_headers | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
 | nosql | L | N | N | U | H/L/N | L/N/N | 8.2 high |
 | open_redirect | L | N | R | U | L/L/N | N/L/N | 5.4 medium |
+| otp_reuse | H | N | N | U | H/H/N | L/L/N | 7.4 high |
 | path_traversal | L | N | N | U | H/N/N | L/N/N | 7.5 high |
 | prototype_pollution | L | N | N | U | L/L/L | N/L/N | 7.3 high |
 | query_language_injection | L | N | N | U | H/L/N | L/N/N | 8.2 high |
 | race_condition | H | L | N | U | N/H/N | N/L/N | 5.3 medium |
 | rate_limit | L | N | N | U | L/L/N | L/L/N | 6.5 medium |
+| refresh_token_reuse | H | N | N | U | L/L/N | L/L/N | 4.8 medium |
 | reset_token | L | N | N | U | H/H/N | L/L/N | 9.1 critical |
 | saml_signature_bypass | L | N (forged) | N | U | H/H/N | L/L/N | 9.1 critical |
 | session_after_password_change | H | N | N | U | L/L/N | L/L/N | 4.8 medium |
@@ -209,6 +212,9 @@ finding stay High or Critical.
 | `signature_not_verified` | `JWT signature not verified`, or the `saml_signature` leg | C:H/I:H, *impact* |
 | `mfa_bypass` | the second factor was skipped | C:H/I:H, *impact* |
 | `session_fixation` | `Session fixation confirmed` | C:H/I:H, *impact* |
+| `duplicate_unique_value` | `Uniqueness race confirmed: N concurrent creates` (uniqueness_race; class race_condition) | I:L |
+| `otp_code_reused` | `One-time code reuse confirmed:` (one_time_credential) | C:L/I:L (one authenticated session of the run's account) |
+| `refresh_token_reused` | `Refresh token reuse confirmed:` (one_time_credential) | C:L/I:L |
 | `workflow_step_skipped`, `workflow_step_repeated`, `workflow_principal_switched` | the workflow-misuse leg's skip, repeat and switch confirmations | I:L (the base; one object's state) |
 | `stored_xss` | stored XSS | C:L/I:L |
 | `script_executed` | the `browser_xss` or `dom_xss` leg | C:L/I:L |

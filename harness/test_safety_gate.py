@@ -351,6 +351,9 @@ class TestDefaultGateSingleton(unittest.TestCase):
 # test_the_gate_routed_exceptions_actually_route_through_the_gate.
 _GATE_ROUTED_EXCEPTIONS = {
     "api_security_validator.py", "race_condition_validator.py", "sqlmap.py",
+    # race-unique-otc-20261201: their literal "POST" bursts are authorized by
+    # authorize_burst and sent through the run's gate-routed execute / execute_burst.
+    "uniqueness_race_validator.py", "one_time_credential_validator.py",
     # ssrf/xxe replay the request as a live (possibly mutating) send but
     # route it through GatedAsyncClient -- verified in
     # test_the_gate_routed_exceptions_actually_route_through_the_gate.
@@ -553,6 +556,15 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             # is the GET-only guard in candidate_shape; every send hardcodes "GET"
             # through the run's gate-routed transport. No raw client.
             "authz_reads_validator.py",
+            # one_time_credential (race-unique-otc-20261201): its exchange.method references
+            # are POST-only shape guards; every login, second-factor submission and refresh is
+            # a POST through the run's gate-routed transport (execute / execute_burst), charged
+            # to the check's mutating ceiling and authorize_burst. No raw client.
+            "one_time_credential_validator.py",
+            # uniqueness_race (race-unique-otc-20261201): its exchange.method reference is the
+            # POST-create shape guard; its creates hardcode "POST" (and deletes "DELETE")
+            # through the run's gate-routed transport and authorize_burst. No raw client.
+            "uniqueness_race_validator.py",
             # query_injection (WSTG-INJT-06/-09, AV-QLI-01): the captured GET/HEAD
             # (or a POST search, only under allow_mutating_replay and the check's
             # mutating ceiling) is resent with its own method through the run's

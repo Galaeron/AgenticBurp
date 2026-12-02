@@ -217,6 +217,8 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         "header_identity_trust",
         # Workflow circumvention (workflow_misuse): a declared flow's own finding, no rule yet.
         "workflow_circumvention",
+        # One-time credential reuse (one_time_credential): standalone classes, no rule yet.
+        "otp_reuse", "refresh_token_reuse",
     })
 
     def test_categories_with_no_chain_rule_are_the_known_documented_set(self):

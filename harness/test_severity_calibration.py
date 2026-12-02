@@ -611,5 +611,46 @@ class GraphQLAuthzFactTests(unittest.TestCase):
         self.assertEqual(row["vector"], "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:L/I:N/A:N")
 
 
+class RaceUniqueOtcFactTests(unittest.TestCase):
+    """race-unique-otc-20261201: the uniqueness race's and the one-time credential leg's
+    confirmation wording is the facts' own phrases (pinned to the source), and each fact keeps
+    its class's base triad."""
+
+    _CASES = (
+        ("uniqueness_race", "uniqueness_race", "duplicate_unique_value",
+         "Uniqueness race confirmed: 5 concurrent creates with one fresh email value were accepted",
+         "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:N/I:L/A:N"),
+        ("otp_reuse", "one_time_credential", "otp_code_reused",
+         "One-time code reuse confirmed: the same code completed the second factor",
+         "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:L/I:L/A:N"),
+        ("refresh_token_reuse", "one_time_credential", "refresh_token_reused",
+         "Refresh token reuse confirmed: the refresh token the server had rotated",
+         "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:L/I:L/A:N"),
+    )
+
+    def test_the_phrases_are_the_legs_own_wording(self):
+        root = Path(__file__).resolve().parent / "validators"
+        unique = (root / "uniqueness_race_validator.py").read_text(encoding="utf-8")
+        self.assertIn('f"Uniqueness race confirmed: {copies} concurrent creates', unique)
+        otc = (root / "one_time_credential_validator.py").read_text(encoding="utf-8")
+        for phrase in ('"One-time code reuse confirmed"', '"Refresh token reuse confirmed"',
+                       'f"{label}: {what}.'):
+            self.assertIn(phrase, otc)
+
+    def test_each_confirmation_names_its_fact_and_keeps_the_base_triad(self):
+        for cls, validator, fact, observed, vector in self._CASES:
+            with self.subTest(cls=cls):
+                derived = cvss_profiles.derive(_row(cls, observed=observed, validator=validator,
+                                                    principal="alice", method="POST"),
+                                               confirmed=True)
+                self.assertEqual(derived.facts, (fact,))
+                self.assertEqual(derived.vector.string, vector)
+                # control: a held control's wording names no fact.
+                held = cvss_profiles.derive(_row(cls, observed="One-time code reuse refused: the "
+                                                 "code was refused", validator=validator),
+                                            confirmed=True)
+                self.assertEqual(held.facts, ())
+
+
 if __name__ == "__main__":
     unittest.main()
