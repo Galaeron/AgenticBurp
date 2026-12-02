@@ -188,7 +188,9 @@ arrivals (`harness/test_transport_burst.py` prints the spreads it measures);
 `single_packet` uses one HTTP/2
 connection when the target negotiates h2 and the optional `h2` package is installed,
 else falls back to `last_byte` and says so. The leg's evidence names the mode run and
-its release spread. The OOB
+its release spread. A run cancelled after a synchronised burst is primed abandons it:
+the primed connections are closed unreleased and the copies are reported `cancelled`
+(`burst_abandoned`); the budget they reserved stays spent. The OOB
 deserialization validator proves RCE by making the target call back to a
 local collaborator — treat that as a different class of test that your rules
 of engagement may require explicit sign-off for.

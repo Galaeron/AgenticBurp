@@ -66,7 +66,7 @@ _IMPACT_FIELDS = frozenset({"severity", "scope", "cwe"})
 _WORKFLOW_FIELDS = frozenset({"id", "version", "invariant", "steps", "misuse"})
 # workflow-misuse-20261201: the optional misuse oracle (workflow_engine.WorkflowMisuse).
 _MISUSE_FIELDS = frozenset({"end_state", "skippable", "once", "owner_bound",
-                            "alternate_session_ref"})
+                            "alternate_session_ref", "impact"})
 _END_STATE_FIELDS = frozenset({"method", "url_template", "session_ref", "assertions"})
 _ONCE_FIELDS = frozenset({"step", "counter"})
 _COUNTER_FIELDS = frozenset({"url_template", "json_pointer", "session_ref"})

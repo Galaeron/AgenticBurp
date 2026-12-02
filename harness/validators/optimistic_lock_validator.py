@@ -32,7 +32,12 @@ session with the capture's credentials), on one object, one attempt per object p
              := N with the token REMOVED (no If-Match; the field left out of the body).
              2xx and the read shows N is a LEAD (the check is optional), not a
              confirmation, unless `validators.optimistic_lock.token_required_paths`
-             declares the token required for the path (then it confirms).
+             declares the token required for the path, or (etag mode; owner answer
+             2026-12-02, q23) the capture shows the same API (origin) answering
+             428 Precondition Required to a token-less write elsewhere: a write with
+             no If-Match there. That 428 is the API advertising the token, so the
+             no-token acceptance confirms. The held control (the stale write
+             refused) is required either way.
   restore    read the current version, write the benign field back to S with it, read
              again: the object must equal the snapshot (volatile keys such as the
              version and timestamps ignored). Sent whenever any write was sent; a
@@ -138,6 +143,29 @@ def version_shape(exchange: HttpExchange) -> tuple[str, str]:
         return FIELD, ""
     return "", ("no version token: the capture carries no If-Match header and its body "
                 "no version field (version, lock_version, revision, _rev, updatedAt)")
+
+
+def advertised_by_428(run_context, exchange: HttpExchange) -> str:
+    """'METHOD /path' of a captured write on the exchange's origin that carried no
+    If-Match (nor If-Unmodified-Since) and was answered 428 Precondition Required, else "".
+    The capture is the engagement's (`run_context.experiment_context["captured"]`);
+    nothing is sent."""
+    from harness.run_context import ScopePolicy
+    origin = ScopePolicy.origin_of(exchange.url)
+    context = getattr(run_context, "experiment_context", None)
+    captured = (context.get("captured") if isinstance(context, dict) else None) or ()
+    for item in list(captured)[:2000]:
+        def get(key, _item=item):
+            return _item.get(key) if isinstance(_item, dict) else getattr(_item, key, None)
+        url, method = str(get("url") or ""), str(get("method") or "GET").upper()
+        if method in ("GET", "HEAD", "OPTIONS") or get("response_status") != 428 \
+                or ScopePolicy.origin_of(url) != origin:
+            continue
+        headers = get("request_headers") or {}
+        if _header(headers, "if-match") or _header(headers, "if-unmodified-since"):
+            continue
+        return f"{method} {urlsplit(url).path or '/'}"
+    return ""
 
 
 def _token_required(path: str, declared) -> bool:
@@ -454,6 +482,11 @@ class _Attempt:
         if bare.executed and bare.status is not None and 200 <= bare.status < 300 and bare_stored:
             if _token_required(self.path, self.leg.token_required_paths):
                 return ("confirmed_no_token", "", "", (bare, bare_read))
+            advertised = advertised_by_428(self.leg.run_context, self.exchange) \
+                if self.mode == ETAG else ""
+            if advertised:
+                raw["token_advertised_by_428"] = advertised
+                return ("confirmed_no_token_428", advertised, "", (bare, bare_read))
             return ("lead", "", "", (att, att_read))
         return ("held", "", "", (att, att_read))
 
@@ -526,6 +559,14 @@ class _Attempt:
                 f"Lost update ({CWE}) confirmed at {self.where}: the version token is declared "
                 f"required (validators.optimistic_lock.token_required_paths), the stale token "
                 f"was refused, but a write with no token at all was accepted and stored.{tail}",
+                evidence, confidence=0.8, **kw)
+        elif kind == "confirmed_no_token_428":
+            res = leg._result(
+                "confirmed",
+                f"Lost update ({CWE}) confirmed at {self.where}: the version token is declared "
+                f"required by the API itself (the capture shows it answering 428 Precondition "
+                f"Required to a token-less {why}), the stale token was refused, but a write "
+                f"with no token at all was accepted and stored.{tail}",
                 evidence, confidence=0.8, **kw)
         elif kind == "held":
             res = leg._result(

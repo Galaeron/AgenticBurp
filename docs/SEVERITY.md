@@ -217,6 +217,7 @@ finding stay High or Critical.
 | `otp_code_reused` | `One-time code reuse confirmed:` (one_time_credential) | C:L/I:L (one authenticated session of the run's account) |
 | `refresh_token_reused` | `Refresh token reuse confirmed:` (one_time_credential) | C:L/I:L |
 | `workflow_step_skipped`, `workflow_step_repeated`, `workflow_principal_switched` | the workflow-misuse leg's skip, repeat and switch confirmations | I:L (the base; one object's state) |
+| `workflow_payment_skipped` | a confirmed skip of a step the misuse block declares a payment (`impact: {<step>: payment}`) | I:H (impact fact; 6.5 with C:N) |
 | `stale_etag_accepted`, `stale_version_field_accepted`, `required_token_omitted` | the optimistic-lock leg's confirmations (stale If-Match ETag, stale version field, no token where declared required) | I:L (the base; one object's state) |
 | `stored_xss` | stored XSS | C:L/I:L |
 | `script_executed` | the `browser_xss` or `dom_xss` leg | C:L/I:L |

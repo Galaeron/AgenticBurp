@@ -111,6 +111,9 @@ class OnceStep:
     counter: CounterRead
 
 
+MISUSE_IMPACTS = frozenset({"payment"})
+
+
 @dataclass(frozen=True)
 class WorkflowMisuse:
     """workflow-misuse-20261201: the operator's oracle for misuse variants. Nothing is
@@ -122,6 +125,12 @@ class WorkflowMisuse:
     once: tuple[OnceStep, ...] = ()
     owner_bound: tuple[str, ...] = ()
     alternate_session_ref: str = ""
+    # Owner answer 2026-12-02 (q13): (step id, declared impact) pairs; "payment" is the one
+    # impact understood (a confirmed skip of that step is scored I:H). Report metadata only.
+    impact: tuple[tuple[str, str], ...] = ()
+
+    def impact_of(self, step_id: str) -> str:
+        return next((kind for sid, kind in self.impact if sid == step_id), "")
 
     def __post_init__(self):
         if self.end_state.method != "GET" or not self.end_state.assertions:
@@ -130,13 +139,16 @@ class WorkflowMisuse:
             raise ValueError("misuse block names no skippable, once or owner_bound step")
         if self.owner_bound and not self.alternate_session_ref:
             raise ValueError("misuse owner_bound steps require alternate_session_ref")
+        bad = [kind for _sid, kind in self.impact if kind not in MISUSE_IMPACTS]
+        if bad:
+            raise ValueError(f"misuse impact must be one of {sorted(MISUSE_IMPACTS)}: {bad}")
 
     def check_steps(self, steps) -> None:
         normal = [s for s in steps if not s.cleanup]
         by_id = {s.id: s for s in normal}
         final = normal[-1].id if normal else ""
         named = (("skippable", self.skippable), ("once", tuple(o.step_id for o in self.once)),
-                 ("owner_bound", self.owner_bound))
+                 ("owner_bound", self.owner_bound), ("impact", tuple(i for i, _k in self.impact)))
         for label, ids in named:
             unknown = [i for i in ids if i not in by_id]
             if unknown:
@@ -535,13 +547,17 @@ def misuse_from_dict(raw: dict) -> WorkflowMisuse:
         id="__end_state", method=str(end.get("method", "GET")).upper(),
         url_template=str(end["url_template"]), session_ref=str(end["session_ref"]),
         assertions=tuple(_load_assertion(a) for a in end.get("assertions", [])))
+    if not isinstance(raw.get("impact") or {}, dict):
+        raise ValueError("misuse impact must map step ids to an impact, e.g. {pay: payment}")
     once = tuple(OnceStep(str(o["step"]), CounterRead(
         str(o["counter"]["url_template"]), str(o["counter"]["json_pointer"]),
         str(o["counter"].get("session_ref", "")))) for o in raw.get("once", []))
     return WorkflowMisuse(
         end_state=end_state, skippable=tuple(str(x) for x in raw.get("skippable", [])),
         once=once, owner_bound=tuple(str(x) for x in raw.get("owner_bound", [])),
-        alternate_session_ref=str(raw.get("alternate_session_ref", "")))
+        alternate_session_ref=str(raw.get("alternate_session_ref", "")),
+        impact=tuple((str(k), str(v).strip().lower())
+                     for k, v in (raw.get("impact") or {}).items()))
 
 
 def workflow_from_dict(data: dict) -> Workflow:
