@@ -433,6 +433,12 @@ def guardrail_preflight(orchestrator, run_context) -> dict | None:
     message = (f"guardrail preflight: {result['count']} check(s) will not be tested this run "
                f"because of guardrails (not a negative result); settings: "
                f"{', '.join(settings) or 'none'}")
+    # O1: each group's checks, a group past guardrails.COLLAPSE_CHECKS as a count.
+    from harness.guardrails import checks_text
+    held = "; ".join(f"{g['setting'] or g['code']} [{g['code']}]: {checks_text(g)}"
+                     for g in result["groups"])
+    if held:
+        message += f"; held: {held}"
     log.info(message)
     try:
         from harness import activity_feed, run_handoff
@@ -456,6 +462,13 @@ def guardrail_result(ns) -> dict:
     handoff = run_handoff.for_run(ns.__dict__.get("run_context"))
     if handoff is not None:
         groups.merge(handoff.send_guardrails())
+    # O1 (owner question 4): workflow_misuse reports outside ValidationResult; a misuse
+    # block a guardrail held is one cell, as a leg's held result is in the ledger.
+    for entry in ns.__dict__.get("workflow_results") or ():
+        misuse = entry.get("misuse") if isinstance(entry, dict) else None
+        if isinstance(misuse, dict) and misuse.get("guardrail"):
+            groups.add(misuse["guardrail"], check=str(misuse.get("leg") or "workflow_misuse"),
+                       example=str(misuse.get("workflow_id") or ""), cells=1)
     return {"preflight": ns.__dict__.get("_guardrail_preflight"), "groups": groups.as_list(),
             "note": guardrails.HEADING}
 

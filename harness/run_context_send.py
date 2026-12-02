@@ -88,11 +88,14 @@ async def admit_call(transport, request, *, capability: str, session_ref: str | 
         return call.refuse(transport, "unknown_session", url, "unknown_session",
                            f"unknown session reference: {session_ref}")
     if not session_ref and any(_rc.is_identity_credential_header(k) for k in (request.headers or {})):
+        # A bug in the calling check, not a policy: an error, never a guardrail (O1).
         return call.refuse(transport, "blocked", url, "credentials_require_session",
                            "credential-bearing request requires an explicit session reference")
     if session and _rc.ScopePolicy.origin_of(url) not in session.allowed_origins:
-        return call.refuse(transport, "blocked", url, "credential_destination_blocked",
-                           "session is not authorized for the requested destination")
+        # O1 (owner question 1): a fixed guardrail, carried like hard_deny.
+        why = "session is not authorized for the requested destination"
+        return call.refuse(transport, "blocked", url, "credential_destination_blocked", why,
+                           guardrail=_guardrails.make("credential_policy", reason=why))
     if session and session.health in ("expired", "stale"):
         # E5a: the health probe rejected this identity's credentials; nothing is sent.
         # A stale session (session_freshness) is refused the same way, so its

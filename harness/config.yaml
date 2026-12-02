@@ -1079,10 +1079,16 @@ validators:
   # "my own 200" from "someone else's 200". Tester-fed: the other identity's
   # session headers are supplied at run time via POST /identities/session-headers
   # and held in memory only (never persisted -- see identity_headers.py). Paramount
-  # for privilege-escalation detection. DEFAULT OFF (sends live requests); also
-  # requires validators.active_enabled and runs GET-only, scoped to allowed_hosts.
+  # for privilege-escalation detection.
+  # - `enabled` registers the tester-fed instance (DEFAULT OFF: it sends live requests).
+  # - `auto_arm` arms it automatically (W-12) when active testing is on and identities
+  #   exist for the host, even with `enabled: false`. True keeps that behaviour; false
+  #   holds it, and the run-start preflight lists this setting.
+  # - Both still need validators.active_enabled, and both send GET only, scoped to
+  #   allowed_hosts.
   cross_identity:
     enabled: false
+    auto_arm: true
     timeout: 10.0
     max_identities: 3
     # OWNER DECISION, off (owner answer 17, 2026-12-02): on an admin-namespaced function a
