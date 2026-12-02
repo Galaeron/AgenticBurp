@@ -63,6 +63,10 @@ class ChainCoverageMixin:
             # E7: a caller's checkpoint wins; otherwise the journal's, when an earlier attempt
             # got far enough to write one. It is handed back every N legs of the drive.
             _coverage_kwargs: dict = {"tracker_out": ns._coverage_trackers}
+            # engagement.coverage_drive_workers: passed only above 1, so the default
+            # drive is called exactly as before.
+            if getattr(self, "coverage_drive_workers", 1) != 1:
+                _coverage_kwargs["workers"] = self.coverage_drive_workers
             if ns._journal is not None:
                 _coverage_kwargs["on_checkpoint"] = lambda cp: ns._journal_put("coverage:checkpoint", cp)
                 _stored_checkpoint = (ns._journal_read(lambda: ns._journal.get("coverage:checkpoint"), None)
@@ -114,11 +118,20 @@ class ChainCoverageMixin:
                              "race_condition", "security_headers", "error_handling",
                              "content_exposure", "listing_exposure", "filter_bypass",
                              "metrics_exposure", "sensitive_file", "well_known",
-                             "client_trust", "websocket", "oauth", "business_flow"):
+                             "client_trust", "websocket", "oauth", "business_flow",
+                             "saml_signature", "prototype_pollution", "jndi_injection",
+                             "identity_drift", "query_injection", "authz_reads",
+                             "graphql_authz", "uniqueness_race", "one_time_credential",
+                             "optimistic_lock"):
                     registered = self.validator_registry.validators.get(name)
                     if registered is not None:
                         _val_by_conf[name] = self.validator_registry.bind_run_context(
                             [registered], ns.run_context)[0]
+                if "graphql_authz" in _val_by_conf:   # other identities' captured reads
+                    _val_by_conf["graphql_authz"].captured = list(getattr(ns, "_all_captured", None) or [])
+                if "uniqueness_race" in _val_by_conf:
+                    # write_integrity's restore rule: the engagement's observed routes too.
+                    _val_by_conf["uniqueness_race"].route_inventory = lambda: list(ns.state.endpoints)
                 # An explicit disabled setting also applies to locally assembled
                 # legs. Never advertise an unavailable validator as executable.
                 # cross_identity is the exception: its flag arms the registry's

@@ -63,7 +63,13 @@ _PROOF_FIELDS = frozenset({"proof_step", "proven_status", "refuted_statuses"})
 _NEGATIVE_FIXTURE_FIELDS = frozenset({"description", "expected_state"})
 _CLEANUP_CONTRACT_FIELDS = frozenset({"required_steps"})
 _IMPACT_FIELDS = frozenset({"severity", "scope", "cwe"})
-_WORKFLOW_FIELDS = frozenset({"id", "version", "invariant", "steps"})
+_WORKFLOW_FIELDS = frozenset({"id", "version", "invariant", "steps", "misuse"})
+# workflow-misuse-20261201: the optional misuse oracle (workflow_engine.WorkflowMisuse).
+_MISUSE_FIELDS = frozenset({"end_state", "skippable", "once", "owner_bound",
+                            "alternate_session_ref", "impact"})
+_END_STATE_FIELDS = frozenset({"method", "url_template", "session_ref", "assertions"})
+_ONCE_FIELDS = frozenset({"step", "counter"})
+_COUNTER_FIELDS = frozenset({"url_template", "json_pointer", "session_ref"})
 _STEP_FIELDS = frozenset({
     "id", "method", "url_template", "session_ref", "body_template",
     "prerequisites", "extractors", "assertions", "transition", "cleanup",
@@ -251,6 +257,17 @@ def _validate_workflow_strict(wf: dict) -> Workflow:
             _reject_unknown(ex, _EXTRACTOR_FIELDS, f"step {raw.get('id', '?')!r} extractor")
         for a in raw.get("assertions", []) or []:
             _reject_unknown(a, _ASSERTION_FIELDS, f"step {raw.get('id', '?')!r} assertion")
+    misuse = wf.get("misuse")
+    if misuse is not None:
+        _reject_unknown(misuse, _MISUSE_FIELDS, "misuse")
+        _reject_unknown(_require(misuse, "end_state", "misuse"), _END_STATE_FIELDS,
+                        "misuse end_state")
+        for a in misuse["end_state"].get("assertions", []) or []:
+            _reject_unknown(a, _ASSERTION_FIELDS, "misuse end_state assertion")
+        for once in misuse.get("once", []) or []:
+            _reject_unknown(once, _ONCE_FIELDS, "misuse once")
+            _reject_unknown(_require(once, "counter", "misuse once"), _COUNTER_FIELDS,
+                            "misuse once counter")
     _detect_prerequisite_cycle(steps)
     try:
         return workflow_from_dict(wf)

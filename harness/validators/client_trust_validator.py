@@ -45,14 +45,17 @@ import json
 import re
 import secrets
 from dataclasses import dataclass, field as dc_field
-from urllib.parse import quote, urljoin, urlsplit, urlunsplit, parse_qsl, urlencode
+from urllib.parse import quote, urljoin, urlsplit, urlunsplit, parse_qsl
 
 import httpx
 
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
+from harness import guardrails
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult
+from . import body_encoding, encoding_parity
+from .send_failures import attach_guardrail, refusal_guardrail
 from .injection_targets import replay_headers
 
 # Fields whose value the SERVER should own; a client-supplied one is the bug.
@@ -79,7 +82,7 @@ def _parse(body: str):
 
 
 def _encode(fields: dict, kind: str) -> str:
-    return json.dumps(fields) if kind == "json" else urlencode(fields)
+    return body_encoding.encode(fields, kind).body
 
 
 def _value_field(fields: dict) -> str | None:
@@ -480,12 +483,15 @@ class ClientTrustValidator(Validator):
     }
     active = True
 
-    def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0):
+    def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
+                 encoding_parity: bool = False):
         self.allowed_hosts = allowed_hosts or []
         self.timeout = timeout
+        self.encoding_parity = encoding_parity is True   # validators.encoding_parity.enabled
 
-    def _skip(self, why: str) -> ValidationResult:
-        return ValidationResult(self.name, "skipped", "business_logic", summary=why)
+    def _skip(self, why: str, guardrail=None) -> ValidationResult:
+        return ValidationResult(self.name, "skipped", "business_logic", summary=why,
+                                guardrail=guardrail.to_dict() if guardrail else None)
 
     def applies(self, finding: Finding, exchange: HttpExchange) -> bool:
         if not super().applies(finding, exchange):
@@ -503,9 +509,10 @@ class ClientTrustValidator(Validator):
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
-            return self._skip(f"host {host!r} out of scope")
+            return self._skip(f"host {host!r} out of scope", guardrails.make("scope"))
         if not get_default_gate().config.allow_mutating_replay:
-            return self._skip("client-trust tamper is a mutating write; needs validators.allow_mutating_replay")
+            return self._skip("client-trust tamper is a mutating write; needs validators.allow_mutating_replay",
+                              guardrails.make("mutating_replay_off"))
         fields, kind = _parse(exchange.request_body or "")
         if _value_field(fields) is not None:
             return await self._validate_value(finding, exchange)
@@ -529,9 +536,10 @@ class ClientTrustValidator(Validator):
         """The price/amount path: a sentinel amount reflected on a summary read."""
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
-            return self._skip(f"host {host!r} out of scope")
+            return self._skip(f"host {host!r} out of scope", guardrails.make("scope"))
         if not get_default_gate().config.allow_mutating_replay:
-            return self._skip("client-trust tamper is a mutating write; needs validators.allow_mutating_replay")
+            return self._skip("client-trust tamper is a mutating write; needs validators.allow_mutating_replay",
+                              guardrails.make("mutating_replay_off"))
 
         fields, kind = _parse(exchange.request_body or "")
         vkey = _value_field(fields)
@@ -551,7 +559,7 @@ class ClientTrustValidator(Validator):
         # A read-back or token refresh that got no response is not a negative
         # (RV-P P1): the confirming page may be the one that never answered.
         refresh_failures: list[str] = []
-        refused, errors = "", []
+        refused, errors, held = "", [], None
         try:
             async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
                                         follow_redirects=True, verify=False) as client:
@@ -590,7 +598,7 @@ class ClientTrustValidator(Validator):
                         pages.append(rr.text or "")
                     except SafetyGateBlocked as e:
                         # Nothing more can send once the gate refuses (budget, scope).
-                        refused = e.decision.reason
+                        refused, held = e.decision.reason, guardrails.from_authorization(e.decision)
                         break
                     except httpx.HTTPError as e:
                         errors.append(f"GET {t}: {e.__class__.__name__}")
@@ -600,7 +608,8 @@ class ClientTrustValidator(Validator):
                 self.name, "blocked", "business_logic", confidence=0.0, confirmed=False,
                 summary=f"Client-trust check incomplete: the tampered write was refused by the "
                         f"safety gate ({e.decision.reason}); not a negative result",
-                evidence=f"No tampered {vkey} write reached {exchange.url}.")
+                evidence=f"No tampered {vkey} write reached {exchange.url}.",
+                guardrail=refusal_guardrail(e.decision))
         except httpx.HTTPError as e:
             return ValidationResult(self.name, "error", "business_logic",
                                     summary=f"request failed: {e.__class__.__name__}")
@@ -623,7 +632,8 @@ class ClientTrustValidator(Validator):
                         f"read-back(s) got no response ({why}); not a negative result",
                 evidence=f"The write with {vkey}={sentinel} was accepted (HTTP {resp.status_code}); "
                          f"{answered} answered read-back(s) did not show ${wanted[0]}, but a page "
-                         f"that never answered cannot show it.")
+                         f"that never answered cannot show it.",
+                guardrail=held.to_dict() if held else None)
         return ValidationResult(
             self.name, "not_confirmed", "business_logic", confidence=0.0, confirmed=False,
             summary=f"Server did not reflect the tampered {vkey}; it appears to own the value.",
@@ -652,7 +662,7 @@ class ClientTrustValidator(Validator):
         tries: list[_Obs] = []
         before = after = None
         restored: bool | None = None
-        refused_by_gate = ""
+        refused_by_gate, alt, held = "", None, None
 
         async def read(client, target):
             try:
@@ -673,12 +683,14 @@ class ClientTrustValidator(Validator):
             check, _ = await read(client, target)
             return _gone(check)
 
-        async def write(client, body_fields: dict, obs: _Obs):
+        async def write(client, body_fields: dict, obs: _Obs, enc_kind: str | None = None):
             if ckey is not None:
                 body_fields = await self._refresh_csrf(client, exchange, body_fields, ckey, kind,
                                                        refresh_failures)
+            enc = body_encoding.encode(body_fields, enc_kind or kind)
             try:
-                resp = await self._send(client, method, url, headers, _encode(body_fields, kind))
+                resp = await self._send(client, method, url, headers if enc_kind is None else
+                                        body_encoding.with_content_type(headers, enc), enc.body)
             except httpx.HTTPError as e:
                 obs.error = f"{method} {url}: {e.__class__.__name__}"
                 errors.append(obs.error)
@@ -735,14 +747,20 @@ class ClientTrustValidator(Validator):
                         after = await state(client)
                         last = accepted[-1]
                         last.strong, last.weak = self._evidence(cand, last, ctl, session, before, after)
-                    if on_item and accepted:
+                    if encoding_parity.state_retry_applies(self, cand, ctl, tries, stateful, on_item,
+                                                           errors, refresh_failures):
+                        alt = await encoding_parity.retry_state(self, client, write, cand, fields, kind, ctl,
+                                                                tries, session, on_item, get_default_gate(),
+                                                                method, url)
+                    if on_item and (accepted or (alt is not None and alt.wrote)):
                         restored = await self._write_back(client, write, read, fields, cand, url)
         except SafetyGateBlocked as e:
-            refused_by_gate = e.decision.reason
+            refused_by_gate, held = e.decision.reason, guardrails.from_authorization(e.decision)
         except httpx.HTTPError as e:
             errors.append(f"{e.__class__.__name__}")
-        return self._state_verdict(exchange, cand, label, ctl, tries, leftovers, restored, errors,
-                                   refresh_failures, refused_by_gate, stateful, on_item)
+        return attach_guardrail(encoding_parity.state_result(self, alt, [exchange, cand, label, ctl, tries, leftovers, restored,
+                                                        errors, refresh_failures, refused_by_gate, stateful,
+                                                        on_item]), held)
 
     async def _write_back(self, client, write, read, fields, cand, url) -> bool | None:
         """Re-send the untampered body to an updated object; True when the read-back

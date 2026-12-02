@@ -12,10 +12,15 @@ Pins:
   - negative controls: an id in neither the current list nor the alias table is
     rejected (never silently aliased), and a current WSTG id with no catalog row
     is not mapped onto a neighbouring row;
-  - the requirement manifest still has one requirement per catalog row (67: 38 from
+  - the requirement manifest still has one requirement per catalog row (38 from
     WG-1, the 11 WG-2 rows, WG-3's SESS-06, WG-2's BUSL-08, the 11 internal
     rows main added before the port, R11-7's BUSL-10, BUSL-06 and AV-BUSL-COUPON-01,
-    and R11-8(b)'s SESS-07 and AV-PWCHANGE-01).
+    R11-8(b)'s SESS-07 and AV-PWCHANGE-01, the SAML row ATHN-12, INJT-22 prototype
+    pollution, jndi-oob's INJT-11, identity drift's IDNT-02, and the qli batch's INJT-06,
+    INJT-09 and AV-QLI-01, authz-reads' AV-ATHN-HDR-01, workflow misuse's
+    AV-BUSL-WORKFLOW-01, graphql-authz's APIT-99, race-unique-otc's
+    AV-RACE-UNIQUE-01, AV-OTP-REUSE-01 and AV-REFRESH-REUSE-01, and optimistic-lock's
+    AV-BUSL-LOCK-01, and the owner answers' AV-ATHZ-FILTER-01 and AV-ATHZ-EXPAND-01: 83).
 
 A row added later must be added to the hand-checked tables below (WG-2's rows are in
 ADDED_ROWS; internal AV-* rows are in INTERNAL_ROWS).
@@ -115,6 +120,19 @@ ADDED_ROWS: dict[str, tuple[str, str, str]] = {
     "WSTG-BUSL-06": ("Circumvention of Work Flows", "mfa_disable_stepup", "business_flow"),
     # R11-8 (b): decode-only token expiry (a session JWT with no exp claim).
     "WSTG-SESS-07": ("Session Timeout", "session_expiry", "auth_sequence"),
+    # deep-eye borrow (2026-11-29): SAML assertion signature acceptance (CWE-347).
+    "WSTG-ATHN-12": ("SAML Authentication", "saml_signature_bypass", "saml_signature"),
+    "WSTG-INJT-22": ("Prototype Pollution", "prototype_pollution", "prototype_pollution"),
+    # jndi-oob: the DNS-only JNDI lookup leg (Log4Shell class), the one code-injection
+    # mechanism a leg proves.
+    "WSTG-INJT-11": ("Code Injection", "jndi_injection", "jndi_injection"),
+    # identity-drift-20261130: email identity uniqueness on registration (CWE-289).
+    "WSTG-IDNT-02": ("User Registration Process", "account_identity_confusion", "identity_drift"),
+    # qli (Strix borrow, 2026-11-30): the balanced true/false matrix leg.
+    "WSTG-INJT-06": ("LDAP Injection", "ldap_injection", "query_injection"),
+    "WSTG-INJT-09": ("XPath Injection", "xpath_injection", "query_injection"),
+    # graphql-authz-20261201: GraphQL object-level authorization (class idor).
+    "WSTG-APIT-99": ("GraphQL", "idor", "graphql_authz"),
 }
 
 
@@ -135,6 +153,25 @@ INTERNAL_ROWS: dict[str, tuple[str, str]] = {
     "AV-WRITE-VALID-01": ("create_validation", "write_integrity"),
     "AV-BUSL-COUPON-01": ("coupon_misuse", "business_flow"),
     "AV-PWCHANGE-01": ("session_after_password_change", "password_change_session"),
+    # qli: JSONPath, OData, Lucene and Cypher (CWE-943); WSTG has no close sub-test.
+    "AV-QLI-01": ("query_language_injection", "query_injection"),
+    # authz-reads: identity read from a request header (CWE-290); closest WSTG: ATHN-04.
+    "AV-ATHN-HDR-01": ("header_identity_trust", "authz_reads"),
+    # owner answer 16 (2026-12-02): the leg's owner-filter and expansion checks; the
+    # id-swap row WSTG-ATHZ-04 is their external ref.
+    "AV-ATHZ-FILTER-01": ("idor", "authz_reads"),
+    "AV-ATHZ-EXPAND-01": ("idor", "authz_reads"),
+    # workflow-misuse-20261201: BUSL-06 beyond 2FA (the row id is taken by the 2FA leg);
+    # WSTG-BUSL-06, -05 and CWE-841 are its external refs.
+    "AV-BUSL-WORKFLOW-01": ("workflow_circumvention", "workflow_misuse"),
+    # race-unique-otc-20261201: BUSL-05, ATHN-11 and SESS-07 row ids are taken by the
+    # generic race, 2FA-bypass and decode-only expiry legs; each is an external ref.
+    "AV-RACE-UNIQUE-01": ("race_condition", "uniqueness_race"),
+    "AV-OTP-REUSE-01": ("otp_reuse", "one_time_credential"),
+    "AV-REFRESH-REUSE-01": ("refresh_token_reuse", "one_time_credential"),
+    # optimistic-lock-20261201: stale version write (CWE-362); WSTG has no optimistic-
+    # concurrency sub-test and BUSL-05 is the generic race row.
+    "AV-BUSL-LOCK-01": ("lost_update", "optimistic_lock"),
 }
 
 
@@ -378,7 +415,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 67)
+        self.assertEqual(rep["totals"]["requirements"], 83)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)

@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 import httpx
 
 import harness.collaborator as _collab
-from harness import global_throttle
+from harness import global_throttle, guardrails
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import SentAnswer, Validator, ValidationResult, artifact_id_of
@@ -46,6 +46,11 @@ _TEMPLATES = (
 )
 # Bound the fan-out: params x templates sends per finding.
 _MAX_PARAMS = 6
+# G2b: what holds the out-of-band half when validators.oob_callbacks_enabled is false.
+_OOB_OFF = guardrails.make("callbacks_disabled",
+                           reason="callback probes are disabled by policy",
+                           consequence="opens a callback listener and sends probes that make "
+                                       "the target call it (blind detection)")
 # The expected marker is assembled by the shell from two separated pieces, so
 # a plain reflector never contains it. POSIX `printf` joins an argument through
 # `%s`; Windows cmd removes the caret escape before echoing.
@@ -96,13 +101,15 @@ class CommandInjectionValidator(Validator):
     def applies(self, finding: Finding, exchange: HttpExchange) -> bool:
         return super().applies(finding, exchange) and bool(param_targets(exchange))
 
-    def _skip(self, why: str) -> ValidationResult:
-        return ValidationResult(self.name, "skipped", "command_injection", summary=why)
+    def _skip(self, why: str, guardrail=None) -> ValidationResult:
+        return ValidationResult(self.name, "skipped", "command_injection", summary=why,
+                                guardrail=guardrail.to_dict() if guardrail else None)
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         from harness.scope_lock import host_in_scope
         if self.allowed_hosts and not host_in_scope(exchange.url, self.allowed_hosts, active_mode=True):
-            return self._skip("target origin is out of scope")
+            return self._skip("target origin is out of scope",
+                              guardrails.make("scope", reason="target origin is out of scope"))
         targets, coverage = select_targets(finding, param_targets(exchange), _MAX_PARAMS)
         if not targets:
             return self._skip("no parameter to inject a shell payload into")
@@ -119,6 +126,7 @@ class CommandInjectionValidator(Validator):
         # a check that never reached the target is not a negative (RV-L rule).
         unsent: list[tuple[str, str]] = []
         sends = 0
+        held: list[dict] = []   # G2b: the guardrail of each refused send, first one reported
 
         async def send(url: str, body: str, label: str) -> tuple[str, str]:
             """("ok", text) when answered. Otherwise the send is recorded in
@@ -136,6 +144,7 @@ class CommandInjectionValidator(Validator):
                 if not outcome.executed:
                     unsent.append(("blocked", f"{label}: refused ({outcome.outcome}"
                                    + (f": {outcome.error})" if outcome.error else ")")))
+                    held.extend(filter(None, [guardrails.from_outcome(outcome)]))
                     return "refused", ""
                 if outcome.outcome == "error":
                     failure = (getattr(outcome.artifact, "transport_outcome", "")
@@ -151,6 +160,8 @@ class CommandInjectionValidator(Validator):
                                                 content=body or None)
             except SafetyGateBlocked as e:
                 unsent.append(("blocked", f"{label}: refused ({e.decision.reason})"))
+                g = guardrails.from_authorization(e.decision)
+                held.extend([g.to_dict()] if g else [])
                 return "refused", ""
             except httpx.HTTPError as e:
                 unsent.append(("error", f"{label}: {e.__class__.__name__}"))
@@ -186,7 +197,7 @@ class CommandInjectionValidator(Validator):
                         f"no response ({failed}); not a negative result",
                 evidence=f"Tried {len(targets)} parameter(s); {answered} answered send(s) showed no "
                          f"command-output marker and no callback, but a send that never reached "
-                         f"the target cannot show one.")
+                         f"the target cannot show one.", guardrail=held[0] if held else None)
 
         # Prefer an in-band unique marker. Including `whoami` keeps the probe
         # read-only while exercising a real command and works on the canonical
@@ -229,7 +240,8 @@ class CommandInjectionValidator(Validator):
         # command injection.
         if collab is None:
             return ValidationResult(self.name, "inconclusive", "command_injection",
-                                    summary="In-band check did not confirm; callback probes disabled by policy")
+                                    summary="In-band check did not confirm; callback probes disabled by policy",
+                                    guardrail=None if self.oob_callbacks_enabled else _OOB_OFF.to_dict())
         collab_host = urlsplit(collab.url("reachability-check")).hostname or ""
         target_host = urlsplit(exchange.url).hostname or ""
         if collab_host in {"127.0.0.1", "localhost", "::1"} and target_host not in {

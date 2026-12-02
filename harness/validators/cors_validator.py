@@ -26,6 +26,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from harness import guardrails
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult, artifact_id_of, header_fingerprint
 
@@ -69,6 +70,17 @@ def _note_probe(outcome: str) -> None:
     probes = _PROBES.get()
     if probes is not None:
         probes.append(outcome)
+
+
+def _note_held(guardrail: dict | None) -> None:
+    """G2b: a probe a guardrail refused (its Guardrail dict), kept for the result."""
+    held = _HELD.get()
+    if guardrail and held is not None:
+        held.append(guardrail)
+
+
+# G2b: per-validate() guardrails of the probes a guardrail refused (the first is reported).
+_HELD: contextvars.ContextVar[list | None] = contextvars.ContextVar("cors_held", default=None)
 
 
 # Per-validate() record of the CORS policy each Origin probe was answered with
@@ -145,11 +157,12 @@ class CorsValidator(Validator):
             "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         )
 
-    def _skip(self, why: str) -> ValidationResult:
+    def _skip(self, why: str, guardrail=None) -> ValidationResult:
         return ValidationResult(
             validator=self.get_name(), status="skipped",
             finding_class="cors", confidence=0.0, confirmed=False,
             summary=why, evidence="", raw_output="",
+            guardrail=guardrail.to_dict() if guardrail else None,
         )
 
     def get_name(self) -> str:
@@ -208,7 +221,8 @@ class CorsValidator(Validator):
         # crafted-Origin probes to a host outside the configured engagement.
         host = urlparse(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
-            return self._skip(f"host {host!r} out of scope")
+            return self._skip(f"host {host!r} out of scope",
+                              guardrails.make("scope", reason=f"host {host!r} out of scope"))
 
         # Extract base URL for testing
         base_url = self._get_base_url(exchange.url)
@@ -228,6 +242,8 @@ class CorsValidator(Validator):
         probes: list[str] = []
         probe_scope = _PROBES.set(probes)
         policy_scope = _POLICIES.set([])
+        held: list[dict] = []
+        held_scope = _HELD.set(held)
         try:
             tests.append(await self._test_wildcard_origin(base_url, exchange))
             tests.append(await self._test_null_origin(base_url, exchange))
@@ -271,6 +287,7 @@ class CorsValidator(Validator):
                              f"not a negative result"),
                     evidence=self._build_evidence(tests),
                     raw_output=self._build_raw_output(tests),
+                    guardrail=held[0] if held else None,
                 )
 
             # Determine severity
@@ -305,6 +322,9 @@ class CorsValidator(Validator):
 
             if passed_tests:
                 summary_parts.append(f"  Passed: {len(passed_tests)} tests")
+            if held:   # G2b: a partial run names the probes a guardrail held back
+                summary_parts.append(f"  Not tested: {len(held)} probe(s) held by a guardrail "
+                                     f"({held[0]['code']})")
             
             return ValidationResult(
                 validator=self.get_name(),
@@ -316,6 +336,7 @@ class CorsValidator(Validator):
                 evidence=self._build_evidence(tests),
                 raw_output=self._build_raw_output(tests),
                 header_fingerprint=_policy_fingerprint(),
+                guardrail=held[0] if held else None,
             ).with_artifacts(**(await self._proof_exchanges(exchange, tests) if vulnerable else {}))
             
         except Exception as e:
@@ -333,6 +354,7 @@ class CorsValidator(Validator):
         finally:
             _PROBES.reset(probe_scope)
             _POLICIES.reset(policy_scope)
+            _HELD.reset(held_scope)
 
     async def _proof_exchanges(self, exchange: HttpExchange, tests: list) -> dict:
         """Ticket 6: the exchanges a confirmed origin grant rests on. Attack: the
@@ -387,6 +409,7 @@ class CorsValidator(Validator):
                     max_redirects=self.max_redirects if follow_redirects else 0)
                 if not outcome.ok:
                     _note_probe("error" if outcome.outcome == "error" else "blocked")
+                    _note_held(guardrails.from_outcome(outcome))
                     return None
                 response = outcome.to_httpx_response(method, url)
                 _note_policy(headers, outcome.headers or {})
@@ -411,7 +434,9 @@ class CorsValidator(Validator):
             return response
         except SafetyGateBlocked as e:
             log.debug(f"CORS request blocked by safety gate: {e}")
+            g = guardrails.from_authorization(e.decision)
             _note_probe("blocked")
+            _note_held(g.to_dict() if g else None)
             return None
         except Exception as e:
             log.debug(f"Request failed: {e}")

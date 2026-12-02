@@ -180,7 +180,17 @@ anything; `/analyze` (review of the traffic you supply) and a plan-only
 
 Mutating/amplifying probes (race/TOCTOU bursts, mass-assignment) need
 `allow_mutating_replay` *and* `max_burst_size` raised above its default of 1,
-and are still capped by `safety_gate.py`'s hard ceilings. The OOB
+and are still capped by `safety_gate.py`'s hard ceilings. How a burst is sent is
+`transport.burst_sync`: `gather` (default) releases one transport send per copy
+together; `last_byte` pre-opens one HTTP/1.1 connection per copy and releases every
+request's final byte at once, so connection set-up and TLS no longer spread the
+arrivals (`harness/test_transport_burst.py` prints the spreads it measures);
+`single_packet` uses one HTTP/2
+connection when the target negotiates h2 and the optional `h2` package is installed,
+else falls back to `last_byte` and says so. The leg's evidence names the mode run and
+its release spread. A run cancelled after a synchronised burst is primed abandons it:
+the primed connections are closed unreleased and the copies are reported `cancelled`
+(`burst_abandoned`); the budget they reserved stays spent. The OOB
 deserialization validator proves RCE by making the target call back to a
 local collaborator — treat that as a different class of test that your rules
 of engagement may require explicit sign-off for.
@@ -199,6 +209,40 @@ engagement:
 The server-error ledger itself is passive and on by default. The result's
 `server_errors` key lists every route that answered 5xx, even when no lead is
 sent. `passive-only` forces both opt-ins off.
+
+### Reading what was not tested
+
+A check a safety setting held back was **not tested**. That is not a negative
+result, not a pass and not evidence that the target is safe. The harness names the
+setting each time, so you can tell it apart from "not applicable", "no capture" or
+"no adapter":
+
+- **Before testing starts**, the run logs one INFO line (and an activity-feed note)
+  with how many checks the configuration will keep from running, and the job result
+  carries them in `guardrails.preflight`, grouped by setting: legs that are off
+  (`validators.<leg>.enabled`), `validators.active_enabled`, legs that need
+  `validators.allow_mutating_replay`, a missing or too-low
+  `validators.mutating_ceiling_by_check.<leg>`, `validators.max_burst_size` for race
+  legs, and owner flags such as `validators.graphql_authz.query_as_read`. Nothing is
+  sent to work this out.
+- **During the run**, every coverage-ledger row
+  (`coverage.phase_ledger.cells[]`) has a `guardrail` key (None when the gap is not a
+  guardrail), and `coverage.phase_ledger.guardrails` and the result's
+  `guardrails.groups` group them by setting: the checks, the cells and refused sends,
+  up to five redacted example endpoints, what would allow them and what turning that
+  on does. Sends the safety gate or the transport refused (scope, target policy,
+  mutating replay, a spent ceiling, a burst, a hard-denied payload, the request
+  ceiling `runs.max_requests`) are counted there too.
+- **After the run**, the run handoff (`GET /engagement/{host}/handoff`,
+  `untested.guardrails`) lists them first, and the Markdown report ends with a
+  section titled "Not tested because of guardrails (not a negative result)" built
+  from the newest run for the host. `reporting.guardrail_section` is on by default
+  (it only adds report text); set it false to leave the section out.
+
+To allow a held check, change the named setting in `harness/config.local.yaml`, never
+in `config.yaml`, and read that setting's comment first: most of them send writes or
+bursts to the target. Hard-denied payloads and special-purpose addresses have no
+setting.
 
 **Set a request rate limit** for any real engagement (the default is unlimited):
 
@@ -272,6 +316,19 @@ secrets and PII in captured traffic; it does not redact anything.
   LUKS) that also covers wherever you keep engagement exports. Log messages and
   the evidence objects stored for an observation go through the same sanitiser,
   but nothing else is redacted at rest.
+- **Model-call recordings (off).** `ollama.record.enabled: true` (config.local.yaml only)
+  writes every model call's messages and reply to one `<run_id>.jsonl` per run (git-ignored,
+  folder 0700, files 0600). With an engagement bound (`HARNESS_ENGAGEMENT_ID`, below) the
+  file goes to that engagement's `harness/engagements/<key>/llm-recordings/`, whatever
+  `ollama.record.directory` says, so close-engagement exports it (copied byte for byte to
+  `engagement_store/llm-recordings/` in the export, listed with its SHA-256 in
+  `export_manifest.json`) and then deletes it with the engagement's other data. Without an
+  engagement it goes to `ollama.record.directory` (default `harness/llm-recordings/`), which
+  nothing deletes for you: remove it with the engagement's other data. The host-keyed
+  evidence wipe (`DELETE /engagement/{host}/evidence`) does not touch recordings. The texts
+  are the redacted prompts above, redacted again when written (the export does not redact
+  them a second time); no request header is written, but personal data and unlisted secrets
+  the model saw are in the file.
 - **One store per engagement (OPS-5).** Set `HARNESS_ENGAGEMENT_ID` (for example
   `$env:HARNESS_ENGAGEMENT_ID = "acme-2026"`) before starting the server or a run,
   and that process stores into its own `harness/engagements/<key>/` directory

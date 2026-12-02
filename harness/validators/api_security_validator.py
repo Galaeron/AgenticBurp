@@ -52,6 +52,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin, urlparse, parse_qs, urlunparse
 
 from .base import Validator, ValidationResult
+from harness import guardrails
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 
 if TYPE_CHECKING:
@@ -436,6 +437,7 @@ class ApiSecurityTestResult:
     # was sent), "error" (sent, no response), "readback" (an accepted write
     # whose read-back got no response).
     incomplete: str = ""
+    guardrail: Any = None  # G2b: a Guardrail (or its dict) that held this probe; not in to_dict
 
     def to_dict(self) -> dict:
         return {
@@ -446,8 +448,9 @@ class ApiSecurityTestResult:
         }
 
 
-def _incomplete(test_name: str, kind: str, detail: str) -> ApiSecurityTestResult:
-    return ApiSecurityTestResult(test_name, False, "low", detail, "", checked=False, incomplete=kind)
+def _incomplete(test_name: str, kind: str, detail: str, guardrail=None) -> ApiSecurityTestResult:
+    return ApiSecurityTestResult(test_name, False, "low", detail, "", checked=False, incomplete=kind,
+                                 guardrail=guardrail)
 
 
 def _probe_values(value: Any, _depth: int = 0) -> list:
@@ -604,8 +607,7 @@ class ApiSecurityValidator(Validator):
                 finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
                 summary="Whether an endpoint looks deprecated or internal is judgment -- not "
                         "mechanically confirmable by resending a request. Needs manual review.",
-                evidence="", raw_output="[]",
-            )
+                evidence="", raw_output="[]")
 
         from harness.models import request_body_is_placeholder
         from .sequence_validator import needs_read_body
@@ -632,8 +634,7 @@ class ApiSecurityValidator(Validator):
                     summary="Neither mass-assignment (needs a JSON POST/PUT/PATCH body) nor "
                             "unbounded-limit (needs a limit/count/page_size-style parameter) "
                             "checks applied to this exchange",
-                    evidence="", raw_output="[]",
-                )
+                    evidence="", raw_output="[]")
 
             vulnerable_tests = [t for t in tests if t.vulnerable]
             candidate_tests = [t for t in tests if t.candidate and not t.vulnerable]
@@ -672,16 +673,13 @@ class ApiSecurityValidator(Validator):
                 confidence = 0.0
             else:
                 status, confidence = "not_confirmed", 0.2
-            return ValidationResult(
-                validator=self.get_name(),
-                status=status,
-                finding_class=finding.vulnerability_class,
-                confidence=confidence,
-                confirmed=vulnerable,
-                summary=" ".join(summary_parts),
-                evidence=self._build_evidence(tests),
-                raw_output=self._build_raw_output(tests),
-            )
+            held = next((g for g in (guardrails.Guardrail.from_dict(t.guardrail) for t in tests) if g), None)
+            if held and (vulnerable or candidate_tests):   # G2b: a partial run names the held probe
+                summary_parts.append(f"(a probe a guardrail ({held.code}) held was not tested)")
+            return ValidationResult(self.get_name(), status, finding.vulnerability_class, confidence=confidence,
+                                    confirmed=vulnerable, summary=" ".join(summary_parts),
+                                    evidence=self._build_evidence(tests), raw_output=self._build_raw_output(tests),
+                                    guardrail=held.to_dict() if held else None)
         except Exception as e:
             log.error(f"API security validation error: {e}")
             return ValidationResult(
@@ -702,7 +700,7 @@ class ApiSecurityValidator(Validator):
         from .cross_identity_validator import (CrossIdentityValidator, _auth_signature,
                                                 _principal_for, _source_identity)
 
-        def result(status, summary, evidence="", limitation="", other_account=False):
+        def result(status, summary, evidence="", limitation="", other_account=False, guardrail=None):
             # R11-1: what an exposure proof proves -- a data exposure, plus an
             # object-level access-control break when the secret is another account's.
             proves = ("excessive data exposure", "info_disclosure") + (
@@ -710,7 +708,7 @@ class ApiSecurityValidator(Validator):
             return ValidationResult(self.get_name(), status, finding.vulnerability_class,
                                     confirmed=status == "confirmed",
                                     confidence=0.9 if status == "confirmed" else 0.0,
-                                    summary=summary, evidence=evidence, limitation=limitation,
+                                    summary=summary, evidence=evidence, limitation=limitation, guardrail=guardrail,
                                     mechanism_classes=proves if status == "confirmed" else ())
 
         if (exchange.method or "GET").upper() != "GET":
@@ -767,7 +765,7 @@ class ApiSecurityValidator(Validator):
             status = "error" if out.outcome == "error" else "blocked"
             why = out.error or out.outcome
             return result(status, f"Exposure {role} replay was not answered ({why}); the check is "
-                                  "incomplete, not a pass", limitation=why)
+                                  "incomplete, not a pass", limitation=why, guardrail=guardrails.from_outcome(out))
 
         baseline = await send(True)
         if not baseline.ok:
@@ -923,7 +921,8 @@ class ApiSecurityValidator(Validator):
         if got.status == "not_confirmed":
             return ApiSecurityTestResult(name, True, "low", detail, evidence)
         kind = "blocked" if got.status in ("skipped", "blocked") else "error"
-        return ApiSecurityTestResult(name, False, "low", detail, evidence, checked=False, incomplete=kind)
+        return ApiSecurityTestResult(name, False, "low", detail, evidence, checked=False, incomplete=kind,
+                                     guardrail=got.guardrail)
 
     async def _probe_mass_assignment(self, exchange: HttpExchange, finding=None) -> ApiSecurityTestResult | None:
         try:
@@ -980,7 +979,8 @@ class ApiSecurityValidator(Validator):
                             unread = (unread + " " + loc_note).strip()
         except SafetyGateBlocked as e:
             return _incomplete("Mass Assignment Probe", "blocked",
-                               f"Write not sent: refused by the safety gate ({e.decision.reason})")
+                               f"Write not sent: refused by the safety gate ({e.decision.reason})",
+                               guardrails.from_authorization(e.decision))
         except Exception as e:
             log.debug(f"Mass assignment probe failed: {e}")
             return _incomplete("Mass Assignment Probe", "error",
@@ -1131,7 +1131,7 @@ class ApiSecurityValidator(Validator):
         except SafetyGateBlocked as e:
             return _incomplete("Unbounded Limit Probe", "blocked",
                                f"{limit_param}={_HUGE_LIMIT} not sent: refused by the safety gate "
-                               f"({e.decision.reason})")
+                               f"({e.decision.reason})", guardrails.from_authorization(e.decision))
         except Exception as e:
             log.debug(f"Unbounded limit probe failed: {e}")
             return _incomplete("Unbounded Limit Probe", "error",

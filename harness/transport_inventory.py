@@ -165,6 +165,12 @@ TRANSPORT_SITES: tuple[TransportSite, ...] = (
                   note="ARC-9 sibling of api_surface_discovery.py (_ProbeMixin): every probe goes "
                        "through run_context.executor().execute, or through transport_for for a "
                        "standalone caller (scope, budget and the connect-time pin apply)."),
+    TransportSite("js_api_harvest.py", CHANNEL_HTTP, SCOPE_TARGET, ROUTING_EXECUTOR,
+                  owner="spa-crawl (driver_capture.api_harvest)",
+                  constructs_client=False,
+                  note="lazy-chunk fetches and one GET probe per bundle-named API candidate, "
+                       "all through run_context.target_transport().execute (scope, gate, "
+                       "budget, pins); refuses without a run, active_enabled or scope."),
     TransportSite("crawler.py", CHANNEL_HTTP, SCOPE_TARGET, ROUTING_EXECUTOR,
                   owner="astra-identity (T03/T08)",
                   constructs_client=False,
@@ -273,6 +279,14 @@ TRANSPORT_SITES: tuple[TransportSite, ...] = (
                        "invocation scope, budget, cancellation and executor routing."),
 
     # ---- target: raw socket ----
+    TransportSite("transport_burst.py", CHANNEL_SOCKET, SCOPE_INFRA, ROUTING_ADAPTER,
+                  owner="astra-identity (T03)", constructs_client=False,
+                  note="R1: TargetTransport.execute_burst's last_byte / single_packet modes "
+                       "write a race burst on raw asyncio sockets (TLS per the run's policy, "
+                       "connect address from the run's AddressPins). Every copy is admitted by "
+                       "run_context_send first (scope, gate, budget, pacing, credentials) and "
+                       "recorded by it after; no redirects, no retries. Default gather mode "
+                       "sends through execute() and opens no socket here."),
     TransportSite("validators/websocket_validator.py", CHANNEL_SOCKET, SCOPE_TARGET, ROUTING_CAPABILITY_ADAPTER,
                   owner="confirmation",
                   note="raw WebSocket Upgrade adapter applies invocation scope, cancellation, "

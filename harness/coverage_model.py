@@ -43,11 +43,12 @@ from harness.coverage_model_cells import (  # noqa: F401
 from harness.coverage_model_checks import (  # noqa: F401
     ApplicabilityPredicate, Check, ExternalRef, _CLIENT_VALUE_FIELD, _CLIENT_VALUE_PATH,
     _LOOKUP_IDENTIFIERS, _OAUTH_PARAMS, _accepts_body, _accepts_create, _accepts_input,
-    _accepts_xml, _always_applicable, _flow_shape, _has_auth_endpoint,
+    _accepts_xml, _always_applicable, _any_request, _declared_workflow_only, _flow_shape, _has_auth_endpoint, _has_unique_create,
+    _is_refresh_grant, _is_second_factor_submit,
     _has_auth_endpoint_or_lookup, _has_client_value_field, _has_cookie_or_session,
     _has_denied_role, _has_file_path_segment, _has_oauth_params, _has_params, _has_url_param,
-    _is_authed, _is_authed_get, _is_file_upload_write, _is_get, _is_object_scoped,
-    _is_websocket_endpoint, _issues_session_cookie, _query_and_body_keys,
+    _is_authed, _is_authed_get, _is_object_update, _is_authed_self_read, _is_authed_collection_read, _is_authed_read, _is_graphql_endpoint, _is_file_upload_write, _is_get, _is_object_scoped,
+    _is_registration, _is_saml_acs, _is_websocket_endpoint, _issues_session_cookie, _query_and_body_keys,
 )
 
 

@@ -19,6 +19,17 @@ R09 fix: the original severity is additionally stamped into
 over the lossy level-derived guess whenever it is present (an external
 SARIF doc with no such property still gets the best-effort level mapping).
 
+cwe-ids (2026-11-29): a rule whose class has a CWE (cwe_ids.CWE_BY_CLASS) carries the
+tag `external/cwe/cwe-<n>` and a relationship to that taxon in run.taxonomies[0]
+("CWE"); an unmapped class carries neither. The rule id is the issue's harness class.
+
+cvss-calibration (2026-11-30): when the issue exports carry CVSS fields (reporting.cvss),
+every result and rule gets `security-severity` (the 0.0-10.0 string GitHub code scanning
+ranks by): the proof vector's score for a confirmed issue, else a label map; a rule takes
+the highest of its results. The vector, score, basis and calibration ride in the result
+properties. With reporting.severity_calibration on, `level` follows the calibrated label;
+`originalSeverity` stays the export's own label, so an import is unchanged.
+
 An imported finding is ALWAYS advisory: `confirmed`, `verification_state`,
 and `oracle_verified` are unconditionally reset to the unconfirmed/candidate
 defaults on import, regardless of what the source SARIF claimed (even a
@@ -36,6 +47,8 @@ legacy `confirmed` flag, so it distinguishes "oracle-verified",
 from __future__ import annotations
 
 from harness import __version__ as _HARNESS_VERSION
+from harness import cwe_ids
+from harness import severity_calibration
 
 SARIF_SCHEMA_URI = "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json"
 SARIF_VERSION = "2.1.0"
@@ -134,6 +147,21 @@ def validate_sarif_shape(sarif_doc: dict) -> list[str]:
         for key in _REQUIRED_RUN_KEYS:
             if key not in run:
                 problems.append(f"runs[{i}] missing required key {key!r}")
+        # cwe-ids: a rule's relationship to a taxonomy must name a taxon that run has.
+        taxonomies = run.get("taxonomies") or []
+        rules = (((run.get("tool") or {}).get("driver") or {}).get("rules") or [])
+        for rule in rules:
+            for rel in rule.get("relationships") or []:
+                target = rel.get("target") or {}
+                component = target.get("toolComponent") or {}
+                index = component.get("index")
+                taxonomy = (taxonomies[index] if isinstance(index, int) and 0 <= index < len(taxonomies)
+                            else None)
+                if taxonomy is None or taxonomy.get("name") != component.get("name") or \
+                        target.get("id") not in {t.get("id") for t in taxonomy.get("taxa") or []}:
+                    problems.append(f"runs[{i}] rule {rule.get('id')!r} relates to "
+                                    f"{component.get('name')!r} taxon {target.get('id')!r}, "
+                                    "which the run's taxonomies do not hold")
     return problems
 
 
@@ -142,23 +170,40 @@ def export_issues_to_sarif(issue_exports: list[dict], *, source_revision: str = 
     document. `source_revision` (e.g. a git sha) is stamped on every result
     so an importer can tell which code state produced it."""
     rules_by_id: dict[str, dict] = {}
+    cwe_refs: list = []
     results = []
     for exp in issue_exports:
         maturity, priority = _effective_state(exp)
         rule_id = exp.get("vulnerability_class", "unknown")
-        rules_by_id.setdefault(rule_id, {
-            "id": rule_id, "name": rule_id,
-            "properties": {"toolVersion": _HARNESS_VERSION},
-        })
+        if rule_id not in rules_by_id:
+            rule = {"id": rule_id, "name": rule_id,
+                    "properties": {"toolVersion": _HARNESS_VERSION}}
+            # cwe-ids: the CWE comes from the issue's harness class (the rule id), never
+            # from a "cwe" field the export dict may carry. An unmapped class has none.
+            ref = cwe_ids.cwe_for_class(rule_id)
+            if ref is not None:
+                rule["properties"]["tags"] = ["security", ref.sarif_tag]
+                rule["relationships"] = [cwe_ids.sarif_relationship(ref)]
+                cwe_refs.append(ref)
+            rules_by_id[rule_id] = rule
         props = {}
+        security_severity = severity_calibration.security_severity(exp)
+        if security_severity is not None:
+            rule = rules_by_id[rule_id]["properties"]
+            rule["security-severity"] = max(rule.get("security-severity", "0.0"), security_severity,
+                                            key=float)
+            props.update({"security-severity": security_severity, "cvss": exp.get("cvss"),
+                          **({"cvssReason": exp["cvss_reason"]} if exp.get("cvss_reason") else {})})
+        if exp.get("calibration"):
+            props["calibration"] = exp["calibration"]
         if exp.get("report_section"):
             # HU-8: the report section this issue sits in (only set when the
             # scanner-overlap appendix moved it), so a consumer can make the split.
-            props = {"reportSection": exp["report_section"],
-                     "scannerOverlapClass": exp.get("scanner_overlap_class", "")}
+            props.update({"reportSection": exp["report_section"],
+                          "scannerOverlapClass": exp.get("scanner_overlap_class", "")})
         results.append({
             "ruleId": rule_id,
-            "level": _LEVEL_BY_SEVERITY.get((exp.get("severity") or "info").lower(), "note"),
+            "level": _LEVEL_BY_SEVERITY.get(severity_calibration.sarif_level_label(exp), "note"),
             "message": {"text": _message_marker(exp) + (exp.get("title", "") or exp.get("evidence", ""))},
             "locations": [{
                 "physicalLocation": {"artifactLocation": {"uri": _uri_for(exp)}},
@@ -185,15 +230,19 @@ def export_issues_to_sarif(issue_exports: list[dict], *, source_revision: str = 
                 **props,
             },
         })
+    run = {
+        "tool": {"driver": {"name": TOOL_NAME, "version": _HARNESS_VERSION,
+                            "rules": list(rules_by_id.values())}},
+        "properties": {"sourceRevision": source_revision},
+        "results": results,
+    }
+    if cwe_refs:
+        # Index 0: the rules' relationships name this taxonomy by name and index.
+        run["taxonomies"] = [cwe_ids.sarif_taxonomy(cwe_refs)]
     return {
         "$schema": SARIF_SCHEMA_URI,
         "version": SARIF_VERSION,
-        "runs": [{
-            "tool": {"driver": {"name": TOOL_NAME, "version": _HARNESS_VERSION,
-                                "rules": list(rules_by_id.values())}},
-            "properties": {"sourceRevision": source_revision},
-            "results": results,
-        }],
+        "runs": [run],
     }
 
 

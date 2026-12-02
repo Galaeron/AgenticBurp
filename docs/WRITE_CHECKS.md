@@ -207,3 +207,296 @@ Tests: `harness/test_business_flows.py` (loopback shop). It covers:
   not replayed; variant spread and caps; 2FA re-enabled with a declared TOTP secret,
   and named left disabled with none or a wrong one, with the secret never printed.
 
+
+# Server-side prototype pollution (`prototype_pollution`, WSTG-INJT-22, CWE-1321)
+
+`harness/validators/prototype_pollution_validator.py` probes a captured JSON write of
+merge/update style (PUT, PATCH, or a POST to an object; never a collection create or a
+GET) once per endpoint per run. Pollution of `Object.prototype` lasts until the server
+process restarts, so it uses one property whose only effect is response formatting:
+`Object.prototype["json spaces"]` (Express's `res.json` indentation), set to 5, 7 or 9.
+
+| Step | Sent | Required |
+|---|---|---|
+| baseline | GET the endpoint (else its parent) | a non-empty JSON body, compact; otherwise nothing is written |
+| control | the captured body plus `{"agb_inert_<hex>": {"json spaces": N}}` | the read stays compact |
+| probe | the captured body plus `{"__proto__": {"json spaces": N}}` | the read is indented by exactly N |
+| revert | the captured body plus `{"__proto__": {"json spaces": 0}}`, sent whenever the probe was | the read is compact again |
+| probe 2 | only when probe 1's read stayed compact and its revert restored the compact read: the captured body plus `{"constructor": {"prototype": {"json spaces": N}}}` | the read is indented by exactly N |
+| revert 2 | the captured body plus `{"constructor": {"prototype": {"json spaces": 0}}}`, sent whenever probe 2 was | the read is compact again |
+
+- Two shapes, in order: `__proto__`, then `constructor.prototype` (a merge that filters
+  the `__proto__` key but follows `obj.constructor` -> `Object.prototype`). A `__proto__`
+  confirmation never sends the second shape, and neither does any first read other than
+  compact or exactly N (an unexpected indent, an unreadable or non-JSON read, a non-2xx
+  status): the prototype state is then unknown, so the leg sends the first revert and
+  stops with `inconclusive` naming the anomaly (raw `stopped`). A failed first revert
+  also stops before the second shape.
+  Same property, value N, inert-key control (sent once) and read for both shapes.
+- Confirmed when the baseline, the control and one shape's probe and revert hold; the
+  result names the shape that confirmed (summary, raw `confirmed_shape`, per-shape raw
+  `shapes`). Neither shape changing the read is `not_confirmed`; anything else is
+  `inconclusive`, naming the shape not tried and why.
+- A revert that does not restore the compact read is named in the result
+  (`RESTORE FAILED: Object.prototype["json spaces"] left at N (...; set through the
+  <shape> shape) ...`), its limitation and the change log (`restore_failed`, one entry
+  per probe write). The key stays on the prototype with the no-op value 0 even after a
+  good revert (a merge cannot delete it).
+- An inert key the merge stored on the object is named as left in place.
+- Gates: `validators.active_enabled`, `validators.allow_mutating_replay` and
+  `validators.mutating_ceiling_by_check.prototype_pollution >= 5` (the control, then a
+  probe and a revert per shape), all checked before the first send, by the leg and by
+  readiness (`capability_for_check`). A ceiling of 3 (enough for one shape only) is
+  refused with nothing sent, not run without the second revert's budget. passive-only
+  forces the two flags off. All sends use the run's transport. One attempt per endpoint
+  per run covers both shapes.
+- Not tried: other properties (status, content-type, spawn/shell/env options, anything
+  that changes control flow), other key paths (for example a constructor reached
+  through a class other than `Object`).
+
+Tests: `harness/test_prototype_pollution.py` (a Python emulation of an Express merge).
+
+# Email and account identity drift (`identity_drift`, WSTG-IDNT-02, CWE-289)
+
+`harness/validators/identity_drift_validator.py` asks whether two non-identical email
+addresses can select the same account: one component (registration uniqueness) treats
+them as different while another (the login lookup, the session binding) treats them as
+the same. It reports the equivalence it observes and never names a normaliser or a
+collation the evidence does not show. Off by default (`validators.identity_drift.enabled:
+false`).
+
+- **Identity.** Only a run-owned identity: a declared login (`role.login`, see
+  `validators/owned_login.py`) whose user field is an email address. Its password stays
+  in memory. Which principal a session is: the account `id` its self-read (whoami-style,
+  the same rule `self_ownership.py` uses) names, else a hash of the exact stored address.
+  A 2xx alone proves nothing.
+- **Variants** (`max_variants`, default 4, hard cap 8), always on the identity's own
+  domain: the IDNA A-label or U-label (only for an IDN), upper-case local part, one
+  compatibility / case-fold character that normalises back (U+212A KELVIN SIGN for k,
+  U+017F LONG S for s, else a fullwidth letter), a trailing dot, upper-case domain, a
+  capitalised local part, the whole address upper-cased. No other domain is ever used.
+
+| Phase | Sent | Decides |
+|---|---|---|
+| baseline | the declared login, then self-reads until one names an account | the original principal |
+| A | the declared login with each variant and the identity's own password | which variants select the original (an observation only) |
+| baseline | the declared login again | it still selects the original |
+| positive control | the captured registration with a fresh `agb<hex>@<domain>` and a fresh password, then its login | a new, different principal; else phase B is unavailable |
+| B, per variant | the captured registration with the variant and a fresh password Pv; then logins (ii) original + original password, (i) variant + Pv, (iii) original + Pv | (i), (ii) or (iii) holding confirms |
+| restore | only after (iii): the run's captured change-password request, Pv back to the original | `Restored`, else `LEFT CHANGED` |
+| baseline | the declared login (when nothing confirmed) | it still selects the original |
+
+- **Registration capture.** The run's own: POST/PUT, a registration-like path (regist,
+  signup, sign-up, create-account, join, enrol) or a POST to a users/accounts/members
+  collection, an email field equal (case-insensitively) to the identity's address, a
+  password field and a 2xx. Repeat/confirm password fields get the same fresh password;
+  a separate username field gets a fresh value. Without such a capture phase B is
+  unavailable.
+- **Verdicts.** Confirmed `account_identity_confusion` when, after a variant
+  registration, (i) the variant and its new password log in as the original principal,
+  (ii) the original address and password no longer select it, or (iii) the original
+  address and the new password select it; the leg stops at the first. A registration
+  that accepted a variant phase A showed selecting the original, with none of (i)-(iii),
+  is a LEAD (`supported`): a duplicate account by equivalence. Otherwise `not_confirmed`.
+- **Gates.** `validators.active_enabled` for anything; the declared login is a POST, so
+  `allow_mutating_replay` for phase A too (without it nothing is sent). Phase B needs an
+  explicit `validators.mutating_ceiling_by_check.identity_drift >= 2` (the positive
+  control and one variant; one more write is reserved for a restore when a change
+  capture exists, the rest pay for variants) and the identity's domain in
+  `validators.identity_drift.mail_domains` (registration can send mail; empty = phase B
+  unavailable, reason recorded). Logins that may fail are bounded for the whole leg by
+  `authorize_burst` (`validators.max_burst_size`); sends are paced by the transport, and
+  a 429/503, Retry-After or lockout wording on a refusal stops the leg.
+- **Residue.** No DELETE is sent: every created account (positive control, accepted
+  variants) is named `LEFT IN PLACE` in the result and the run's change log. A password
+  changed by (iii) is restored only through a captured change-password request that
+  carries the passwords in its body; one that carries them in its URL is not used (the
+  gate and the HTTP client log URLs), so the identity is named `LEFT CHANGED` and later
+  logins of it in the run fail. A (ii) shadowing cannot be undone without a delete and is
+  named `LEFT CHANGED` too.
+- **Secrets.** Addresses, passwords and tokens never appear in a result or a log line;
+  variants are named by their transformation, the identity by its run label. Evidence
+  bodies are redacted by field name; `security.SECRET_FIELD_NAMES` now includes the
+  repeat/confirm/new/current password spellings (`passwordRepeat`, `confirm_password`,
+  ...).
+- **Not covered** (`needs_follow_up` in the result, never a negative): password
+  recovery, magic links and invitations need a mail sink (backlog WG-5).
+
+Tests: `harness/test_identity_drift.py` (an account-store fixture with upsert, newest,
+correct, distinct and oldest modes).
+
+
+# Workflow misuse on declared workflows (`workflow_misuse`, AV-BUSL-WORKFLOW-01, CWE-841)
+
+`harness/validators/workflow_misuse_validator.py` runs after the declared workflows
+(`engagement.declared_workflows`, in `orchestrator_chain_legs.py`) for each one that
+carries a `misuse` block. The block is the operator's oracle; nothing is guessed:
+
+```yaml
+misuse:
+  end_state:                 # a GET that holds only when the flow completed for THAT object
+    url_template: "https://shop.example/api/orders/{{order_id}}"
+    session_ref: alice
+    assertions: [{kind: json_pointer, expression: /status, expected: confirmed}]
+  skippable: [pay]           # security-relevant prerequisites; only these are skip-tested
+  once:                      # effects that must happen at most once, each with a counter
+    - step: confirm
+      counter: {url_template: "https://shop.example/api/me/points", json_pointer: /points}
+  owner_bound: [confirm]     # only the workflow's principal may do these
+  alternate_session_ref: bob # another run identity
+  impact: {pay: payment}     # optional: a confirmed skip of `pay` is scored I:H
+```
+
+| Case | Sent | Required |
+|---|---|---|
+| positive control | the flow, then `end_state` | every step passes and `end_state` holds; else the leg is unavailable |
+| prefix control | the flow without its final step, then `end_state` | `end_state` does not hold; else unavailable |
+| skip | every step but one `skippable` (later steps keep the values still available), then `end_state` | confirmed when the final step is accepted and `end_state` holds; held when the final step (or an earlier one) is refused or `end_state` does not hold |
+| repeat | counter, the `once` step, the rest of the flow, counter, the step again, counter | the first send must move the counter; confirmed when the repeat moved it again; held when the repeat is refused or it did not move |
+| switch | the flow with the `owner_bound` step sent as `alternate_session_ref` (later steps as the owner), then `end_state` as declared | confirmed when the alternate's attempt is accepted and `end_state` holds; held when it is refused and `end_state` does not hold. A non-final step also needs the flow without it to stay short of `end_state` (the skip shape) |
+
+- Second read (owner answer 2026-12-02): when a skip or switch case's `end_state` read
+  holds, it is read once more; the variant confirms only when both reads hold. Gone (or
+  unanswered) on the second read is `inconclusive` with that reason. The re-read is one
+  GET (counted in the run's request budget, not the write ceiling): 5 sends for the
+  example's confirmed skip, 6 for a confirmed switch.
+- Declared impact (owner answer 2026-12-02): `impact` maps a step to `payment`, the only
+  impact understood. A confirmed skip of that step adds "The operator declares the
+  skipped step '<step>' a payment" to its summary, whose CVSS fact
+  `workflow_payment_skipped` raises the proof vector to I:H (6.5). Without it the skip
+  scores I:L (4.3) as before.
+- Each case is its own run of the flow on a fresh object; extracted values never cross
+  cases. A 2xx with no read-back answer is a lead (`not_confirmed`, no control outcome),
+  never a confirmation.
+- Gates, checked before the first send: `validators.workflow_misuse.enabled` (false),
+  `validators.active_enabled`, `validators.allow_mutating_replay` and an explicit
+  `validators.mutating_ceiling_by_check.workflow_misuse`. The ceiling is per case and must
+  cover its writes (non-GET steps plus cleanup steps; 5 for the example: the repeat).
+  A case it does not pay for is not run; a control it does not pay for makes the leg
+  unavailable. Every send goes through the workflow engine (the run's TargetTransport) as
+  capability `workflow_misuse`.
+- Cleanup: the workflow's own cleanup steps run after every case (the engine registers
+  them once their prerequisite step passed and records each restore). Objects a case could
+  not clean (no cleanup step declared, or it failed) are named `LEFT IN PLACE` in the
+  verdict and the change log.
+- The result is in the engagement's `workflows[*].misuse` (cases with sends and writes,
+  verdicts); a confirmation or lead becomes a `workflow_circumvention` finding on the
+  final step (skip) or the variant's own step (repeat, switch).
+
+Tests: `harness/test_workflow_misuse.py` (a loopback order shop with two principals).
+
+## Encoding parity (`validators.encoding_parity.enabled`, off by default)
+
+A write that `sequence` (an update built from the object's read), `write_integrity`
+(`business_rule_tamper` on an update or a create, `mass_assignment_create`) or `client_trust`
+(a tamper on an update, or on a create it deletes) REFUSED in the captured body encoding is
+retried as form, multipart or JSON (at most two), from `harness/validators/encoding_parity.py`:
+
+- only when the body survives the encoding (`body_encoding.fidelity`: no null, boolean, empty
+  object or array, array of objects, or bracketed key in a form or multipart body); a
+  mass-assignment create carries only its privileged fields with a single form spelling;
+- only after a parity control: the check's benign write in that encoding succeeds and reads
+  back as the captured one did (every sent leaf stored, or not, the same way);
+- confirmed only by the owning check's own read-back and judge; the summary keeps the check's
+  wording and adds "refused as JSON (...), stored as form";
+- every extra write is undone by the check's own restore (delete + verify gone, or write-back
+  + verify), and counts against the check's `mutating_ceiling_by_check` entry. Extra mutating
+  sends per input: `write_integrity` update tamper 2 per encoding (needs headroom 3 including
+  the restore), create 4 per encoding (two creates, two deletes); `client_trust`
+  (1 + tampers) per encoding on an update, twice that on a create, and it needs an explicit
+  `mutating_ceiling_by_check.client_trust`; `sequence` 2 per encoding.
+
+# Uniqueness race (`uniqueness_race`, AV-RACE-UNIQUE-01, CWE-362)
+
+Off by default (`validators.uniqueness_race.enabled`). Question: is a unique field (email,
+username, login, handle) checked in application code rather than by a unique index, so two
+creates arriving together both insert? Class `uniqueness_race` (canonical `race_condition`;
+WSTG-BUSL-05 is its external reference).
+
+- **Input:** a captured POST create to a collection with a JSON body carrying a unique-looking
+  field; the collection read is a GET of the same URL (write_integrity's location rule).
+- **Gates:** `active_enabled`, `allow_mutating_replay`, an explicit
+  `mutating_ceiling_by_check.uniqueness_race` (it pays for 2 control creates, N creates and a
+  delete per object: 4 + 2N; N is lowered to fit) and `max_burst_size >= 2`
+  (`authorize_burst`). Every write goes through the run's transport.
+- **Order:** create with a fresh value U1 (the listing must show one), the same create again
+  in sequence (must be refused or a no-op; two objects stop the case: that is write_integrity's
+  `create_validation` finding), delete every U1 object and verify it gone, then
+  `burst_size` (default 5) identical creates with a second fresh value U2 as one
+  `execute_burst` (`transport.burst_sync`; the mode and spread are in the evidence).
+- **Verdict:** two or more listed objects carrying U2 confirm; exactly one is the held control.
+- **Restore:** in `finally`, every U2 object is DELETEd, its item read must answer 404/410 or
+  empty, and a final listing must show none. A failure is a loud `error` naming the objects.
+- **No DELETE route** (route inventory or `validators.write_integrity.restore_routes`): nothing
+  is sent, except an anonymous self-service registration (unique email plus password) whose
+  domain is on `validators.uniqueness_race.mail_domains` (empty: `identity_drift.mail_domains`);
+  those accounts are named LEFT IN PLACE. Password fields always get a fresh random value.
+
+Sends per input (restorable, all answered): POST 2 + N, DELETE 2 + N (one per object), GET 7
+listings plus one item read per delete.
+
+# One-time credential reuse (`one_time_credential`, AV-OTP-REUSE-01 / AV-REFRESH-REUSE-01)
+
+Off by default (`validators.one_time_credential.enabled`). Acts only on a run identity's
+declared login (`role.login`, on the capture's origin). Judged by an authenticated read: the
+identity's health probe, else a captured /me-style GET, else `read_path`; that read must deny an
+anonymous caller first. Gates: `active_enabled`, `allow_mutating_replay`, an explicit
+`mutating_ceiling_by_check.one_time_credential`, and `max_burst_size >= 2` for the concurrent
+parts (else they are not sent and the summary says so). Codes, tokens and passwords are never
+logged or reported.
+
+- **TOTP (`otp_reuse`, CWE-294; WSTG-ATHN-11):** needs `role.login.totp_secret` (optionally
+  `totp_step`) and a captured second-factor POST (2fa/mfa/totp/otp path, a 6-8 digit code
+  field). Each attempt is a fresh ephemeral session: the declared login, then the captured
+  submission with the code and the first factor's same-named fields (a tmpToken). The first
+  factor alone must not reach the read; a fresh code must (positive control); the same code on a
+  second first-factor session (sequential reuse); then N first-factor sessions submit the next
+  step's code together. More than one authenticated session from one code confirms; the second
+  use refused is the held control (if the step rolled over first, inconclusive). The leg waits
+  for a step boundary when fewer than `totp_margin_seconds` remain; it never guesses a code.
+  POSTs: 4 + 2N.
+- **Refresh (`refresh_token_reuse`, CWE-613; WSTG-SESS-07):** needs a captured refresh POST
+  (`refresh_token` or `grant_type=refresh_token`) and a declared login whose answer carries a
+  refresh token. Login (R0), refresh once (its access token must reach the read, and R1 must
+  differ from R0, else inconclusive: not a rotating server), present R0 again (its access token
+  reaching the read confirms), then R1 (refused afterwards: the server revoked the family, named
+  as a positive property), then a fresh login and N concurrent refreshes of one token (more than
+  one working access token confirms). After a family revocation the run's own session for the
+  identity is re-read and refreshed through its login refresher, or named LEFT REVOKED.
+  POSTs: 5 + N.
+
+# Unenforced optimistic locking (`optimistic_lock`, AV-BUSL-LOCK-01, CWE-362)
+
+`harness/validators/optimistic_lock_validator.py` checks that a write carrying a stale
+version token is refused. It runs on a captured PUT or PATCH of one object (the path
+ends in an id) whose request carried `If-Match` (etag mode) or whose JSON body holds a
+top-level version field (`version`, `lock_version`, `revision`, `_rev`, `updatedAt`,
+`row_version`, `object_version`; field mode). It acts only as the run identity that made
+the capture (a registered, non-anonymous session with the capture's credentials), once
+per object per run, under the per-object lock other write legs use.
+
+| Step | Sent | Required |
+|---|---|---|
+| snapshot | GET the object | a JSON object with the token (the `ETag` header, or the field with a scalar value); else `skipped` as not applicable, nothing written |
+| positive | the benign field := `agb-ol-<hex>-p` with the current version V1 | 2xx, the read shows the value and a NEW version V2; an unchanged token is not a concurrency token (`skipped`, not applicable); any other failure is `inconclusive` (`control_failed`) |
+| attack | the field := `agb-ol-<hex>-a` with the stale V1 | confirmed when 2xx and the read shows the attack value; held when 412/409 (or a 4xx naming a version conflict) and the read still shows the positive value; anything else `inconclusive` |
+| no token | only after a held attack and with a ceiling of 4: the field := `agb-ol-<hex>-n` with no `If-Match` / no version field | 2xx and stored is a LEAD (`not_confirmed`, raw `lead`, no control outcome, manual guidance); it confirms only when the path is in `token_required_paths`, or (If-Match mode, owner answer 2026-12-02) the engagement's capture shows the same origin answering 428 Precondition Required to a write sent with no If-Match (the API advertises the token; raw `token_advertised_by_428`) |
+| restore | GET the current version, write the field back to its snapshot value with it, GET again | the object equals the snapshot (version, timestamp and etag keys ignored); else `LEFT CHANGED` in the result, its limitation and the change log |
+
+- The benign field is a top-level string field of the read that the captured body also
+  sends (or any settable field when the capture has no body): never an id, version,
+  timestamp, credential, authority-shaped or hiding/locking field; descriptive names
+  (`description`, `notes`, `title`, `name` ...) first. Other captured fields are sent at
+  their snapshot values. All four planned writes are preflighted through the safety gate
+  before the first is sent; the restore runs whenever any write was sent.
+- Gates: `validators.optimistic_lock.enabled` (false), `validators.active_enabled`,
+  `validators.allow_mutating_replay` and an explicit
+  `validators.mutating_ceiling_by_check.optimistic_lock` >= 3 (positive, attack, restore;
+  4 adds the no-token write). Checked before the first send by the leg and by readiness
+  (`capability_for_check`). Every send goes through the run's TargetTransport.
+- Coverage: the row applies to PUT/PATCH object endpoints; a capture with no token is
+  marked not applicable at readiness (`protocol_inapplicable`), never a negative.
+- Sends per object: 1 snapshot read; positive write and read; attack write and read;
+  optional no-token write and read; restore: read, write, read. At most 4 writes, 9 sends.
+
+Tests: `harness/test_optimistic_lock.py` (a loopback document store, ETag and field modes).

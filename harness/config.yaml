@@ -50,6 +50,52 @@ transport:
     denial_rate: 0.6
   route_5xx_threshold: 8
   route_circuit_cooldown_seconds: 300
+  # Transport politeness (harness/transport_politeness.py). Every piece is off by default
+  # (today's behaviour). Not forced by passive-only: these only slow or label traffic,
+  # and passive-only sends no target traffic. backoff: a 429/503 (`statuses`) pauses the
+  # whole origin (scheme, host, port; process-wide) for its Retry-After (seconds or an
+  # HTTP date, at most max_retry_after_seconds), else for initial_seconds doubled per
+  # consecutive 429/503 up to max_seconds (any other answer resets it). A send to a
+  # paused origin waits when the pause fits max_wait_seconds, else it is refused unsent
+  # (outcome host_paused: a harness refusal, never a negative). A bodiless
+  # GET/HEAD/OPTIONS answered 429/503 is resent at most max_retries times; nothing else
+  # is resent. The rate-limit and burst legs (race, smuggling, TOCTOU) always see their
+  # raw 429s: never resent or held, though their 429s pause the origin for other legs.
+  # The run result lists each paused origin (health.hosts_paused).
+  backoff:
+    enabled: false
+    statuses: [429, 503]
+    initial_seconds: 1.0
+    max_seconds: 60.0
+    max_retry_after_seconds: 600.0
+    max_wait_seconds: 30.0
+    max_retries: 2
+  # At most this many transport sends to one origin await a response at once,
+  # process-wide (the burst legs are counted, never held). 0 = unbounded.
+  max_in_flight_per_origin: 0
+  # How a race leg's burst (race_condition, toctou, the business-flow settlement race)
+  # is sent (harness/transport_burst.py). gather: today's path, one transport send per
+  # copy released together. last_byte: HTTP/1.1 on pre-opened connections; each copy is
+  # written but its final byte, then every final byte is released in one tight loop.
+  # single_packet: one HTTP/2 connection, all final frames in one write, when the server
+  # selects h2 by ALPN and the optional h2 package is installed; else last_byte (the leg
+  # records why). Every copy passes the same policy as a single send; no redirects, no
+  # retries. Bursts still need validators.max_burst_size >= 2 and each leg's write gates.
+  # A run cancelled after a last_byte/single_packet burst is primed abandons it: the
+  # primed connections close unreleased, the copies are `cancelled` (burst_abandoned)
+  # and the budget they reserved stays spent.
+  burst_sync: gather
+  # Assessment identification: on the EXACT origins listed ("https://app.example:8443";
+  # no path, no wildcard) every transport send's User-Agent becomes
+  # "<label> (authorized security assessment; ref <reference>)", replacing a
+  # validator's own User-Agent. Any other origin keeps today's User-Agent. reference is
+  # optional public text (1-64 ASCII chars from letters, digits and . _ : / # -); one
+  # that looks like a credential is dropped with a warning. Never put a secret here.
+  identification:
+    enabled: false
+    origins: []
+    label: "Security-Assessment"   # product-neutral default (owner, 2026-11-29)
+    reference: ""
 
 ollama:
   base_url: "http://localhost:11434"
@@ -115,6 +161,28 @@ ollama:
     burst_calls: 10
     calls_per_minute: 10
     max_wait_seconds: 300
+  # Model-call recording (harness/llm_recorder.py), OFF. Turn it on only in
+  # config.local.yaml, to diagnose a model miss or compare models. Each call
+  # (local client and any remote coordinator/critique provider) is appended to
+  # <directory>/<run_id>.jsonl: run id, model_stage, provider, model, the messages
+  # as sent (already redacted by name, USER_MANUAL section 5, and redacted again),
+  # the reply (never a reasoning trace), tokens, latency, outcome, error class and
+  # truncation flags. No request header is recorded. A record is cut to
+  # max_call_bytes and a run file stops at max_run_bytes, both marked. Writes run
+  # on a background thread; a full queue or a disk error drops the record, never
+  # the call. bodies: false keeps the metadata and sizes without the texts.
+  # The files hold captured target content: the directory is git-ignored and
+  # created 0700, files 0600. A relative directory is taken from the repo root.
+  # With an engagement bound (HARNESS_ENGAGEMENT_ID, OPS-5) the files go to
+  # harness/engagements/<key>/llm-recordings/ instead, and `directory` is used
+  # only when no engagement is bound: close-engagement then exports and removes
+  # them with the engagement's other data (owner decision 2026-11-30).
+  record:
+    enabled: false
+    directory: "harness/llm-recordings"
+    bodies: true
+    max_call_bytes: 262144
+    max_run_bytes: 67108864
 
 # Context-window budget for agent and critique prompts (harness/prompt_budget.py).
 # TOK-4: the context is the window the model's server reports before each
@@ -127,7 +195,10 @@ ollama:
 # sections the exchange does not match, prior findings, then body text and
 # specialty text are cut in that order, each cut marked in the prompt and listed
 # per capture in the job result's review_stats.elided. Raise `answer_tokens`
-# when thinking mode is on, as the trace shares the window.
+# when thinking mode is on, as the trace shares the window. The iterative agent's
+# prompts are fitted to the same window (harness/iterative_budget.py: fewer
+# detailed steps, a smaller history window and PRIOR ATTEMPTS list, then shorter
+# excerpts); a probe whose smallest prompt does not fit stops as "context_window".
 prompt_budget:
   model_context_tokens: null
   answer_tokens: 1024
@@ -365,6 +436,45 @@ driver_capture:
   # DEFAULT OFF. max_uploads caps the inputs tried per crawl.
   file_uploads: false
   max_uploads: 4
+  # Click exploration (needs spa_navigation): on each view, click up to
+  # max_clicks_per_view controls that are not links (buttons, [role=button],
+  # inline click handlers, pointer-styled list items/cards), in document order,
+  # at most max_clicks per crawl and within click_seconds of the first click, then
+  # put the view back. Never clicked: anything inside a form, disabled, or whose
+  # text/aria-label/title/id/class reads destructive or state-changing (delete,
+  # remove, logout, pay, checkout, submit, save, reset, clear, add to basket, ...).
+  # Reads a click fires take the browser's identity router (scope, credentials,
+  # budget) and feed discovery; every write is checked, then held, never sent. The
+  # route map keeps "open view, click control" recipes, which the stored_xss
+  # read-back replays. DEFAULT OFF (clicks send traffic).
+  click_explore: false
+  max_clicks_per_view: 8
+  max_clicks: 60
+  click_seconds: 120
+  # JS API harvest (needs spa_navigation; harness/js_api_harvest.py): read the
+  # server API paths, and the input names their call sites build (a literal query,
+  # a params/data/body object), from the crawl's same-origin scripts, and fetch
+  # the lazy chunks a bundler runtime declares (webpack chunk map, Vite deps) that
+  # no visited view loaded: GET, same origin, in scope, at most
+  # api_harvest_max_chunks files and api_harvest_max_chunk_bytes bytes in all.
+  # Each GET candidate is probed ONCE as the crawling identity, at most
+  # api_harvest_max_probes, and kept only when its answer says the route exists
+  # (2xx non-HTML, or 401/403) -- it then joins the captures. A write-method call
+  # site is listed, never sent. api_harvest_infer_required: on a 400/422 that
+  # names a missing field, retry the GET with it (at most twice per candidate).
+  # Sends need validators.active_enabled; everything goes through the run's
+  # transport (scope, gate, budget). DEFAULT OFF (it sends traffic).
+  # A GET candidate the probe rejected, or left unprobed at api_harvest_max_probes,
+  # is handed to active discovery (api_surface_discovery) as a seed path, so its
+  # own probing and existence rules decide it: same origin and in scope only, at
+  # most api_harvest_max_seeds (0: none), never a write-method candidate. A
+  # rejected answer to the exact GET discovery would send is read, not re-sent.
+  api_harvest: false
+  api_harvest_max_chunks: 40
+  api_harvest_max_chunk_bytes: 10000000
+  api_harvest_max_probes: 60
+  api_harvest_infer_required: false
+  api_harvest_max_seeds: 60
 
 # Cross-site browser PoC for CSRF confirmation -- LB-5 (harness/browser_driver.py
 # PlaywrightDriver.cross_site_submit + harness/validators/csrf_validator.py).
@@ -517,6 +627,16 @@ engagement:
   # coverage_drive_legs; passive-only forces it off. false: the cell stays
   # missing_principal.
   coverage_identity_substitution: true
+  # Coverage-drive cells in flight at once (coverage_tracker._run_drive_pool). The
+  # drive's legs make no model call, so concurrency.max_parallel_agents does not
+  # bound them. Each cell is claimed once, in the drive's time-fair order; the leg
+  # budget, the run request ceiling and coverage_drive_seconds bind all workers.
+  # Legs whose oracle reads timing or target state (race, TOCTOU, rate limit,
+  # sqlmap, writes, uploads, browser legs, any cell on a write method) run alone,
+  # and one identity has at most one cell in flight. Not forced under passive-only:
+  # that profile already turns coverage_drive_legs off. An integer >= 1;
+  # 1 (the default) drives one cell at a time, as before.
+  coverage_drive_workers: 1
   # Phase time-slices of investigation_seconds (harness/phase_schedule.py). A map of
   # phase -> share for worklist, recrawl, capture_review and chain_rounds: each phase
   # gets its share of the time LEFT when it begins (time a phase leaves unused rolls
@@ -959,12 +1079,24 @@ validators:
   # "my own 200" from "someone else's 200". Tester-fed: the other identity's
   # session headers are supplied at run time via POST /identities/session-headers
   # and held in memory only (never persisted -- see identity_headers.py). Paramount
-  # for privilege-escalation detection. DEFAULT OFF (sends live requests); also
-  # requires validators.active_enabled and runs GET-only, scoped to allowed_hosts.
+  # for privilege-escalation detection.
+  # - `enabled` registers the tester-fed instance (DEFAULT OFF: it sends live requests).
+  # - `auto_arm` arms it automatically (W-12) when active testing is on and identities
+  #   exist for the host, even with `enabled: false`. True keeps that behaviour; false
+  #   holds it, and the run-start preflight lists this setting.
+  # - Both still need validators.active_enabled, and both send GET only, scoped to
+  #   allowed_hosts.
   cross_identity:
     enabled: false
+    auto_arm: true
     timeout: 10.0
     max_identities: 3
+    # OWNER DECISION, off (owner answer 17, 2026-12-02): on an admin-namespaced function a
+    # low-privilege identity was denied, also send its request with a role header (X-Role,
+    # X-User-Role, X-Roles, X-Forwarded-Role: admin; X-Admin: true). Confirms only when the
+    # same request without the header and with an unrelated header value are both denied.
+    # GET only; off, the result and the run-start preflight name this switch.
+    role_header_variant: false
   # OOB command-injection leg: injects a shell payload whose only effect is to
   # fetch a unique collaborator URL, and confirms on the callback (blind-safe, no
   # destructive payload). Registered here; runs only under active_enabled, and a
@@ -972,6 +1104,77 @@ validators:
   command_injection:
     enabled: true
     timeout: 10.0
+  # Query-language injection (WSTG-INJT-06 LDAP, WSTG-INJT-09 XPath, AV-QLI-01
+  # JSONPath/OData/Lucene/Cypher): per scalar input, the captured value twice and a
+  # no-match value, then a balanced always-true / always-false pair per family and
+  # quote style, judged on the identities of the records returned; a syntax-inert
+  # twin is the held control. GET/HEAD query inputs; a POST search body needs
+  # allow_mutating_replay. Runs only under active_enabled. See docs/CONTROL_OUTCOME_INVENTORY.md.
+  query_injection:
+    # OFF by default (2026-11-30, qli batch): an input with no JSON collection baseline
+    # costs 1 send, a mapped input up to 15 on the generic row (more with LDAP/XPath
+    # evidence) and 5 / 7 on the LDAP / XPath rows. Turn on in config.local.yaml.
+    enabled: false
+    timeout: 10.0
+    # Hard cap on sends per input; an input it cuts short is inconclusive, never a negative.
+    max_sends_per_input: 24
+    # Scalar inputs tried per request (a named or per-parameter case always comes first).
+    max_inputs: 3
+  # Read-only authorization checks (authz-reads-20261201), judged by who owns what comes
+  # back: identity from a request header (X-User-Id ...; CWE-290, AV-ATHN-HDR-01), hidden
+  # owner filters on collection reads (?userId= ...; CWE-639), duplicated / retyped ids
+  # inside idor_read and cross_identity (WSTG-ATHZ-04), and expansion parameters
+  # (expand=* ...). GET only; needs active_enabled and a second run identity whose own
+  # account id self_ownership observed (authz.self_observed_ownership) or `account_ids`
+  # declares ({identity name or principal id: account id}). OFF by default.
+  authz_reads:
+    enabled: false
+    header_identity: true
+    owner_filters: true
+    id_variants: true
+    expansion: true
+    # Sends per endpoint per run, all checks together (id variants included).
+    max_sends_per_endpoint: 24
+    timeout: 10.0
+    account_ids: {}
+  # GraphQL object-level authorization (graphql-authz-20261201, WSTG-APIT-99): on a captured
+  # GraphQL query of a run identity A, B replays it, the id argument is swapped to another
+  # account's object id, and own + foreign ids are asked as two aliases in one request;
+  # judged by the cross_identity / idor_read rules and the ownership ledger. Query
+  # operations only (a mutation is never sent). OFF by default; needs active_enabled.
+  graphql_authz:
+    enabled: false
+    # OWNER DECISION, off: whether a POSTed document that parses as query-only counts as a
+    # read for the safety gate (this leg only). While false every POSTed GraphQL send is
+    # MUTATING and needs allow_mutating_replay plus mutating_ceiling_by_check.graphql_authz.
+    query_as_read: false
+    checks: [replay, id_swap, alias_batch]
+    # Sends per operation per run, every check together (measured worst case 14).
+    max_sends_per_operation: 16
+    max_identities: 2
+    max_foreign_ids: 3
+    candidate_ids: []
+    timeout: 10.0
+  # JNDI lookup injection (Log4Shell class, CWE-917): a DNS-only ${jndi:dns://...}
+  # lookup of a per-attempt collaborator token in commonly logged headers and the
+  # captured parameters; only the collaborator recording that token confirms, and
+  # an inert held control must draw none. Runs only under active_enabled; needs a
+  # collaborator the target can reach (its UDP recorder shares the collaborator's host).
+  jndi_injection:
+    # OFF by default (2026-11-30): once active_enabled is on, every coverage drive would add
+    # up to 8 probes plus 8 controls and one callback wait (timeout) per endpoint, mostly
+    # wasted on non-Java targets. Turn on in config.local.yaml for Java targets.
+    enabled: false
+    timeout: 10.0
+    max_headers: 4
+    max_params: 4
+    # Detection modes. `dns` (default): ${jndi:dns://...}, Log4j 2.0-2.14.1 defaults.
+    # Add `ldap` for targets that refuse jndi:dns but resolve jndi:ldap (later 2.x
+    # defaults): the collaborator then binds a detection-only TCP listener that records
+    # the token and answers bind success + searchResDone(noSuchObject), never an entry
+    # or referral. It doubles the probes per point. An external collaborator also needs
+    # collaborator.ldap_port (the HTTP listener holds collaborator.port).
+    modes: [dns]
   # SSTI leg: injects a nonce-wrapped arithmetic expression and confirms on the
   # evaluated product in the response (proves template evaluation, not RCE).
   ssti:
@@ -1044,6 +1247,24 @@ validators:
   write_integrity:
     enabled: true
     restore_routes: []
+  # Encoding parity (off by default): after sequence (an update built from the object's
+  # read), write_integrity (business_rule_tamper, mass_assignment_create) or client_trust
+  # (a tamper on an update or a deleted create) REFUSED an attack in the captured body
+  # encoding, retry it as form / multipart (or JSON) -- at most two encodings, each only
+  # when the benign write in that encoding reads back as the captured one did. Same gates;
+  # the extra writes count against the owning check's mutating_ceiling_by_check entry.
+  encoding_parity:
+    enabled: false
+  # Server-side prototype pollution (WSTG-INJT-22, CWE-1321): on a captured JSON
+  # PUT/PATCH (or POST to an object), an inert-key control, then __proto__ setting
+  # only "json spaces" (response indentation), then set back to 0, each judged on a
+  # JSON GET read; if that did not confirm and was set back, the same probe and
+  # revert through constructor.prototype. Sends nothing unless active_enabled,
+  # allow_mutating_replay AND mutating_ceiling_by_check: {prototype_pollution: 5}
+  # are set (3 is refused). One attempt per endpoint per run. See docs/WRITE_CHECKS.md.
+  prototype_pollution:
+    enabled: true
+    timeout: 10.0
   # R11-7 multi-step business flows (checkout tamper, coupon misuse, 2FA disable
   # without step-up) on run-owned identities. Sends nothing unless active_enabled,
   # allow_mutating_replay AND mutating_ceiling_by_check.business_flow are all set
@@ -1062,6 +1283,67 @@ validators:
     # and a business_flow ceiling that pays for 2 * cart steps + 2 + race_copies.
     settlement_race: false
     race_copies: 2
+  # Email / account identity drift (WSTG-IDNT-02, CWE-289) on run-owned identities
+  # (a declared login whose user field is an email). Phase A logs in with bounded
+  # address variants (case, trailing dot, compatibility forms, IDNA labels) and the
+  # identity's own password; phase B replays the run's own captured registration with
+  # each variant. Off by default. Registrations also need allow_mutating_replay, an
+  # explicit mutating_ceiling_by_check.identity_drift >= 2 and the identity's domain in
+  # mail_domains (registration can send mail; empty = phase B unavailable). Accounts it
+  # creates are LEFT IN PLACE. See docs/WRITE_CHECKS.md.
+  identity_drift:
+    enabled: false
+    max_variants: 4
+    mail_domains: []
+  # Workflow misuse (AV-BUSL-WORKFLOW-01, CWE-841; WSTG-BUSL-06/-05) on declared workflows
+  # (engagement.declared_workflows) that carry a `misuse` block: a positive and a prefix
+  # control, then skip / repeat / switch-principal variants judged on the block's
+  # end_state or counter read. Off by default. Also needs active_enabled,
+  # allow_mutating_replay and an explicit mutating_ceiling_by_check.workflow_misuse that
+  # pays for one case's writes (its steps and cleanup steps). A skip or switch whose
+  # end_state read holds reads it once more before confirming (one extra GET per such case,
+  # counted in the run's request budget, not the write ceiling). The block's optional
+  # `impact: {<step>: payment}` scores a confirmed skip of that step I:H. See
+  # docs/WRITE_CHECKS.md.
+  workflow_misuse:
+    enabled: false
+  # Uniqueness race (AV-RACE-UNIQUE-01, CWE-362; WSTG-BUSL-05): on a captured create with a
+  # unique-looking field, a create plus a sequential duplicate (must be refused), both deleted
+  # and verified gone, then burst_size identical creates with one fresh value sent together
+  # (transport.burst_sync); two listed objects with that value confirm, all are deleted.
+  # Off by default. Also needs active_enabled, allow_mutating_replay, max_burst_size >= 2 and
+  # an explicit mutating_ceiling_by_check.uniqueness_race (4 + 2 x burst). No DELETE route:
+  # not sent, except a registration on mail_domains (empty: identity_drift.mail_domains),
+  # whose accounts are LEFT IN PLACE. See docs/WRITE_CHECKS.md.
+  uniqueness_race:
+    enabled: false
+    burst_size: 5
+    mail_domains: []
+  # One-time credential reuse (AV-OTP-REUSE-01, CWE-294; AV-REFRESH-REUSE-01, CWE-613) on a
+  # run identity's declared login: a TOTP code (role.login.totp_secret) used twice and by
+  # burst_size first-factor sessions together; a rotated refresh token presented again and
+  # refreshed burst_size times together. Judged by an authenticated read (the identity's
+  # health probe, a captured /me-style GET, else read_path). Off by default. Also needs
+  # active_enabled, allow_mutating_replay and an explicit
+  # mutating_ceiling_by_check.one_time_credential (4 + 2 x burst for TOTP). Never brute-forces.
+  one_time_credential:
+    enabled: false
+    burst_size: 4
+    totp_step: 30
+    totp_margin_seconds: 5
+    read_path: ""
+  # Unenforced optimistic locking (AV-BUSL-LOCK-01, CWE-362): on a captured PUT/PATCH of one
+  # object that carries If-Match or a version field (version, lock_version, revision, _rev,
+  # updatedAt), a positive control with the current version, a write with the stale one,
+  # an optional write with no token, and a restore verified against the snapshot. Off by
+  # default. Also needs active_enabled, allow_mutating_replay and an explicit
+  # mutating_ceiling_by_check: {optimistic_lock: 3} (4 adds the no-token write). A write
+  # with no token accepted is a lead unless its path is in token_required_paths (path or
+  # {id} template), or (If-Match mode) the capture shows the same origin answering 428
+  # Precondition Required to a token-less write. See docs/WRITE_CHECKS.md.
+  optimistic_lock:
+    enabled: false
+    token_required_paths: []
 
 # Autonomous scope-discovery MVP (harness/scope_discovery.py). Off by
 # default -- the harness has never, until this option exists, decided on
@@ -1164,6 +1446,13 @@ reporting:
   # in runs.output_dir (<run_id>.handoff.json / .changes.json) and at
   # GET /engagement/{host}/handoff. SHIPPED OFF so a default report is unchanged.
   handoff_section: false
+  # G1: append "Not tested because of guardrails (not a negative result)": the checks
+  # the newest run for the host could not test because a setting held them back
+  # (validators.active_enabled, a leg's enabled flag, allow_mutating_replay, a
+  # mutating_ceiling_by_check entry, max_burst_size, scope, an owner flag), grouped by
+  # the setting that would allow them. Report text only; it changes no testing, so it
+  # ships ON. Set false to leave it out.
+  guardrail_section: true
   # HU-8: move scanner-equivalent classes (missing security headers, CSP, CORS,
   # clickjacking, cookie flags, verbose errors, server banners, JWT header/alg
   # hygiene -- harness/scanner_overlap.py) out of the main report into a counted
@@ -1172,6 +1461,19 @@ reporting:
   # recorded proof shows impact (a credentialed CORS read, an accepted forged JWT)
   # stays in the main report. SHIPPED OFF so a default report and sweep are unchanged.
   scanner_overlap_appendix: false
+  # cvss-calibration (docs/SEVERITY.md): a CVSS 3.1 vector, score and per-metric basis
+  # derived from harness facts only (never the model's label) in the issue export, the
+  # Markdown report, SARIF (plus `security-severity`) and the job result. Metadata
+  # only: verdicts, in-run severity, budgets and ordering are unchanged.
+  cvss: true
+  # Show the calibrated label of each confirmed finding (the proof vector's CVSS band,
+  # the rubric caps, High/Critical only with an impact fact) beside its original label,
+  # and let SARIF `level` follow it. Off: the report shows the CVSS band beside the
+  # label only. SHIPPED OFF so a default report's labels are unchanged.
+  severity_calibration: false
+  # Run identities (principal ids or stored identity names) whose proofs score PR:H.
+  # Stored identities with an admin role and "admin#..." role-session ids count too.
+  privileged_principals: []
 
 # HU-1: the operator access matrix (harness/access_matrix.py; GET/PUT
 # /engagement/{host}/access-matrix). The draft and the questions send nothing.

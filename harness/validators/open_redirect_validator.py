@@ -32,7 +32,7 @@ from urllib.parse import urlsplit, parse_qsl
 
 import httpx
 
-from harness import global_throttle
+from harness import global_throttle, guardrails
 from harness.models import Finding, HttpExchange
 from harness.run_observations import allowed_redirect_targets
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
@@ -160,8 +160,9 @@ class OpenRedirectValidator(Validator):
         this validator's class only for a finding of that class."""
         return Validator.applies(self, finding, exchange)
 
-    def _skip(self, why: str) -> ValidationResult:
-        return ValidationResult(self.name, "skipped", "open_redirect", summary=why)
+    def _skip(self, why: str, guardrail=None) -> ValidationResult:
+        return ValidationResult(self.name, "skipped", "open_redirect", summary=why,
+                                guardrail=guardrail.to_dict() if guardrail else None)
 
     def _payloads(self, token: str) -> list[str]:
         # Absolute, scheme-relative, and a backslash bypass some parsers treat as //.
@@ -231,7 +232,8 @@ class OpenRedirectValidator(Validator):
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
-            return self._skip(f"host {host!r} out of scope")
+            return self._skip(f"host {host!r} out of scope",
+                              guardrails.make("scope", reason=f"host {host!r} out of scope"))
         shaped = _redirect_params(exchange)
         # No cap here: every redirect-shaped parameter is tried, plus the one the
         # finding names when it is not redirect-shaped.
@@ -253,6 +255,7 @@ class OpenRedirectValidator(Validator):
         # Sends that got no response: a check that never reached the target is
         # not a negative (RV-L L2). The gate's refusal stops the remaining sends.
         refused, errors, sends = "", [], 0
+        held = None   # G2b: the guardrail the gate's refusal named
         bypass_tried = 0   # allowlist-bypass shapes sent (an observed allowed target)
         for loc, param in targets:
             for shape, payload in self._attempts(exchange, method, loc, param):
@@ -267,7 +270,7 @@ class OpenRedirectValidator(Validator):
                                                 follow_redirects=False, verify=False) as client:
                         resp = await client.request(method, url, headers=headers or None, content=body or None)
                 except SafetyGateBlocked as e:
-                    refused = e.decision.reason
+                    refused, held = e.decision.reason, guardrails.from_authorization(e.decision)
                     continue
                 except httpx.HTTPError as e:
                     errors.append(f"{param!r} = `{payload}`: {e.__class__.__name__}")
@@ -315,9 +318,11 @@ class OpenRedirectValidator(Validator):
             return ValidationResult(
                 self.name, "inconclusive", "open_redirect", confidence=0.3, confirmed=False,
                 summary="Open-redirect candidate (unconfirmed): the parameter reaches the Location "
-                        "header, but no redirect to an off-origin host was observed",
+                        "header, but no redirect to an off-origin host was observed"
+                        + (f"; sends a guardrail ({held.code}) refused were not tested" if held else ""),
                 evidence=candidate + " A browser would not leave the site, so this is not proof of "
-                                     "an open redirect; check manually for another bypass.")
+                                     "an open redirect; check manually for another bypass.",
+                guardrail=held.to_dict() if held else None)
         unanswered = len(errors) + (1 if refused else 0)
         if unanswered:
             answered = sends - unanswered
@@ -329,7 +334,8 @@ class OpenRedirectValidator(Validator):
                         f"response ({why}); not a negative result",
                 evidence=f"Tried {len(targets)} redirect-shaped parameter(s); {answered} answered "
                          f"send(s) carried no Location pointing at the sentinel host, but a send that "
-                         f"never reached the target cannot show one.")
+                         f"never reached the target cannot show one.",
+                guardrail=held.to_dict() if held else None)
         return ValidationResult(
             self.name, "not_confirmed", "open_redirect", confidence=0.0, confirmed=False,
             summary="No off-origin redirect observed -- the redirect target is not attacker-controlled",

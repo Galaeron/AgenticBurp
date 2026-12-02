@@ -389,6 +389,9 @@ class TestCostAwareRankingOfUnconfirmedFindings(unittest.TestCase):
         self.assertEqual([f.evidence for f in ranked], ["evidence-A", "evidence-B"])
 
     def test_generate_report_for_host_forwards_the_ledger(self):
+        # Restore the store path: leaving it on the deleted temp dir broke later modules
+        # that persist through the store (test_saml_signature_leg in suite order).
+        self.addCleanup(setattr, store, "_DB_PATH", store._DB_PATH)
         with tempfile.TemporaryDirectory() as tmpdir:
             store._DB_PATH = Path(tmpdir) / "test.db"
             exchange = HttpExchange(url="https://cost-ledger-test.example.com/x", method="GET")

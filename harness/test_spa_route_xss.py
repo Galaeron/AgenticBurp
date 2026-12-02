@@ -166,7 +166,8 @@ def _config(enabled=("browser_xss", "dom_xss")) -> dict:
                  "sequence", "auth_sequence", "verb_tamper", "csrf", "file_upload", "rate_limit",
                  "reset_token", "toctou", "race_condition", "csp", "cors", "header_injection",
                  "http_request_smuggling", "ssti", "open_redirect", "cross_identity", "idor_read",
-                 "security_headers", "error_handling", "content_exposure"):
+                 "security_headers", "error_handling", "content_exposure", "jndi_injection",
+                 "query_injection"):
         validators.setdefault(name, {})["enabled"] = name in enabled
     for name in ("autonomous_discovery", "github_advisories", "kev_check", "package_registry_checks"):
         cfg.setdefault(name, {})["enabled"] = False

@@ -151,6 +151,22 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     "session_after_password_change",
     "token survives password change",
     "session survives password change",
+    # SAML signature acceptance (saml_signature): session-oracle confirmation.
+    "saml_signature_bypass",
+    "saml signature bypass",
+    # Server-side prototype pollution (a write; gated by the mutating ceiling).
+    # Provisional: fixture-verified only.
+    "prototype_pollution",
+    "prototype pollution",
+    "server-side prototype pollution",
+    # Email / account identity drift (identity_drift; registrations gated by the
+    # mutating ceiling).
+    "account_identity_confusion",
+    # Identity read from a request header (authz_reads; GET only).
+    "header_identity_trust",
+    "header identity trust",
+    "account identity confusion",
+    "email identity drift",
     "session expiry",
     "token never expires",
     "missing exp claim",
@@ -214,6 +230,24 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     # Business flows (business_flow_validator -- replayed flow, read back, restored)
     "payment_tamper", "coupon_misuse", "mfa_disable_stepup",
     "payment tamper", "coupon misuse", "mfa disable stepup",
+    # JNDI lookup injection (jndi_injection_validator -- DNS-only OOB lookup, held control)
+    "jndi_injection", "jndi injection", "jndi lookup injection", "log4shell",
+    # Query-language injection (query_injection_validator -- balanced true/false matrix
+    # on record identities, syntax-inert twin as the held control)
+    "ldap_injection", "ldap injection", "xpath_injection", "xpath injection",
+    "query_language_injection", "query language injection",
+    # Workflow circumvention (workflow_misuse_validator -- declared flow, end-state read):
+    # fixture-verified only (no live target run)
+    "workflow_circumvention", "workflow circumvention",
+    # One-time credential reuse (one_time_credential_validator -- authenticated read of each
+    # minted session, second use refused as the held control): fixture-verified only
+    "otp_reuse", "otp reuse", "refresh_token_reuse", "refresh token reuse",
+    # Uniqueness race (uniqueness_race_validator -- listing read-back, sequential control):
+    # fixture-verified only
+    "uniqueness_race", "uniqueness race",
+    # Lost update (optimistic_lock_validator -- stale version write, read-back):
+    # fixture-verified only (no live target run)
+    "lost_update", "lost update", "optimistic_lock_bypass",
 })
 
 # The subset of confirmable classes whose leg is LIVE-VERIFIED -- proven to
@@ -303,6 +337,27 @@ PROVISIONAL_MARKERS = frozenset({
     # business flows: fixture-verified only
     "payment_tamper", "coupon_misuse", "mfa_disable_stepup",
     "payment tamper", "coupon misuse", "mfa disable stepup",
+    # JNDI lookup injection: fixture-verified only (no live Log4j target run)
+    "jndi_injection", "jndi injection", "jndi lookup injection", "log4shell",
+    # account identity confusion: fixture-verified only (no live run)
+    "account_identity_confusion", "account identity confusion", "email identity drift",
+    # Query-language injection: fixture-verified only (no live target run)
+    "ldap_injection", "ldap injection", "xpath_injection", "xpath injection",
+    "query_language_injection", "query language injection",
+    # Header identity trust (authz_reads): fixture-verified only (no live target run)
+    "header_identity_trust", "header identity trust",
+    # Workflow circumvention (workflow_misuse_validator -- declared flow, end-state read):
+    # fixture-verified only (no live target run)
+    "workflow_circumvention", "workflow circumvention",
+    # One-time credential reuse (one_time_credential_validator -- authenticated read of each
+    # minted session, second use refused as the held control): fixture-verified only
+    "otp_reuse", "otp reuse", "refresh_token_reuse", "refresh token reuse",
+    # Uniqueness race (uniqueness_race_validator -- listing read-back, sequential control):
+    # fixture-verified only
+    "uniqueness_race", "uniqueness race",
+    # Lost update (optimistic_lock_validator -- stale version write, read-back):
+    # fixture-verified only (no live target run)
+    "lost_update", "lost update", "optimistic_lock_bypass",
 })
 
 

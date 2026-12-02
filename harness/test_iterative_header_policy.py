@@ -85,7 +85,11 @@ class SetHeaderDenyTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(result.diagnostics["rejected_proposals"], 1)
                 step = result.transcript[0]
                 self.assertTrue(step.blocked and "set_header" in step.blocked, step.blocked)
-                self.assertIn("action rejected: set_header", model.prompts[1])
+                # policy-refusal batch: the harness's rejection is framed as policy;
+                # the raw reason follows the marker.
+                self.assertIn("action rejected: HARNESS POLICY REFUSAL [rejected_proposal]",
+                              model.prompts[1])
+                self.assertIn("Harness reason: set_header", model.prompts[1])
 
     async def test_value_with_a_line_break_is_refused(self):
         result, net, _ = await _drive([_hdr("X-Probe", "a\r\nHost: evil"), _STOP])

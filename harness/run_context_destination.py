@@ -5,6 +5,7 @@ so a patched `run_context._default_resolver` reaches AddressPins.
 """
 from __future__ import annotations
 
+import asyncio
 import ipaddress
 import socket
 import threading
@@ -101,19 +102,40 @@ class AddressPins:
         return ip
 
 
-class _PinnedBackend(httpcore.AsyncNetworkBackend):
-    """httpcore network backend that connects a name to its run-pinned address."""
+class _CancelSafeBackend(httpcore.AsyncNetworkBackend):
+    """httpcore network backend whose TCP connect cannot lose its caller's cancellation.
 
-    def __init__(self, pins: AddressPins):
-        self._pins = pins
-        self._inner = httpcore.AnyIOBackend()
+    anyio's connect_tcp (under httpcore's AnyIOBackend) connects inside a task group
+    and, once an attempt succeeds, cancels that group's own scope. A task.cancel()
+    landing in that window is taken for the scope's own cancellation and swallowed:
+    connect_tcp returns a connected stream and the caller never sees its cancel. A
+    send loop that reconnected on every request lost about 1 cancel in 20 this way
+    (test_idle_review's cancelled engagement ran its whole sweep: CI run 388 and the
+    race-sync merge's run). The connect therefore runs in its own task, awaited
+    through asyncio.shield, so the caller's cancellation is raised at that await and
+    never enters anyio's scopes; a stream that connects after the caller gave up is
+    closed, not leaked."""
+
+    def __init__(self, inner=None):
+        self._inner = inner or httpcore.AnyIOBackend()
+
+    async def _connect(self, host, port, **options):
+        return await self._inner.connect_tcp(host, port, **options)
 
     async def connect_tcp(self, host, port, timeout=None, local_address=None,
                           socket_options=None):
-        ip = await self._pins.address_for(host)
-        return await self._inner.connect_tcp(ip, port, timeout=timeout,
-                                             local_address=local_address,
-                                             socket_options=socket_options)
+        connect = asyncio.ensure_future(self._connect(
+            host, port, timeout=timeout, local_address=local_address,
+            socket_options=socket_options))
+        try:
+            return await asyncio.shield(connect)
+        except BaseException:
+            if connect.done():
+                _close_unused(connect)
+            else:
+                connect.cancel()
+                connect.add_done_callback(_close_unused)
+            raise
 
     async def connect_unix_socket(self, path, timeout=None, socket_options=None):
         return await self._inner.connect_unix_socket(path, timeout=timeout,
@@ -123,9 +145,34 @@ class _PinnedBackend(httpcore.AsyncNetworkBackend):
         await self._inner.sleep(seconds)
 
 
+_CLOSING: set = set()   # close tasks for streams nobody took, kept until they finish
+
+
+def _close_unused(connect) -> None:
+    """Close the stream a connect produced after its caller had stopped waiting."""
+    if connect.cancelled() or connect.exception() is not None:
+        return
+    closing = asyncio.ensure_future(connect.result().aclose())
+    _CLOSING.add(closing)
+    closing.add_done_callback(lambda t: (_CLOSING.discard(t), t.cancelled() or t.exception()))
+
+
+class _PinnedBackend(_CancelSafeBackend):
+    """Cancel-safe backend that connects a name to its run-pinned address."""
+
+    def __init__(self, pins: AddressPins):
+        super().__init__()
+        self._pins = pins
+
+    async def _connect(self, host, port, **options):
+        ip = await self._pins.address_for(host)
+        return await self._inner.connect_tcp(ip, port, **options)
+
+
 def _pinned_backend(pins: "AddressPins | None"):
-    """The connect-time pin for a run's clients (None = connect by name)."""
-    return _PinnedBackend(pins) if pins is not None else None
+    """The connect backend for a run's clients: pinned, or (pins off) by name; both
+    cancel-safe."""
+    return _PinnedBackend(pins) if pins is not None else _CancelSafeBackend()
 
 
 # Bound last (run_context imports this module): read only at call time.

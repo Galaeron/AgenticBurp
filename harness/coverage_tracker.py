@@ -43,9 +43,12 @@ import time
 from harness.categories import canonicalize
 from harness.coverage_model import CHECK_CATALOG, Check, CoverageMatrix, specific_class_token
 from harness.validators.injection_targets import PER_PARAMETER_FIELD_CAP, REQUEST_LEVEL_INPUTS
-from harness.coverage_tracker_drive import _DriveMixin, _drive_order  # noqa: F401
+from harness.coverage_tracker_drive import (  # noqa: F401
+    _EXCLUSIVE_LEG_CONFIRMATIONS, _GO, _READ_METHODS, _SHARED_LEG_CONFIRMATIONS, _STOP, _WAIT,
+    _DriveMixin, _drive_lane, _drive_order, _drive_workers, _run_drive_pool,
+)
 from harness.coverage_tracker_matrix import _MatrixMixin  # noqa: F401
-from harness.coverage_tracker_report import _ReportMixin  # noqa: F401
+from harness.coverage_tracker_report import _ReportMixin, _guardrail_groups  # noqa: F401
 from harness.coverage_tracker_tables import (  # noqa: F401
     CHECKPOINT_EVERY_LEGS, DRIVE_LABELS, UNDRIVEN_ROW_CONFIRMATIONS, _CASE_STATUS, _CONCLUSIVE,
     _LEG_CONFIRMATIONS, _LEG_EXECUTED, _LEG_STATUS, _LEG_STATUS_UNKNOWN, _NO_CAPTURE_CODES,
@@ -70,6 +73,9 @@ class CoverageTracker(_MatrixMixin, _DriveMixin, _ReportMixin):
         self.queued = set()
         self.reused = set()
         self.readiness: dict[tuple, dict] = {}
+        # G1: cell key -> the guardrail a leg's own skipped result carried
+        # (ValidationResult.guardrail); the ledger row reports it.
+        self.leg_guardrails: dict[tuple, dict] = {}
         # R11-10: cell key -> {"identity", "outcome", "peer_status"} for a cell of an
         # identity with no capture of the endpoint, on a caller-independent check that
         # another identity holds a capture for (credit_caller_independent).
@@ -85,6 +91,9 @@ class CoverageTracker(_MatrixMixin, _DriveMixin, _ReportMixin):
         self.stopped_by = None
         # Passive legs judged (no send, no budget); the drivers return only budgeted dispatches.
         self.passive_judged = 0
+        # The last drive's pool: workers, the most cells in flight at once, and
+        # how many dispatches ran in the exclusive lane (_run_drive_pool).
+        self.drive_pool: dict = {}
         # canonical vulnerability_class -> [check_id]; plus the raw class token so
         # a check class canonicalize() returns None for (e.g. "misconfig") still maps.
         self._class_to_checks: dict[str, list[str]] = {}
@@ -195,12 +204,13 @@ async def build_coverage_driven(state, roles, run_leg, *, driveable: set[str] | 
                                 budget: int = 80, investigated_keys: set[str] | None = None,
                                 checkpoint=None, context_key="",
                                 deadline: float | None = None, on_checkpoint=None, readiness=None,
-                                tracker_out: list | None = None) -> dict:
+                                tracker_out: list | None = None, workers: int = 1) -> dict:
     """Like build_coverage, but ACTIVELY DRIVES the deterministic legs (I1): after
     recording the findings the run already produced, it fires every applicable
     leg-backed cell via `run_leg` (regardless of any agent label) and records the
     real outcome, THEN reasons over what is still pending. Async because the
     driving sends live traffic through the injected `run_leg` seam."""
+    _drive_workers(workers)
     tracker = CoverageTracker()
     endpoints = endpoint_view(state)
     identities, identity_roles = _identities_of(roles)
@@ -211,14 +221,18 @@ async def build_coverage_driven(state, roles, run_leg, *, driveable: set[str] | 
     # honest skip reason below (R01: never fabricate a not_detected).
     tracker.restore_checkpoint(checkpoint, context_key)
     tracker.on_checkpoint = on_checkpoint
+    # `workers` is passed only above 1, so the default call is the former one.
     driven = await tracker.drive_coverage_legs(run_leg, driveable=driveable, budget=budget,
-                                               deadline=deadline, readiness=readiness)
+                                               deadline=deadline, readiness=readiness,
+                                               **({"workers": workers} if workers != 1 else {}))
     tracker.finalize_pending_reasons(investigated_keys=set(investigated_keys or ()))
     report = tracker.report()
     report["legs_driven"] = driven
     report["passive_legs_judged"] = tracker.passive_judged
     report["drive_stopped_by"] = tracker.stopped_by
     report["queued_not_attempted"] = len(tracker.queued - tracker.attempted)
+    if workers > 1:   # one worker reports exactly as before
+        report["drive_pool"] = dict(tracker.drive_pool)
     if tracker_out is not None:
         tracker_out.append(tracker)
     return report
@@ -230,7 +244,7 @@ async def build_coverage_cases_driven(state, roles, run_case, *, driveable: set[
                                       investigated_keys: set[str] | None = None,
                                       checkpoint=None, context_key="",
                                       deadline: float | None = None, on_checkpoint=None, readiness=None,
-                                      tracker_out: list | None = None) -> dict:
+                                      tracker_out: list | None = None, workers: int = 1) -> dict:
     """Case-granular coverage driving (T05/R26): enumerate each applicable leg
     cell's concrete input cases from the endpoint template, then fire a leg PER
     CASE via `run_case(identity, method, path, check, case_key)` and record the
@@ -240,6 +254,7 @@ async def build_coverage_cases_driven(state, roles, run_case, *, driveable: set[
     Distinct from `build_coverage_driven` (which drives once per cell): this is the
     finer-grained path the orchestrator uses when parameter-level coverage is
     enabled. Async because driving sends live traffic through `run_case`."""
+    _drive_workers(workers)
     tracker = CoverageTracker()
     endpoints = endpoint_view(state)
     identities, identity_roles = _identities_of(roles)
@@ -252,7 +267,8 @@ async def build_coverage_cases_driven(state, roles, run_case, *, driveable: set[
         endpoints, driveable=driveable, per_cell_budget=per_cell_case_budget)
     driven = await tracker.drive_coverage_cases(run_case, driveable=driveable, budget=budget,
                                                 deadline=deadline, readiness=None,
-                                                field_cap=parameter_field_cap)
+                                                field_cap=parameter_field_cap,
+                                                **({"workers": workers} if workers != 1 else {}))
     tracker.finalize_pending_reasons(investigated_keys=set(investigated_keys or ()))
     report = tracker.report()
     report["cases_enumerated"] = enumerated
@@ -260,6 +276,8 @@ async def build_coverage_cases_driven(state, roles, run_case, *, driveable: set[
     report["passive_legs_judged"] = tracker.passive_judged
     report["drive_stopped_by"] = tracker.stopped_by
     report["queued_not_attempted"] = len(tracker.queued - tracker.attempted)
+    if workers > 1:   # one worker reports exactly as before
+        report["drive_pool"] = dict(tracker.drive_pool)
     if tracker_out is not None:
         tracker_out.append(tracker)
     return report

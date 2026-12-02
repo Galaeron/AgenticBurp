@@ -88,7 +88,19 @@ _REMEDIATION_HINTS: dict[str, str] = {
     "deserialization": "Avoid deserializing untrusted data with a format that carries type information (Java serialization, pickle, etc.); use a data-only format (JSON) instead, or a strict allowlist deserializer.",
     "session_fixation": "Issue a new session identifier immediately after successful authentication; never continue using a pre-login session ID.",
     "session_timeout": "Invalidate the session server-side on logout (not just client-side cookie clearing), and enforce an absolute/idle session timeout.",
+    "jndi_injection": "Upgrade Log4j to 2.17.1 or later (or remove the JndiLookup class) and never evaluate lookups in logged or user-supplied text; disable JNDI lookups in any expression or logging library that offers them.",
     "session_after_password_change": "Revoke every session and token of an account when its password changes (keep a per-account token generation or issued-at floor and reject tokens issued before the change).",
+    "saml_signature_bypass": "Verify the XML signature of every SAML Response or Assertion against the IdP's configured certificate before reading it, reject unsigned messages, and read the subject only from the element the verified signature covers.",
+    "header_identity_trust": "Never take the caller's identity, tenant or role from a client-settable request header: derive it from the verified session or token, and have the gateway strip X-User-Id, X-Forwarded-User, X-Remote-User and similar headers from every inbound request before setting its own.",
+    "account_identity_confusion": "Canonicalise an email address once, at one place (case, Unicode compatibility form, IDNA, trailing dot), store the canonical form under a unique constraint, and look up accounts for login, reset and session binding by that same canonical form; refuse a registration whose canonical form already exists instead of updating that account.",
+    "ldap_injection": "Never build LDAP filters by string concatenation: escape every user value with RFC 4515 filter escaping (\\2a, \\28, \\29, \\5c, \\00) or use the directory library's filter builder, and enforce authorization outside the filter.",
+    "xpath_injection": "Never concatenate user input into XPath expressions: use parameterised XPath (variable resolvers / precompiled expressions with bound variables) or select in code, and validate the value against an allowlist.",
+    "query_language_injection": "Never splice user values into query-language expressions (JSONPath, JMESPath, OData $filter, Lucene, Cypher): use bound parameters or a query-builder API, map user options to server-owned predicates, escape values for the grammar when no binding exists, and enforce authorization outside the search expression.",
+    "otp_reuse": "Mark a one-time code used in the same transaction that accepts it (store the last accepted TOTP step per account and refuse any code from that step or an earlier one), so a code completes the second factor once, also under concurrent submissions.",
+    "refresh_token_reuse": "Rotate refresh tokens atomically (a compare-and-swap on the stored token) and treat a rotated token presented again as theft: refuse it and revoke the whole token family, as the OAuth 2.0 Security BCP describes.",
+    "workflow_circumvention": "Enforce every workflow transition server-side from the object's stored state: check that each prerequisite step (payment, approval, verification) is complete, that a once-only step has not already run (an idempotency key or a state check inside the same transaction), and that the caller owns the object, before the transition is applied.",
+    "lost_update": "Enforce the version on every update: require If-Match (answer 428 when it is missing) or the version field, compare it with the stored version inside the same transaction as the write (UPDATE ... WHERE id = ? AND version = ?), answer 412 or 409 when it does not match, and bump the version on every successful write.",
+    "prototype_pollution": "Never merge client JSON into objects with a recursive merge that follows __proto__, constructor or prototype keys: drop those keys, merge into Object.create(null) or a Map, validate against a schema, and consider Object.freeze(Object.prototype) at startup.",
     "session_expiry": "Give every session token an expiry: set an exp claim on issued JWTs (with a short lifetime and a refresh flow), and reject tokens without one server-side.",
     "reset_token": "Generate password-reset/session tokens from a cryptographically secure RNG with at least 128 bits of entropy; never derive them from a timestamp, user id, email, or a sequential counter, and expire them after a short single use.",
     "dom_xss": "Never pass client-side sources (location.hash/.search, document.referrer, postMessage data) into a dangerous sink (innerHTML, document.write, eval, jQuery .html()); use textContent or a sanitizer (e.g. DOMPurify) and treat all URL/DOM input as untrusted in client JS.",
@@ -407,7 +419,8 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
                               gate_uncorroborated_catchall: bool = False,
                               engagement_id: str | None = None,
                               captured_principal: str | None = None,
-                              scanner_overlap_appendix: bool = False) -> str:
+                              scanner_overlap_appendix: bool = False,
+                              severity_options=None) -> str:
     """
     Build a submission-ready Markdown report from store.all_host_findings()
     -shaped dicts (or anything with the same keys). Chain hypotheses
@@ -455,6 +468,10 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
     a counted appendix at the end, unless a recorded proof shows impact
     (scanner_overlap.is_proven_exception, e.g. a credentialed CORS read). Nothing
     is dropped. SHIPPED OFF (False): the report is byte-for-byte unchanged.
+
+    `severity_options` (severity_calibration.Options): the CVSS vector and basis
+    (reporting.cvss) and the calibrated label or the CVSS band (reporting.severity_calibration)
+    of each finding. None (the default) renders neither.
     """
     from harness.confirmation_gate import (
         should_quarantine_as_lead, is_low_confidence_generic_guess,
@@ -602,7 +619,7 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
                 lines.append("### Confirmed Exploits")
                 lines.append("")
             for f in confirmed_exploits:
-                lines.extend(_render_finding(f, recon_map))
+                lines.extend(_render_finding(f, recon_map, severity_options))
         if confirmed_observations:
             lines.append("### Confirmed Observations")
             lines.append("")
@@ -610,7 +627,7 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
                         "findings, but not live-exploited the way the findings above were._")
             lines.append("")
             for f in confirmed_observations:
-                lines.extend(_render_finding(f, recon_map))
+                lines.extend(_render_finding(f, recon_map, severity_options))
 
     if tool_reported:
         lines.append("## Tool-Reported Findings (not reproduced)")
@@ -620,7 +637,7 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
                      "before reporting it._")
         lines.append("")
         for f in tool_reported:
-            lines.extend(_render_finding(f, recon_map))
+            lines.extend(_render_finding(f, recon_map, severity_options))
 
     if unconfirmed:
         lines.append("## Unconfirmed Findings")
@@ -629,7 +646,7 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
                      "them in a submission._")
         lines.append("")
         for f in unconfirmed:
-            lines.extend(_render_finding(f, recon_map))
+            lines.extend(_render_finding(f, recon_map, severity_options))
 
     if chains:
         lines.append("## Potential Attack Chains")
@@ -665,7 +682,7 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
                      "as real findings._")
         lines.append("")
         for f in leads_bucket:
-            lines.extend(_render_finding(f, recon_map))
+            lines.extend(_render_finding(f, recon_map, severity_options))
 
     if not individual and not chains and not leads_bucket and not appendix:
         lines.append("_No findings recorded for this host._")
@@ -797,7 +814,8 @@ _VERIFICATION_BADGE = {
 }
 
 
-def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None) -> list[str]:
+def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None,
+                    severity_options=None) -> list[str]:
     # R03: this Markdown path did not share issues.py's redaction (redact/
     # redact_url) with the structured issue-export path -- a captured
     # ?token=... query string or an Authorization/Cookie-shaped value quoted
@@ -855,6 +873,15 @@ def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None
     elif f.duplicate_count > 1:
         lines.append(f"**Also observed on {f.duplicate_count - 1} other instance(s)** of this endpoint "
                      f"family (same class, different object id) -- collapsed into this one finding.")
+    # cwe-ids: the CWE of the harness's class reading of the label (issues.issue_class),
+    # never a model-written CWE; an unmapped class shows none.
+    from harness import cwe_ids
+    cwe = cwe_ids.cwe_for_class(issues.issue_class(f.vulnerability_class))
+    if cwe is not None:
+        lines.append(f"**CWE:** [{cwe.id}]({cwe.url}) {cwe.name}")
+    # cvss-calibration: harness facts only (severity_calibration); [] when off.
+    lines.extend(__import__("harness.severity_calibration", fromlist=["report_lines"]).report_lines(
+        vars(f), severity_options))
     if f.owasp_category:
         lines.append(f"**OWASP category:** {f.owasp_category}")
     if len(f.principals) > 1:
@@ -961,7 +988,7 @@ def generate_report_for_host(url: str, effort_ledger: EffortLedger | None = None
     The gates only re-bucket a finding to "leads", never drop it, so an
     opt-in never loses recall.
     """
-    from harness import store
+    from harness import severity_calibration, store
     findings = store.all_host_findings(url, engagement_id=engagement_id, captured_principal=captured_principal,
                                        include_chains=True)
     all_including_suppressed = store.all_host_findings(url, include_suppressed=True, engagement_id=engagement_id,
@@ -978,17 +1005,20 @@ def generate_report_for_host(url: str, effort_ledger: EffortLedger | None = None
         engagement_id=engagement_id,
         captured_principal=captured_principal,
         scanner_overlap_appendix=bool(reporting.get("scanner_overlap_appendix", False)),
+        severity_options=severity_calibration.options_from_config(config),
     )
     from harness import access_matrix, app_map, run_handoff
-    # HU-1 / HU-5 / HU-3: each section is "" unless its report option is on.
+    # HU-1 / HU-5 / HU-3: each section is "" unless its report option is on. G1: the
+    # guardrail section is on by default (reporting.guardrail_section; text only).
     return (report
+            + run_handoff.guardrail_report_section(host, config)
             + access_matrix.report_section(host, config=config, engagement_id=engagement_id)
             + run_handoff.report_section(host, config)
             + app_map.report_section(host, config=config, engagement_id=engagement_id))
 
 
 def issue_exports(findings: list[dict], proofs_by_case: dict | None = None,
-                   merges: dict[str, str] | None = None) -> list[dict]:
+                   merges: dict[str, str] | None = None, severity_options=None) -> list[dict]:
     """Group store-shaped findings into stable issues and render each as a
     reproducible, secret-free export (T06). This is the machine-readable
     counterpart to the Markdown report: it keeps EVERY affected case/instance
@@ -998,12 +1028,19 @@ def issue_exports(findings: list[dict], proofs_by_case: dict | None = None,
     `merges` (P1.8), when given, applies operator-declared REVERSIBLE
     root-cause merges on top of the automatic grouping -- see
     issues.apply_merge_overrides. Omitted/empty -> unchanged automatic
-    grouping, exactly as before this parameter existed."""
+    grouping, exactly as before this parameter existed.
+
+    `severity_options` (severity_calibration.Options, cvss-calibration): adds the CVSS
+    and calibration fields from each issue's best member. None adds nothing."""
     from harness import issues
     grouped = issues.group_findings_into_issues(findings)
     if merges:
         grouped = issues.apply_merge_overrides(grouped, merges)
-    return [issues.export_issue(i, proofs_by_case=proofs_by_case) for i in grouped]
+    from harness.severity_calibration import export_fields
+    exports = [issues.export_issue(i, proofs_by_case=proofs_by_case) for i in grouped]
+    for issue, exp in zip(grouped, exports):
+        exp.update(export_fields(issue.best_member, exp, severity_options))
+    return exports
 
 
 def _demoted_by_reporting_gates(finding: dict, reporting: dict) -> bool:
@@ -1083,10 +1120,12 @@ def export_issues_for_host(url: str, *, config: dict | None = None, engagement_i
     # Legacy host-wide overrides have no engagement authority.
     merges = store.all_issue_merges(store.host_of(url)) if not engagement_id else {}
     from harness import writeups   # HU-6: no-op unless writeups.export_markdown is on
-    exports = issue_exports(findings, proofs_by_case=proofs_by_case, merges=merges)
+    options = __import__("harness.severity_calibration", fromlist=["x"]).options_from_config(config)
+    exports = issue_exports(findings, proofs_by_case=proofs_by_case, merges=merges, severity_options=options)
     if appendix_rows:
         from harness import scanner_overlap
-        for exp in issue_exports(appendix_rows, proofs_by_case=proofs_by_case, merges=merges):
+        for exp in issue_exports(appendix_rows, proofs_by_case=proofs_by_case, merges=merges,
+                                 severity_options=options):
             exp["report_section"] = SCANNER_APPENDIX_SECTION
             exp["scanner_overlap_class"] = scanner_overlap.overlap_class(exp) or "other"
             exports.append(exp)

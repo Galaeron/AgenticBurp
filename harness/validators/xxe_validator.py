@@ -24,7 +24,7 @@ from urllib.parse import urlsplit
 import httpx
 
 import harness.collaborator as _collab
-from harness import global_throttle
+from harness import global_throttle, guardrails
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult
@@ -176,13 +176,15 @@ class XxeValidator(Validator):
         this validator's class only for a finding of that class."""
         return Validator.applies(self, finding, exchange)
 
-    def _skip(self, why: str) -> ValidationResult:
-        return ValidationResult(self.name, "skipped", "xxe", summary=why)
+    def _skip(self, why: str, guardrail=None) -> ValidationResult:
+        return ValidationResult(self.name, "skipped", "xxe", summary=why,
+                                guardrail=guardrail.to_dict() if guardrail else None)
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         from harness.scope_lock import host_in_scope
         if self.allowed_hosts and not host_in_scope(exchange.url, self.allowed_hosts, active_mode=True):
-            return self._skip("target origin is out of scope")
+            return self._skip("target origin is out of scope",
+                              guardrails.make("scope", reason="target origin is out of scope"))
         multipart = None if _looks_xml(exchange) else multipart_xml_part(exchange)
         if multipart is None and not _looks_xml(exchange):
             return self._skip("endpoint does not take XML (no XML body or XML-bearing multipart "
@@ -214,8 +216,9 @@ class XxeValidator(Validator):
                 resp = await client.request(
                     method, exchange.url, headers=headers,
                     content=document(_inject_file_entity))
-        except SafetyGateBlocked:
-            return self._skip("mutating XML replay not authorized (set validators.allow_mutating_replay)")
+        except SafetyGateBlocked as e:
+            return self._skip("mutating XML replay not authorized (set validators.allow_mutating_replay)",
+                              guardrails.from_authorization(e.decision))
         except httpx.HTTPError as e:
             return ValidationResult(self.name, "error", "xxe", summary=f"request failed: {e.__class__.__name__}")
         if _PASSWD_SIG.search(resp.text or ""):
@@ -233,7 +236,12 @@ class XxeValidator(Validator):
         # 2) Out-of-band proof: catches BLIND XXE (no reflection) via a collaborator.
         if not self.oob_callbacks_enabled:
             return ValidationResult(self.name, "inconclusive", "xxe",
-                                    summary="Check incomplete: callback probes disabled by policy")
+                                    summary="Check incomplete: callback probes disabled by policy",
+                                    guardrail=guardrails.make(
+                                        "callbacks_disabled",
+                                        reason="callback probes are disabled by policy",
+                                        consequence="opens a callback listener and sends the "
+                                                    "out-of-band XXE probe").to_dict())
         collab = self.collab()
         if collab is None:
             return ValidationResult(self.name, "inconclusive", "xxe",
@@ -248,8 +256,9 @@ class XxeValidator(Validator):
                 callback = collab.url(token)
                 await client.request(method, exchange.url, headers=headers,
                                      content=document(lambda _xml: _payload(callback)))
-        except SafetyGateBlocked:
-            return self._skip("mutating XML replay not authorized (set validators.allow_mutating_replay)")
+        except SafetyGateBlocked as e:
+            return self._skip("mutating XML replay not authorized (set validators.allow_mutating_replay)",
+                              guardrails.from_authorization(e.decision))
         except httpx.HTTPError as e:
             return ValidationResult(self.name, "error", "xxe", summary=f"request failed: {e.__class__.__name__}")
         if await collab.wait_for_hit(token, timeout=self.timeout):

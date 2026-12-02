@@ -434,6 +434,31 @@ class LiveLegVerificationTest(EvidenceCase):
         self._observe(res)
         self.assertNotEqual(res.status, "confirmed")
         self._assert_controlled_negative(res)
+        # a2: held only because F1 (new id in, old id denied) and F2 (made-up id
+        # replaced by a fresh one, made-up id denied) both held.
+        self.assertEqual(res.control_outcome, "control_held", res.summary)
+
+    @evidence_for(**cm.caller_evidence("fixation_old_id_confirm"))
+    def test_auth_session_fixation_confirms_old_id_kept_after_rotation(self):
+        # F1: the login issues a new sid but leaves the planted one logged in.
+        v = AuthSequenceValidator(allowed_hosts=["127.0.0.1"])
+        ex = self._auth_exchange("/auth/login-rotate-keep-old", '{"username": "alice", "password": "x"}')
+        res = self._run_ex(v, ex, "session_fixation")
+        self._observe(res)
+        self.assertEqual(res.status, "confirmed", f"F1 missed an old id kept after rotation: {res.summary}")
+        self.assertTrue(res.summary.startswith("Session fixation confirmed"), res.summary)
+        self.assertIn("old pre-login id was not invalidated", res.summary)
+
+    def test_auth_session_fixation_rotation_without_positive_control_is_not_held(self):
+        # F1: rotation seen, but no probe page shows the new id authenticated, so the
+        # old id's refusal proves nothing: not confirmed and NOT a held control.
+        v = AuthSequenceValidator(allowed_hosts=["127.0.0.1"])
+        ex = self._auth_exchange("/auth/login-rotate-nopage", '{"username": "alice", "password": "x"}')
+        res = self._run_ex(v, ex, "session_fixation")
+        self._observe(res)
+        self.assertEqual(res.status, "not_confirmed", res.summary)
+        self.assertEqual(res.control_outcome, "", res.summary)
+        self.assertIn("could not be shown", res.summary)
 
     @evidence_for(**cm.caller_evidence("weakpw_confirm"))
     def test_auth_weak_password_confirms(self):

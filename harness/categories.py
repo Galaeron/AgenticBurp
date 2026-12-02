@@ -49,6 +49,30 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     "session_expiry",
     # R11-8 (b): a token issued before a password change still works after it.
     "session_after_password_change",
+    # SAML SP accepts an unsigned or altered assertion (WSTG-ATHN-12, CWE-347).
+    "saml_signature_bypass",
+    # Server-side prototype pollution (CWE-1321, WSTG-INJT-22).
+    "prototype_pollution",
+    # JNDI lookup injection (Log4Shell class, CWE-917): jndi_injection_validator.
+    "jndi_injection",
+    # Two non-identical email addresses select one account (CWE-289, WSTG-IDNT-02).
+    "account_identity_confusion",
+    # Query-language injection (query_injection_validator): LDAP filters (CWE-90,
+    # WSTG-INJT-06), XPath (CWE-643, WSTG-INJT-09), and JSONPath/OData/Lucene/Cypher
+    # (CWE-943, AV-QLI-01).
+    "ldap_injection", "xpath_injection", "query_language_injection",
+    # A back end takes the caller's identity from a request header (X-User-Id ...)
+    # over its credential (CWE-290; authz_reads_validator, AV-ATHN-HDR-01).
+    "header_identity_trust",
+    # A declared workflow's step skipped, repeated or done by another principal and the
+    # end state still reached (CWE-841, WSTG-BUSL-06): workflow_misuse_validator.
+    "workflow_circumvention",
+    # One TOTP code completing the second factor twice (CWE-294) and a rotated refresh
+    # token accepted again (CWE-613): one_time_credential_validator (race-unique-otc).
+    "otp_reuse", "refresh_token_reuse",
+    # A write with a stale version token (If-Match / version field) accepted: the
+    # optimistic lock is not enforced (CWE-362, AV-BUSL-LOCK-01): optimistic_lock_validator.
+    "lost_update",
 )
 
 # Deliberately generous but not promiscuous: each entry is a phrase an
@@ -63,6 +87,9 @@ _SYNONYMS: dict[str, str] = {
     "idor": "idor", "insecure direct object reference": "idor",
     "insecure direct object references": "idor", "broken object level authorization": "idor",
     "bola": "idor", "object level authorization": "idor",
+    # graphql-authz-20261201 (WSTG-APIT-99 row's specific classes).
+    "graphql idor": "idor", "graphql_idor": "idor", "graphql bola": "idor", "graphql_bola": "idor",
+    "graphql object level authorization": "idor", "graphql_object_level_authorization": "idor",
     "ssrf": "ssrf", "server-side request forgery": "ssrf", "server side request forgery": "ssrf",
     "auth": "auth", "authentication": "auth", "broken authentication": "auth",
     "session management": "auth", "broken session management": "auth",
@@ -217,6 +244,71 @@ _SYNONYMS: dict[str, str] = {
     "sessions not invalidated on password change": "session_after_password_change",
     "session not invalidated after password change": "session_after_password_change",
     "token valid after password change": "session_after_password_change",
+    "saml_signature_bypass": "saml_signature_bypass", "saml signature bypass": "saml_signature_bypass",
+    "saml signature not verified": "saml_signature_bypass",
+    "saml signature wrapping": "saml_signature_bypass",
+    "unsigned saml assertion": "saml_signature_bypass",
+    "saml assertion signature bypass": "saml_signature_bypass",
+    "prototype_pollution": "prototype_pollution", "prototype pollution": "prototype_pollution",
+    "server-side prototype pollution": "prototype_pollution",
+    "server side prototype pollution": "prototype_pollution",
+    "server_side_prototype_pollution": "prototype_pollution",
+    "proto pollution": "prototype_pollution", "__proto__ pollution": "prototype_pollution",
+    "object prototype pollution": "prototype_pollution",
+    "jndi_injection": "jndi_injection", "jndi injection": "jndi_injection",
+    "jndi lookup injection": "jndi_injection", "jndi_lookup_injection": "jndi_injection",
+    "log4shell": "jndi_injection", "log4j injection": "jndi_injection",
+    "log4j jndi injection": "jndi_injection", "cve-2021-44228": "jndi_injection",
+    "account_identity_confusion": "account_identity_confusion",
+    "account identity confusion": "account_identity_confusion",
+    "email identity drift": "account_identity_confusion",
+    "account identity drift": "account_identity_confusion",
+    "email normalization account takeover": "account_identity_confusion",
+    "email normalisation account takeover": "account_identity_confusion",
+    "duplicate account by email equivalence": "account_identity_confusion",
+    "header_identity_trust": "header_identity_trust",
+    "header identity trust": "header_identity_trust",
+    "identity header trust": "header_identity_trust",
+    "header_identity": "header_identity_trust", "header-based identity": "header_identity_trust",
+    "header based identity": "header_identity_trust",
+    "gateway header trust": "header_identity_trust",
+    "trusted identity header": "header_identity_trust", "x-user-id trust": "header_identity_trust",
+    "identity from request header": "header_identity_trust",
+    "ldap_injection": "ldap_injection", "ldap injection": "ldap_injection",
+    "ldap filter injection": "ldap_injection", "ldap_filter_injection": "ldap_injection",
+    "xpath_injection": "xpath_injection", "xpath injection": "xpath_injection",
+    "query_language_injection": "query_language_injection",
+    "query language injection": "query_language_injection",
+    "query-language injection": "query_language_injection",
+    "jsonpath injection": "query_language_injection",
+    "jmespath injection": "query_language_injection",
+    "odata injection": "query_language_injection",
+    "odata filter injection": "query_language_injection",
+    "lucene injection": "query_language_injection",
+    "lucene query injection": "query_language_injection",
+    "cypher injection": "query_language_injection",
+    "filter expression injection": "query_language_injection",
+    "workflow_circumvention": "workflow_circumvention",
+    "workflow circumvention": "workflow_circumvention",
+    "circumvention of work flows": "workflow_circumvention",
+    "workflow bypass": "workflow_circumvention", "workflow_bypass": "workflow_circumvention",
+    "workflow step skip": "workflow_circumvention", "step skipping": "workflow_circumvention",
+    "improper enforcement of behavioral workflow": "workflow_circumvention",
+    # race-unique-otc-20261201: R2 is a race_condition (uniqueness checked in code, not
+    # by an index); R3's two one-time credential classes.
+    "uniqueness_race": "race_condition", "uniqueness race": "race_condition",
+    "unique constraint race": "race_condition", "duplicate creation race": "race_condition",
+    "otp_reuse": "otp_reuse", "otp reuse": "otp_reuse", "totp reuse": "otp_reuse",
+    "totp_reuse": "otp_reuse", "otp replay": "otp_reuse", "one-time password reuse": "otp_reuse",
+    "one time password reuse": "otp_reuse", "2fa code reuse": "otp_reuse",
+    "refresh_token_reuse": "refresh_token_reuse", "refresh token reuse": "refresh_token_reuse",
+    "refresh token replay": "refresh_token_reuse",
+    "rotated refresh token reuse": "refresh_token_reuse",
+    "lost_update": "lost_update", "lost update": "lost_update",
+    "optimistic_lock_bypass": "lost_update", "optimistic lock bypass": "lost_update",
+    "unenforced optimistic locking": "lost_update", "optimistic locking": "lost_update",
+    "missing optimistic locking": "lost_update", "stale version write": "lost_update",
+    "concurrent update overwrite": "lost_update",
     "behavioral anomaly": "anomaly", "suspicious behavior": "anomaly",
 }
 

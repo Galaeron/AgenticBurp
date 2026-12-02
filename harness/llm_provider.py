@@ -121,8 +121,19 @@ def build_provider(role_config: dict, *, ollama_client: OllamaClient) -> Provide
     provider_name = str((role_config or {}).get("provider", "ollama") or "ollama").lower()
 
     if provider_name == "ollama":
+        # The client records its own calls (ollama.record), so no wrapper here.
         return OllamaProvider(ollama_client)
+    provider = _build_remote(provider_name, role_config)
+    # ollama.record covers a remote role too: its calls never pass OllamaClient,
+    # so the client's recorder (None when recording is off) wraps the provider.
+    from harness.llm_recorder import Recorder, RecordingProvider
+    recorder = getattr(ollama_client, "recorder", None)
+    if isinstance(recorder, Recorder):
+        return RecordingProvider(provider, recorder)
+    return provider
 
+
+def _build_remote(provider_name: str, role_config: dict) -> Provider:
     if provider_name == "openai":
         from harness.openai_provider import OpenAiProvider
         api_key = _require_env("OPENAI_API_KEY", "openai")

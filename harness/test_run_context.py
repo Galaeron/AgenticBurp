@@ -338,8 +338,10 @@ class CookieAndRedirectTests(unittest.TestCase):
 
     def test_cookies_do_not_cross_sessions(self):
         ctx = _ctx()
-        ctx.sessions.register("s1", "alice", allowed_origins=[self.srv.base])
-        ctx.sessions.register("s2", "bob", allowed_origins=[self.srv.base])
+        # Identities carry a credential: a credential-less session is the anonymous
+        # principal, which keeps no cookie past a send (run_context_cookies).
+        ctx.sessions.register("s1", "alice", {"Authorization": "Bearer a"}, allowed_origins=[self.srv.base])
+        ctx.sessions.register("s2", "bob", {"Authorization": "Bearer b"}, allowed_origins=[self.srv.base])
 
         async def scenario():
             ex = ctx.executor()

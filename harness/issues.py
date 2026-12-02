@@ -598,8 +598,7 @@ def issue_class(vulnerability_class: str) -> str:
     return finding_class(vulnerability_class)
 
 
-from harness.categories import CANONICAL_CATEGORIES as _CANONICAL_CATEGORIES  # noqa: E402
-from harness.categories import GROUPING_CLASSES as _GROUPING_CLASSES  # noqa: E402
+from harness.categories import CANONICAL_CATEGORIES as _CANONICAL_CATEGORIES, GROUPING_CLASSES as _GROUPING_CLASSES  # noqa: E402,E501
 
 # Classes that name one issue on (host, family, method, class, boundary) by themselves.
 _CANONICAL_SET = frozenset(_CANONICAL_CATEGORIES) | frozenset(_GROUPING_CLASSES)
@@ -709,21 +708,21 @@ ROOT_CAUSE_MECHANISMS: dict[str, tuple[str, ...]] = {
     "filter_bypass_validator": ("path_traversal",), "open_redirect": ("open_redirect",),
     "file_upload": ("file_upload",), "header_injection_validator": ("header_injection",),
     "browser_xss": ("xss",), "stored_xss": ("xss",), "dom_xss": ("dom_xss",),
-    "deserialization_validator": ("deserialization",),
-    "deserialization_oob": ("deserialization",),
+    "deserialization_validator": ("deserialization",), "prototype_pollution": ("prototype_pollution",),
+    "deserialization_oob": ("deserialization",), "web_cache_poisoning_validator": ("web_cache_poisoning",),
+    "query_injection": ("ldap_injection", "xpath_injection", "query_language_injection"),
     "http_request_smuggling_validator": ("http_request_smuggling",),
-    "web_cache_poisoning_validator": ("web_cache_poisoning",),
     # Access control and business rules.
-    "cross_identity": ("idor", "bfla"), "idor_read": ("idor",),
+    "cross_identity": ("idor", "bfla"), "idor_read": ("idor",), "authz_reads": ("header_identity_trust", "idor", "info_disclosure"), "graphql_authz": ("idor",),
     "write_integrity": ("business_logic", "idor", "bfla", "api_security"),
-    "client_trust": ("business_logic",), "business_flow": ("business_logic",),
+    "client_trust": ("business_logic",), "business_flow": ("business_logic",), "workflow_misuse": ("workflow_circumvention",), "optimistic_lock": ("lost_update",),
     "csrf": ("csrf",), "rate_limit": ("rate_limit",), "verb_tamper": ("misconfig",),
-    "race_condition_validator": ("race_condition", "toctou"), "toctou": ("toctou",),
+    "race_condition_validator": ("race_condition", "toctou"), "uniqueness_race": ("race_condition",), "one_time_credential": ("otp_reuse", "refresh_token_reuse"), "toctou": ("toctou",),
     # Session and token policy.
     "jwt_forge": ("jwt",), "password_change_session": ("session_after_password_change",),
     "auth_sequence": ("auth", "session_fixation", "session_timeout", "session_expiry"),
-    "reset_token": ("reset_token",), "oauth_validator": ("oauth",),
-    "websocket_validator": ("websocket",),
+    "reset_token": ("reset_token",), "oauth_validator": ("oauth",), "saml_signature": ("saml_signature_bypass",),
+    "websocket_validator": ("websocket",), "identity_drift": ("account_identity_confusion",),
     # Exposure.
     "api_security_validator": ("api_security",),
     "metrics_exposure_validator": ("metrics_exposure",),
@@ -1067,6 +1066,7 @@ def export_issue(issue: Issue, *, proofs_by_case: dict | None = None) -> dict:
         "title": f"{issue.vulnerability_class} on {redact_url(issue.host)}{issue.endpoint_family or '/'}"
                  + (f" [{issue.affected_input}]" if issue.affected_input else ""),
         "vulnerability_class": issue.vulnerability_class,
+        **__import__("harness.cwe_ids", fromlist=["cwe_fields"]).cwe_fields(issue.vulnerability_class),  # by class
         "severity": issue.severity,
         "confidence": round(issue.confidence, 3),
         "confirmed": confirmed,

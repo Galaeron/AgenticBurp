@@ -288,6 +288,14 @@ _PYTHON_ONLY: tuple[CapabilityOwnership, ...] = (
     _python_only("deserialization_oob", "deserialization_oob",
                  note="ACTIVE pickle OOB-beacon leg (proves code execution). Distinct from the "
                       "passive 'deserialization_format' capability above, which IS dual-plane."),
+    _python_only("jndi_injection", "jndi_injection",
+                 note="ACTIVE DNS-only JNDI lookup leg (Log4Shell class, CWE-917): the "
+                      "collaborator's UDP recorder confirms the attempt token; no Java case."),
+    _python_only("query_language_injection", "query_injection",
+                 note="ACTIVE balanced true/false matrix per scalar input (JSONPath, XPath, "
+                      "OData, LDAP, Lucene, Cypher) judged on record identities, with a "
+                      "syntax-inert twin as the held control (query_injection_validator.py; "
+                      "WSTG-INJT-06, -09, AV-QLI-01). No Java case."),
     _python_only("weak_password_policy", "auth_sequence",
                  note="One of AuthSequenceValidator's dispatched classes; no Java case."),
     _python_only("username_enumeration", "auth_sequence",
@@ -334,6 +342,64 @@ _PYTHON_ONLY: tuple[CapabilityOwnership, ...] = (
                  note="R11-8(b) AV-PWCHANGE-01: a token that survives its own password change, "
                       "with the password restored; needs mutating replay and a ceiling >= 2 "
                       "(password_change_validator.py). No Java case."),
+    _python_only("saml_signature", "saml_signature",
+                 note="WSTG-ATHN-12 leg: a captured SAMLResponse posted unsigned and altered, "
+                      "judged by an authenticated read against the original and a broken "
+                      "assertion; needs mutating replay and a ceiling >= 4 "
+                      "(saml_signature_validator.py). No Java case."),
+    _python_only("prototype_pollution", "prototype_pollution",
+                 note="WSTG-INJT-22 / CWE-1321: a formatting-only __proto__ then "
+                      "constructor.prototype probe with an inert-key control, each set back "
+                      "in the same attempt; needs mutating replay and a ceiling >= 5 "
+                      "(prototype_pollution_validator.py). No Java case."),
+    _python_only("workflow_misuse", "workflow_misuse",
+                 note="AV-BUSL-WORKFLOW-01 / CWE-841 (WSTG-BUSL-06, BUSL-05): skip, repeat and "
+                      "switch-principal variants of a declared workflow's misuse block behind a "
+                      "positive and a prefix control, judged on its end-state or counter read; "
+                      "needs mutating replay and an explicit per-case ceiling "
+                      "(workflow_misuse_validator.py). No Java case."),
+    _python_only("identity_drift", "identity_drift",
+                 note="WSTG-IDNT-02 / CWE-289: login lookups with bounded address variants, "
+                      "then registration collisions on a run-owned identity behind a positive "
+                      "control; needs mutating replay, a ceiling >= 2 and an operator-listed "
+                      "mail domain (identity_drift_validator.py). No Java case."),
+    _python_only("header_identity_trust", "authz_reads",
+                 note="AV-ATHN-HDR-01 / CWE-290 (with hidden owner filters and expansion "
+                      "parameters, CWE-639 / CWE-200): GET-only reads judged by who owns what "
+                      "comes back, behind own-id and made-up-id controls; off by default "
+                      "(authz_reads_validator.py). No Java case."),
+    _python_only("hidden_owner_filter", "authz_reads",
+                 note="AV-ATHZ-FILTER-01 / CWE-639 (owner answer 16): an owner parameter set to "
+                      "another identity's account id on A's collection read, judged by who owns "
+                      "the added records behind own-id, made-up-id and anonymous controls; off "
+                      "by default (authz_reads_validator.py). No Java case."),
+    _python_only("expansion_parameter", "authz_reads",
+                 note="AV-ATHZ-EXPAND-01 / CWE-639, CWE-200 (owner answer 16): expansion "
+                      "parameters on A's own read, judged by another account's nested record or "
+                      "a new unmasked credential field; off by default "
+                      "(authz_reads_validator.py). No Java case."),
+    _python_only("graphql_object_authorization", "graphql_authz",
+                 note="WSTG-APIT-99 / CWE-639: a captured GraphQL query replayed as another "
+                      "identity, its id argument swapped (relay ids re-encoded) and own and "
+                      "foreign ids batched as aliases, judged by the cross_identity / idor_read "
+                      "rules and the ledger; query operations only, off by default "
+                      "(graphql_authz_validator.py). No Java case."),
+    _python_only("uniqueness_race", "uniqueness_race",
+                 note="AV-RACE-UNIQUE-01 / CWE-362 (WSTG-BUSL-05): N identical creates with one "
+                      "fresh unique value sent together, behind a sequential-duplicate control, "
+                      "every object deleted and verified gone; needs mutating replay, an explicit "
+                      "ceiling and max_burst_size >= 2 (uniqueness_race_validator.py). No Java case."),
+    _python_only("one_time_credential", "one_time_credential",
+                 note="AV-OTP-REUSE-01 / CWE-294 and AV-REFRESH-REUSE-01 / CWE-613: a TOTP code or "
+                      "a rotated refresh token presented again, in sequence and concurrently, on a "
+                      "run-owned identity, judged by an authenticated read; needs mutating replay "
+                      "and an explicit ceiling (one_time_credential_validator.py). No Java case."),
+    _python_only("optimistic_lock", "optimistic_lock",
+                 note="AV-BUSL-LOCK-01 / CWE-362: a captured versioned PUT/PATCH (If-Match or a "
+                      "version field) re-sent with the superseded version behind a positive "
+                      "control, judged on the read-back, then restored and verified; off by "
+                      "default, needs mutating replay and a ceiling >= 3 "
+                      "(optimistic_lock_validator.py). No Java case."),
 )
 
 CAPABILITY_MATRIX: dict[str, CapabilityOwnership] = {

@@ -11,10 +11,11 @@ import dataclasses
 from harness.coverage_model_cells import Phase
 from harness.coverage_model_checks import (
     Check, ExternalRef, _accepts_body, _accepts_create, _accepts_input, _accepts_xml,
-    _always_applicable, _flow_shape, _has_auth_endpoint, _has_auth_endpoint_or_lookup,
+    _always_applicable, _any_request, _declared_workflow_only, _flow_shape, _has_unique_create,
+    _is_refresh_grant, _is_second_factor_submit, _has_auth_endpoint, _has_auth_endpoint_or_lookup,
     _has_client_value_field, _has_denied_role, _has_file_path_segment, _has_oauth_params,
-    _has_url_param, _is_authed, _is_authed_get, _is_file_upload_write, _is_get, _is_object_scoped,
-    _is_websocket_endpoint, _issues_session_cookie,
+    _has_url_param, _is_authed, _is_authed_get, _is_authed_self_read, _is_authed_collection_read, _is_authed_read, _is_graphql_endpoint, _is_file_upload_write, _is_get, _is_object_scoped,
+    _is_object_update, _is_registration, _is_saml_acs, _is_websocket_endpoint, _issues_session_cookie,
 )
 
 
@@ -133,7 +134,9 @@ CHECK_CATALOG: tuple[Check, ...] = (
     # access-control free-text words, which resolve through specific_classes too.
     Check("WSTG-ATHZ-04", "IDOR / Broken Object-Level Authorization", Phase.ENDPOINT,
           "idor", _is_object_scoped, "cross_identity",
-          "Test access to other users' objects by varying identifiers",
+          "Test access to other users' objects by varying identifiers: swap the id; with "
+          "validators.authz_reads id variants also duplicate it (own and foreign, both "
+          "orders), send it as id[] / id[0] and retype a JSON-ish value",
           "Insecure direct object references (IDOR)",
           specific_classes=(
               "idor", "bola", "broken object level authorization",
@@ -180,6 +183,21 @@ CHECK_CATALOG: tuple[Check, ...] = (
     # or MFA, so both carry "auth" like ATHN-04/07. The coverage driver passes that
     # class to the leg, which routes bare "auth" to no check; a narrower synonym in
     # categories.py is the follow-up that lets the driver fire these legs.
+    # identity-drift-20261130: two non-identical email addresses select one account. On a
+    # run-owned identity only: login lookups with bounded address variants, then the run's
+    # own captured registration replayed with each variant behind a positive control.
+    Check("WSTG-IDNT-02", "User registration (email identity uniqueness)", Phase.ENDPOINT,
+          "account_identity_confusion", _is_registration, "identity_drift",
+          "For a run-owned identity: log in with bounded variants of its address (case, "
+          "trailing dot, compatibility forms, IDNA labels) and its own password, then register "
+          "each variant with a fresh password after a fresh-address positive control; confirm "
+          "only when the variant logs in as the original principal, or the original login "
+          "stops selecting it, or selects it with the variant's password",
+          "Authentication vulnerabilities",
+          external_refs=(
+              ExternalRef("CWE", "CWE-289", "https://cwe.mitre.org/data/definitions/289.html",
+                          "Authentication Bypass by Alternate Name"),
+          )),
     Check("WSTG-IDNT-04", "Account enumeration", Phase.ENDPOINT,
           "auth", _has_auth_endpoint_or_lookup, "auth_sequence",
           "Test whether login/registration/reset responses distinguish existing from "
@@ -278,6 +296,25 @@ CHECK_CATALOG: tuple[Check, ...] = (
                           version="4.2"),
               ExternalRef("CWE", "CWE-613", "https://cwe.mitre.org/data/definitions/613.html",
                           "Insufficient Session Expiration"),
+          )),
+    # SAML signature acceptance: the captured assertion of the operator's own login,
+    # posted unsigned and with signed content altered, judged by an authenticated read
+    # against the original (must log in) and a broken assertion (must not).
+    Check("WSTG-ATHN-12", "SAML authentication (assertion signature acceptance)", Phase.ENDPOINT,
+          "saml_signature_bypass", _is_saml_acs, "saml_signature",
+          "Post the captured SAMLResponse unchanged (must log in), with its assertion removed "
+          "(must not), with every signature removed and with signed content altered; a "
+          "variant whose session reads an authenticated-only page as the captured account "
+          "confirms. The subject is never changed",
+          "Authentication vulnerabilities",
+          external_refs=(
+              ExternalRef("WSTG", "WSTG-ATHN-04",
+                          "https://owasp.org/www-project-web-security-testing-guide/latest/"
+                          "4-Web_Application_Security_Testing/04-Authentication_Testing/"
+                          "04-Testing_for_Bypassing_Authentication_Schema",
+                          "Testing for Bypassing Authentication Schema"),
+              ExternalRef("CWE", "CWE-347", "https://cwe.mitre.org/data/definitions/347.html",
+                          "Improper Verification of Cryptographic Signature"),
           )),
     # The file_upload leg uploads only a BENIGN disallowed-extension (.html) file and
     # checks it is stored and served back: BUSL-08 (unexpected file types). In
@@ -466,6 +503,28 @@ CHECK_CATALOG: tuple[Check, ...] = (
               "mass assignment", "mass_assignment", "mass assignment update",
               "mass_assignment_update",
           )),
+    # Server-side prototype pollution (CWE-1321): one formatting-only probe property
+    # (Object.prototype["json spaces"]) behind an inert-key control, set back in the
+    # same attempt; a write, so it needs allow_mutating_replay and a ceiling >= 3.
+    Check("WSTG-INJT-22", "Server-side prototype pollution", Phase.ENDPOINT,
+          "prototype_pollution", _accepts_body, "prototype_pollution",
+          "Send the captured JSON write with an inert key, then with __proto__ setting "
+          "\"json spaces\", then set it back to 0; confirm only when a JSON read is "
+          "indented by exactly the probe's width after the probe, not after the control, "
+          "and compact again after the revert.",
+          "Server-side prototype pollution",
+          external_refs=(
+              ExternalRef("CWE", "CWE-1321", "https://cwe.mitre.org/data/definitions/1321.html",
+                          "Improperly Controlled Modification of Object Prototype Attributes "
+                          "('Prototype Pollution')"),
+              ExternalRef("PortSwigger Academy", "",
+                          "https://portswigger.net/web-security/prototype-pollution/server-side",
+                          "Server-side prototype pollution"),
+          ),
+          specific_classes=(
+              "prototype_pollution", "prototype pollution", "server-side prototype pollution",
+              "server side prototype pollution", "server_side_prototype_pollution",
+          )),
     Check("WSTG-INJT-16", "HTTP request smuggling", Phase.ENDPOINT,
           "http_request_smuggling", _accepts_body, "http_request_smuggling",
           "Test CL/TE and TE/CL desync",
@@ -587,6 +646,134 @@ CHECK_CATALOG: tuple[Check, ...] = (
           "nosql", _accepts_input, "nosql",
           "Test for NoSQL query manipulation",
           "NoSQL injection"),
+    # Query-language injection (query_injection_validator): per scalar input, the
+    # captured value twice and a no-match value, then a balanced always-true and
+    # always-false pair per quote style, judged on the identities of the records
+    # returned, with a syntax-inert twin as the held control. One row per class.
+    Check("WSTG-INJT-06", "LDAP injection", Phase.PARAMETER,
+          "ldap_injection", _accepts_input, "query_injection",
+          "Send a paren-balanced presence-OR value and a negated-presence AND value in place "
+          "of a captured filter value; confirm only when the first returns records absent "
+          "from the value's own (stable) result set, the second returns a subset, the first "
+          "repeats, and the same value with its parentheses replaced by letters does not "
+          "broaden",
+          external_refs=(
+              ExternalRef("CWE", "CWE-90", "https://cwe.mitre.org/data/definitions/90.html",
+                          "Improper Neutralization of Special Elements used in an LDAP Query "
+                          "('LDAP Injection')"),
+          )),
+    Check("WSTG-INJT-09", "XPath injection", Phase.PARAMETER,
+          "xpath_injection", _accepts_input, "query_injection",
+          "Send a quote-closing `or p=p` value and an `and p!=p` value in each quote style in "
+          "place of a captured search value; confirm only when the first broadens the record "
+          "set, the second narrows it, the first repeats, and its quote-free twin does not "
+          "broaden",
+          external_refs=(
+              ExternalRef("CWE", "CWE-643", "https://cwe.mitre.org/data/definitions/643.html",
+                          "Improper Neutralization of Data within XPath Expressions "
+                          "('XPath Injection')"),
+          )),
+    # authz-reads-20261201: a back end that reads the caller's identity from a request
+    # header (X-User-Id ...) over its credential. Internal: WSTG has no sub-test for it;
+    # ATHN-04 (bypassing the authentication schema) is the closest, since the header
+    # replaces the credential, and its no-credential form is an authentication bypass.
+    Check("AV-ATHN-HDR-01", "Identity taken from a request header", Phase.ENDPOINT,
+          "header_identity_trust", _is_authed_self_read, "authz_reads",
+          "As A, send A's own self-scoped read with one identity header (X-User-Id, "
+          "X-Forwarded-User, X-Remote-User, X-Auth-User, X-Tenant-ID, X-Organization) set to "
+          "another identity B's observed or declared account id, with and without A's "
+          "credential; confirm only when the answer binds to B's account while the header "
+          "set to A's id answers as A and a made-up id answers as A or is refused",
+          external_refs=(
+              ExternalRef("WSTG", "WSTG-ATHN-04",
+                          "https://owasp.org/www-project-web-security-testing-guide/latest/"
+                          "4-Web_Application_Security_Testing/04-Authentication_Testing/"
+                          "04-Testing_for_Bypassing_Authentication_Schema",
+                          "Testing for Bypassing Authentication Schema"),
+              ExternalRef("CWE", "CWE-290", "https://cwe.mitre.org/data/definitions/290.html",
+                          "Authentication Bypass by Spoofing"),
+          ),
+          specific_classes=(
+              "header_identity_trust", "header identity trust", "identity header trust",
+              "header-based identity", "gateway header trust", "trusted identity header",
+          )),
+    # Owner answer 16 (2026-12-02): the authz_reads leg's owner-filter and expansion
+    # checks get rows of their own, so the coverage drive reaches them (before, they ran
+    # only when an access-control finding reached the leg). Internal ids: ATHZ-04 is the
+    # id-swap row; both cite it and the CWE their verdict proves.
+    Check("AV-ATHZ-FILTER-01", "Hidden owner filter on a collection read", Phase.ENDPOINT,
+          "idor", _is_authed_collection_read, "authz_reads",
+          "As A, read A's own collection with one owner parameter it does not carry (userId, "
+          "ownerId, accountId, as_user, customer_id, tenant) set to another identity B's "
+          "observed or declared account id; confirm only when records come back that A's "
+          "unmodified read does not list and that belong to B (the ownership ledger, or B's "
+          "own read of the collection), while the parameter set to A's id and a made-up id "
+          "add nothing and the filtered read without credentials is denied",
+          external_refs=(
+              ExternalRef("WSTG", "WSTG-ATHZ-04",
+                          "https://owasp.org/www-project-web-security-testing-guide/latest/"
+                          "4-Web_Application_Security_Testing/05-Authorization_Testing/"
+                          "04-Testing_for_Insecure_Direct_Object_References",
+                          "Testing for Insecure Direct Object References"),
+              ExternalRef("CWE", "CWE-639", "https://cwe.mitre.org/data/definitions/639.html",
+                          "Authorization Bypass Through User-Controlled Key"),
+          ),
+          specific_classes=(
+              "hidden owner filter", "hidden_owner_filter", "hidden owner filters",
+              "owner filter parameter", "authz_reads_owner_filters",
+          ),
+          leg_class="authz_reads_owner_filters"),
+    Check("AV-ATHZ-EXPAND-01", "Expansion parameter on a read", Phase.ENDPOINT,
+          "idor", _is_authed_read, "authz_reads",
+          "As A, repeat A's own JSON read with expand/include/fields/embed/populate = * and "
+          "expand=<relation> for up to 3 relation keys it carries; confirm only when the "
+          "expanded answer nests a record of another run identity's account (IDOR, CWE-639) "
+          "or an unmasked credential field (excessive data exposure, CWE-200) that the "
+          "unexpanded read does not",
+          external_refs=(
+              ExternalRef("WSTG", "WSTG-ATHZ-04",
+                          "https://owasp.org/www-project-web-security-testing-guide/latest/"
+                          "4-Web_Application_Security_Testing/05-Authorization_Testing/"
+                          "04-Testing_for_Insecure_Direct_Object_References",
+                          "Testing for Insecure Direct Object References"),
+              ExternalRef("CWE", "CWE-639", "https://cwe.mitre.org/data/definitions/639.html",
+                          "Authorization Bypass Through User-Controlled Key"),
+              ExternalRef("CWE", "CWE-200", "https://cwe.mitre.org/data/definitions/200.html",
+                          "Exposure of Sensitive Information to an Unauthorized Actor"),
+          ),
+          specific_classes=(
+              "expansion parameter", "expansion_parameter", "relation expansion",
+              "expand parameter", "authz_reads_expansion",
+          ),
+          leg_class="authz_reads_expansion"),
+    # graphql-authz-20261201: WSTG-APIT-99 (GraphQL) had no row; its object-level
+    # authorization part gains the graphql_authz leg. Class idor (the verdict is
+    # cross_identity's and idor_read's); introspection, depth and batching limits stay
+    # with the graphql agent.
+    Check("WSTG-APIT-99", "GraphQL object-level authorization", Phase.ENDPOINT,
+          "idor", _is_graphql_endpoint, "graphql_authz",
+          "On a run identity's captured GraphQL query: replay it as another identity, swap "
+          "its id argument (relay node ids decoded and re-encoded) to another account's "
+          "object id, and ask own and foreign ids as two aliases in one request; confirm "
+          "only when the other account's object comes back, the anonymous replay is denied "
+          "(HTTP 200 with a null field and an authorization error is a denial) and the "
+          "ownership ledger places the object with another account",
+          "Access control vulnerabilities",
+          specific_classes=(
+              "graphql idor", "graphql_idor", "graphql bola", "graphql_bola",
+              "graphql object level authorization", "graphql_object_level_authorization",
+          )),
+    Check("AV-QLI-01", "Query-language injection (JSONPath, OData, Lucene, Cypher)",
+          Phase.PARAMETER, "query_language_injection", _accepts_input, "query_injection",
+          "Send balanced always-true and always-false field comparisons (JSONPath/JS filter, "
+          "OData $filter, Lucene, Cypher) in each quote style in place of a captured search "
+          "value; confirm only when the true value broadens the record identities, the false "
+          "value narrows them, the true value repeats, and its quote-free twin does not "
+          "broaden (a twin that broadens is a fuzzy search: refuted)",
+          external_refs=(
+              ExternalRef("CWE", "CWE-943", "https://cwe.mitre.org/data/definitions/943.html",
+                          "Improper Neutralization of Special Elements in Data Query Logic"),
+          )),
     Check("WSTG-SESS-10", "JWT weaknesses", Phase.PARAMETER,
           "jwt", _is_authed, "jwt_forge",
           "Test JWT algorithm confusion, key disclosure, claim tampering",
@@ -595,10 +782,28 @@ CHECK_CATALOG: tuple[Check, ...] = (
           "deserialization", _accepts_body, "deserialization_oob",
           "Test for unsafe deserialization of user-supplied data",
           "Insecure deserialization"),
+    # JNDI lookup injection (Log4Shell class) is the one code-injection mechanism a
+    # leg proves; eval-style and remote-file code injection stay untested here. Logged
+    # headers ride every request, so the row is per endpoint, not per parameter.
+    Check("WSTG-INJT-11", "Code injection (JNDI lookup, Log4Shell class)", Phase.ENDPOINT,
+          "jndi_injection", _any_request, "jndi_injection",
+          "Place a DNS-only ${jndi:dns://...} lookup of a per-attempt collaborator token in "
+          "commonly logged headers and the captured parameters; the collaborator recording "
+          "that token, with an inert held control drawing none, confirms",
+          external_refs=(
+              ExternalRef("CWE", "CWE-917", "https://cwe.mitre.org/data/definitions/917.html",
+                          "Improper Neutralization of Special Elements used in an Expression "
+                          "Language Statement ('Expression Language Injection')"),
+          )),
     Check("WSTG-BUSL-05", "Race conditions", Phase.PARAMETER,
           "race_condition", _accepts_body, "race_condition",
           "Test for TOCTOU and concurrent-request bugs",
-          "Race conditions"),
+          "Race conditions",
+          # race-unique-otc: AV-RACE-UNIQUE-01 shares the class, so each row names its own.
+          specific_classes=(
+              "race_condition", "race condition", "race conditions", "concurrency race",
+              "limit overrun race", "limit_overrun_race",
+          )),
     # The TOCTOU row confirms a privilege field flipped, so it is ATHZ-03 (Privilege
     # Escalation); BUSL-05 is already the generic race row above.
     Check("WSTG-ATHZ-03", "TOCTOU privilege-escalation race", Phase.ENDPOINT,
@@ -720,6 +925,106 @@ CHECK_CATALOG: tuple[Check, ...] = (
               "mfa_disable", "two_factor_disable", "mfa_step_up_bypass",
               "2fa_disable_without_password",
           )),
+    # workflow-misuse-20261201: the circumvention of work flows on an operator-declared
+    # workflow (WSTG-BUSL-06 beyond the 2FA case above; the repeat variant is BUSL-05's
+    # function-use limit). Internal id: BUSL-06's row id is the 2FA leg's.
+    Check("AV-BUSL-WORKFLOW-01",
+          "Workflow circumvention (declared step skipped, repeated or done by another principal)",
+          Phase.ENDPOINT, "workflow_circumvention", _declared_workflow_only, "workflow_misuse",
+          "Run the declared workflow normally (end_state must hold) and stopped before its "
+          "final step (end_state must not hold); then skip a declared prerequisite, repeat a "
+          "declared once-only step, or send a declared owner-bound step as another principal, "
+          "each on a fresh object; confirm only on the end-state or counter read-back.",
+          "Business logic vulnerabilities",
+          external_refs=(
+              ExternalRef("CWE", "CWE-841", "https://cwe.mitre.org/data/definitions/841.html",
+                          "Improper Enforcement of Behavioral Workflow"),
+              ExternalRef("WSTG", "WSTG-BUSL-06",
+                          "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/10-Business_Logic_Testing/06-Testing_for_the_Circumvention_of_Work_Flows",
+                          "Testing for the Circumvention of Work Flows"),
+              ExternalRef("WSTG", "WSTG-BUSL-05",
+                          "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/10-Business_Logic_Testing/05-Test_Number_of_Times_a_Function_Can_Be_Used_Limits",
+                          "Test Number of Times a Function Can Be Used Limits (repeat)"),
+          ),
+          specific_classes=(
+              "workflow_circumvention", "workflow circumvention", "workflow_bypass",
+              "workflow bypass", "circumvention of work flows", "step skipping",
+          )),
+    # race-unique-otc-20261201 (R2): uniqueness checked in code, not by an index. Internal
+    # id: BUSL-05's row id is the generic race leg's; WSTG-BUSL-05 is its external ref.
+    Check("AV-RACE-UNIQUE-01", "Uniqueness race (concurrent creates with one unique value)",
+          Phase.ENDPOINT, "race_condition", _has_unique_create, "uniqueness_race",
+          "Create once with a fresh unique value (listed once) and again in sequence (must be "
+          "refused or a no-op), delete both and verify; then send N identical creates with a "
+          "second fresh value together; confirm only when the listing shows two or more objects "
+          "carrying that value. Every object is deleted and verified gone.",
+          "Race conditions",
+          external_refs=(
+              ExternalRef("CWE", "CWE-362", "https://cwe.mitre.org/data/definitions/362.html",
+                          "Concurrent Execution using Shared Resource with Improper Synchronization "
+                          "('Race Condition')"),
+              ExternalRef("WSTG", "WSTG-BUSL-05",
+                          "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/10-Business_Logic_Testing/05-Test_Number_of_Times_a_Function_Can_Be_Used_Limits",
+                          "Test Number of Times a Function Can Be Used Limits"),
+          ),
+          specific_classes=(
+              "uniqueness_race", "uniqueness race", "unique constraint race",
+              "duplicate creation race", "duplicate_creation_race",
+          ),
+          leg_class="uniqueness_race"),
+    # race-unique-otc-20261201 (R3a): one TOTP code, more than one authenticated session.
+    # Internal id: ATHN-11's row id is auth_sequence's 2FA-bypass leg.
+    Check("AV-OTP-REUSE-01", "One-time code reuse (TOTP accepted twice)", Phase.ENDPOINT,
+          "otp_reuse", _is_second_factor_submit, "one_time_credential",
+          "On a run-owned identity with a declared TOTP secret: a fresh code completes the "
+          "second factor (positive control); the same code on a second fresh first-factor "
+          "session, then N first-factor sessions submitting one code together; more than one "
+          "authenticated session from one code confirms.",
+          "Authentication vulnerabilities",
+          external_refs=(
+              ExternalRef("CWE", "CWE-294", "https://cwe.mitre.org/data/definitions/294.html",
+                          "Authentication Bypass by Capture-replay"),
+              ExternalRef("WSTG", "WSTG-ATHN-11",
+                          "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/04-Authentication_Testing/11-Testing_Multi-Factor_Authentication",
+                          "Testing Multi-Factor Authentication"),
+          )),
+    # race-unique-otc-20261201 (R3b): a rotated refresh token still mints access. Internal
+    # id: SESS-07's row id is the decode-only expiry check.
+    Check("AV-REFRESH-REUSE-01", "Refresh token reuse after rotation", Phase.ENDPOINT,
+          "refresh_token_reuse", _is_refresh_grant, "one_time_credential",
+          "On a run-owned identity's fresh login: refresh once (the new access token must reach "
+          "an authenticated read and the refresh token must rotate), then present the old "
+          "refresh token again, and N concurrent refreshes of one token; a working access token "
+          "from the rotated token, or more than one from the burst, confirms.",
+          "Authentication vulnerabilities",
+          external_refs=(
+              ExternalRef("CWE", "CWE-613", "https://cwe.mitre.org/data/definitions/613.html",
+                          "Insufficient Session Expiration"),
+              ExternalRef("WSTG", "WSTG-SESS-07",
+                          "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/06-Session_Management_Testing/07-Testing_Session_Timeout",
+                          "Testing Session Timeout"),
+          )),
+    # optimistic-lock-20261201: a stale version token accepted on an update (lost update,
+    # CWE-362). Internal id: WSTG has no optimistic-concurrency sub-test, and the
+    # catalog's WSTG-BUSL-05 row is the generic race leg's (ids are unique).
+    Check("AV-BUSL-LOCK-01", "Unenforced optimistic locking (stale version write accepted)",
+          Phase.ENDPOINT, "lost_update", _is_object_update, "optimistic_lock",
+          "On a captured PUT/PATCH carrying If-Match or a version field: write a benign field "
+          "with the current version (it must be stored and the version must change), then "
+          "write it again with the superseded version; confirm only when the stale write is "
+          "accepted and the read-back shows its value; restore the snapshot and verify it.",
+          "Business logic vulnerabilities",
+          external_refs=(
+              ExternalRef("CWE", "CWE-362", "https://cwe.mitre.org/data/definitions/362.html",
+                          "Concurrent Execution using Shared Resource with Improper "
+                          "Synchronization ('Race Condition')"),
+              ExternalRef("IETF", "RFC 9110", "https://www.rfc-editor.org/rfc/rfc9110#name-if-match",
+                          "HTTP Semantics, 13.1.1 If-Match (412 Precondition Failed)"),
+          ),
+          specific_classes=(
+              "lost_update", "lost update", "optimistic_lock_bypass", "optimistic lock bypass",
+              "optimistic locking", "unenforced optimistic locking", "stale version write",
+          )),
 )
 
 # R11-10: rows whose verdict does not depend on the caller (Check.caller_independent).
@@ -743,6 +1048,9 @@ _CALLER_INDEPENDENT_CHECKS = frozenset({
     "WSTG-INJT-16", "WSTG-INJT-15", "WSTG-INJT-17", "WSTG-CONF-13", "WSTG-INJT-05",
     "WSTG-INJT-01", "WSTG-INJT-02", "WSTG-CLNT-01", "WSTG-INJT-12", "WSTG-INJT-18",
     "WSTG-INJT-07", "WSTG-INJT-19", "WSTG-CLNT-04", "WSTG-INJT-05.6", "WSTG-INJT-23",
+    # The probe touches the server process's Object.prototype, whoever sends it.
+    "WSTG-INJT-22",
+    "WSTG-INJT-11",
     # Input handling that is the same for any caller.
     "WSTG-IDNT-04", "WSTG-BUSL-08", "WSTG-BUSL-02", "AV-WRITE-BIZ-01",
     "AV-WRITE-VALID-01",

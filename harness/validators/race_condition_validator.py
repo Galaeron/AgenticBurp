@@ -41,6 +41,15 @@ limit. A read-back showing exactly one effect is a negative (the limit held);
 a repeat that is accepted and moves the state again means the operation is
 repeatable, and the lead stays a lead, as it does with no reader at all. The
 email-race path keeps its own account read-back.
+
+How the burst is released (R1, `transport.burst_sync`): `gather` (default) parks
+one execute() per copy on a shared Event (_fire_together); `last_byte` and
+`single_packet` hand the prepared copies to TargetTransport.execute_burst, which
+admits each through the transport's policy, primes them on pre-opened connections
+and releases their final bytes (or HTTP/2 frames) together. The dispatch record in
+the raw output then names the mode run, any single_packet fallback, the release
+spread (first to last final-byte write) and each response's time after release.
+The verdict rules are the same in every mode.
 """
 
 from __future__ import annotations
@@ -59,7 +68,8 @@ from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlsplit
 import httpx
 
 from .base import Validator, ValidationResult
-from .send_failures import SendFailures
+from .send_failures import SendFailures, attach_guardrail, burst_guardrail, refusal_guardrail
+from harness import guardrails
 from harness.safety_gate import get_default_gate
 
 if TYPE_CHECKING:
@@ -390,6 +400,23 @@ class RaceConditionTestResult:
         }
 
 
+def _burst_guardrail(fn):
+    """G2a: the leg's result carries a burst the gate clamped below 2 copies (the
+    burst is still sent as before; the result keeps its verdict)."""
+    import functools
+
+    @functools.wraps(fn)
+    async def wrapper(self, finding, exchange):
+        held: list = []
+        result = await fn(self, finding, exchange, held=held)
+        for g in held:
+            attach_guardrail(result, g, "the concurrent burst (clamped below 2 copies)",
+                             run_context=self.run_context, method=exchange.method, url=exchange.url,
+                             capability=self.get_name())
+        return result
+    return wrapper
+
+
 class RaceConditionValidator(Validator):
     """Validator for check-then-act race conditions via a concurrent request burst."""
 
@@ -454,7 +481,9 @@ class RaceConditionValidator(Validator):
             source_exchange_hash=exchange_hash,
         )
 
-    async def validate(self, finding: Finding, exchange: HttpExchange) -> Any:
+    @_burst_guardrail
+    async def validate(self, finding: Finding, exchange: HttpExchange, held: list | None = None) -> Any:
+        held = [] if held is None else held
         try:
             if exchange.method.upper() == "GET":
                 return ValidationResult(
@@ -492,9 +521,12 @@ class RaceConditionValidator(Validator):
                     validator=self.get_name(), status="blocked",
                     finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
                     summary=f"Blocked by safety gate: {gate_decision.reason}",
-                    evidence="", raw_output="[]",
+                    evidence="", raw_output="[]", guardrail=refusal_guardrail(gate_decision),
                 )
             effective_burst_size = gate_decision.allowed_burst_size
+            clamped = guardrails.burst_clamped(gate_decision, self.burst_size)
+            if clamped is not None:
+                held.append(clamped)
             # Read the named object back before the burst; when a reader exists, one
             # copy of the authorized allowance is kept for the sequential repeat
             # (the control), so the leg never sends more than the gate allowed.
@@ -539,17 +571,21 @@ class RaceConditionValidator(Validator):
                         return None
 
                     async def send():
-                        result = await executor.execute(
-                            typed, capability=self.get_name(), session_ref=session_ref)
-                        if not result.ok:
-                            failures.outcome(label, result)
-                            return None
-                        return SimpleNamespace(status_code=result.status, text=result.body,
-                                               headers=result.headers)
+                        return answered(await executor.execute(
+                            typed, capability=self.get_name(), session_ref=session_ref))
+                    send.prepared = (typed, session_ref)
                     return send
 
+                def answered(result):
+                    if not result.ok:
+                        failures.outcome(label, result)
+                        return None
+                    return SimpleNamespace(status_code=result.status, text=result.body,
+                                           headers=result.headers)
+
                 sends = [prepare_one() for _ in range(burst_copies)]
-                raw_responses, dispatch = await self._fire_together(sends, on_error=send_failed)
+                raw_responses, dispatch = await self._release(sends, answered,
+                                                              on_error=send_failed)
             else:
                 # One shared client sized for the whole burst instead of a
                 # fresh client (and connection pool) per copy.
@@ -819,6 +855,34 @@ class RaceConditionValidator(Validator):
                         getattr(final_result, "artifact_id", "") or "") if a)
         return result
 
+    async def _release(self, sends: list, answered, on_error=None) -> tuple[list, dict]:
+        """Release the prepared burst. `transport.burst_sync: gather` (the default):
+        _fire_together, one execute() per copy. last_byte / single_packet: one
+        synchronised TargetTransport.execute_burst of the copies' prepared requests
+        (each send's `prepared` (request, session_ref)); `answered` maps each outcome,
+        and the dispatch record names the mode that ran and its release spread."""
+        from harness import transport_burst
+        mode = transport_burst.mode_for(self.run_context)
+        if mode == transport_burst.GATHER:
+            return await self._fire_together(sends, on_error=on_error)
+        live = [(i, s.prepared) for i, s in enumerate(sends) if s is not None]
+        results: list = [None] * len(sends)
+        try:
+            outcomes = await self.run_context.executor().execute_burst(
+                [typed for _i, (typed, _ref) in live], capability=self.get_name(),
+                session_refs=[ref for _i, (_typed, ref) in live], sync=mode)
+        except Exception as e:
+            if on_error is not None:
+                on_error(e)
+            log.debug(f"Synchronised burst failed: {e}")
+            return results, {"mode": mode, "copies": len(sends), "sent": 0, "spread_ms": None,
+                             "complete_ms": [], "error": type(e).__name__}
+        for (i, _prepared), outcome in zip(live, outcomes):
+            results[i] = answered(outcome)
+        dispatch = dict(outcomes.dispatch)
+        dispatch["copies"] = len(sends)
+        return results, dispatch
+
     async def _fire_together(self, sends: list, on_error=None) -> tuple[list, dict]:
         """Release already-prepared sends together and time each one (SKL-1).
 
@@ -889,6 +953,15 @@ class RaceConditionValidator(Validator):
             return f"dispatch: 0/{dispatch.get('copies', 0)} copies sent"
         done = [v for v in dispatch.get("complete_ms", []) if v is not None]
         last = max(done) if done else None
+        mode = dispatch.get("mode")
+        if mode in ("last_byte", "single_packet"):
+            fallback = dispatch.get("fallback") or ""
+            return (f"burst_sync {mode}"
+                    + (f" (single_packet fell back: {fallback})" if fallback else "")
+                    + f": release spread {spread:.3f} ms across {dispatch['sent']}/"
+                    f"{dispatch['copies']} copies (first to last final-byte write on "
+                    f"{dispatch.get('connections', 0)} pre-opened connection(s)); last response "
+                    f"at {last} ms after release")
         return (f"dispatch spread {spread:.3f} ms across {dispatch['sent']}/{dispatch['copies']} "
                 f"sends released together after preparation (send start = transport call "
                 f"entry; last response at {last} ms after release)")
@@ -933,7 +1006,7 @@ class RaceConditionValidator(Validator):
                 finding_class=finding.vulnerability_class, confidence=0.0,
                 confirmed=False,
                 summary=f"Blocked by safety gate: {decision.reason}",
-                evidence="", raw_output="[]")
+                evidence="", raw_output="[]", guardrail=burst_guardrail(decision, 2))
 
         headers = {k: v for k, v in (exchange.request_headers or {}).items()
                    if k.lower() not in ("content-length", "host")}
@@ -946,10 +1019,21 @@ class RaceConditionValidator(Validator):
         seen_links: set[str] = set()
         sent_pairs = 0
         pair_spreads: list[float | None] = []
+        # last_byte / single_packet: each pair's burst record (mode, fallback, spread).
+        pair_sync: list[dict] = []
 
         def spread_note() -> str:
             known = [s for s in pair_spreads if s is not None]
-            return (f" Max pair dispatch spread {max(known):.3f} ms." if known else "")
+            note = f" Max pair dispatch spread {max(known):.3f} ms." if known else ""
+            if pair_sync:
+                modes = sorted({d.get("mode", "") for d in pair_sync})
+                fallback = next((d["fallback"] for d in pair_sync if d.get("fallback")), "")
+                note += (f" Pairs sent with burst_sync {'/'.join(modes)} (spread = first to last "
+                         f"final-byte write)" + (f"; fallback: {fallback}" if fallback else "") + ".")
+            return note
+
+        def raw(**fields) -> str:
+            return str(fields | ({"burst_sync": pair_sync} if pair_sync else {}))
 
         current_pairs = list(pairs)
 
@@ -979,7 +1063,14 @@ class RaceConditionValidator(Validator):
             async def send():
                 return await execute(
                     typed, capability=self.get_name(), session_ref=session_ref)
+            send.prepared = (typed, session_ref)
             return send
+
+        def answered_change(result):
+            # A synchronised burst's outcome, counted as execute() above counts one.
+            failures.attempted += 1
+            failures.outcome(SendFailures.label(exchange.method, exchange.url), result)
+            return result
 
         async def fetch(url: str, *, bound: bool = False):
             return await execute(
@@ -1007,9 +1098,12 @@ class RaceConditionValidator(Validator):
                     fresh_pairs = parse_qsl(form.body(), keep_blank_values=True)
                     if any(k.lower() == "email" for k, _ in fresh_pairs):
                         current_pairs = fresh_pairs
-            responses, dispatch = await self._fire_together(
-                [prepare_change(self.target_email), prepare_change(controlled)])
+            responses, dispatch = await self._release(
+                [prepare_change(self.target_email), prepare_change(controlled)], answered_change)
             pair_spreads.append(dispatch["spread_ms"])
+            if dispatch.get("mode") in ("last_byte", "single_packet"):
+                pair_sync.append({k: dispatch.get(k) for k in (
+                    "mode", "requested_mode", "fallback", "spread_ms", "release_ms", "complete_ms")})
             sent_pairs += 1
             if not any(r is not None and getattr(r, "ok", False)
                        for r in responses):
@@ -1058,9 +1152,9 @@ class RaceConditionValidator(Validator):
                         evidence=(f"Independent account readback contained target address after "
                                   f"{sent_pairs} bounded request pair(s); mailbox/token values redacted."
                                   + spread_note()),
-                        raw_output=str({"pairs": sent_pairs, "readback": True,
-                                        "controlled_mailbox": "[REDACTED]",
-                                        "pair_spread_ms": pair_spreads}))
+                        raw_output=raw(pairs=sent_pairs, readback=True,
+                                       controlled_mailbox="[REDACTED]",
+                                       pair_spread_ms=pair_spreads))
 
         if failures.failures:
             return failures.result(self.get_name(), finding.vulnerability_class, "Email race")
@@ -1072,5 +1166,4 @@ class RaceConditionValidator(Validator):
                      "confirmation whose account readback contained the target address."),
             evidence=(f"Tried {sent_pairs} request pair(s); no target-address readback."
                       + spread_note()),
-            raw_output=str({"pairs": sent_pairs, "readback": False,
-                            "pair_spread_ms": pair_spreads}))
+            raw_output=raw(pairs=sent_pairs, readback=False, pair_spread_ms=pair_spreads))

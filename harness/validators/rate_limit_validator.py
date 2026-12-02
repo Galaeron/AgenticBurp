@@ -46,7 +46,7 @@ printed. If the real login fails afterwards, the verdict is not-vulnerable and
 names the account as left locked.
 """
 from __future__ import annotations
-from harness import scope_lock
+from harness import guardrails, scope_lock
 
 import json
 import re
@@ -58,6 +58,7 @@ from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import get_default_gate
 from .base import Validator, ValidationResult
+from .send_failures import burst_guardrail
 
 # Language / signals that a rate limit or lockout DID engage -- any of these on
 # any attempt refutes "no rate limiting".
@@ -125,8 +126,15 @@ class RateLimitValidator(Validator):
             return False
         return (exchange.method or "GET").upper() not in ("GET", "HEAD", "OPTIONS")
 
-    def _skip(self, why: str) -> ValidationResult:
-        return ValidationResult(self.name, "skipped", "rate_limit", summary=why)
+    def _skip(self, why: str, guardrail=None) -> ValidationResult:
+        return ValidationResult(self.name, "skipped", "rate_limit", summary=why, guardrail=guardrail)
+
+    def _clamped(self, allowed: int) -> dict | None:
+        """G2a: the burst guardrail when the gate allowed fewer than min_attempts."""
+        if allowed >= self.min_attempts:
+            return None
+        return guardrails.make("burst_limit", required=self.min_attempts,
+                               reason=f"the gate allowed {allowed} of {self.min_attempts} attempts").to_dict()
 
     def _throttled(self, resp) -> bool:
         if resp is None:
@@ -157,12 +165,14 @@ class RateLimitValidator(Validator):
             validator_name=self.name, method=method, url=exchange.url,
             requested_burst_size=self.min_attempts, body=exchange.request_body)
         if not decision.allowed:
-            return self._skip(f"burst not authorized by safety gate: {decision.reason}")
+            return self._skip(f"burst not authorized by safety gate: {decision.reason}",
+                              burst_guardrail(decision, self.min_attempts))
         allowed = decision.allowed_burst_size
         if allowed < 2:
             return self._skip(
                 f"burst ceiling {allowed} is below 2 -- need at least 2 attempts to "
-                f"test rate limiting (raise validators.max_burst_size)")
+                f"test rate limiting (raise validators.max_burst_size)",
+                burst_guardrail(decision, self.min_attempts))
 
         headers = {k: v for k, v in (exchange.request_headers or {}).items()
                    if k.lower() not in ("content-length", "host")}
@@ -265,11 +275,12 @@ class RateLimitValidator(Validator):
             validator_name=self.name, method=login.method, url=login.url,
             requested_burst_size=self.min_attempts, body=None)
         if not decision.allowed:
-            return self._skip(f"burst not authorized by safety gate: {decision.reason}")
+            return self._skip(f"burst not authorized by safety gate: {decision.reason}",
+                              burst_guardrail(decision, self.min_attempts))
         allowed = decision.allowed_burst_size
         if allowed < 2:
             return self._skip(f"burst ceiling {allowed} is below 2 (raise validators.max_burst_size); "
-                              f"no wrong-password login was sent")
+                              f"no wrong-password login was sent", burst_guardrail(decision, self.min_attempts))
         statuses: dict[int, int] = {}
         completed, refused, errors, throttled_at = 0, "", [], 0
         for attempt in range(1, allowed + 1):
@@ -339,7 +350,7 @@ class RateLimitValidator(Validator):
             self.name, "not_confirmed", fc, confidence=0.4, confirmed=False,
             summary=f"Lead, not confirmed ({why}): {completed} wrong passwords at {where} drew no "
                     f"throttle and the real login still succeeded.",
-            evidence=evidence, raw_output=raw, limitation=why,
+            evidence=evidence, raw_output=raw, limitation=why, guardrail=self._clamped(allowed),
             manual_verification="Raise validators.max_burst_size to min_attempts to confirm.")
 
     async def _send_login(self, login, password):
@@ -386,10 +397,12 @@ class RateLimitValidator(Validator):
             validator_name=self.name, method=method, url=exchange.url,
             requested_burst_size=self.min_attempts, body=exchange.request_body)
         if not decision.allowed:
-            return self._skip(f"burst not authorized by safety gate: {decision.reason}")
+            return self._skip(f"burst not authorized by safety gate: {decision.reason}",
+                              burst_guardrail(decision, self.min_attempts))
         allowed = decision.allowed_burst_size
         if allowed < 2:
-            return self._skip(f"burst ceiling {allowed} is below 2 (raise validators.max_burst_size)")
+            return self._skip(f"burst ceiling {allowed} is below 2 (raise validators.max_burst_size)",
+                              burst_guardrail(decision, self.min_attempts))
         headers = {k: v for k, v in (exchange.request_headers or {}).items()
                    if k.lower() not in ("content-length", "host")}
         where = f"{method} {urlsplit(exchange.url).path}"
@@ -454,5 +467,6 @@ class RateLimitValidator(Validator):
             summary=f"Lead, not confirmed ({why}): {completed} wrong reset answers at {where} were "
                     f"each rejected with no throttle or lockout.",
             evidence=evidence, limitation=why,
+            guardrail=self._clamped(allowed) if self.confirm_reset_answer else None,
             manual_verification="Confirm the reset answer can be guessed without limit for a "
                                 "test account.")

@@ -51,7 +51,7 @@ from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
 import httpx
 
-from harness import access_control_gate, global_throttle
+from harness import access_control_gate, global_throttle, guardrails
 from harness.missing_auth_probe import _AUTH_HEADERS
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
@@ -284,6 +284,9 @@ class IdorReadValidator(Validator):
     finding_classes = {"idor", "bola", "broken_object_level_authorization",
                        "insecure_direct_object_reference"}
     active = True
+    # authz-reads-20261201 check 3: validators.authz_reads settings when its id
+    # variants are on (authz_id_variants.variants_settings), else None (no variants).
+    authz_variants = None
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
                  candidate_ids: list[str] | None = None, ownership=None, run_context=None):
@@ -309,8 +312,15 @@ class IdorReadValidator(Validator):
             return False
         return _locate_id(exchange) is not None
 
-    def _skip(self, why: str) -> ValidationResult:
-        return ValidationResult(self.name, "skipped", "idor", summary=why)
+    def _skip(self, why: str, guardrail=None) -> ValidationResult:
+        return ValidationResult(self.name, "skipped", "idor", summary=why,
+                                guardrail=guardrail.to_dict() if guardrail else None)
+
+    @staticmethod
+    def _held(result: ValidationResult, failures) -> ValidationResult:
+        """G2b: the send_failures result, carrying the first guardrail that refused a send."""
+        result.guardrail = result.guardrail or getattr(failures, "held_guardrail", None)
+        return result
 
     async def _get(self, url: str, headers: dict, failures=None):
         if failures is not None:
@@ -325,6 +335,10 @@ class IdorReadValidator(Validator):
         except (SafetyGateBlocked, httpx.HTTPError) as e:
             if failures is not None:
                 failures.exception(SendFailures.label("GET", url), e)
+                held = (guardrails.from_authorization(e.decision)
+                        if isinstance(e, SafetyGateBlocked) else None)
+                if held and not getattr(failures, "held_guardrail", None):
+                    failures.held_guardrail = held.to_dict()
             return None
 
     async def _reader(self, exchange: HttpExchange):
@@ -431,10 +445,32 @@ class IdorReadValidator(Validator):
                     "status": s_b}, ""
         return None, why
 
+    def _attempts(self, exchange, kind, key, value, foreigns, seen):
+        """(foreign id, its plain URL, the URL sent, variant) per attempt: the plain
+        swap of each foreign id, then -- with authz_reads id variants on, for a query
+        id -- its duplicated/retyped variants (authz_id_variants), variant being
+        (label, the endpoint's send budget, `seen`). Ownership and the second
+        identity's read always use the plain URL: the object is the same."""
+        cfg = self.authz_variants
+        budget = None
+        if cfg and kind == "query":
+            from harness.run_context import current_run_context
+            from .authz_id_variants import endpoint_budget
+            budget = endpoint_budget(self.run_context or current_run_context(), exchange.url,
+                                     cfg["max_sends_per_endpoint"])
+        for cand in foreigns:
+            plain = _with_id(exchange, kind, key, cand)
+            yield cand, plain, plain, None
+            if budget is not None:
+                from .authz_id_variants import variant_urls
+                for label, url in variant_urls(exchange.url, key, value, cand):
+                    yield cand, plain, url, (label, budget, seen)
+
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
-            return self._skip(f"host {host!r} out of scope")
+            return self._skip(f"host {host!r} out of scope",
+                              guardrails.make("scope", reason=f"host {host!r} out of scope"))
         if (exchange.method or "GET").upper() != "GET":
             return self._skip("IDOR read differential is GET-only (no mutating replay)")
         loc = _locate_id(exchange)
@@ -448,7 +484,7 @@ class IdorReadValidator(Validator):
         own = await self._get(exchange.url, headers, baseline)
         if own is None:
             if baseline.refused:
-                return baseline.result(self.name, "idor", "IDOR baseline")
+                return self._held(baseline.result(self.name, "idor", "IDOR baseline"), baseline)
             return ValidationResult(self.name, "error", "idor",
                                     summary="baseline request blocked or failed")
         s_own, b_own, _ = own
@@ -481,9 +517,14 @@ class IdorReadValidator(Validator):
         unready = self._two_principal_ready()
         two_why = ""
         failures = SendFailures()
-        for cand in foreigns:
-            foreign_url = _with_id(exchange, kind, key, cand)
-            fr = await self._get(foreign_url, headers, failures)
+        seen: dict = {}   # foreign id -> its plain swap already returned a distinct object
+        for cand, foreign_url, send_url, variant in self._attempts(exchange, kind, key, value,
+                                                                   foreigns, seen):
+            if variant and (variant[2].get(cand) or not variant[1].take(2 if has_session else 1)):
+                # The plain id already returned a distinct object for cand, or the
+                # endpoint's max_sends_per_endpoint is spent: this variant is not sent.
+                continue
+            fr = await self._get(send_url, headers, failures)
             if fr is None:
                 continue
             s_f, b_f, _ = fr
@@ -491,6 +532,8 @@ class IdorReadValidator(Validator):
                 continue
             if not _distinct(s_own, b_own, s_f, b_f):
                 continue  # same as our own object -> not a foreign object
+            if variant is None:
+                seen[cand] = True
             # The foreign id must also differ from a KNOWN-absent id, else the
             # endpoint just returns the same page for everything (no real object).
             if missing is not None and not _distinct(s_miss, b_miss, s_f, b_f):
@@ -509,7 +552,7 @@ class IdorReadValidator(Validator):
                     f"the absent-id control {missing_failed}, so the endpoint was not shown to "
                     f"tell a real object from an absent one")
                 continue
-            anon = await self._get(foreign_url, anon_headers)
+            anon = await self._get(send_url, anon_headers)
             if anon is None:
                 candidate = candidate or (
                     "the unauthenticated control read of the foreign object was blocked or failed")
@@ -538,7 +581,9 @@ class IdorReadValidator(Validator):
                 return ValidationResult(
                     self.name, "confirmed", "idor", confidence=0.9, confirmed=True,
                     summary=(f"IDOR confirmed: changing the {kind} id {key!r} returned another "
-                             f"account's protected object to this session"),
+                             f"account's protected object to this session"
+                             + (f" (id variant: {variant[0]}; the plain id was refused)"
+                                if variant else "")),
                     evidence=(f"As the captured principal, {exchange.method} with the {kind} id "
                               f"{key!r} set to a foreign value returned a substantive object "
                               f"(HTTP {s_f}) that differs from this principal's own object and a "
@@ -562,7 +607,8 @@ class IdorReadValidator(Validator):
                     return ValidationResult(
                         self.name, "confirmed", "idor", confidence=0.9, confirmed=True,
                         summary=(f"IDOR confirmed: changing the {kind} id {key!r} returned another "
-                                 f"account's protected object to this session (two principals)"),
+                                 f"account's protected object to this session (two principals"
+                                 + (f"; id variant: {variant[0]}" if variant else "") + ")"),
                         evidence=(f"As the captured principal ({shown['a']}), {exchange.method} with the "
                                   f"{kind} id {key!r} set to a foreign value returned a substantive "
                                   f"object (HTTP {s_f}) that differs from this principal's own object "
@@ -619,7 +665,7 @@ class IdorReadValidator(Validator):
                           f"{candidate}. Different objects at neighbouring ids are not proof of "
                           f"broken object-level authorization."))
         if failures.failures:
-            return failures.result(self.name, "idor", "IDOR foreign reads")
+            return self._held(failures.result(self.name, "idor", "IDOR foreign reads"), failures)
         return ValidationResult(
             self.name, "not_confirmed", "idor", confidence=0.0, confirmed=False,
             summary="No cross-object read: foreign ids were denied or returned no distinct object",

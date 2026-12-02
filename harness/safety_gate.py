@@ -76,6 +76,11 @@ HARD_MAX_MUTATING_REQUESTS_PER_FINDING = 20
 # Operators can lower an entry (e.g. back to 1) via validators.mutating_ceiling_by_check.
 DEFAULT_MUTATING_CEILING_BY_CHECK = {"second_order_plant": 2}
 
+# graphql-authz-20261201: the ONE capability whose POST may be read as a read, and only
+# with validators.graphql_authz.query_as_read: true (off by default, an open owner
+# decision). See SafetyGate._graphql_query_read; every other POST stays MUTATING.
+GRAPHQL_QUERY_READ_CAPABILITIES = frozenset({"graphql_authz"})
+
 # Patterns the harness must never itself send in a body/URL it
 # constructs, regardless of any config flag. This is defense in depth
 # for the case where a future validator (or a bug in an existing one)
@@ -112,6 +117,11 @@ class AuthorizationDecision:
     tier: ActionRiskTier
     reason: str
     allowed_burst_size: int = 1
+    # G1 (harness/guardrails.py): on a refusal, the guardrail code and the dotted
+    # config key that would allow the send ("" when none would). Allowed decisions
+    # leave both "".
+    guardrail_code: str = ""
+    setting: str = ""
 
 
 @dataclass
@@ -135,6 +145,9 @@ class SafetyGateConfig:
     # check, or follows an off-scope redirect, is still stopped at the transport.
     allowed_hosts: frozenset = field(default_factory=frozenset)
     target_policy: TargetRequestPolicy = field(default_factory=TargetRequestPolicy)
+    # graphql-authz-20261201: validators.graphql_authz.query_as_read. Only a literal
+    # True turns it on (a quoted "true" stays off: fail closed).
+    graphql_query_as_read: bool = False
 
     @classmethod
     def from_dict(cls, cfg: dict) -> "SafetyGateConfig":
@@ -155,6 +168,8 @@ class SafetyGateConfig:
                 **{str(k): int(v) for k, v in (cfg.get("mutating_ceiling_by_check") or {}).items()}},
             allowed_hosts=configured_entries(cfg.get("allowed_hosts")),
             target_policy=cfg.get('target_policy') or TargetRequestPolicy(),
+            graphql_query_as_read=(isinstance(cfg.get("graphql_authz"), dict)
+                                   and cfg["graphql_authz"].get("query_as_read") is True),
         )
 
 
@@ -223,6 +238,12 @@ class SafetyGate:
         used = self._mutating_counts.get(finding_id, 0) if finding_id else 0
         return max(ceiling - used, 0), used, ceiling
 
+    def _ceiling_setting(self, validator_name: str | None) -> str:
+        """G1: the config key of the ceiling a refused mutating send ran into."""
+        if validator_name and validator_name in (self.config.mutating_ceiling_by_check or {}):
+            return f"validators.mutating_ceiling_by_check.{validator_name}"
+        return "validators.max_mutating_requests_per_finding"
+
     def reset_finding_budget(self, finding_id: str | None = None) -> None:
         """Clear the mutating-request budget for one finding, or all of them."""
         if finding_id is None:
@@ -230,7 +251,29 @@ class SafetyGate:
         else:
             self._mutating_counts.pop(finding_id, None)
 
-    def classify(self, method: str, body: str | None = None, url: str | None = None) -> ActionRiskTier:
+    def _graphql_query_read(self, validator_name, method: str, body, url) -> str:
+        """graphql-authz-20261201: the narrow exception to "a POST is MUTATING". Returns
+        the reason a POST may be classified SAFE, or "" (the POST stays MUTATING). All of:
+        validators.graphql_authz.query_as_read is literally true; active testing is on
+        (validators.active_enabled, so the read is still an active send); the send is the
+        graphql_authz leg's (GRAPHQL_QUERY_READ_CAPABILITIES); the method is POST; and
+        graphql_document.query_only_body accepts the body and URL (a parsed document
+        whose operations are all `query`, operationName naming a query, no persisted-
+        query reference or stored-document key, every entry of a batched array alike).
+        Anything that does not parse is MUTATING. Hard-deny patterns run before this."""
+        if not (self.config.graphql_query_as_read is True and self.config.active_enabled
+                and validator_name in GRAPHQL_QUERY_READ_CAPABILITIES
+                and (method or "").upper() == "POST" and isinstance(body, str)):
+            return ""
+        from harness.graphql_document import query_only_body
+        try:
+            ok, why = query_only_body(body, url or "")
+        except Exception:   # a parser fault is never a read
+            return ""
+        return why if ok else ""
+
+    def classify(self, method: str, body: str | None = None, url: str | None = None,
+                 *, validator_name: str | None = None) -> ActionRiskTier:
         # Check both the raw string AND a URL-decoded version of it.
         # Found via the safety_proxy_addon test suite, not a prior audit:
         # a destructive pattern with its spaces percent-encoded (%20) or
@@ -259,6 +302,8 @@ class SafetyGate:
         method_upper = (method or "").upper()
         if method_upper in _SAFE_METHODS:
             return ActionRiskTier.SAFE
+        if validator_name and self._graphql_query_read(validator_name, method_upper, body, url):
+            return ActionRiskTier.SAFE
         if method_upper in _MUTATING_METHODS:
             return ActionRiskTier.MUTATING
         # Fail closed: an unrecognized method (not in either known set)
@@ -286,6 +331,7 @@ class SafetyGate:
             decision = AuthorizationDecision(
                 allowed=False, tier=ActionRiskTier.OUT_OF_SCOPE,
                 reason="Refused by scope lock: " + scope_lock.out_of_scope_reason(url, self.config.allowed_hosts),
+                guardrail_code="scope", setting="validators.allowed_hosts",
             )
             self._log(validator_name, method, url, decision)
             return decision
@@ -293,10 +339,12 @@ class SafetyGate:
         restriction = self.config.target_policy.denial_reason(url)
         if restriction:
             decision = AuthorizationDecision(allowed=False, tier=ActionRiskTier.HARD_DENIED,
-                                             reason=restriction)
+                                             reason=restriction, guardrail_code="target_policy",
+                                             setting="transport.excluded_path_prefixes")
             self._log(validator_name, method, url, decision)
             return decision
-        tier = self.classify(method, body=body, url=url)
+        tier = self.classify(method, body=body, url=url, validator_name=validator_name)
+        graphql_read = (tier == ActionRiskTier.SAFE and (method or "").upper() not in _SAFE_METHODS)
 
         if tier == ActionRiskTier.HARD_DENIED:
             decision = AuthorizationDecision(
@@ -304,7 +352,14 @@ class SafetyGate:
                 reason="Request content matches a hard-denied destructive pattern "
                        "(e.g. DROP TABLE, DELETE without WHERE, rm -rf). This is never "
                        "allowed regardless of configuration.",
+                guardrail_code="hard_deny",
             )
+        elif tier == ActionRiskTier.SAFE and graphql_read:
+            decision = AuthorizationDecision(
+                allowed=True, tier=tier,
+                reason="GraphQL query-only POST classified as a read "
+                       "(validators.graphql_authz.query_as_read): "
+                       + self._graphql_query_read(validator_name, method, body, url))
         elif tier == ActionRiskTier.SAFE:
             decision = AuthorizationDecision(allowed=True, tier=tier,
                                              reason="Nominally safe method allowed under scope and endpoint policy; side effects are not established.")
@@ -314,6 +369,7 @@ class SafetyGate:
                     allowed=False, tier=tier,
                     reason="Mutating method requires active testing to be enabled "
                            "(validators.active_enabled), which is off.",
+                    guardrail_code="active_disabled", setting="validators.active_enabled",
                 )
             elif not self.config.allow_mutating_replay:
                 decision = AuthorizationDecision(
@@ -323,6 +379,7 @@ class SafetyGate:
                            "This flag exists specifically because a mutating replay can cause "
                            "real side effects (a real purchase, a real account change) on the "
                            "live target, distinct from ordinary read-only active probing.",
+                    guardrail_code="mutating_replay_off", setting="validators.allow_mutating_replay",
                 )
             else:
                 # Enforce the per-finding mutating-request ceiling (R16) when a
@@ -336,7 +393,8 @@ class SafetyGate:
                                f"mutating send(s) already authorized for finding {finding_id!r} "
                                f"(max_mutating_requests_per_finding, capped at "
                                f"{HARD_MAX_MUTATING_REQUESTS_PER_FINDING}). Refusing further "
-                               f"mutating replay for this finding.")
+                               f"mutating replay for this finding.",
+                        guardrail_code="ceiling_reached", setting=self._ceiling_setting(validator_name))
                 else:
                     decision = AuthorizationDecision(allowed=True, tier=tier,
                                                       reason="Mutating method explicitly authorized.")
@@ -363,6 +421,7 @@ class SafetyGate:
         # atomic unit below (not one-per-authorize), so pass no finding_id here.
         base = self.authorize(validator_name=validator_name, method=method, url=url, body=body)
         if not base.allowed:
+            _note_guardrail(validator_name, method, url, base, requested_burst_size)
             return base
 
         effective_burst = min(requested_burst_size, self.config.max_burst_size, HARD_MAX_BURST_SIZE)
@@ -370,6 +429,7 @@ class SafetyGate:
             decision = AuthorizationDecision(
                 allowed=False, tier=base.tier,
                 reason="Configured max_burst_size is below 1 -- bursts are disabled.",
+                guardrail_code="burst_limit", setting="validators.max_burst_size",
             )
         else:
             reserve_ok, used, ceiling = (
@@ -379,7 +439,8 @@ class SafetyGate:
                 decision = AuthorizationDecision(
                     allowed=False, tier=base.tier,
                     reason=f"Per-finding mutating budget exhausted: {used}/{ceiling} already used "
-                           f"for finding {finding_id!r}; a burst of {effective_burst} would exceed it (R16).")
+                           f"for finding {finding_id!r}; a burst of {effective_burst} would exceed it (R16).",
+                    guardrail_code="ceiling_reached", setting=self._ceiling_setting(validator_name))
             else:
                 decision = AuthorizationDecision(
                     allowed=True, tier=base.tier,
@@ -388,6 +449,7 @@ class SafetyGate:
                     allowed_burst_size=effective_burst,
                 )
         self._log(validator_name, method, url, decision, burst_size=decision.allowed_burst_size)
+        _note_guardrail(validator_name, method, url, decision, requested_burst_size)
         return decision
 
     def _log(self, validator_name: str, method: str, url: str,
@@ -399,8 +461,25 @@ class SafetyGate:
         )
         self.audit_log.append(entry)
         level = logging.INFO if decision.allowed else logging.WARNING
-        log.log(level, f"[safety_gate] {validator_name} {method} {url[:120]} "
+        # fixation-20261201: a session id carried in the URL is never logged.
+        from harness.security import redact_session_ids_in_url
+        log.log(level, f"[safety_gate] {validator_name} {method} {redact_session_ids_in_url(url)[:120]} "
                         f"-> {'ALLOWED' if decision.allowed else 'BLOCKED'} ({decision.reason})")
+
+
+def _note_guardrail(validator_name, method, url, decision, requested: int) -> None:
+    """G1: a burst the gate refused, or clamped below a race (< 2 copies), is noted in
+    the ambient run's handoff as guardrail-held. A leg calls authorize_burst itself,
+    outside the run transport, so the transport never sees it. Bookkeeping only: the
+    decision is returned unchanged; never raises."""
+    try:
+        from harness import guardrails, run_handoff
+        found = guardrails.burst_clamped(decision, requested)
+        if found is not None:
+            run_handoff.note_guardrail(None, method=method, url=url, capability=validator_name,
+                                       guardrail=found.to_dict(), reason=decision.reason)
+    except Exception:
+        log.debug("guardrail note failed", exc_info=True)
 
 
 class SafetyGateBlocked(Exception):
@@ -502,9 +581,11 @@ class GatedAsyncClient:
         tier = ActionRiskTier.OUT_OF_SCOPE if outcome.outcome == "out_of_scope" else (
             ActionRiskTier.SAFE if method.upper() in ("GET", "HEAD", "OPTIONS", "TRACE")
             else ActionRiskTier.MUTATING)
+        guardrail = getattr(outcome, "guardrail", None) or {}
         raise SafetyGateBlocked(AuthorizationDecision(
             False, tier, f"run transport refused the send: {outcome.outcome}"
-                         + (f" ({outcome.error})" if outcome.error else "")))
+                         + (f" ({outcome.error})" if outcome.error else ""),
+            guardrail_code=guardrail.get("code", ""), setting=guardrail.get("setting", "")))
 
 
 _default_gate: SafetyGate | None = None
