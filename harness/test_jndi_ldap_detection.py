@@ -115,9 +115,21 @@ def _ex(url):
 
 
 def free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(("127.0.0.1", 0))
-        return sock.getsockname()[1]
+    """A loopback port free for TCP AND UDP. The collaborator's DNS recorder binds UDP on
+    the same port number as its HTTP listener; on Windows a port free for TCP can sit in an
+    excluded UDP range, and the recorder then fails to bind (PermissionError) -- CI saw
+    that as "the DNS recorder could not start" in a test that needs the dns mode to run."""
+    for _ in range(50):
+        with socket.socket() as tcp:
+            tcp.bind(("127.0.0.1", 0))
+            port = tcp.getsockname()[1]
+        try:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+                udp.bind(("127.0.0.1", port))
+        except OSError:
+            continue
+        return port
+    raise OSError("no loopback port free for both TCP and UDP")
 
 
 class LdapListenerTests(unittest.TestCase):

@@ -8,13 +8,16 @@ code's or a token's use), then holds the request for a window (0.4 s) before it 
 copies released together all pass the check and a copy sent after the first has acted
 never does; the safe app does the same check and act under one lock.
 """
+import asyncio
 import json
 import logging
 import re
 import secrets
 import threading
 import time
+import sys
 import unittest
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
@@ -26,6 +29,27 @@ _WINDOW = 0.4
 _SECRET = "JBSWY3DPEHPK3PXP"
 _PASSWORD = "Pw-ann-" + "s3cret-value"
 _STEP = 2
+# The TOTP clock the fixture server checks codes against (TotpReuseTests patches it and
+# the leg's _now/_sleep with one _FakeClock).
+_totp_clock = time.time
+
+
+class _FakeClock:
+    """The one TOTP clock the leg and the fixture server read. It moves only when the leg
+    waits (its `_sleep`), so a slow runner cannot roll a step over between the first and
+    the second use of a code. CI on Windows failed that way with the wall clock: the
+    2-second step ended between the two uses and the strict server's held refusal read as
+    `inconclusive`. A rollover still happens where the leg itself waits for the next step."""
+
+    def __init__(self, start: float):
+        self.now = float(start)
+
+    def time(self) -> float:
+        return self.now
+
+    async def sleep(self, seconds) -> None:
+        self.now += max(0.0, float(seconds))
+        await asyncio.sleep(0)
 
 
 class _Server:
@@ -230,6 +254,7 @@ class _Auth:
         self.lock = threading.Lock()
         self.used_steps, self.tmp, self.access = set(), set(), {"run-token-" + "a" * 24}
         self.families, self.codes_seen, self.tokens_out = {}, [], []
+        self.on_accept = None   # called after a code is accepted (a test may move the clock)
         self.app = _Server(self.handle)
 
     def _issue_access(self):
@@ -260,7 +285,7 @@ class _Auth:
             self.codes_seen.append(code)
             if doc.get("tmpToken") not in self.tmp:
                 return 401, {"error": "no first factor"}
-            now = time.time()
+            now = _totp_clock()
             valid = {totp_code(_SECRET, now + d * _STEP, step=_STEP): int((now + d * _STEP) // _STEP)
                      for d in (-1, 0)}
             if code not in valid:
@@ -276,6 +301,8 @@ class _Auth:
                     return 401, {"error": "code already used"}
                 time.sleep(_WINDOW)
                 self.used_steps.add(step)
+            if self.on_accept is not None:
+                self.on_accept()
             return 200, {"authentication": {"token": self._issue_access()}}
         if path == "/api/token" and method == "POST":
             token = doc.get("refresh_token")
@@ -347,6 +374,18 @@ class _OtcBase(_LegBase, unittest.TestCase):   # named for the static checks
 
 
 class TotpReuseTests(_OtcBase, unittest.TestCase):
+    def setUp(self):
+        super().setUp()
+        from harness.validators import one_time_credential_validator as otc
+        # Just after a step boundary: the positive control never waits for the margin.
+        clock = _FakeClock((int(time.time() // _STEP) + 1) * _STEP + 0.05)
+        for owner, name, value in ((otc, "_now", clock.time), (otc, "_sleep", clock.sleep),
+                                   (sys.modules[__name__], "_totp_clock", clock.time)):
+            patcher = mock.patch.object(owner, name, value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        self.clock = clock
+
     def submit(self, a):
         return _exchange(a.app.origin + "/api/2fa/verify", {"tmpToken": "tmp-captured", "totpToken": "123456"})
 
@@ -373,6 +412,18 @@ class TotpReuseTests(_OtcBase, unittest.TestCase):
         self.assertEqual(report.status, "not_confirmed", report.summary)
         self.assertEqual(report.control_outcome, "control_held")
         self.assertIn("authenticated 1 session", report.summary)
+
+    def test_a_step_rollover_between_the_two_uses_is_inconclusive_not_held(self):
+        # Control for the fake clock: when the step does roll over between the first and
+        # the second use, the strict server's refusal may be the code's expiry, so the leg
+        # must not count it as a held control.
+        a = self.auth(totp="strict")
+        a.on_accept = lambda: (setattr(self.clock, "now", self.clock.now + 2 * _STEP),
+                               setattr(a, "on_accept", None))
+        report = self.run_otc(a, self.submit(a), "otp_reuse")
+        self.assertEqual(report.status, "inconclusive", report.summary)
+        self.assertNotEqual(report.control_outcome, "control_held")
+        self.assertIn("rolled over", report.summary)
 
     def test_max_burst_size_1_sends_no_concurrent_part(self):
         a = self.auth(totp="strict")
