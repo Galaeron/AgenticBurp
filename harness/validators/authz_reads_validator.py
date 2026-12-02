@@ -55,7 +55,7 @@ import secrets
 import uuid
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-from harness import scope_lock
+from harness import guardrails, scope_lock
 from harness.models import Finding, HttpExchange
 from .authz_id_variants import account_ids, endpoint_budget, settings as _settings
 from .base import ValidationResult, Validator
@@ -205,8 +205,10 @@ class AuthzReadsValidator(Validator):
             limitation=limitation, control_outcome=control,
             mechanism_classes=tuple(proves) if status == "confirmed" else ())
 
-    def _skip(self, why):
-        return self._result("skipped", why + "; nothing was sent", limitation=why)
+    def _skip(self, why, guardrail=None):
+        result = self._result("skipped", why + "; nothing was sent", limitation=why)
+        result.guardrail = guardrail.to_dict() if guardrail else None
+        return result
 
     # -- sends -------------------------------------------------------------------
     async def _send(self, url: str, creds: dict, extra: dict | None = None, *, bound=False):
@@ -237,6 +239,8 @@ class AuthzReadsValidator(Validator):
         out = await run.target_transport().send(
             "GET", url, capability=self.name, session_ref=ref, headers=plain,
             case_ref=self._case, max_redirects=0)
+        if not out.executed and getattr(self, "_held", None) is None:
+            self._held = guardrails.from_outcome(out)   # a send a guardrail refused
         return out if out.executed else None
 
     @staticmethod
@@ -249,17 +253,22 @@ class AuthzReadsValidator(Validator):
         if run is None:
             return self._skip("the read-only authorization checks need a run context")
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
-            return self._skip(f"host {urlsplit(exchange.url).hostname!r} out of scope")
+            why = f"host {urlsplit(exchange.url).hostname!r} out of scope"
+            return self._skip(why, guardrails.make("scope", reason=why))
         why = candidate_shape(exchange)
         if why:
             return self._skip(why)
         if self.settings.get("enabled") is not True:
-            return self._skip("validators.authz_reads.enabled is off")
+            return self._skip("validators.authz_reads.enabled is off", guardrails.make(
+                "check_disabled", check=NAME, reason="validators.authz_reads.enabled is off"))
         if not run.gate.config.active_enabled:
-            return self._skip("the read-only authorization checks need validators.active_enabled")
+            return self._skip("the read-only authorization checks need validators.active_enabled",
+                              guardrails.make("active_disabled", reason="active validation is off"))
         checks = self._checks_for(finding)
         if not checks:
-            return self._skip("every authz_reads check is switched off")
+            return self._skip("every authz_reads check is switched off", guardrails.make(
+                "check_disabled", check=NAME, setting="validators.authz_reads.header_identity",
+                reason="every authz_reads check (header_identity, owner_filters, expansion) is off"))
         from harness.engagement import template_object_ids
         from harness.run_context import is_identity_credential_header
         parts = urlsplit(exchange.url)
@@ -277,7 +286,7 @@ class AuthzReadsValidator(Validator):
         self._base_headers = {k: v for k, v in headers.items()
                               if not is_identity_credential_header(k)}
         self._budget = endpoint_budget(run, exchange.url, self.settings["max_sends_per_endpoint"])
-        self._spent, self._ephemeral, self.sends = False, {}, 0
+        self._spent, self._ephemeral, self.sends, self._held = False, {}, 0, None
         self._case = f"{self.name}:{secrets.token_hex(4)}"
         try:
             return await self._run(exchange, checks, a_creds)
@@ -347,6 +356,12 @@ class AuthzReadsValidator(Validator):
         return self._finish(exchange, lines, found, baseline)
 
     def _finish(self, exchange, lines, found, baseline=None) -> ValidationResult:
+        result = self._finish_result(exchange, lines, found, baseline)
+        if found is None and getattr(self, "_held", None):
+            result.guardrail = self._held     # G2b: a guardrail refused some of the sends
+        return result
+
+    def _finish_result(self, exchange, lines, found, baseline=None) -> ValidationResult:
         where = f"GET {urlsplit(exchange.url).path}"
         raw = {"endpoint": where, "checks": lines, "sends": self.sends,
                "max_sends_per_endpoint": self.settings["max_sends_per_endpoint"]}

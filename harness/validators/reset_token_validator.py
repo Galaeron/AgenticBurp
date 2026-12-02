@@ -28,7 +28,7 @@ from urllib.parse import urlsplit, parse_qs
 
 import httpx
 
-from harness import global_throttle
+from harness import global_throttle, guardrails
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult
@@ -139,8 +139,9 @@ class ResetTokenValidator(Validator):
     def applies(self, finding: Finding, exchange: HttpExchange) -> bool:
         return super().applies(finding, exchange)
 
-    def _skip(self, why: str) -> ValidationResult:
-        return ValidationResult(self.name, "skipped", "reset_token", summary=why)
+    def _skip(self, why: str, guardrail=None) -> ValidationResult:
+        return ValidationResult(self.name, "skipped", "reset_token", summary=why,
+                                guardrail=guardrail.to_dict() if guardrail else None)
 
     def _extract_token(self, resp) -> str | None:
         body = getattr(resp, "text", "") or ""
@@ -179,7 +180,8 @@ class ResetTokenValidator(Validator):
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
-            return self._skip(f"host {host!r} out of scope")
+            return self._skip(f"host {host!r} out of scope",
+                              guardrails.make("scope", reason=f"host {host!r} out of scope"))
         # Triggering N reset flows is a mutating action (side effects/emails).
         method = "POST"
         headers = {k: v for k, v in (exchange.request_headers or {}).items()
@@ -188,7 +190,7 @@ class ResetTokenValidator(Validator):
         tokens: list[str] = []
         # Samples that got no response (RV-P P9): a sample never drawn is not
         # evidence the tokens are random. A refusal stops sampling.
-        refused, errors, answered = "", [], 0
+        refused, errors, answered, held = "", [], 0, None
         try:
             async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
@@ -198,8 +200,10 @@ class ResetTokenValidator(Validator):
                         resp = await client.request(method, exchange.url,
                                                     headers=headers or None, content=content)
                     except SafetyGateBlocked as e:
+                        held = guardrails.from_authorization(e.decision)
                         if not answered and not errors:
-                            return self._skip(f"mutating reset replay not authorized: {e.decision.reason}")
+                            return self._skip(f"mutating reset replay not authorized: {e.decision.reason}",
+                                              held)
                         refused = e.decision.reason
                         break
                     except httpx.HTTPError as e:
@@ -210,13 +214,16 @@ class ResetTokenValidator(Validator):
                     if tok:
                         tokens.append(tok)
         except SafetyGateBlocked as e:
-            return self._skip(f"mutating reset replay not authorized: {e.decision.reason}")
+            return self._skip(f"mutating reset replay not authorized: {e.decision.reason}",
+                              guardrails.from_authorization(e.decision))
         except Exception as e:
             return self._skip(f"reset sampling failed: {e.__class__.__name__}")
 
         if len(tokens) < 2:
             return self._skip(f"only {len(tokens)} token(s) observable in responses -- token is "
-                              f"likely emailed out-of-band; cannot sample entropy (inconclusive)")
+                              f"likely emailed out-of-band; cannot sample entropy (inconclusive)"
+                              + (f"; samples after a guardrail refusal ({held.code}) were not drawn"
+                                 if held else ""), held)
 
         predictable, reason = analyze_tokens(tokens, known_values=self._known_values(exchange))
         if predictable:
@@ -232,9 +239,12 @@ class ResetTokenValidator(Validator):
                 self.name, "not_confirmed", "reset_token", confidence=0.35, confirmed=False,
                 summary=f"OBSERVATION (not confirmed): a reset-token predictability pattern was seen "
                         f"-- {reason}. NOT a confirmed weakness: needs a holdout prediction (forge the "
-                        f"next token and show it is accepted for another account) to confirm.",
+                        f"next token and show it is accepted for another account) to confirm."
+                        + (f" Samples after a guardrail refusal ({held.code}) were not drawn."
+                           if held else ""),
                 evidence=f"Sampled {len(tokens)} reset tokens from independent requests; {reason}. "
-                         f"Small-sample pattern only -- no holdout prediction/acceptance was performed.")
+                         f"Small-sample pattern only -- no holdout prediction/acceptance was performed.",
+                guardrail=held.to_dict() if held else None)
         if refused or errors:
             why = "; ".join(([f"refused by the safety gate ({refused})"] if refused else []) + errors[:3])
             return ValidationResult(
@@ -243,7 +253,7 @@ class ResetTokenValidator(Validator):
                         f"sample request(s) got no response ({why}); not a negative result",
                 evidence=f"Sampled {len(tokens)} tokens from {answered} answered request(s); "
                          f"{reason}. A token that was never drawn may be the one that breaks the "
-                         f"pattern tests.")
+                         f"pattern tests.", guardrail=held.to_dict() if held else None)
         return ValidationResult(
             self.name, "not_confirmed", "reset_token", confidence=0.1, confirmed=False,
             summary=f"No deterministic reset-token weakness observed: {reason}.",

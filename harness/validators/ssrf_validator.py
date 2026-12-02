@@ -21,7 +21,7 @@ from urllib.parse import urlsplit, parse_qsl, unquote, quote
 import httpx
 
 import harness.collaborator as _collab
-from harness import global_throttle
+from harness import global_throttle, guardrails
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import SentAnswer, Validator, ValidationResult, artifact_id_of
@@ -108,6 +108,17 @@ def _candidate_params(exchange: HttpExchange) -> list[tuple[str, str]]:
     return out
 
 
+class _Unsent(list):
+    """G2b: sends that got no response, as (kind, description), plus the guardrail
+    (a dict) of the first refusal that named one."""
+    guardrail = None
+
+
+def _hold(unsent, guardrail) -> None:
+    if isinstance(unsent, _Unsent) and guardrail is not None and unsent.guardrail is None:
+        unsent.guardrail = guardrail.to_dict()
+
+
 class SsrfValidator(Validator):
     name = "ssrf"
     finding_classes = {"ssrf", "server_side_request_forgery"}
@@ -126,8 +137,9 @@ class SsrfValidator(Validator):
     def applies(self, finding: Finding, exchange: HttpExchange) -> bool:
         return super().applies(finding, exchange) and bool(_candidate_params(exchange))
 
-    def _skip(self, why: str) -> ValidationResult:
-        return ValidationResult(self.name, "skipped", "ssrf", summary=why)
+    def _skip(self, why: str, guardrail=None) -> ValidationResult:
+        return ValidationResult(self.name, "skipped", "ssrf", summary=why,
+                                guardrail=guardrail.to_dict() if guardrail else None)
 
     def _mutated(self, exchange: HttpExchange, loc: str, param: str, value: str):
         url, body = exchange.url, (exchange.request_body or "")
@@ -160,6 +172,7 @@ class SsrfValidator(Validator):
         except SafetyGateBlocked as e:
             if unsent is not None:
                 unsent.append(("blocked", f"{label}: refused ({e.decision.reason})"))
+                _hold(unsent, guardrails.from_authorization(e.decision))
             return None
         except httpx.HTTPError as e:
             self._record_failure(unsent, label, e.__class__.__name__)
@@ -205,12 +218,14 @@ class SsrfValidator(Validator):
             unsent.append(("blocked", f"{label}: refused (run transport refused the send: "
                                       f"{outcome.outcome}"
                                       + (f" ({outcome.error})" if outcome.error else "") + ")"))
+            _hold(unsent, guardrails.Guardrail.from_dict(guardrails.from_outcome(outcome)))
         return None
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         from harness.scope_lock import host_in_scope
         if self.allowed_hosts and not host_in_scope(exchange.url, self.allowed_hosts, active_mode=True):
-            return self._skip("target origin is out of scope")
+            return self._skip("target origin is out of scope",
+                              guardrails.make("scope", reason="target origin is out of scope"))
         shaped = _candidate_params(exchange)
         # Every URL-shaped parameter is tried (no cap), plus the one the finding
         # names when it is not URL-shaped; a per-parameter dispatch tries only it.
@@ -235,7 +250,12 @@ class SsrfValidator(Validator):
                 self.name, "inconclusive", "ssrf", confidence=0.0, confirmed=False,
                 summary="SSRF check incomplete: its alternate-host probes and out-of-band callbacks are disabled by policy",
                 evidence=("This check requires a separately authorized internal-service or callback target. "
-                          "No SSRF probe was sent and no callback listener was opened."))
+                          "No SSRF probe was sent and no callback listener was opened."),
+                guardrail=guardrails.make(
+                    "check_disabled", setting="validators.oob_callbacks_enabled",
+                    reason="callback probes are disabled by policy",
+                    consequence="sends alternate-host probes and opens a callback listener the "
+                                "target is made to call").to_dict())
         collab = self.collab()
         method = (exchange.method or "GET").upper()
         headers = {k: v for k, v in (exchange.request_headers or {}).items()
@@ -246,7 +266,7 @@ class SsrfValidator(Validator):
         #    the two probes differently without ever making a request.
         # Every send that got no response, as ("blocked" | "error", description):
         # a check that never reached the target is not a negative (RV-L L1).
-        unsent: list[tuple[str, str]] = []
+        unsent: list[tuple[str, str]] = _Unsent()
         sends = 0
         inband = await self._inband_differential(exchange, cands, method, headers, unsent)
         sends += 2 * len(cands[:2])
@@ -292,12 +312,14 @@ class SsrfValidator(Validator):
             return ValidationResult(
                 self.name, "inconclusive", "ssrf", confidence=0.4, confirmed=False,
                 summary="SSRF candidate (unconfirmed): the response depends on the URL supplied, "
-                        "but no request from the target was observed",
+                        "but no request from the target was observed"
+                        + ("; sends a guardrail refused were not tested" if unsent.guardrail else ""),
                 evidence=inband + " A server that only validates the URL (for example, rejects "
                                   "some ports) answers the same way without fetching anything, "
                                   "and no collaborator callback arrived. Confirm manually or with "
                                   "a collaborator the target can reach."
-                         + (f" Sends that got no response: {failed}." if unsent else ""))
+                         + (f" Sends that got no response: {failed}." if unsent else ""),
+                guardrail=unsent.guardrail)
         if unsent:
             answered = sends - len(unsent)
             refused = any(kind == "blocked" for kind, _ in unsent)
@@ -307,7 +329,8 @@ class SsrfValidator(Validator):
                 summary=f"SSRF check incomplete: {len(unsent)} of {sends} send(s) got no response "
                         f"({failed}); not a negative result",
                 evidence=f"Tried {len(cands)} URL-shaped parameter(s); no collaborator hit was seen, "
-                         f"but a send that never reached the target cannot show one.")
+                         f"but a send that never reached the target cannot show one.",
+                guardrail=unsent.guardrail)
         unavailable = _collab.unavailable_result(collab, exchange.url, self.name, "ssrf")
         if unavailable is not None:
             return unavailable

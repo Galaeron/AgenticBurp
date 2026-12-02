@@ -51,7 +51,7 @@ from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
 import httpx
 
-from harness import access_control_gate, global_throttle
+from harness import access_control_gate, global_throttle, guardrails
 from harness.missing_auth_probe import _AUTH_HEADERS
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
@@ -312,8 +312,15 @@ class IdorReadValidator(Validator):
             return False
         return _locate_id(exchange) is not None
 
-    def _skip(self, why: str) -> ValidationResult:
-        return ValidationResult(self.name, "skipped", "idor", summary=why)
+    def _skip(self, why: str, guardrail=None) -> ValidationResult:
+        return ValidationResult(self.name, "skipped", "idor", summary=why,
+                                guardrail=guardrail.to_dict() if guardrail else None)
+
+    @staticmethod
+    def _held(result: ValidationResult, failures) -> ValidationResult:
+        """G2b: the send_failures result, carrying the first guardrail that refused a send."""
+        result.guardrail = result.guardrail or getattr(failures, "held_guardrail", None)
+        return result
 
     async def _get(self, url: str, headers: dict, failures=None):
         if failures is not None:
@@ -328,6 +335,10 @@ class IdorReadValidator(Validator):
         except (SafetyGateBlocked, httpx.HTTPError) as e:
             if failures is not None:
                 failures.exception(SendFailures.label("GET", url), e)
+                held = (guardrails.from_authorization(e.decision)
+                        if isinstance(e, SafetyGateBlocked) else None)
+                if held and not getattr(failures, "held_guardrail", None):
+                    failures.held_guardrail = held.to_dict()
             return None
 
     async def _reader(self, exchange: HttpExchange):
@@ -458,7 +469,8 @@ class IdorReadValidator(Validator):
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
-            return self._skip(f"host {host!r} out of scope")
+            return self._skip(f"host {host!r} out of scope",
+                              guardrails.make("scope", reason=f"host {host!r} out of scope"))
         if (exchange.method or "GET").upper() != "GET":
             return self._skip("IDOR read differential is GET-only (no mutating replay)")
         loc = _locate_id(exchange)
@@ -472,7 +484,7 @@ class IdorReadValidator(Validator):
         own = await self._get(exchange.url, headers, baseline)
         if own is None:
             if baseline.refused:
-                return baseline.result(self.name, "idor", "IDOR baseline")
+                return self._held(baseline.result(self.name, "idor", "IDOR baseline"), baseline)
             return ValidationResult(self.name, "error", "idor",
                                     summary="baseline request blocked or failed")
         s_own, b_own, _ = own
@@ -653,7 +665,7 @@ class IdorReadValidator(Validator):
                           f"{candidate}. Different objects at neighbouring ids are not proof of "
                           f"broken object-level authorization."))
         if failures.failures:
-            return failures.result(self.name, "idor", "IDOR foreign reads")
+            return self._held(failures.result(self.name, "idor", "IDOR foreign reads"), failures)
         return ValidationResult(
             self.name, "not_confirmed", "idor", confidence=0.0, confirmed=False,
             summary="No cross-object read: foreign ids were denied or returned no distinct object",

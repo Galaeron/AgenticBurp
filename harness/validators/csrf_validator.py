@@ -20,7 +20,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 import httpx
 
-from harness import browser_driver, global_throttle
+from harness import browser_driver, global_throttle, guardrails
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult
@@ -206,8 +206,9 @@ class CsrfValidator(Validator):
         method = (exchange.method or "GET").upper()
         return method in ("POST", "PUT", "PATCH", "DELETE")
 
-    def _skip(self, why: str) -> ValidationResult:
-        return ValidationResult(self.name, "skipped", "csrf", summary=why)
+    def _skip(self, why: str, guardrail=None) -> ValidationResult:
+        return ValidationResult(self.name, "skipped", "csrf", summary=why,
+                                guardrail=guardrail.to_dict() if guardrail else None)
 
     @staticmethod
     def _guided(result: ValidationResult, exchange: HttpExchange,
@@ -305,7 +306,8 @@ class CsrfValidator(Validator):
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
-            return self._skip(f"host {host!r} out of scope")
+            return self._skip(f"host {host!r} out of scope",
+                              guardrails.make("scope", reason=f"host {host!r} out of scope"))
 
         method = (exchange.method or "GET").upper()
         if method not in ("POST", "PUT", "PATCH", "DELETE"):
@@ -350,8 +352,10 @@ class CsrfValidator(Validator):
                                  body=stripped_body or None),
                     capability=self.name, session_ref=session_ref)
                 if not outcome.executed:
-                    return self._guided(self._skip(f"CSRF replay declined: {outcome.outcome}"),
-                                        exchange, headers_lower)
+                    return self._guided(self._skip(
+                        f"CSRF replay declined: {outcome.outcome}",
+                        guardrails.Guardrail.from_dict(guardrails.from_outcome(outcome))),
+                        exchange, headers_lower)
                 if outcome.outcome == "error":
                     return ValidationResult(self.name, "error", "csrf",
                                             summary=f"HTTP error during replay: {outcome.error}")
@@ -364,10 +368,10 @@ class CsrfValidator(Validator):
                                                 headers=strip_headers or None,
                                                 content=stripped_body or None)
                 status_code = resp.status_code
-        except SafetyGateBlocked:
+        except SafetyGateBlocked as e:
             return self._guided(self._skip(
-                "mutating CSRF replay not authorized (set validators.allow_mutating_replay)"),
-                exchange, headers_lower)
+                "mutating CSRF replay not authorized (set validators.allow_mutating_replay)",
+                guardrails.from_authorization(e.decision)), exchange, headers_lower)
         except httpx.HTTPError as e:
             return ValidationResult(
                 self.name, "error", "csrf", summary=f"HTTP error during replay: {e}")

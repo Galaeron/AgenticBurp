@@ -31,7 +31,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from harness import global_throttle
+from harness import global_throttle, guardrails
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult, artifact_id_of
@@ -89,8 +89,24 @@ class SstiValidator(Validator):
     def applies(self, finding: Finding, exchange: HttpExchange) -> bool:
         return super().applies(finding, exchange) and bool(param_targets(exchange))
 
-    def _skip(self, why: str) -> ValidationResult:
-        return ValidationResult(self.name, "skipped", "ssti", summary=why)
+    def _skip(self, why: str, guardrail=None) -> ValidationResult:
+        return ValidationResult(self.name, "skipped", "ssti", summary=why,
+                                guardrail=guardrail.to_dict() if guardrail else None)
+
+    def _ceiling_held(self, finding: Finding, need: int = 2):
+        """G2b: the per-finding write ceiling as the guardrail that refused a stored
+        plant (_cleanup_unaffordable), or None when it has room (the budget held it)."""
+        try:
+            gate = self.run_context.gate
+            left, used, _ = gate.mutating_headroom(getattr(finding, "finding_id", "") or "", self.name)
+        except Exception:
+            return None
+        if left >= need:
+            return None
+        entry = self.name in (gate.config.mutating_ceiling_by_check or {})
+        return guardrails.make("ceiling_reached" if used else "ceiling_too_low" if entry
+                               else "ceiling_missing", check=self.name, required=need,
+                               reason=f"{left} write(s) left; the plant and its restore need {need}")
 
     def _cleanup_unaffordable(self, finding: Finding, reads: int) -> str | None:
         """Why the run cannot pay for a stored plant AND its restore, or None when it
@@ -124,7 +140,8 @@ class SstiValidator(Validator):
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
-            return self._skip(f"host {host!r} out of scope")
+            return self._skip(f"host {host!r} out of scope",
+                              guardrails.make("scope", reason=f"host {host!r} out of scope"))
         targets, coverage = select_targets(finding, param_targets(exchange), _MAX_PARAMS)
         if not targets:
             return self._skip("no parameter to inject a template expression into")
@@ -237,6 +254,7 @@ class SstiValidator(Validator):
                     unaffordable = self._cleanup_unaffordable(
                         finding, len(readbacks) if payload == _EXPR else 0)
                     if unaffordable:
+                        held = self._ceiling_held(finding)
                         return _finish(ValidationResult(
                             self.name, "inconclusive" if answered else "blocked", "ssti",
                             confidence=0.0, confirmed=False,
@@ -244,7 +262,8 @@ class SstiValidator(Validator):
                                     f"would be written without a guaranteed restore and was refused. "
                                     f"This is not a negative result.",
                             evidence=f"{answered} plant(s) were sent and restored before the run "
-                                     f"ran out of room to restore another."))
+                                     f"ran out of room to restore another.",
+                            guardrail=held.to_dict() if held else None))
                 url, body = mutate(exchange, loc, param, payload)
                 last_plant = payload if readbacks else last_plant
                 sends += 1
@@ -254,15 +273,16 @@ class SstiValidator(Validator):
                     if not outcome.executed:
                         declined = f"SSTI replay declined: {outcome.outcome}" + (
                             f" ({outcome.error})" if getattr(outcome, "error", "") else "")
+                        held = guardrails.from_outcome(outcome)
                         if not answered:
-                            return _finish(self._skip(declined))
+                            return _finish(self._skip(declined, guardrails.Guardrail.from_dict(held)))
                         # Refused after answered sends (e.g. the mutating ceiling):
                         # the payloads not yet sent are untested, so no negative.
                         return _finish(ValidationResult(
                             self.name, "inconclusive", "ssti", confidence=0.0, confirmed=False,
                             summary=f"SSTI check incomplete: {declined}; not a negative result",
                             evidence=f"{answered} answered send(s) showed no evaluated product "
-                                     f"before the rest were refused."))
+                                     f"before the rest were refused.", guardrail=held))
                     if not outcome.ok:
                         error = getattr(outcome, "error", "") or ""
                         failed.append(f"{loc} {param!r}: {outcome.outcome}"
@@ -271,9 +291,10 @@ class SstiValidator(Validator):
                         await _restore_original()
                         continue
                     text = outcome.body or ""
-                except SafetyGateBlocked:
+                except SafetyGateBlocked as e:
                     return _finish(self._skip("mutating SSTI replay not authorized "
-                                              "(set validators.allow_mutating_replay)"))
+                                              "(set validators.allow_mutating_replay)",
+                                              guardrails.from_authorization(e.decision)))
                 except httpx.HTTPError as exc:
                     failed.append(f"{loc} {param!r}: {type(exc).__name__}")
                     await _restore_original()

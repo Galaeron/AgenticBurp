@@ -33,7 +33,7 @@ import logging
 from types import SimpleNamespace
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
-from harness import global_throttle
+from harness import global_throttle, guardrails
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult, artifact_id_of
@@ -254,13 +254,15 @@ class VerbTamperValidator(Validator):
             return False
         return super().applies(finding, exchange)
 
-    def _skip(self, why: str) -> ValidationResult:
-        return ValidationResult(self.name, "skipped", "misconfig", summary=why)
+    def _skip(self, why: str, guardrail=None) -> ValidationResult:
+        return ValidationResult(self.name, "skipped", "misconfig", summary=why,
+                                guardrail=guardrail.to_dict() if guardrail else None)
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
-            return self._skip(f"host {host!r} out of scope")
+            return self._skip(f"host {host!r} out of scope",
+                              guardrails.make("scope", reason=f"host {host!r} out of scope"))
         url = exchange.url
         orig_method = (exchange.method or "GET").upper()
         headers = replay_headers(exchange)
@@ -276,6 +278,7 @@ class VerbTamperValidator(Validator):
         # never answered is not part of a negative. A refusal that ends the run
         # (budget, cancellation) stops the remaining sends.
         refused: list[str] = []
+        held: list = []   # G2b: the guardrail of each gate refusal, the first one reported
         errors: list[str] = []
         # Override POSTs deliberately not sent (each would create an object that
         # cannot be undone), and answers that cannot tell a create from a read:
@@ -295,6 +298,7 @@ class VerbTamperValidator(Validator):
                 resp = await self._request(method, url, h)
             except SafetyGateBlocked as e:
                 refused.append(f"{label}: refused ({e.decision.reason})")
+                held.extend(filter(None, [guardrails.from_authorization(e.decision)]))
                 return None, "", None
             except Exception as e:
                 errors.append(f"{label}: {e.__class__.__name__}")
@@ -302,6 +306,8 @@ class VerbTamperValidator(Validator):
             if self.run_context is not None and not resp.ok:
                 if not resp.executed:
                     refused.append(f"{label}: refused by the run ({resp.outcome})")
+                    held.extend(filter(None, [guardrails.Guardrail.from_dict(
+                        guardrails.from_outcome(resp))]))
                     stopped = resp.outcome in ("budget_exhausted", "cancelled")
                 else:
                     art = getattr(resp, "artifact", None)
@@ -451,7 +457,8 @@ class VerbTamperValidator(Validator):
                         + ("." + created_note if created_note else ""),
                 evidence=f"Original: {orig_method} {url} -> {orig_status}. {answered} answered "
                          f"alternate(s)/override(s) returned no substantive 2xx; the unanswered ones "
-                         f"were never tested." + self._creates_note(creates))
+                         f"were never tested." + self._creates_note(creates),
+                guardrail=held[0].to_dict() if held else None)
         if creates:
             return ValidationResult(
                 self.name, "not_confirmed", "misconfig", confidence=0.0, confirmed=False,

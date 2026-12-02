@@ -43,7 +43,7 @@ from urllib.parse import urlsplit
 import httpx
 
 import harness.collaborator as _collab
-from harness import global_throttle
+from harness import global_throttle, guardrails
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import SentAnswer, Validator, ValidationResult, artifact_id_of
@@ -166,13 +166,15 @@ class JndiInjectionValidator(Validator):
     def collab(self):
         return _collab.resolve(self._collab)
 
-    def _skip(self, why: str) -> ValidationResult:
-        return ValidationResult(self.name, "skipped", VULN_CLASS, summary=why)
+    def _skip(self, why: str, guardrail=None) -> ValidationResult:
+        return ValidationResult(self.name, "skipped", VULN_CLASS, summary=why,
+                                guardrail=guardrail.to_dict() if guardrail else None)
 
-    def _unavailable(self, why: str) -> ValidationResult:
+    def _unavailable(self, why: str, guardrail=None) -> ValidationResult:
         return ValidationResult(self.name, "inconclusive", VULN_CLASS, confidence=0.0,
                                 confirmed=False, summary=f"JNDI lookup check not run: {why}; "
-                                                         f"not a negative result")
+                                                         f"not a negative result",
+                                guardrail=guardrail.to_dict() if guardrail else None)
 
     def _points(self, finding: Finding, exchange: HttpExchange):
         """(points, coverage): the bounded (location, name) injection points."""
@@ -220,7 +222,8 @@ class JndiInjectionValidator(Validator):
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         from harness.scope_lock import host_in_scope
         if self.allowed_hosts and not host_in_scope(exchange.url, self.allowed_hosts, active_mode=True):
-            return self._skip("target origin is out of scope")
+            return self._skip("target origin is out of scope",
+                              guardrails.make("scope", reason="target origin is out of scope"))
         points, coverage = self._points(finding, exchange)
         if not points:
             return self._skip("no header or parameter to place a lookup in")
@@ -232,7 +235,10 @@ class JndiInjectionValidator(Validator):
             advertise_host=getattr(collab, "advertise_host", None) or (
                 urlsplit(collab.url("x")).hostname if collab is not None else None))
         if reason:
-            return self._unavailable(reason)
+            return self._unavailable(reason, None if self.oob_callbacks_enabled else guardrails.make(
+                "check_disabled", setting="validators.oob_callbacks_enabled", reason=reason,
+                consequence="opens the DNS/LDAP detection listeners and sends lookups that make "
+                            "the target call them"))
         endpoints, skipped = self._endpoints(collab)
         if not endpoints:
             return self._unavailable("; ".join(skipped))
@@ -245,6 +251,7 @@ class JndiInjectionValidator(Validator):
             session_ref, base_headers = bind_session(self.run_context, base_headers)
         unsent: list[tuple[str, str]] = []
         sends = 0
+        held: list[dict] = []   # G2b: the guardrail of each refused send, first one reported
 
         def request_for(loc: str, name: str, value: str):
             headers = dict(base_headers)
@@ -272,6 +279,7 @@ class JndiInjectionValidator(Validator):
                 if not outcome.executed:
                     unsent.append(("blocked", f"{label}: refused ({outcome.outcome}"
                                    + (f": {outcome.error})" if outcome.error else ")")))
+                    held.extend(filter(None, [guardrails.from_outcome(outcome)]))
                     return "refused", ""
                 if outcome.outcome == "error":
                     unsent.append(("error", f"{label}: {outcome.error or 'transport error'}"))
@@ -285,6 +293,8 @@ class JndiInjectionValidator(Validator):
                                                 content=body or None)
             except SafetyGateBlocked as e:
                 unsent.append(("blocked", f"{label}: refused ({e.decision.reason})"))
+                g = guardrails.from_authorization(e.decision)
+                held.extend([g.to_dict()] if g else [])
                 return "refused", ""
             except httpx.HTTPError as e:
                 unsent.append(("error", f"{label}: {e.__class__.__name__}"))
@@ -327,7 +337,7 @@ class JndiInjectionValidator(Validator):
                 evidence=f"Placed a detection-only JNDI lookup ({', '.join(endpoints)}) in "
                          f"{len(points)} point(s); {answered} "
                          f"answered send(s) drew no attributable lookup, but a send that never "
-                         f"reached the target cannot call back.")
+                         f"reached the target cannot call back.", guardrail=held[0] if held else None)
 
         remaining = list(probes)
         hit = await _wait_for_any(collab, remaining, self.timeout) if remaining else None
