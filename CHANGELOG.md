@@ -47,6 +47,34 @@ plans under `.test-work/artex-borrow-20261126/`, `artex-borrow-2-20261128/` and
   writer and crawl) ride a session an earlier answer set; flows that need shared anonymous cookies
   opt in with `anonymous_cookie_flow()`. Earlier anonymous-control results may need re-measuring.
 
+### What the guardrails kept from being tested (2026-12-02)
+
+Owner request: make clear to the tester when something was not tested because of a guardrail.
+Plan and handoffs: `.test-work/guardrail-visibility-20261202/`. Sends, verdicts and gate
+decisions are unchanged. A held check reads "not tested", never as a negative.
+
+- `harness/guardrails.py` gives every hold a code, the setting that would allow it, and what
+  turning it on does:
+  - codes: `active_disabled`, `check_disabled`, `mutating_replay_off`, ceiling missing, too low
+    or reached, `burst_limit`, `owner_flag`, `scope`, `target_policy`, `run_budget`,
+    `destination_blocked`, `hard_deny`;
+  - the unlock text always names `harness/config.local.yaml`.
+- Where the hold is recorded:
+  - readiness (`capability_for_check`), with "off in config" now told apart from "not registered";
+  - the safety gate's decisions and the transport's refused sends;
+  - each leg's own refusals: 41 legs and the shared send helpers.
+- A test fails any validator that reads a guardrail setting without reporting through
+  `guardrails`.
+- Where the tester sees it:
+  - a run-start preflight lists what the configuration will keep from running, with no traffic;
+  - the coverage ledger rows and the job result get grouped `guardrails`;
+  - the run handoff lists them first;
+  - leads name the setting;
+  - *on*: a report section, "Not tested because of guardrails (not a negative result)"
+    (`reporting.guardrail_section: true`).
+- Tests: the TOTP reuse tests run on one fake clock (a 2-second step rolled over on the Windows
+  runner), and the JNDI LDAP tests pick a port free for both TCP and UDP.
+
 ### Strix logic checks (2026-12-01)
 
 Ideas only, from Strix's race, business-logic, IDOR, GraphQL and auth skills; each one is a

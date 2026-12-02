@@ -8,8 +8,8 @@
   Base before them: `0fb8cd5a` (PR #30, 2026-11-17). Owner decisions each PR lists stay open.
 - Branch `ccr-66c758a5-7lmduz` (PR #37) = main `c1d0db3` + the ARTEX, deep-eye and Strix borrow batches
   (plans `.test-work/artex-borrow-20261126/`, `artex-borrow-2-20261128/`, `deep-eye-borrow-20261129/`,
-  `strix-borrow-20261130/`, `strix-logic-20261201/`; a HANDOFF.md per batch; onto ARC-9: `integrate-main-20261128/`). New behaviour
-  is off by default except the iterative agent's framing, fences and fit, CWE ids and CVSS metadata.
+  `strix-borrow-20261130/`, `strix-logic-20261201/`, `guardrail-visibility-20261202/`; onto ARC-9: `integrate-main-20261128/`).
+  Off by default except iterative framing/fences/fit, CWE ids, CVSS and the guardrail section (`harness/guardrails.py`).
 - Audit and program: `reviews/2026-11-19-principal-audit/REMEDIATION_BACKLOG.md`,
   `.test-work/audit-fix-20261120/PROGRAM.md` (main checkout, untracked); by ID: [CHANGELOG.md](CHANGELOG.md).
 - Not on main: `feat/scoreboard-scorer-20261116`, `fcb96d62` (rejected), `WorkingSunday`, `origin/vibe/*`,

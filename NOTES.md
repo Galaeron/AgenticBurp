@@ -1,8 +1,7 @@
 # Session handoff (overwrite at the end of each session; 40 lines at most)
 
-## 2026-12-02: Strix logic batches on `ccr-66c758a5-7lmduz` (PR #37)
-Base: main `c1d0db3` (#36). Earlier batches on this branch (ARTEX, deep-eye, Strix 2026-11-30):
-CHANGELOG.md and git history of this file. Plan for this pass: `.test-work/strix-logic-20261201/PLAN.md`;
+## 2026-12-02: Strix logic batches and guardrail visibility on `ccr-66c758a5-7lmduz` (PR #37)
+Base: main `c1d0db3` (#36); earlier batches: CHANGELOG.md. Plan: `.test-work/strix-logic-20261201/PLAN.md`,
 one BATCH.md (brief) and HANDOFF.md per batch directory. Owner's go: "Start F1/F2 but afterwards do the others".
 
 Merged `--no-ff`, each off by default unless noted (writes also need allow_mutating_replay + a ceiling):
@@ -13,6 +12,9 @@ Merged `--no-ff`, each off by default unless noted (writes also need allow_mutat
   R2+R3 `90ae8be` uniqueness_race, one_time_credential (AV-RACE-UNIQUE-01, AV-OTP-REUSE-01,
   AV-REFRESH-REUSE-01); R4 `5771319` optimistic_lock (AV-BUSL-LOCK-01, class lost_update).
 - Pins now: catalog requirements 81 (test_wstg_catalog_ids), execution planes (27, 2, 37).
+- Guardrail visibility (owner, 2026-12-02; `.test-work/guardrail-visibility-20261202/`): G1 `4e87e07`
+  (`harness/guardrails.py`, preflight, ledger, handoff, report section on), G2a `5bfa3db`, G2b `986e02b`
+  (41 legs set `ValidationResult.guardrail`; test_guardrail_legs fails a leg that reads a gate silently).
 - CI fixes: `229a500` h2 -> mitmproxy in test_dev_extra; cancel-safe connect backend
   (run_context_destination._CancelSafeBackend): anyio's connect_tcp swallowed a task.cancel()
   landing while its happy-eyeballs group closed, so a cancelled run kept sending (test_idle_review
@@ -24,11 +26,13 @@ Verification: smoke 252 OK after every merge; per-batch modules one process each
 
 Next:
 1. PR #37 (open, watched; safety-net check-in scheduled): keep CI green; owner review and merge.
+   `7afb77a` fixed two CI flakes (TOTP rollover on the wall clock; a UDP-excluded collaborator port).
 2. Owner decisions (details in each HANDOFF): `validators.graphql_authz.query_as_read` (shipped
    false, recommended false); R1 last_byte as the race default after a live run; R4 AC:H vs AC:L;
    R4 no-token write confirm on 428; R3 `read_path` on Juice Shop (whoami answers anonymous?);
    R2 mail_domains fallback; F URL ids as a SESS-04 finding; B separate rows / X-Role BFLA;
-   A skipped payment I:H; D numbers as form text, client_trust default ceiling.
+   A skipped payment I:H; D numbers as form text, client_trust default ceiling. Guardrails (HANDOFF-*):
+   section line with no run; collapse the active_enabled group; oob_callbacks_enabled own code.
 3. Live Juice Shop run (owner's machine, :3002) of the new legs, one at a time, with the gates set
    in harness/config.local.yaml only; then decide provisional tiers.
 4. Earlier open questions: boolean-blind SQLi Medium; calibrated label may rise; identity drift POSTs.

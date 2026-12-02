@@ -20,17 +20,6 @@ VALIDATORS = Path(__file__).resolve().parent / "validators"
 SETTINGS = frozenset({"allow_mutating_replay", "mutating_ceiling_by_check", "max_burst_size",
                       "active_enabled", "query_as_read"})
 EXEMPT = frozenset({"registry.py", "base.py"})
-# TEMPORARY: half G2a's files, which report their refusals in a parallel batch. The
-# owner removes this set once both G2a and G2b are merged.
-_G2A_PENDING = frozenset({
-    "auth_sequence_validator.py", "business_flow_validator.py", "client_trust_validator.py",
-    "cross_identity_validator.py", "graphql_authz_validator.py", "identity_drift_validator.py",
-    "one_time_credential_validator.py", "optimistic_lock_validator.py",
-    "password_change_validator.py", "prototype_pollution_validator.py",
-    "race_condition_validator.py", "rate_limit_validator.py", "saml_signature_validator.py",
-    "sequence_validator.py", "toctou_validator.py", "uniqueness_race_validator.py",
-    "workflow_misuse_validator.py", "write_integrity_validator.py",
-    "encoding_parity.py", "send_failures.py"})
 
 
 def _names_blocked(node) -> bool:
@@ -64,7 +53,7 @@ def references_guardrails(source: str) -> bool:
                and n.value.id == "guardrails" for n in ast.walk(ast.parse(source)))
 
 
-def violations(sources: dict[str, str], *, exempt=EXEMPT | _G2A_PENDING) -> list[str]:
+def violations(sources: dict[str, str], *, exempt=EXEMPT) -> list[str]:
     out = []
     for name, source in sorted(sources.items()):
         if name in exempt:
@@ -83,15 +72,19 @@ class GuardrailLegsStaticTests(unittest.TestCase):
     def test_every_leg_that_checks_a_guardrail_reports_it(self):
         self.assertEqual(violations(_sources()), [])
 
-    def test_pending_and_exempt_names_are_real_files(self):
+    def test_exempt_names_are_real_files(self):
         names = set(_sources())
-        self.assertEqual(sorted((EXEMPT | _G2A_PENDING) - names), [])
+        self.assertEqual(sorted(EXEMPT - names), [])
 
-    def test_the_scan_sees_the_g2b_legs(self):
+    def test_the_scan_sees_the_changed_legs(self):
         # Not vacuous: the rule applies to legs this batch changed, and they pass it.
         sources = _sources()
         for name in ("query_injection_validator.py", "stored_xss_validator.py",
-                     "file_upload_validator.py", "csrf_validator.py", "authz_reads_validator.py"):
+                     "file_upload_validator.py", "csrf_validator.py", "authz_reads_validator.py",
+                     # G2a's write, burst and identity legs (merged with G2b)
+                     "write_integrity_validator.py", "optimistic_lock_validator.py",
+                     "uniqueness_race_validator.py", "graphql_authz_validator.py",
+                     "one_time_credential_validator.py"):
             with self.subTest(name):
                 self.assertTrue(guardrail_reads(sources[name]))
                 self.assertTrue(references_guardrails(sources[name]))
@@ -126,7 +119,6 @@ class GuardrailLegsStaticTests(unittest.TestCase):
     def test_exemptions_hold(self):
         source = "def f(g):\n    return g.allow_mutating_replay\n"
         self.assertEqual(violations({"registry.py": source, "base.py": source}), [])
-        self.assertEqual(violations({"send_failures.py": source}), [])   # _G2A_PENDING
         self.assertEqual(len(violations({"send_failures.py": source}, exempt=EXEMPT)), 1)
 
 
