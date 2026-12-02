@@ -265,15 +265,16 @@ class LogoutInvalidationIsDualPlaneTests(unittest.TestCase):
         planes = [("dual" if c.python_present and c.java_present
                    else "java" if c.java_present else "python")
                   for c in CAPABILITY_MATRIX.values()]
-        # 37 Python-only: the branch's 14, main's nine passive/GET-only legs
+        # 39 Python-only: the branch's 14, main's nine passive/GET-only legs
         # (security headers, error handling, exposure, filter, well-known),
         # R11-8(c)'s challenge_echo, R11-7's business_flow, R11-8(b)'s
         # password_change_session, the SAML signature leg (saml_signature),
         # prototype_pollution, jndi-oob's jndi_injection, identity_drift, qli's
         # query_injection, authz-reads' authz_reads (header_identity_trust) and
         # workflow_misuse, graphql-authz's graphql_authz, race-unique-otc's
-        # uniqueness_race and one_time_credential, and optimistic-lock's optimistic_lock.
-        self.assertEqual((27, 2, 37), (planes.count("dual"), planes.count("java"),
+        # uniqueness_race and one_time_credential, optimistic-lock's optimistic_lock, and
+        # owner answer 16's two authz_reads rows (hidden_owner_filter, expansion_parameter): 39.
+        self.assertEqual((27, 2, 39), (planes.count("dual"), planes.count("java"),
                                        planes.count("python")))
         java_only = {k for k, c in CAPABILITY_MATRIX.items() if not c.python_present}
         self.assertEqual({"xss_reflected_context", "workflow_replay_boundary"}, java_only)

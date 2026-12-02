@@ -338,6 +338,33 @@ def _is_authed_self_read(endpoint: dict) -> tuple[bool, str]:
     return True, "an authenticated self-scoped read: where its identity comes from can be tested"
 
 
+def _is_authed_collection_read(endpoint: dict) -> tuple[bool, str]:
+    """An authenticated GET of a collection (its last path segment is a name, not an
+    object id or a self-scoped read): the hidden owner-filter check's input."""
+    from harness.self_ownership import is_self_read
+    if not any(m == "GET" for m in endpoint.get("methods", ())):
+        return False, "not a GET endpoint"
+    path = str(endpoint.get("path") or "").split("?")[0]
+    segments = [s for s in path.split("/") if s]
+    if not segments or re.fullmatch(r"\{[^}]*\}|\d+|[0-9a-fA-F-]{16,}", segments[-1]):
+        return False, "not a collection read (the path ends in an object id)"
+    if is_self_read("http://endpoint" + path):
+        return False, "a self-scoped read, not a collection"
+    if not _is_authed(endpoint)[0]:
+        return False, "no role/access information available"
+    return True, "an authenticated collection read: a hidden owner filter can be tested"
+
+
+def _is_authed_read(endpoint: dict) -> tuple[bool, str]:
+    """An authenticated GET: the expansion-parameter check's input (it needs a JSON
+    answer, which the leg checks on the capture)."""
+    if not any(m == "GET" for m in endpoint.get("methods", ())):
+        return False, "not a GET endpoint"
+    if not _is_authed(endpoint)[0]:
+        return False, "no role/access information available"
+    return True, "an authenticated read: expansion parameters can be tested"
+
+
 def _is_graphql_endpoint(endpoint: dict) -> tuple[bool, str]:
     """A GET or POST endpoint whose last path segment is graphql / gql: the GraphQL
     authorization leg's input (graphql_authz_validator; it parses the capture itself)."""

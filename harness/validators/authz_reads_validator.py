@@ -9,8 +9,12 @@ Inputs. A is the run identity whose credentials made the capture. B is another
 run identity whose own account id comes from an operator declaration
 (`validators.authz_reads.account_ids`, by identity name or principal id) or from
 self_ownership observing B's own self-scoped read (/me, /whoami, /userinfo ...),
-never from a model. Without a B and B's id, the header and owner-filter checks are
-unavailable (no sends), never negative.
+never from a model. When neither knows B's id (owner answer 15, 2026-12-02) the leg
+sends ONE GET as B to B's own self-scoped read (the capture when it is one, else B's
+session probe, else a captured self-read of the origin), through the run transport,
+and binds B's account from that answer by self_ownership's rule; once per identity
+per run. Without a B, or when that read cannot be found, is refused or names no
+account (or A's), the header and owner-filter checks are unavailable, never negative.
 
 1. Header identity trust (CWE-290; A's own self-scoped read). A gateway that sets
    X-User-Id and friends, behind a back end that believes the header over the token.
@@ -70,6 +74,9 @@ EXPANSION_PARAMS = ("expand", "include", "fields", "embed", "populate")
 RELATIONS = ("owner", "user", "customer", "account", "author")
 MAX_RELATIONS = 3
 EXPOSURE_CLASSES = ("excessive data exposure", "info_disclosure")
+# Owner answer 16 (2026-12-02): the classes the coverage drive hands this leg for the
+# AV-ATHZ-FILTER-01 and AV-ATHZ-EXPAND-01 rows (their leg_class); each runs one check.
+ROW_CHECKS = {"authz_reads_owner_filters": "owner_filters", "authz_reads_expansion": "expansion"}
 _HEADER_TOKENS = frozenset({
     HEADER_CLASS, "header identity trust", "identity header trust", "header_identity",
     "header-based identity", "header based identity", "gateway header trust",
@@ -163,7 +170,7 @@ def _exposed(body) -> set:
 class AuthzReadsValidator(Validator):
     name = NAME
     mechanism_class = HEADER_CLASS
-    finding_classes = set(_HEADER_TOKENS) | {"authz_reads"}
+    finding_classes = set(_HEADER_TOKENS) | {"authz_reads"} | set(ROW_CHECKS)
     active = True
 
     def __init__(self, *, allowed_hosts=None, timeout: float = 10.0, config: dict | None = None,
@@ -190,7 +197,10 @@ class AuthzReadsValidator(Validator):
 
     def _checks_for(self, finding: Finding) -> tuple[str, ...]:
         cfg = self.settings
-        if Validator.applies(self, finding, None) and finding.vulnerability_class.lower() != NAME:
+        row = ROW_CHECKS.get((finding.vulnerability_class or "").strip().lower())
+        if row is not None:
+            wanted = (row,)
+        elif Validator.applies(self, finding, None) and finding.vulnerability_class.lower() != NAME:
             wanted = ("header_identity",)
         else:
             wanted = ("header_identity", "owner_filters", "expansion")
@@ -313,6 +323,10 @@ class AuthzReadsValidator(Validator):
     def _keys_of(self, session, ids) -> set:
         so = getattr(self.run_context, "self_ownership", None)
         keys = {f"id:{i}" for i in ids}
+        if session is not None:
+            learned = (getattr(self.run_context, "_authz_reads_learned", None) or {}).get(
+                session.principal_id)
+            keys |= set(learned[1]) if learned else set()
         if so is not None and session is not None:
             keys |= set(so.account_keys(session.principal_id))
         return keys
@@ -323,11 +337,14 @@ class AuthzReadsValidator(Validator):
         b = next(((s, ids) for s, ids in others if ids), None)
         lines: dict[str, str] = {}
         need_b = [c for c in checks if c in ("header_identity", "owner_filters")]
+        learn_note = ""
+        if b is None and others and need_b:
+            b, learn_note = await self._learn_b(exchange, a, others)
         if b is None:
             why = ("the run has no second identity" if not others else
                    "no account id is known for the second identity (an operator declaration "
                    "in validators.authz_reads.account_ids, or self_ownership observing its own "
-                   "self-scoped read)")
+                   "self-scoped read)" + (f"; {learn_note}" if learn_note else ""))
             for c in need_b:
                 lines[c] = f"unavailable: {why}"
             checks = tuple(c for c in checks if c not in need_b)
@@ -354,6 +371,77 @@ class AuthzReadsValidator(Validator):
             if found is not None:
                 break
         return self._finish(exchange, lines, found, baseline)
+
+    # -- learning B's own account (owner answer 15) ---------------------------------
+    def _self_read_url(self, exchange, session) -> str:
+        """B's own self-scoped read on the capture's origin: the capture when it is
+        one, else B's session probe, else a captured self-read; "" when none is known."""
+        from harness.run_context import ScopePolicy
+        from harness.self_ownership import is_self_read
+        origin = ScopePolicy.origin_of(exchange.url)
+        if is_self_read(exchange.url):
+            return exchange.url
+        probe = getattr(session, "_probe", None)
+        if (probe is not None and probe.method == "GET" and is_self_read(probe.url)
+                and ScopePolicy.origin_of(probe.url) == origin):
+            return probe.url
+        context = getattr(self.run_context, "experiment_context", None)
+        for item in list((context.get("captured") if isinstance(context, dict) else None) or ())[:500]:
+            get = item.get if isinstance(item, dict) else (lambda k, _i=item: getattr(_i, k, None))
+            url = str(get("url") or "")
+            if (str(get("method") or "GET").upper() == "GET" and is_self_read(url)
+                    and ScopePolicy.origin_of(url) == origin):
+                return url
+        return ""
+
+    async def _learn_b(self, exchange, a, others):
+        """((B session, [B's account ids]), "") from ONE GET as B to B's own self-read,
+        or (None, why not). Remembered per identity for the run, sent at most once."""
+        from harness.run_context import is_identity_credential_header
+        from harness.self_ownership import _find, is_self_read, response_account_keys
+        run = self.run_context
+        table = getattr(run, "_authz_reads_learned", None)
+        if table is None:
+            table = {}
+            try:
+                run._authz_reads_learned = table
+            except Exception:
+                pass
+        a_keys = set()
+        if a is not None:
+            a_keys = self._keys_of(a, account_ids(run, a.principal_id, a.name, self.settings))
+        if is_self_read(exchange.url):
+            a_keys |= set(response_account_keys(exchange.response_body or ""))
+        notes = []
+        for session, _ids in others:
+            name = session.name or session.principal_id
+            if session.principal_id in table:
+                hit = table[session.principal_id]
+                if hit and hit[0]:
+                    return (session, list(hit[0])), ""
+                notes.append(f"{name}'s own self-scoped read already failed in this run")
+                continue
+            url = self._self_read_url(exchange, session)
+            creds = {k: v for k, v in session.headers.items() if is_identity_credential_header(k)}
+            if not url or not creds:
+                notes.append(f"no self-scoped read of {name} is known to send")
+                continue
+            out = await self._send(url, creds, bound=True)
+            table[session.principal_id] = None
+            where = f"GET {urlsplit(url).path}"
+            if out is None:
+                return None, f"{name}'s own {where} was not sent"
+            if not self._ok(out):
+                return None, f"{name}'s own {where} was refused (HTTP {out.status})"
+            keys = set(response_account_keys(out.body))
+            uid = _find(_json(out.body), ("id",))
+            if not keys or not uid:
+                return None, f"{name}'s own {where} names no account id"
+            if keys & a_keys:
+                return None, f"{name}'s own {where} answered with A's account"
+            table[session.principal_id] = ([str(uid)], frozenset(keys))
+            return (session, [str(uid)]), ""
+        return None, "; ".join(notes)
 
     def _finish(self, exchange, lines, found, baseline=None) -> ValidationResult:
         result = self._finish_result(exchange, lines, found, baseline)

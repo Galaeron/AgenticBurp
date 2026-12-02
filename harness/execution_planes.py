@@ -368,6 +368,16 @@ _PYTHON_ONLY: tuple[CapabilityOwnership, ...] = (
                       "parameters, CWE-639 / CWE-200): GET-only reads judged by who owns what "
                       "comes back, behind own-id and made-up-id controls; off by default "
                       "(authz_reads_validator.py). No Java case."),
+    _python_only("hidden_owner_filter", "authz_reads",
+                 note="AV-ATHZ-FILTER-01 / CWE-639 (owner answer 16): an owner parameter set to "
+                      "another identity's account id on A's collection read, judged by who owns "
+                      "the added records behind own-id, made-up-id and anonymous controls; off "
+                      "by default (authz_reads_validator.py). No Java case."),
+    _python_only("expansion_parameter", "authz_reads",
+                 note="AV-ATHZ-EXPAND-01 / CWE-639, CWE-200 (owner answer 16): expansion "
+                      "parameters on A's own read, judged by another account's nested record or "
+                      "a new unmasked credential field; off by default "
+                      "(authz_reads_validator.py). No Java case."),
     _python_only("graphql_object_authorization", "graphql_authz",
                  note="WSTG-APIT-99 / CWE-639: a captured GraphQL query replayed as another "
                       "identity, its id argument swapped (relay ids re-encoded) and own and "

@@ -45,9 +45,12 @@ _SECRETS = ("tok-ann", "tok-bob", "bob@example.test", _HASH)
 
 
 class _App:
-    def __init__(self, *, header="ignore", owner="ignore", ids="correct", expand="ignore"):
+    def __init__(self, *, header="ignore", owner="ignore", ids="correct", expand="ignore",
+                 bob_me="ok"):
         self.header, self.owner, self.ids, self.expand = header, owner, ids, expand
+        self.bob_me = bob_me   # owner answer 15: "refuse" -> bob's own plain /api/me is a 403
         self.received = []
+        self.callers = []      # (path, caller account or None, any X- header sent)
         app = self
 
         class H(BaseHTTPRequestHandler):
@@ -80,9 +83,12 @@ class _App:
         if method != "GET":
             return 405, {"error": "method"}
         caller = _TOKENS.get(headers.get("authorization", ""))
+        self.callers.append((path, caller, any(k.startswith("x-") for k in headers)))
         q = dict(query)
         if path == "/api/me":
             hid = headers.get("x-user-id")
+            if hid is None and caller == "2" and self.bob_me == "refuse":
+                return 403, {"error": "forbidden"}
             if hid is not None and (self.header == "honour" and caller
                                     or self.header == "anon_only" and not caller
                                     or self.header == "any"):
@@ -296,13 +302,52 @@ class HeaderIdentityTests(_AuthzBase):
         self.assertIn("unavailable: the run has no second identity", r.summary)
         self.assertEqual(app.received, [])
 
-    def test_no_account_id_for_b_is_unavailable_with_no_sends(self):
-        app = self.app(header="honour")
+    def test_no_account_id_for_b_and_its_self_read_refused_is_unavailable(self):
+        # Owner answer 15: with no binding for bob the leg sends ONE GET as bob to his own
+        # /api/me; refused, the checks are unavailable as before, and nothing else is sent.
+        app = self.app(header="honour", bob_me="refuse")
         r = self.one(self.run_leg(self.orch({"authz_reads"}), app, self._me(app),
                                   "header_identity_trust", observe=("1",)), "authz_reads")
         self.assertEqual(r.status, "inconclusive", r.summary)
         self.assertIn("no account id is known for the second identity", r.summary)
-        self.assertEqual(app.received, [])
+        self.assertIn("bob's own GET /api/me was refused (HTTP 403)", r.summary)
+        self.assertEqual(app.callers, [("/api/me", "2", False)])
+
+    def test_no_account_id_for_b_is_learned_from_bobs_own_self_read(self):
+        # Owner answer 15: one plain GET as bob to /api/me binds bob's account; the header
+        # check then runs and confirms. Nothing in the test declares or observes bob.
+        app = self.app(header="honour")
+        reports = self.run_leg(self.orch({"authz_reads"}), app, self._me(app),
+                               "header_identity_trust", observe=("1",))
+        r = self.one(reports, "authz_reads")
+        self.assertEqual(r.status, "confirmed", r.summary)
+        self.assertIn("(bob)", r.summary)
+        self.assertEqual(app.callers[0], ("/api/me", "2", False))   # the learning read, first
+        self.assertEqual(sum(1 for c in app.callers if c == ("/api/me", "2", False)), 1)
+        self.assert_no_secrets(reports)
+        # Control: the same with self_ownership off still learns (the binding comes from
+        # the answer, not from the transport's observation).
+        app2 = self.app(header="honour")
+        r2 = self.one(self.run_leg(self.orch({"authz_reads"}, authz={"account_ids": {"ann": "1"}}),
+                                   app2, self._me(app2), "header_identity_trust",
+                                   self_owned=False), "authz_reads")
+        self.assertEqual(r2.status, "confirmed", r2.summary)
+
+    def test_learned_binding_that_answers_as_a_is_refused(self):
+        # Negative control: a self-read that answers with A's account binds nothing.
+        app = self.app(header="honour")
+
+        def handle(method, path, query, headers, _orig=app.handle):
+            if path == "/api/me" and headers.get("authorization") == "Bearer tok-bob" \
+                    and "x-user-id" not in headers:
+                return 200, _ACCOUNTS["1"]
+            return _orig(method, path, query, headers)
+        app.handle = handle
+        r = self.one(self.run_leg(self.orch({"authz_reads"}), app, self._me(app),
+                                  "header_identity_trust", observe=("1",)), "authz_reads")
+        self.assertEqual(r.status, "inconclusive", r.summary)
+        self.assertIn("bob's own GET /api/me answered with A's account", r.summary)
+        self.assertEqual(len(app.received), 1)
 
     def test_declared_account_id_stands_in_for_the_observation(self):
         app = self.app(header="honour")
