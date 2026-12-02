@@ -1262,6 +1262,31 @@ validators:
   # pays for one case's writes (its steps and cleanup steps). See docs/WRITE_CHECKS.md.
   workflow_misuse:
     enabled: false
+  # Uniqueness race (AV-RACE-UNIQUE-01, CWE-362; WSTG-BUSL-05): on a captured create with a
+  # unique-looking field, a create plus a sequential duplicate (must be refused), both deleted
+  # and verified gone, then burst_size identical creates with one fresh value sent together
+  # (transport.burst_sync); two listed objects with that value confirm, all are deleted.
+  # Off by default. Also needs active_enabled, allow_mutating_replay, max_burst_size >= 2 and
+  # an explicit mutating_ceiling_by_check.uniqueness_race (4 + 2 x burst). No DELETE route:
+  # not sent, except a registration on mail_domains (empty: identity_drift.mail_domains),
+  # whose accounts are LEFT IN PLACE. See docs/WRITE_CHECKS.md.
+  uniqueness_race:
+    enabled: false
+    burst_size: 5
+    mail_domains: []
+  # One-time credential reuse (AV-OTP-REUSE-01, CWE-294; AV-REFRESH-REUSE-01, CWE-613) on a
+  # run identity's declared login: a TOTP code (role.login.totp_secret) used twice and by
+  # burst_size first-factor sessions together; a rotated refresh token presented again and
+  # refreshed burst_size times together. Judged by an authenticated read (the identity's
+  # health probe, a captured /me-style GET, else read_path). Off by default. Also needs
+  # active_enabled, allow_mutating_replay and an explicit
+  # mutating_ceiling_by_check.one_time_credential (4 + 2 x burst for TOTP). Never brute-forces.
+  one_time_credential:
+    enabled: false
+    burst_size: 4
+    totp_step: 30
+    totp_margin_seconds: 5
+    read_path: ""
 
 # Autonomous scope-discovery MVP (harness/scope_discovery.py). Off by
 # default -- the harness has never, until this option exists, decided on

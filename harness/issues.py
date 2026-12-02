@@ -717,7 +717,7 @@ ROOT_CAUSE_MECHANISMS: dict[str, tuple[str, ...]] = {
     "write_integrity": ("business_logic", "idor", "bfla", "api_security"),
     "client_trust": ("business_logic",), "business_flow": ("business_logic",), "workflow_misuse": ("workflow_circumvention",),
     "csrf": ("csrf",), "rate_limit": ("rate_limit",), "verb_tamper": ("misconfig",),
-    "race_condition_validator": ("race_condition", "toctou"), "toctou": ("toctou",),
+    "race_condition_validator": ("race_condition", "toctou"), "uniqueness_race": ("race_condition",), "one_time_credential": ("otp_reuse", "refresh_token_reuse"), "toctou": ("toctou",),
     # Session and token policy.
     "jwt_forge": ("jwt",), "password_change_session": ("session_after_password_change",),
     "auth_sequence": ("auth", "session_fixation", "session_timeout", "session_expiry"),

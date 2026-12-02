@@ -73,6 +73,10 @@ or no-leg classes) or return a passive "held" audit:
 - `toctou`, `verb_tamper`, `verbose_error`, `web_cache_poisoning`, `websocket`
 - `workflow_misuse` (`control_held` for a refused or unreached end state behind passed
   positive and prefix controls; `inconclusive` / `not_run` otherwise)
+- `uniqueness_race` (`control_held` when N concurrent creates stored one object behind a
+  refused sequential duplicate; `inconclusive` when the sequential duplicate was accepted)
+- `one_time_credential` (`control_held` for a second use of a TOTP code, or of a rotated
+  refresh token, refused behind a passed positive control; `inconclusive` otherwise)
 
 Several of these pass `finding.vulnerability_class` through, so a live-class
 finding could previously have been refuted by one of them. That can no longer

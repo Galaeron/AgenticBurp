@@ -445,6 +445,29 @@ class ValidatorRegistry:
                 allowed_hosts=_allowed, mail_domains=idd_cfg.get("mail_domains") or (),
                 max_variants=int(idd_cfg.get("max_variants", MAX_VARIANTS_DEFAULT)
                                  or MAX_VARIANTS_DEFAULT))
+        # race-unique-otc-20261201 (R2): a unique create sent N times at once with one
+        # fresh value, behind a sequential-duplicate control, every object deleted and
+        # verified gone (write_integrity's restore rules). Off by default; writes.
+        ur_cfg = cfg.get("uniqueness_race", {}) or {}
+        if ur_cfg.get("enabled", False) is True:
+            from harness.config_schema import parse_validators_flags
+            from .uniqueness_race_validator import BURST_DEFAULT as _UR_BURST, UniquenessRaceValidator
+            self.validators["uniqueness_race"] = UniquenessRaceValidator(
+                allowed_hosts=_allowed,
+                restore_routes=(cfg.get("write_integrity", {}) or {}).get("restore_routes") or (),
+                allow_writes=parse_validators_flags(cfg)["allow_mutating_replay"],
+                mail_domains=ur_cfg.get("mail_domains") or (),
+                burst_size=int(ur_cfg.get("burst_size", _UR_BURST) or _UR_BURST))
+        # race-unique-otc-20261201 (R3): TOTP code reuse and rotated refresh-token reuse on a
+        # run-owned identity's declared login. Off by default; logins are POSTs.
+        otc_cfg = cfg.get("one_time_credential", {}) or {}
+        if otc_cfg.get("enabled", False) is True:
+            from .one_time_credential_validator import BURST_DEFAULT as _OTC_BURST, OneTimeCredentialValidator
+            self.validators["one_time_credential"] = OneTimeCredentialValidator(
+                allowed_hosts=_allowed, burst_size=int(otc_cfg.get("burst_size", _OTC_BURST) or _OTC_BURST),
+                totp_step=int(otc_cfg.get("totp_step", 30) or 30),
+                totp_margin=float(otc_cfg.get("totp_margin_seconds", 5.0)),
+                read_path=str(otc_cfg.get("read_path") or ""))
         # workflow-misuse-20261201 (AV-BUSL-WORKFLOW-01, CWE-841): skip, repeat and
         # switch-principal variants of declared workflows that carry a misuse block. Off by
         # default. It runs from the engagement's legs stage (run_declared_misuse), never on
@@ -725,6 +748,23 @@ class ValidatorRegistry:
                 exchange, run_context, getattr(validator, "mail_domains", ()))
             return decision(status, code, reason) | (
                 {"mechanism_id": "identity_drift.registration_collision"} if status == "ready" else {})
+        if family == "uniqueness_race":
+            from .uniqueness_race_validator import candidate_shape as unique_shape
+            why = unique_shape(exchange)
+            if why:
+                return decision("unsupported", "unsupported_boundary", why)
+            gate = getattr(run_context, "gate", None)
+            if gate is None or not gate.config.allow_mutating_replay or \
+                    "uniqueness_race" not in (gate.config.mutating_ceiling_by_check or {}):
+                return decision("policy_denied", "mutating_policy_denied",
+                                "the creates and deletes need allow_mutating_replay and an explicit "
+                                "mutating_ceiling_by_check.uniqueness_race")
+            mechanism = "uniqueness_race.concurrent_create"
+        if family == "one_time_credential":
+            from .one_time_credential_validator import kind_for as otc_kind, readiness as otc_readiness
+            status, code, reason = otc_readiness(otc_kind(finding_class) or "", exchange, run_context)
+            return decision(status, code, reason) | (
+                {"mechanism_id": f"one_time_credential.{otc_kind(finding_class)}"} if status == "ready" else {})
         if check.id == "WSTG-ATHN-12":
             from .saml_signature_validator import saml_readiness
             status, code, reason = saml_readiness(exchange, run_context)

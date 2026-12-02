@@ -246,6 +246,41 @@ def _declared_workflow_only(_endpoint: dict) -> tuple[bool, str]:
     return False, "runs only from a declared workflow's misuse block, not per endpoint"
 
 
+def _has_unique_create(endpoint: dict) -> tuple[bool, str]:
+    """race-unique-otc (R2): a POST create whose captured body names a unique-looking
+    field (email, username, login, handle); the leg re-checks the capture itself."""
+    if not _accepts_create(endpoint)[0]:
+        return False, "endpoint accepts no POST create"
+    unique = {"email", "mail", "emailaddress", "username", "login", "handle", "nick", "nickname"}
+    if not {k.replace("_", "").replace("-", "") for k in _query_and_body_keys(endpoint)} & unique:
+        return False, "the captured create carries no unique-looking field"
+    return True, "a create with a unique-looking field: concurrent duplicates can be tested"
+
+
+def _is_second_factor_submit(endpoint: dict) -> tuple[bool, str]:
+    """race-unique-otc (R3a): a POST to a 2fa/mfa/totp/otp path carrying a code field."""
+    path = (endpoint.get("path", "") or "").lower()
+    if "POST" not in endpoint.get("methods", ()) or not re.search(
+            r"(?:^|/|[-_])(?:2fa|two[-_]?factor|mfa|totp|otp)(?:/|$|[-_.])", path):
+        return False, "not a POST second-factor submission"
+    codes = {"totp", "otp", "code", "token", "totptoken", "otptoken", "totpcode", "otpcode",
+             "verificationcode", "mfacode", "pin"}
+    if not {k.replace("_", "").replace("-", "") for k in _query_and_body_keys(endpoint)} & codes:
+        return False, "the captured submission carries no one-time code field"
+    return True, "a second-factor submission: one code can be submitted twice"
+
+
+def _is_refresh_grant(endpoint: dict) -> tuple[bool, str]:
+    """race-unique-otc (R3b): a POST carrying refresh_token (or grant_type=refresh_token)."""
+    if "POST" not in endpoint.get("methods", ()):
+        return False, "not a POST"
+    keys = {k.replace("_", "").replace("-", "") for k in _query_and_body_keys(endpoint)}
+    body = str((endpoint.get("template") or {}).get("body") or "")
+    if "refreshtoken" not in keys and "refresh_token" not in body:
+        return False, "the capture carries no refresh token"
+    return True, "a refresh request: a rotated refresh token can be presented again"
+
+
 def _has_client_value_field(endpoint: dict) -> tuple[bool, str]:
     if not _accepts_body(endpoint)[0]:
         return False, "no body-bearing write to tamper"

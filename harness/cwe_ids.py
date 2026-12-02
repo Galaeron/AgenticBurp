@@ -122,6 +122,12 @@ CWE_BY_CLASS: dict[str, CweRef] = {
                                             "Data Query Logic", _A03),
     # workflow-misuse-20261201: a declared step skipped, repeated or switched.
     "workflow_circumvention": CweRef(841, "Improper Enforcement of Behavioral Workflow", _A04),
+    # race-unique-otc-20261201: a used one-time code accepted again is a replay of a
+    # captured authenticator (CWE-294); a refresh token the server rotated (so meant to be
+    # dead) still minting access is an expiration failure (CWE-613), not a replay of
+    # something captured from another party.
+    "otp_reuse": CweRef(294, "Authentication Bypass by Capture-replay", _A07),
+    "refresh_token_reuse": _SESSION_EXPIRATION,
     "jndi_injection": CweRef(917, "Improper Neutralization of Special Elements used in an "
                                   "Expression Language Statement ('Expression Language "
                                   "Injection')", _A03),

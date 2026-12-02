@@ -11,7 +11,8 @@ import dataclasses
 from harness.coverage_model_cells import Phase
 from harness.coverage_model_checks import (
     Check, ExternalRef, _accepts_body, _accepts_create, _accepts_input, _accepts_xml,
-    _always_applicable, _any_request, _declared_workflow_only, _flow_shape, _has_auth_endpoint, _has_auth_endpoint_or_lookup,
+    _always_applicable, _any_request, _declared_workflow_only, _flow_shape, _has_unique_create,
+    _is_refresh_grant, _is_second_factor_submit, _has_auth_endpoint, _has_auth_endpoint_or_lookup,
     _has_client_value_field, _has_denied_role, _has_file_path_segment, _has_oauth_params,
     _has_url_param, _is_authed, _is_authed_get, _is_authed_self_read, _is_file_upload_write, _is_get, _is_object_scoped,
     _is_registration, _is_saml_acs, _is_websocket_endpoint, _issues_session_cookie,
@@ -731,7 +732,12 @@ CHECK_CATALOG: tuple[Check, ...] = (
     Check("WSTG-BUSL-05", "Race conditions", Phase.PARAMETER,
           "race_condition", _accepts_body, "race_condition",
           "Test for TOCTOU and concurrent-request bugs",
-          "Race conditions"),
+          "Race conditions",
+          # race-unique-otc: AV-RACE-UNIQUE-01 shares the class, so each row names its own.
+          specific_classes=(
+              "race_condition", "race condition", "race conditions", "concurrency race",
+              "limit overrun race", "limit_overrun_race",
+          )),
     # The TOCTOU row confirms a privilege field flipped, so it is ATHZ-03 (Privilege
     # Escalation); BUSL-05 is already the generic race row above.
     Check("WSTG-ATHZ-03", "TOCTOU privilege-escalation race", Phase.ENDPOINT,
@@ -877,6 +883,60 @@ CHECK_CATALOG: tuple[Check, ...] = (
           specific_classes=(
               "workflow_circumvention", "workflow circumvention", "workflow_bypass",
               "workflow bypass", "circumvention of work flows", "step skipping",
+          )),
+    # race-unique-otc-20261201 (R2): uniqueness checked in code, not by an index. Internal
+    # id: BUSL-05's row id is the generic race leg's; WSTG-BUSL-05 is its external ref.
+    Check("AV-RACE-UNIQUE-01", "Uniqueness race (concurrent creates with one unique value)",
+          Phase.ENDPOINT, "race_condition", _has_unique_create, "uniqueness_race",
+          "Create once with a fresh unique value (listed once) and again in sequence (must be "
+          "refused or a no-op), delete both and verify; then send N identical creates with a "
+          "second fresh value together; confirm only when the listing shows two or more objects "
+          "carrying that value. Every object is deleted and verified gone.",
+          "Race conditions",
+          external_refs=(
+              ExternalRef("CWE", "CWE-362", "https://cwe.mitre.org/data/definitions/362.html",
+                          "Concurrent Execution using Shared Resource with Improper Synchronization "
+                          "('Race Condition')"),
+              ExternalRef("WSTG", "WSTG-BUSL-05",
+                          "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/10-Business_Logic_Testing/05-Test_Number_of_Times_a_Function_Can_Be_Used_Limits",
+                          "Test Number of Times a Function Can Be Used Limits"),
+          ),
+          specific_classes=(
+              "uniqueness_race", "uniqueness race", "unique constraint race",
+              "duplicate creation race", "duplicate_creation_race",
+          ),
+          leg_class="uniqueness_race"),
+    # race-unique-otc-20261201 (R3a): one TOTP code, more than one authenticated session.
+    # Internal id: ATHN-11's row id is auth_sequence's 2FA-bypass leg.
+    Check("AV-OTP-REUSE-01", "One-time code reuse (TOTP accepted twice)", Phase.ENDPOINT,
+          "otp_reuse", _is_second_factor_submit, "one_time_credential",
+          "On a run-owned identity with a declared TOTP secret: a fresh code completes the "
+          "second factor (positive control); the same code on a second fresh first-factor "
+          "session, then N first-factor sessions submitting one code together; more than one "
+          "authenticated session from one code confirms.",
+          "Authentication vulnerabilities",
+          external_refs=(
+              ExternalRef("CWE", "CWE-294", "https://cwe.mitre.org/data/definitions/294.html",
+                          "Authentication Bypass by Capture-replay"),
+              ExternalRef("WSTG", "WSTG-ATHN-11",
+                          "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/04-Authentication_Testing/11-Testing_Multi-Factor_Authentication",
+                          "Testing Multi-Factor Authentication"),
+          )),
+    # race-unique-otc-20261201 (R3b): a rotated refresh token still mints access. Internal
+    # id: SESS-07's row id is the decode-only expiry check.
+    Check("AV-REFRESH-REUSE-01", "Refresh token reuse after rotation", Phase.ENDPOINT,
+          "refresh_token_reuse", _is_refresh_grant, "one_time_credential",
+          "On a run-owned identity's fresh login: refresh once (the new access token must reach "
+          "an authenticated read and the refresh token must rotate), then present the old "
+          "refresh token again, and N concurrent refreshes of one token; a working access token "
+          "from the rotated token, or more than one from the burst, confirms.",
+          "Authentication vulnerabilities",
+          external_refs=(
+              ExternalRef("CWE", "CWE-613", "https://cwe.mitre.org/data/definitions/613.html",
+                          "Insufficient Session Expiration"),
+              ExternalRef("WSTG", "WSTG-SESS-07",
+                          "https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/06-Session_Management_Testing/07-Testing_Session_Timeout",
+                          "Testing Session Timeout"),
           )),
 )
 

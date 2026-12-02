@@ -294,6 +294,9 @@ _LEG_CONFIRMATIONS = {
     "query_injection",
     # authz-reads (AV-ATHN-HDR-01): GET-only header probes on a self-scoped read.
     "authz_reads",
+    # race-unique-otc (AV-RACE-UNIQUE-01, AV-OTP-REUSE-01, AV-REFRESH-REUSE-01): writes and
+    # logins; readiness needs allow_mutating_replay and an explicit per-check ceiling.
+    "uniqueness_race", "one_time_credential",
 }
 # Catalog confirmation kinds that name a registered validator but are NOT drive legs,
 # each with the reason. Driving one would write a cell verdict its probe does not

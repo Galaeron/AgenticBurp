@@ -152,6 +152,15 @@ PROFILES: dict[str, Profile] = {
     "session_after_password_change": _p("L", "L", "N", _LLN, ac="H",
                                         ac_basis="class default: the attacker must already "
                                                  "hold the victim's old token"),
+    # race-unique-otc: one_time_credential. The proof is an authenticated session of the
+    # run's own account; the attacker must already hold its first factor and a used code,
+    # or a refresh token the victim has since rotated.
+    "otp_reuse": _p("H", "H", "N", _LLN, ac="H",
+                    ac_basis="class default: the attacker must hold the first factor and a "
+                             "code the victim already used"),
+    "refresh_token_reuse": _p("L", "L", "N", _LLN, ac="H",
+                              ac_basis="class default: the attacker must already hold a "
+                                       "refresh token the victim has rotated"),
     "reset_token": _p("H", "H", "N", _LLN),
     "rate_limit": _p("L", "L", "N", _LLN),
     "race_condition": _p("N", "H", "N", _NLN, pr="L", ac="H",
@@ -254,6 +263,14 @@ FACTS: tuple[Fact, ...] = (
     Fact("no_attempt_limit", "no lockout on repeated guesses",
          r"^No (?:lockout or rate limit on failed logins|limit on reset-answer guessing)",
          c="L", i="L"),
+    # race-unique-otc: the uniqueness race's listing read-back (one object's integrity) and
+    # the one-time credential confirmations (an authenticated session each; base triad).
+    Fact("duplicate_unique_value", "two objects with one unique value were listed",
+         r"^Uniqueness race confirmed: \d+ concurrent creates", i="L"),
+    Fact("otp_code_reused", "one TOTP code authenticated more than one session",
+         r"^One-time code reuse confirmed:", c="L", i="L"),
+    Fact("refresh_token_reused", "a rotated (or concurrently presented) refresh token minted "
+         "working access", r"^Refresh token reuse confirmed:", c="L", i="L"),
     Fact("race_state_readback", "a concurrent write was read back",
          r"^(?:Race condition confirmed by state read-back|Concurrent email changes crossed)",
          i="L"),

@@ -239,6 +239,12 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     # Workflow circumvention (workflow_misuse_validator -- declared flow, end-state read):
     # fixture-verified only (no live target run)
     "workflow_circumvention", "workflow circumvention",
+    # One-time credential reuse (one_time_credential_validator -- authenticated read of each
+    # minted session, second use refused as the held control): fixture-verified only
+    "otp_reuse", "otp reuse", "refresh_token_reuse", "refresh token reuse",
+    # Uniqueness race (uniqueness_race_validator -- listing read-back, sequential control):
+    # fixture-verified only
+    "uniqueness_race", "uniqueness race",
 })
 
 # The subset of confirmable classes whose leg is LIVE-VERIFIED -- proven to
@@ -340,6 +346,12 @@ PROVISIONAL_MARKERS = frozenset({
     # Workflow circumvention (workflow_misuse_validator -- declared flow, end-state read):
     # fixture-verified only (no live target run)
     "workflow_circumvention", "workflow circumvention",
+    # One-time credential reuse (one_time_credential_validator -- authenticated read of each
+    # minted session, second use refused as the held control): fixture-verified only
+    "otp_reuse", "otp reuse", "refresh_token_reuse", "refresh token reuse",
+    # Uniqueness race (uniqueness_race_validator -- listing read-back, sequential control):
+    # fixture-verified only
+    "uniqueness_race", "uniqueness race",
 })
 
 

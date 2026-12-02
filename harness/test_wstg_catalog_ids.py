@@ -18,7 +18,8 @@ Pins:
     R11-8(b)'s SESS-07 and AV-PWCHANGE-01, the SAML row ATHN-12, INJT-22 prototype
     pollution, jndi-oob's INJT-11, identity drift's IDNT-02, and the qli batch's INJT-06,
     INJT-09 and AV-QLI-01, authz-reads' AV-ATHN-HDR-01, and workflow misuse's
-    AV-BUSL-WORKFLOW-01: 76).
+    AV-BUSL-WORKFLOW-01, and race-unique-otc's AV-RACE-UNIQUE-01, AV-OTP-REUSE-01 and
+    AV-REFRESH-REUSE-01: 79).
 
 A row added later must be added to the hand-checked tables below (WG-2's rows are in
 ADDED_ROWS; internal AV-* rows are in INTERNAL_ROWS).
@@ -156,6 +157,11 @@ INTERNAL_ROWS: dict[str, tuple[str, str]] = {
     # workflow-misuse-20261201: BUSL-06 beyond 2FA (the row id is taken by the 2FA leg);
     # WSTG-BUSL-06, -05 and CWE-841 are its external refs.
     "AV-BUSL-WORKFLOW-01": ("workflow_circumvention", "workflow_misuse"),
+    # race-unique-otc-20261201: BUSL-05, ATHN-11 and SESS-07 row ids are taken by the
+    # generic race, 2FA-bypass and decode-only expiry legs; each is an external ref.
+    "AV-RACE-UNIQUE-01": ("race_condition", "uniqueness_race"),
+    "AV-OTP-REUSE-01": ("otp_reuse", "one_time_credential"),
+    "AV-REFRESH-REUSE-01": ("refresh_token_reuse", "one_time_credential"),
 }
 
 
@@ -399,7 +405,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 76)
+        self.assertEqual(rep["totals"]["requirements"], 79)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)
