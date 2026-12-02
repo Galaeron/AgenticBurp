@@ -48,8 +48,10 @@ import time
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 
+from harness import guardrails
 from harness.models import Finding, HttpExchange
 from .base import ValidationResult, Validator
+from .send_failures import attach_guardrail, ceiling_guardrail
 from .business_flow_support import (
     _encode, _leaves, _MFA_PATH, _OTP_FIELD, _parse, _TOTP_SECRET_KEYS, _with, totp_code,
 )
@@ -157,6 +159,7 @@ class _Case:
         self.sids: list[str] = []
         self.sent: list = []
         self.notes: list[str] = []
+        self.held: list = []      # G2a: guardrails that held a part of a partial run
 
 
 class OneTimeCredentialValidator(Validator):
@@ -184,8 +187,13 @@ class OneTimeCredentialValidator(Validator):
         fc = case_or_fc.kind if isinstance(case_or_fc, _Case) else (kind_for(case_or_fc) or case_or_fc)
         return ValidationResult(self.name, status, fc, summary=summary, **kw)
 
-    def _skip(self, fc: str, why: str) -> ValidationResult:
-        return self._result("skipped", fc, f"one_time_credential: {why}; nothing was sent")
+    def _skip(self, fc: str, why: str, guardrail=None) -> ValidationResult:
+        return self._result("skipped", fc, f"one_time_credential: {why}; nothing was sent",
+                            guardrail=guardrail.to_dict() if guardrail else None)
+
+    def _ceiling(self, case: _Case, need: int):
+        """G2a: the ceiling guardrail behind a headroom refusal (as a dict)."""
+        return ceiling_guardrail(self.run_context.gate, case.case_ref, self.name, need).to_dict()
 
     # -- inputs -----------------------------------------------------------------------
 
@@ -218,12 +226,14 @@ class OneTimeCredentialValidator(Validator):
         gate = run.gate.config
         if not gate.active_enabled or not gate.allow_mutating_replay:
             return self._skip(fc, "it runs only with validators.active_enabled and "
-                                  "validators.allow_mutating_replay on (logins are POSTs)")
+                                  "validators.allow_mutating_replay on (logins are POSTs)",
+                              guardrails.make("mutating_replay_off" if gate.active_enabled else "active_disabled"))
         status, _code, why = readiness(kind, exchange, run)
         if status != "ready":
-            return self._skip(fc, why)
+            return self._skip(fc, why, guardrails.from_readiness(
+                {"status": status, "reason_code": _code, "reason": why}, LEG, gate_config=gate))
         if not run.scope.in_scope(exchange.url):
-            return self._skip(fc, "the target is out of scope")
+            return self._skip(fc, "the target is out of scope", guardrails.make("scope"))
         login = _logins(run, exchange, kind)[0]
         read_url = self._read_url(login, exchange)
         if not read_url:
@@ -247,9 +257,11 @@ class OneTimeCredentialValidator(Validator):
                                     f"not deny an anonymous caller (HTTP {anon.status}), so reaching it "
                                     f"would prove nothing; no login was sent")
             case.notes.append(f"anonymous read denied ({denial})")
-            if kind == OTP_REUSE:
-                return await self._otp(case)
-            return await self._refresh(case)
+            result = await (self._otp(case) if kind == OTP_REUSE else self._refresh(case))
+            for g in case.held:   # G2a: the part a guardrail held back (the summary names it)
+                attach_guardrail(result, g, run_context=run, method=exchange.method, url=exchange.url,
+                                 capability=self.name)
+            return result
         finally:
             for sid in case.sids:
                 await run.sessions.unregister(sid)
@@ -283,6 +295,9 @@ class OneTimeCredentialValidator(Validator):
             validator_name=self.name, method="POST", url=url,
             requested_burst_size=self.burst_size, body=body)
         copies = int(decision.allowed_burst_size or 0) if decision.allowed else 0
+        held = guardrails.burst_clamped(decision, max(self.burst_size, 2))
+        if held is not None:
+            case.held.append(held.to_dict())
         if copies < 2:
             return 0, ("not sent: the concurrent part needs validators.max_burst_size >= 2"
                        + ("" if decision.allowed else f" ({decision.reason})"))
@@ -360,7 +375,7 @@ class OneTimeCredentialValidator(Validator):
         if self._headroom(case) < 4:
             return self._result("skipped", case, "one_time_credential: the ceiling does not pay for the "
                                                  "positive control and the sequential reuse (4 POSTs); "
-                                                 "nothing was sent")
+                                                 "nothing was sent", guardrail=self._ceiling(case, 4))
         sid_a, first_a = await self._first_factor(case)
         pre, _pre_out = await self._authed(case, sid_a, self._bearer(first_a))
         if pre:
@@ -411,6 +426,7 @@ class OneTimeCredentialValidator(Validator):
             return f"the concurrent reuse was {why}"
         copies = min(copies, self._headroom(case) // 2)
         if copies < 2:
+            case.held.append(self._ceiling(case, 4))
             evidence.append("concurrent reuse: not sent (the ceiling pays for fewer than 2 sessions)")
             return "the concurrent reuse was not sent (mutating ceiling)"
         firsts = [await self._first_factor(case) for _ in range(copies)]
@@ -502,7 +518,8 @@ class OneTimeCredentialValidator(Validator):
     async def _refresh(self, case: _Case) -> ValidationResult:
         if self._headroom(case) < 3:
             return self._result("skipped", case, "one_time_credential: the ceiling does not pay for a login, "
-                                                 "a refresh and its reuse (3 POSTs); nothing was sent")
+                                                 "a refresh and its reuse (3 POSTs); nothing was sent",
+                                guardrail=self._ceiling(case, 3))
         r0, login_out = await self._fresh_refresh(case)
         evidence = [f"kind=refresh_token_reuse; identity={case.login.label}; refresh=POST "
                     f"{urlsplit(case.exchange.url).path}; read=GET {urlsplit(case.read_url).path}; "
@@ -532,7 +549,9 @@ class OneTimeCredentialValidator(Validator):
                                        "new access token reached the authenticated read", evidence,
                                  attack=read2, baseline=read1)
         revoked = ""
-        if self._headroom(case) >= 1:
+        if self._headroom(case) < 1:
+            case.held.append(self._ceiling(case, 4))
+        else:
             family, ok3, _read3, _r3 = await self._use(case, r1)
             revoked = ("revoked" if family.ok and family.status is not None and 400 <= family.status < 500
                        else "kept" if ok3 else "")
@@ -558,6 +577,7 @@ class OneTimeCredentialValidator(Validator):
             return f"the concurrent refresh was {why}"
         copies = min(copies, self._headroom(case) - 1)
         if copies < 2:
+            case.held.append(self._ceiling(case, 3))
             evidence.append("concurrent refresh: not sent (the ceiling pays for fewer than 2 copies)")
             return "the concurrent refresh was not sent (mutating ceiling)"
         token, out = await self._fresh_refresh(case)

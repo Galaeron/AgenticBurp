@@ -38,7 +38,7 @@ import secrets
 from datetime import datetime, timedelta
 from urllib.parse import urlencode, urljoin, urlsplit
 
-from harness import scope_lock
+from harness import guardrails, scope_lock
 from harness.models import Finding, HttpExchange
 from harness.saml_surface import (
     acs_post_fields, assertion_facts, assertion_span, decode_saml_message,
@@ -181,12 +181,12 @@ class SamlSignatureValidator(Validator):
         return super().applies(finding, exchange) or _is_class(low)
 
     def _result(self, status, summary, evidence="", *, confidence=0.0, raw=None,
-                limitation="", control_outcome=""):
+                limitation="", control_outcome="", guardrail=None):
         return ValidationResult(
             self.name, status, FINDING_CLASS, confidence=confidence,
             confirmed=status == "confirmed", summary=summary, evidence=evidence,
             raw_output=json.dumps(raw) if raw is not None else "", limitation=limitation,
-            control_outcome=control_outcome,
+            control_outcome=control_outcome, guardrail=guardrail.to_dict() if guardrail else None,
             mechanism_classes=(FINDING_CLASS,) if status == "confirmed" else ())
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
@@ -195,11 +195,15 @@ class SamlSignatureValidator(Validator):
             return self._result("skipped", "the SAML check needs a run context (its gate-routed "
                                 "transport). Nothing was sent")
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
-            return self._result("skipped", f"host {urlsplit(exchange.url).hostname!r} out of scope")
+            return self._result("skipped", f"host {urlsplit(exchange.url).hostname!r} out of scope",
+                                guardrail=guardrails.make("scope"))
         status, code, reason = saml_readiness(exchange, run)
         if status != "ready":
             return self._result("skipped", f"SAML signature check not run ({code}): {reason}. "
-                                "Nothing was sent", raw={"check": self.name, "reason_code": code})
+                                "Nothing was sent", raw={"check": self.name, "reason_code": code},
+                                guardrail=guardrails.from_readiness(
+                                    {"status": status, "reason_code": code, "reason": reason},
+                                    self.name, gate_config=run.gate.config))
         return await self._run(exchange)
 
     # --- sends ---------------------------------------------------------------

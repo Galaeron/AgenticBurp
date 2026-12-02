@@ -60,6 +60,7 @@ from harness import global_throttle
 from harness.control_outcome import CONTROL_HELD
 from harness.models import Finding, HttpExchange
 from harness.security import redact_session_ids_in_url
+from harness import guardrails
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult
 from .auth_fixation_probes import (_cookie, _FixationProbesMixin, _observed_url_session_id,
@@ -105,8 +106,9 @@ class AuthSequenceValidator(_FixationProbesMixin, Validator):
         # agent-finding path (ed91ca34) keeps confirming, as before.
         self.confirm_lookup = bool(confirm_lookup)
 
-    def _skip(self, why: str, fc="broken_authentication") -> ValidationResult:
-        return ValidationResult(self.name, "skipped", fc, summary=why)
+    def _skip(self, why: str, fc="broken_authentication", guardrail=None) -> ValidationResult:
+        return ValidationResult(self.name, "skipped", fc, summary=why,
+                                guardrail=guardrail.to_dict() if guardrail else None)
 
     def _not(self, why: str, fc, control_outcome: str = "") -> ValidationResult:
         # EFF-1: "" (unknown) unless the caller observed the defence hold.
@@ -196,13 +198,15 @@ class AuthSequenceValidator(_FixationProbesMixin, Validator):
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
-            return self._skip(f"host {host!r} out of scope")
+            return self._skip(f"host {host!r} out of scope",
+                              guardrail=guardrails.make("scope", reason="host out of scope"))
         checks = self._which_checks(finding.vulnerability_class, exchange)
         if checks == ["expiry"]:
             # Decode only: no send, so no mutating-replay permission is needed.
             return self._check_token_expiry(exchange)
         if not get_default_gate().config.allow_mutating_replay:
-            return self._skip("auth-mechanism probes send POSTs; need validators.allow_mutating_replay")
+            return self._skip("auth-mechanism probes send POSTs; need validators.allow_mutating_replay",
+                              guardrail=guardrails.make("mutating_replay_off", reason="probes send POSTs"))
         if not checks:
             return self._skip(
                 "no auth_sequence check applies to this finding's class",
@@ -224,8 +228,9 @@ class AuthSequenceValidator(_FixationProbesMixin, Validator):
                 if result.confirmed:
                     return result
                 last_result = result
-        except SafetyGateBlocked:
-            return self._skip("mutating auth replay not authorized (validators.allow_mutating_replay)")
+        except SafetyGateBlocked as e:
+            return self._skip("mutating auth replay not authorized (validators.allow_mutating_replay)",
+                              guardrail=guardrails.from_authorization(e.decision))
         except httpx.HTTPError as e:
             return self._skip(f"request failed: {e.__class__.__name__}")
         return last_result or self._not("no auth-mechanism issue confirmed", "broken_authentication")

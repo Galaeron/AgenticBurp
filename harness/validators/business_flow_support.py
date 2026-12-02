@@ -417,3 +417,4 @@ class _Case:
     sent: list = dc_field(default_factory=list)      # every write outcome, for the change log
     left: list = dc_field(default_factory=list)      # residue the leg could not restore
     notes: list = dc_field(default_factory=list)
+    held: list = dc_field(default_factory=list)      # G2a: (guardrail, held part) of a partial run

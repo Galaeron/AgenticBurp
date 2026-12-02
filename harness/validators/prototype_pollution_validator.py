@@ -53,9 +53,10 @@ import secrets
 import uuid
 from urllib.parse import urlsplit, urlunsplit
 
-from harness import scope_lock
+from harness import guardrails, scope_lock
 from harness.models import Finding, HttpExchange
 from .base import Validator, ValidationResult
+from .send_failures import ceiling_guardrail
 
 FINDING_CLASS = "prototype_pollution"
 CWE = "CWE-1321"
@@ -164,17 +165,18 @@ class PrototypePollutionValidator(Validator):
 
     # -- results ---------------------------------------------------------------
     def _result(self, status, summary, evidence="", *, confidence=0.0, raw=None,
-                limitation="", control=""):
+                limitation="", control="", guardrail=None):
         raw = {"cwe": CWE, "probe": PROBE_NAME, **(raw or {})}
         return ValidationResult(
             self.name, status, FINDING_CLASS, confidence=confidence,
             confirmed=status == "confirmed", summary=summary, evidence=evidence,
             raw_output=json.dumps(raw, sort_keys=True), limitation=limitation,
-            control_outcome=control,
+            control_outcome=control, guardrail=guardrail,
             mechanism_classes=(FINDING_CLASS,) if status == "confirmed" else ())
 
-    def _skip(self, why):
-        return self._result("skipped", why, limitation=why)
+    def _skip(self, why, guardrail=None):
+        return self._result("skipped", why, limitation=why,
+                            guardrail=guardrail.to_dict() if guardrail else None)
 
     # -- dispatch --------------------------------------------------------------
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
@@ -184,23 +186,25 @@ class PrototypePollutionValidator(Validator):
                               "nothing was sent")
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
             return self._skip(f"host {urlsplit(exchange.url).hostname!r} out of scope; "
-                              "nothing was sent")
+                              "nothing was sent", guardrails.make("scope"))
         why = candidate_shape(exchange)
         if why:
             return self._skip(why + "; nothing was sent")
         gate = run.gate
         if not gate.config.active_enabled:
             return self._skip("prototype pollution needs validators.active_enabled; "
-                              "nothing was sent")
+                              "nothing was sent", guardrails.make("active_disabled"))
         if not gate.config.allow_mutating_replay:
             return self._skip("a polluting request is a state change; needs "
-                              "validators.allow_mutating_replay. Nothing was sent")
+                              "validators.allow_mutating_replay. Nothing was sent",
+                              guardrails.make("mutating_replay_off"))
         ceiling = gate.mutating_headroom(None, self.name)[2]
         if ceiling < WRITES_NEEDED:
             return self._skip(f"the control and a probe and revert for each of "
                               f"{len(SHAPES)} shapes need {WRITES_NEEDED} writes "
                               f"(validators.mutating_ceiling_by_check.{self.name} >= "
-                              f"{WRITES_NEEDED}; ceiling is {ceiling}). Nothing was sent")
+                              f"{WRITES_NEEDED}; ceiling is {ceiling}). Nothing was sent",
+                              ceiling_guardrail(gate, None, self.name, WRITES_NEEDED))
         from harness.run_context import ScopePolicy
         key = (getattr(run, "run_id", ""), ScopePolicy.origin_of(exchange.url),
                (exchange.method or "POST").upper(), _path_key(exchange.url))
@@ -285,7 +289,8 @@ class PrototypePollutionValidator(Validator):
             reason = control_write.error or control_write.outcome
             return self._result("inconclusive", f"Prototype pollution not probed at {where}: "
                                 f"the control write was not sent ({reason}).", raw=raw,
-                                limitation=str(reason), control="not_run")
+                                limitation=str(reason), control="not_run",
+                                guardrail=guardrails.from_outcome(control_write))
         control_read, control_indent = await self._read(read_url, read_headers, case_ref)
         raw["control"] = {"write_status": control_write.status, "read_indent": control_indent}
         if control_indent != 0:

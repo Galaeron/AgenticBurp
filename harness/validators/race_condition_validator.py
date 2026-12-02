@@ -68,7 +68,8 @@ from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlsplit
 import httpx
 
 from .base import Validator, ValidationResult
-from .send_failures import SendFailures
+from .send_failures import SendFailures, attach_guardrail, burst_guardrail, refusal_guardrail
+from harness import guardrails
 from harness.safety_gate import get_default_gate
 
 if TYPE_CHECKING:
@@ -399,6 +400,23 @@ class RaceConditionTestResult:
         }
 
 
+def _burst_guardrail(fn):
+    """G2a: the leg's result carries a burst the gate clamped below 2 copies (the
+    burst is still sent as before; the result keeps its verdict)."""
+    import functools
+
+    @functools.wraps(fn)
+    async def wrapper(self, finding, exchange):
+        held: list = []
+        result = await fn(self, finding, exchange, held=held)
+        for g in held:
+            attach_guardrail(result, g, "the concurrent burst (clamped below 2 copies)",
+                             run_context=self.run_context, method=exchange.method, url=exchange.url,
+                             capability=self.get_name())
+        return result
+    return wrapper
+
+
 class RaceConditionValidator(Validator):
     """Validator for check-then-act race conditions via a concurrent request burst."""
 
@@ -463,7 +481,9 @@ class RaceConditionValidator(Validator):
             source_exchange_hash=exchange_hash,
         )
 
-    async def validate(self, finding: Finding, exchange: HttpExchange) -> Any:
+    @_burst_guardrail
+    async def validate(self, finding: Finding, exchange: HttpExchange, held: list | None = None) -> Any:
+        held = [] if held is None else held
         try:
             if exchange.method.upper() == "GET":
                 return ValidationResult(
@@ -501,9 +521,12 @@ class RaceConditionValidator(Validator):
                     validator=self.get_name(), status="blocked",
                     finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
                     summary=f"Blocked by safety gate: {gate_decision.reason}",
-                    evidence="", raw_output="[]",
+                    evidence="", raw_output="[]", guardrail=refusal_guardrail(gate_decision),
                 )
             effective_burst_size = gate_decision.allowed_burst_size
+            clamped = guardrails.burst_clamped(gate_decision, self.burst_size)
+            if clamped is not None:
+                held.append(clamped)
             # Read the named object back before the burst; when a reader exists, one
             # copy of the authorized allowance is kept for the sequential repeat
             # (the control), so the leg never sends more than the gate allowed.
@@ -983,7 +1006,7 @@ class RaceConditionValidator(Validator):
                 finding_class=finding.vulnerability_class, confidence=0.0,
                 confirmed=False,
                 summary=f"Blocked by safety gate: {decision.reason}",
-                evidence="", raw_output="[]")
+                evidence="", raw_output="[]", guardrail=burst_guardrail(decision, 2))
 
         headers = {k: v for k, v in (exchange.request_headers or {}).items()
                    if k.lower() not in ("content-length", "host")}

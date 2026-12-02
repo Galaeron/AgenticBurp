@@ -59,6 +59,14 @@ class Retry:
     hit: object = None           # the owning check's confirming observation
     hit_kind: str = ""
     wrote: bool = False          # an extra write was sent (the restore must run)
+    guardrail: dict | None = None  # G2a: the ceiling that held an encoding back (first met)
+
+    def hold(self, v, case_ref, need: int) -> None:
+        """G2a: an encoding not tried because the leg's mutating ceiling could not pay for it."""
+        from .send_failures import ceiling_guardrail
+        self.guardrail = self.guardrail or ceiling_guardrail(
+            v.run_context.gate if getattr(v, "run_context", None) is not None else _default_gate(),
+            case_ref, v.name, need).to_dict()
 
     def note(self) -> str:
         parts = [f"{LABELS[self.captured]}: attack refused ({self.refused})"]
@@ -200,6 +208,7 @@ async def retry_update_tamper(v, case, method: str, url: str, payload, key: str,
         if headroom < 3:
             retry.trials.append(Trial(kind, f"not tried (mutating headroom {headroom} < 3: benign, "
                                             f"attack and the restore; ceiling {ceiling})"))
+            retry.hold(v, case.case_ref, 3)
             break
         benign_enc, attack_enc = encode_together([payload(before), payload(tamper)], kind)
         alt_case = replace(case, headers=with_content_type(case.headers, benign_enc))
@@ -277,6 +286,7 @@ async def retry_creates(v, case, plan, status: str, control_outcome: str, eviden
             if headroom < 4:
                 retry.trials.append(Trial(kind, f"not tried (mutating headroom {headroom} < 4: two creates "
                                                 f"and their deletes; ceiling {ceiling})"))
+                retry.hold(v, case.case_ref, 4)
                 return
             alt = planner(case)
             if isinstance(alt, str):
@@ -339,7 +349,7 @@ async def retry_creates(v, case, plan, status: str, control_outcome: str, eviden
         log.error(message)
         if cancelled:
             raise asyncio.CancelledError(message)
-        return v._result("error", fc, message, evidence=evidence + note), note
+        return _attach(v._result("error", fc, message, evidence=evidence + note), retry), note
     if cancelled:
         raise asyncio.CancelledError
     if failure:
@@ -347,12 +357,13 @@ async def retry_creates(v, case, plan, status: str, control_outcome: str, eviden
     if retry.hit is None:
         return None, note
     alt, summary = retry.hit
-    return v._result("confirmed", fc, summary + "." + retry.tail()
+    return _attach(v._result("confirmed", fc, summary + "." + retry.tail()
                      + " Every created object was deleted and its removal verified.",
                      evidence=evidence + note, confirmed=True, confidence=0.9
                      ).with_artifacts(baseline=alt.control.sent, attack=alt.attacks[0].sent,
                                       controls=[c for c in (alt.control.read, alt.attacks[0].read,
-                                                            alt.attacks[0].check) if c is not None]), note
+                                                            alt.attacks[0].check) if c is not None]),
+                   retry), note
 
 
 # -- client_trust: a server-owned field on an update, or on a create it deletes ----------
@@ -390,6 +401,7 @@ async def retry_state(v, client, write, cand, fields: dict, kind: str, ctl, trie
         if used + per_kind > ceiling:
             retry.trials.append(Trial(k, f"not tried (needs {used + per_kind} mutating sends; "
                                          f"validators.mutating_ceiling_by_check.client_trust is {ceiling})"))
+            retry.hold(v, None, used + per_kind)
             break
         used += per_kind
         alt_ctl = _Obs(f"control@{k}", cand.original)
@@ -429,6 +441,7 @@ def state_result(v, retry: Retry | None, args: list):
         result = v._state_verdict(*args)
         if retry is not None:
             result.evidence = (result.evidence or "") + retry.note()
+            _attach(result, retry)
         return result
     args = list(args)
     args[3], args[4] = retry.hit[0], list(args[4]) + [retry.hit[1]]   # the other encoding's control
@@ -436,7 +449,19 @@ def state_result(v, retry: Retry | None, args: list):
     if result.status == "confirmed":
         result.summary = (result.summary or "") + retry.tail()
     result.evidence = (result.evidence or "") + retry.note()
-    return result
+    return _attach(result, retry)
+
+
+def _attach(result, retry: Retry):
+    """G2a: a result keeps its verdict and carries the guardrail that held an encoding
+    (its evidence already names the encodings not tried)."""
+    from .send_failures import attach_guardrail
+    return attach_guardrail(result, retry.guardrail)
+
+
+def _default_gate():
+    from harness.safety_gate import get_default_gate
+    return get_default_gate()
 
 
 # -- sequence: mass assignment on an update built from the object's read ------------------
@@ -461,6 +486,7 @@ async def retry_read_write(v, client, method: str, url: str, headers: dict, read
         if used + 2 > ceiling:
             retry.trials.append(Trial(kind, f"not tried (needs {used + 2} mutating sends; "
                                             f"validators.mutating_ceiling_by_check.sequence is {ceiling})"))
+            retry.hold(v, None, used + 2)
             break
         used += 2
         benign_enc, attack_enc = encode_together([fields, attack_body], kind)

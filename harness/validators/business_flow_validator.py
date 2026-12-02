@@ -69,7 +69,9 @@ import string
 from urllib.parse import quote, urlsplit, urlunsplit
 
 from harness.models import Finding, HttpExchange
+from harness import guardrails
 from .base import Validator, ValidationResult
+from .send_failures import attach_guardrail, ceiling_guardrail
 from .client_trust_validator import _discounts, _flat, _flatten, _json
 from .cross_identity_validator import _auth_signature, _object_lock
 # ARC-9: these helpers moved verbatim into sibling modules. The names below are what this
@@ -157,8 +159,16 @@ class BusinessFlowValidator(Validator):
             res.limitation = summary[:400]
         return res
 
-    def _skip(self, fc: str, why: str) -> ValidationResult:
-        return self._result("skipped", fc, f"business_flow: {why}; nothing was sent")
+    def _skip(self, fc: str, why: str, guardrail=None) -> ValidationResult:
+        return self._result("skipped", fc, f"business_flow: {why}; nothing was sent",
+                            guardrail=guardrail.to_dict() if guardrail else None)
+
+    def _ceiling(self, case: _Case, need: int, held: str = ""):
+        """G2a: the ceiling guardrail behind a headroom refusal; `held` records a partial run's part."""
+        g = ceiling_guardrail(self.run_context.gate, case.case_ref, self.name, need)
+        if held is not None:
+            case.held.append((g, held))
+        return g
 
     def _refusal(self, finding: Finding, exchange: HttpExchange):
         """(kind, actor) or a skip result. Sends nothing."""
@@ -173,16 +183,19 @@ class BusinessFlowValidator(Validator):
         gate = run.gate.config
         if not self.allow_writes or not gate.active_enabled or not gate.allow_mutating_replay:
             return self._skip(fc, "it runs only with validators.active_enabled and "
-                                  "validators.allow_mutating_replay on")
+                                  "validators.allow_mutating_replay on",
+                              guardrails.make("mutating_replay_off" if gate.active_enabled
+                                              else "active_disabled"))
         if self.name not in (gate.mutating_ceiling_by_check or {}):
             return self._skip(fc, "it needs an explicit validators.mutating_ceiling_by_check."
-                                  "business_flow entry (each flow is several writes)")
+                                  "business_flow entry (each flow is several writes)",
+                              guardrails.make("ceiling_missing", check=self.name, required=1))
         if not run.scope.in_scope(exchange.url):
-            return self._skip(fc, "the target is out of scope")
+            return self._skip(fc, "the target is out of scope", guardrails.make("scope"))
         if self.allowed_hosts:
             from harness import scope_lock
             if not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
-                return self._skip(fc, "the host is outside server.allowed_hosts")
+                return self._skip(fc, "the host is outside server.allowed_hosts", guardrails.make("scope"))
         signature = _auth_signature(exchange.request_headers)
         actor = next((s for s in run.sessions.identities()
                       if s.principal_id != "anonymous" and s.health != "expired"
@@ -208,11 +221,12 @@ class BusinessFlowValidator(Validator):
         # 2FA setting would read each other's effects.
         async with _object_lock(_origin(exchange.url) + "/__business_flow__/" + actor.session_id):
             try:
-                if kind == MFA_DISABLE:
-                    return await self._mfa(case)
-                if kind == COUPON_MISUSE:
-                    return await self._coupon(case)
-                return await self._settlement(case)
+                result = await (self._mfa(case) if kind == MFA_DISABLE else
+                                self._coupon(case) if kind == COUPON_MISUSE else self._settlement(case))
+                for g, held in case.held:   # G2a: the part a guardrail held back
+                    attach_guardrail(result, g, held, run_context=self.run_context,
+                                     method=exchange.method, url=exchange.url, capability=self.name)
+                return result
             finally:
                 self._record_residue(case)
 
@@ -466,6 +480,9 @@ class BusinessFlowValidator(Validator):
         decision = self.run_context.gate.authorize_burst(
             validator_name=self.name, method=method, url=url,
             requested_burst_size=self.race_copies, body=body)
+        held = guardrails.burst_clamped(decision, self.race_copies)
+        if held is not None:
+            case.held.append((held, ""))
         if not decision.allowed:
             return None, f"not run: the safety gate refused the burst ({decision.reason})"
         copies = int(decision.allowed_burst_size)
@@ -474,6 +491,7 @@ class BusinessFlowValidator(Validator):
         prereqs = len(case.prereqs)
         need = 2 * prereqs + 2 + copies
         if self._headroom(case) < need:
+            self._ceiling(case, need)
             return None, (f"not run: the business_flow ceiling does not pay for the sequential control "
                           f"and a race of {copies} ({need} writes)")
         before = await self._snapshot(case, case.reads)
@@ -601,7 +619,8 @@ class BusinessFlowValidator(Validator):
         if self._headroom(case) < 2 * flow_writes:
             return self._skip(case.finding.vulnerability_class,
                               f"the business_flow ceiling does not pay for an untampered control flow "
-                              f"and one tampered flow ({2 * flow_writes} writes)")
+                              f"and one tampered flow ({2 * flow_writes} writes)",
+                              self._ceiling(case, 2 * flow_writes, None))
         before = await self._snapshot(case, case.reads)
         if all(v is None for v in before.values()):
             return self._result("inconclusive", case, "business_flow incomplete: no read-back answered "
@@ -634,6 +653,7 @@ class BusinessFlowValidator(Validator):
             need = 1 if reuse else flow_writes
             if self._headroom(case) < need:
                 case.notes.append(f"{tamper.describe()} not sent: the ceiling is spent")
+                self._ceiling(case, need, "the remaining tamper variants")
                 break
             outcome, why = await self._flow(case, tamper, skip_prereqs=reuse)
             if reuse:
@@ -739,7 +759,8 @@ class BusinessFlowValidator(Validator):
                                _like(original, 987654321) if n is not None else "x" + secrets.token_hex(4)))
         if self._headroom(case) < flow_writes:
             return self._skip(case.finding.vulnerability_class,
-                              f"the business_flow ceiling does not pay for one flow ({flow_writes} writes)")
+                              f"the business_flow ceiling does not pay for one flow ({flow_writes} writes)",
+                              self._ceiling(case, flow_writes, None))
         prev = await self._snapshot(case, case.reads)
         if all(v is None for v in prev.values()):
             return self._result("inconclusive", case, "business_flow incomplete: no read-back answered "
@@ -748,6 +769,7 @@ class BusinessFlowValidator(Validator):
         for tamper in tampers:
             if self._headroom(case) < flow_writes:
                 case.notes.append(f"{tamper.describe()} not sent: the ceiling is spent")
+                self._ceiling(case, flow_writes, "the remaining payment variants")
                 break
             outcome, why = await self._flow(case, tamper)
             after = await self._snapshot(case, case.reads)
@@ -864,11 +886,12 @@ class BusinessFlowValidator(Validator):
         if self._headroom(case) < per:
             return self._skip(case.finding.vulnerability_class,
                               f"the business_flow ceiling does not pay for one coupon write and its "
-                              f"removal ({per} writes)")
+                              f"removal ({per} writes)", self._ceiling(case, per, None))
         tried, hit, lead = [], None, None
         for label, code, may_confirm in codes:
             if self._headroom(case) < per:
                 case.notes.append(f"{label} not sent: the ceiling is spent")
+                self._ceiling(case, per, "the remaining coupon codes")
                 break
             base = await self._snapshot(case, case.reads)
             if all(v is None for v in base.values()):
@@ -988,7 +1011,7 @@ class BusinessFlowValidator(Validator):
         if self._headroom(case) < 2 * flow_writes:
             return self._skip(case.finding.vulnerability_class,
                               f"the business_flow ceiling does not pay for a control flow and one coupon "
-                              f"flow ({2 * flow_writes} writes)")
+                              f"flow ({2 * flow_writes} writes)", self._ceiling(case, 2 * flow_writes, None))
         saved, case.fields = case.fields, cleared
         try:
             return await self._amount_flows(case, tampers[:_MAX_AMOUNT_VARIANTS], flow_writes)
@@ -1044,7 +1067,7 @@ class BusinessFlowValidator(Validator):
         if self._headroom(case) < 2:
             return self._skip(case.finding.vulnerability_class,
                               "the business_flow ceiling does not pay for a disable attempt and its "
-                              "re-enable (2 writes)")
+                              "re-enable (2 writes)", self._ceiling(case, 2, None))
         status, read_url = await self._mfa_status(case)
         if status is not True:
             return self._result("inconclusive", case,
@@ -1055,6 +1078,7 @@ class BusinessFlowValidator(Validator):
         for label, fields in variants:
             if self._headroom(case) < 2:
                 case.notes.append(f"{label} not sent: the ceiling keeps one write for the re-enable")
+                self._ceiling(case, 2, "the remaining disable variants")
                 break
             outcome = await self._send(case, case.exchange.method, case.exchange.url,
                                        _encode(fields, case.body_kind))
