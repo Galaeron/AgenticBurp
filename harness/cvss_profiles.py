@@ -139,6 +139,12 @@ PROFILES: dict[str, Profile] = {
     # the operator's end state (or counter) read back. One object's state, so I:L by
     # default proof; I:H only as the "if confirmed" default (money or approval flows).
     "workflow_circumvention": _p("L", "H", "N", _NLN, pr="L"),
+    # optimistic_lock: a stale-version write accepted on one object the run identity may
+    # write (PR:L). One object's state is overwritten (I:L, also the class default); AC:H
+    # because a lost update needs another writer's edit to interleave with the attacker's.
+    "lost_update": _p("N", "L", "N", _NLN, pr="L", ac="H",
+                      ac_basis="class default: a lost update needs another writer's edit "
+                               "between the read and the stale write"),
     # -- authentication and session ---------------------------------------------------
     "jwt": _p("H", "H", "N", _LLN, pr_from_principal=False),
     "saml_signature_bypass": _p("H", "H", "N", _LLN, pr_from_principal=False),
@@ -329,6 +335,17 @@ FACTS: tuple[Fact, ...] = (
          r"^Workflow circumvention confirmed: the once-only step", i="L"),
     Fact("workflow_principal_switched", "another principal performed a declared owner-bound "
          "step", r"^Workflow circumvention confirmed: another principal", i="L"),
+    # optimistic_lock_validator: which version token the stale write carried (labels only;
+    # one object's state each, so none raises the impact above the base N/L/N).
+    Fact("stale_etag_accepted", "a write with a superseded ETag in If-Match was accepted "
+         "and stored", r"^Lost update \(CWE-362\) confirmed at .*?: a write carrying the "
+         r"stale ETag in If-Match was accepted", i="L"),
+    Fact("stale_version_field_accepted", "a write with a superseded version field was "
+         "accepted and stored", r"^Lost update \(CWE-362\) confirmed at .*?: a write carrying "
+         r"the stale version field", i="L"),
+    Fact("required_token_omitted", "a write with no version token was accepted where the "
+         "operator declared the token required", r"^Lost update \(CWE-362\) confirmed at "
+         r".*?: the version token is declared required", i="L"),
     Fact("verbose_error", "a verbose error was shown", r"^Verbose error/debug info confirmed",
          c="L"),
 )

@@ -245,6 +245,9 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     # Uniqueness race (uniqueness_race_validator -- listing read-back, sequential control):
     # fixture-verified only
     "uniqueness_race", "uniqueness race",
+    # Lost update (optimistic_lock_validator -- stale version write, read-back):
+    # fixture-verified only (no live target run)
+    "lost_update", "lost update", "optimistic_lock_bypass",
 })
 
 # The subset of confirmable classes whose leg is LIVE-VERIFIED -- proven to
@@ -352,6 +355,9 @@ PROVISIONAL_MARKERS = frozenset({
     # Uniqueness race (uniqueness_race_validator -- listing read-back, sequential control):
     # fixture-verified only
     "uniqueness_race", "uniqueness race",
+    # Lost update (optimistic_lock_validator -- stale version write, read-back):
+    # fixture-verified only (no live target run)
+    "lost_update", "lost update", "optimistic_lock_bypass",
 })
 
 

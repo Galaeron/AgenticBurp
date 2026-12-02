@@ -70,6 +70,9 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     # One TOTP code completing the second factor twice (CWE-294) and a rotated refresh
     # token accepted again (CWE-613): one_time_credential_validator (race-unique-otc).
     "otp_reuse", "refresh_token_reuse",
+    # A write with a stale version token (If-Match / version field) accepted: the
+    # optimistic lock is not enforced (CWE-362, AV-BUSL-LOCK-01): optimistic_lock_validator.
+    "lost_update",
 )
 
 # Deliberately generous but not promiscuous: each entry is a phrase an
@@ -301,6 +304,11 @@ _SYNONYMS: dict[str, str] = {
     "refresh_token_reuse": "refresh_token_reuse", "refresh token reuse": "refresh_token_reuse",
     "refresh token replay": "refresh_token_reuse",
     "rotated refresh token reuse": "refresh_token_reuse",
+    "lost_update": "lost_update", "lost update": "lost_update",
+    "optimistic_lock_bypass": "lost_update", "optimistic lock bypass": "lost_update",
+    "unenforced optimistic locking": "lost_update", "optimistic locking": "lost_update",
+    "missing optimistic locking": "lost_update", "stale version write": "lost_update",
+    "concurrent update overwrite": "lost_update",
     "behavioral anomaly": "anomaly", "suspicious behavior": "anomaly",
 }
 

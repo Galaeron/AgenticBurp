@@ -652,5 +652,52 @@ class RaceUniqueOtcFactTests(unittest.TestCase):
                 self.assertEqual(held.facts, ())
 
 
+class OptimisticLockFactTests(unittest.TestCase):
+    """optimistic-lock-20261201: the leg's three confirmation templates are the facts' own
+    phrases, and each fact keeps the class's base triad (one object's state, AC:H)."""
+
+    _SUMMARIES = {
+        "stale_etag_accepted": "Lost update (CWE-362) confirmed at PUT /api/docs/7: a write "
+                               "carrying the stale ETag in If-Match was accepted after a newer "
+                               "write",
+        "stale_version_field_accepted": "Lost update (CWE-362) confirmed at PATCH /api/docs/7: "
+                                        "a write carrying the stale version field 'version' "
+                                        "was accepted after a newer write",
+        "required_token_omitted": "Lost update (CWE-362) confirmed at PUT /api/docs/7: the "
+                                  "version token is declared required",
+    }
+
+    def test_the_phrases_are_the_legs_own_wording(self):
+        source = (Path(__file__).resolve().parent / "validators"
+                  / "optimistic_lock_validator.py").read_text(encoding="utf-8")
+        for phrase in ('f"Lost update ({CWE}) confirmed at {self.where}: a write carrying the "',
+                       'f"stale ETag in If-Match was accepted"',
+                       'f"stale version field {self.vkey!r} was accepted"',
+                       'f"Lost update ({CWE}) confirmed at {self.where}: the version token is '
+                       'declared "'):
+            self.assertIn(phrase, source)
+
+    def test_each_form_names_its_fact_and_keeps_the_base_triad(self):
+        for fact, observed in self._SUMMARIES.items():
+            with self.subTest(fact=fact):
+                derived = cvss_profiles.derive(_row("lost_update", observed=observed,
+                                                    validator="optimistic_lock",
+                                                    principal="alice", method="PUT"),
+                                               confirmed=True)
+                self.assertEqual(derived.facts, (fact,))
+                self.assertEqual(derived.vector.string,
+                                 "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:N/I:L/A:N")
+        # controls: the held and lead wordings name no fact.
+        for observed in ("Optimistic lock enforced at PUT /api/docs/7: the stale-version write "
+                         "was refused (HTTP 412)",
+                         "Lead, not confirmed: at PUT /api/docs/7 the stale-version write was "
+                         "refused (HTTP 412), but a write with the version token removed"):
+            held = cvss_profiles.derive(_row("lost_update", observed=observed,
+                                             validator="optimistic_lock"), confirmed=True)
+            self.assertEqual(held.facts, ())
+        candidate = cvss_profiles.derive(_row("lost_update"), confirmed=False)
+        self.assertEqual(candidate.vector.string, "CVSS:3.1/AV:N/AC:H/PR:L/UI:N/S:U/C:N/I:L/A:N")
+
+
 if __name__ == "__main__":
     unittest.main()

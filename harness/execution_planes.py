@@ -384,6 +384,12 @@ _PYTHON_ONLY: tuple[CapabilityOwnership, ...] = (
                       "a rotated refresh token presented again, in sequence and concurrently, on a "
                       "run-owned identity, judged by an authenticated read; needs mutating replay "
                       "and an explicit ceiling (one_time_credential_validator.py). No Java case."),
+    _python_only("optimistic_lock", "optimistic_lock",
+                 note="AV-BUSL-LOCK-01 / CWE-362: a captured versioned PUT/PATCH (If-Match or a "
+                      "version field) re-sent with the superseded version behind a positive "
+                      "control, judged on the read-back, then restored and verified; off by "
+                      "default, needs mutating replay and a ceiling >= 3 "
+                      "(optimistic_lock_validator.py). No Java case."),
 )
 
 CAPABILITY_MATRIX: dict[str, CapabilityOwnership] = {

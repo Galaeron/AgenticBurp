@@ -453,3 +453,39 @@ logged or reported.
   one working access token confirms). After a family revocation the run's own session for the
   identity is re-read and refreshed through its login refresher, or named LEFT REVOKED.
   POSTs: 5 + N.
+
+# Unenforced optimistic locking (`optimistic_lock`, AV-BUSL-LOCK-01, CWE-362)
+
+`harness/validators/optimistic_lock_validator.py` checks that a write carrying a stale
+version token is refused. It runs on a captured PUT or PATCH of one object (the path
+ends in an id) whose request carried `If-Match` (etag mode) or whose JSON body holds a
+top-level version field (`version`, `lock_version`, `revision`, `_rev`, `updatedAt`,
+`row_version`, `object_version`; field mode). It acts only as the run identity that made
+the capture (a registered, non-anonymous session with the capture's credentials), once
+per object per run, under the per-object lock other write legs use.
+
+| Step | Sent | Required |
+|---|---|---|
+| snapshot | GET the object | a JSON object with the token (the `ETag` header, or the field with a scalar value); else `skipped` as not applicable, nothing written |
+| positive | the benign field := `agb-ol-<hex>-p` with the current version V1 | 2xx, the read shows the value and a NEW version V2; an unchanged token is not a concurrency token (`skipped`, not applicable); any other failure is `inconclusive` (`control_failed`) |
+| attack | the field := `agb-ol-<hex>-a` with the stale V1 | confirmed when 2xx and the read shows the attack value; held when 412/409 (or a 4xx naming a version conflict) and the read still shows the positive value; anything else `inconclusive` |
+| no token | only after a held attack and with a ceiling of 4: the field := `agb-ol-<hex>-n` with no `If-Match` / no version field | 2xx and stored is a LEAD (`not_confirmed`, raw `lead`, no control outcome, manual guidance); it confirms only when the path is in `token_required_paths` |
+| restore | GET the current version, write the field back to its snapshot value with it, GET again | the object equals the snapshot (version, timestamp and etag keys ignored); else `LEFT CHANGED` in the result, its limitation and the change log |
+
+- The benign field is a top-level string field of the read that the captured body also
+  sends (or any settable field when the capture has no body): never an id, version,
+  timestamp, credential, authority-shaped or hiding/locking field; descriptive names
+  (`description`, `notes`, `title`, `name` ...) first. Other captured fields are sent at
+  their snapshot values. All four planned writes are preflighted through the safety gate
+  before the first is sent; the restore runs whenever any write was sent.
+- Gates: `validators.optimistic_lock.enabled` (false), `validators.active_enabled`,
+  `validators.allow_mutating_replay` and an explicit
+  `validators.mutating_ceiling_by_check.optimistic_lock` >= 3 (positive, attack, restore;
+  4 adds the no-token write). Checked before the first send by the leg and by readiness
+  (`capability_for_check`). Every send goes through the run's TargetTransport.
+- Coverage: the row applies to PUT/PATCH object endpoints; a capture with no token is
+  marked not applicable at readiness (`protocol_inapplicable`), never a negative.
+- Sends per object: 1 snapshot read; positive write and read; attack write and read;
+  optional no-token write and read; restore: read, write, read. At most 4 writes, 9 sends.
+
+Tests: `harness/test_optimistic_lock.py` (a loopback document store, ETag and field modes).

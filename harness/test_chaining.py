@@ -219,6 +219,8 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         "workflow_circumvention",
         # One-time credential reuse (one_time_credential): standalone classes, no rule yet.
         "otp_reuse", "refresh_token_reuse",
+        # Lost update (optimistic_lock): a standalone write-integrity finding, no rule yet.
+        "lost_update",
     })
 
     def test_categories_with_no_chain_rule_are_the_known_documented_set(self):

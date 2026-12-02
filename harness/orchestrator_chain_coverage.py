@@ -121,7 +121,8 @@ class ChainCoverageMixin:
                              "client_trust", "websocket", "oauth", "business_flow",
                              "saml_signature", "prototype_pollution", "jndi_injection",
                              "identity_drift", "query_injection", "authz_reads",
-                             "graphql_authz", "uniqueness_race", "one_time_credential"):
+                             "graphql_authz", "uniqueness_race", "one_time_credential",
+                             "optimistic_lock"):
                     registered = self.validator_registry.validators.get(name)
                     if registered is not None:
                         _val_by_conf[name] = self.validator_registry.bind_run_context(

@@ -1313,6 +1313,17 @@ validators:
     totp_step: 30
     totp_margin_seconds: 5
     read_path: ""
+  # Unenforced optimistic locking (AV-BUSL-LOCK-01, CWE-362): on a captured PUT/PATCH of one
+  # object that carries If-Match or a version field (version, lock_version, revision, _rev,
+  # updatedAt), a positive control with the current version, a write with the stale one,
+  # an optional write with no token, and a restore verified against the snapshot. Off by
+  # default. Also needs active_enabled, allow_mutating_replay and an explicit
+  # mutating_ceiling_by_check: {optimistic_lock: 3} (4 adds the no-token write). A write
+  # with no token accepted is a lead unless its path is in token_required_paths (path or
+  # {id} template). See docs/WRITE_CHECKS.md.
+  optimistic_lock:
+    enabled: false
+    token_required_paths: []
 
 # Autonomous scope-discovery MVP (harness/scope_discovery.py). Off by
 # default -- the harness has never, until this option exists, decided on

@@ -128,6 +128,10 @@ CWE_BY_CLASS: dict[str, CweRef] = {
     # something captured from another party.
     "otp_reuse": CweRef(294, "Authentication Bypass by Capture-replay", _A07),
     "refresh_token_reuse": _SESSION_EXPIRATION,
+    # optimistic-lock-20261201: two writers' updates interleave and one is silently lost
+    # (the shared-resource race; the stale-token write is the unsynchronized access).
+    "lost_update": CweRef(362, "Concurrent Execution using Shared Resource with Improper "
+                               "Synchronization ('Race Condition')", _A04),
     "jndi_injection": CweRef(917, "Improper Neutralization of Special Elements used in an "
                                   "Expression Language Statement ('Expression Language "
                                   "Injection')", _A03),

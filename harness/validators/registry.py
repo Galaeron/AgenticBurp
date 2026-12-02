@@ -494,6 +494,17 @@ class ValidatorRegistry:
             from .workflow_misuse_validator import WorkflowMisuseValidator
             self.validators["workflow_misuse"] = WorkflowMisuseValidator(allowed_hosts=_allowed)
 
+        # optimistic-lock-20261201 (AV-BUSL-LOCK-01, CWE-362): a captured PUT/PATCH that
+        # carries a version token (If-Match, or a version field) is re-sent with a stale
+        # version behind a positive control, then restored. Off by default; also needs
+        # active_enabled, allow_mutating_replay and mutating_ceiling_by_check.optimistic_lock >= 3.
+        ol_cfg = cfg.get("optimistic_lock", {}) or {}
+        if ol_cfg.get("enabled", False) is True:
+            from .optimistic_lock_validator import OptimisticLockValidator
+            self.validators["optimistic_lock"] = OptimisticLockValidator(
+                allowed_hosts=_allowed,
+                token_required_paths=ol_cfg.get("token_required_paths") or ())
+
         # DOM-based XSS leg -- drives a real browser with the payload in the URL
         # FRAGMENT (never sent to the server), so execution proves a client-side
         # source->sink taint. Same browser seam as browser_xss; active.
@@ -969,6 +980,21 @@ class ValidatorRegistry:
                                 f"allow_mutating_replay and mutating_ceiling_by_check."
                                 f"prototype_pollution >= {WRITES_NEEDED}")
             mechanism = "prototype_pollution.json_spaces"
+        if family == "optimistic_lock":
+            from .optimistic_lock_validator import WRITES_CORE, version_shape
+            shape, why = version_shape(exchange)
+            if not shape:
+                # No version token on the capture: the check does not apply (not a negative).
+                return decision("unsupported", "protocol_inapplicable", why)
+            gate = run_context.gate.config if run_context is not None else None
+            if gate is None or not gate.allow_mutating_replay or \
+                    "optimistic_lock" not in (gate.mutating_ceiling_by_check or {}) or \
+                    run_context.gate.mutating_headroom(None, "optimistic_lock")[2] < WRITES_CORE:
+                return decision("policy_denied", "mutating_policy_denied",
+                                f"the positive control, the stale write and the restore need "
+                                f"allow_mutating_replay and an explicit mutating_ceiling_by_check."
+                                f"optimistic_lock >= {WRITES_CORE}")
+            mechanism = "optimistic_lock.stale_" + shape
         if family == "business_flow":
             from .business_flow_validator import kind_for
             if method not in {"POST", "PUT", "PATCH"}:

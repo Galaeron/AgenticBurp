@@ -50,7 +50,7 @@ Every metric of a vector carries a basis:
 **AC** is H only when one of these holds:
 
 - the class is a race or timing class (`race_condition`, `toctou`,
-  `http_request_smuggling`);
+  `http_request_smuggling`, `lost_update`);
 - the class needs a condition the attacker cannot set: a victim's session token
   (`session_timeout`, `session_expiry`, `session_after_password_change`), a first factor
   and a used code (`otp_reuse`), a rotated refresh token (`refresh_token_reuse`), or a network
@@ -130,6 +130,7 @@ The profile defaults, and the score of the "if confirmed" vector:
 | jndi_injection | L | N | N | U | H/H/H | L/L/N | 9.8 critical |
 | jwt | L | N (forged) | N | U | H/H/N | L/L/N | 9.1 critical |
 | ldap_injection | L | N | N | U | H/L/N | L/N/N | 8.2 high |
+| lost_update | H | L | N | U | N/L/N | N/L/N | 3.1 low |
 | metrics_exposure | L | N | N | U | L/N/N | L/N/N | 5.3 medium |
 | missing_headers | L | N | R | U | N/L/N | N/L/N | 4.3 medium |
 | nosql | L | N | N | U | H/L/N | L/N/N | 8.2 high |
@@ -216,6 +217,7 @@ finding stay High or Critical.
 | `otp_code_reused` | `One-time code reuse confirmed:` (one_time_credential) | C:L/I:L (one authenticated session of the run's account) |
 | `refresh_token_reused` | `Refresh token reuse confirmed:` (one_time_credential) | C:L/I:L |
 | `workflow_step_skipped`, `workflow_step_repeated`, `workflow_principal_switched` | the workflow-misuse leg's skip, repeat and switch confirmations | I:L (the base; one object's state) |
+| `stale_etag_accepted`, `stale_version_field_accepted`, `required_token_omitted` | the optimistic-lock leg's confirmations (stale If-Match ETag, stale version field, no token where declared required) | I:L (the base; one object's state) |
 | `stored_xss` | stored XSS | C:L/I:L |
 | `script_executed` | the `browser_xss` or `dom_xss` leg | C:L/I:L |
 | `active_upload` | an uploaded `.html` file is served as active content | C:L/I:L, S:C, UI:R |

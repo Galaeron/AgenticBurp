@@ -300,6 +300,10 @@ _LEG_CONFIRMATIONS = {
     # race-unique-otc (AV-RACE-UNIQUE-01, AV-OTP-REUSE-01, AV-REFRESH-REUSE-01): writes and
     # logins; readiness needs allow_mutating_replay and an explicit per-check ceiling.
     "uniqueness_race", "one_time_credential",
+    # optimistic-lock (AV-BUSL-LOCK-01): positive, stale and restore writes; readiness needs
+    # a version token on the capture, allow_mutating_replay and
+    # mutating_ceiling_by_check.optimistic_lock >= 3.
+    "optimistic_lock",
 }
 # Catalog confirmation kinds that name a registered validator but are NOT drive legs,
 # each with the reason. Driving one would write a cell verdict its probe does not
