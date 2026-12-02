@@ -238,7 +238,7 @@ class XxeValidator(Validator):
             return ValidationResult(self.name, "inconclusive", "xxe",
                                     summary="Check incomplete: callback probes disabled by policy",
                                     guardrail=guardrails.make(
-                                        "check_disabled", setting="validators.oob_callbacks_enabled",
+                                        "callbacks_disabled",
                                         reason="callback probes are disabled by policy",
                                         consequence="opens a callback listener and sends the "
                                                     "out-of-band XXE probe").to_dict())

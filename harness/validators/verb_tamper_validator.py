@@ -436,6 +436,14 @@ class VerbTamperValidator(Validator):
                                  f"({len(text)} bytes). Sent under the try_mutating_methods opt-in "
                                  f"+ allow_mutating_replay." + self._creates_note(creates))
 
+        # Owner flag (2026-12-02): with try_mutating_methods off the mutating methods
+        # are held, not tested. The result keeps its verdict from what ran and names it.
+        flag = None if self.try_mutating_methods else guardrails.make(
+            "owner_flag", setting=guardrails.OWNER_FLAGS[self.name][0],
+            consequence=guardrails.OWNER_FLAGS[self.name][1],
+            reason="the mutating-method cases are off; the safe methods and overrides ran")
+        flag_note = "" if flag is None else (" PUT/PATCH/DELETE were not tried: "
+                                             f"{flag.setting} is off.")
         tried_mut = f" + {len(_MUTATING_METHODS)} mutating methods" if self.try_mutating_methods else ""
         left = [m["object"] for m in creates if m["restore"] == "left_in_place"]
         deleted = sum(1 for m in creates if m["restore"] == "deleted_verified")
@@ -448,28 +456,35 @@ class VerbTamperValidator(Validator):
             unanswered = refused + errors + withheld
             answered = planned - len(refused) - len(errors) - len(withheld)
             what = "got no response" if not withheld else "got no response or were withheld"
+            if held and flag is not None:   # one guardrail per result; the flag goes to the handoff
+                from harness import run_handoff
+                run_handoff.note_guardrail(self.run_context, method="PUT", url=url,
+                                           capability=self.name, guardrail=flag.to_dict())
             return ValidationResult(
                 self.name,
                 "blocked" if (refused or withheld) and not errors and not answered else "inconclusive",
                 "misconfig", confidence=0.0, confirmed=False,
                 summary=f"Verb-tamper check incomplete: {len(unanswered)} of {planned} send(s) {what} "
                         f"({'; '.join(unanswered[:4])}); not a negative result"
-                        + ("." + created_note if created_note else ""),
+                        + ("." + created_note if created_note else "")
+                        + (("" if created_note else ".") + flag_note if flag_note else ""),
                 evidence=f"Original: {orig_method} {url} -> {orig_status}. {answered} answered "
                          f"alternate(s)/override(s) returned no substantive 2xx; the unanswered ones "
                          f"were never tested." + self._creates_note(creates),
-                guardrail=held[0].to_dict() if held else None)
+                guardrail=held[0].to_dict() if held else flag.to_dict() if flag else None)
         if creates:
             return ValidationResult(
                 self.name, "not_confirmed", "misconfig", confidence=0.0, confirmed=False,
-                summary="No verb-tamper bypass." + created_note,
+                summary="No verb-tamper bypass." + created_note + flag_note,
                 evidence=f"Original: {orig_method} {url} -> {orig_status}. Tried "
                          f"{len(_SAFE_METHODS)-1} safe alternate methods + {len(_OVERRIDE_HEADERS)} "
                          f"override headers{tried_mut}; none returned a substantive 2xx read."
-                         + self._creates_note(creates))
+                         + self._creates_note(creates),
+                guardrail=flag.to_dict() if flag else None)
         return ValidationResult(
             self.name, "not_confirmed", "misconfig", confidence=0.0, confirmed=False,
             summary="No verb-tamper bypass found with safe methods and override headers"
-                    + (" or mutating methods" if self.try_mutating_methods else "") + ".",
+                    + (" or mutating methods" if self.try_mutating_methods else "") + "." + flag_note,
             evidence=f"Tried {len(_SAFE_METHODS)-1} safe alternate methods + {len(_OVERRIDE_HEADERS)} "
-                     f"override headers{tried_mut}; none returned a substantive 2xx.")
+                     f"override headers{tried_mut}; none returned a substantive 2xx.",
+            guardrail=flag.to_dict() if flag else None)

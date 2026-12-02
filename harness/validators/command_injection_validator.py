@@ -47,7 +47,7 @@ _TEMPLATES = (
 # Bound the fan-out: params x templates sends per finding.
 _MAX_PARAMS = 6
 # G2b: what holds the out-of-band half when validators.oob_callbacks_enabled is false.
-_OOB_OFF = guardrails.make("check_disabled", setting="validators.oob_callbacks_enabled",
+_OOB_OFF = guardrails.make("callbacks_disabled",
                            reason="callback probes are disabled by policy",
                            consequence="opens a callback listener and sends probes that make "
                                        "the target call it (blind detection)")

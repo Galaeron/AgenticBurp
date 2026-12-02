@@ -228,7 +228,8 @@ class LegGuardrailTests(_Server):
                 result, hits, _ = self.drive(build, finding, exchange(self.base), open_gate)
                 if name == "command_injection":
                     # The fixture leg runs with callbacks off: only that half is held now.
-                    self.assertEqual(result.guardrail["setting"], "validators.oob_callbacks_enabled")
+                    self.assertEqual((result.guardrail["code"], result.guardrail["setting"]),
+                                     ("callbacks_disabled", "validators.oob_callbacks_enabled"))
                     self.assertTrue(hits)
                     continue
                 self.assertIsNone(result.guardrail, f"{name}: {result.status} {result.summary}")
@@ -271,7 +272,8 @@ class LegGuardrailTests(_Server):
             _finding("ssrf"), HttpExchange(url=self.base + "/fetch?url=http://example.com/",
                                            method="GET"), {})
         self.assertEqual(result.status, "inconclusive")
-        self.assertEqual(result.guardrail["setting"], "validators.oob_callbacks_enabled")
+        self.assertEqual((result.guardrail["code"], result.guardrail["setting"]),
+                         ("callbacks_disabled", "validators.oob_callbacks_enabled"))
         self.assertEqual(hits, [])
 
 
@@ -292,6 +294,38 @@ class PartialRunTests(_Server):
         result, _, _ = self.drive(build, _finding("verb tampering"), ex,
                                   {"allow_mutating_replay": True})
         self.assertIsNone(result.guardrail, result.summary)
+
+
+    def test_verb_tamper_mutating_methods_off_is_named_on_the_negative(self):
+        from harness.validators.verb_tamper_validator import VerbTamperValidator
+        ex = HttpExchange(url=self.base + "/denied/admin", method="GET", response_status=403)
+        gate = {"allow_mutating_replay": True}
+        build = lambda rc: VerbTamperValidator(allowed_hosts=["127.0.0.1"], run_context=rc)
+        result, hits, _ = self.drive(build, _finding("verb tampering"), ex, gate)
+        self.assertTrue(hits)                                     # the safe cases ran
+        self.assertFalse([h for h in hits if h[0] in ("PUT", "PATCH", "DELETE")])
+        self.assertEqual(result.status, "not_confirmed")         # verdict from what ran
+        self.assertNotEqual(result.control_outcome, "control_held")
+        self.assertEqual((result.guardrail["code"], result.guardrail["setting"]),
+                         ("owner_flag", "validators.verb_tamper.try_mutating_methods"))
+        self.assertIn("PUT/PATCH/DELETE were not tried", result.summary)
+        # Control: the switch on -> the mutating methods are sent and no guardrail is set.
+        _Fixture.hits = []
+        build = lambda rc: VerbTamperValidator(allowed_hosts=["127.0.0.1"], run_context=rc,
+                                               try_mutating_methods=True)
+        result, hits, _ = self.drive(build, _finding("verb tampering"), ex, gate)
+        self.assertTrue([h for h in hits if h[0] in ("PUT", "PATCH", "DELETE")])
+        self.assertIsNone(result.guardrail, result.summary)
+        self.assertNotIn("were not tried", result.summary)
+        # Default config (writes off too): the result carries the first guardrail met,
+        # and the owner flag still reaches the run handoff.
+        _Fixture.hits = []
+        build = lambda rc: VerbTamperValidator(allowed_hosts=["127.0.0.1"], run_context=rc)
+        result, hits, untested = self.drive(build, _finding("verb tampering"), ex, {})
+        self.assertEqual(result.guardrail["code"], "mutating_replay_off")
+        self.assertIn("PUT/PATCH/DELETE were not tried", result.summary)
+        self.assertIn("validators.verb_tamper.try_mutating_methods",
+                      [g["setting"] for g in untested["guardrails"]])
 
 
 class LedgerTests(_Server):

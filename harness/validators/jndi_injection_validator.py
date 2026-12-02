@@ -236,7 +236,7 @@ class JndiInjectionValidator(Validator):
                 urlsplit(collab.url("x")).hostname if collab is not None else None))
         if reason:
             return self._unavailable(reason, None if self.oob_callbacks_enabled else guardrails.make(
-                "check_disabled", setting="validators.oob_callbacks_enabled", reason=reason,
+                "callbacks_disabled", reason=reason,
                 consequence="opens the DNS/LDAP detection listeners and sends lookups that make "
                             "the target call them"))
         endpoints, skipped = self._endpoints(collab)

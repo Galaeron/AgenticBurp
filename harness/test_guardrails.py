@@ -312,6 +312,10 @@ class PreflightTests(unittest.TestCase):
         self.assertIn("validators.active_enabled", by_setting)   # off in the committed config
         self.assertIn("sqlmap", by_setting["validators.active_enabled"]["checks"])
         self.assertIn("write_integrity", by_setting["validators.allow_mutating_replay"]["checks"])
+        # Owner flag, off in the committed config: listed, the leg itself not held (safe methods run).
+        flag = by_setting["validators.verb_tamper.try_mutating_methods"]
+        self.assertEqual((flag["code"], flag["checks"]), ("owner_flag", ["verb_tamper (mutating methods)"]))
+        self.assertNotIn("validators.oob_callbacks_enabled", by_setting)   # callbacks on by default
         self.assertEqual(result["count"], len(result["legs"]))
         line, = [r for r in logs.output if "guardrail preflight" in r]
         self.assertIn(f"{result['count']} check(s)", line)
@@ -322,6 +326,7 @@ class PreflightTests(unittest.TestCase):
                                     graphql_query_as_read=True)
         registry.active_enabled = True
         registry._disabled_capabilities = set()
+        registry.validators["verb_tamper"].try_mutating_methods = True
         opened = registry.guardrail_preflight(open_cfg)
         self.assertEqual(opened["groups"], [])
 
@@ -340,6 +345,38 @@ class PreflightTests(unittest.TestCase):
                                     active_enabled=True, disabled={},
                                     registered={"graphql_authz": SimpleNamespace(active=True)})
         self.assertEqual([g["setting"] for g in flag["groups"]], ["validators.graphql_authz.query_as_read"])
+
+    def test_callbacks_off_has_its_own_code(self):
+        from harness.safety_gate import SafetyGateConfig
+        legs = {leg: SimpleNamespace(active=True, oob_callbacks_enabled=False)
+                for leg in ("ssrf", "jndi_injection", "xxe", "command_injection", "cors")}
+        got = guardrails.preflight(gate_config=SafetyGateConfig(active_enabled=True,
+                                                                allow_mutating_replay=True),
+                                   active_enabled=True, disabled={}, registered=legs)
+        group, = got["groups"]
+        self.assertEqual((group["code"], group["setting"]),
+                         ("callbacks_disabled", "validators.oob_callbacks_enabled"))
+        self.assertEqual(sorted(group["checks"]), ["command_injection (callback cases)", "jndi_injection",
+                                                   "ssrf", "xxe (callback cases)"])
+        self.assertEqual(got["legs"], ["jndi_injection", "ssrf"])   # in-band cases of the others run
+        self.assertIn("oob_callbacks_enabled: true", group["unlock"])
+        # Negative control: callbacks on -> nothing listed.
+        for v in legs.values():
+            v.oob_callbacks_enabled = True
+        self.assertEqual(guardrails.preflight(gate_config=SafetyGateConfig(active_enabled=True,
+                                                                           allow_mutating_replay=True),
+                                              active_enabled=True, disabled={},
+                                              registered=legs)["groups"], [])
+
+    def test_readiness_callbacks_off_is_a_guardrail_other_prerequisites_are_not(self):
+        off = guardrails.from_readiness(
+            {"status": "needs_prerequisite", "reason_code": "missing_callback_listener",
+             "reason": "callback probes are disabled by policy (validators.oob_callbacks_enabled)"},
+            "jndi_injection")
+        self.assertEqual((off.code, off.setting), ("callbacks_disabled", "validators.oob_callbacks_enabled"))
+        self.assertIsNone(guardrails.from_readiness(
+            {"status": "needs_prerequisite", "reason_code": "missing_callback_listener",
+             "reason": "no callback listener is configured"}, "jndi_injection"))
 
     def test_leg_constants_match_the_table(self):
         from harness.validators import (identity_drift_validator, optimistic_lock_validator,

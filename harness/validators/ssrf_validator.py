@@ -252,7 +252,7 @@ class SsrfValidator(Validator):
                 evidence=("This check requires a separately authorized internal-service or callback target. "
                           "No SSRF probe was sent and no callback listener was opened."),
                 guardrail=guardrails.make(
-                    "check_disabled", setting="validators.oob_callbacks_enabled",
+                    "callbacks_disabled",
                     reason="callback probes are disabled by policy",
                     consequence="sends alternate-host probes and opens a callback listener the "
                                 "target is made to call").to_dict())

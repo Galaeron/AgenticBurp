@@ -25,14 +25,14 @@ Verification: smoke 252 OK after every merge; per-batch modules one process each
 `gh api repos/Galaeron/AgenticBurp/commits/<sha>/check-runs`. Local venv `/home/user/.venv-agb`.
 
 Next:
-1. PR #37 (open, watched; safety-net check-in scheduled): keep CI green; owner review and merge.
-   `7afb77a` fixed two CI flakes (TOTP rollover on the wall clock; a UDP-excluded collaborator port).
+1. PR #37 (open, watched): keep CI green; owner review and merge. `7afb77a` fixed two CI flakes.
 2. Owner decisions (details in each HANDOFF): `validators.graphql_authz.query_as_read` (shipped
    false, recommended false); R1 last_byte as the race default after a live run; R4 AC:H vs AC:L;
    R4 no-token write confirm on 428; R3 `read_path` on Juice Shop (whoami answers anonymous?);
    R2 mail_domains fallback; F URL ids as a SESS-04 finding; B separate rows / X-Role BFLA;
-   A skipped payment I:H; D numbers as form text, client_trust default ceiling. Guardrails (HANDOFF-*):
-   section line with no run; collapse the active_enabled group; oob_callbacks_enabled own code.
+   A skipped payment I:H; D numbers as form text, client_trust default ceiling. Guardrails: owner kept
+   query_as_read off and the no-run line; callbacks_disabled and verb_tamper's flag done; open: collapse
+   the 46-check active_enabled group, cross_identity auto-arm vs `enabled: false` (owner: unintended).
 3. Live Juice Shop run (owner's machine, :3002) of the new legs, one at a time, with the gates set
    in harness/config.local.yaml only; then decide provisional tiers.
 4. Earlier open questions: boolean-blind SQLi Medium; calibrated label may rise; identity drift POSTs.

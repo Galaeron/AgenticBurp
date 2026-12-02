@@ -25,7 +25,8 @@ from dataclasses import dataclass, field
 __all__ = ["Guardrail", "CODES", "HEADING", "LOCAL_CONFIG", "make", "unlock_text",
            "from_readiness", "from_authorization", "from_outcome",
            "burst_clamped", "skip", "Groups", "group_rows", "preflight", "render_lines",
-           "MUTATING_LEGS", "PARTIAL_WRITE_LEGS", "CEILING_LEGS", "BURST_LEGS", "OWNER_FLAGS"]
+           "MUTATING_LEGS", "PARTIAL_WRITE_LEGS", "CEILING_LEGS", "BURST_LEGS", "OWNER_FLAGS",
+           "CALLBACK_LEGS"]
 
 HEADING = "Not tested because of guardrails (not a negative result)"
 LOCAL_CONFIG = "harness/config.local.yaml"
@@ -47,6 +48,9 @@ CODES: dict[str, tuple[str, bool, str]] = {
                         "lets this check make the writes it needs on one finding"),
     "ceiling_reached": ("validators.mutating_ceiling_by_check.{check}", True,
                         "lets this check make more writes on one finding (spent during the run)"),
+    "callbacks_disabled": ("validators.oob_callbacks_enabled", True,
+                           "opens a callback listener and sends probes that make the target "
+                           "call it (blind detection)"),
     "burst_limit": ("validators.max_burst_size", True,
                     "sends concurrent copies of one request (a race burst)"),
     "owner_flag": ("", True, "settles an owner decision; read its config.yaml comment first"),
@@ -81,7 +85,13 @@ BURST_LEGS = frozenset({"race_condition", "toctou", "rate_limit", "uniqueness_ra
                         "one_time_credential"})
 # Owner flags: leg -> (setting, what it decides).
 OWNER_FLAGS = {"graphql_authz": ("validators.graphql_authz.query_as_read",
-                                 "reads a query-only GraphQL POST as a read, not a write")}
+                                 "reads a query-only GraphQL POST as a read, not a write"),
+               "verb_tamper": ("validators.verb_tamper.try_mutating_methods",
+                               "also sends PUT/PATCH/DELETE to an endpoint that refuses GET or POST "
+                               "(each still needs validators.allow_mutating_replay)")}
+# Legs that need a callback listener (validators.oob_callbacks_enabled): leg -> every
+# case needs one (True), or only the out-of-band cases do and the in-band ones run.
+CALLBACK_LEGS = {"ssrf": True, "jndi_injection": True, "xxe": False, "command_injection": False}
 
 
 @dataclass(frozen=True)
@@ -187,6 +197,8 @@ def from_readiness(decision: dict, check=None, *, gate_config=None,
         if disabled_setting:
             return make("check_disabled", check=leg, setting=disabled_setting, reason=reason)
         return None
+    if status == "needs_prerequisite" and "validators.oob_callbacks_enabled" in reason:
+        return make("callbacks_disabled", reason=reason)
     if status != "policy_denied":
         return None
     if code == "scope_rejected":
@@ -339,7 +351,7 @@ def preflight(*, gate_config, active_enabled: bool, registered: dict,
             continue
         if getattr(validator, "active", False) and not active_enabled:
             hold(make("active_disabled", reason="active validation is off"), leg)
-        if leg in OWNER_FLAGS and not mutating_on and not getattr(gate_config, "graphql_query_as_read", False):
+        if leg == "graphql_authz" and not mutating_on and not getattr(gate_config, "graphql_query_as_read", False):
             setting, decides = OWNER_FLAGS[leg]
             hold(make("owner_flag", setting=setting, consequence=decides,
                       reason="a POSTed query is a write unless the owner flag reads it as a read"), leg)
@@ -355,6 +367,18 @@ def preflight(*, gate_config, active_enabled: bool, registered: dict,
                 hold(make("ceiling_missing", check=leg, required=required), leg)
             elif effective < required:
                 hold(make("ceiling_too_low", check=leg, required=required), leg)
+        if leg == "verb_tamper" and getattr(validator, "try_mutating_methods", True) is False:
+            setting, decides = OWNER_FLAGS[leg]
+            groups.add(make("owner_flag", setting=setting, consequence=decides,
+                            reason="the mutating-method cases are off; the safe methods still run"),
+                       check=leg + " (mutating methods)")
+        if leg in CALLBACK_LEGS and getattr(validator, "oob_callbacks_enabled", True) is False:
+            if CALLBACK_LEGS[leg]:
+                hold(make("callbacks_disabled", reason="every case of this leg needs a callback"), leg)
+            else:
+                groups.add(make("callbacks_disabled", reason="callback cases of these legs (in-band "
+                                                             "cases still run)"),
+                           check=leg + " (callback cases)")
         if leg in BURST_LEGS and burst < 2:
             hold(make("burst_limit", required=2, reason="a race needs at least 2 concurrent copies"), leg)
     return {"count": len(held), "legs": sorted(held), "groups": groups.as_list(),

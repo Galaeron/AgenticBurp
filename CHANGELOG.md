@@ -72,6 +72,12 @@ decisions are unchanged. A held check reads "not tested", never as a negative.
   - leads name the setting;
   - *on*: a report section, "Not tested because of guardrails (not a negative result)"
     (`reporting.guardrail_section: true`).
+- Owner answers (2026-12-02):
+  - callbacks off (`validators.oob_callbacks_enabled`) has its own code, `callbacks_disabled`,
+    in the preflight, at readiness (JNDI) and in the ssrf, xxe, jndi and command-injection
+    results;
+  - verb_tamper with `try_mutating_methods` off keeps its safe-method verdict, but names the
+    held PUT/PATCH/DELETE cases as an `owner_flag`, and the preflight lists them.
 - Tests: the TOTP reuse tests run on one fake clock (a 2-second step rolled over on the Windows
   runner), and the JNDI LDAP tests pick a port free for both TCP and UDP.
 
