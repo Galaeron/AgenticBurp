@@ -1,4 +1,4 @@
-# Current state — 2026-11-30 (earlier states: git history of this file)
+# Current state — 2026-12-02 (earlier states: git history of this file)
 
 ## Branch and base
 - `main` holds, merged in this order on 2026-11-26 (owner's OK): #31 (r11 post-mortem docs), #32 (r11
@@ -8,7 +8,7 @@
   Base before them: `0fb8cd5a` (PR #30, 2026-11-17). Owner decisions each PR lists stay open.
 - Branch `ccr-66c758a5-7lmduz` (PR #37) = main `c1d0db3` + the ARTEX, deep-eye and Strix borrow batches
   (plans `.test-work/artex-borrow-20261126/`, `artex-borrow-2-20261128/`, `deep-eye-borrow-20261129/`,
-  `strix-borrow-20261130/`; a HANDOFF.md per batch; onto ARC-9: `integrate-main-20261128/`). New behaviour
+  `strix-borrow-20261130/`, `strix-logic-20261201/`; a HANDOFF.md per batch; onto ARC-9: `integrate-main-20261128/`). New behaviour
   is off by default except the iterative agent's framing, fences and fit, CWE ids and CVSS metadata.
 - Audit and program: `reviews/2026-11-19-principal-audit/REMEDIATION_BACKLOG.md`,
   `.test-work/audit-fix-20261120/PROGRAM.md` (main checkout, untracked); by ID: [CHANGELOG.md](CHANGELOG.md).
@@ -38,8 +38,8 @@
 ## Verification (system Python 3.14.7; CI runs 3.14)
 - `ccr-66c758a5-7lmduz`, cloud container, Python 3.13.18 venv (requirements.lock + playwright 1.63.0):
   full exit 0 at `cac35a3` (harness 7673), `6eb849b` (7755) and `7eebc4e` (harness 7854 / 8 skips,
-  native 38, evaluation 452 / 18, integrity 60); later tips: NOTES.md. CI (Windows 3.14): run 349 failed on a test_idle_review
-  timing race, fixed in `074547b`; run 350 green. main's own gates (#31-#36): git history of this file.
+  native 38, evaluation 452 / 18, integrity 60); later tips: NOTES.md. CI (Windows 3.14): test_idle_review's lost cancel was
+  anyio's connect swallowing it (fixed `229a500`, cancel-safe backend); green from `91b223f`. main's own gates (#31-#36): git history of this file.
 - Not verified: the clean-machine first-run walk-through (DOC-3), `.[dev]` in a clean venv, loading the jar in Burp, TOK-3's live yield over five repeats.
 - Verify in an in-repo worktree, `PYTHONPATH=<worktree>`, system Python (not `.venv-rationalisation`); Defender deletes `file_upload_agent.py` under %TEMP%.
   Java: in `burp-extension/`, `gradle --gradle-user-home <main>/.audit-external/gradle-cache --offline --no-daemon clean test shadowJar`, `JAVA_HOME` `.audit-external/toolchains/jdk17`.
@@ -71,7 +71,7 @@
    0 sends never conclude. `redact_headers` has no X-CSRF-Token entry; `harness/active_verification.py`
    falls back to llama3.1:8b. Code review 02 residuals: docs/CODE_REVIEW_02_TRIAGE_2026-10-19.md.
 7. Borrow branch: no live run of any batch (Juice Shop: `coverage_drive_workers` 4 vs 1, `click_explore`,
-   `api_harvest`, `query_injection`; a report with the CVSS band to decide calibration); discovery's soft-404 comparison keeps a path the SPA shell names; anonymous-control
+   `api_harvest`, `query_injection`, the 2026-12-01 logic legs; a report with the CVSS band to decide calibration); discovery's soft-404 comparison keeps a path the SPA shell names; anonymous-control
    results before the cookie fix (`f245b99`) may need re-measuring; owner questions per HANDOFF and NOTES.md.
 
 ## Owner decisions in force (detail: the triage docs, the batch HANDOFFs)

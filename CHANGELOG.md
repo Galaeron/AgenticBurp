@@ -47,6 +47,47 @@ plans under `.test-work/artex-borrow-20261126/`, `artex-borrow-2-20261128/` and
   writer and crawl) ride a session an earlier answer set; flows that need shared anonymous cookies
   opt in with `anonymous_cookie_flow()`. Earlier anonymous-control results may need re-measuring.
 
+### Strix logic checks (2026-12-01)
+
+Ideas only, from Strix's race, business-logic, IDOR, GraphQL and auth skills; each one is a
+deterministic leg with a held control, sending only through TargetTransport and the safety gate.
+Plan: `.test-work/strix-logic-20261201/PLAN.md`, one HANDOFF.md per batch. Everything new is off
+by default; writes also need `allow_mutating_replay` and an explicit `mutating_ceiling_by_check`
+entry. Fixture-verified only: no batch has had a live run.
+
+- *On*, **session fixation** (correctness fix): a rotated session id alone is no longer a held
+  control. After login the leg replays the pre-login id (F1), then tries adoption of a made-up id
+  set before login, by cookie or URL parameter (F2). URL session ids are masked in the gate's log.
+- **Synchronised bursts** (`transport.burst_sync: gather`, unchanged by default): `last_byte`
+  (HTTP/1.1, every copy held at its final byte) and `single_packet` (HTTP/2) inside
+  TargetTransport, with the same scope, gate, budget and pins as a single send.
+- **Workflow misuse** on declared workflows (AV-BUSL-WORKFLOW-01, CWE-841;
+  `validators.workflow_misuse`): skip, repeat and switch-principal variants judged by an
+  `end_state` read-back, after positive and prefix controls.
+- **Read-only authorization** (`validators.authz_reads`): trusted identity headers
+  (AV-ATHN-HDR-01, CWE-290), hidden owner filters on collections, duplicated or retyped ids on
+  reads (in idor_read and cross_identity), and `expand`/`include`/`fields` parameters.
+- **Uniqueness race** (AV-RACE-UNIQUE-01, CWE-362; `validators.uniqueness_race`): N creates with
+  one fresh unique value sent together behind a sequential-duplicate control; every object deleted
+  and verified gone.
+- **One-time credential reuse** (`validators.one_time_credential`): a TOTP code used twice or by
+  concurrent sessions (AV-OTP-REUSE-01, CWE-294) and a rotated refresh token presented again
+  (AV-REFRESH-REUSE-01, CWE-613), on run-owned identities. A server that revokes the token family
+  is named as a positive property.
+- **Unenforced optimistic locking** (AV-BUSL-LOCK-01, CWE-362, class `lost_update`;
+  `validators.optimistic_lock`): a stale `If-Match` or version field accepted after a newer write,
+  judged by read-back and restored to the snapshot.
+- **GraphQL object-level authorization** (WSTG-APIT-99, class `idor`; `validators.graphql_authz`):
+  replay as another identity, id swap (relay ids re-encoded) and an alias batch, on query operations
+  only. A POSTed query stays MUTATING unless the owner sets `query_as_read: true` (off).
+- **Encoding parity** (`validators.encoding_parity`): a write that `sequence`, `write_integrity` or
+  `client_trust` saw refused as JSON is retried as form or multipart after a parity control, judged
+  by the owning check's own read-back and restore.
+- Fixed: a cancelled run could keep sending. anyio's TCP connect swallowed a cancel that landed
+  while its happy-eyeballs group was closing; every run client now connects through a cancel-safe
+  backend (`run_context_destination._CancelSafeBackend`). This was the cause of test_idle_review's
+  intermittent CI failures.
+
 ### Borrowed from Strix (2026-11-30)
 
 These are ideas only, from a read of `usestrix/strix` (`aa66dc2`). There Strix's LLM applies
