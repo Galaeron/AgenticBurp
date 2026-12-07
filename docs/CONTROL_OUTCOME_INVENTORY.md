@@ -30,7 +30,8 @@ no reflection, no evaluated product, no file contents and no sqlmap verdict.
 |---|---|
 | `jwt_forge`, all forgeries rejected | the captured token's own replay (`r_sent`) was seen accepted, and the garbage control and every forgery were rejected. Without that replay the outcome stays unset. |
 | `sequence.validate_from_read`, no field persisted | the write answered 2xx and the independent re-read shows every injected field |
-| `auth_sequence`, session fixation (rotation and adoption) | every probe that ran held (fixation-20261201). F1, when a pre-login cookie existed and the successful login (<400) replaced it: the NEW id alone reached an authenticated page (anonymous denied) and the OLD id alone was denied there. F2, for every session cookie the login sets: a login presenting a made-up id got a fresh one, the fresh id alone reached an authenticated page and the made-up id alone was denied there. A rotation alone, a positive control that failed (no page shows the new id authenticated) or a failed old-id read is unset. A URL-carried session id is never held. |
+| `auth_sequence`, session fixation (rotation and adoption) | every probe that ran held (fixation-20261201). F1, when a pre-login cookie existed and the successful login (<400) replaced it: the NEW id alone reached an authenticated page (anonymous denied) and the OLD id alone was denied there. F2, for every session cookie the login sets: a login presenting a made-up id got a fresh one, the fresh id alone reached an authenticated page and the made-up id alone was denied there. A rotation alone, a positive control that failed (no page shows the new id authenticated) or a failed old-id read is unset. A URL-carried session id is never held, and one the login replaced no longer blocks the cookie probes' held control (owner, 2026-12-02). |
+| `auth_sequence`, session id in the URL (WSTG-SESS-04, CWE-598) | confirmed only: a read carrying just the URL id answered as the logged-in user, the anonymous read was denied, and the same read with a made-up URL id was denied. Anything else is an observation, never a negative. |
 | `auth_sequence`, logout invalidation (cookie path and token path) | always. The fresh session was shown authenticated before logout (the positive control) and was denied after it. |
 | `auth_sequence`, weak password | the policy-rejection message was observed |
 | `auth_sequence`, username enumeration via lookup | the account known to exist got a 2xx that matched the non-existent account's answer |
@@ -58,7 +59,8 @@ These are absence-of-signal negatives:
 - `file_upload`: rejected (4xx), not retrievable, or marker absent
 - `auth_sequence`:
   - fixation N/A, either with no cookie or with a minted token
-  - fixation: a rotation whose positive control failed, an unrotated or adopted id that never authenticated (a candidate), a URL session id (a lead)
+  - fixation: a rotation whose positive control failed, an unrotated or adopted id that never authenticated (a candidate)
+  - session id in the URL whose controls did not both hold (an observation)
   - token `exp` present (decoded only, not shown enforced)
   - indistinguishable login answers for an account not known to exist
 - `sequence.validate`: write status discarded, and the read-back was either not JSON or does not show the field

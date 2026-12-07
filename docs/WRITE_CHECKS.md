@@ -256,7 +256,7 @@ process restarts, so it uses one property whose only effect is response formatti
 
 Tests: `harness/test_prototype_pollution.py` (a Python emulation of an Express merge).
 
-# Email and account identity drift (`identity_drift`, WSTG-IDNT-02, CWE-289)
+# Email and account identity drift (`identity_drift`, WSTG-IDNT-02, CWE-289 or CWE-178)
 
 `harness/validators/identity_drift_validator.py` asks whether two non-identical email
 addresses can select the same account: one component (registration uniqueness) treats
@@ -297,7 +297,17 @@ false`).
   (ii) the original address and password no longer select it, or (iii) the original
   address and the new password select it; the leg stops at the first. A registration
   that accepted a variant phase A showed selecting the original, with none of (i)-(iii),
-  is a LEAD (`supported`): a duplicate account by equivalence. Otherwise `not_confirmed`.
+  is a LEAD (`supported`): a duplicate account by equivalence. A phase-A variant that
+  logs in as a *different* existing account is a LEAD of its own (both accounts named
+  by a hash only; phase B skips that variant). Otherwise `not_confirmed`.
+- **CWE by cause** (owner, 2026-12-02): CWE-178 when every confirming address differs
+  from the original by letter case alone, else CWE-289. Issue exports and SARIF still
+  take the class's CWE-289.
+- **No query-string passwords** (owner, 2026-12-02): a declared login, a registration
+  or a restore capture whose query string carries a password is never replayed (it
+  would reach the request logs); the leg reports the fixed `policy_other` guardrail.
+  `password_change_session` follows the same rule, so on a target whose change-password
+  request is a GET with the passwords in the query (Juice Shop) it does not run.
 - **Gates.** `validators.active_enabled` for anything; the declared login is a POST, so
   `allow_mutating_replay` for phase A too (without it nothing is sent). Phase B needs an
   explicit `validators.mutating_ceiling_by_check.identity_drift >= 2` (the positive
