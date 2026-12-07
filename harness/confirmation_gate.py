@@ -502,9 +502,13 @@ def finding_triage(finding) -> dict[str, str]:
     """
     get = finding.get if isinstance(finding, dict) else lambda key, default=None: getattr(finding, key, default)
     verdict = (get("review_verdict", "") or "").lower()
+    tier = ""
     if get("confirmed", False):
         maturity = "confirmed_observation" if leg_tier(get("vulnerability_class")) == "none" else "confirmed"
         priority = "review_confirmed"
+        # Owner question 26: the tier of the leg that confirmed it (PROVISIONAL_LEGS).
+        tier = leg_tier(get("vulnerability_class"),
+                        leg=get("confirmed_by_leg", "") or get("validator", ""))
     elif verdict == "unconfirmed_hypothesis":
         maturity, priority = "controlled_negative", "review_negative"
     elif verdict in {"rejected", "downgraded"}:
@@ -515,10 +519,37 @@ def finding_triage(finding) -> dict[str, str]:
         maturity = "unverified_no_leg" if leg_tier(get("vulnerability_class")) == "none" else "unverified"
         priority = "manual_verification"
     return {"evidence_maturity": maturity, "triage_priority": priority,
-            "impact_severity": get("original_severity") or get("severity", "info") or "info"}
+            "impact_severity": get("original_severity") or get("severity", "info") or "info",
+            "confirmation_tier": tier}
 
 
-def leg_tier(vuln_class: str | None, live_verified_markers: frozenset | None = None) -> str:
+# Per-leg tier (owner, 2026-12-02, question 26): a leg that is fixture-verified only
+# although its finding class is live-verified through another leg. Its confirmations
+# read as provisional (finding_triage's `confirmation_tier`) and its held controls do
+# not refute a finding of the live class. A `live_verified_markers` override naming
+# the leg promotes it, as for a class.
+PROVISIONAL_LEGS = frozenset({
+    # graphql_authz_validator: class idor (live through cross_identity), no live run
+    "graphql_authz",
+})
+
+
+def _leg_is_provisional(leg: str | None, live_verified_markers: frozenset | None) -> bool:
+    name = (leg or "").strip().lower()
+    return name in PROVISIONAL_LEGS and not (live_verified_markers is not None
+                                             and name in live_verified_markers)
+
+
+def leg_tier(vuln_class: str | None, live_verified_markers: frozenset | None = None,
+             leg: str | None = None) -> str:
+    """leg_tier for a class (below), lowered to "provisional" when `leg` (the
+    confirming or refuting validator) is in PROVISIONAL_LEGS."""
+    tier = _class_tier(vuln_class, live_verified_markers)
+    return "provisional" if tier == "live" and _leg_is_provisional(leg, live_verified_markers) \
+        else tier
+
+
+def _class_tier(vuln_class: str | None, live_verified_markers: frozenset | None = None) -> str:
     """Verification tier of the confirmation leg for a class:
     "live" (a live-verified leg exists), "provisional" (a leg exists but is only
     smoke/hermetic-verified), or "none" (no leg). `live_verified_markers` overrides
@@ -770,7 +801,8 @@ def _controlled_negative_classes(validation_reports: list | None) -> set:
     return set(_controlled_negatives(validation_reports).keys())
 
 
-def _controlled_negatives(validation_reports: list | None) -> dict:
+def _controlled_negatives(validation_reports: list | None,
+                          live_verified_markers: frozenset | None = None) -> dict:
     """Case-aware collector (FR-5/F09) of controlled NEGATIVEs: validators that
     actually ran, returned `not_confirmed` (R08) AND observed their control hold
     (EFF-1: `control_outcome == "control_held"`) -- as opposed to a leg that
@@ -798,6 +830,8 @@ def _controlled_negatives(validation_reports: list | None) -> dict:
     from harness.control_outcome import is_controlled_negative
     neg: dict = {}
     for vr in validation_reports or []:
+        if _leg_is_provisional(getattr(vr, "validator", ""), live_verified_markers):
+            continue    # a provisional leg's held control is weak evidence (PROVISIONAL_LEGS)
         if is_controlled_negative(getattr(vr, "status", ""),
                                   bool(getattr(vr, "confirmed", False)),
                                   getattr(vr, "control_outcome", "")):
@@ -880,7 +914,7 @@ def apply_confirmation_suppression(
     seam Phase 2 uses to promote a leg after live-verifying it.
     """
     demoted = 0
-    negatives = _controlled_negatives(validation_reports)
+    negatives = _controlled_negatives(validation_reports, live_verified_markers)
     from harness.categories import canonicalize as _canon
 
     def _emit_revision(finding, tier: str) -> None:

@@ -161,6 +161,7 @@ class ReportFinding:
     # this exact finding instead of only the summarized evidence above.
     finding_id: str = ""
     evidence_maturity: str = "unverified"
+    confirmation_tier: str = ""   # finding_triage: "provisional" for a fixture-only leg
     triage_priority: str = "manual_verification"
     impact_severity: str = "info"
     captured_principal_id: str = ""
@@ -837,7 +838,8 @@ def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None
     lines.append(f"### {f.vulnerability_class} -- {url}")
     lines.append("")
     # EFF-4: the evidence tier leads; the model score trails and is never a probability.
-    lines.append(f"**Status:** {status} &nbsp;|&nbsp; **Evidence maturity:** {f.evidence_maturity} "
+    lines.append(f"**Status:** {status} &nbsp;|&nbsp; **Evidence maturity:** {f.evidence_maturity}"
+                 f"{' (provisional leg: fixture-verified only)' if f.confirmation_tier == 'provisional' else ''} "
                  f"&nbsp;|&nbsp; **Verification:** {verification} "
                  f"&nbsp;|&nbsp; **Severity:** {_SEVERITY_BADGE.get(f.severity, f.severity)}")
     lines.append(f"**Triage priority:** {f.triage_priority} &nbsp;|&nbsp; "

@@ -18,7 +18,13 @@ What counts as an observation (an exchange the harness itself sent or captured -
   - a login answered 2xx with a basket id next to the account's email (`bid` /
     `basketId` ...): the account owns `basket/{bid}`;
   - an authenticated POST answered 2xx with a JSON `id`: the creating principal
-    owns `<collection>/{id}`.
+    owns `<collection>/{id}`;
+  - a GraphQL query (owner question 25, 2026-12-02): a `me` / `viewer` / `currentUser`
+    field without arguments answered `{ id }` binds the requesting principal to that
+    account (key `id@graphql:<id>`), and a top-level field answered with an object
+    whose owner field (`userId`, `ownerId`, `authorId`, `owner { id }`, `user { id }`)
+    names an account makes that account own `<endpoint>/<field>/{id}` (a relay id's
+    type and raw id), the reference graphql_authz decides on.
 
 On top of those rules, an agent (the local model) may classify an unknown route
 as self-scoped, naming only a kind and a JSON pointer; the harness uses it only
@@ -75,6 +81,11 @@ Answer JSON only:
 Say self_scoped=false when unsure. Your answer is a hypothesis: the harness verifies it
 against the responses it observed before using it."""
 _EMAIL_KEYS = ("email", "umail", "mail")
+# GraphQL rule (owner question 25): the self-scoped fields and an object's owner fields.
+GRAPHQL_VIEWER_FIELDS = ("me", "viewer", "currentUser")
+_GQL_OWNER_KEYS = ("userId", "ownerId", "authorId", "user_id", "owner_id", "author_id")
+_GQL_OWNER_OBJECTS = ("owner", "user", "author")
+GRAPHQL_ACCOUNT = "id@graphql"
 
 
 def _stem(segment: str) -> str:
@@ -268,6 +279,8 @@ class SelfOwnership:
                 if uid:
                     recorded += self._own(origin, "users", uid, _Owner(account=frozenset(account)),
                                           f"served as own account via GET {parts.path}")
+        elif (gq_req := _graphql_query(method, url, request_body)) is not None:
+            recorded += self._graphql(origin, parts.path, method, principal, gq_req, doc)
         elif method == "POST" and _LOGIN.search(parts.path):
             bid, email = _find(doc, _BASKET_KEYS), _email_key(_find(doc, _EMAIL_KEYS))
             if bid and email:
@@ -286,6 +299,41 @@ class SelfOwnership:
                                         request_body)
         if not recorded and method in ("GET", "POST"):
             recorded = self._agent_route(origin, method, segments, principal, doc)
+        return recorded
+
+    def _graphql(self, origin: str, path: str, method: str, principal: str, req, doc) -> list[str]:
+        """The GraphQL rule: a viewer field binds the principal; an object's owner field
+        names the account that owns it. Only top-level fields of the selected query."""
+        from harness import graphql_document as gqld
+        data = doc.get("data")
+        if not isinstance(data, dict):
+            return []
+        recorded = []
+        for sel in req.operation().selections:
+            if not isinstance(sel, gqld.Field):
+                continue
+            value = data.get(sel.response_key)
+            if not isinstance(value, dict):
+                continue
+            if sel.name in GRAPHQL_VIEWER_FIELDS and not sel.arguments:
+                uid = graphql_raw_id(value.get("id"))
+                if uid and principal:
+                    self._accounts.setdefault(principal, set()).add(f"{GRAPHQL_ACCOUNT}:{uid}")
+                    recorded.append(f"{SELF_OBSERVED}; principal={principal}; account bound via "
+                                    f"GraphQL {sel.name} {{ id }} ({method} {path})")
+                continue
+            owner, how = graphql_owner(value)
+            oid = _scalar(value.get("id"))
+            if not owner or not oid:
+                continue
+            relay = gqld.decode_relay_id(oid)
+            collection, raw = (relay[0], relay[1]) if relay else (sel.name, oid)
+            if not _COLLECTION.match(collection):
+                continue
+            recorded += self._own(
+                origin, collection, raw, _Owner(account=frozenset({f"{GRAPHQL_ACCOUNT}:{owner}"})),
+                f"owner field {how} of GraphQL {sel.name} via {method} {path}",
+                route=f"{path.rstrip('/')}/{collection}/{{id}}")
         return recorded
 
     def _record_create(self, collection: str, path: str, pointer: str, request_body) -> None:
@@ -532,6 +580,43 @@ class SelfOwnership:
         if same is False:
             return AuthzDecision.UNAUTHORIZED, provenance
         return AuthzDecision.UNKNOWN, provenance
+
+
+def _graphql_query(method: str, url: str, request_body):
+    """The GraphQLRequest of a harness exchange whose selected operation is a query,
+    else None (a REST body never parses as a GraphQL request object)."""
+    from harness import graphql_document as gqld
+    try:
+        req, _why = gqld.parse_request(method, url, request_body)
+    except Exception:
+        return None
+    if req is None or req.operation().type != "query":
+        return None
+    return req
+
+
+def graphql_raw_id(value) -> str:
+    """A GraphQL id as an account key value: a relay node id's raw id, else the scalar."""
+    from harness import graphql_document as gqld
+    raw = _scalar(value)
+    relay = gqld.decode_relay_id(raw) if raw else None
+    return relay[1] if relay else raw
+
+
+def graphql_owner(obj) -> tuple[str, str]:
+    """(account id, owner field) an answered GraphQL object names as its owner, else ("", "")."""
+    if not isinstance(obj, dict):
+        return "", ""
+    for key in _GQL_OWNER_KEYS:
+        raw = graphql_raw_id(obj.get(key))
+        if raw:
+            return raw, key
+    for key in _GQL_OWNER_OBJECTS:
+        sub = obj.get(key)
+        raw = graphql_raw_id(sub.get("id")) if isinstance(sub, dict) else ""
+        if raw:
+            return raw, f"{key} {{ id }}"
+    return "", ""
 
 
 def is_self_read(url: str) -> bool:

@@ -10,11 +10,17 @@ document the leg builds is checked query-only before it goes out.
 
 Target: the first top-level field of the selected operation with an id-like argument
 (`id`, `*Id`, `*_id`, `uuid`, or any argument whose variable is declared `ID`), with a
-literal or variable value. A relay node id (base64 `Type:id`) is decoded; a swapped id
+literal or variable value; failing that (owner question 27), the first id-like key inside
+an input object (`order(input: {orderId: 7})`, literal, a variable inside it, or a
+variable holding the object), swapped the same way. A relay node id (base64 `Type:id`) is decoded; a swapped id
 is re-encoded the same way. Its object reference for the ownership ledger is
 `<endpoint>/<field>/<id>` (`<endpoint>/<Type>/<raw id>` for a relay id), e.g.
 `http://host/graphql/order/7`: declare owners there (authz.owners), or let
-self_ownership's observed objects answer.
+self_ownership's observed objects answer. With self_ownership on, its GraphQL rule
+(owner question 25) binds each identity from a captured `me` / `viewer` / `currentUser`
+`{ id }` answer and an object to the account its owner field names; the leg feeds it
+the GraphQL captures it holds, and only when they bind nobody (and the own answer
+names an owner) does it send one viewer query per identity (graphql_authz_checks).
 
 GraphQL answers a denial with HTTP 200: a field whose `data.<key>` is null next to an
 authorization-looking error (or HTTP 401/403) is a denial; a 200 with data is not
@@ -38,6 +44,11 @@ nothing, and `checks` can switch one off):
                 foreign id (one send). Confirmed only when the own alias returns A's
                 object and the foreign alias the foreign one, under the id swap's
                 controls (the absent-id answer and the foreign id's anonymous replay).
+  function level  (check `function_level`, off unless listed; owner question 27) an
+                admin identity's query field that no lower-privilege identity's capture
+                asks for, sent as each lower-privilege identity: class bfla, confirmed
+                when one gets data and a held control holds (the anonymous replay is
+                denied, or the same document with an unknown field name is refused).
 
 Never another account's object contents in a finding: ids, field and argument names
 only. Gated: registered only with `validators.graphql_authz.enabled` (off by default);
@@ -66,9 +77,10 @@ from .base import ValidationResult, Validator
 from .send_failures import attach_guardrail, ceiling_guardrail
 
 NAME = "graphql_authz"
-CHECKS = ("replay", "id_swap", "alias_batch")
-DEFAULTS = {"enabled": False, "query_as_read": False, "checks": list(CHECKS),
-            "max_sends_per_operation": 16, "max_identities": 2, "max_foreign_ids": 3,
+CHECKS = ("replay", "id_swap", "alias_batch", "function_level")
+DEFAULT_CHECKS = ("replay", "id_swap", "alias_batch")   # function_level ships off
+DEFAULTS = {"enabled": False, "query_as_read": False, "checks": list(DEFAULT_CHECKS),
+            "max_sends_per_operation": 20, "max_identities": 2, "max_foreign_ids": 3,
             "candidate_ids": [], "timeout": 10.0}
 # Read once per operation and run; the cap's measured worst case is in HANDOFF.md.
 MIN_MUTATING_SENDS = 2       # the baseline and its anonymous control
@@ -112,55 +124,126 @@ class Target:
     index: int               # position of the field in the operation's selections
     field: str
     key: str                 # response key (alias or name)
-    arg: str
+    arg: str                 # the argument, or "input.orderId" for an id in an input object
     value: object            # the id value sent (int or str)
     var: str | None          # the variable carrying it, or None for a literal
     relay: tuple | None      # (type, raw id, style) for a relay node id
     collection: str          # the ledger's object segment: field name, or relay type
+    top: str = ""            # the top-level argument holding the id ("" = arg)
+    path: tuple = ()         # keys inside that argument's literal object down to the id
+    var_path: tuple = ()     # keys inside the variable's JSON value down to the id
+
+    def __post_init__(self):
+        self.top = self.top or self.arg
 
     @property
     def raw_id(self) -> str:
         return self.relay[1] if self.relay else str(self.value)
 
 
+def _leaf(req, op, index, sel, top, path, key, value, var_path=()) -> "Target | None":
+    """A Target when the value under `key` (an argument, or a key inside one) is an id."""
+    var = value.name if isinstance(value, gql.Variable) else None
+    declared = op.variable(var) if var and not var_path else None
+    if not (_ID_ARG.match(key) or (declared is not None and declared.type.base() == "ID")):
+        return None
+    if var is not None and not var_path:
+        if var not in req.variables:
+            if not (declared and declared.has_default):
+                return None
+            value = declared.default
+        else:
+            value = req.variables[var]
+    if isinstance(value, bool) or not isinstance(value, (int, str)) or value == "":
+        return None
+    relay = gql.decode_relay_id(value) if isinstance(value, str) else None
+    label = ".".join((top,) + tuple(path) + tuple(var_path))
+    return Target(index, sel.name, sel.response_key, label, value, var, relay,
+                  relay[0] if relay else sel.name, top, tuple(path), tuple(var_path))
+
+
+def _nested(req, op, index, sel, top, value, path=(), depth=3):
+    """Targets for the id-like keys inside an input object argument (owner question
+    27): a literal object, a variable inside one, or a variable holding the object."""
+    if depth <= 0:
+        return
+    if isinstance(value, gql.ObjectValue):
+        for key, sub in value.fields:
+            if isinstance(sub, gql.ObjectValue) or (isinstance(sub, gql.Variable)
+                                                   and isinstance(req.variables.get(sub.name), dict)):
+                yield from _nested(req, op, index, sel, top, sub, path + (key,), depth - 1)
+            else:
+                hit = _leaf(req, op, index, sel, top, path + (key,), key, sub)
+                if hit is not None:
+                    yield hit
+    elif isinstance(value, gql.Variable) and isinstance(req.variables.get(value.name), dict):
+        def walk(obj, var_path, left):
+            for key, sub in obj.items():
+                if isinstance(sub, dict) and left > 1:
+                    yield from walk(sub, var_path + (key,), left - 1)
+                elif not isinstance(sub, (dict, list)):
+                    hit = _leaf(req, op, index, sel, top, path, key, sub, var_path + (key,))
+                    if hit is not None:
+                        hit.var = value.name
+                        yield hit
+        yield from walk(req.variables[value.name], (), depth)
+
+
 def find_target(req) -> "Target | None":
-    """The first top-level field of the selected operation with an id-like argument."""
+    """The first top-level field of the selected operation with an id-like argument;
+    failing that, the first id-like key inside an input object argument."""
     op = req.operation()
-    for index, sel in enumerate(op.selections):
-        if not isinstance(sel, gql.Field) or sel.name.startswith("__"):
-            continue
+    fields = [(i, s) for i, s in enumerate(op.selections)
+              if isinstance(s, gql.Field) and not s.name.startswith("__")]
+    for index, sel in fields:
         for arg, value in sel.arguments:
-            var = value.name if isinstance(value, gql.Variable) else None
-            declared = op.variable(var) if var else None
-            is_id = bool(_ID_ARG.match(arg)) or (declared is not None
-                                                 and declared.type.base() == "ID")
-            if not is_id:
-                continue
-            if var is not None:
-                if var not in req.variables:
-                    if not (declared and declared.has_default):
-                        continue
-                    value = declared.default
-                else:
-                    value = req.variables[var]
-            if isinstance(value, bool) or not isinstance(value, (int, str)) or value == "":
-                continue
-            relay = gql.decode_relay_id(value) if isinstance(value, str) else None
-            return Target(index, sel.name, sel.response_key, arg, value, var, relay,
-                          relay[0] if relay else sel.name)
+            hit = _leaf(req, op, index, sel, arg, (), arg, value)
+            if hit is not None:
+                return hit
+    for index, sel in fields:
+        for arg, value in sel.arguments:
+            for hit in _nested(req, op, index, sel, arg, value):
+                return hit
     return None
 
 
-def candidate_shape(exchange: HttpExchange) -> str:
-    """"" when the capture is a GraphQL query this leg can test, else why not."""
+def candidate_shape(exchange: HttpExchange, checks=None) -> str:
+    """"" when the capture is a GraphQL query this leg can test, else why not. With
+    `function_level` in `checks`, a query with no id-like argument is a candidate too
+    (its fields are the function-level check's input)."""
     req, why = captured_request(exchange)
     if req is None:
         return why
     if req.operation().type != "query":
         return f"the selected operation is a {req.operation().type}; only queries are sent"
-    if find_target(req) is None:
+    if find_target(req) is None and not ("function_level" in (checks or ())
+                                         and query_fields(req)):
         return "no top-level field of the query takes an id-like argument"
     return ""
+
+
+def query_fields(req) -> list:
+    """(index, Field) of the selected query's top-level data fields: not introspection
+    and not a self-scoped viewer field."""
+    from harness.self_ownership import GRAPHQL_VIEWER_FIELDS
+    return [(i, s) for i, s in enumerate(req.operation().selections)
+            if isinstance(s, gql.Field) and not s.name.startswith("__")
+            and s.name not in GRAPHQL_VIEWER_FIELDS]
+
+
+def _set_json(obj, path: tuple, value):
+    if not path:
+        return value
+    out = copy.deepcopy(obj) if isinstance(obj, dict) else {}
+    out[path[0]] = _set_json(out.get(path[0]), path[1:], value)
+    return out
+
+
+def _set_ast(node, path: tuple, value):
+    if not path:
+        return value
+    return gql.ObjectValue([(k, _set_ast(v, path[1:], value) if k == path[0] else v)
+                            for k, v in node.fields])
 
 
 def _coerce(target: Target, raw: str):
@@ -184,13 +267,14 @@ def _made_up(target: Target) -> str:
 
 def _with_value(req, target: Target, value) -> tuple[str, dict]:
     """(document text, variables) with the target's id set to `value`."""
-    variables = dict(req.variables)
+    variables = copy.deepcopy(dict(req.variables))
     if target.var is not None:
-        variables[target.var] = value
+        variables[target.var] = _set_json(variables.get(target.var), target.var_path, value)
         return req.query, variables
     doc = copy.deepcopy(req.document)
     field = doc.operation(req.operation_name).selections[target.index]
-    field.arguments = [(k, value if k == target.arg else v) for k, v in field.arguments]
+    field.arguments = [(k, _set_ast(v, target.path, value) if k == target.top else v)
+                       for k, v in field.arguments]
     return gql.print_document(doc), variables
 
 
@@ -204,15 +288,16 @@ def _alias_batch(req, target: Target, foreign) -> tuple[str, dict, str, str]:
         own.alias = _OWN_ALIAS
     other = copy.deepcopy(own)
     other.alias = _FOREIGN_ALIAS if _FOREIGN_ALIAS not in keys else _FOREIGN_ALIAS + "2"
-    variables = dict(req.variables)
+    variables = copy.deepcopy(dict(req.variables))
     if target.var is not None:
         declared = op.variable(target.var)
         op.variables.append(gql.VariableDefinition(_FOREIGN_VAR, copy.deepcopy(declared.type)))
-        variables[_FOREIGN_VAR] = foreign
+        variables[_FOREIGN_VAR] = _set_json(variables.get(target.var), target.var_path, foreign)
         new_value = gql.Variable(_FOREIGN_VAR)
     else:
         new_value = foreign
-    other.arguments = [(k, new_value if k == target.arg else v) for k, v in other.arguments]
+    other.arguments = [(k, _set_ast(v, target.path, new_value) if k == target.top else v)
+                       for k, v in other.arguments]
     op.selections.insert(target.index + 1, other)
     return gql.print_document(doc), variables, own.response_key, other.alias
 
@@ -289,28 +374,30 @@ class GraphQLAuthzValidator(Validator):
         if not (Validator.applies(self, finding, exchange) or cls.lower() == "graphql"
                 or access_control_gate._is_access_control_class(cls)):
             return False
-        return not candidate_shape(exchange)
+        return not candidate_shape(exchange, self.settings.get("checks"))
 
     def claims_class(self, finding: Finding, exchange: HttpExchange | None = None) -> bool:
         return Validator.applies(self, finding, exchange)
 
     # -- results -------------------------------------------------------------------
     def _result(self, status, summary, *, evidence="", raw=None, confidence=0.0,
-                control="", limitation="", guardrail=None):
+                control="", limitation="", guardrail=None, cls="idor"):
         return ValidationResult(
-            self.name, status, "idor", confidence=confidence, confirmed=status == "confirmed",
+            self.name, status, cls, confidence=confidence, confirmed=status == "confirmed",
             summary=summary, evidence=evidence, raw_output=json.dumps(raw or {}, sort_keys=True),
             control_outcome=control, limitation=limitation,
             guardrail=guardrail.to_dict() if guardrail else None,
-            mechanism_classes=("idor",) if status == "confirmed" else ())
+            mechanism_classes=(cls,) if status == "confirmed" else ())
 
     def _skip(self, why: str, guardrail=None) -> ValidationResult:
         return self._result("skipped", why + "; nothing was sent", limitation=why, guardrail=guardrail)
 
     # -- sends ---------------------------------------------------------------------
-    def _request(self, text: str, variables: dict) -> tuple[str, str, str | None]:
-        """(method, url, body) for a document in the captured request's own form."""
+    def _request(self, text: str, variables: dict, op_name=False) -> tuple[str, str, str | None]:
+        """(method, url, body) for a document in the captured request's own form;
+        `op_name` names the operation when it is not the captured one."""
         req, url = self._req, self._exchange.url
+        op_name = req.operation_name if op_name is False else op_name
         if req.transport == "get":
             parts = urlsplit(url)
             pairs = [(k, v) for k, v in parse_qsl(parts.query, keep_blank_values=True)
@@ -318,26 +405,31 @@ class GraphQLAuthzValidator(Validator):
             pairs.append(("query", text))
             if variables:
                 pairs.append(("variables", json.dumps(variables)))
+            if op_name != req.operation_name:
+                pairs = [(k, v) for k, v in pairs if k != "operationName"]
+                pairs += [("operationName", op_name)] if op_name else []
             return "GET", urlunsplit(parts._replace(query=urlencode(pairs))), None
         if req.transport == "raw":
             return "POST", url, text
         obj = {"query": text}
         if variables or "variables" in self._captured_keys:
             obj["variables"] = variables
-        if req.operation_name:
-            obj["operationName"] = req.operation_name
+        if op_name:
+            obj["operationName"] = op_name
         return "POST", url, json.dumps(obj)
 
-    async def _send(self, text: str, variables: dict, creds: dict, *, bound: bool):
+    async def _send(self, text: str, variables: dict, creds: dict, *, bound: bool,
+                    op_name=False):
         """One send of a query document through the run's transport, or None when it was
         not sent (budget spent, not query-only, refused). `creds` are identity credential
         headers: bound to their run session with `bound`, else a one-check ephemeral
         session, so self_ownership never binds an identity to what a probe returned."""
         from harness.run_context import is_identity_credential_header
         run = self.run_context
-        method, url, body = self._request(text, variables)
+        method, url, body = self._request(text, variables, op_name)
         ok, why = (gql.query_only_body(body, url) if method == "POST"
-                   else gql.document_is_query_only(text, self._req.operation_name))
+                   else gql.document_is_query_only(
+                       text, self._req.operation_name if op_name is False else op_name))
         if not ok:   # never reached: the leg builds queries only (defence in depth)
             self._refused.append(why)
             return None
@@ -389,7 +481,7 @@ class GraphQLAuthzValidator(Validator):
         req, why = captured_request(exchange)
         if req is None:
             return self._skip(f"not a GraphQL request this leg replays: {why}")
-        why = candidate_shape(exchange)
+        why = candidate_shape(exchange, self.settings["checks"])
         if why:
             return self._skip(why)
         if not self.settings["checks"]:
@@ -427,10 +519,12 @@ class GraphQLAuthzValidator(Validator):
                         f"mutating_ceiling_by_check.{self.name} is below {MIN_MUTATING_SENDS}",
                         ceiling_guardrail(run.gate, None, self.name, MIN_MUTATING_SENDS))
         target = find_target(req)
+        # No id-like argument: only the function-level check has an input.
+        checks = list(self.settings["checks"]) if target else ["function_level"]
         parts = urlsplit(exchange.url)
         op = req.operation()
         op_key = (getattr(run, "run_id", ""), parts.netloc, parts.path, op.name or "",
-                  target.field, target.arg)
+                  target.field if target else "", target.arg if target else "function_level")
         if op_key in self._attempted:
             return self._skip("this operation was already tested in this run")
         self._attempted.add(op_key)
@@ -447,16 +541,17 @@ class GraphQLAuthzValidator(Validator):
                 run._graphql_authz_budgets = table
             except Exception:
                 pass
-        budget_key = (parts.scheme, parts.netloc, parts.path, op.name or "", target.field)
+        budget_key = (parts.scheme, parts.netloc, parts.path, op.name or "",
+                      target.field if target else "")
         self._budget = table.setdefault(budget_key,
                                         SendBudget(self.settings["max_sends_per_operation"]))
         self._spent, self._ephemeral, self._refused, self.sends = False, {}, [], 0
-        self._held = None
+        self._held, self._binding = None, ""
         self._case = f"{self.name}:{secrets.token_hex(4)}"
         self._anon_ref = next((s.session_id for s in run.sessions.identities()
                                if s.principal_id == "anonymous"), None)
         try:
-            return await self._run(target, a_creds)
+            return await self._run(target, a_creds, checks)
         finally:
             for ref in self._ephemeral.values():
                 try:
@@ -547,7 +642,8 @@ class GraphQLAuthzValidator(Validator):
         return out[:self.settings["max_foreign_ids"]]
 
     # -- the checks ----------------------------------------------------------------
-    async def _run(self, target: Target, a_creds: dict) -> ValidationResult:
+    async def _run(self, target: "Target | None", a_creds: dict, checks: list) -> ValidationResult:
+        from . import graphql_authz_checks as more
         run, req = self.run_context, self._req
         ref, _ = run.sessions.bind_headers(a_creds)
         a_session = run.sessions.get(ref)
@@ -558,24 +654,33 @@ class GraphQLAuthzValidator(Validator):
                   and frozenset(s.headers.items()) != frozenset(a_creds.items())]
         lines: dict[str, str] = {}
         own_out = await self._send(req.query, req.variables, a_creds, bound=True)
-        own = field_outcome(own_out, target.key)
-        if own[0] != "object":
-            for c in self.settings["checks"]:
-                lines[c] = (f"unavailable: A's own query did not return an object at "
-                            f"data.{target.key} ({own[1]})")
-            return attach_guardrail(self._finish(target, lines, None), self._held, "the refused sends")
+        own = field_outcome(own_out, target.key) if target else None
+        if own is not None and own[0] != "object":
+            for c in checks:
+                if c != "function_level":
+                    lines[c] = (f"unavailable: A's own query did not return an object at "
+                                f"data.{target.key} ({own[1]})")
+            if "function_level" not in checks:
+                return attach_guardrail(self._finish(target, lines, None), self._held,
+                                        "the refused sends")
         anon_out = await self._send(req.query, req.variables, {}, bound=False)
-        anon = field_outcome(anon_out, target.key)
+        anon = field_outcome(anon_out, target.key) if target else None
         ctx = {"own": own, "own_out": own_out, "anon": anon, "anon_out": anon_out, "a": a,
                "absent": None, "foreign_anon": {}}
+        if target is not None and own[0] == "object":
+            await more.bind_accounts(self, target, ctx, a_creds, others)   # owner question 25
         found, rank = None, {"confirmed": 3, "supported": 2, "inconclusive": 1}
-        for check in self.settings["checks"]:
+        for check in checks:
+            if check in lines:
+                continue
             if check == "replay":
                 got, lines[check] = await self._replay(target, ctx, others)
             elif check == "id_swap":
                 got, lines[check] = await self._id_swap(target, ctx, a_creds, a_session, others)
-            else:
+            elif check == "alias_batch":
                 got, lines[check] = await self._alias(target, ctx, a_creds, a_session, others)
+            else:
+                got, lines[check] = await more.function_level(self, ctx, a_session, others)
             # The strongest result stands: a confirmation, then a lead, then a candidate.
             if got is not None and (found is None or rank[got[0]] > rank[found[0]]):
                 found = got
@@ -761,17 +866,22 @@ class GraphQLAuthzValidator(Validator):
         op = self._req.operation()
         where = (f"{'GET' if self._req.transport == 'get' else 'POST'} "
                  f"{urlsplit(self._exchange.url).path} {op.name or '(anonymous query)'}")
-        raw = {"operation": where, "field": target.field, "argument": target.arg,
-               "relay": bool(target.relay), "checks": lines, "sends": self.sends,
+        raw = {"operation": where, "field": target.field if target else None,
+               "argument": target.arg if target else None,
+               "relay": bool(target and target.relay), "checks": lines, "sends": self.sends,
                "max_sends_per_operation": self.settings["max_sends_per_operation"]}
         if self._refused:
             raw["not_sent"] = self._refused[:5]
+        if self._binding:
+            raw["ownership_binding"] = self._binding
         if found is not None:
             status, summary, evidence, attack, controls, extra = found
+            extra = dict(extra)
+            cls = extra.pop("finding_class", "idor")
             raw.update(extra)
             conf = {"confirmed": 0.9, "supported": 0.55}.get(status, 0.4)
             res = self._result(status, summary, evidence=evidence, raw=raw, confidence=conf,
-                               control="inconclusive" if status != "confirmed" else "")
+                               control="inconclusive" if status != "confirmed" else "", cls=cls)
             return res.with_artifacts(baseline=baseline, attack=attack, controls=controls)
         text = "; ".join(f"{c}: {v}" for c, v in lines.items()) or "no check ran"
         ran = [v for v in lines.values() if not v.startswith("unavailable")]

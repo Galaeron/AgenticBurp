@@ -907,7 +907,7 @@ class ValidatorRegistry:
             mechanism = "query_injection.balanced_matrix"
         if family == "graphql_authz":
             from .graphql_authz_validator import candidate_shape as graphql_shape
-            why = graphql_shape(exchange)
+            why = graphql_shape(exchange, getattr(self.validators.get("graphql_authz"), "settings", {}).get("checks"))
             if why:
                 return decision("unsupported", "unsupported_boundary", why)
             if method == "POST" and run_context is not None:
