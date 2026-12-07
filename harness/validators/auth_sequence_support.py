@@ -9,6 +9,7 @@ import json
 import re
 from urllib.parse import urlsplit, parse_qsl
 
+from harness.intermediary_block import intermediary_block
 from harness.models import HttpExchange
 
 
@@ -70,6 +71,8 @@ def _anonymous_denial(status: int, body: str, location: str) -> str:
     a page that is neither the account nor a login wall says nothing about
     whether the page needs the session (the rule RV-D2 applies to IDOR)."""
     from harness.missing_auth_probe import _LOGIN_PAGE
+    if intermediary_block(body):
+        return ""   # VG-1: a WAF/CDN page, not the application's answer
     if status in (401, 403):
         return f"HTTP {status}"
     if 300 <= status < 400:
@@ -376,6 +379,8 @@ def _token_denial(resp, identifiers: set[str]) -> str:
     """The anonymous (or revoked-token) answer as a denial of the account read, or
     "": 401/403, a login wall, or a 2xx that no longer names the account. A 5xx,
     a 404 or a rate limit says nothing."""
+    if intermediary_block(resp.text or ""):
+        return ""   # VG-1: before the 2xx-without-identifier rule below
     denial = _anonymous_denial(resp.status_code, resp.text or "", resp.headers.get("location") or "")
     if denial:
         return denial

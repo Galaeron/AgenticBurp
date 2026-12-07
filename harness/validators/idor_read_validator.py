@@ -52,6 +52,7 @@ from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 import httpx
 
 from harness import access_control_gate, global_throttle
+from harness.intermediary_block import intermediary_block
 from harness.missing_auth_probe import _AUTH_HEADERS
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
@@ -171,6 +172,8 @@ def _denial(status, body: str, location: str) -> str:
     401/403, a redirect to a login page, or a 2xx login page. A 5xx, a 404, a
     rate limit or a page that is neither the object nor a login wall says
     nothing about who may read the object."""
+    if intermediary_block(body):
+        return ""   # VG-1: a WAF/CDN page, not the application's answer
     if status in (401, 403):
         return f"HTTP {status}"
     if status in _REDIRECT:
@@ -519,6 +522,13 @@ class IdorReadValidator(Validator):
                 candidate = candidate or (
                     f"the foreign object is also served without credentials (HTTP {s_a}), so it is "
                     f"public to everyone, not protected from this principal")
+                continue
+            blocker = intermediary_block(b_a)
+            if blocker:
+                candidate = candidate or (
+                    f"the unauthenticated control read of the foreign object answered HTTP {s_a} "
+                    f"with a {blocker} block page, written by an intermediary rather than the "
+                    f"application, so the object was not shown to be protected")
                 continue
             denied = _denial(s_a, b_a, loc_a)
             if not denied:
