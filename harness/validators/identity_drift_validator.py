@@ -55,6 +55,13 @@ change_shape) when there is one with the passwords in its body (one that carries
 in its URL is not used: the gate and the HTTP client log URLs), else the identity is
 named LEFT CHANGED with what that means for the run's later use of it.
 
+Owner answers 2026-12-02: (46) a declared login, registration or change-password capture
+that carries a password in its query string is never sent (guardrail policy_other: the URL
+would reach the gate's audit log and httpx's INFO log); (47) the CWE follows the cause:
+CWE-178 when the only difference that logged in is letter case, else CWE-289; (48) a
+variant that logs in as a DIFFERENT existing account in phase A is a LEAD of its own (both
+accounts named masked), unless the check confirms.
+
 Not covered: password recovery, magic links and invitations need a mail sink (backlog
 WG-5); the result records them as needs_follow_up, never as a negative. Addresses,
 passwords and tokens never appear in a finding or a log line: variants are named by
@@ -81,6 +88,9 @@ log = logging.getLogger(__name__)
 
 FINDING_CLASS = "account_identity_confusion"
 CWE = "CWE-289"
+CWE_CASE = "CWE-178"
+CWE_NAMES = {CWE: "Authentication Bypass by Alternate Name",
+             CWE_CASE: "Improper Handling of Case Sensitivity"}
 MAX_VARIANTS_DEFAULT = 4
 MAX_VARIANTS_HARD = 8
 MIN_CEILING = 2                       # the positive control plus one variant registration
@@ -179,6 +189,20 @@ def derive_variants(address: str, limit: int = MAX_VARIANTS_DEFAULT) -> list[Var
     add("capitalised local part", f"{local[:1].upper()}{local[1:]}@{domain}")
     add("the whole address upper-cased", address.upper())
     return out[:max(1, min(int(limit or MAX_VARIANTS_DEFAULT), MAX_VARIANTS_HARD))]
+
+
+def cwe_for(original: str, addresses) -> str:
+    """CWE-178 when every address differs from `original` by ASCII letter case alone,
+    else CWE-289 (Unicode, whitespace, a trailing dot and other alternate spellings)."""
+    def case_only(a):
+        return a != original and a.isascii() and original.isascii() and a.lower() == original.lower()
+    addresses = list(addresses)
+    return CWE_CASE if addresses and all(case_only(a) for a in addresses) else CWE
+
+
+def masked_account(key: str) -> str:
+    """An account key (id or address hash) as the leg names it: a short hash, never the id."""
+    return "account #" + hashlib.sha256((key or "").encode()).hexdigest()[:8]
 
 
 # -- captures ----------------------------------------------------------------------------
@@ -372,6 +396,7 @@ class _Case:
     read_url: str = ""
     original_key: str = ""
     observations: dict = field(default_factory=dict)   # variant label -> phase A result
+    others: dict = field(default_factory=dict)         # variant label -> (other account key, address)
     created: list = field(default_factory=list)          # labels of accounts LEFT IN PLACE
     writes: list = field(default_factory=list)           # artifact ids of the writes
     sends: int = 0
@@ -405,10 +430,10 @@ class IdentityDriftValidator(Validator):
     # -- results ---------------------------------------------------------------------
 
     def _result(self, status, summary, evidence="", *, raw=None, confidence=0.0, limitation="",
-                control="", manual="", guardrail=None):
+                control="", manual="", guardrail=None, cwe=CWE):
         follow = ("Not covered, needs_follow_up (a mail sink, backlog WG-5): "
                   + ", ".join(NEEDS_FOLLOW_UP) + ".")
-        raw = dict(raw or {}) | {"needs_follow_up": list(NEEDS_FOLLOW_UP), "cwe": CWE}
+        raw = dict(raw or {}) | {"needs_follow_up": list(NEEDS_FOLLOW_UP), "cwe": cwe}
         return ValidationResult(
             self.name, status, FINDING_CLASS, confidence=confidence,
             confirmed=status == "confirmed", summary=summary,
@@ -447,6 +472,9 @@ class IdentityDriftValidator(Validator):
         if login.method not in ("GET", "HEAD") and not cfg.allow_mutating_replay:
             return self._skip(f"the declared login is a {login.method}, which the gate admits only "
                               "with validators.allow_mutating_replay", guardrails.make("mutating_replay_off"))
+        from .password_change_validator import query_carries_password, query_password_skip
+        if query_carries_password(login.url):
+            return query_password_skip(self.name, FINDING_CLASS)
         address = str(login.fields.get(login.user_key))
         variants = derive_variants(address, self.max_variants)
         if not variants:
@@ -459,15 +487,45 @@ class IdentityDriftValidator(Validator):
         case = _Case(login, address, login.password, f"{self.name}:{secrets.token_hex(6)}",
                      budget.allowed_burst_size)
         try:
-            return await self._run(case, exchange, variants)
+            result = await self._run(case, exchange, variants)
         except _Stop as stop:
             left = self._left_note(case)
-            return self._result(
+            result = self._result(
                 "inconclusive", f"Identity-drift check stopped for run identity {login.label!r}: "
                 f"{stop}." + (f" {left}" if left else ""), raw=self._raw(case),
                 limitation=f"{stop}. {left}".strip(), guardrail=stop.guardrail)
         finally:
             self._record_residue(case)
+        return self._other_account_lead(case, result)
+
+    def _other_account_lead(self, case, result) -> ValidationResult:
+        """Owner answer 48: a variant that logged in as a different existing account in
+        phase A is a LEAD of its own, unless the check confirmed. The rest of the check's
+        verdict stays in the summary and evidence; it is never a negative."""
+        if not case.others or result.confirmed:
+            return result
+        label = case.login.label
+        cwe = cwe_for(case.address, [address for _key, address in case.others.values()])
+        pairs = "; ".join(f"{l} selects {masked_account(k)}" for l, (k, _a) in case.others.items())
+        try:
+            raw = json.loads(result.raw_output or "{}")
+        except ValueError:
+            raw = {}
+        return self._result(
+            "supported", f"LEAD (not confirmed): logging in with {len(case.others)} address "
+            f"variant(s) of run identity {label!r} and its own password selected a different "
+            f"existing account ({pairs}; the identity's own principal is "
+            f"{masked_account(case.original_key)}): an alternate name ({cwe}) that reaches "
+            f"another account. Rest of the check: {result.summary}",
+            f"{result.evidence} Accounts are named by a hash of their key; addresses, passwords "
+            f"and tokens redacted.",
+            raw=raw | {"different_account_lead": {l: masked_account(k)
+                                                  for l, (k, _a) in case.others.items()}},
+            confidence=0.5, limitation=result.limitation, cwe=cwe, guardrail=result.guardrail,
+            manual="Check whether the variant address is a separate account that shares the "
+                   "identity's password, or whether the login lookup resolves the variant to "
+                   "another account (an alternate-name login into someone else's account).")
+
 
     # -- sends -----------------------------------------------------------------------
 
@@ -535,6 +593,8 @@ class IdentityDriftValidator(Validator):
         # Phase A: which variants select the identity's own principal.
         for v in variants:
             key = await self._select(case, v.address, case.password)
+            if key and key != case.original_key:
+                case.others[v.label] = (key, v.address)
             case.observations[v.label] = ("selects the identity's own principal"
                                           if key == case.original_key else
                                           "selects a different account" if key else "selects no account")
@@ -550,12 +610,14 @@ class IdentityDriftValidator(Validator):
                       f"GET {read}): {phase_a}.")
         why_b = self._phase_b_refusal(case, exchange)
         if why_b:
+            from .password_change_validator import QUERY_PASSWORD_REASON
             return self._result(
                 "inconclusive", f"Identity-drift phase B unavailable for run identity {label!r}: "
                 f"{why_b}; no registration was sent. Phase A observed {len(equivalent)} of "
                 f"{len(case.observations)} variant(s) selecting the identity's own principal "
                 f"(an observation, not a finding).", evidence_a, raw=self._raw(case),
-                guardrail=self._phase_b_guardrail(case))
+                guardrail=guardrails.make("policy_other", reason=QUERY_PASSWORD_REASON)
+                if QUERY_PASSWORD_REASON in why_b else self._phase_b_guardrail(case))
         return await self._phase_b(case, exchange, variants, evidence_a)
 
     def _phase_b_guardrail(self, case):
@@ -585,6 +647,9 @@ class IdentityDriftValidator(Validator):
         case.shape = find_registration(self.run_context, exchange, case.address)
         if case.shape is None:
             return "the run captured no registration of this identity (email and password body, 2xx)"
+        from .password_change_validator import QUERY_PASSWORD_REASON, query_carries_password
+        if query_carries_password(case.shape.url):
+            return f"the captured registration's URL names a password: {QUERY_PASSWORD_REASON}"
         return ""
 
     async def _register(self, case, address, password) -> bool:
@@ -669,6 +734,7 @@ class IdentityDriftValidator(Validator):
                 f"takeover conditions (i)-(iii) held, and the original login still selects its "
                 f"principal.", f"{evidence_a} {evidence_b} {left}", raw=raw | {"lead": leads},
                 confidence=0.5, limitation=left,
+                cwe=cwe_for(case.address, [v.address for v in tried if v.label in leads]),
                 manual="Check which account a password reset or a session for the variant "
                        "address binds to (needs a mail sink).")
         return self._result(
@@ -689,6 +755,7 @@ class IdentityDriftValidator(Validator):
         left = self._left_note(case)
         restored = restore.startswith("Restored")
         case.changed = "" if restored else restore
+        cwe = cwe_for(case.address, [v.address])
         meaning = {"i": "the variant address with its new password logs in as the original "
                         "principal",
                    "ii": "the original address and password no longer select the original "
@@ -697,14 +764,17 @@ class IdentityDriftValidator(Validator):
                           "original principal"}
         return self._result(
             "confirmed",
-            f"Account identity confusion ({CWE}): registering run identity {label!r}'s address "
+            f"Account identity confusion ({cwe}): registering run identity {label!r}'s address "
             f"as {v.label} was accepted and then {which} held -- "
             + "; ".join(meaning[k] for k in ("i", "ii", "iii") if held[k])
             + f". The observed equivalence is reported as observed; no normaliser or collation is "
               f"named. {restore}.",
-            f"{evidence_a} {evidence_b} {restore}. {left} Addresses, passwords and tokens "
-            f"redacted.", raw=raw | {"confirmed_by": which, "restored": restored},
-            confidence=0.85, limitation="" if restored else f"{restore}. {left}")
+            f"{evidence_a} {evidence_b} {restore}. {left} {cwe} ({CWE_NAMES[cwe]}): "
+            + ("the only difference that logged in is letter case. " if cwe == CWE_CASE else
+               "the address that logged in differs by more than letter case. ")
+            + "Addresses, passwords and tokens redacted.",
+            raw=raw | {"confirmed_by": which, "restored": restored},
+            confidence=0.85, limitation="" if restored else f"{restore}. {left}", cwe=cwe)
 
     async def _restore(self, case, change, pv) -> str:
         label = case.login.label
@@ -714,7 +784,8 @@ class IdentityDriftValidator(Validator):
                     f"it with); later logins of this identity in the run will fail, so reset it "
                     f"by hand")
         ex, (where, kind, fields, ckey, nkey, rkey) = change
-        if where == "query":
+        from .password_change_validator import query_carries_password
+        if where == "query" or query_carries_password(ex.url):
             return (f"LEFT CHANGED: the run's captured change-password request carries the "
                     f"passwords in its URL, which the gate and the HTTP client log, so it is not "
                     f"used to restore run identity {label!r}'s password; later logins of this "

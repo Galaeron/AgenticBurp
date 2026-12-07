@@ -170,6 +170,13 @@ _FAMILIES = (
      lambda t: "resend with the token's signature stripped or its algorithm set to none",
      "the altered token is accepted",
      "401/403"),
+    # Owner answer 48 (2026-12-02): identity_drift's LEAD, a variant address that logs
+    # in as a different existing account (both accounts masked in the lead).
+    (("account_identity_confusion", "account identity confusion", "identity drift"),
+     lambda t: ("log in with the variant address the lead names and the identity's own "
+                "password, then read the account the session selects (whoami)"),
+     "the session selects the identity's own account, or the other account the lead names",
+     "the login fails, or it selects only an account registered with that exact address"),
 )
 
 

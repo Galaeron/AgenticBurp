@@ -14,13 +14,17 @@ validators.allow_mutating_replay and validators.mutating_ceiling_by_check
 the check's ceiling). The shipped defaults send nothing. The account is always
 the run's own; its passwords and tokens are never printed. Every send goes
 through the run's gate-routed transport.
+
+Owner answer 46 (2026-12-02): a capture that carries a password in its query
+string is never replayed (skipped, guardrail policy_other): the URL would reach
+the gate's audit log and httpx's INFO log. A body-carried password is replayed.
 """
 from __future__ import annotations
 
 import json
 import re
 import secrets
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from harness import guardrails, scope_lock
 from harness.models import Finding, HttpExchange
@@ -34,6 +38,23 @@ _NEW_KEY = re.compile(r"^(new[-_]?(password|pass|passwd|pwd)?|(password|pass|pwd
 _REPEAT_KEY = re.compile(r"repeat|confirm|verify|again|password2|new2", re.I)
 _REJECTED = re.compile(r"\b(wrong|invalid|incorrect|failed|denied|mismatch|not match|error)\b", re.I)
 _MAX_READS = 6
+_QUERY_PASSWORD = re.compile(r"pass|pwd", re.I)
+QUERY_PASSWORD_REASON = ("a password in the query string is never replayed: it would reach the "
+                         "request logs")
+
+
+def query_carries_password(url: str) -> bool:
+    """True when `url`'s query string names a password-like parameter (pass, pwd)."""
+    return any(_QUERY_PASSWORD.search(k)
+               for k, _v in parse_qsl(urlsplit(url or "").query, keep_blank_values=True))
+
+
+def query_password_skip(validator: str, finding_class: str, **fields):
+    """The policy_other skip for a password-in-query capture (nothing is sent)."""
+    return guardrails.skip(validator, finding_class,
+                           guardrails.make("policy_other", reason=QUERY_PASSWORD_REASON),
+                           f"{validator}: not tested, {QUERY_PASSWORD_REASON}; nothing was sent",
+                           **fields)
 
 
 def change_shape(exchange: HttpExchange):
@@ -102,6 +123,8 @@ class PasswordChangeSessionValidator(Validator):
         shape = change_shape(exchange)
         if shape is None:
             return self._skip("no captured change-password request (current and new password fields)")
+        if shape[0] == "query" or query_carries_password(exchange.url):
+            return query_password_skip(self.name, FINDING_CLASS)
         gate = run.gate
         if not gate.config.allow_mutating_replay:
             return self._skip("the password change is a write; needs validators.allow_mutating_replay. "
@@ -144,14 +167,10 @@ class PasswordChangeSessionValidator(Validator):
         headers = {k: v for k, v in (exchange.request_headers or {}).items()
                    if k.lower() not in ("content-length", "host", "authorization", "cookie")}
         headers.update(creds)
-        parts = urlsplit(exchange.url)
         method = (exchange.method or "POST").upper()
-        if where == "query":
-            url, body = urlunsplit(parts._replace(query=urlencode(fields))), exchange.request_body
-        else:
-            url = exchange.url
-            body = json.dumps(fields) if kind == "json" else urlencode(fields)
-        outcome, why = await self._send(method, url, headers, body or None, case_ref=case_ref)
+        # validate() never reaches here with where == "query" (owner answer 46).
+        body = json.dumps(fields) if kind == "json" else urlencode(fields)
+        outcome, why = await self._send(method, exchange.url, headers, body or None, case_ref=case_ref)
         if outcome is None:
             return False, why
         ok = 200 <= outcome.status < 300 and not _REJECTED.search(outcome.body or "")

@@ -203,6 +203,8 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         # R11-8 (b): a never-expiring session token is standalone hardening, no rule.
         "session_expiry",
         "session_after_password_change",
+        # Owner answer 5 (2026-12-02): a URL-exposed session id is standalone, no rule.
+        "session_id_in_url",
         # SAML signature acceptance: standalone authentication bypass, no rule.
         "saml_signature_bypass",
         # Prototype pollution: a standalone server-process finding, no chain rule yet.

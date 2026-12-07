@@ -149,6 +149,11 @@ PROFILES: dict[str, Profile] = {
     "jwt": _p("H", "H", "N", _LLN, pr_from_principal=False),
     "saml_signature_bypass": _p("H", "H", "N", _LLN, pr_from_principal=False),
     "session_fixation": _p("H", "H", "N", _LLN, ui="R"),
+    # Owner answer 5 (2026-12-02): low. The attacker must first read the URL from a log,
+    # a Referer header or a shared link (AC:H) that a victim's browsing produced (UI:R).
+    "session_id_in_url": _p("L", "N", "N", _LNN, ac="H", ui="R",
+                            ac_basis="class default: the attacker must obtain the URL from a "
+                                     "log, a Referer header or a shared link"),
     "session_timeout": _p("L", "L", "N", _LLN, ac="H",
                           ac_basis="class default: the attacker must already hold the "
                                    "victim's session token"),
@@ -303,7 +308,7 @@ FACTS: tuple[Fact, ...] = (
     # identity_drift_validator: condition (i) or (iii) -- the variant's own password reaches
     # the original account. (ii) alone (the original login stops selecting it) is the base.
     Fact("account_takeover", "a self-registered variant address reached the original account",
-         r"^Account identity confusion \(CWE-289\).*?(?:the variant address with its new "
+         r"^Account identity confusion \(CWE-(?:289|178)\).*?(?:the variant address with its new "
          r"password logs in as the original principal|the original address with the variant's "
          r"new password selects the original principal)", c="H", i="H", impact=True),
     # authz_reads_validator: the result templates of its three checks.

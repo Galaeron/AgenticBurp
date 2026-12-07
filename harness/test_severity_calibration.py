@@ -504,7 +504,7 @@ class NewLegFactTests(unittest.TestCase):
         drift = (here / "identity_drift_validator.py").read_text(encoding="utf-8")
         for phrase in ("the variant address with its new ", "password logs in as the original",
                        "the original address with the variant's new password selects the ",
-                       "Account identity confusion ({CWE})"):
+                       "Account identity confusion ({cwe})"):
             self.assertIn(phrase, drift)
         qli = (here / "query_injection_validator.py").read_text(encoding="utf-8")
         self.assertIn("of the added records are declared to another ", qli)
@@ -515,6 +515,9 @@ class NewLegFactTests(unittest.TestCase):
         derived = cvss_profiles.derive(row, confirmed=True)
         self.assertIn("account_takeover", derived.impact_facts)
         self.assertEqual(derived.vector.string, "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:N")
+        # Owner answer 47: a case-only cause is named CWE-178; the takeover fact still holds.
+        case_only = dict(row, proof_observed_result=self._TAKEOVER_I.replace("CWE-289", "CWE-178"))
+        self.assertIn("account_takeover", cvss_profiles.derive(case_only, confirmed=True).impact_facts)
         self.assertIn("registers its own account", derived.basis["PR"])
         self.assertEqual(severity_calibration.calibrate(row, confirmed=True)["to"], "critical")
         # control: (ii) alone is no takeover, so the base triad stands and it drops.

@@ -12,11 +12,15 @@ oracle, dispatched by the finding's class:
                              made-up id the client chose, in a cookie or in the
                              URL (F2); that id alone then reaches an authenticated
                              page an anonymous request cannot. An unrotated or
-                             adopted id without that proof, a failed login or a
-                             URL session id alone is only a candidate. A held
-                             control needs every probe to hold: the new id reaches
-                             the page while the old (F1) and made-up (F2) ids alone
-                             are denied there.
+                             adopted id without that proof or a failed login is
+                             only a candidate. A held control needs every probe to
+                             hold: the new id reaches the page while the old (F1)
+                             and made-up (F2) ids alone are denied there; a URL id
+                             the login did not adopt neither holds nor blocks it.
+  - session_id_in_url      -- WSTG-SESS-04, CWE-598 (owner answer 5): the session id
+                             travels in the URL and that id alone reads as the
+                             logged-in user, while a made-up URL id is denied.
+                             Otherwise an observation, never a negative.
   - weak_password_policy   -- a trivially weak password is ACCEPTED at registration
                              (throwaway account), i.e. no strength policy.
   - username_enumeration   -- a login/reset response DISCRIMINATES a valid account
@@ -64,7 +68,8 @@ from harness import guardrails
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult
 from .auth_fixation_probes import (_cookie, _FixationProbesMixin, _observed_url_session_id,
-                                   _with_url_session_id, _without_url_session_id)
+                                   _url_session_id, _with_url_session_id, _without_url_session_id,
+                                   SESSION_ID_IN_URL, URL_NOT_ADOPTED)
 # ARC-9: these helpers moved verbatim into sibling modules. The names below are what this
 # module's own code reads, or what callers import from it.
 from .auth_sequence_support import (
@@ -92,6 +97,8 @@ class AuthSequenceValidator(_FixationProbesMixin, Validator):
         "session not invalidated",
         "session_expiry", "session expiry", "token never expires", "missing exp claim",
         "no exp claim", "jwt without exp",
+        SESSION_ID_IN_URL, "session id in url", "session id in the url", "session id exposed in the url",
+        "exposed session variables", "session token in url",
     }
     active = True
 
@@ -118,7 +125,7 @@ class AuthSequenceValidator(_FixationProbesMixin, Validator):
     def applies(self, finding: Finding, exchange: HttpExchange) -> bool:
         if not super().applies(finding, exchange):
             return False
-        if self._which_checks(finding.vulnerability_class, exchange) == ["expiry"]:
+        if self._which_checks(finding.vulnerability_class, exchange) in (["expiry"], ["url_exposure"]):
             # Any exchange: the check decodes what the capture and the run hold.
             return True
         if self._which_checks(finding.vulnerability_class, exchange) == ["logout"]:
@@ -165,6 +172,10 @@ class AuthSequenceValidator(_FixationProbesMixin, Validator):
         low = (vc or "").strip().lower()
         if _is_expiry_class(low):
             return ["expiry"]
+        from harness.categories import canonicalize
+        if canonicalize(low) == SESSION_ID_IN_URL or (
+                low in self.finding_classes and ("url" in low or "exposed session" in low)):
+            return ["url_exposure"]
         if "fixation" in low:
             return ["fixation"]
         if "weak" in low or "password polic" in low:
@@ -222,6 +233,8 @@ class AuthSequenceValidator(_FixationProbesMixin, Validator):
                     result = await self._check_mfa_bypass(exchange)
                 elif check == "logout":
                     result = await self._check_logout_invalidation(exchange)
+                elif check == "url_exposure":
+                    result = await self._check_url_exposure(exchange)
                 else:
                     result = await self._check_username_enum(
                         exchange, new_lookup_leg=is_recovery_lookup_leg(finding))
@@ -330,30 +343,71 @@ class AuthSequenceValidator(_FixationProbesMixin, Validator):
 
     def _combine_fixation(self, results: list) -> ValidationResult:
         """Confirm if any probe confirmed; held only when every probe that ran held;
-        otherwise the most informative result that did not hold (a candidate first)."""
+        otherwise the most informative result that did not hold (a candidate first). A URL
+        id the login did not adopt (URL_NOT_ADOPTED) counts toward neither (owner answer 5)."""
         for r in results:
             if r.confirmed:
                 return r
-        if all(r.control_outcome == CONTROL_HELD for r in results):
+        counted = [r for r in results if r.raw_output != URL_NOT_ADOPTED]
+        if not counted:
+            return results[0]
+        if all(r.control_outcome == CONTROL_HELD for r in counted):
             return ValidationResult(
                 self.name, "not_confirmed", "session_fixation", confidence=0.0, confirmed=False,
                 summary="; ".join(r.summary.rstrip(".") for r in results) + ".",
                 evidence=" ".join(r.evidence for r in results if r.evidence),
                 control_outcome=CONTROL_HELD)
         for status in ("inconclusive", "not_confirmed"):
-            for r in results:
+            for r in counted:
                 if r.status == status and r.control_outcome != CONTROL_HELD:
                     return r
-        return next(r for r in results if r.control_outcome != CONTROL_HELD)
+        return next(r for r in counted if r.control_outcome != CONTROL_HELD)
 
     def _fixation_outcome(self, status: str, summary: str, evidence: str = "", *, held: bool = False,
-                          artifacts: dict | None = None) -> ValidationResult:
+                          artifacts: dict | None = None, raw_output: str = "") -> ValidationResult:
         """The one place a fixation probe's verdict, and its held control, is built."""
         result = ValidationResult(
             self.name, status, "session_fixation", confidence={"confirmed": 0.9}.get(status, 0.0),
             confirmed=status == "confirmed", summary=summary, evidence=evidence or summary,
-            control_outcome=CONTROL_HELD if held and status == "not_confirmed" else "")
+            control_outcome=CONTROL_HELD if held and status == "not_confirmed" else "",
+            raw_output=raw_output)
         return result.with_artifacts(**artifacts) if artifacts else result
+
+    def _url_exposure_outcome(self, status: str, summary: str, evidence: str = "", *,
+                              artifacts: dict | None = None) -> ValidationResult:
+        """A session_id_in_url verdict (WSTG-SESS-04, low): confirmed, or an observation that is
+        never a negative (no held control, status inconclusive)."""
+        confirmed = status == "confirmed"
+        result = ValidationResult(
+            self.name, status, SESSION_ID_IN_URL, confidence=0.85 if confirmed else 0.3,
+            confirmed=confirmed, summary=summary + ("" if summary.endswith(".") else "."),
+            evidence=evidence or summary, severity="low", observation=not confirmed,
+            mechanism_classes=(SESSION_ID_IN_URL,), raw_output=json.dumps(
+                {"check": "url_exposure", "cwe": "CWE-598", "wstg": "WSTG-SESS-04"}))
+        return result.with_artifacts(**artifacts) if artifacts else result
+
+    async def _check_url_exposure(self, exchange) -> ValidationResult:
+        """WSTG-SESS-04 (owner answer 5). The URL id comes from a fresh replay of a captured
+        login (its redirect, else its URL), or from the capture itself (its URL, else its
+        response's Location). GETs only after that one login; see _probe_url_exposure."""
+        method = (exchange.method or "GET").upper()
+        fields, _ = _parse_body(exchange)
+        captured_loc = (exchange.response_headers or {}).get("Location") or (
+            exchange.response_headers or {}).get("location") or ""
+        first = captured_loc or (exchange.url if method in ("GET", "HEAD") else "")
+        login_resp = httpx.Response(200, headers={"location": first} if first else {})
+        via = "the captured request"
+        sid = _observed_url_session_id(exchange.url, urljoin(exchange.url, captured_loc))
+        if method in ("POST", "PUT") and _find_key(fields, _PASS_KEYS):
+            resp = await self._send_alone(method, exchange.url, self._headers(exchange),
+                                          exchange.request_body)
+            live = _url_session_id(urljoin(exchange.url, resp.headers.get("location") or ""))
+            if resp.status_code < 400 and live is not None:
+                sid, login_resp, via = live, resp, "issued by a fresh replay of the captured login"
+        if sid is None:
+            return self._skip("no session id in the URL of the capture or its login redirect: "
+                              "nothing to test for WSTG-SESS-04", SESSION_ID_IN_URL)
+        return await self._probe_url_exposure(exchange, sid, login_resp, via)
 
     async def _send_alone(self, method, url, headers, body=None):
         """One request in a fresh gated client, so no cookie jar carries over."""

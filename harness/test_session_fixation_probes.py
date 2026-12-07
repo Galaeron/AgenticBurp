@@ -8,7 +8,11 @@ issued. Each confirmation has its negative control:
 - "fresh":    the login ignores the presented sid, issues its own  -> held control
 - "echo":     the login echoes the presented sid but binds a separate `auth` cookie -> candidate
 - "url-adopt": no cookies; the id rides in `;jsessionid=`, and a presented one is adopted -> confirmed
-- "url-own":  no cookies; the login always issues its own `;jsessionid=`              -> lead only
+- "url-own":  no cookies; the login always issues its own `;jsessionid=`  -> not adopted (owner
+              answer 5: no fixation lead; its exposure confirms as session_id_in_url)
+- "url-500":  as url-own, but an unknown URL id answers HTTP 500 (the SESS-04 control fails)
+- "fresh-url": as fresh (cookie session, held control), and the login's redirect also carries
+              an id of its own in `;jsessionid=` that the account page ignores
 
 Plus: the gate (no allow_mutating_replay, nothing sent), the made-up id shape, and that no
 session id value or password reaches a summary, evidence, raw output or a log record.
@@ -87,6 +91,8 @@ class _AdoptionApp:
                     key = url_id if app.mode.startswith("url") else c.get(
                         "auth" if app.mode == "echo" else "sid", "")
                     user = app.sessions.get(key or "")
+                    if not user and url_id and app.mode == "url-500":
+                        return self._send(500, "internal error")
                     if user:
                         return self._send(200, f"<html><h1>My account</h1><p>Signed in as {user}</p>"
                                                f"<a href='/logout'>Log out</a></html>")
@@ -102,7 +108,7 @@ class _AdoptionApp:
                 if fields.get("username") != "alice" or fields.get("password") != _PASSWORD:
                     return self._send(401, "Invalid credentials")
                 presented = c.get("sid", "")
-                if app.mode in ("url-adopt", "url-own"):
+                if app.mode in ("url-adopt", "url-own", "url-500"):
                     sid = url_id if (app.mode == "url-adopt" and url_id) else self._fresh()
                     app.sessions[sid] = "alice"
                     return self._send(302, "", [("Location", f"/my-account;jsessionid={sid}")])
@@ -111,10 +117,12 @@ class _AdoptionApp:
                     sid = presented or self._fresh()
                     app.sessions[sid] = "alice"
                     hdrs.append(("Set-Cookie", f"sid={sid}; Path=/"))
-                elif app.mode == "fresh":
+                elif app.mode in ("fresh", "fresh-url"):
                     sid = self._fresh()
                     app.sessions[sid] = "alice"
                     hdrs.append(("Set-Cookie", f"sid={sid}; Path=/"))
+                    if app.mode == "fresh-url":
+                        hdrs[0] = ("Location", f"/my-account;jsessionid={self._fresh()}")
                 else:  # echo: sid echoed (never bound), the account lives in `auth`
                     auth = self._fresh()
                     app.sessions[auth] = "alice"
@@ -162,12 +170,14 @@ class _Base(_CallerBase, unittest.TestCase):
         self.addCleanup(app.close)
         return app
 
-    def _run(self, app):
-        ex = HttpExchange(url=app.url("/login"), method="POST",
-                          request_headers={"Content-Type": "application/x-www-form-urlencoded"},
-                          request_body=f"username=alice&password={_PASSWORD}")
+    def _login(self, app):
+        return HttpExchange(url=app.url("/login"), method="POST",
+                            request_headers={"Content-Type": "application/x-www-form-urlencoded"},
+                            request_body=f"username=alice&password={_PASSWORD}")
+
+    def _run(self, app, cls="session_fixation"):
         return self._validate("auth_sequence", AuthSequenceValidator(allowed_hosts=["127.0.0.1"]),
-                              _finding("session_fixation"), ex, hosts=("127.0.0.1",))
+                              _finding(cls), self._login(app), hosts=("127.0.0.1",))
 
     def _presented(self, app):
         """The ids the leg presented at its second (adoption) login."""
@@ -222,14 +232,33 @@ class SessionFixationProbeCallerTests(EvidenceCase, _Base):
         self.assertEqual(2, len(app.logins()), app.received)
         self.assertNotIn(app.logins()[1]["url_id"], app.issued)
 
-    def test_login_issuing_its_own_url_id_is_a_lead_not_a_confirmation(self):
+    def test_login_issuing_its_own_url_id_is_no_fixation_lead(self):
+        # Owner answer 5 (2026-12-02): was an inconclusive "(a lead)" candidate. The URL id
+        # the login did not adopt is now neither a fixation lead nor a held control; its
+        # exposure is its own finding (session_id_in_url, below).
         app = self._app("url-own")
         reports = self._run(app)
         self.assertFalse(any(r.confirmed for r in reports), _verdicts(reports))
-        self.assertEqual([r.status for r in reports], ["inconclusive"], _verdicts(reports))
-        self.assertIn("Candidate only", reports[0].summary)
-        self.assertIn("(a lead)", reports[0].summary)
+        self.assertEqual([r.status for r in reports], ["not_confirmed"], _verdicts(reports))
+        self.assertIn("was not adopted at login", reports[0].summary)
+        self.assertIn("WSTG-SESS-04 session_id_in_url", reports[0].summary)
+        self.assertNotIn("Candidate only", reports[0].summary)
         self.assertEqual(reports[0].control_outcome, "")
+        self.assertEqual(reports[0].finding_class, "session_fixation")
+
+    def test_url_id_beside_a_held_cookie_control_no_longer_blocks_it(self):
+        # Owner answer 5: the cookie probe (F2) holds; the URL id the login did not adopt
+        # used to turn the whole check into a candidate.
+        app = self._app("fresh-url")
+        reports = self._run(app)
+        self.assertEqual([r.status for r in reports], ["not_confirmed"], _verdicts(reports))
+        self.assertEqual(reports[0].control_outcome, "control_held", _verdicts(reports))
+        self.assertIn("no session adoption", reports[0].summary)
+        self.assertIn("was not adopted at login", reports[0].summary)
+        # The URL probe ran: a third login carrying a made-up URL id.
+        self.assertEqual(3, len(app.logins()), app.received)
+        self.assertTrue(app.logins()[2]["url_id"])
+        self.assertNotIn(app.logins()[2]["url_id"], app.issued)
 
     def test_no_session_id_value_or_password_is_reported_or_logged(self):
         for mode in ("adopt", "fresh", "url-adopt", "url-own"):
@@ -244,6 +273,104 @@ class SessionFixationProbeCallerTests(EvidenceCase, _Base):
                 self.assertTrue(any("safety_gate" in line for line in logs.output), "nothing captured")
                 for value in secrets_seen:
                     self.assertNotIn(value, text, f"{mode}: a secret value leaked")
+
+
+class SessionIdInUrlCallerTests(_Base):
+    """Owner answer 5: a session id exposed in the URL (WSTG-SESS-04, CWE-598, low)."""
+
+    def _direct(self, app, exchange=None):
+        import asyncio
+        from harness import safety_gate
+        safety_gate.reset_default_gate()
+        safety_gate.get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
+                                      "allowed_hosts": ["127.0.0.1"],
+                                      "max_mutating_requests_per_finding": 4})
+        global_throttle.configure(0)
+        validator = AuthSequenceValidator(allowed_hosts=["127.0.0.1"])
+        return asyncio.run(validator.validate(_finding("session_id_in_url"),
+                                              exchange or self._login(app)))
+
+    def test_live_url_id_with_a_denied_made_up_id_confirms(self):
+        app = self._app("url-own")
+        reports = self._run(app, "session_id_in_url")
+        self.assertEqual([r.status for r in reports], ["confirmed"], _verdicts(reports))
+        self.assertEqual(reports[0].finding_class, "session_id_in_url")
+        self.assertTrue(reports[0].summary.startswith("Session id exposed in the URL"), reports[0].summary)
+        self.assertIn("jsessionid", reports[0].summary)
+        self.assertIn("made-up jsessionid in the URL was denied", reports[0].evidence)
+        # One login replay, then GETs carrying the live id, the anonymous control and a
+        # made-up URL id; never a cookie.
+        self.assertEqual(1, len(app.logins()), app.received)
+        gets = [r for r in app.received if r["method"] == "GET" and r["path"] == "/my-account"]
+        self.assertIn(app.issued[0], [r["url_id"] for r in gets])
+        self.assertTrue(any(r["url_id"] and r["url_id"] not in app.issued for r in gets), gets)
+        self.assertTrue(all(not r["cookies"] for r in app.received), app.received)
+
+    def test_confirmed_result_is_low_cwe_598_and_names_its_class(self):
+        import json
+        result = self._direct(self._app("url-own"))
+        self.assertEqual(result.status, "confirmed")
+        self.assertEqual(result.severity, "low")
+        self.assertEqual(result.mechanism_classes, ("session_id_in_url",))
+        self.assertFalse(result.observation)
+        raw = json.loads(result.raw_output)
+        self.assertEqual((raw["cwe"], raw["wstg"]), ("CWE-598", "WSTG-SESS-04"))
+        from harness.cwe_ids import cwe_for_class
+        self.assertEqual(cwe_for_class("session_id_in_url").id, "CWE-598")
+
+    def test_control_not_held_is_an_observation_never_a_negative(self):
+        app = self._app("url-500")
+        reports = self._run(app, "session_id_in_url")
+        self.assertEqual([r.status for r in reports], ["inconclusive"], _verdicts(reports))
+        self.assertIn("Observation, not confirmed", reports[0].summary)
+        self.assertIn("control with a made-up URL id did not hold", reports[0].summary)
+        self.assertEqual(reports[0].control_outcome, "")
+        result = self._direct(self._app("url-500"))
+        self.assertTrue(result.observation)
+        self.assertFalse(result.confirmed)
+        self.assertEqual(result.control_outcome, "")
+
+    def test_no_url_id_gives_no_finding(self):
+        # Negative control: a cookie-only login carries no URL id.
+        app = self._app("fresh")
+        reports = self._run(app, "session_id_in_url")
+        self.assertEqual([r.status for r in reports], ["skipped"], _verdicts(reports))
+        self.assertIn("no session id in the URL", reports[0].summary)
+        self.assertFalse(any(r.confirmed for r in reports))
+        self.assertEqual(reports[0].control_outcome, "")
+        # Nothing but the one login replay that looked for an id in its redirect.
+        self.assertEqual(1, len(app.logins()))
+        self.assertEqual([], [r for r in app.received if r["method"] == "GET"])
+
+    def test_captured_page_carrying_the_id_reads_without_a_login(self):
+        app = self._app("url-own")
+        self._direct(app)  # one login: the server now knows alice's URL id
+        live = app.issued[0]
+        page = HttpExchange(url=app.url(f"/my-account;jsessionid={live}"), method="GET")
+        before = len(app.logins())
+        reports = self._validate("auth_sequence", AuthSequenceValidator(allowed_hosts=["127.0.0.1"]),
+                                 _finding("session_id_in_url"), page, hosts=("127.0.0.1",))
+        self.assertEqual([r.status for r in reports], ["confirmed"], _verdicts(reports))
+        self.assertEqual(before, len(app.logins()), "a captured URL id needs no login")
+        self.assertNotIn(live, reports[0].summary + reports[0].evidence)
+
+    def test_catalog_row_and_predicate(self):
+        from harness.coverage_model import CHECKS_BY_ID, _carries_url_session_id
+        row = CHECKS_BY_ID["WSTG-SESS-04"]
+        self.assertEqual((row.vulnerability_class, row.confirmation), ("session_id_in_url", "auth_sequence"))
+        self.assertTrue(_carries_url_session_id({"path": "/acct;jsessionid=AB12"})[0])
+        self.assertTrue(_carries_url_session_id(
+            {"path": "/login", "response_headers": {"Location": "/home?PHPSESSID=abc"}})[0])
+        # control: no session id in the URL or its redirect
+        self.assertFalse(_carries_url_session_id({"path": "/login", "response_headers": {
+            "Location": "/home", "Set-Cookie": "sid=1"}})[0])
+        self.assertFalse(_carries_url_session_id({"path": "/search?q=session"})[0])
+
+    def test_identity_drift_lead_has_a_lead_queue_change(self):
+        from harness.leads import _change_for
+        change, expected = _change_for("account_identity_confusion", "", "", "")
+        self.assertIn("variant address", change)
+        self.assertIn("other account", expected["positive"])
 
 
 class SessionFixationProbeGateTests(_Base):

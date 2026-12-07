@@ -188,6 +188,26 @@ def _issues_session_cookie(endpoint: dict) -> tuple[bool, str]:
         return True, "login/session endpoint issues the session cookie"
     return False, "no Set-Cookie response or login/session endpoint"
 
+def _carries_url_session_id(endpoint: dict) -> tuple[bool, str]:
+    """WSTG-SESS-04 (owner answer 5): a capture whose URL, or whose response's redirect,
+    carries a session id (`;jsessionid=` path parameter or `?PHPSESSID=` style query)."""
+    from harness.security import is_session_id_param
+
+    def in_url(url: str) -> bool:
+        parts = urlsplit(url or "")
+        return (any(is_session_id_param(m.group(1))
+                    for m in re.finditer(r";([^=;/?#]+)=[^;/?#]", parts.path))
+                or any(is_session_id_param(k) for k, v in parse_qsl(parts.query) if v))
+    if in_url(endpoint.get("path", "") or ""):
+        return True, "the captured URL carries a session id"
+    if any(name.startswith("query:") and is_session_id_param(name[6:])
+           for name in captured_parameter_names(endpoint)):
+        return True, "a captured query parameter is a session id"
+    headers = endpoint.get("response_headers") or {}
+    if in_url(next((str(v) for k, v in headers.items() if (k or "").lower() == "location"), "")):
+        return True, "the response redirects with a session id in the URL"
+    return False, "no session id in the captured URL or its redirect"
+
 def _is_websocket_endpoint(endpoint: dict) -> tuple[bool, str]:
     if endpoint.get("websocket") or (endpoint.get("upgrade") or "").lower() == "websocket":
         return True, "endpoint performs a WebSocket upgrade"

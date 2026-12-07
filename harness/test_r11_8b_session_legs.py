@@ -275,8 +275,9 @@ class FailedLoginBurstTests(_LegBase):
 
 # ------------------------------------------------- token across password change
 class _AccountApp:
-    """One account (_ANN). Login mints a fresh JWT; GET change-password changes the
-    password (current/new/repeat in the query, with a valid token); `revoke`
+    """One account (_ANN). Login mints a fresh JWT; change-password changes the
+    password (current/new/repeat in a JSON body, or in the query as Juice Shop's GET
+    does, with a valid token); `revoke`
     revokes every earlier token on a change; `restore_fails` refuses every change
     after the first."""
 
@@ -305,7 +306,7 @@ class _AccountApp:
         if path == "/rest/user/change-password":
             if token not in self.valid:
                 return 401, {"error": "Blocked illegal activity"}
-            q = {k: v[0] for k, v in query.items()}
+            q = {k: v[0] for k, v in query.items()} or json.loads(body or "{}")
             if self.restore_fails and self.changes >= 1:
                 return 500, {"error": "Password change failed"}
             if q.get("current") != self.password or q.get("new") != q.get("repeat"):
@@ -361,13 +362,21 @@ _CEILING = {"mutating_ceiling_by_check": {"password_change_session": 2}}
 
 
 class PasswordChangeSessionTests(_LegBase):
-    def _run(self, model, *, login=_LOGIN, gate=_CEILING, finding="session_after_password_change"):
+    def _run(self, model, *, login=_LOGIN, gate=_CEILING, finding="session_after_password_change",
+             query=False):
         from harness.models import HttpExchange
         app = _HeaderApp(model)
         self.addCleanup(app.close)
+        # Owner answer 46 (2026-12-02): a query-string password is never replayed, so the
+        # replay cases use a body-carried capture; `query=True` is Juice Shop's GET shape.
+        body = {"current": "old-pw", "new": "new-pw", "repeat": "new-pw"}
         capture = HttpExchange(
-            url=app.origin + "/rest/user/change-password?current=old-pw&new=new-pw&repeat=new-pw",
-            method="GET", request_headers={"Authorization": "Bearer " + _jwt(90, _ANN)},
+            url=app.origin + "/rest/user/change-password" + (
+                "?current=old-pw&new=new-pw&repeat=new-pw" if query else ""),
+            method="GET" if query else "POST",
+            request_headers={"Authorization": "Bearer " + _jwt(90, _ANN),
+                             **({} if query else {"Content-Type": "application/json"})},
+            request_body="" if query else json.dumps(body),
             response_status=200, response_headers={"Content-Type": "application/json"},
             response_body=json.dumps({"user": {"email": _ANN}}))
 
@@ -386,7 +395,8 @@ class PasswordChangeSessionTests(_LegBase):
             self.assertNotIn("Av9!", text)
 
     def _changes(self, app):
-        return [r["query"] for r in app.received if r["path"] == "/rest/user/change-password"]
+        return [r["query"] or {k: [v] for k, v in json.loads(r["body"] or "{}").items()}
+                for r in app.received if r["path"] == "/rest/user/change-password"]
 
     def test_token_surviving_the_change_confirms_and_is_restored(self):
         app, model, report = self._run(_AccountApp())
@@ -422,6 +432,44 @@ class PasswordChangeSessionTests(_LegBase):
         _app, _model, report = self._run(_AccountApp(revoke=True, restore_fails=True))
         self.assertEqual(report.status, "not_confirmed", report.summary)
         self.assertIn("RESTORE FAILED", report.summary)
+
+    def test_query_string_password_capture_sends_nothing(self):
+        # Owner answer 46: the passwords would reach the gate's audit log and httpx's log.
+        app, model, report = self._run(_AccountApp(), query=True)
+        self.assertEqual(report.status, "skipped", report.summary)
+        self.assertEqual(app.received, [])
+        self.assertEqual(model.password, _PW)
+        self.assertIn("a password in the query string is never replayed: it would reach the "
+                      "request logs", report.summary)
+        self.assertEqual(report.control_outcome, "")
+
+    def test_body_password_capture_sends_without_any_query_password(self):
+        # Negative control for the rule above: the body case is replayed as before, and no
+        # send carries a password in its URL.
+        app, _model, report = self._run(_AccountApp())
+        self.assertEqual(report.status, "confirmed", report.summary)
+        self.assertTrue(app.received)
+        self.assertTrue(all(not r["query"] for r in app.received), app.received)
+
+    def test_query_string_password_skip_carries_the_fixed_guardrail(self):
+        import asyncio
+        from types import SimpleNamespace
+        from harness.models import HttpExchange
+        from harness.validators.password_change_validator import PasswordChangeSessionValidator
+        validator = PasswordChangeSessionValidator(run_context=SimpleNamespace())
+        for url, body in (("http://127.0.0.1:1/rest/user/change-password?current=a&new=b&repeat=b", ""),
+                          # a body-shaped change whose URL still names a password
+                          ("http://127.0.0.1:1/api/change?password=a",
+                           json.dumps({"current_password": "a", "new_password": "b"}))):
+            with self.subTest(url=url):
+                capture = HttpExchange(url=url, method="POST", request_body=body,
+                                       request_headers={"Content-Type": "application/json"})
+                result = asyncio.run(validator.validate(_finding("session_after_password_change"),
+                                                        capture))
+                self.assertEqual(result.status, "skipped")
+                self.assertEqual(result.guardrail["code"], "policy_other", result.guardrail)
+                self.assertFalse(result.guardrail["unlockable"])
+                self.assertIn("never replayed", result.guardrail["reason"])
 
     def test_default_ceiling_sends_nothing(self):
         app, model, report = self._run(_AccountApp(), gate={})
