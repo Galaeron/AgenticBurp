@@ -69,6 +69,19 @@ class Settings:
     # The LDAP detection listener's TCP port (the HTTP listener holds `port`). 0 is
     # ephemeral: fine on loopback; an external collaborator names it explicitly.
     ldap_port: int = 0
+    # O7 (owner question 50): the approval names the LDAP endpoint too,
+    # "ldap://<advertise_host>:<ldap_port>". An external collaborator sends LDAP lookups
+    # only when it equals the endpoint it would advertise (jndi_injection_validator).
+    approved_ldap_endpoint: str = ""
+
+    @property
+    def ldap_endpoint_url(self) -> str:
+        """The LDAP endpoint this collaborator advertises (port 0 until bound)."""
+        return f"ldap://{self.advertise_host}:{self.ldap_port}"
+
+    def approved_endpoints(self) -> list[str]:
+        """The approval record: the HTTP origin and, when named, the LDAP endpoint."""
+        return [e for e in (self.approved_origin, self.approved_ldap_endpoint) if e]
 
     @classmethod
     def load(cls, config=None, environ=None):
@@ -78,7 +91,8 @@ class Settings:
         if not isinstance(cfg, dict):
             raise ValueError("collaborator must be a mapping")
         values = {}
-        for name in ("bind_host", "advertise_host", "port", "approved_origin", "ldap_port"):
+        for name in ("bind_host", "advertise_host", "port", "approved_origin", "ldap_port",
+                     "approved_ldap_endpoint"):
             key = "AGENTICVIBE_OOB_" + name.upper()
             if key in env:
                 values[name] = env[key]
@@ -102,6 +116,10 @@ class Settings:
             raise ValueError("collaborator ldap_port must be in 0..65535")
         if self.ldap_port and self.ldap_port == self.port:
             raise ValueError("collaborator ldap_port must differ from the HTTP port")
+        if self.approved_ldap_endpoint and not (
+                isinstance(self.approved_ldap_endpoint, str)
+                and re.fullmatch(r"ldap://[a-zA-Z0-9.-]+:[0-9]{1,5}", self.approved_ldap_endpoint)):
+            raise ValueError("collaborator approved_ldap_endpoint must be ldap://host:port")
         for host in (self.bind_host, self.advertise_host):
             if not isinstance(host, str) or not re.fullmatch(r"[a-zA-Z0-9.-]+", host):
                 raise ValueError("collaborator host must be an IPv4 address or DNS name")

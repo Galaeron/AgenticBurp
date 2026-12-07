@@ -140,6 +140,10 @@ _ID_KEYS = frozenset({"id", "uuid", "guid"})   # flattened: "_id" is "id"
 _FAMILY_ORDER = ("payment", "plan", "quantity", "currency", "coupon", "authority")
 # Families whose accepted tamper changes a principal's standing: one is enough.
 _STATEFUL = frozenset({"payment", "plan", "authority"})
+# O7 (owner question 32): with validators.encoding_parity.enabled and no explicit
+# validators.mutating_ceiling_by_check.client_trust entry, the encoding-parity retry may
+# spend this many mutating sends beyond those the captured attempt used. An entry wins.
+PARITY_RETRY_DEFAULT_WRITES = 2
 _LABEL = {"payment": "payment source", "plan": "plan/tier", "quantity": "quantity",
           "currency": "currency", "coupon": "discount code", "authority": "privilege/status"}
 

@@ -91,7 +91,8 @@ def encode_together(trees: list, kind: str) -> list[Encoded]:
 def kinds_for(captured: str, trees: list, authorize=None) -> tuple[list[str], list[Trial]]:
     """The encodings to retry in (fidelity holds for every tree, and the gate's preflight
     allows every encoded body), and a Trial naming why each other encoding is not tried.
-    `authorize(Encoded) -> ""` or the refusal's reason."""
+    `authorize(Encoded) -> ""` or the refusal's reason; a list of them, one per tree,
+    preflights each body with its own (a body sent to its own URL)."""
     kinds, skipped = [], []
     for kind in others(captured):
         why = next((w for w in (fidelity(t, kind) for t in trees) if w), "")
@@ -99,7 +100,8 @@ def kinds_for(captured: str, trees: list, authorize=None) -> tuple[list[str], li
             skipped.append(Trial(kind, f"not tried ({why})"))
             continue
         if authorize is not None:
-            reason = next((r for r in (authorize(e) for e in encode_together(trees, kind)) if r), "")
+            checks = authorize if isinstance(authorize, list) else [authorize] * len(trees)
+            reason = next((r for r in (a(e) for a, e in zip(checks, encode_together(trees, kind))) if r), "")
             if reason:
                 skipped.append(Trial(kind, f"not tried (preflight refused: {reason})"))
                 continue
@@ -242,7 +244,8 @@ def update_tamper_result(v, fc, retry: Retry, key, label, in_range, evidence, un
                      ).with_artifacts(**{**artifacts, "attack": sent})
 
 
-# -- write_integrity: creates (mass_assignment_create, business_rule_tamper) -------------
+# -- write_integrity: creates (mass_assignment_create, business_rule_tamper, and (O7)
+#    forged_authorship and cross_identity_write) ------------------------------------------
 
 def _without(body: dict, keys: set) -> dict:
     return {k: x for k, x in body.items() if k not in keys}
@@ -253,20 +256,29 @@ async def retry_creates(v, case, plan, status: str, control_outcome: str, eviden
     fresh plan's control create (it must read back as the captured control did, then is
     deleted and verified gone), then its attack create, judged by the check's own judge.
     Every object is deleted and verified gone. (result or None, evidence note)."""
-    from .write_integrity_support import (BUSINESS_RULE_TAMPER, MASS_ASSIGNMENT_CREATE, _ok2xx,
-                                          _same_value)
+    from .write_integrity_support import (BUSINESS_RULE_TAMPER, CROSS_IDENTITY_WRITE, FORGED_AUTHORSHIP,
+                                          MASS_ASSIGNMENT_CREATE, _ok2xx, _pid, _same_value)
     if (not getattr(v, "encoding_parity", False) or status != "not_confirmed"
             or control_outcome != "control_held" or case.unrestorable
-            or case.kind not in (MASS_ASSIGNMENT_CREATE, BUSINESS_RULE_TAMPER)):
+            or case.kind not in (MASS_ASSIGNMENT_CREATE, BUSINESS_RULE_TAMPER, FORGED_AUTHORSHIP,
+                                 CROSS_IDENTITY_WRITE)):
         return None, ""
-    planner = v._plan_mass_assignment if case.kind == MASS_ASSIGNMENT_CREATE else v._plan_tamper
+    planner = {MASS_ASSIGNMENT_CREATE: v._plan_mass_assignment, BUSINESS_RULE_TAMPER: v._plan_tamper,
+               FORGED_AUTHORSHIP: v._plan_authorship, CROSS_IDENTITY_WRITE: v._plan_cross_identity}[case.kind]
     judge = v._judge_mass_assignment if case.kind == MASS_ASSIGNMENT_CREATE else v._judge_reference
     attack = plan.attacks[0]
     run, fc = v.run_context, case.finding.vulnerability_class
+    # Two creates and their deletes; a cross-identity attack that lands on another
+    # principal's object may need one delete per reader principal (as its variants do).
+    need = (3 + len({_pid(r) for r in v._readers(case)}) if case.kind == CROSS_IDENTITY_WRITE else 4)
+    urls = [plan.control.url, attack.url]
 
-    def authorize(enc: Encoded) -> str:
-        decision = run.gate.authorize(validator_name=v.name, method="POST", url=attack.url, body=enc.body)
-        return "" if decision.allowed else decision.reason
+    def authorize_at(url: str):
+        def authorize(enc: Encoded) -> str:
+            decision = run.gate.authorize(validator_name=v.name, method="POST", url=url, body=enc.body)
+            return "" if decision.allowed else decision.reason
+        return authorize
+    authorize = [authorize_at(u) for u in urls]
 
     # Mass assignment adds several privileged fields at once; a boolean one has no single
     # form spelling, so the other encodings carry the ones that do (role="admin", ...).
@@ -279,18 +291,21 @@ async def retry_creates(v, case, plan, status: str, control_outcome: str, eviden
                   else "the read-back ignored it", trials=list(skipped))
     captured_sig = signature(plan.control.body, plan.control.obj, _same_value)
     made: list = []
+    owner: dict = {}   # id(made) -> the plan it belongs to (whose sessions delete it first)
 
     async def attempt():
         for kind in kinds:
             headroom, _, ceiling = run.gate.mutating_headroom(case.case_ref, v.name)
-            if headroom < 4:
-                retry.trials.append(Trial(kind, f"not tried (mutating headroom {headroom} < 4: two creates "
+            if headroom < need:
+                retry.trials.append(Trial(kind, f"not tried (mutating headroom {headroom} < {need}: two creates "
                                                 f"and their deletes; ceiling {ceiling})"))
-                retry.hold(v, case.case_ref, 4)
+                retry.hold(v, case.case_ref, need)
                 return
             alt = planner(case)
             if isinstance(alt, str):
                 return
+            alt.variants = []   # the retry sends the plain attack only, never the pollution variants
+            owner[id(alt.control)] = owner[id(alt.attacks[0])] = alt
             if lossy:
                 alt.attacks[0].body = _without(alt.attacks[0].body, lossy)
                 alt.forged = {f: x for f, x in alt.forged.items() if f not in lossy}
@@ -323,7 +338,8 @@ async def retry_creates(v, case, plan, status: str, control_outcome: str, eviden
 
     async def cleanup():
         for m in made:
-            await v._undo(case, m)
+            alt = owner.get(id(m))
+            await v._undo(case, m, first=v._deleter(case, alt, m) if alt is not None else None)
 
     failure, cancelled = "", False
     try:
@@ -382,7 +398,7 @@ async def retry_state(v, client, write, cand, fields: dict, kind: str, ctl, trie
                       on_item: bool, gate, method: str, url: str) -> Retry:
     """Per other encoding: the untampered body (parity), then each tamper, through the
     check's own write() (which deletes what it created); the caller writes an item back."""
-    from .client_trust_validator import _Obs, _same, _with
+    from .client_trust_validator import PARITY_RETRY_DEFAULT_WRITES, _Obs, _same, _with
     trees = [fields] + [_with(fields, cand.path, t) for t in cand.tampers]
 
     def authorize(enc: Encoded) -> str:
@@ -396,11 +412,18 @@ async def retry_state(v, client, write, cand, fields: dict, kind: str, ctl, trie
     per_kind = (1 + len(cand.tampers)) * (1 if on_item else 2)
     used = sum(1 + (1 if o.created else 0) for o in [ctl] + tries) + (1 if on_item else 0)
     captured_sig = signature(fields, ctl.obj, _same)
+    # O7: no explicit ceiling entry -> the built-in retry default on top of the captured writes.
+    explicit = v.name in (getattr(getattr(gate, "config", None), "mutating_ceiling_by_check", None) or {})
+    default_ceiling = used + PARITY_RETRY_DEFAULT_WRITES
     for k in kinds:
         _, _, ceiling = gate.mutating_headroom(None, v.name)
+        if not explicit:
+            ceiling = default_ceiling
         if used + per_kind > ceiling:
-            retry.trials.append(Trial(k, f"not tried (needs {used + per_kind} mutating sends; "
-                                         f"validators.mutating_ceiling_by_check.client_trust is {ceiling})"))
+            source = (f"validators.mutating_ceiling_by_check.client_trust is {ceiling}" if explicit else
+                      f"no validators.mutating_ceiling_by_check.client_trust entry: the built-in retry "
+                      f"default pays for {PARITY_RETRY_DEFAULT_WRITES} more, {ceiling} in all")
+            retry.trials.append(Trial(k, f"not tried (needs {used + per_kind} mutating sends; {source})"))
             retry.hold(v, None, used + per_kind)
             break
         used += per_kind
@@ -468,18 +491,19 @@ def _default_gate():
 
 async def retry_read_write(v, client, method: str, url: str, headers: dict, read_headers: dict,
                            fields: dict, cands: dict, wrote, after_doc, original: dict, ceiling: int,
-                           flipped_of, restored_equal, authorize) -> Retry | None:
-    """After the JSON write was refused or flipped nothing: per other encoding, the
-    snapshot body (parity: it must read back equal to the snapshot, the check its JSON
-    restore must pass), then the attack body, each read back. The caller restores."""
+                           flipped_of, restored_equal, authorize, captured: str = JSON) -> Retry | None:
+    """After the captured write (JSON for a read-built one) was refused or flipped nothing:
+    per other encoding, the snapshot body (parity: it must read back equal to the snapshot,
+    the check its restore must pass), then the attack body, each read back. The caller
+    restores."""
     from harness import global_throttle
     if wrote is None or (200 <= wrote.status_code < 300 and flipped_of(after_doc)):
         return None
     if not (wrote.status_code >= 400 or 200 <= wrote.status_code < 300):
         return None
     attack_body = {**fields, **cands}
-    kinds, skipped = kinds_for(JSON, [fields, attack_body], authorize)
-    retry = Retry(JSON, refused=f"HTTP {wrote.status_code}" + ("" if wrote.status_code >= 400
+    kinds, skipped = kinds_for(captured, [fields, attack_body], authorize)
+    retry = Retry(captured, refused=f"HTTP {wrote.status_code}" + ("" if wrote.status_code >= 400
                                                               else ", no field flipped"), trials=list(skipped))
     used = 2
     for kind in kinds:
