@@ -1148,9 +1148,16 @@ validators:
     # read for the safety gate (this leg only). While false every POSTed GraphQL send is
     # MUTATING and needs allow_mutating_replay plus mutating_ceiling_by_check.graphql_authz.
     query_as_read: false
+    # Add function_level (owner question 27, off): an admin identity's query field that no
+    # lower-privilege identity's capture asks for, sent as that identity (class bfla).
     checks: [replay, id_swap, alias_batch]
-    # Sends per operation per run, every check together (measured worst case 14).
-    max_sends_per_operation: 16
+    # Sends per operation per run, every check together. Worst case (2026-12-02): 2 baseline
+    # + 5 GraphQL account-binding viewer queries (3 for A + 1 per other identity; only with
+    # authz.self_observed_ownership, an owner field in A's answer and no capture binding)
+    # + 2 replay + 7 id_swap + 3 alias_batch = 19; function_level adds 3 (22), which this
+    # cap stops at 20. While a POST is MUTATING the same count must fit
+    # mutating_ceiling_by_check.graphql_authz (hard cap 20).
+    max_sends_per_operation: 20
     max_identities: 2
     max_foreign_ids: 3
     candidate_ids: []
