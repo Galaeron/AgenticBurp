@@ -73,6 +73,9 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     # A write with a stale version token (If-Match / version field) accepted: the
     # optimistic lock is not enforced (CWE-362, AV-BUSL-LOCK-01): optimistic_lock_validator.
     "lost_update",
+    # A session id carried in the URL that is the live session (WSTG-SESS-04, CWE-598):
+    # auth_sequence's URL exposure check (owner answer 5, 2026-12-02).
+    "session_id_in_url",
 )
 
 # Deliberately generous but not promiscuous: each entry is a phrase an
@@ -266,6 +269,10 @@ _SYNONYMS: dict[str, str] = {
     "email normalization account takeover": "account_identity_confusion",
     "email normalisation account takeover": "account_identity_confusion",
     "duplicate account by email equivalence": "account_identity_confusion",
+    "session_id_in_url": "session_id_in_url", "session id in url": "session_id_in_url",
+    "session id in the url": "session_id_in_url",
+    "session id exposed in the url": "session_id_in_url",
+    "session token in url": "session_id_in_url", "exposed session variables": "session_id_in_url",
     "header_identity_trust": "header_identity_trust",
     "header identity trust": "header_identity_trust",
     "identity header trust": "header_identity_trust",

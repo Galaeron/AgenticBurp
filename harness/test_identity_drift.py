@@ -16,6 +16,11 @@ The fixture is an account store with a registration, a login and a whoami read:
   distinct  both sides compare the exact string (variants are distinct accounts).
   oldest    registration exact, login folds and binds to the oldest match (a
             duplicate account by equivalence, no takeover: the LEAD case).
+  upsert-dot  as upsert, but the fold only drops the domain's trailing dot (letter case
+            and Unicode forms are distinct accounts): the confirming variant is not a
+            case-only one (CWE-289, owner answer 47).
+  twin      as distinct, plus a second existing account at the upper-case-local address
+            with the identity's own password (a different-account login, owner answer 48).
 What it does not emulate: mail delivery, IDNA in the login, a real database collation.
 """
 import json
@@ -47,6 +52,9 @@ class _Accounts:
     def __init__(self, mode):
         self.mode = mode
         self.rows = [{"id": 1, "email": _KATE, "password": _PW}]
+        if mode == "twin":
+            local, _, domain = _KATE.partition("@")
+            self.rows.append({"id": 2, "email": f"{local.upper()}@{domain}", "password": _PW})
         self.tokens = {}
         self.received = []
         self.passwords_seen = set()
@@ -81,7 +89,8 @@ class _Accounts:
         self.server.server_close()
 
     def _matches(self, email, folded):
-        return [r for r in self.rows if (fold(r["email"]) == fold(email) if folded
+        f = (lambda a: a.rstrip(".")) if self.mode == "upsert-dot" else fold
+        return [r for r in self.rows if (f(r["email"]) == f(email) if folded
                                          else r["email"] == email)]
 
     def handle(self, method, path, query, body, auth):
@@ -91,7 +100,7 @@ class _Accounts:
             self.passwords_seen.add(pw)
             if pw != doc.get("passwordRepeat"):
                 return 400, {"error": "Passwords do not match"}
-            if self.mode == "upsert":
+            if self.mode in ("upsert", "upsert-dot"):
                 hit = self._matches(email, True)
                 if hit:
                     hit[0]["password"] = pw
@@ -108,10 +117,10 @@ class _Accounts:
         if path == "/rest/user/login" and method == "POST":
             doc = json.loads(body or "{}")
             email, pw = doc.get("email", ""), doc.get("password", "")
-            hits = self._matches(email, self.mode != "distinct")
+            hits = self._matches(email, self.mode not in ("distinct", "twin"))
             if self.mode == "newest":
                 hits = hits[-1:]
-            elif self.mode in ("oldest", "upsert", "correct"):
+            elif self.mode in ("oldest", "upsert", "upsert-dot", "correct"):
                 hits = hits[:1]
             row = next((r for r in hits if r["password"] == pw), None)
             if row is None:
@@ -168,7 +177,8 @@ class IdentityDriftDispatchTests(_LegBase, unittest.TestCase):   # named for the
                                       if change else []}
 
         report = self.run_finding(self.orch("identity_drift", **leg),
-                                  exchange or _registration(app.origin), _finding(),
+                                  (exchange(app.origin) if callable(exchange) else exchange)
+                                  or _registration(app.origin), _finding(),
                                   identities=[_KATE], gate=dict(gate), setup=setup)
         return app, report
 
@@ -191,7 +201,11 @@ class IdentityDriftDispatchTests(_LegBase, unittest.TestCase):   # named for the
         self.assertEqual(report.status, "confirmed", report.summary)
         self.assertTrue(report.confirmed)
         self.assertEqual(report.finding_class, "account_identity_confusion")
-        self.assertIn("CWE-289", report.summary)
+        # Owner answer 47: the confirming variant is the upper-case local part, so the
+        # only difference that logged in is letter case.
+        self.assertIn("CWE-178", report.summary)
+        self.assertNotIn("CWE-289", report.summary)
+        self.assertIn("Improper Handling of Case Sensitivity", report.evidence)
         self.assertIn("(iii)", report.summary)
         self.assertIn("(ii)", report.summary)
         self.assertIn("Restored", report.summary)
@@ -207,6 +221,48 @@ class IdentityDriftDispatchTests(_LegBase, unittest.TestCase):   # named for the
         self.assertEqual(fold(regs[1]["email"]), fold(_KATE))
         self.assertEqual([r["id"] for r in app.rows], [1, 2])
         self.assertEqual(app.rows[0]["password"], _PW, "the original password was not restored")
+        self.assertRedacted(app, report)
+
+    def test_non_case_alternate_spelling_confirms_as_cwe_289(self):
+        # Owner answer 47: only the trailing-dot variant logs in (case and Unicode forms are
+        # distinct accounts here), so the cause is an alternate name, not letter case.
+        app, report = self._run("upsert-dot")
+        self.assertEqual(report.status, "confirmed", report.summary)
+        self.assertIn("CWE-289", report.summary)
+        self.assertNotIn("CWE-178", report.summary)
+        self.assertIn("a trailing dot on the domain", report.summary)
+        self.assertIn("Authentication Bypass by Alternate Name", report.evidence)
+        self.assertEqual(app.rows[0]["password"], _PW, "the original password was not restored")
+        self.assertRedacted(app, report)
+
+    def test_cwe_for_cause(self):
+        from harness.validators.identity_drift_validator import cwe_for
+        self.assertEqual(cwe_for(_KATE, [_KATE.upper()]), "CWE-178")
+        self.assertEqual(cwe_for(_KATE, ["Kate.sk@example.test", "kate.sk@EXAMPLE.TEST"]), "CWE-178")
+        for other in (_KATE + ".", "\u212aate.sk@example.test".encode().decode("unicode_escape"),
+                      " " + _KATE, "kate.sk@xn--exmple-cua.test"):
+            self.assertEqual(cwe_for(_KATE, [other]), "CWE-289", other)
+        self.assertEqual(cwe_for(_KATE, [_KATE.upper(), _KATE + "."]), "CWE-289")
+        self.assertEqual(cwe_for(_KATE, []), "CWE-289")
+
+    def test_variant_logging_in_as_a_different_account_is_a_lead(self):
+        # Owner answer 48: phase A's upper-case-local login selects account 2, not kate's.
+        app, report = self._run("twin")
+        self.assertEqual(report.status, "supported", report.summary)
+        self.assertFalse(report.confirmed)
+        self.assertEqual(report.control_outcome, "")
+        self.assertIn("LEAD (not confirmed)", report.summary)
+        self.assertIn("selected a different existing account", report.summary)
+        self.assertIn("upper-case local part selects account #", report.summary)
+        self.assertIn("the identity's own principal is account #", report.summary)
+        self.assertIn("CWE-178", report.summary)
+        # The rest of the check still ran and is kept as a clause: phase B's negative.
+        self.assertIn("Rest of the check: No identity drift through registration", report.summary)
+        self.assertNotIn("id:1", report.summary + report.evidence)
+        self.assertNotIn("id:2", report.summary + report.evidence)
+        self.assertNotIn(app.rows[1]["email"], report.summary + report.evidence)
+        # Phase B still skips that variant: it never registered the twin's address.
+        self.assertNotIn(app.rows[1]["email"], [r["email"] for r in self.registrations(app)])
         self.assertRedacted(app, report)
 
     def test_upsert_without_a_change_capture_is_named_left_changed(self):
@@ -250,6 +306,9 @@ class IdentityDriftDispatchTests(_LegBase, unittest.TestCase):   # named for the
         self.assertEqual(app.rows[0]["password"], _PW)
         self.assertEqual(len(self.registrations(app)), 5)
         self.assertEqual(report.evidence.count("selects the identity's own principal"), 4)
+        # Negative control for owner answer 48: every variant selects the same account.
+        self.assertNotIn("different existing account", report.summary)
+        self.assertEqual(report.control_outcome, "control_held")
         self.assertRedacted(app, report)
 
     def test_distinct_accounts_without_a_lookup_equivalence_are_not_a_lead(self):
@@ -304,6 +363,26 @@ class IdentityDriftDispatchTests(_LegBase, unittest.TestCase):   # named for the
         app, report = self._run("upsert", gate=dict(_GATE, active_enabled=False))
         self.assertNotEqual(report.status, "confirmed")
         self.assertEqual(app.received, [])
+
+    def test_declared_login_with_a_password_in_its_query_sends_nothing(self):
+        # Owner answer 46: the same rule as password_change_session.
+        login = dict(_LOGIN, path="/rest/user/login?password=" + _PW)
+        app, report = self._run("upsert", login=login)
+        self.assertEqual(report.status, "skipped", report.summary)
+        self.assertIn("a password in the query string is never replayed", report.summary)
+        self.assertEqual(app.received, [])
+
+    def test_registration_with_a_password_in_its_query_registers_nothing(self):
+        def reg(origin):
+            capture = _registration(origin)
+            capture.url += "?password=x"
+            return capture
+
+        app2, report = self._run("upsert", exchange=reg)
+        self.assertEqual(report.status, "inconclusive", report.summary)
+        self.assertIn("never replayed", report.summary)
+        self.assertEqual(self.registrations(app2), [])
+        self.assertTrue(any(p == "/rest/user/login" for _m, p, _b in app2.received))
 
     def test_without_mutating_replay_nothing_is_sent(self):
         app, report = self._run("upsert", gate=dict(_GATE, allow_mutating_replay=False))

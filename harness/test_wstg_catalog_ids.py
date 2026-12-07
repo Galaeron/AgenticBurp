@@ -19,8 +19,9 @@ Pins:
     pollution, jndi-oob's INJT-11, identity drift's IDNT-02, and the qli batch's INJT-06,
     INJT-09 and AV-QLI-01, authz-reads' AV-ATHN-HDR-01, workflow misuse's
     AV-BUSL-WORKFLOW-01, graphql-authz's APIT-99, race-unique-otc's
-    AV-RACE-UNIQUE-01, AV-OTP-REUSE-01 and AV-REFRESH-REUSE-01, and optimistic-lock's
-    AV-BUSL-LOCK-01, and the owner answers' AV-ATHZ-FILTER-01 and AV-ATHZ-EXPAND-01: 83).
+    AV-RACE-UNIQUE-01, AV-OTP-REUSE-01 and AV-REFRESH-REUSE-01, optimistic-lock's
+    AV-BUSL-LOCK-01, and the owner answers' AV-ATHZ-FILTER-01, AV-ATHZ-EXPAND-01 and
+    SESS-04 (2026-12-02): 84).
 
 A row added later must be added to the hand-checked tables below (WG-2's rows are in
 ADDED_ROWS; internal AV-* rows are in INTERNAL_ROWS).
@@ -128,6 +129,8 @@ ADDED_ROWS: dict[str, tuple[str, str, str]] = {
     "WSTG-INJT-11": ("Code Injection", "jndi_injection", "jndi_injection"),
     # identity-drift-20261130: email identity uniqueness on registration (CWE-289).
     "WSTG-IDNT-02": ("User Registration Process", "account_identity_confusion", "identity_drift"),
+    # Owner answer 5 (2026-12-02): the live session id carried in the URL (CWE-598).
+    "WSTG-SESS-04": ("Exposed Session Variables", "session_id_in_url", "auth_sequence"),
     # qli (Strix borrow, 2026-11-30): the balanced true/false matrix leg.
     "WSTG-INJT-06": ("LDAP Injection", "ldap_injection", "query_injection"),
     "WSTG-INJT-09": ("XPath Injection", "xpath_injection", "query_injection"),
@@ -415,7 +418,7 @@ class ManifestCountTests(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="cov_wg1_count_"))
         self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
         rep = cm.reconcile(evidence_dir=tmp, run_id="RUN_EMPTY")
-        self.assertEqual(rep["totals"]["requirements"], 83)
+        self.assertEqual(rep["totals"]["requirements"], 84)
         self.assertEqual({r["check_id"] for r in rep["requirements"]}, set(CHECKS_BY_ID))
         for spec in cm.REQUIREMENT_TESTS:
             self.assertIn(spec.check_id, CHECKS_BY_ID)

@@ -10,6 +10,12 @@ every verdict through its `_fixation_outcome`, which alone may mark a control as
 
 Session id values and passwords never reach a summary or evidence: they name cookie and
 parameter names, and every URL they print passes `redact_session_ids_in_url`.
+
+Owner answer 5 (2026-12-02): a URL session id the login does not adopt is no fixation lead and
+no longer blocks the fixation check's held control (URL_NOT_ADOPTED marks that probe result).
+The exposure itself is its own class, `session_id_in_url` (WSTG-SESS-04, CWE-598, low):
+`_probe_url_exposure` confirms it only when the URL id alone reads as the logged-in user and the
+same read with a made-up URL id is denied; anything else is an observation, never a negative.
 """
 from __future__ import annotations
 
@@ -30,6 +36,10 @@ _UPPER_HEX = "0123456789ABCDEF"
 _ALNUM = string.ascii_letters + string.digits
 _B64URL = _ALNUM + "-_"
 _PATH_PARAM = re.compile(r";([^=;/?#]+)=([^;/?#]*)")
+SESSION_ID_IN_URL = "session_id_in_url"
+# The raw_output of a URL probe whose made-up id the login replaced with its own: it neither
+# confirms nor refutes fixation, so `_combine_fixation` leaves it out of the held-control rule.
+URL_NOT_ADOPTED = '{"fixation_probe": "url_id_not_adopted"}'
 
 
 class UrlSessionId(NamedTuple):
@@ -335,11 +345,20 @@ class _FixationProbesMixin:
                                    f"({type(e).__name__})", "Session id values redacted.")
         loc = resp.headers.get("location") or ""
         issued = _url_session_id(urljoin(exchange.url, loc)) if loc else None
-        if resp.status_code >= 400 or (issued is not None and issued.value != made):
+        if resp.status_code < 400 and issued is not None and issued.value != made:
+            # Owner answer 5: not adopted. No fixation lead; the exposure is its own finding.
+            return self._fixation_outcome(
+                "not_confirmed",
+                f"the session id carried in the URL as {where} was not adopted at login: the login "
+                f"issued an id of its own (the id's exposure in the URL is its own finding, "
+                f"WSTG-SESS-04 {SESSION_ID_IN_URL})",
+                f"Login with a made-up {sid.name} in the URL answered HTTP {resp.status_code} and "
+                f"redirected with an id of its own. A URL-carried id alone is not fixation. Session "
+                f"id values redacted.", raw_output=URL_NOT_ADOPTED)
+        if resp.status_code >= 400:
             return self._candidate(
                 f"{lead}; a made-up id presented in the URL at login was not adopted",
                 f"Login with a made-up {sid.name} in the URL answered HTTP {resp.status_code}"
-                + (" and redirected with an id of its own" if issued is not None else "")
                 + ". Not confirmed: a URL-carried id alone is not fixation. Session id values redacted.")
         proof, failed = await self._fixed_id_authenticates(exchange, resp, {}, url_id=(sid, made))
         if proof is not None:
@@ -352,3 +371,60 @@ class _FixationProbesMixin:
                if failed else "never reached an authenticated page"),
             f"Login with a made-up {sid.name} in the URL answered HTTP {resp.status_code} without "
             f"issuing a different id. Session id values redacted.")
+
+    async def _probe_url_exposure(self, exchange, sid: UrlSessionId, login_resp, via: str):
+        """WSTG-SESS-04: the session id `sid` travels in the URL. Confirmed only when the URL id
+        alone (no cookie, no credential header) reads as the logged-in user on a page an
+        anonymous request is denied, AND the same read with a made-up id in the URL is denied
+        (the held control). Anything else is an observation, never a negative."""
+        where = _where(sid)
+        seen = (f"the session id travels in the URL as {where} ({via}), where Referer headers, "
+                f"logs and shared links expose it")
+        proof, failed = await self._fixed_id_authenticates(exchange, login_resp, {},
+                                                           url_id=(sid, sid.value))
+        if proof is None:
+            return self._url_exposure_outcome(
+                "inconclusive",
+                f"Observation, not confirmed: {seen}; the URL id alone was not shown to be the live "
+                f"session",
+                "Presenting only the URL id " + (f"reached an authenticated page, but {failed}"
+                                                 if failed else "reached no page showing an "
+                                                 "authenticated session that an anonymous request "
+                                                 "is denied") + ". Session id values redacted.")
+        url, status, denial, id_read, anon_read = proof
+        path = urlsplit(url).path
+        made = _made_up_id(sid.value, {sid.value})
+        try:
+            made_read = await self._send_alone("GET", _with_url_session_id(url, sid, made),
+                                               dict(self._page_headers(exchange)))
+        except httpx.HTTPError as e:
+            made_read, made_denial, why = None, "", f"its GET failed ({type(e).__name__})"
+        else:
+            made_denial = _anonymous_denial(made_read.status_code, made_read.text or "",
+                                            made_read.headers.get("location") or "")
+            why = (f"it answered HTTP {made_read.status_code}, which is not an authorization "
+                   f"denial") if not made_denial else ""
+            if _authenticated_signal(made_read.status_code, made_read.text or "",
+                                     _login_username(exchange)):
+                why = "it reached the authenticated page too, so the page is not bound to the URL id"
+        if not made_denial or why:
+            return self._url_exposure_outcome(
+                "inconclusive",
+                f"Observation, not confirmed: {seen}; the URL id alone reaches the authenticated "
+                f"{path}, but the control with a made-up URL id did not hold: {why}",
+                f"GET {redact_session_ids_in_url(url)} with only the URL id returned an "
+                f"authenticated page (HTTP {status}); with no session it was denied ({denial}); with "
+                f"a made-up {sid.name} in the URL {why}. Session id values redacted.",
+                artifacts=dict(baseline=anon_read, attack=id_read,
+                               controls=[c for c in (made_read,) if c is not None]))
+        return self._url_exposure_outcome(
+            "confirmed",
+            f"Session id exposed in the URL: the live session id travels as {where}, and that URL "
+            f"id alone reads the authenticated {path} as the logged-in user.",
+            f"GET {redact_session_ids_in_url(url)} carrying only the URL id ({via}) returned an "
+            f"authenticated page (HTTP {status}, a logout control or the account's username); the "
+            f"same read with a made-up {sid.name} in the URL was denied ({made_denial}), as was the "
+            f"read with no session ({denial}). The URL carries the live session, so browser "
+            f"history, Referer headers, proxy and server logs and shared links leak it. Session id "
+            f"values redacted.",
+            artifacts=dict(baseline=anon_read, attack=id_read, controls=[made_read]))

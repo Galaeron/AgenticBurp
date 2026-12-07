@@ -151,6 +151,10 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     "session_after_password_change",
     "token survives password change",
     "session survives password change",
+    # Owner answer 5 (2026-12-02): the live session id in the URL (WSTG-SESS-04).
+    "session_id_in_url",
+    "session id in url",
+    "session id exposed in the url",
     # SAML signature acceptance (saml_signature): session-oracle confirmation.
     "saml_signature_bypass",
     "saml signature bypass",
@@ -339,6 +343,8 @@ PROVISIONAL_MARKERS = frozenset({
     "payment tamper", "coupon misuse", "mfa disable stepup",
     # JNDI lookup injection: fixture-verified only (no live Log4j target run)
     "jndi_injection", "jndi injection", "jndi lookup injection", "log4shell",
+    # session id exposed in the URL (WSTG-SESS-04): fixture-verified only (no live run)
+    "session_id_in_url", "session id in url", "session id exposed in the url",
     # account identity confusion: fixture-verified only (no live run)
     "account_identity_confusion", "account identity confusion", "email identity drift",
     # Query-language injection: fixture-verified only (no live target run)

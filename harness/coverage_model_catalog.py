@@ -11,7 +11,7 @@ import dataclasses
 from harness.coverage_model_cells import Phase
 from harness.coverage_model_checks import (
     Check, ExternalRef, _accepts_body, _accepts_create, _accepts_input, _accepts_xml,
-    _always_applicable, _any_request, _declared_workflow_only, _flow_shape, _has_unique_create,
+    _always_applicable, _any_request, _carries_url_session_id, _declared_workflow_only, _flow_shape, _has_unique_create,
     _is_refresh_grant, _is_second_factor_submit, _has_auth_endpoint, _has_auth_endpoint_or_lookup,
     _has_client_value_field, _has_denied_role, _has_file_path_segment, _has_oauth_params,
     _has_url_param, _is_authed, _is_authed_get, _is_authed_self_read, _is_authed_collection_read, _is_authed_read, _is_graphql_endpoint, _is_file_upload_write, _is_get, _is_object_scoped,
@@ -265,6 +265,13 @@ CHECK_CATALOG: tuple[Check, ...] = (
     Check("WSTG-SESS-03", "Session fixation", Phase.ENDPOINT,
           "session_fixation", _has_auth_endpoint, "auth_sequence",
           "Test if session tokens are regenerated after login"),
+    # Owner answer 5 (2026-12-02): a session id carried in the URL is its own finding
+    # (CWE-598, low), not a fixation lead. auth_sequence confirms it only when the URL id
+    # alone reads as the logged-in user and a made-up URL id is denied; else an observation.
+    Check("WSTG-SESS-04", "Exposed session variables (session id in the URL)", Phase.ENDPOINT,
+          "session_id_in_url", _carries_url_session_id, "auth_sequence",
+          "Read an authenticated page carrying only the URL session id (no cookie), then the "
+          "same read with a made-up URL id: the first answers as the user, the second is denied"),
     # WG-3: auth_sequence's logout leg (session_timeout class) mints a fresh throwaway
     # login from a captured login and never logs the operator out, so the row is
     # scoped to auth endpoints like SESS-03. Idle/absolute timeout waits have no leg; SESS-07

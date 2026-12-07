@@ -97,6 +97,8 @@ CWE_BY_CLASS: dict[str, CweRef] = {
     "reset_token": CweRef(330, "Use of Insufficiently Random Values", _A02),
     "insecure_transport": CweRef(319, "Cleartext Transmission of Sensitive Information", _A02),
     "session_fixation": CweRef(384, "Session Fixation", _A07),
+    # Owner answer 5 (2026-12-02): the live session id carried in the URL (WSTG-SESS-04).
+    "session_id_in_url": CweRef(598, "Use of GET Request Method With Sensitive Query Strings", _A04),
     "session_timeout": _SESSION_EXPIRATION,
     "session_expiry": _SESSION_EXPIRATION,
     "session_after_password_change": _SESSION_EXPIRATION,

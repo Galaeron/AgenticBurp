@@ -1221,6 +1221,12 @@ validators:
   # R11-8 (c): a recovery lookup (GET naming an account) that answers a run
   # identity's account unlike an unknown one records a LEAD via the new lookup
   # paths confirms (owner decision 2026-11-19); false records a LEAD instead.
+  # Session fixation (auth_sequence, WSTG-SESS-03): besides the replayed login, the
+  # made-up-id login (F2) is a second real login per run, and a URL session id adds a
+  # third. Each counts toward the gate's mutating budget (they are POSTs, so they also
+  # need allow_mutating_replay), and on a target with a low lockout threshold they can
+  # lock the captured account. A URL session id is its own check (WSTG-SESS-04,
+  # session_id_in_url): one more login replay when the capture is a login, then GETs.
   auth_sequence:
     confirm_lookup: true
   # R11-8 (c): a challenge whose response carries its own answer. Reads captured
@@ -1301,7 +1307,11 @@ validators:
   # each variant. Off by default. Registrations also need allow_mutating_replay, an
   # explicit mutating_ceiling_by_check.identity_drift >= 2 and the identity's domain in
   # mail_domains (registration can send mail; empty = phase B unavailable). Accounts it
-  # creates are LEFT IN PLACE. See docs/WRITE_CHECKS.md.
+  # creates are LEFT IN PLACE. See docs/WRITE_CHECKS.md. A login, registration or
+  # change-password capture with a password in its query string is never sent (it would
+  # reach the request logs; password_change_session follows the same rule). CWE-178 when
+  # only letter case differs, else CWE-289. A variant that logs in as a different
+  # existing account is a LEAD of its own (2026-12-02).
   identity_drift:
     enabled: false
     max_variants: 4
