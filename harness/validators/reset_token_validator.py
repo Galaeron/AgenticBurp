@@ -32,6 +32,7 @@ from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult
+from . import effects as fx
 
 # A token seen in a JSON body, a reset link, or a cookie.
 _JSON_TOKEN_RE = re.compile(
@@ -129,6 +130,7 @@ class ResetTokenValidator(Validator):
                        "insecure token", "predictable reset token", "token entropy",
                        "weak_reset_token", "insufficient randomness"}
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
                  samples: int = 5):

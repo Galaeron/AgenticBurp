@@ -27,6 +27,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import parse_qsl, urlsplit
 
 from .base import Validator, ValidationResult
+from . import effects as fx
 
 if TYPE_CHECKING:
     from harness.models import Finding, HttpExchange
@@ -91,6 +92,7 @@ class ContentExposureValidator(Validator):
     name = "content_exposure_validator"
     finding_classes: set[str] = set()   # coverage dispatch only; see the module docstring
     active = False
+    effects = frozenset({fx.SENDS_NOTHING})
 
     def get_name(self) -> str:
         return self.name

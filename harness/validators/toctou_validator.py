@@ -42,6 +42,7 @@ from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import get_default_gate
 from .base import Validator, ValidationResult
+from . import effects as fx
 # reuse the sequence leg's authority-field machinery so routing/detection agree
 from .sequence_validator import _PRIV_FIELDS, _AUTHORITY_RE, _walk, _is_priv, _present_privileged
 from harness.validators.sqlmap import _looks_like_json, _content_type_of
@@ -81,6 +82,7 @@ class ToctouValidator(Validator):
                        "privilege escalation race", "race privilege escalation",
                        "priv esc race", "check-then-act", "check then act"}
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS, fx.BURST})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
                  burst_size: int = 12, run_context=None):

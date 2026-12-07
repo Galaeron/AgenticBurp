@@ -28,6 +28,7 @@ from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult
+from . import effects as fx
 
 
 def _content_type(exchange: HttpExchange) -> str:
@@ -156,6 +157,7 @@ class XxeValidator(Validator):
     name = "xxe"
     finding_classes = {"xxe", "xml_external_entity", "xml_external_entities"}
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS, fx.OUT_OF_BAND})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
                  collaborator=None, oob_callbacks_enabled: bool = True):

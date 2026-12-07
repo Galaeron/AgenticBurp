@@ -26,6 +26,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from .base import Validator, ValidationResult
+from . import effects as fx
 
 if TYPE_CHECKING:
     from harness.models import Finding, HttpExchange
@@ -67,6 +68,7 @@ class WebCachePoisoningValidator(Validator):
     name = "web_cache_poisoning_validator"
     finding_classes = {"web_cache_poisoning", "cache poisoning", "web cache poisoning", "cache_poisoning"}
     active = True
+    effects = frozenset({fx.READS})
 
     def __init__(self, timeout: float = 15.0, max_redirects: int = 5,
                  run_context=None, allowed_hosts: list[str] | None = None):

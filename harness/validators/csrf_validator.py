@@ -24,6 +24,7 @@ from harness import browser_driver, global_throttle
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult
+from . import effects as fx
 from .injection_targets import replay_headers
 
 log = logging.getLogger("harness.validators.csrf_validator")
@@ -183,6 +184,7 @@ class CsrfValidator(Validator):
     name = "csrf"
     finding_classes = {"csrf", "cross-site request forgery", "cross site request forgery", "xsrf"}
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS, fx.BROWSER})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
                  run_context=None, cross_site_poc_enabled: bool = False,

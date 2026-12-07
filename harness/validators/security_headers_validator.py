@@ -31,6 +31,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from .base import Validator, ValidationResult, header_fingerprint
+from . import effects as fx
 
 if TYPE_CHECKING:
     from harness.models import Finding, HttpExchange
@@ -101,6 +102,7 @@ class SecurityHeadersValidator(Validator):
     name = "security_headers_validator"
     finding_classes: set[str] = set()   # coverage dispatch only; see the module docstring
     active = False
+    effects = frozenset({fx.SENDS_NOTHING})
 
     def get_name(self) -> str:
         return self.name

@@ -57,6 +57,7 @@ from harness.missing_auth_probe import _AUTH_HEADERS
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult
+from . import effects as fx
 from .send_failures import SendFailures
 
 # Query keys that carry an object reference an IDOR would swap.
@@ -287,6 +288,7 @@ class IdorReadValidator(Validator):
     finding_classes = {"idor", "bola", "broken_object_level_authorization",
                        "insecure_direct_object_reference"}
     active = True
+    effects = frozenset({fx.READS, fx.USES_CREDENTIALS})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
                  candidate_ids: list[str] | None = None, ownership=None, run_context=None):

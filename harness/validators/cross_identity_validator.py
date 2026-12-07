@@ -72,6 +72,7 @@ from harness import identity_compare
 from harness import identity_headers
 from harness.models import Finding, HttpExchange
 from .base import Validator, ValidationResult
+from . import effects as fx
 
 # A path segment that looks like an OBJECT IDENTIFIER (the thing an IDOR swaps):
 # all-digits (/orders/1), a long hex/uuid (/tickets/a1b2c3d4-...), or a long hash.
@@ -452,6 +453,7 @@ def _object_lock(url: str) -> asyncio.Lock:
 class CrossIdentityValidator(Validator):
     name = "cross_identity"
     active = True  # sends live requests; only runs when validators.active_enabled
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
 
     def __init__(self, allowed_hosts: list[str] | None = None,
                  timeout: float = 10.0, max_identities: int = 3, ownership=None,

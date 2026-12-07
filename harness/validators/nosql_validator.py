@@ -45,6 +45,7 @@ from harness.control_outcome import CONTROL_FAILED
 from harness.feature_workflow import extract_forms
 from harness.models import Finding, HttpExchange
 from .base import ValidationResult, Validator
+from . import effects as fx
 from .injection_targets import (
     BODY, PARTIAL_COVERAGE, QUERY, coverage_note, guessed_body, param_targets,
     replay_headers, select_targets, tested_inputs)
@@ -256,6 +257,7 @@ class NosqlValidator(Validator):
     name = "nosql"
     finding_classes = {"nosql", "nosql injection", "mongodb injection"}
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
 
     def __init__(self, allowed_hosts=None, timeout: float = 10.0, run_context=None):
         self.allowed_hosts = allowed_hosts or []

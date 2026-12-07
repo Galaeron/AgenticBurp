@@ -16,6 +16,7 @@ import re
 from typing import TYPE_CHECKING, Any
 
 from .base import Validator, ValidationResult
+from . import effects as fx
 
 if TYPE_CHECKING:
     from harness.models import Finding, HttpExchange
@@ -78,6 +79,7 @@ class VerboseErrorValidator(Validator):
         "error_disclosure", "debug_mode",
     }
     active = False  # pure passive -- no network requests
+    effects = frozenset({fx.SENDS_NOTHING})
 
     def get_name(self) -> str:
         return "verbose_error_validator"

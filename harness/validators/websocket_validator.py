@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
 from .base import Validator, ValidationResult
+from . import effects as fx
 
 if TYPE_CHECKING:
     from harness.models import Finding, HttpExchange
@@ -70,6 +71,7 @@ class WebsocketValidator(Validator):
     finding_classes = {"websocket", "websockets", "cswsh", "cross-site websocket hijacking",
                         "cross site websocket hijacking"}
     active = True
+    effects = frozenset({fx.READS, fx.USES_CREDENTIALS})
 
     def __init__(self, timeout: float = 10.0, max_redirects: int = 0,
                  run_context=None, allowed_hosts: list[str] | None = None):

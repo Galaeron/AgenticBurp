@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
 from .base import Validator, ValidationResult
+from . import effects as fx
 from .send_failures import SendFailures
 
 if TYPE_CHECKING:
@@ -69,6 +70,7 @@ class CryptoValidator(Validator):
     name = "crypto_validator"
     finding_classes = {"crypto", "cryptography", "weak crypto", "weak_crypto", "tls", "ssl"}
     active = True
+    effects = frozenset({fx.READS})
 
     def __init__(self, timeout: float = 10.0, max_redirects: int = 0,
                  allowed_hosts: list[str] | None = None):

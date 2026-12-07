@@ -26,6 +26,7 @@ from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
 import httpx
 
 from .base import Validator, ValidationResult
+from . import effects as fx
 from .send_failures import SendFailures
 
 if TYPE_CHECKING:
@@ -80,6 +81,7 @@ class OAuthValidator(Validator):
     name = "oauth_validator"
     finding_classes = {"oauth", "oauth2", "oidc", "openid connect"}
     active = True
+    effects = frozenset({fx.READS})
 
     def __init__(self, timeout: float = 10.0, max_redirects: int = 0,
                  run_context=None):

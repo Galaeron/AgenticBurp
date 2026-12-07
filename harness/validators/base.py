@@ -206,6 +206,9 @@ class Validator(ABC):
     # Batch 04: bump when the oracle or executor changes what a verdict means; a
     # result from another version is never reused.
     mechanism_version: str = "1"
+    # VG-2: what this validator may do to the target (harness/validators/effects.py).
+    # Every concrete validator overrides it; harness/test_validator_effects.py checks it.
+    effects: frozenset[str] = frozenset()
     _bound_run = None
 
     @property

@@ -60,6 +60,7 @@ from urllib.parse import urlsplit
 
 from harness.models import Finding, HttpExchange
 from .base import ValidationResult, Validator
+from . import effects as fx
 from .cross_identity_validator import (
     _PRIVILEGED_ROLE,
     _auth_signature,
@@ -132,6 +133,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
     name = "write_integrity"
     finding_classes = FINDING_CLASSES
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
     mechanism_version = "1"
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, run_context=None,

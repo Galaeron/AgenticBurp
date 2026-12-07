@@ -55,6 +55,7 @@ from harness.control_outcome import CONTROL_HELD
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult
+from . import effects as fx
 # ARC-9: these helpers moved verbatim into sibling modules. The names below are what this
 # module's own code reads, or what callers import from it.
 from .auth_sequence_support import (
@@ -84,6 +85,7 @@ class AuthSequenceValidator(Validator):
         "no exp claim", "jwt without exp",
     }
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
                  confirm_lookup: bool = True):

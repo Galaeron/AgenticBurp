@@ -52,6 +52,7 @@ from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 from harness import scope_lock
 from harness.categories import canonicalize
 from .base import Validator, ValidationResult
+from . import effects as fx
 from .content_exposure_validator import _LISTING, _PROM_HELP, _PROM_TYPE
 
 if TYPE_CHECKING:
@@ -699,6 +700,7 @@ class ListingExposureValidator(_ListingLeg):
     """Fetch the files a directory listing names and classify their content."""
 
     name = "listing_exposure_validator"
+    effects = frozenset({fx.READS, fx.USES_CREDENTIALS})
     capability = "listing_exposure"
     finding_classes = {"exposed_directory_listing", "directory_listing", "directory listing",
                        "directory_indexing", "sensitive_file_exposure", "backup_file_exposure",
@@ -811,6 +813,7 @@ class FilterBypassValidator(_ListingLeg):
     """A listed file refused for its extension, fetched through a NUL encoding."""
 
     name = "filter_bypass_validator"
+    effects = frozenset({fx.READS, fx.USES_CREDENTIALS})
     capability = "filter_bypass"
     finding_classes = {"path_filter_bypass", "filter_bypass", "extension_filter_bypass",
                        "improper_input_validation", "null_byte_injection", "poison_null_byte",
@@ -937,6 +940,7 @@ class MetricsExposureValidator(_GetLeg):
     """A metrics exposition that answers without credentials."""
 
     name = "metrics_exposure_validator"
+    effects = frozenset({fx.READS, fx.USES_CREDENTIALS})
     capability = "metrics_exposure"
     finding_classes = {"exposed_metrics_endpoint", "public_metrics_endpoint", "metrics_exposure",
                        "unauthenticated_metrics", "information_disclosure", "info_disclosure"}
@@ -1036,6 +1040,7 @@ class SensitiveFileValidator(_GetLeg):
     """A sensitive file, captured on its own, that is served without credentials."""
 
     name = "sensitive_file_validator"
+    effects = frozenset({fx.READS, fx.USES_CREDENTIALS})
     capability = "sensitive_file"
     finding_classes = {"sensitive_file_exposure", "backup_file_exposure", "exposed_backup_file",
                        "exposed_file", "confidential_document_exposure", "credential_exposure",
@@ -1111,6 +1116,7 @@ class WellKnownValidator(_GetLeg):
     """security.txt and CSAF provider metadata, once per origin, as observations."""
 
     name = "well_known_validator"
+    effects = frozenset({fx.READS})
     capability = "well_known"
     finding_classes = {"security_txt", "security.txt", "well_known", "csaf", "csaf_provider_metadata"}
 

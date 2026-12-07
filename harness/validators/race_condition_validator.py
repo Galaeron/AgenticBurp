@@ -59,6 +59,7 @@ from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlsplit
 import httpx
 
 from .base import Validator, ValidationResult
+from . import effects as fx
 from .send_failures import SendFailures
 from harness.safety_gate import get_default_gate
 
@@ -396,6 +397,7 @@ class RaceConditionValidator(Validator):
     name = "race_condition_validator"
     finding_classes = {"race_condition", "race condition", "toctou", "time of check to time of use"}
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS, fx.BURST})
 
     def __init__(self, timeout: float = 15.0, max_redirects: int = 0,
                  burst_size: int = _BURST_SIZE, run_context=None,

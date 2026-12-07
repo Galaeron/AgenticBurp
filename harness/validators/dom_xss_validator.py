@@ -45,6 +45,7 @@ from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from harness.client_routes import PAGE, QUERY, ROUTE, SEGMENT, fragment_route
 from .base import Validator, ValidationResult
+from . import effects as fx
 from . import route_candidates
 from .injection_targets import NAMED_PARAMETER_UNTESTED, tested_inputs
 from .route_candidates import Candidate
@@ -108,6 +109,7 @@ class DomXssValidator(Validator):
                        "dom-based cross-site scripting", "client-side xss",
                        "client side xss", "client-side cross-site scripting"}
     active = True  # drives a real browser -- gated by active_enabled
+    effects = frozenset({fx.READS, fx.USES_CREDENTIALS, fx.BROWSER})
 
     def __init__(self, *, timeout: float = 15.0, allowed_hosts: list[str] | None = None,
                  wait_ms: int = 1200, max_visits: int = 8, driver=None,

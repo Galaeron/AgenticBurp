@@ -52,6 +52,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin, urlparse, parse_qs, urlunparse
 
 from .base import Validator, ValidationResult
+from . import effects as fx
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 
 if TYPE_CHECKING:
@@ -519,6 +520,7 @@ class ApiSecurityValidator(Validator):
     finding_classes = {"api_security", "api security", "mass assignment", "mass_assignment",
                         "excessive data exposure", "unbounded resource consumption"}
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
 
     def __init__(self, timeout: float = 10.0, max_redirects: int = 0):
         self.run_context = None

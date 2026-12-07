@@ -67,6 +67,7 @@ from urllib.parse import quote, urlsplit, urlunsplit
 
 from harness.models import Finding, HttpExchange
 from .base import Validator, ValidationResult
+from . import effects as fx
 from .client_trust_validator import _discounts, _flat, _flatten, _json
 from .cross_identity_validator import _auth_signature, _object_lock
 # ARC-9: these helpers moved verbatim into sibling modules. The names below are what this
@@ -113,6 +114,7 @@ class BusinessFlowValidator(Validator):
     name = "business_flow"
     finding_classes = FINDING_CLASSES
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS, fx.BURST})
     mechanism_version = "1"
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, run_context=None,

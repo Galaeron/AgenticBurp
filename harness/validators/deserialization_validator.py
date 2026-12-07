@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from .base import Validator, ValidationResult
+from . import effects as fx
 
 if TYPE_CHECKING:
     from harness.models import Finding, HttpExchange
@@ -68,6 +69,7 @@ class DeserializationValidator(Validator):
     name = "deserialization_validator"
     finding_classes = {"deserialization", "insecure deserialization", "insecure_deserialization"}
     active = False  # pure local inspection of already-captured data, no network call
+    effects = frozenset({fx.SENDS_NOTHING})
 
     def __init__(self, timeout: float = 5.0, max_redirects: int = 0):
         self.timeout = timeout

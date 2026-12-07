@@ -44,6 +44,7 @@ from harness.control_outcome import CONTROL_HELD
 from harness.models import Finding, HttpExchange, request_body_is_placeholder
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult
+from . import effects as fx
 from harness.validators.sqlmap import _looks_like_json, _content_type_of
 
 # Canonical privilege/authority fields to inject. value = the privileged value.
@@ -130,6 +131,7 @@ class SequenceValidator(Validator):
                        "privilege escalation", "api_security", "api security",
                        "broken_access_control"}
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0):
         self.allowed_hosts = allowed_hosts or []

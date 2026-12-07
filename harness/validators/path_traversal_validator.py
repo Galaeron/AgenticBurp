@@ -34,6 +34,7 @@ from harness.categories import canonicalize
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked, ActionRiskTier
 from .base import Validator, ValidationResult
+from . import effects as fx
 from .injection_targets import (param_targets, mutate, replay_headers, select_targets, coverage_note,
                                 tested_inputs, NAMED_PARAMETER_UNTESTED)
 
@@ -119,6 +120,7 @@ class PathTraversalValidator(Validator):
     finding_classes = {"path_traversal", "path traversal", "directory traversal",
                        "lfi", "local file inclusion", "file inclusion"}
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
                  run_context=None):

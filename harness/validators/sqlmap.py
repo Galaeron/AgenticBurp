@@ -14,6 +14,7 @@ from harness.models import Finding, HttpExchange, TestPlan
 from harness.planner import exchange_fingerprint, plan_key_fingerprint
 from harness.categories import canonicalize
 from .base import TOOL_REPORTED, Validator, ValidationResult
+from . import effects as fx
 from harness.safety_gate import get_default_gate
 # ARC-9: these helpers moved verbatim into sibling modules. The names below are what this
 # module's own code reads, or what callers import from it.
@@ -52,6 +53,7 @@ class SqlmapValidator(Validator):
     name = "sqlmap"
     finding_classes = {"sqli", "sql injection"}
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS, fx.EXTERNAL_TOOL})
 
     def __init__(self, binary: str = "sqlmap", timeout_seconds: int = 90,
                  level: int = 1, risk: int = 1, container_image: str | None = None,

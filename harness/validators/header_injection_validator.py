@@ -22,6 +22,7 @@ from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
 import httpx
 
 from .base import Validator, ValidationResult
+from . import effects as fx
 
 if TYPE_CHECKING:
     from harness.models import Finding, HttpExchange
@@ -60,6 +61,7 @@ class HeaderInjectionValidator(Validator):
     finding_classes = {"header_injection", "header injection", "crlf injection", "crlf_injection",
                         "response splitting", "smtp header injection", "email header injection"}
     active = True
+    effects = frozenset({fx.READS})
 
     def __init__(self, timeout: float = 10.0, max_redirects: int = 0,
                  run_context=None, allowed_hosts: list[str] | None = None):

@@ -30,6 +30,7 @@ from urllib.parse import urlparse
 import httpx
 
 from .base import Validator, ValidationResult
+from . import effects as fx
 from .send_failures import SendFailures
 
 if TYPE_CHECKING:
@@ -96,6 +97,7 @@ class SubdomainTakeoverValidator(Validator):
     name = "subdomain_takeover_validator"
     finding_classes = {"subdomain_takeover", "subdomain takeover", "dangling dns", "dangling_dns"}
     active = True
+    effects = frozenset({fx.READS})
 
     def __init__(self, timeout: float = 15.0, max_redirects: int = 3,
                  run_context=None):

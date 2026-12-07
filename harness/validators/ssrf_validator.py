@@ -25,6 +25,7 @@ from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import SentAnswer, Validator, ValidationResult, artifact_id_of
+from . import effects as fx
 from .injection_targets import (param_targets, select_targets, coverage_note, tested_inputs,
                                 NAMED_PARAMETER_UNTESTED)
 from harness.validators.sqlmap import (_mutate_query_param, _mutate_json_param, _mutate_form_param,
@@ -112,6 +113,7 @@ class SsrfValidator(Validator):
     name = "ssrf"
     finding_classes = {"ssrf", "server_side_request_forgery"}
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS, fx.OUT_OF_BAND})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
                  collaborator=None, oob_callbacks_enabled: bool = True):

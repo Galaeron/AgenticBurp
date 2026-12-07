@@ -53,6 +53,7 @@ from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult
+from . import effects as fx
 from .injection_targets import replay_headers
 
 # Fields whose value the SERVER should own; a client-supplied one is the bug.
@@ -479,6 +480,7 @@ class ClientTrustValidator(Validator):
         "price_manipulation", "price manipulation", "logic_flaw", "logic flaw",
     }
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0):
         self.allowed_hosts = allowed_hosts or []

@@ -45,6 +45,7 @@ from harness.control_outcome import CONTROL_HELD
 from harness.models import Finding, HttpExchange
 from harness.run_observations import public_keys_in
 from .base import SentAnswer, Validator, ValidationResult
+from . import effects as fx
 
 _JWT_RE = re.compile(r"\b(eyJ[A-Za-z0-9_\-]+\.eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]*)\b")
 # Claims that, when present, we flip to an elevated value -- so a confirmed forge
@@ -259,6 +260,7 @@ class JwtForgeValidator(Validator):
     finding_classes = {"jwt", "algorithm_confusion", "jwt_algorithm_confusion",
                        "authentication_bypass", "broken_authentication", "weak_token"}
     active = True
+    effects = frozenset({fx.READS, fx.USES_CREDENTIALS})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
                  run_context=None):

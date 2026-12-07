@@ -43,6 +43,7 @@ from harness.control_outcome import CONTROL_HELD
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult
+from . import effects as fx
 from .injection_targets import replay_headers
 
 _NONCE = secrets.token_hex(6)
@@ -161,6 +162,7 @@ class FileUploadValidator(Validator):
     finding_classes = {"file_upload", "file upload", "arbitrary file upload",
                        "file upload vulnerability", "unrestricted file upload"}
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 15.0,
                  run_context=None):

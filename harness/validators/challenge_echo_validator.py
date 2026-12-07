@@ -46,6 +46,7 @@ from urllib.parse import urlsplit
 from harness import scope_lock
 from harness.models import Finding, HttpExchange
 from .base import Validator, ValidationResult
+from . import effects as fx
 
 _REJECTION = re.compile(r"\b(wrong|invalid|incorrect|failed|denied|mismatch|not match)", re.I)
 _ID_LIKE = re.compile(r"(?:^|_)id$|id$|uuid|token|nonce|csrf|key$", re.I)
@@ -145,6 +146,7 @@ class ChallengeEchoValidator(Validator):
         "anti-automation bypass", "anti_automation_bypass",
     }
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
                  confirm: bool = True, active_submit: bool = False, max_submissions: int = 4):
