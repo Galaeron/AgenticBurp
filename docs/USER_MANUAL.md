@@ -300,7 +300,9 @@ secrets and PII in captured traffic; it does not redact anything.
   `DELETE /engagement/{host}/evidence` wipe (also behind
   `server.enable_wipe_endpoint`) still acts on the current store only.
   Active file-upload / stored-XSS tests may **leave artifacts on the target** and
-  there is no automatic cleanup — track and remove them manually.
+  nothing removes them automatically. The run's change log (`<run_id>.changes.json`
+  beside the run manifest) lists every non-read request the target accepted; use it
+  to find and remove them by hand.
 
 ## 6. Building the Burp extension
 
