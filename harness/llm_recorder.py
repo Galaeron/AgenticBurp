@@ -62,6 +62,34 @@ from pathlib import Path
 
 log = logging.getLogger("harness.llm_recorder")
 
+
+def _is_windows() -> bool:
+    return os.name == "nt"
+
+
+def restrict_windows_acl(path, *, directory: bool) -> bool:
+    """O7: owner-only permissions on Windows, where chmod is skipped: inheritance removed
+    and full control granted to the current user only (`icacls <path> /inheritance:r
+    /grant:r "<user>:(OI)(CI)F"`; a file takes `<user>:F`). Best effort: a failure is
+    logged and returns False, and never blocks the recording or the run."""
+    import getpass
+    import subprocess
+    try:
+        user = os.environ.get("USERNAME") or getpass.getuser()
+        domain = os.environ.get("USERDOMAIN")
+        principal = f"{domain}\\{user}" if domain else user
+        grant = f"{principal}:(OI)(CI)F" if directory else f"{principal}:F"
+        done = subprocess.run(["icacls", str(path), "/inheritance:r", "/grant:r", grant],
+                              capture_output=True, text=True, timeout=15, check=False)
+        if done.returncode != 0:
+            log.warning("llm_recorder: owner-only ACL not set on %s (icacls exit %s: %s)", path,
+                        done.returncode, (done.stderr or done.stdout or "").strip()[:200])
+            return False
+        return True
+    except Exception as exc:   # icacls missing, timeout, no user name: never fatal
+        log.warning("llm_recorder: owner-only ACL not set on %s (%s)", path, type(exc).__name__)
+        return False
+
 RECORD_VERSION = 1
 DEFAULTS = {
     "enabled": False,
@@ -448,6 +476,7 @@ class Recorder:
             _, old = self._files.popitem()
             with contextlib.suppress(Exception):
                 old.close()
+        new_dir = not path.parent.is_dir()
         if in_engagement:
             # Only the llm-recordings/ folder is created: the engagement directory
             # itself (claimed by the store, with its manifest) must already exist.
@@ -456,8 +485,15 @@ class Recorder:
                 path.parent.chmod(0o700)
         else:
             path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        new_file = not path.exists()
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
         handle = self._files[file_key] = os.fdopen(fd, "a", encoding="utf-8")
+        if _is_windows():
+            # O7 (owner question 51): chmod is no boundary on Windows; owner-only ACLs.
+            if new_dir or in_engagement:
+                restrict_windows_acl(path.parent, directory=True)
+            if new_file:
+                restrict_windows_acl(path, directory=False)
         return handle
 
     def release_directory(self, directory: Path) -> None:
