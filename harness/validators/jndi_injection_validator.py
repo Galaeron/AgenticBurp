@@ -112,7 +112,34 @@ def ldap_unavailable_reason(settings) -> str:
     if host not in _LOOPBACK and not getattr(settings, "ldap_port", 0):
         return ("an external collaborator needs an explicit collaborator.ldap_port for the "
                 "LDAP detection listener")
-    return ""
+    return ldap_unapproved_reason(settings)
+
+
+def ldap_unapproved_reason(settings) -> str:
+    """O7 (owner question 50): why an external collaborator's LDAP endpoint is outside its
+    approval, or ''. The approval record (collaborator.approved_ldap_endpoint) must name
+    exactly ldap://<advertise_host>:<ldap_port>; a loopback collaborator needs none, as
+    it needs no approved_origin."""
+    host = (getattr(settings, "advertise_host", "") or "").lower()
+    port = getattr(settings, "ldap_port", 0)
+    if settings is None or host in _LOOPBACK or not port:
+        return ""
+    endpoint = f"ldap://{host}:{port}"
+    approved = (getattr(settings, "approved_ldap_endpoint", "") or "").lower()
+    if approved == endpoint:
+        return ""
+    return (f"the collaborator LDAP endpoint {endpoint} is not in the approval "
+            f"(collaborator.approved_ldap_endpoint is {approved or 'unset'}); no LDAP lookup was sent")
+
+
+def ldap_scope_guardrail(settings):
+    """The `scope` guardrail of an unapproved LDAP endpoint, or None."""
+    why = ldap_unapproved_reason(settings)
+    if not why:
+        return None
+    return guardrails.make("scope", setting="collaborator.approved_ldap_endpoint", reason=why,
+                           consequence="lets the JNDI leg send LDAP lookups that make the target "
+                                       "connect to this collaborator port")
 
 
 def callback_unavailable_reason(*, oob_enabled: bool, advertise_host: str | None,
@@ -240,8 +267,10 @@ class JndiInjectionValidator(Validator):
                 consequence="opens the DNS/LDAP detection listeners and sends lookups that make "
                             "the target call them"))
         endpoints, skipped = self._endpoints(collab)
+        ldap_held = ("ldap" in self.modes and "ldap" not in endpoints
+                     and ldap_scope_guardrail(getattr(collab, "settings", None))) or None
         if not endpoints:
-            return self._unavailable("; ".join(skipped))
+            return self._unavailable("; ".join(skipped), ldap_held)
 
         method = (exchange.method or "GET").upper()
         base_headers = replay_headers(exchange)
@@ -381,7 +410,8 @@ class JndiInjectionValidator(Validator):
                         f"but a configured mode did not run ({'; '.join(skipped)}); not a "
                         f"negative result",
                 evidence=f"Placed a detection-only lookup ({', '.join(endpoints)}) in "
-                         f"{len(points)} point(s); no attempt token was recorded.")
+                         f"{len(points)} point(s); no attempt token was recorded.",
+                guardrail=ldap_held.to_dict() if ldap_held else None)
         unavailable = _collab.unavailable_result(collab, exchange.url, self.name, VULN_CLASS)
         if unavailable is not None:
             return unavailable

@@ -1173,7 +1173,9 @@ validators:
     # defaults): the collaborator then binds a detection-only TCP listener that records
     # the token and answers bind success + searchResDone(noSuchObject), never an entry
     # or referral. It doubles the probes per point. An external collaborator also needs
-    # collaborator.ldap_port (the HTTP listener holds collaborator.port).
+    # collaborator.ldap_port (the HTTP listener holds collaborator.port) and the approval
+    # must name that endpoint: collaborator.approved_ldap_endpoint: ldap://<advertise_host>:<ldap_port>
+    # (else no LDAP lookup is sent and the run reports a `scope` guardrail).
     modes: [dns]
   # SSTI leg: injects a nonce-wrapped arithmetic expression and confirms on the
   # evaluated product in the response (proves template evaluation, not RCE).

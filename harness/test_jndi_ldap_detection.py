@@ -402,6 +402,77 @@ class LdapReadinessTests(_Standalone):
                 jndi.normalize_modes(bad)
 
 
+class LdapApprovalTests(_Standalone):
+    """O7 (owner question 50): the approval record names the LDAP endpoint too. An external
+    collaborator whose LDAP port is not in the approval sends no LDAP lookup and reports a
+    `scope` guardrail; an approved one runs; a run without the ldap mode is unchanged."""
+
+    def _external(self, *, approve: str | None = "same"):
+        port, lport = free_port(), free_port()
+        approved = f"ldap://host.docker.internal:{lport}" if approve == "same" else (approve or "")
+        settings = collaborator.Settings(bind_host="127.0.0.1", advertise_host="host.docker.internal",
+                                         port=port, approved_origin=f"http://host.docker.internal:{port}",
+                                         ldap_port=lport, approved_ldap_endpoint=approved)
+        listener = collaborator.Collaborator(settings=settings)
+        self.addCleanup(listener.stop)
+        return listener, lport
+
+    def ldap_sent(self):
+        return [v for v in self._sent_values(None) if "ldap" in v.lower()]
+
+    def test_the_approval_record_names_the_ldap_endpoint(self):
+        listener, lport = self._external()
+        self.assertEqual(listener.settings.approved_endpoints(),
+                         [listener.settings.approved_origin, f"ldap://host.docker.internal:{lport}"])
+        self.assertEqual(listener.settings.ldap_endpoint_url, f"ldap://host.docker.internal:{lport}")
+        with patch.dict(os.environ, {"AGENTICVIBE_OOB_APPROVED_LDAP_ENDPOINT": "ldap://h:389"}):
+            self.assertEqual(collaborator.Settings.load({}).approved_ldap_endpoint, "ldap://h:389")
+        for bad in ("http://h:389", "ldap://h", "ldap://h:389/x"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                collaborator.Settings(approved_ldap_endpoint=bad).validate()
+
+    def test_an_approved_ldap_port_sends_ldap_lookups(self):
+        listener, lport = self._external()
+        self.assertEqual(jndi.ldap_unavailable_reason(listener.settings), "")
+        result, target = self._run(lambda *a: (200, "{}"), listener=listener)
+        self.assertEqual(len(target.seen), 20, "dns and ldap both ran")
+        self.assertTrue(self.ldap_sent())
+        self.assertTrue(any(f"host.docker.internal:{lport}/" in v for v in self.ldap_sent()))
+        self.assertIsNone(result.guardrail)
+
+    def test_an_unapproved_ldap_port_sends_no_ldap_lookup_and_reports_scope(self):
+        listener, lport = self._external(approve="ldap://host.docker.internal:1")
+        result, target = self._run(lambda *a: (200, "{}"), listener=listener)
+        self.assertEqual(result.status, "inconclusive", result.summary)
+        self.assertEqual(len(target.seen), 10, "only the dns mode ran")
+        self.assertEqual(self.ldap_sent(), [])
+        self.assertIsNone(listener._ldap, "the LDAP listener is never bound")
+        self.assertEqual(result.guardrail["code"], "scope")
+        self.assertEqual(result.guardrail["setting"], "collaborator.approved_ldap_endpoint")
+        self.assertIn(f"ldap://host.docker.internal:{lport} is not in the approval", result.guardrail["reason"])
+        self.assertIn("not in the approval", result.summary)
+
+    def test_an_unset_approval_with_ldap_only_sends_nothing(self):
+        listener, _ = self._external(approve=None)
+        result, target = self._run(lambda *a: (200, "{}"), listener=listener, modes=["ldap"])
+        self.assertEqual(target.seen, [])
+        self.assertIn("approved_ldap_endpoint is unset", result.summary)
+        self.assertEqual(result.guardrail["code"], "scope")
+        self.assertIn("not in the approval", jndi.readiness_reason(
+            oob_enabled=True, settings=listener.settings, target_url="http://127.0.0.1/", modes=["ldap"]))
+
+    def test_no_ldap_mode_is_unchanged(self):
+        listener, _ = self._external(approve=None)
+        result, target = self._run(lambda *a: (200, "{}"), listener=listener, modes=["dns"])
+        self.assertEqual(len(target.seen), 10)
+        self.assertEqual(self.ldap_sent(), [])
+        self.assertIsNone(result.guardrail)
+        self.assertNotIn("approval", result.summary)
+
+    def test_loopback_needs_no_ldap_approval(self):
+        self.assertEqual(jndi.ldap_unavailable_reason(collaborator.Settings(ldap_port=3899)), "")
+
+
 class LdapRegistryTests(unittest.TestCase):
     def setUp(self):
         env = patch.dict(os.environ, {k: v for k, v in os.environ.items()
@@ -442,7 +513,9 @@ class LdapRegistryTests(unittest.TestCase):
         port = free_port()
         external = {"bind_host": "127.0.0.1", "advertise_host": "host.docker.internal",
                     "port": port, "approved_origin": f"http://host.docker.internal:{port}"}
-        ready = self._registry({"modes": ["ldap"]}, external | {"ldap_port": free_port()})
+        lport = free_port()
+        ready = self._registry({"modes": ["ldap"]}, external | {
+            "ldap_port": lport, "approved_ldap_endpoint": f"ldap://host.docker.internal:{lport}"})
         self.assertEqual(ready.capability_for_check(check, _ex("http://127.0.0.1/x"))["status"],
                          "ready")
         missing = self._registry({"modes": ["ldap"]}, external)
