@@ -566,6 +566,11 @@ class TargetTransport:
             #     configured rate binds the target however many callers send. Each
             #     redirect hop is paced. A spent budget is refused at once, unpaced.
             if getattr(ctx.budget, "remaining", None) != 0:
+                # VG-4: wait out this origin's 429/503 park (off unless
+                # throttle.adaptive.enabled). Never resends the refused request.
+                if not global_throttle.is_unpaced():
+                    from harness import adaptive_pacing
+                    await adaptive_pacing.pause(ScopePolicy.origin_of(url), ctx.cancel)
                 await global_throttle.acquire_origin(ScopePolicy.origin_of(url),
                                                      capability=capability)
                 if ctx.cancel.cancelled and not allow_cancelled_cleanup:
@@ -618,6 +623,11 @@ class TargetTransport:
             self.sent_count += 1
             for counter in _ambient_send_counters.get():
                 counter[0] += 1
+            if not global_throttle.is_unpaced():
+                from harness import adaptive_pacing
+                if adaptive_pacing.pacer.enabled:   # disabled: resp is not even read
+                    adaptive_pacing.pacer.observe(ScopePolicy.origin_of(url), resp.status_code,
+                                                  resp.headers.get("retry-after"))
             ctx.health.route_observed(route_key, resp.status_code,
                                       int(transport_cfg.get("route_5xx_threshold", 8)))
             if capability != _HEALTH_CAPABILITY and ctx.server_errors is not None:

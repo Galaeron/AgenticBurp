@@ -1,0 +1,133 @@
+"""VG-4: park an origin after it answers 429/503, honouring Retry-After.
+
+When enabled, the transport (`TargetTransport._execute` in run_context.py) waits
+out an origin's park before its next send to that origin. A 429 or 503 parks the
+origin for the `Retry-After` value when it parses (delta-seconds or an HTTP
+date), otherwise for an exponential back-off over that origin's consecutive
+429/503 answers; every park is clamped to `[0, max_park_s]`.
+
+It never resends the refused request (an owner decision): the caller still sees
+the 429/503. 500, 502 and 504 are not distress here, because payloads cause them.
+
+Off by default (`throttle.adaptive.enabled: false` in config.yaml).
+"""
+from __future__ import annotations
+
+import asyncio
+import email.utils
+import threading
+import time
+from datetime import datetime, timezone
+
+_DISTRESS = frozenset({429, 503})
+
+# Patched by tests; the transport's pause goes through this alias.
+_sleep = asyncio.sleep
+
+
+def _parse_retry_after(value: str | None) -> float | None:
+    """Seconds named by a Retry-After value, or None if it does not parse."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if not text:
+        return None
+    if text.isdigit():
+        return float(int(text))
+    try:
+        when = email.utils.parsedate_to_datetime(text)
+    except (TypeError, ValueError, IndexError, OverflowError):
+        return None
+    if when is None:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return (when - datetime.now(timezone.utc)).total_seconds()
+
+
+class OriginPacer:
+    """Per-origin park state. Shared by every event loop, so the dict is guarded
+    by a threading lock that is never held across an await."""
+
+    def __init__(self, *, enabled: bool = False, max_park_s: float = 30.0,
+                 default_park_s: float = 2.0, clock=time.monotonic):
+        self.enabled = bool(enabled)
+        self.max_park_s = max(0.0, float(max_park_s))
+        self.default_park_s = max(0.0, float(default_park_s))
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._until: dict[str, float] = {}
+        self._streak: dict[str, int] = {}
+        self._parks = 0
+        self._total_park_s = 0.0
+        self._max_park_s_seen = 0.0
+
+    def observe(self, origin: str, status: int, retry_after: str | None) -> float:
+        """Record an answer from `origin`; return the park it started (0.0 if none)."""
+        if not self.enabled or not origin:
+            return 0.0
+        with self._lock:
+            if status not in _DISTRESS:
+                self._streak.pop(origin, None)
+                return 0.0
+            streak = self._streak.get(origin, 0) + 1
+            self._streak[origin] = streak
+            park = _parse_retry_after(retry_after)
+            if park is None:
+                park = self.default_park_s * 2 ** (streak - 1)
+            park = min(max(park, 0.0), self.max_park_s)
+            until = self._clock() + park
+            self._until[origin] = max(self._until.get(origin, 0.0), until)
+            if park > 0.0:
+                self._parks += 1
+                self._total_park_s += park
+                self._max_park_s_seen = max(self._max_park_s_seen, park)
+            return park
+
+    def wait_for(self, origin: str) -> float:
+        """Seconds until `origin`'s park ends; 0.0 if not parked or disabled."""
+        if not self.enabled or not origin:
+            return 0.0
+        with self._lock:
+            until = self._until.get(origin)
+            if until is None:
+                return 0.0
+            remaining = until - self._clock()
+            if remaining <= 0.0:
+                self._until.pop(origin, None)
+                return 0.0
+            return remaining
+
+    def stats(self) -> dict:
+        with self._lock:
+            return {"enabled": self.enabled, "parks": self._parks,
+                    "total_park_s": self._total_park_s,
+                    "max_park_s_seen": self._max_park_s_seen}
+
+
+pacer = OriginPacer()
+
+
+def configure(cfg: dict) -> None:
+    """Replace the module pacer from `{"enabled", "max_park_seconds",
+    "default_park_seconds"}`; an empty dict means disabled."""
+    global pacer
+    cfg = cfg or {}
+    pacer = OriginPacer(enabled=bool(cfg.get("enabled", False)),
+                        max_park_s=float(cfg.get("max_park_seconds", 30.0)),
+                        default_park_s=float(cfg.get("default_park_seconds", 2.0)))
+
+
+async def pause(origin: str, cancel) -> float:
+    """Sleep out `origin`'s park in slices of at most 1 s, stopping early when
+    `cancel.cancelled` is set. Returns the seconds slept."""
+    remaining = pacer.wait_for(origin)
+    slept = 0.0
+    while remaining > 0.0:
+        if cancel is not None and getattr(cancel, "cancelled", False):
+            break
+        step = min(1.0, remaining)
+        await _sleep(step)
+        slept += step
+        remaining -= step
+    return slept

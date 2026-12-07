@@ -68,6 +68,11 @@ def unpaced():
         _UNPACED.reset(token)
 
 
+def is_unpaced() -> bool:
+    """True inside `unpaced()`: sends here skip origin pacing (VG-4 parks too)."""
+    return _UNPACED.get()
+
+
 @dataclass
 class _ThrottleStats:
     acquired: int = 0

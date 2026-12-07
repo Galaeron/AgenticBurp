@@ -285,6 +285,8 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         from harness import global_throttle
         _throttle_cfg = config.get("throttle", {}) or {}
         global_throttle.configure(_throttle_cfg.get("max_requests_per_second", 0))
+        from harness import adaptive_pacing
+        adaptive_pacing.configure(_throttle_cfg.get("adaptive") or {})
 
         # Initialize validator registry
         self.validator_registry = ValidatorRegistry(config)
