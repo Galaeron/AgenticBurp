@@ -173,7 +173,8 @@ class _AnyVerbLoopback:
 
 
 class ChainLegRoutingTests(unittest.TestCase):
-    def _run(self, vc: str, method: str, path: str, *, body: str = "", ctype: str = ""):
+    def _run(self, vc: str, method: str, path: str, *, body: str = "", ctype: str = "",
+             cross_identity: dict | None = None):
         server = _AnyVerbLoopback()
         self.addCleanup(server.close)
         base = server.origin + "/"
@@ -202,9 +203,15 @@ class ChainLegRoutingTests(unittest.TestCase):
         idor = AsyncMock(return_value=_skip("idor_read"))
         auth = AsyncMock(return_value=_skip("auth_sequence"))
         probe = AsyncMock(side_effect=RuntimeError("stub: probe reached"))
-        orch = Orchestrator(_chain_config())
+        config = _chain_config()
+        if cross_identity:
+            config.setdefault("validators", {}).setdefault("cross_identity", {}).update(cross_identity)
+        orch = Orchestrator(config)
         orch.allowed_hosts = ["127.0.0.1"]
+        notes = []
         with patch.object(engagement_builder, "build_engagement", new=build), \
+                patch("harness.run_handoff.note_guardrail",
+                      side_effect=lambda *a, **k: notes.append(k)), \
                 patch.object(worklist_investigator, "investigate_worklist", new=investigate), \
                 chain_patch("review_captured_exchanges",
                       new=AsyncMock(return_value=0)), \
@@ -219,6 +226,7 @@ class ChainLegRoutingTests(unittest.TestCase):
             asyncio.run(orch.investigate_engagement(
                 base, [RoleSession("anonymous", {})], max_nodes=1, max_chain_rounds=0,
                 discovery_max_probes=1))
+        self.guardrail_notes = notes
         return label, {"xval": xval, "idor": idor, "auth": auth, "probe": probe}, server.requests
 
     def test_login_post_broken_auth_reaches_auth_sequence(self):
@@ -247,6 +255,22 @@ class ChainLegRoutingTests(unittest.TestCase):
         label, legs, _ = self._run("idor", "GET", "/rest/basket/7")
         self.assertTrue(legs["xval"].await_count >= 1)
         self.assertNotIn("leg_disposition", label)
+
+    def test_auto_arm_false_holds_the_finding_driven_cross_identity_run(self):
+        """Owner answer 5: auto_arm false holds this path too; the switch is named."""
+        label, legs, _ = self._run("idor", "GET", "/rest/basket/7",
+                                   cross_identity={"auto_arm": False})
+        self.assertEqual(legs["xval"].await_count, 0)
+        self.assertFalse(label.get("confirmed"))
+        settings = [n["guardrail"]["setting"] for n in self.guardrail_notes if n.get("guardrail")]
+        self.assertIn("validators.cross_identity.auto_arm", settings)
+        # Controls: enabled true (explicit opt-in) and auto_arm true both still run it.
+        for cfg in ({"auto_arm": False, "enabled": True}, {"auto_arm": True}):
+            label, legs, _ = self._run("idor", "GET", "/rest/basket/7", cross_identity=cfg)
+            self.assertTrue(legs["xval"].await_count >= 1, cfg)
+            self.assertNotIn("validators.cross_identity.auto_arm",
+                             [n["guardrail"]["setting"] for n in self.guardrail_notes
+                              if n.get("guardrail")], cfg)
 
     def test_exposed_admin_config_reaches_missing_auth_probe(self):
         label, legs, _ = self._run("Exposed Administrative Configuration Data", "GET",

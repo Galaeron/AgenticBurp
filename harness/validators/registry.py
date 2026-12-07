@@ -16,6 +16,7 @@ from .websocket_validator import WebsocketValidator
 from .race_condition_validator import RaceConditionValidator
 from .deserialization_validator import DeserializationValidator
 from .deserialization_oob_validator import DeserializationOobValidator
+from .jndi_injection_validator import JndiInjectionValidator
 from .browser_xss_validator import BrowserXssValidator
 from .cross_identity_validator import CrossIdentityValidator
 from .jwt_forge_validator import JwtForgeValidator
@@ -29,6 +30,7 @@ from .sequence_validator import SequenceValidator
 from .auth_sequence_validator import AuthSequenceValidator
 from .challenge_echo_validator import ChallengeEchoValidator
 from .password_change_validator import PasswordChangeSessionValidator
+from .saml_signature_validator import SamlSignatureValidator
 from .stored_xss_validator import StoredXssValidator
 from .verb_tamper_validator import VerbTamperValidator
 from .csrf_validator import CsrfValidator
@@ -44,6 +46,10 @@ from .security_headers_validator import SecurityHeadersValidator
 from .error_handling_validator import ErrorHandlingValidator
 from .content_exposure_validator import ContentExposureValidator
 from .write_integrity_validator import WriteIntegrityValidator
+from .prototype_pollution_validator import PrototypePollutionValidator
+from .authz_reads_validator import AuthzReadsValidator
+from .authz_id_variants import settings as authz_settings, variants_settings
+from .query_injection_validator import QueryInjectionValidator
 from harness.safety_gate import get_default_gate, record_active_enabled, reset_default_gate
 
 log = logging.getLogger(__name__)
@@ -53,8 +59,31 @@ log = logging.getLogger(__name__)
 # (volatile_params.is_polling_transport). Matches planner.POLLING_EXCLUDED_CAPABILITIES.
 POLLING_EXCLUDED_VALIDATORS = frozenset({
     "sqlmap", "nosql", "command_injection", "ssti", "xxe", "header_injection_validator",
-    "path_traversal", "open_redirect", "stored_xss", "csrf",
+    "path_traversal", "open_redirect", "stored_xss", "csrf", "query_injection",
 })
+
+
+def _disabled_setting(registry, family: str) -> str:
+    """The config key that names `family` off, or "" (not registered: not a guardrail)."""
+    if not registry.enabled:
+        return "validators.enabled"
+    if family == "cross_identity" and _xid_held(registry):
+        return "validators.cross_identity.auto_arm"
+    return f"validators.{family}.enabled" if family in getattr(registry, "_disabled_capabilities", ()) else ""
+
+
+def _xid_held(registry) -> bool:
+    """O1: cross_identity not registered and its W-12 auto-arm switched off."""
+    return not getattr(registry, "_xid_auto_arm", True) and "cross_identity" not in registry.validators
+
+
+def _readiness_guardrail(registry, decision: dict, check, run_context) -> dict | None:
+    """G1: the guardrail behind a disabled / policy_denied readiness decision (None if none)."""
+    from harness import guardrails
+    gate = getattr(run_context, "gate", None) or get_default_gate()
+    found = guardrails.from_readiness(decision, check, gate_config=getattr(gate, "config", None),
+                                      disabled_setting=_disabled_setting(registry, check.confirmation))
+    return found.to_dict() if found else None
 
 
 class ValidatorRegistry:
@@ -237,6 +266,26 @@ class ValidatorRegistry:
             from .idor_read_validator import IdorReadValidator
             self.validators["idor_read"] = IdorReadValidator(
                 allowed_hosts=_allowed, timeout=float(idor_cfg.get("timeout", 10.0)))
+            # authz-reads check 3: duplicated / retyped query ids (off by default).
+            self.validators["idor_read"].authz_variants = variants_settings(cfg)
+        # authz-reads-20261201: header identity trust, hidden owner filters and
+        # expansion parameters on a run identity's own GET reads, judged by who owns
+        # what comes back. Off by default (validators.authz_reads.enabled); active.
+        ar_cfg = authz_settings(cfg)
+        if ar_cfg.get("enabled") is True:
+            self.validators["authz_reads"] = AuthzReadsValidator(
+                allowed_hosts=_allowed, timeout=float(ar_cfg.get("timeout", 10.0)),
+                config=ar_cfg)
+        # graphql-authz-20261201 (WSTG-APIT-99): cross-identity replay, id swap and alias
+        # batch on captured GraphQL queries. Off by default (validators.graphql_authz.
+        # enabled); a POSTed query also needs query_as_read or allow_mutating_replay.
+        from .graphql_authz_validator import settings as graphql_settings
+        gq_cfg = graphql_settings(cfg)
+        if gq_cfg.get("enabled") is True:
+            from .graphql_authz_validator import GraphQLAuthzValidator
+            self.validators["graphql_authz"] = GraphQLAuthzValidator(
+                allowed_hosts=_allowed, timeout=float(gq_cfg.get("timeout", 10.0)),
+                config=gq_cfg)
         # Path-traversal leg -- reads a canonical system file via a traversal payload. Active.
         pt_cfg = cfg.get("path_traversal", {})
         if pt_cfg.get("enabled", True):
@@ -251,9 +300,14 @@ class ValidatorRegistry:
         # privilege escalation the single-shot echo check misses). Active; the write
         # is mutating, so it also needs allow_mutating_replay.
         seq_cfg = cfg.get("sequence", {})
+        # validators.encoding_parity.enabled (off by default): sequence, write_integrity and
+        # client_trust retry a refused write in another body encoding (encoding_parity.py).
+        from .encoding_parity import enabled as _parity_enabled
+        _encoding_parity = _parity_enabled(cfg)
         if seq_cfg.get("enabled", True):
             self.validators["sequence"] = SequenceValidator(
-                allowed_hosts=_allowed, timeout=float(seq_cfg.get("timeout", 10.0)))
+                allowed_hosts=_allowed, timeout=float(seq_cfg.get("timeout", 10.0)),
+                encoding_parity=_encoding_parity)
         # Active deserialization leg -- Python-pickle OOB beacon (benign loopback
         # fetch proving code execution). Active; executes code, so self-gated on
         # allow_mutating_replay. Distinct from the passive format-fingerprint
@@ -262,6 +316,19 @@ class ValidatorRegistry:
         if deser_oob_cfg.get("enabled", True):
             self.validators["deserialization_oob"] = DeserializationOobValidator(
                 allowed_hosts=_allowed, timeout=float(deser_oob_cfg.get("timeout", 10.0)), collaborator=self.collaborator)
+        # JNDI lookup injection (Log4Shell class, CWE-917): a DNS-only lookup (plus the
+        # opt-in detection-only `ldap` mode) of a per-attempt collaborator token in logged
+        # headers and parameters, with an inert held control. Active; needs a listener
+        # the target reaches.
+        jndi_cfg = cfg.get("jndi_injection", {})
+        if jndi_cfg.get("enabled", True):
+            self.validators["jndi_injection"] = JndiInjectionValidator(
+                allowed_hosts=_allowed, timeout=float(jndi_cfg.get("timeout", 10.0)),
+                collaborator=self.collaborator,
+                oob_callbacks_enabled=bool(cfg.get("oob_callbacks_enabled", True)),
+                max_headers=int(jndi_cfg.get("max_headers", 4)),
+                max_params=int(jndi_cfg.get("max_params", 4)),
+                modes=jndi_cfg.get("modes", ["dns"]))
         # Auth-mechanism legs -- session fixation / weak-password / username enum
         # multi-request flows. Active; POST sends need allow_mutating_replay.
         auth_cfg = cfg.get("auth_sequence", {})
@@ -284,6 +351,14 @@ class ValidatorRegistry:
         if pc_cfg.get("enabled", True):
             self.validators["password_change_session"] = PasswordChangeSessionValidator(
                 allowed_hosts=_allowed, timeout=float(pc_cfg.get("timeout", 10.0)))
+        # SAML signature acceptance (WSTG-ATHN-12, CWE-347): the captured ACS post's
+        # assertion unsigned / altered, judged by an authenticated read against the
+        # original (must log in) and a broken one (must not). ACS posts are POSTs:
+        # allow_mutating_replay and mutating_ceiling_by_check.saml_signature >= 4.
+        saml_cfg = cfg.get("saml_signature", {})
+        if saml_cfg.get("enabled", True):
+            self.validators["saml_signature"] = SamlSignatureValidator(
+                allowed_hosts=_allowed, timeout=float(saml_cfg.get("timeout", 10.0)))
         # Stored/second-order XSS leg -- plant via a write, confirm on an
         # independent HTML render. Active; mutating plant needs allow_mutating_replay.
         sxss_cfg = cfg.get("stored_xss", {})
@@ -314,6 +389,16 @@ class ValidatorRegistry:
         if nosql_cfg.get("enabled", True):
             self.validators["nosql"] = NosqlValidator(
                 allowed_hosts=_allowed, timeout=float(nosql_cfg.get("timeout", 10.0)))
+        # Query-language injection (JSONPath, XPath, OData, LDAP, Lucene, Cypher): a
+        # balanced true/false matrix per scalar input, judged on record identities,
+        # with a syntax-inert twin as the held control. Active; GET/HEAD query inputs,
+        # a POST search body only under allow_mutating_replay.
+        qli_cfg = cfg.get("query_injection", {})
+        if qli_cfg.get("enabled", True):
+            self.validators["query_injection"] = QueryInjectionValidator(
+                allowed_hosts=_allowed, timeout=float(qli_cfg.get("timeout", 10.0)),
+                max_sends_per_input=int(qli_cfg.get("max_sends_per_input", 24)),
+                max_inputs=int(qli_cfg.get("max_inputs", 3)))
         # File-upload extension bypass -- uploads a benign .html file and checks
         # if it is stored and retrievable. Active; the upload is mutating.
         fu_cfg = cfg.get("file_upload", {})
@@ -326,7 +411,8 @@ class ValidatorRegistry:
         ct_cfg = cfg.get("client_trust", {})
         if ct_cfg.get("enabled", True):
             self.validators["client_trust"] = ClientTrustValidator(
-                allowed_hosts=_allowed, timeout=float(ct_cfg.get("timeout", 10.0)))
+                allowed_hosts=_allowed, timeout=float(ct_cfg.get("timeout", 10.0)),
+                encoding_parity=_encoding_parity)
         # Rate-limit / lockout absence -- replays the captured auth request N times
         # (safe subset: unchanged, valid creds) via authorize_burst and confirms no
         # 429/lockout after min_attempts. Active; gated by max_burst_size + mutating.
@@ -361,7 +447,17 @@ class ValidatorRegistry:
             from harness.config_schema import parse_validators_flags
             self.validators["write_integrity"] = WriteIntegrityValidator(
                 allowed_hosts=_allowed, restore_routes=wi_cfg.get("restore_routes") or (),
-                allow_writes=parse_validators_flags(cfg)["allow_mutating_replay"])
+                allow_writes=parse_validators_flags(cfg)["allow_mutating_replay"],
+                encoding_parity=_encoding_parity)
+        # Server-side prototype pollution (CWE-1321): one formatting-only probe
+        # property, set back in the same attempt, through __proto__ then
+        # constructor.prototype. A write: allow_mutating_replay and
+        # mutating_ceiling_by_check.prototype_pollution >= 5 (control, then a probe
+        # and a revert per shape).
+        pp_cfg = cfg.get("prototype_pollution", {})
+        if pp_cfg.get("enabled", True):
+            self.validators["prototype_pollution"] = PrototypePollutionValidator(
+                allowed_hosts=_allowed, timeout=float(pp_cfg.get("timeout", 10.0)))
         # R11-7 business flows -- checkout tamper, coupon misuse, 2FA disable without
         # step-up, replayed from the run's own captured flow on run-owned identities.
         # Sends nothing unless allow_mutating_replay, active_enabled and an explicit
@@ -378,6 +474,59 @@ class ValidatorRegistry:
                 race_copies=int(bf_cfg.get("race_copies", 2) or 2),
                 max_variants=int(bf_cfg.get("max_variants", 2) or 2),
                 allow_writes=parse_validators_flags(cfg)["allow_mutating_replay"])
+        # Email / account identity drift (WSTG-IDNT-02, CWE-289) on run-owned identities:
+        # login lookups with address variants, then registration collisions. Off by
+        # default; registrations also need allow_mutating_replay, an explicit
+        # mutating_ceiling_by_check.identity_drift >= 2 and the domain in mail_domains.
+        idd_cfg = cfg.get("identity_drift", {}) or {}
+        if idd_cfg.get("enabled", False) is True:
+            from .identity_drift_validator import IdentityDriftValidator, MAX_VARIANTS_DEFAULT
+            self.validators["identity_drift"] = IdentityDriftValidator(
+                allowed_hosts=_allowed, mail_domains=idd_cfg.get("mail_domains") or (),
+                max_variants=int(idd_cfg.get("max_variants", MAX_VARIANTS_DEFAULT)
+                                 or MAX_VARIANTS_DEFAULT))
+        # race-unique-otc-20261201 (R2): a unique create sent N times at once with one
+        # fresh value, behind a sequential-duplicate control, every object deleted and
+        # verified gone (write_integrity's restore rules). Off by default; writes.
+        ur_cfg = cfg.get("uniqueness_race", {}) or {}
+        if ur_cfg.get("enabled", False) is True:
+            from harness.config_schema import parse_validators_flags
+            from .uniqueness_race_validator import BURST_DEFAULT as _UR_BURST, UniquenessRaceValidator
+            self.validators["uniqueness_race"] = UniquenessRaceValidator(
+                allowed_hosts=_allowed,
+                restore_routes=(cfg.get("write_integrity", {}) or {}).get("restore_routes") or (),
+                allow_writes=parse_validators_flags(cfg)["allow_mutating_replay"],
+                mail_domains=ur_cfg.get("mail_domains") or (),
+                burst_size=int(ur_cfg.get("burst_size", _UR_BURST) or _UR_BURST))
+        # race-unique-otc-20261201 (R3): TOTP code reuse and rotated refresh-token reuse on a
+        # run-owned identity's declared login. Off by default; logins are POSTs.
+        otc_cfg = cfg.get("one_time_credential", {}) or {}
+        if otc_cfg.get("enabled", False) is True:
+            from .one_time_credential_validator import BURST_DEFAULT as _OTC_BURST, OneTimeCredentialValidator
+            self.validators["one_time_credential"] = OneTimeCredentialValidator(
+                allowed_hosts=_allowed, burst_size=int(otc_cfg.get("burst_size", _OTC_BURST) or _OTC_BURST),
+                totp_step=int(otc_cfg.get("totp_step", 30) or 30),
+                totp_margin=float(otc_cfg.get("totp_margin_seconds", 5.0)),
+                read_path=str(otc_cfg.get("read_path") or ""))
+        # workflow-misuse-20261201 (AV-BUSL-WORKFLOW-01, CWE-841): skip, repeat and
+        # switch-principal variants of declared workflows that carry a misuse block. Off by
+        # default. It runs from the engagement's legs stage (run_declared_misuse), never on
+        # a captured exchange; this entry only names the leg (applies() is always False).
+        wm_cfg = cfg.get("workflow_misuse", {}) or {}
+        if wm_cfg.get("enabled", False) is True:
+            from .workflow_misuse_validator import WorkflowMisuseValidator
+            self.validators["workflow_misuse"] = WorkflowMisuseValidator(allowed_hosts=_allowed)
+
+        # optimistic-lock-20261201 (AV-BUSL-LOCK-01, CWE-362): a captured PUT/PATCH that
+        # carries a version token (If-Match, or a version field) is re-sent with a stale
+        # version behind a positive control, then restored. Off by default; also needs
+        # active_enabled, allow_mutating_replay and mutating_ceiling_by_check.optimistic_lock >= 3.
+        ol_cfg = cfg.get("optimistic_lock", {}) or {}
+        if ol_cfg.get("enabled", False) is True:
+            from .optimistic_lock_validator import OptimisticLockValidator
+            self.validators["optimistic_lock"] = OptimisticLockValidator(
+                allowed_hosts=_allowed,
+                token_required_paths=ol_cfg.get("token_required_paths") or ())
 
         # DOM-based XSS leg -- drives a real browser with the payload in the URL
         # FRAGMENT (never sent to the server), so execution proves a client-side
@@ -459,6 +608,8 @@ class ValidatorRegistry:
         # config-file edit -- in-memory only, gone on restart, matching how the
         # identities it needs are supplied (identity_headers.py).
         self._xid_cfg = cfg.get("cross_identity", {})
+        self._xid_auto_arm = self._xid_cfg.get("auto_arm", True) is not False   # O1: W-12
+        self._authz_variants = variants_settings(cfg)
         # B1-T2: a captured write arms cross_identity only with mutating replay on.
         from harness.config_schema import parse_validators_flags
         self._allow_mutating_replay = parse_validators_flags(cfg)["allow_mutating_replay"]
@@ -474,7 +625,7 @@ class ValidatorRegistry:
             self.validators["cross_identity"] = self._build_cross_identity()
 
     def _build_cross_identity(self) -> CrossIdentityValidator:
-        return CrossIdentityValidator(
+        validator = CrossIdentityValidator(
             allowed_hosts=self._allowed_hosts,
             timeout=float(self._xid_cfg.get("timeout", 10.0)),
             max_identities=int(self._xid_cfg.get("max_identities", 3)),
@@ -482,13 +633,19 @@ class ValidatorRegistry:
             delete_restore_method=str(self._xid_cfg.get("delete_restore_method", "")),
             allow_writes=getattr(self, "_allow_mutating_replay", False),
         )
+        # authz-reads check 3: duplicated / retyped query ids on a refused GET.
+        validator.authz_variants = getattr(self, "_authz_variants", None)
+        # Owner answer 17: the role-header BFLA variant (off by default).
+        validator.role_header_variant = self._xid_cfg.get("role_header_variant", False) is True
+        return validator
 
     def set_ownership(self, ledger) -> None:
         """Inject the declared-ownership source (WL-04 / D1 seam). Applies to the
         registered and the auto-armed cross-identity validator alike; the cached
         auto-armed instance is rebuilt so a declaration made after arming counts."""
         self.ownership = ledger
-        for name in ("cross_identity", "idor_read", "write_integrity"):
+        for name in ("cross_identity", "idor_read", "write_integrity", "query_injection",
+                     "authz_reads", "graphql_authz"):
             validator = self.validators.get(name)
             if validator is not None:
                 validator.ownership = ledger
@@ -545,6 +702,18 @@ class ValidatorRegistry:
             "registered": sorted(self.validators.keys()),
         }
 
+    def guardrail_preflight(self, gate_config=None) -> dict:
+        """G1: every leg this configuration keeps from running, grouped by setting.
+        Reads the configuration and the registry only; sends nothing."""
+        from harness import guardrails
+        gate_config = gate_config or get_default_gate().config
+        disabled = {name: _disabled_setting(self, name)
+                    for name in (getattr(self, "_disabled_capabilities", set()) | (
+                        set(self.validators) if not self.enabled else set()) | (
+                        {"cross_identity"} if self.active_enabled and _xid_held(self) else set()))}
+        return guardrails.preflight(gate_config=gate_config, active_enabled=self.active_enabled,
+                                    registered=dict(self.validators), disabled=disabled)
+
     def _auto_cross_identity(self):
         # W-12: lazily build the auto-armed cross-identity validator once and
         # reuse it (bind_run_context copies it per-dispatch like the others).
@@ -565,9 +734,12 @@ class ValidatorRegistry:
         finding_class = getattr(check, "leg_class", "") or check.vulnerability_class
         mechanism = "legacy:" + family
         def decision(status, code, reason):
-            return {"status": status, "reason_code": code, "reason": reason,
-                    "mechanism_id": mechanism if status != "unsupported" else None,
-                    "mechanism_version": 1, "finding_class": finding_class if status == "ready" else None}
+            out = {"status": status, "reason_code": code, "reason": reason,
+                   "mechanism_id": mechanism if status != "unsupported" else None,
+                   "mechanism_version": 1, "finding_class": finding_class if status == "ready" else None}
+            if status in ("disabled", "policy_denied"):   # G1: which setting held it back
+                out["guardrail"] = _readiness_guardrail(self, out, check, run_context)
+            return out
         unavailable = {
             "WSTG-CONF-06": "method enumeration is not a security verdict",
             "WSTG-CONF-07": "HTTP absence does not prove HTTPS HSTS policy",
@@ -595,6 +767,8 @@ class ValidatorRegistry:
             return decision("disabled", "validator_unavailable", "validator unavailable or disabled: " + family)
         if getattr(validator, "active", False) and not self.active_enabled:
             return decision("disabled", "active_disabled", "active validation is disabled")
+        if family == "cross_identity" and _xid_held(self):   # O1: not registered, auto_arm off
+            return decision("disabled", "validator_unavailable", "validators.cross_identity.auto_arm is off")
         if exchange is None:
             return decision("needs_prerequisite", "missing_capture", "an authorized capture is required")
         if run_context is not None and not run_context.scope.in_scope(exchange.url):
@@ -617,6 +791,15 @@ class ValidatorRegistry:
                                 "no session JWT in the capture or the run's identities")
             return decision("ready", "ready", "decode-only token expiry check") | {
                 "mechanism_id": "auth.token_expiry"}
+        if family == "jndi_injection":
+            # A readiness reason, never a negative: no I/O (the listener is not bound).
+            from .jndi_injection_validator import readiness_reason
+            why = readiness_reason(
+                oob_enabled=getattr(validator, "oob_callbacks_enabled", True),
+                settings=getattr(self.collaborator, "settings", None), target_url=exchange.url,
+                modes=getattr(validator, "modes", ("dns",)))
+            if why:
+                return decision("needs_prerequisite", "missing_callback_listener", why)
         if check.id == "AV-PWCHANGE-01":
             from .password_change_validator import change_shape
             if change_shape(exchange) is None:
@@ -630,6 +813,34 @@ class ValidatorRegistry:
                                 "mutating_ceiling_by_check.password_change_session >= 2")
             return decision("ready", "ready", "password change with restore") | {
                 "mechanism_id": "auth.password_change_session"}
+        if family == "identity_drift":
+            from .identity_drift_validator import readiness as identity_drift_readiness
+            status, code, reason = identity_drift_readiness(
+                exchange, run_context, getattr(validator, "mail_domains", ()))
+            return decision(status, code, reason) | (
+                {"mechanism_id": "identity_drift.registration_collision"} if status == "ready" else {})
+        if family == "uniqueness_race":
+            from .uniqueness_race_validator import candidate_shape as unique_shape
+            why = unique_shape(exchange)
+            if why:
+                return decision("unsupported", "unsupported_boundary", why)
+            gate = getattr(run_context, "gate", None)
+            if gate is None or not gate.config.allow_mutating_replay or \
+                    "uniqueness_race" not in (gate.config.mutating_ceiling_by_check or {}):
+                return decision("policy_denied", "mutating_policy_denied",
+                                "the creates and deletes need allow_mutating_replay and an explicit "
+                                "mutating_ceiling_by_check.uniqueness_race")
+            mechanism = "uniqueness_race.concurrent_create"
+        if family == "one_time_credential":
+            from .one_time_credential_validator import kind_for as otc_kind, readiness as otc_readiness
+            status, code, reason = otc_readiness(otc_kind(finding_class) or "", exchange, run_context)
+            return decision(status, code, reason) | (
+                {"mechanism_id": f"one_time_credential.{otc_kind(finding_class)}"} if status == "ready" else {})
+        if check.id == "WSTG-ATHN-12":
+            from .saml_signature_validator import saml_readiness
+            status, code, reason = saml_readiness(exchange, run_context)
+            return decision(status, code, reason) | (
+                {"mechanism_id": "saml.signature_acceptance"} if status == "ready" else {})
         method = (exchange.method or "GET").upper()
         path = urlsplit(exchange.url).path.lower()
         if check.id in {"WSTG-ATHN-07", "WSTG-SESS-03", "WSTG-IDNT-04", "WSTG-ATHN-11", "WSTG-SESS-06"}:
@@ -685,6 +896,42 @@ class ValidatorRegistry:
             else:
                 return decision("needs_prerequisite", "missing_parameter",
                                 "a captured query or body parameter is required")
+        if family == "authz_reads":
+            from .authz_reads_validator import candidate_shape as authz_reads_shape
+            why = authz_reads_shape(exchange)
+            if why:
+                return decision("unsupported", "unsupported_boundary", why)
+            mechanism = "authz_reads." + {"AV-ATHZ-FILTER-01": "owner_filters",
+                                          "AV-ATHZ-EXPAND-01": "expansion"}.get(check.id, "header_identity")
+        if family == "query_injection":
+            from .query_injection_validator import method_reason, query_targets
+            why = method_reason(exchange)
+            if why:
+                return decision("unsupported", "unsupported_boundary", why)
+            if not query_targets(exchange):
+                return decision("needs_prerequisite", "missing_parameter",
+                                "a captured scalar query parameter (or POST search field) is required")
+            if (method not in {"GET", "HEAD"} and run_context is not None
+                    and not run_context.gate.config.allow_mutating_replay):
+                return decision("policy_denied", "mutating_policy_denied",
+                                "a POST search body needs explicit mutating replay permission")
+            mechanism = "query_injection.balanced_matrix"
+        if family == "graphql_authz":
+            from .graphql_authz_validator import candidate_shape as graphql_shape
+            why = graphql_shape(exchange, getattr(self.validators.get("graphql_authz"), "settings", {}).get("checks"))
+            if why:
+                return decision("unsupported", "unsupported_boundary", why)
+            if method == "POST" and run_context is not None:
+                from .graphql_authz_validator import NAME as _gq
+                from harness.safety_gate import ActionRiskTier
+                gate = run_context.gate
+                tier = gate.classify("POST", body=exchange.request_body, url=exchange.url,
+                                     validator_name=_gq)
+                if tier != ActionRiskTier.SAFE and not gate.config.allow_mutating_replay:
+                    return decision("policy_denied", "mutating_policy_denied",
+                                    "a POSTed GraphQL query needs validators.graphql_authz."
+                                    "query_as_read or allow_mutating_replay")
+            mechanism = "graphql_authz.object_authorization"
         if family == "csp":
             content_type = next((str(v).lower() for k,v in exchange.response_headers.items()
                                  if k.lower() == "content-type"), "")
@@ -764,6 +1011,34 @@ class ValidatorRegistry:
                 return decision("policy_denied", "mutating_policy_denied",
                                 "client-trust tampers require explicit mutating replay permission")
             mechanism = "client_trust.tamper"
+        if family == "prototype_pollution":
+            from .prototype_pollution_validator import WRITES_NEEDED, candidate_shape
+            why = candidate_shape(exchange)
+            if why:
+                return decision("unsupported", "unsupported_boundary", why)
+            gate = getattr(run_context, "gate", None)
+            if gate is None or not gate.config.allow_mutating_replay or \
+                    gate.mutating_headroom(None, "prototype_pollution")[2] < WRITES_NEEDED:
+                return decision("policy_denied", "mutating_policy_denied",
+                                f"the control and a probe and revert per shape need "
+                                f"allow_mutating_replay and mutating_ceiling_by_check."
+                                f"prototype_pollution >= {WRITES_NEEDED}")
+            mechanism = "prototype_pollution.json_spaces"
+        if family == "optimistic_lock":
+            from .optimistic_lock_validator import WRITES_CORE, version_shape
+            shape, why = version_shape(exchange)
+            if not shape:
+                # No version token on the capture: the check does not apply (not a negative).
+                return decision("unsupported", "protocol_inapplicable", why)
+            gate = run_context.gate.config if run_context is not None else None
+            if gate is None or not gate.allow_mutating_replay or \
+                    "optimistic_lock" not in (gate.mutating_ceiling_by_check or {}) or \
+                    run_context.gate.mutating_headroom(None, "optimistic_lock")[2] < WRITES_CORE:
+                return decision("policy_denied", "mutating_policy_denied",
+                                f"the positive control, the stale write and the restore need "
+                                f"allow_mutating_replay and an explicit mutating_ceiling_by_check."
+                                f"optimistic_lock >= {WRITES_CORE}")
+            mechanism = "optimistic_lock.stale_" + shape
         if family == "business_flow":
             from .business_flow_validator import kind_for
             if method not in {"POST", "PUT", "PATCH"}:
@@ -843,7 +1118,8 @@ class ValidatorRegistry:
         # here, so with no active engagement or no identities, nothing fires.
         # Only auto-armed when it is not already explicitly registered (avoids a
         # duplicate and leaves the runtime toggle / config opt-in untouched).
-        if self.active_enabled and "cross_identity" not in self.validators:
+        # O1: validators.cross_identity.auto_arm false (default true) turns this off.
+        if self.active_enabled and not _xid_held(self) and "cross_identity" not in self.validators:
             from harness import identity_headers
             from urllib.parse import urlsplit
             host = urlsplit(exchange.url).hostname or ""

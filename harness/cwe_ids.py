@@ -1,0 +1,198 @@
+"""CWE identifiers for the harness's vulnerability classes (cwe-ids-20261129).
+
+One authoritative table from a class this taxonomy names (categories.CANONICAL_CATEGORIES
+and categories.GROUPING_CLASSES) to the CWE weakness the class proves, and, where the
+mapping is clear, its OWASP Top 10 2021 category. A class with no single clear CWE is
+listed in UNMAPPED with the reason; it carries no CWE anywhere rather than a guess.
+test_cwe_ids fails if a class is in neither table.
+
+The key is the harness's class reading (categories.finding_class, the one issues.issue_class
+groups on), never the model's free-text label or a model-supplied "cwe" field (c1: a
+finding's identity and class come from the harness). Lookups are exact: an unknown class
+has no CWE. Report metadata only: verdicts, severity, dedup keys and fingerprints never
+read this module.
+
+Used by: issues.export_issue (the issue export's "cwe" field), report_generator's
+Markdown finding block, and sarif_adapter (rule tags `external/cwe/cwe-<n>`, rule
+relationships to a CWE taxonomy in run.taxonomies, SARIF 2.1.0 sections 3.49.10 and 3.19.3).
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class CweRef:
+    number: int
+    name: str
+    owasp_2021: str = ""   # "" when no Top 10 2021 category is stated for it
+
+    @property
+    def id(self) -> str:
+        return f"CWE-{self.number}"
+
+    @property
+    def url(self) -> str:
+        return f"https://cwe.mitre.org/data/definitions/{self.number}.html"
+
+    @property
+    def sarif_tag(self) -> str:
+        return f"external/cwe/cwe-{self.number}"
+
+    def as_dict(self) -> dict:
+        return {"id": self.id, "name": self.name, "url": self.url,
+                "owasp_top10_2021": self.owasp_2021}
+
+
+_A01 = "A01:2021-Broken Access Control"
+_A02 = "A02:2021-Cryptographic Failures"
+_A03 = "A03:2021-Injection"
+_A04 = "A04:2021-Insecure Design"
+_A05 = "A05:2021-Security Misconfiguration"
+_A07 = "A07:2021-Identification and Authentication Failures"
+_A08 = "A08:2021-Software and Data Integrity Failures"
+_A10 = "A10:2021-Server-Side Request Forgery (SSRF)"
+
+_SESSION_EXPIRATION = CweRef(613, "Insufficient Session Expiration", _A07)
+_XSS = CweRef(79, "Improper Neutralization of Input During Web Page Generation "
+                  "('Cross-site Scripting')", _A03)
+
+# class -> the CWE the class's proof establishes.
+CWE_BY_CLASS: dict[str, CweRef] = {
+    "sqli": CweRef(89, "Improper Neutralization of Special Elements used in an SQL Command "
+                       "('SQL Injection')", _A03),
+    "xss": _XSS,
+    "dom_xss": _XSS,
+    "nosql": CweRef(943, "Improper Neutralization of Special Elements in Data Query Logic", _A03),
+    # The leg proves an OS command ran (an out-of-band fetch from a shell payload).
+    "command_injection": CweRef(78, "Improper Neutralization of Special Elements used in an OS "
+                                    "Command ('OS Command Injection')", _A03),
+    "ssti": CweRef(1336, "Improper Neutralization of Special Elements Used in a Template Engine",
+                   _A03),
+    # CRLF in HTTP response headers and in mail headers alike.
+    "header_injection": CweRef(93, "Improper Neutralization of CRLF Sequences ('CRLF Injection')",
+                               _A03),
+    "idor": CweRef(639, "Authorization Bypass Through User-Controlled Key", _A01),
+    "bfla": CweRef(285, "Improper Authorization", _A01),
+    "path_traversal": CweRef(22, "Improper Limitation of a Pathname to a Restricted Directory "
+                                 "('Path Traversal')", _A01),
+    "open_redirect": CweRef(601, "URL Redirection to Untrusted Site ('Open Redirect')", _A01),
+    "csrf": CweRef(352, "Cross-Site Request Forgery (CSRF)", _A01),
+    "info_disclosure": CweRef(200, "Exposure of Sensitive Information to an Unauthorized Actor",
+                              _A01),
+    # exposure_leads' metrics leg: an unauthenticated read of internal metrics.
+    "metrics_exposure": CweRef(200, "Exposure of Sensitive Information to an Unauthorized Actor",
+                               _A01),
+    "ssrf": CweRef(918, "Server-Side Request Forgery (SSRF)", _A10),
+    "xxe": CweRef(611, "Improper Restriction of XML External Entity Reference", _A05),
+    "cors": CweRef(942, "Permissive Cross-domain Policy with Untrusted Domains", _A05),
+    "file_upload": CweRef(434, "Unrestricted Upload of File with Dangerous Type", _A04),
+    "http_request_smuggling": CweRef(444, "Inconsistent Interpretation of HTTP Requests "
+                                          "('HTTP Request/Response Smuggling')", _A04),
+    "deserialization": CweRef(502, "Deserialization of Untrusted Data", _A08),
+    # The forge leg: alg:none or a tampered payload accepted (signature not checked).
+    "jwt": CweRef(347, "Improper Verification of Cryptographic Signature", _A02),
+    "saml_signature_bypass": CweRef(347, "Improper Verification of Cryptographic Signature", _A02),
+    # The reset_token leg proves predictability (sequential, timestamp, constant, low entropy).
+    "reset_token": CweRef(330, "Use of Insufficiently Random Values", _A02),
+    "insecure_transport": CweRef(319, "Cleartext Transmission of Sensitive Information", _A02),
+    "session_fixation": CweRef(384, "Session Fixation", _A07),
+    # Owner answer 5 (2026-12-02): the live session id carried in the URL (WSTG-SESS-04).
+    "session_id_in_url": CweRef(598, "Use of GET Request Method With Sensitive Query Strings", _A04),
+    "session_timeout": _SESSION_EXPIRATION,
+    "session_expiry": _SESSION_EXPIRATION,
+    "session_after_password_change": _SESSION_EXPIRATION,
+    # The leg bursts authentication (or reset-answer) attempts with no lockout or 429.
+    "rate_limit": CweRef(307, "Improper Restriction of Excessive Authentication Attempts", _A07),
+    "race_condition": CweRef(362, "Concurrent Execution using Shared Resource with Improper "
+                                  "Synchronization ('Race Condition')"),
+    "toctou": CweRef(367, "Time-of-check Time-of-use (TOCTOU) Race Condition"),
+    "supply_chain": CweRef(1395, "Dependency on Vulnerable Third-Party Component"),
+    # deep-eye borrow classes merged after this table was written (2026-11-30).
+    "prototype_pollution": CweRef(1321, "Improperly Controlled Modification of Object "
+                                        "Prototype Attributes ('Prototype Pollution')"),
+    # identity-drift-20261130: an alternate spelling of the address selects the account.
+    "account_identity_confusion": CweRef(289, "Authentication Bypass by Alternate Name", _A07),
+    # authz-reads-20261201: the identity is read from a spoofable request header.
+    "header_identity_trust": CweRef(290, "Authentication Bypass by Spoofing", _A07),
+    # query_injection_validator, by grammar family.
+    "ldap_injection": CweRef(90, "Improper Neutralization of Special Elements used in an LDAP "
+                                 "Query ('LDAP Injection')", _A03),
+    "xpath_injection": CweRef(643, "Improper Neutralization of Data within XPath Expressions "
+                                   "('XPath Injection')", _A03),
+    "query_language_injection": CweRef(943, "Improper Neutralization of Special Elements in "
+                                            "Data Query Logic", _A03),
+    # workflow-misuse-20261201: a declared step skipped, repeated or switched.
+    "workflow_circumvention": CweRef(841, "Improper Enforcement of Behavioral Workflow", _A04),
+    # race-unique-otc-20261201: a used one-time code accepted again is a replay of a
+    # captured authenticator (CWE-294); a refresh token the server rotated (so meant to be
+    # dead) still minting access is an expiration failure (CWE-613), not a replay of
+    # something captured from another party.
+    "otp_reuse": CweRef(294, "Authentication Bypass by Capture-replay", _A07),
+    "refresh_token_reuse": _SESSION_EXPIRATION,
+    # optimistic-lock-20261201: two writers' updates interleave and one is silently lost
+    # (the shared-resource race; the stale-token write is the unsynchronized access).
+    "lost_update": CweRef(362, "Concurrent Execution using Shared Resource with Improper "
+                               "Synchronization ('Race Condition')", _A04),
+    "jndi_injection": CweRef(917, "Improper Neutralization of Special Elements used in an "
+                                  "Expression Language Statement ('Expression Language "
+                                  "Injection')", _A03),
+}
+
+# class -> why it has no CWE. Never a guess: each spans several weaknesses or none.
+UNMAPPED: dict[str, str] = {
+    "auth": "umbrella: login, session and missing-authentication findings (CWE-287, -306, -384, ...)",
+    "business_logic": "umbrella: workflow, payment and rule tampering; no single weakness",
+    "business_logic_enhanced": "umbrella, as business_logic",
+    "misconfig": "umbrella: security misconfiguration spans many weaknesses",
+    "ai_llm": "spans prompt injection and insecure output handling",
+    "anomaly": "an unexplained behaviour, not a named weakness",
+    "recon": "attack-surface mapping, not a weakness",
+    "web_cache_poisoning": "spans unkeyed-input poisoning and cache deception",
+    "oauth": "umbrella: redirect_uri, state and token-handling flaws",
+    "subdomain_takeover": "no CWE names a dangling DNS record",
+    "crypto": "spans TLS version, certificate validity, HSTS and cookie flags",
+    "csp": "spans a missing or weak CSP and clickjacking (CWE-1021)",
+    "missing_headers": "umbrella: each missing header is a different protection",
+    "api_security": "spans mass assignment, excessive data exposure and unbounded consumption",
+    "websocket": "the leg proves CSWSH (CWE-1385) but the class also holds message-level findings",
+}
+
+assert not set(CWE_BY_CLASS) & set(UNMAPPED), "a class is both mapped and unmapped"
+
+
+def cwe_for_class(cls: str | None) -> CweRef | None:
+    """The CWE of a harness class (a categories.finding_class result), or None. Exact
+    lookup: a free-text or unknown class has none."""
+    return CWE_BY_CLASS.get(cls) if isinstance(cls, str) else None
+
+
+def cwe_fields(cls: str | None) -> dict:
+    """The issue export's "cwe" field: the CWE as a dict, or None for a class without one."""
+    ref = cwe_for_class(cls)
+    return {"cwe": ref.as_dict() if ref else None}
+
+
+TAXONOMY_NAME = "CWE"
+
+
+def sarif_taxonomy(refs) -> dict:
+    """A SARIF 2.1.0 toolComponent (run.taxonomies[]) holding one taxon per CWE in `refs`."""
+    unique = {ref.number: ref for ref in refs}
+    return {
+        "name": TAXONOMY_NAME,
+        "organization": "MITRE",
+        "shortDescription": {"text": "The MITRE Common Weakness Enumeration"},
+        "informationUri": "https://cwe.mitre.org/",
+        "isComprehensive": False,
+        "taxa": [{"id": str(n), "name": unique[n].name, "helpUri": unique[n].url,
+                  "shortDescription": {"text": unique[n].id}}
+                 for n in sorted(unique)],
+    }
+
+
+def sarif_relationship(ref: CweRef, taxonomy_index: int = 0) -> dict:
+    """A rule's relationship to its CWE taxon (SARIF 2.1.0 reportingDescriptorRelationship)."""
+    return {"target": {"id": str(ref.number),
+                       "toolComponent": {"name": TAXONOMY_NAME, "index": taxonomy_index}},
+            "kinds": ["superset"]}

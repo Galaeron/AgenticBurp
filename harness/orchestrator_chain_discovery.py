@@ -83,6 +83,10 @@ class ChainDiscoveryMixin:
                                            run_context_preflight)
         ns._truncated_before = context_truncated_count(self.ollama)
         ns._instr.context_preflight = await run_context_preflight(self.ollama, ollama_models(self))
+        # G1: what the configuration keeps from running this run; reads config only.
+        from harness.orchestrator_chain_support import guardrail_preflight
+        ns._guardrail_preflight = guardrail_preflight(
+            self, ns.run_context or _run_context_mod.current_run_context())
         ns._instr.phases.begin("discovery")
 
         # E7: with a journal on the run, each finished unit is written as it completes, and

@@ -15,7 +15,10 @@ This leg is the interleaved-check-then-write differential:
   1. BASELINE read   -- GET the resource, record the authority fields (reusing the
                         sequence leg's authority-field detection so the two agree).
   2. CONCURRENT burst -- fire N genuinely-overlapping copies of the captured
-                        state-changing request (asyncio.gather, like race_condition).
+                        state-changing request (asyncio.gather, like race_condition;
+                        with transport.burst_sync last_byte / single_packet, one
+                        synchronised TargetTransport.execute_burst whose mode and
+                        release spread go into the evidence and raw output).
   3. VERIFY read     -- GET again; CONFIRM only when a privileged/authority field
                         FLIPPED to a privileged value that the baseline did not have
                         AND >= 2 of the concurrent requests came back a clean success.
@@ -29,7 +32,7 @@ raised max_burst_size), then fired through its executor. Standalone registry
 callers retain the legacy direct-client compatibility path.
 """
 from __future__ import annotations
-from harness import scope_lock
+from harness import guardrails, scope_lock
 
 import asyncio
 import json
@@ -42,6 +45,7 @@ from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import get_default_gate
 from .base import Validator, ValidationResult
+from .send_failures import burst_guardrail
 # reuse the sequence leg's authority-field machinery so routing/detection agree
 from .sequence_validator import _PRIV_FIELDS, _AUTHORITY_RE, _walk, _is_priv, _present_privileged
 from harness.validators.sqlmap import _looks_like_json, _content_type_of
@@ -101,8 +105,8 @@ class ToctouValidator(Validator):
             return False
         return (exchange.method or "").upper() in ("POST", "PUT", "PATCH")
 
-    def _skip(self, why: str) -> ValidationResult:
-        return ValidationResult(self.name, "skipped", "toctou", summary=why)
+    def _skip(self, why: str, guardrail=None) -> ValidationResult:
+        return ValidationResult(self.name, "skipped", "toctou", summary=why, guardrail=guardrail)
 
     def _not_confirmed(self, why: str) -> ValidationResult:
         return ValidationResult(self.name, "not_confirmed", "toctou", confidence=0.2,
@@ -150,7 +154,7 @@ class ToctouValidator(Validator):
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
-            return self._skip(f"host {host!r} out of scope")
+            return self._skip(f"host {host!r} out of scope", guardrails.make("scope").to_dict())
         method = (exchange.method or "").upper()
 
         headers = {k: v for k, v in (exchange.request_headers or {}).items()
@@ -195,11 +199,12 @@ class ToctouValidator(Validator):
             validator_name=self.name, method=method, url=exchange.url,
             requested_burst_size=self.burst_size, body=content)
         if not decision.allowed:
-            return self._skip(f"burst not authorized by safety gate: {decision.reason}")
+            return self._skip(f"burst not authorized by safety gate: {decision.reason}",
+                              burst_guardrail(decision, self.burst_size))
         n = decision.allowed_burst_size
         if n < 2:
             return self._skip(f"burst ceiling {n} < 2 -- raise validators.max_burst_size to test a "
-                              f"check-then-write race (inconclusive)")
+                              f"check-then-write race (inconclusive)", burst_guardrail(decision, self.burst_size))
 
         # Burst sends that got no response (RV-P P5): a race whose writes never
         # answered is not a negative, and a flip under a partly failed burst
@@ -232,7 +237,15 @@ class ToctouValidator(Validator):
                 unanswered.append(f"{method} #{i}: {e.__class__.__name__}")
                 return None
 
-        responses = await asyncio.gather(*[fire_one(i) for i in range(1, n + 1)])
+        from harness import transport_burst
+        sync = transport_burst.mode_for(self.run_context) if self.run_context is not None \
+            else transport_burst.GATHER
+        dispatch = None
+        if sync == transport_burst.GATHER:
+            responses = await asyncio.gather(*[fire_one(i) for i in range(1, n + 1)])
+        else:
+            responses, dispatch = await self._synchronised(method, exchange.url, headers, content,
+                                                           n, sync, unanswered, refusals)
         clean = 0
         for r in responses:
             if r is None:
@@ -265,8 +278,9 @@ class ToctouValidator(Validator):
         flipped = [f for f, v in cands.items()
                    if _present_privileged(after, f, v) and not _present_privileged(baseline, f, v)]
 
+        sync_note = self._sync_note(dispatch)
         if flipped and clean >= 2:
-            return ValidationResult(
+            return self._with_sync(dispatch, sync_note, ValidationResult(
                 self.name, "confirmed", "toctou", confidence=0.85, confirmed=True,
                 summary=f"TOCTOU privilege escalation: field(s) {flipped} became privileged under a "
                         f"{n}-way concurrent burst ({clean} clean successes), confirmed by an "
@@ -275,19 +289,61 @@ class ToctouValidator(Validator):
                          f"{method}s were fired (asyncio.gather), {clean} returned a clean success, and "
                          f"a fresh GET shows the privileged value set. A single serialized write is the "
                          f"sequence leg's case; requiring concurrency + a state re-read isolates a "
-                         f"check-then-write atomicity failure on a privilege boundary.")
+                         f"check-then-write atomicity failure on a privilege boundary."))
         if failed:
-            return ValidationResult(
+            return self._with_sync(dispatch, sync_note, ValidationResult(
                 self.name, "inconclusive", "toctou", confidence=0.0, confirmed=False,
                 summary=f"TOCTOU check incomplete: {len(failed)} of {n} burst send(s) got no "
                         f"response ({'; '.join(failed[:3])}); not a negative result",
                 evidence=f"{clean} of {answered} answered send(s) succeeded cleanly; authority "
                          f"field(s) flipped: {flipped or 'none'}. With part of the burst unanswered "
-                         f"neither a race nor a plain mass-assignment can be told apart.")
+                         f"neither a race nor a plain mass-assignment can be told apart."))
         if flipped:
-            return self._not_confirmed(
+            return self._with_sync(dispatch, sync_note, self._not_confirmed(
                 f"an authority field flipped but only {clean} concurrent request(s) succeeded cleanly -- "
-                f"looks like a plain mass-assignment (sequence leg's case), not a race")
-        return self._not_confirmed(
+                f"looks like a plain mass-assignment (sequence leg's case), not a race"))
+        return self._with_sync(dispatch, sync_note, self._not_confirmed(
             f"no authority field flipped after a {n}-way concurrent burst ({clean} clean successes) -- "
-            f"no check-then-write privilege race confirmed")
+            f"no check-then-write privilege race confirmed"))
+
+    async def _synchronised(self, method, url, headers, content, n, sync, unanswered, refusals):
+        """The burst as one TargetTransport.execute_burst (transport.burst_sync last_byte /
+        single_packet): N copies admitted by the transport's policy, then released
+        together. Returns (responses, dispatch record) shaped like the gather path."""
+        from types import SimpleNamespace
+        from harness.run_context import TypedRequest
+        from .transport import bind_session
+        prepared = [bind_session(self.run_context, headers) for _ in range(n)]
+        outcomes = await self.run_context.executor().execute_burst(
+            [TypedRequest(method, url, headers=hdrs, body=content) for _ref, hdrs in prepared],
+            capability=self.name, session_refs=[ref for ref, _hdrs in prepared], sync=sync)
+        responses = []
+        for i, result in enumerate(outcomes, start=1):
+            if not result.ok:
+                (unanswered if result.executed else refusals).append(
+                    f"{method} #{i}: {_unanswered(result)}")
+                responses.append(None)
+            else:
+                responses.append(SimpleNamespace(status_code=result.status, text=result.body,
+                                                 headers=result.headers))
+        return responses, outcomes.dispatch
+
+    @staticmethod
+    def _sync_note(dispatch) -> str:
+        if not dispatch:
+            return ""
+        fallback = dispatch.get("fallback") or ""
+        spread = dispatch.get("spread_ms")
+        return (f" Burst sent with burst_sync {dispatch.get('mode')}"
+                + (f" (single_packet fell back: {fallback})" if fallback else "")
+                + (f": release spread {spread:.3f} ms (first to last final-byte write) across "
+                   f"{dispatch.get('sent', 0)}/{dispatch.get('copies', 0)} copies."
+                   if spread is not None else ": no copy was released."))
+
+    @staticmethod
+    def _with_sync(dispatch, note: str, result: ValidationResult) -> ValidationResult:
+        """`result` with the synchronised burst's record (nothing added under gather)."""
+        if dispatch:
+            result.evidence = (result.evidence or "") + note
+            result.raw_output = str({"dispatch": dispatch})
+        return result

@@ -32,7 +32,7 @@ from dataclasses import dataclass, field
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 __all__ = ["RecrawlConfig", "RouteFeed", "RouteObservation", "input_names", "route_key",
-           "endpoint_route_keys", "probe_path"]
+           "endpoint_route_keys", "probe_path", "route_exists"]
 
 _CREDENTIAL_HEADERS = frozenset({"authorization", "cookie", "proxy-authorization",
                                  "x-api-key", "x-auth-token"})
@@ -74,6 +74,19 @@ def probe_path(url: str) -> bool:
     if any(target in squeezed for target in _PROBE_TARGET_FILES):
         return True
     return any(marker in lowered for marker in _PROBE_MARKERS)
+
+
+def route_exists(status, response_headers: dict | None) -> bool:
+    """A response says its route exists: 2xx with a non-HTML body (a single-page
+    app answers unknown paths with its HTML shell), or 401/403. Shared with
+    js_api_harvest, which probes bundle-named candidates under the same rule."""
+    if status is None:
+        return False
+    content_type = ""
+    for k, v in (response_headers or {}).items():
+        if k.lower() == "content-type":
+            content_type = str(v).lower()
+    return status in (401, 403) or (200 <= status < 300 and "html" not in content_type)
 
 
 def input_names(url: str, body=None) -> tuple:
@@ -220,12 +233,7 @@ class RouteFeed:
         `response_body` may be a zero-arg callable, read only for a new route."""
         if capability in _IGNORED_CAPABILITIES or status is None:
             return False
-        content_type = ""
-        for k, v in (response_headers or {}).items():
-            if k.lower() == "content-type":
-                content_type = str(v).lower()
-        exists = status in (401, 403) or (200 <= status < 300 and "html" not in content_type)
-        if not exists:
+        if not route_exists(status, response_headers):
             return False
         from harness.engagement import normalize_path
         if route_key(method, normalize_path(url), input_names(url, request_body)) in self.known:

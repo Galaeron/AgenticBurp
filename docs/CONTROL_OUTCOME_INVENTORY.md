@@ -30,11 +30,14 @@ no reflection, no evaluated product, no file contents and no sqlmap verdict.
 |---|---|
 | `jwt_forge`, all forgeries rejected | the captured token's own replay (`r_sent`) was seen accepted, and the garbage control and every forgery were rejected. Without that replay the outcome stays unset. |
 | `sequence.validate_from_read`, no field persisted | the write answered 2xx and the independent re-read shows every injected field |
-| `auth_sequence`, session fixation "session id rotated" | a pre-login cookie existed and the login succeeded (<400) |
+| `auth_sequence`, session fixation (rotation and adoption) | every probe that ran held (fixation-20261201). F1, when a pre-login cookie existed and the successful login (<400) replaced it: the NEW id alone reached an authenticated page (anonymous denied) and the OLD id alone was denied there. F2, for every session cookie the login sets: a login presenting a made-up id got a fresh one, the fresh id alone reached an authenticated page and the made-up id alone was denied there. A rotation alone, a positive control that failed (no page shows the new id authenticated) or a failed old-id read is unset. A URL-carried session id is never held, and one the login replaced no longer blocks the cookie probes' held control (owner, 2026-12-02). |
+| `auth_sequence`, session id in the URL (WSTG-SESS-04, CWE-598) | confirmed only: a read carrying just the URL id answered as the logged-in user, the anonymous read was denied, and the same read with a made-up URL id was denied. Anything else is an observation, never a negative. |
 | `auth_sequence`, logout invalidation (cookie path and token path) | always. The fresh session was shown authenticated before logout (the positive control) and was denied after it. |
 | `auth_sequence`, weak password | the policy-rejection message was observed |
 | `auth_sequence`, username enumeration via lookup | the account known to exist got a 2xx that matched the non-existent account's answer |
 | `file_upload`, .html stored and served inert | always. The stored copy was served back with our marker, and the inert content type or attachment disposition was observed on that copy. |
+| `saml_signature`, every variant refused | the original assertion's session read the authenticated-only page (an anonymous read of it denied), the broken control was refused, and every variant sent was refused with a denial. A broken control that logs in is `control_failed`; a failed positive control is `not_run`. |
+| `query_injection`, refuted (fuzzy search) | the true cell broadened, its paired false cell narrowed and the true cell repeated, and then the syntax-inert twin broadened too. A clean negative (no broadening pair) stays unset. |
 | `cross_identity`, `write_integrity` (pre-existing) | unchanged. Already `control_held` or `inconclusive`. |
 
 ## Results that now say `control_failed` or `not_run`
@@ -56,6 +59,8 @@ These are absence-of-signal negatives:
 - `file_upload`: rejected (4xx), not retrievable, or marker absent
 - `auth_sequence`:
   - fixation N/A, either with no cookie or with a minted token
+  - fixation: a rotation whose positive control failed, an unrotated or adopted id that never authenticated (a candidate)
+  - session id in the URL whose controls did not both hold (an observation)
   - token `exp` present (decoded only, not shown enforced)
   - indistinguishable login answers for an account not known to exist
 - `sequence.validate`: write status discarded, and the read-back was either not JSON or does not show the field
@@ -68,6 +73,16 @@ or no-leg classes) or return a passive "held" audit:
 - `header_injection`, `http_request_smuggling`, `oauth`, `password_change`, `race_condition`
 - `rate_limit`, `recon`, `reset_token`, `security_headers`, `subdomain_takeover`
 - `toctou`, `verb_tamper`, `verbose_error`, `web_cache_poisoning`, `websocket`
+- `workflow_misuse` (`control_held` for a refused or unreached end state behind passed
+  positive and prefix controls; `inconclusive` / `not_run` otherwise)
+- `uniqueness_race` (`control_held` when N concurrent creates stored one object behind a
+  refused sequential duplicate; `inconclusive` when the sequential duplicate was accepted)
+- `one_time_credential` (`control_held` for a second use of a TOTP code, or of a rotated
+  refresh token, refused behind a passed positive control; `inconclusive` otherwise)
+- `optimistic_lock` (`control_held` when the stale-version write is refused with 412/409 or a
+  version-conflict error behind a passed positive control and the read still shows the
+  control's value; a no-token write accepted is a lead with no control outcome;
+  `control_failed` / `not_run` / `""` otherwise)
 
 Several of these pass `finding.vulnerability_class` through, so a live-class
 finding could previously have been refuted by one of them. That can no longer
@@ -84,3 +99,38 @@ refute a live-class finding:
 - the username-enumeration lookup lead in `auth_sequence`
 
 They are now unknown.
+
+## Query-language injection oracle (`query_injection`, qli 2026-11-30)
+
+`harness/validators/query_injection_validator.py` (families in
+`query_injection_grammar.py`) tests scalar search and filter inputs: GET/HEAD query
+parameters, or a POST search body's fields under `allow_mutating_replay`.
+
+- Baselines: the captured value `V` is sent twice. Both sends must return the same
+  non-empty JSON collection in the same order, `S_V`. Each record's identity is an
+  id-like key, or a digest when there is none. `V` is mapped to the record property
+  `p` that it equals or is contained in. A random no-match value gives `S_0`. If any
+  of this is missing, the input is `inconclusive` (`not_run`) with the reason. That
+  is never a negative.
+- Matrix: each grammar family gets one balanced always-true and always-false pair
+  per quote style. The families are JSONPath/JS, XPath, OData, LDAP (one
+  paren-balanced pair), Lucene and Cypher. Each value is a field comparison and
+  rebalances the suffix. Families with evidence go first (a `$filter` parameter, or
+  a parser name in a response); otherwise JSONPath goes first. A finding of class
+  `ldap_injection` or `xpath_injection` (WSTG-INJT-06 or -09) runs only that family.
+- Confirmed when all of these hold:
+  - the true cell adds records absent from `S_V`;
+  - the false cell returns an empty set or a subset of `S_V`, and a set different
+    from the true cell's;
+  - the true cell repeats exactly;
+  - the held control, the true value with each delimiter replaced by a letter, does
+    not broaden.
+- Other outcomes:
+  - The twin also broadens: refuted (`control_held`), because the endpoint is a
+    fuzzy or intended advanced search.
+  - A parser error with no differential: "Lead, not confirmed" (unset outcome).
+  - A clean negative: unset outcome, because it is no proof of safety.
+  - The send cap (`max_sends_per_input`) cuts an input short: `inconclusive`.
+- Proof (`raw_output`): every transmitted value, with its status, count and identity
+  list. `other_owner_records` lists broadened records that `authz.owners` declares
+  to another owner.

@@ -69,6 +69,16 @@ def unpaced():
 
 
 @dataclass
+class _HostState:
+    """One origin's politeness state: paused until `pause_until` (monotonic
+    seconds), `strikes` consecutive 429/503s (the doubling backoff's step), and
+    `in_flight` transport sends awaiting their response."""
+    pause_until: float = 0.0
+    strikes: int = 0
+    in_flight: int = 0
+
+
+@dataclass
 class _ThrottleStats:
     acquired: int = 0
     total_wait_s: float = 0.0
@@ -94,6 +104,11 @@ class GlobalRequestThrottle:
                               "total_wait_s": 0.0, "max_wait_s": 0.0}
         self._changes: collections.deque = collections.deque(maxlen=_MAX_CHANGES)
         self._set_by: dict = {"source": "default", "at": None}
+        # Transport politeness (harness/transport_politeness.py, opt-in): the same
+        # per-origin state also holds each origin's 429/503 pause, its backoff step
+        # and its sends in flight. Kept apart from `_origins` (a rate change clears
+        # those buckets; a host's pause must survive it). Guarded by `_origin_lock`.
+        self._hosts: dict[str, _HostState] = {}
 
     def configure(self, max_requests_per_second: float | None, burst: float | None = None,
                   *, source: str = "config", detail: dict | None = None) -> None:
@@ -203,6 +218,80 @@ class GlobalRequestThrottle:
         for origin in [o for o, (tokens, last) in self._origins.items()
                        if tokens + (now - last) * rate >= capacity]:
             del self._origins[origin]
+
+    # -- transport politeness: per-origin pause and in-flight count --------------
+
+    def _host(self, origin: str) -> _HostState:
+        state = self._hosts.get(origin)
+        if state is None:
+            if len(self._hosts) >= _MAX_ORIGINS:   # drop idle origins (nothing to keep)
+                for key in [o for o, h in self._hosts.items() if not h.in_flight
+                            and not h.strikes and not h.pause_until]:
+                    del self._hosts[key]
+            state = self._hosts[origin] = _HostState()
+        return state
+
+    def origin_pause_remaining(self, origin: str, now: float) -> float:
+        """Seconds `origin` stays paused after a 429/503 (0.0 when not paused)."""
+        with self._origin_lock:
+            state = self._hosts.get(origin)
+            return max(0.0, state.pause_until - now) if state is not None else 0.0
+
+    def pause_origin(self, origin: str, now: float, *, retry_after: float | None,
+                     initial: float, maximum: float, cap: float,
+                     escalate: bool = True) -> float:
+        """Pause `origin` after a 429/503: for `retry_after` seconds when the
+        response named one (bounded by `cap`), else for the doubling backoff's
+        current step (`initial` * 2**strikes, at most `maximum`). `escalate` False
+        (an oracle leg's own 429) records the pause without raising the step. A
+        pause only ever extends. Returns the seconds the pause grew by."""
+        with self._origin_lock:
+            state = self._host(origin)
+            if retry_after is not None:
+                delay = min(max(0.0, retry_after), cap)
+            else:
+                delay = min(maximum, initial * (2 ** min(state.strikes, 30)))
+            if escalate:
+                state.strikes += 1
+            until = now + delay
+            grew = until - max(state.pause_until, now)
+            if grew <= 0.0:
+                return 0.0
+            state.pause_until = until
+            return grew
+
+    def origin_answered(self, origin: str) -> None:
+        """A response other than 429/503: the backoff step starts over."""
+        with self._origin_lock:
+            state = self._hosts.get(origin)
+            if state is not None:
+                state.strikes = 0
+
+    def enter_origin(self, origin: str, cap: int, *, force: bool = False) -> bool:
+        """Count one send in flight to `origin` if fewer than `cap` are (or when
+        `force`: an oracle burst is counted, never held). False: the caller waits."""
+        with self._origin_lock:
+            state = self._host(origin)
+            if not force and cap > 0 and state.in_flight >= cap:
+                return False
+            state.in_flight += 1
+            return True
+
+    def leave_origin(self, origin: str) -> None:
+        with self._origin_lock:
+            state = self._hosts.get(origin)
+            if state is not None and state.in_flight > 0:
+                state.in_flight -= 1
+
+    def origin_in_flight(self, origin: str) -> int:
+        with self._origin_lock:
+            state = self._hosts.get(origin)
+            return state.in_flight if state is not None else 0
+
+    def reset_origin_politeness(self) -> None:
+        """Forget every origin's pause, backoff step and in-flight count (tests)."""
+        with self._origin_lock:
+            self._hosts.clear()
 
     def changes(self, since: float | None = None) -> list[dict]:
         """Logged rate changes (oldest first), those at or after `since` if given."""

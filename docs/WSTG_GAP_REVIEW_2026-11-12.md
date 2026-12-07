@@ -143,7 +143,7 @@ passive or detect-only check (no exploit proof). **P** = a leg covers one slice 
 | APIT-02 | API BOLA | V | cross_identity, idor_read |
 | APIT-03 | Excessive data exposure | A | api_security_validator leaves it agent-only by design |
 | APIT-04 | API BFLA | V | cross_identity |
-| APIT-99 | GraphQL | A | graphql agent; no introspection or batching leg |
+| APIT-99 | GraphQL | V | graphql_authz (object authorization: replay, id swap, alias batch; graphql-authz-20261201); introspection and batching limits stay with the graphql agent |
 | WASM-01 | WebAssembly recon | N | — |
 
 ## Catalog ID errors (`harness/coverage_model.py` CHECK_CATALOG, all tagged v4.2)

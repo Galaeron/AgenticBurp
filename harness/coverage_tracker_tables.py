@@ -276,6 +276,34 @@ _LEG_CONFIRMATIONS = {
     # R11-8 (b): a write with its restore; readiness needs allow_mutating_replay and
     # mutating_ceiling_by_check.password_change_session >= 2 (capability_for_check).
     "password_change_session",
+    # WSTG-ATHN-12: ACS posts (POST); readiness needs allow_mutating_replay and
+    # mutating_ceiling_by_check.saml_signature >= 4 (capability_for_check).
+    "saml_signature",
+    # Prototype pollution (WSTG-INJT-22): control, then probe and revert writes per shape
+    # (__proto__, constructor.prototype); readiness needs allow_mutating_replay and
+    # mutating_ceiling_by_check.prototype_pollution >= 5.
+    "prototype_pollution",
+    # JNDI lookup injection: readiness needs a DNS-capable listener the target reaches.
+    "jndi_injection",
+    # WSTG-IDNT-02: login lookups and registrations on a run-owned identity; readiness
+    # needs allow_mutating_replay, mutating_ceiling_by_check.identity_drift >= 2 and
+    # the identity's domain in validators.identity_drift.mail_domains.
+    "identity_drift",
+    # Query-language injection (WSTG-INJT-06, -09, AV-QLI-01): GET/HEAD query inputs;
+    # a POST search body needs allow_mutating_replay (capability_for_check).
+    "query_injection",
+    # authz-reads (AV-ATHN-HDR-01): GET-only header probes on a self-scoped read.
+    "authz_reads",
+    # graphql-authz (WSTG-APIT-99): query operations only; a POSTed query needs
+    # graphql_authz.query_as_read or allow_mutating_replay (capability_for_check).
+    "graphql_authz",
+    # race-unique-otc (AV-RACE-UNIQUE-01, AV-OTP-REUSE-01, AV-REFRESH-REUSE-01): writes and
+    # logins; readiness needs allow_mutating_replay and an explicit per-check ceiling.
+    "uniqueness_race", "one_time_credential",
+    # optimistic-lock (AV-BUSL-LOCK-01): positive, stale and restore writes; readiness needs
+    # a version token on the capture, allow_mutating_replay and
+    # mutating_ceiling_by_check.optimistic_lock >= 3.
+    "optimistic_lock",
 }
 # Catalog confirmation kinds that name a registered validator but are NOT drive legs,
 # each with the reason. Driving one would write a cell verdict its probe does not
@@ -290,6 +318,9 @@ UNDRIVEN_ROW_CONFIRMATIONS: dict[str, str] = {
     "web_cache_poisoning": "never confirms (retired verdict) and reports a found reflection as "
                            "not_confirmed; one aggregate verdict runs both the INJT-17 and CONF-13 "
                            "probes, and the deception probe drops the identity's credentials",
+    "workflow_misuse": "runs only from engagement.declared_workflows misuse blocks (the "
+                       "operator's end_state and counter oracle), never on a captured endpoint; "
+                       "the row applies to no endpoint cell",
     "subdomain_takeover": "fetches third-party hosts named in a response body (outside the "
                           "engagement scope) and does no DNS lookup, so its negative does not "
                           "answer CONF-10; the row applies to every endpoint, one skip each",

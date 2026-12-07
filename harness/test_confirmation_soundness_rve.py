@@ -373,10 +373,15 @@ class SessionFixationCallerTests(_CallerBase):
 
     def test_rotated_session_control(self):
         reports, sent = self._reviewer(rotated=True)
-        self.assertEqual(sent, ["GET", "POST"])
+        # fixation-20261201 (F1, a2): a rotation alone no longer refutes. The old id
+        # is replayed (GETs only) and F2 logs in once more with a made-up id.
+        self.assertEqual(sent[:2], ["GET", "POST"])
+        self.assertEqual(sent.count("POST"), 2, sent)
         self.assertEqual([v.status for v in reports], ["not_confirmed"], _verdicts(reports))
-        # EFF-1: a pre-login id replaced by a successful login is a held control.
-        self.assertEqual(reports[0].control_outcome, "control_held")
+        # No probe page shows the new id authenticated, so the old id's refusal
+        # proves nothing: not a held control.
+        self.assertEqual(reports[0].control_outcome, "")
+        self.assertIn("could not be shown", reports[0].summary)
 
     def test_control_no_pre_login_cookie_is_not_a_held_rotation(self):
         # EFF-1: with no pre-login cookie nothing was rotated, so the negative
@@ -401,6 +406,9 @@ class SessionFixationCallerTests(_CallerBase):
         self.addCleanup(app.close)
         reports = self._run(self._login_exchange(app.url("/login"), app.good_body), hosts=("127.0.0.1",))
         self.assertEqual([v.status for v in reports], ["not_confirmed"], _verdicts(reports))
+        # F1 and F2 both held: the new id reaches /my-account, the old and the
+        # made-up ids alone are redirected to the login page.
+        self.assertEqual(reports[0].control_outcome, "control_held", _verdicts(reports))
 
     def test_owned_app_failed_login_is_only_a_candidate(self):
         app = _LoginApp("fixate")

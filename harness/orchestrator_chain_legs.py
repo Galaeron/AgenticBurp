@@ -160,6 +160,15 @@ class ChainLegsMixin:
             candidate_ids=(list(_idor_cfg.get("candidate_ids", []) or [])
                            + _harvest_object_ids(ns._all_captured, {r.principal_id() for r in ns.roles})),
             ownership=ns.ownership, run_context=ns.run_context)
+        # authz-reads check 3: duplicated / retyped query ids (validators.authz_reads).
+        from harness.validators.authz_id_variants import variants_settings
+        ns._xval.authz_variants = ns._idor_read.authz_variants = variants_settings(
+            self.config.get("validators", {}) or {})
+        ns._xval.role_header_variant = _xid_cfg.get("role_header_variant", False) is True
+        # Owner answer 5 (2026-12-02): auto_arm false holds this finding-driven run of the
+        # cross-user check too, unless validators.cross_identity.enabled names it on.
+        ns._xid_held = (_xid_cfg.get("auto_arm", True) is False
+                        and _xid_cfg.get("enabled", False) is not True)
         ns._bxss = BrowserXssValidator(allowed_hosts=self.allowed_hosts, run_context=ns.run_context)
         ns._jwt = JwtForgeValidator(allowed_hosts=self.allowed_hosts,
                                     run_context=ns.run_context)
@@ -544,7 +553,15 @@ class ChainLegsMixin:
                         if _owned is not None:
                             await _owned.aclose()
                 try:
-                    await _apply(finding, await ns._cached_validate(ns._xval, _as_finding(finding, "idor"), exchange, routed_class="idor"), "cross-identity", 0.9, exchange)
+                    if ns._xid_held:   # not tested, never a negative; the handoff names the switch
+                        from harness import guardrails, run_handoff
+                        run_handoff.note_guardrail(
+                            ns.run_context, method=_method, url=exchange.url, capability="cross_identity",
+                            guardrail=guardrails.make(
+                                "check_disabled", setting="validators.cross_identity.auto_arm",
+                                reason="auto_arm is false and cross_identity.enabled is not true").to_dict())
+                    else:
+                        await _apply(finding, await ns._cached_validate(ns._xval, _as_finding(finding, "idor"), exchange, routed_class="idor"), "cross-identity", 0.9, exchange)
                     # Single-principal follow-up: if no second identity confirmed a
                     # cross-identity breach, run the object-id read differential
                     # (own vs foreign vs absent) as the captured principal. It never
@@ -750,3 +767,24 @@ class ChainLegsMixin:
         _precondition.warranted = lambda node, exchange: any(
             not ns.objective_class or vclass == ns.objective_class
             for vclass, _ in shape_precondition_legs(node, exchange, ns.roles, ns.base_url))
+
+        # workflow-misuse-20261201: the declared workflows' misuse blocks (skip, repeat,
+        # switch principal), after the declared workflows ran. Off by default and gated in
+        # the leg; a confirmation is filed like any leg's (_apply), class set by the harness.
+        _misuse_decls = (self.config.get("engagement", {}) or {}).get("declared_workflows", [])
+        if ns.run_context is not None and any(isinstance(d, dict) and d.get("misuse")
+                                              for d in _misuse_decls or []):
+            from harness.validators import workflow_misuse_validator as _wm
+            try:
+                for report in await _wm.run_declared_misuse(_misuse_decls, ns.run_context, self.config):
+                    entry = next((w for w in ns.workflow_results
+                                  if w.get("workflow_id") == report.workflow_id), None)
+                    if entry is None:
+                        ns.workflow_results.append(entry := {"workflow_id": report.workflow_id})
+                    entry["misuse"] = report.to_dict()
+                    for finding, res, exchange in _wm.finding_records(report):
+                        await _apply(finding, res, _wm.LEG, 0.9, exchange)
+                        from harness.engagement import normalize_path as _norm_path
+                        ns.state._ep(exchange.method, _norm_path(exchange.url)).add_finding(finding)
+            except Exception as e:
+                ns._errors.append({"phase": "workflow_misuse", "error": f"{type(e).__name__}: {e}"})

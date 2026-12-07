@@ -111,9 +111,17 @@ class ReportAppendixTests(_Store):
         default = report_generator.generate_report_for_host(_URL)
         self.assertEqual(default, report_generator.generate_report_for_host(_URL, config={}))
         self.assertEqual(default, report_generator.generate_report_for_host(_URL, config=_OFF))
-        # The default output equals generate_markdown_report without the new kwarg.
+        # The default output equals generate_markdown_report without the new kwarg
+        # (cvss-calibration: given the shipped CVSS options the host report applies).
         findings = store.all_host_findings(_URL, include_chains=True)
-        direct = report_generator.generate_markdown_report(store.host_of(_URL), findings)
+        from harness import severity_calibration
+        direct = report_generator.generate_markdown_report(
+            store.host_of(_URL), findings,
+            severity_options=severity_calibration.options_from_config(None))
+        # G1: the guardrail section is on by default (reporting.guardrail_section) and
+        # is the only addition to the direct render.
+        from harness import run_handoff
+        direct += run_handoff.guardrail_report_section(store.host_of(_URL), None)
         self.assertEqual(_undated(default), _undated(direct))
         self.assertNotIn(_APPENDIX, default)
         for marker in ("HDR-2", "HDR-3", "CSP-1", "CORS-1", "ERR-1", "SQLI-1"):

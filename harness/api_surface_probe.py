@@ -30,10 +30,12 @@ class _ProbeMixin:
             from harness.run_context import TypedRequest
             request_headers = {k: v for k, v in self.headers.items()
                                if k.lower() not in ("authorization", "cookie", "proxy-authorization")}
-            outcome = await self.run_context.executor().execute(
-                TypedRequest(method, url, headers=request_headers),
-                capability="surface_discovery", session_ref=self.session_ref,
-                **({} if self._follow_redirects else {"max_redirects": 0}))
+            outcome = self._prior_response(method, url, request_headers)
+            if outcome is None:
+                outcome = await self.run_context.executor().execute(
+                    TypedRequest(method, url, headers=request_headers),
+                    capability="surface_discovery", session_ref=self.session_ref,
+                    **({} if self._follow_redirects else {"max_redirects": 0}))
             if not outcome.ok:
                 return None
             if method == "GET":
@@ -68,6 +70,20 @@ class _ProbeMixin:
             if 300 <= (outcome.status or 0) < 400:
                 self._note_dir_redirect(path, _header_value(outcome.headers, "Location"))
         return outcome.status or 0, outcome.body or "", _header_value(outcome.headers, "Allow")
+
+    def _prior_response(self, method: str, url: str, request_headers: dict):
+        """The run's earlier answer to this exact GET (see prior_responses), used
+        once; None when there is none or the request would differ (method, URL,
+        session, headers, or redirects not followed)."""
+        if method != "GET" or not self._follow_redirects or not self._prior_responses:
+            return None
+        wanted = {str(k).lower(): v for k, v in (request_headers or {}).items()}
+        for i, prior in enumerate(self._prior_responses):
+            if prior.get("url") == url and prior.get("session_ref") == self.session_ref \
+                    and {str(k).lower(): v for k, v in (prior.get("headers") or {}).items()} == wanted:
+                self.prior_responses_reused += 1
+                return self._prior_responses.pop(i)["outcome"]
+        return None
 
     def _budget_left(self) -> bool:
         return self._probes < min(self.max_probes, self._phase_limit)

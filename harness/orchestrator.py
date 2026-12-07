@@ -429,6 +429,8 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         self.coverage_drive_seconds = self.engagement_policy.coverage_drive_seconds
         self.coverage_endpoint_check_share = self.engagement_policy.coverage_endpoint_check_share
         self.coverage_identity_substitution = self.engagement_policy.coverage_identity_substitution
+        # Coverage-drive cells in flight at once (1 = one at a time).
+        self.coverage_drive_workers = self.engagement_policy.coverage_drive_workers
         # P2-1: business-context planning agent (BusinessContextAgent). DEFAULT
         # OFF. When on, investigate_engagement runs ONE application-context pass
         # that builds an Application Semantic Model (roles/objects/workflows/

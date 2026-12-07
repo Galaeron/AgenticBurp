@@ -203,6 +203,26 @@ class TestChainRuleCoverageIsDocumented(unittest.TestCase):
         # R11-8 (b): a never-expiring session token is standalone hardening, no rule.
         "session_expiry",
         "session_after_password_change",
+        # Owner answer 5 (2026-12-02): a URL-exposed session id is standalone, no rule.
+        "session_id_in_url",
+        # SAML signature acceptance: standalone authentication bypass, no rule.
+        "saml_signature_bypass",
+        # Prototype pollution: a standalone server-process finding, no chain rule yet.
+        "prototype_pollution",
+        # JNDI lookup injection: a standalone class, no chain rule yet.
+        "jndi_injection",
+        # Account identity confusion: a standalone takeover class, no chain rule yet.
+        "account_identity_confusion",
+        # Query-language injection (qli): standalone classes, no chain rule yet.
+        "ldap_injection", "xpath_injection", "query_language_injection",
+        # Header identity trust (authz_reads): a standalone class, no chain rule yet.
+        "header_identity_trust",
+        # Workflow circumvention (workflow_misuse): a declared flow's own finding, no rule yet.
+        "workflow_circumvention",
+        # One-time credential reuse (one_time_credential): standalone classes, no rule yet.
+        "otp_reuse", "refresh_token_reuse",
+        # Lost update (optimistic_lock): a standalone write-integrity finding, no rule yet.
+        "lost_update",
     })
 
     def test_categories_with_no_chain_rule_are_the_known_documented_set(self):

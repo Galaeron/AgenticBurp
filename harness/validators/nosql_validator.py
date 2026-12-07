@@ -40,7 +40,7 @@ import json
 import uuid
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlsplit, urlunsplit
 
-from harness import global_throttle
+from harness import global_throttle, guardrails
 from harness.control_outcome import CONTROL_FAILED
 from harness.feature_workflow import extract_forms
 from harness.models import Finding, HttpExchange
@@ -51,6 +51,14 @@ from .injection_targets import (
 from .sqlmap import _content_type_of, _looks_like_json, _mutate_json_param
 
 _MAX_PARAMS = 3
+
+
+def _as_dict(guardrail) -> dict | None:
+    """A Guardrail, its dict, or None, as the dict ValidationResult.guardrail holds."""
+    found = guardrails.Guardrail.from_dict(guardrail)
+    return found.to_dict() if found else None
+
+
 # $ne, the plain value, $eq (and {"$in": [t]} when the backend rejects $eq), then
 # $ne and the equality control again: what one confirmation of a write costs.
 _SENDS_PER_VERDICT = 6
@@ -263,11 +271,11 @@ class NosqlValidator(Validator):
         self.run_context = run_context
 
     def _result(self, status: str, summary: str, *, confirmed: bool = False,
-                confidence: float = 0.0, evidence: str = "") -> ValidationResult:
+                confidence: float = 0.0, evidence: str = "", guardrail=None) -> ValidationResult:
         return ValidationResult(
             validator=self.name, status=status, finding_class="nosql",
             confidence=confidence, confirmed=confirmed, summary=summary,
-            evidence=evidence)
+            evidence=evidence, guardrail=_as_dict(guardrail))
 
     async def _attempt(self, exchange: HttpExchange, user_name: str,
                        pass_name: str, *, administrator: bool):
@@ -349,14 +357,18 @@ class NosqlValidator(Validator):
             except Exception:
                 left, used, ceiling = 0, 0, 0
             if left < _SENDS_PER_VERDICT:
+                entry = self.name in (getattr(ctx.gate.config, "mutating_ceiling_by_check", None) or {})
                 return self._result(
                     "skipped",
                     f"the operator differential replays this {method} {_SENDS_PER_VERDICT} "
                     f"times per parameter; the per-finding write ceiling allows {left} more "
                     f"({used}/{ceiling} used; raise validators.mutating_ceiling_by_check."
-                    f"{self.name})" + note)
+                    f"{self.name})" + note, guardrail=guardrails.make(
+                        "ceiling_reached" if used else "ceiling_too_low" if entry else
+                        "ceiling_missing", check=self.name, required=_SENDS_PER_VERDICT,
+                        reason=f"{used}/{ceiling} writes used, {left} left"))
         token = f"harness-nosql-{uuid.uuid4().hex[:12]}"
-        counts = {"sent": 0, "answered": 0}
+        counts = {"sent": 0, "answered": 0, "held": None}
 
         async def send(loc, param, op, value):
             built = operator_request(exchange, loc, param, op, value)
@@ -371,6 +383,8 @@ class NosqlValidator(Validator):
                 capability=self.name, session_ref=session_ref,
                 case_ref=getattr(finding, "finding_id", "") or "", max_redirects=0)
             counts["sent"] += 1 if out.executed else 0
+            if not out.executed and counts["held"] is None:
+                counts["held"] = guardrails.from_outcome(out)   # G2b: a guardrail refused it
             if not out.ok or out.status is None:
                 return None
             counts["answered"] += 1
@@ -467,7 +481,8 @@ class NosqlValidator(Validator):
             return self._result(
                 "error" if counts["sent"] else "skipped",
                 f"no input of {method} {exchange.url} got a complete operator "
-                f"differential ({counts['sent']} sent, {counts['answered']} answered)" + note)
+                f"differential ({counts['sent']} sent, {counts['answered']} answered)" + note,
+                guardrail=counts["held"])
         if (len(decided) < len(targets) or len(decided_segments) < tried_segments) \
                 and not coverage:
             coverage = PARTIAL_COVERAGE
@@ -481,7 +496,9 @@ class NosqlValidator(Validator):
             parts.append(f"JavaScript boolean suffixes on the path segment(s) {names} "
                          f"did not split true from false")
         result = self._result(
-            "not_confirmed", "; ".join(parts) + note + coverage_note(coverage, finding))
+            "not_confirmed", "; ".join(parts) + note + coverage_note(coverage, finding)
+            + ("; inputs a guardrail refused were not tested" if counts["held"] else ""),
+            guardrail=counts["held"])
         result.control_outcome = coverage
         result.tested_parameters = tested_inputs(finding, decided)
         return result
@@ -571,7 +588,8 @@ class NosqlValidator(Validator):
             return await self._operator_differential(
                 finding, exchange, note=" (no login form page was available)")
         if not control.ok:
-            return self._result("error", "negative-control login request failed to execute")
+            return self._result("error", "negative-control login request failed to execute",
+                                guardrail=guardrails.from_outcome(control))
         if _administrator_readback(control.final_url, control.body or ""):
             # EFF-1: the negative control itself misbehaved, so nothing was compared.
             result = self._result("not_confirmed",
@@ -582,7 +600,8 @@ class NosqlValidator(Validator):
         probe = await self._attempt(
             exchange, user_name, pass_name, administrator=True)
         if probe is None or not probe.ok:
-            return self._result("error", "administrator operator probe failed to execute")
+            return self._result("error", "administrator operator probe failed to execute",
+                                guardrail=guardrails.from_outcome(probe))
         if probe.status == 200 and _administrator_readback(probe.final_url, probe.body or ""):
             return self._result(
                 "confirmed",

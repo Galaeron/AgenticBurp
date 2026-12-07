@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parent.parent
 IMPORT_PROVIDER = {
     "yaml": "pyyaml", "httpx": "httpx", "fastapi": "fastapi", "pydantic": "pydantic",
     "uvicorn": "uvicorn", "starlette": "fastapi", "h11": "uvicorn",
+    "h2": "mitmproxy",   # test_transport_burst's HTTP/2 fixture; the dev extra's mitmproxy requires h2
     "pytest": "pytest", "flask": "flask", "werkzeug": "flask", "jinja2": "flask",
     "cryptography": "cryptography", "brotli": "brotli", "mitmproxy": "mitmproxy",
     "playwright": "playwright",

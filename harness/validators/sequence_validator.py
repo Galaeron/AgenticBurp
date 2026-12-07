@@ -31,11 +31,11 @@ GETs, so it respects max_mutating_requests_per_finding. Scope-gated; the mutatin
 send is routed through the safety gate (needs validators.allow_mutating_replay).
 """
 from __future__ import annotations
-from harness import scope_lock
+from harness import guardrails, scope_lock
 
 import json
 import re
-from urllib.parse import urlsplit, parse_qsl, urlencode
+from urllib.parse import urlsplit, parse_qsl
 
 import httpx
 
@@ -44,6 +44,8 @@ from harness.control_outcome import CONTROL_HELD
 from harness.models import Finding, HttpExchange, request_body_is_placeholder
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult
+from . import body_encoding, encoding_parity
+from .send_failures import ceiling_guardrail, refusal_guardrail
 from harness.validators.sqlmap import _looks_like_json, _content_type_of
 
 # Canonical privilege/authority fields to inject. value = the privileged value.
@@ -131,9 +133,12 @@ class SequenceValidator(Validator):
                        "broken_access_control"}
     active = True
 
-    def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0):
+    def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
+                 encoding_parity: bool = False):
         self.allowed_hosts = allowed_hosts or []
         self.timeout = timeout
+        # validators.encoding_parity.enabled: retry a refused read-built write as form/multipart.
+        self.encoding_parity = encoding_parity is True
 
     def _json_object(self, body: str):
         try:
@@ -165,7 +170,7 @@ class SequenceValidator(Validator):
         return None, None
 
     def _encode(self, kind: str, fields: dict) -> str:
-        return json.dumps(fields) if kind == "json" else urlencode(fields)
+        return body_encoding.encode(fields, kind).body
 
     def applies(self, finding: Finding, exchange: HttpExchange) -> bool:
         if not super().applies(finding, exchange):
@@ -177,8 +182,10 @@ class SequenceValidator(Validator):
         kind, _ = self._parse_body(exchange)
         return kind is not None
 
-    def _skip(self, why: str) -> ValidationResult:
-        return ValidationResult(self.name, "skipped", "mass_assignment", summary=why)
+    def _skip(self, why: str, guardrail=None) -> ValidationResult:
+        if isinstance(guardrail, guardrails.Guardrail):
+            guardrail = guardrail.to_dict()
+        return ValidationResult(self.name, "skipped", "mass_assignment", summary=why, guardrail=guardrail)
 
     def _not_confirmed(self, why: str, control_outcome: str = "") -> ValidationResult:
         # EFF-1: control_outcome stays "" (unknown) unless the caller observed the
@@ -218,7 +225,7 @@ class SequenceValidator(Validator):
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
-            return self._skip(f"host {host!r} out of scope")
+            return self._skip(f"host {host!r} out of scope", guardrails.make("scope"))
         method = (exchange.method or "").upper()
         if needs_read_body(exchange):
             return await self.validate_from_read(exchange)
@@ -273,6 +280,11 @@ class SequenceValidator(Validator):
                 if not cands:
                     return self._skip("no non-privileged candidate field to flip "
                                       "(request/resource already carry the privileged fields)")
+                # O7: with encoding parity on, the snapshot restore that lets it retry.
+                plan = self._captured_restore(method, exchange.url, kind, baseline, cands)
+                if plan is not None:
+                    return await self._captured_with_restore(client, plan, method, exchange.url, kind,
+                                                             headers, base_body, cands, baseline)
                 # 2. mutate (A): inject all candidate privileged fields in ONE write,
                 #    encoded in the SAME format as the captured request (json or form).
                 try:
@@ -280,7 +292,8 @@ class SequenceValidator(Validator):
                     await client.request(method, exchange.url, headers=headers,
                                          content=self._encode(kind, {**base_body, **cands}))
                 except SafetyGateBlocked as e:
-                    return self._skip(f"mutating replay not authorized: {e.decision.reason}")
+                    return self._skip(f"mutating replay not authorized: {e.decision.reason}",
+                                      refusal_guardrail(e.decision))
                 # 3. verify read (B): independent GET -- did any field persist (at any depth)?
                 v_status, after = await self._get_json(client, exchange.url, headers)
                 if not isinstance(after, dict):
@@ -303,6 +316,145 @@ class SequenceValidator(Validator):
         return self._not_confirmed(
             "no injected privileged field persisted across the write->re-read differential")
 
+    # -- O7: a snapshot restore for the captured-body path (encoding parity only) --
+
+    def _captured_restore(self, method: str, url: str, kind: str, baseline, cands: dict):
+        """(snapshot fields, restorable candidates, snapshot object, restore body, ceiling) when
+        the captured-body write can be undone: encoding parity on, an update (PUT/PATCH), a
+        read that yields a settable body faithful in the captured encoding, a ceiling for the
+        write and its restore, and a restore body the gate preflight allows. Else None: the
+        path runs as before, with no restore and no retry."""
+        from .read_body import body_from_read, read_object
+        if not self.encoding_parity or method not in ("PUT", "PATCH"):
+            return None
+        fields, _ = body_from_read(baseline)
+        if fields is None or body_encoding.fidelity(fields, kind):
+            return None
+        gate = get_default_gate()
+        _, _, ceiling = gate.mutating_headroom(None, self.name)
+        restore_body = self._encode(kind, fields)
+        if ceiling < 2 or not gate.authorize(validator_name=self.name, method=method, url=url,
+                                             body=restore_body).allowed:
+            return None
+        rcands = {f: v for f, v in cands.items() if f in fields}
+        return fields, rcands, read_object(baseline), restore_body, ceiling
+
+    async def _captured_with_restore(self, client, plan, method, url, kind, headers, base_body,
+                                     cands, baseline) -> ValidationResult:
+        """The captured-body differential, then (when it was refused or flipped nothing) the
+        encoding-parity retry with the restorable candidates, then the snapshot written back
+        in the captured encoding and verified (its settable fields equal the snapshot and no
+        injected field is left privileged)."""
+        import asyncio
+        from harness import run_handoff
+        from harness.engagement import normalize_path
+        from .cross_identity_validator import _stable
+        from .read_body import read_object, settable_fields
+        fields, rcands, original, restore_body, ceiling = plan
+        path = normalize_path(url)
+        read_headers = {k: v for k, v in headers.items() if k.lower() != "content-type"}
+        gate = get_default_gate()
+        wrote = after = restored = check_doc = alt = held = v_status = None
+        flipped, attempted, failure, cancelled = [], False, "", False
+
+        def equal(doc) -> bool:
+            obj = read_object(doc)
+            return obj is not None and _stable(settable_fields(obj)) == _stable(fields)
+
+        async def restore():
+            nonlocal restored, check_doc
+            with run_handoff.restore_scope(f"sequence_restore:{path}"):
+                await global_throttle.acquire()
+                restored = await client.request(method, url, headers=headers, content=restore_body)
+            _, check_doc = await self._read(client, url, read_headers)
+
+        try:
+            attempted = True
+            await global_throttle.acquire()
+            wrote = await client.request(method, url, headers=headers,
+                                         content=self._encode(kind, {**base_body, **cands}))
+            v_status, after = await self._get_json(client, url, headers)
+            flipped = [f for f, v in cands.items() if isinstance(after, dict)
+                       and _present_privileged(after, f, v) and not _present_privileged(baseline, f, v)]
+            if rcands and not flipped:
+                alt = await encoding_parity.retry_read_write(
+                    self, client, method, url, headers, read_headers, fields, rcands, wrote, after,
+                    original, ceiling, lambda d: self._flipped(d, rcands, original), equal,
+                    lambda enc: "" if (dec := gate.authorize(validator_name=self.name, method=method,
+                                                             url=url, body=enc.body)).allowed
+                    else dec.reason, captured=kind)
+        except SafetyGateBlocked as e:
+            attempted = wrote is not None
+            failure, held = f"write not authorized: {e.decision.reason}", e.decision
+        except asyncio.CancelledError:
+            cancelled = True
+        except Exception as e:
+            failure = f"write raised {type(e).__name__}"
+        finally:
+            if attempted:
+                task = asyncio.ensure_future(restore())
+                try:
+                    try:
+                        await asyncio.shield(task)
+                    except asyncio.CancelledError:
+                        cancelled = True
+                        await task
+                except Exception as e:
+                    failure += f"; restore raised {type(e).__name__}"
+        restore_ok = (not attempted) or (
+            restored is not None and 200 <= restored.status_code < 300 and equal(check_doc)
+            and not any(_present_privileged(check_doc, f, v) and not _present_privileged(baseline, f, v)
+                        for f, v in cands.items()))
+        evidence = (f"restore=snapshot of GET {path} written back as {kind}; "
+                    f"restore={'sent' if restored is not None else 'not_sent'}; "
+                    f"restore_status={getattr(restored, 'status_code', None)}; "
+                    f"restore_succeeded={str(restore_ok).lower()}")
+        if attempted:
+            try:
+                from harness.run_context import current_run_context
+                from .base import artifact_id_of
+                run_handoff.mark_restore(current_run_context(), [i for i in [artifact_id_of(wrote)] if i],
+                                         ok=restore_ok, detail=f"sequence restore "
+                                         f"{'verified' if restore_ok else 'NOT verified'} on {path}")
+            except Exception:
+                pass
+        if alt is not None:
+            evidence += alt.note()
+        elif not rcands and not flipped:
+            evidence += "; encoding_parity=not tried (no injected field is one the snapshot restore writes back)"
+        if not restore_ok:
+            message = (f"RESTORE FAILED: sequence could not write {path} back to its snapshot and "
+                       f"verify it -- restore fields {sorted(cands)} by hand. {evidence}"
+                       + (f" {failure}" if failure else ""))
+            if cancelled:
+                raise asyncio.CancelledError(message)
+            return ValidationResult(self.name, "error", "mass_assignment", confidence=0.0,
+                                    confirmed=False, summary=message, evidence=evidence)
+        if cancelled:
+            raise asyncio.CancelledError
+        if wrote is None:
+            if held is not None:
+                return self._skip(f"mutating replay not authorized: {held.reason}", refusal_guardrail(held))
+            return self._skip(f"request failed: {failure}")
+        if alt is not None and alt.hit is not None:
+            flipped = alt.hit[1]
+        if flipped:
+            done = alt.tail() if alt is not None and alt.hit is not None else ""
+            return ValidationResult(
+                self.name, "confirmed", "mass_assignment", confidence=0.9, confirmed=True,
+                summary=f"Mass-assignment / privilege escalation confirmed: field(s) {flipped} "
+                        f"became privileged after a write and PERSISTED across an independent re-read."
+                        + done + " Snapshot restored and verified.",
+                evidence=f"Baseline GET showed {flipped} not privileged; after a {method} with those "
+                         f"field(s) injected, a fresh GET shows them set (matched at any nesting depth). "
+                         f"Proven by the write->re-read differential -- catching a silent accept the "
+                         f"single-shot echo check misses. {evidence}")
+        why = ("no injected privileged field persisted across the write->re-read differential"
+               if isinstance(after, dict) else f"verification read returned no JSON object (GET -> {v_status})")
+        result = self._not_confirmed(why + "; snapshot restored and verified" + (f" ({failure})" if failure else ""))
+        result.evidence = evidence
+        return encoding_parity._attach(result, alt) if alt is not None else result
+
     # -- R11-6 (b): an update with no captured body, built from the object's read --
 
     def _read_candidates(self, fields: dict) -> dict:
@@ -323,6 +475,14 @@ class SequenceValidator(Validator):
                 if not _is_priv(value, "admin"):
                     out[key] = "admin"
         return out
+
+    @staticmethod
+    def _flipped(doc, cands: dict, original: dict) -> list[str]:
+        """The injected fields the read `doc` stores privileged that the snapshot did not."""
+        from .read_body import read_object
+        stored = read_object(doc) or {}
+        return sorted(f for f, v in cands.items()
+                      if _is_priv(stored.get(f), v) and not _is_priv(original.get(f), v))
 
     async def _read(self, client, url, headers):
         await global_throttle.acquire()
@@ -348,19 +508,19 @@ class SequenceValidator(Validator):
         method, url = (exchange.method or "").upper(), exchange.url
         path = normalize_path(url)
         if self.allowed_hosts and not scope_lock.host_in_scope(url, self.allowed_hosts):
-            return self._skip(f"host {urlsplit(url).hostname!r} out of scope")
+            return self._skip(f"host {urlsplit(url).hostname!r} out of scope", guardrails.make("scope"))
         gate = get_default_gate()
         _, _, ceiling = gate.mutating_headroom(None, self.name)
         if ceiling < 2:
             return self._skip(f"a write built from the read and its restore need 2 mutating sends "
                               f"(validators.mutating_ceiling_by_check.sequence >= 2; ceiling is {ceiling}); "
-                              f"nothing was written")
+                              f"nothing was written", ceiling_guardrail(gate, None, self.name, 2))
         headers = {k: v for k, v in (exchange.request_headers or {}).items()
                    if k.lower() not in ("content-length", "host", "content-type")}
         headers["Content-Type"] = "application/json"
         read_headers = {k: v for k, v in headers.items() if k.lower() != "content-type"}
-        wrote = after_doc = restored = check_doc = None
-        attempted, failure, cancelled = False, "", False
+        wrote = after_doc = restored = check_doc = alt = None
+        attempted, failure, cancelled, held = False, "", False, None
         try:
             async with GatedAsyncClient(gate, self.name, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
@@ -382,7 +542,7 @@ class SequenceValidator(Validator):
                                               body=json.dumps(body))
                     if not decision.allowed:
                         return self._skip(f"write/restore preflight refused: {decision.reason}; "
-                                          f"nothing was written")
+                                          f"nothing was written", refusal_guardrail(decision))
 
                 async def restore():
                     nonlocal restored, check_doc
@@ -399,9 +559,19 @@ class SequenceValidator(Validator):
                     wrote = await client.request(method, url, headers=headers,
                                                  content=json.dumps(attack_body))
                     _, after_doc = await self._read(client, url, read_headers)
+                    if self.encoding_parity:
+                        alt = await encoding_parity.retry_read_write(
+                            self, client, method, url, headers, read_headers, fields, cands, wrote, after_doc,
+                            original, ceiling, lambda d: self._flipped(d, cands, original),
+                            lambda d: read_object(d) is not None
+                            and _stable(settable_fields(read_object(d))) == _stable(fields),
+                            lambda enc: "" if (dec := gate.authorize(validator_name=self.name, method=method,
+                                                                     url=url, body=enc.body)).allowed
+                            else dec.reason)
                 except SafetyGateBlocked as e:
                     attempted = wrote is not None
                     failure = f"write not authorized: {e.decision.reason}"
+                    held = refusal_guardrail(e.decision)
                 except asyncio.CancelledError:
                     cancelled = True
                 except Exception as e:
@@ -452,10 +622,19 @@ class SequenceValidator(Validator):
         if cancelled:
             raise asyncio.CancelledError
         if wrote is None:
-            return self._skip(f"mutating replay not authorized ({failure}); nothing was written")
+            return self._skip(f"mutating replay not authorized ({failure}); nothing was written", held)
         stored = read_object(after_doc) or {}
-        flipped = sorted(f for f, v in cands.items()
-                         if _is_priv(stored.get(f), v) and not _is_priv(original.get(f), v))
+        flipped = self._flipped(after_doc, cands, original)
+        if alt is not None:
+            evidence += alt.note()
+        if alt is not None and alt.hit is not None:
+            return ValidationResult(
+                self.name, "confirmed", "mass_assignment", confidence=0.9, confirmed=True,
+                summary=f"Mass-assignment / privilege escalation confirmed: field(s) {alt.hit[1]} of "
+                        f"{path} became privileged after a {method} built from the object's own read, "
+                        f"and persisted across an independent re-read." + alt.tail()
+                        + " Snapshot restored and verified.",
+                evidence=evidence).with_artifacts(baseline=snap_resp, attack=alt.hit[0])
         if flipped and 200 <= wrote.status_code < 300:
             return ValidationResult(
                 self.name, "confirmed", "mass_assignment", confidence=0.9, confirmed=True,

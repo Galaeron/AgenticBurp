@@ -17,8 +17,9 @@ from .base import TOOL_REPORTED, Validator, ValidationResult
 from harness.safety_gate import get_default_gate
 # ARC-9: these helpers moved verbatim into sibling modules. The names below are what this
 # module's own code reads, or what callers import from it.
+from harness import guardrails
 from .sqlmap_policy import (
-    create_endpoint_reason, DEFAULT_CREATE_ENDPOINT_MAX_REQUESTS, _ERROR_PROBE_SENDS, _light_note,
+    ceiling_guardrail, create_endpoint_reason, DEFAULT_CREATE_ENDPOINT_MAX_REQUESTS, _ERROR_PROBE_SENDS, _light_note,
     LIGHT_TECHNIQUES, NO_SCAN_WRITE_METHODS, _TECHNIQUE_PROBE_CAPABILITY, _TOOL_CAPABILITY,
     _UNION_PROBE_MIN_SENDS, WRITE_ENDPOINT_MAX_REQUESTS, WRITE_METHODS,
 )
@@ -39,6 +40,19 @@ from .sqlmap_report import (
     _point_label, _point_technique, _points_evidence, _union_column_count, _verdict_evidence,
     verdict_lines,
 )
+
+
+def _as_dict(guardrail) -> dict | None:
+    return guardrail.to_dict() if guardrail else None
+
+
+def _stop_guardrail(proxy, case: str) -> dict | None:
+    """G2b: the guardrail behind a scan the run's tool proxy stopped part-way (the
+    case's write ceiling); None for a stop no setting causes."""
+    if proxy is None or proxy.stop_reason != "mutating_ceiling":
+        return None
+    return guardrails.make("ceiling_reached", check=_TOOL_CAPABILITY, reason=_PROXY_STOP_WHY[
+        "mutating_ceiling"] + (f" (case {case})" if case else "")).to_dict()
 
 
 class SqlmapValidator(Validator):
@@ -158,8 +172,9 @@ class SqlmapValidator(Validator):
         # Safety item #12: refuse an off-scope host before launching sqlmap.
         from harness import scope_lock
         if not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
-            return ValidationResult(self.name, "skipped", finding.vulnerability_class,
-                                    summary=scope_lock.out_of_scope_reason(exchange.url, self.allowed_hosts))
+            why = scope_lock.out_of_scope_reason(exchange.url, self.allowed_hosts)
+            return ValidationResult(self.name, "skipped", finding.vulnerability_class, summary=why,
+                                    guardrail=guardrails.make("scope", reason=why).to_dict())
 
         # R11-3: a long-polling transport endpoint's parameters are transport state
         # (protocol version, transport, session id, cache-buster), not application
@@ -252,6 +267,7 @@ class SqlmapValidator(Validator):
                     summary=f"Blocked by safety gate: {gate_decision.reason} "
                             f"(sqlmap would fuzz a {exchange.method.upper()} endpoint, sending many "
                             f"requests to what may be a real mutating action)",
+                    guardrail=_as_dict(guardrails.from_authorization(gate_decision)),
                 )
 
         # A two-request boolean differential is both cheaper and more tightly
@@ -294,8 +310,10 @@ class SqlmapValidator(Validator):
             elif not run.scope.in_scope(exchange.url):
                 refusal = "the URL is outside the run's scope"
         if refusal:
+            held = (guardrails.make("scope", reason=refusal)
+                    if refusal == "the URL is outside the run's scope" else None)
             return ValidationResult(self.name, "skipped", finding.vulnerability_class,
-                                    summary=f"sqlmap not launched: {refusal}")
+                                    summary=f"sqlmap not launched: {refusal}", guardrail=_as_dict(held))
         _cancel = run.cancel if run is not None else None
         write_endpoint = exchange.method.upper() in WRITE_METHODS
         write_case = ""
@@ -321,7 +339,9 @@ class SqlmapValidator(Validator):
                     return ValidationResult(
                         self.name, "skipped", finding.vulnerability_class,
                         summary=f"sqlmap not launched on {create_reason}: {why}",
-                        limitation=f"skipped: {why}; not a negative result")
+                        limitation=f"skipped: {why}; not a negative result",
+                        guardrail=_as_dict(ceiling_guardrail(run.gate, write_case, _TOOL_CAPABILITY,
+                                                             reason=why) if write_case else None))
                 cap = min(cap, left)
         else:
             create = create_endpoint_reason(exchange)
@@ -613,7 +633,8 @@ class SqlmapValidator(Validator):
                                                     "the run was cancelled"))
                     return ValidationResult(self.name, "skipped", finding.vulnerability_class,
                                             summary=f"sqlmap stopped: {why}", command=cmd,
-                                            transient_stop=_transient(proxy))
+                                            transient_stop=_transient(proxy),
+                                            guardrail=_stop_guardrail(proxy, write_case))
                 return ValidationResult(self.name, "error", finding.vulnerability_class,
                                         summary=f"sqlmap execution failed: {exc}", command=cmd)
             finally:
@@ -634,7 +655,7 @@ class SqlmapValidator(Validator):
                     summary=f"sqlmap incomplete: {why} after {proxy.forwarded} request(s) "
                             "were sent through the run -- not a negative result",
                     evidence=verdict_evidence, raw_output=output, command=cmd, limitation=verdict,
-                    transient_stop=_transient(proxy))
+                    transient_stop=_transient(proxy), guardrail=_stop_guardrail(proxy, write_case))
             unreachable = _connection_failure(output, proxy)
             if unreachable:
                 # sqlmap never got an answer to test: "we don't know", not a negative.

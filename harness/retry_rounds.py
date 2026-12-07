@@ -53,7 +53,7 @@ __all__ = ["RETRYABLE_STOPS", "RetryLedger", "RetryRoundsConfig", "is_settled",
 
 # Agent stop reasons a larger step budget or a recovered model can change. Any other
 # verdict (found, refused, gave_up, no_progress, repeated_duplicates, target_distress,
-# budget) is final for the run.
+# budget, context_window) is final for the run.
 RETRYABLE_STOPS = frozenset({"error", "exhausted_steps"})
 
 _MAX_FACTOR = 1e6  # growth ** round never overflows a budget

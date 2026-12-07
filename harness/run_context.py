@@ -26,9 +26,8 @@ Three defects this closes, together:
     discovery-confirm reads and the iterative agent are on it too, and callers with
     no run of their own reach it via `standalone_context()` / `transport_for()`.
 
-Backward compatible: nothing here runs unless a caller builds a RunContext and uses
-its executor. Browser/container adapters are T08, not claimed here. Cookie jars are
-per session, never shared across principals.
+Nothing here runs unless a caller builds a RunContext. Cookie jars are per session;
+an anonymous send keeps none past its own call (run_context_cookies).
 """
 from __future__ import annotations
 
@@ -51,6 +50,7 @@ import httpx
 from harness import evidence
 from harness import global_throttle
 from harness import scope_lock
+from harness import transport_politeness
 from harness.server_errors import ServerErrorLedger
 from harness.run_observations import RunObservations
 from harness.safety_gate import SafetyGate, SafetyGateConfig
@@ -61,24 +61,22 @@ from harness.target_request_policy import TargetRequestPolicy
 # ARC-9: parts of this module live in sibling modules; every name stays importable
 # from here. The siblings read this module's names at call time (patches reach them).
 from harness.run_context_sessions import (  # noqa: E402
-    HealthProbe, ManagedSession, SessionManager, _RouteState, TransportHealth,
-)
+    HealthProbe, ManagedSession, SessionManager, _RouteState, TransportHealth)
 from harness.run_context_requests import (  # noqa: E402
     TypedRequest, ExecutionOutcome, _ambient_case_ref, _ambient_send_counters, count_sends,
-    current_case_ref, case_scope,
-)
+    current_case_ref, case_scope)
 from harness.run_context_destination import (  # noqa: E402
     DestinationBlocked, _default_resolver, _is_ip_literal, special_purpose_reason, AddressPins,
-    _PinnedBackend, _pinned_backend,
-)
+    _CancelSafeBackend, _CLOSING, _close_unused, _PinnedBackend, _pinned_backend)
+from harness import run_context_cookies as _anon_cookies  # noqa: E402  anonymous jars, flows
+from harness.run_context_send import (  # noqa: E402  the per-send policy (_execute, bursts)
+    SendCall, SendHop, admit_call, admit_hop, client_for, send_failed, after_response, ok_outcome)
 
 # Redirect status codes and the ones that rewrite the method to GET.
 _REDIRECT_CODES = frozenset({301, 302, 303, 307, 308})
 _REDIRECT_TO_GET = frozenset({301, 302, 303})
-# Request headers that carry credentials and must NOT cross an origin boundary are
-# decided by security.is_credential_header (H1). This three-name set is the old,
-# narrower rule, kept only as a deprecated alias for tests that import it; nothing in
-# this module consults it.
+# Credential headers are decided by security.is_credential_header (H1). This old,
+# narrower set is a deprecated alias for tests that import it; nothing here reads it.
 _CREDENTIAL_HEADERS = frozenset({"authorization", "cookie", "proxy-authorization"})
 # ARC-6: request headers the HTTP client derives from the request itself. Host comes
 # from the URL; the hop-by-hop set (RFC 9110 7.6.1, plus every Proxy-* name) and the
@@ -463,11 +461,12 @@ class TargetTransport:
         is sent. `allow_framing_headers=True` is a per-call opt-in, for a validator
         that must write Content-Length / Transfer-Encoding / Connection itself (the
         request-smuggling probe); it never admits Host or Proxy-*. send_creds() --
-        the model-driven agent's path -- does not take it."""
-        outcome = await self._execute(request, capability=capability, session_ref=session_ref,
-                                      case_ref=case_ref, max_redirects=max_redirects,
-                                      allow_cancelled_cleanup=allow_cancelled_cleanup,
-                                      allow_framing_headers=allow_framing_headers)
+        the model-driven agent's path -- does not take it. transport_politeness may resend."""
+        outcome = await transport_politeness.with_retries(
+            self.ctx, request, capability, lambda: self._execute(
+                request, capability=capability, session_ref=session_ref, case_ref=case_ref,
+                max_redirects=max_redirects, allow_cancelled_cleanup=allow_cancelled_cleanup,
+                allow_framing_headers=allow_framing_headers))
         from harness import run_handoff
         run_handoff.observe_execution(self.ctx, request, outcome, capability=capability,
                                       case_ref=current_case_ref() or case_ref)
@@ -478,208 +477,58 @@ class TargetTransport:
                        max_redirects: int = 5,
                        allow_cancelled_cleanup: bool = False,
                        allow_framing_headers: bool = False) -> ExecutionOutcome:
-        ctx = self.ctx
-        # R16 accounting and the record's finding_ref: the caller's own case_ref,
-        # never ambient. The record's case: the enclosing case_scope, if any.
-        mutation_key = case_ref
-        case_ref = current_case_ref() or case_ref
-        finding_ref = mutation_key or case_ref
-        session = ctx.sessions.get(session_ref)
-        if session_ref and session is None:
-            return ExecutionOutcome(
-                outcome="unknown_session", final_url=request.url,
-                error=f"unknown session reference: {session_ref}",
-                artifact=self._artifact(request.url, "unknown_session", session_ref, case_ref=case_ref, finding_ref=finding_ref))
-        if not session_ref and any(is_identity_credential_header(k) for k in (request.headers or {})):
-            return ExecutionOutcome(
-                outcome="blocked", final_url=request.url,
-                error="credential-bearing request requires an explicit session reference",
-                artifact=self._artifact(request.url, "credentials_require_session", None, case_ref=case_ref, finding_ref=finding_ref))
-        origin0 = ScopePolicy.origin_of(request.url)
-        if session and origin0 not in session.allowed_origins:
-            return ExecutionOutcome(
-                outcome="blocked", final_url=request.url,
-                error="session is not authorized for the requested destination",
-                artifact=self._artifact(request.url, "credential_destination_blocked", session_ref, case_ref=case_ref, finding_ref=finding_ref))
-        if session and session.health in ("expired", "stale"):
-            # E5a: the health probe rejected this identity's credentials; nothing is sent.
-            # A stale session (session_freshness) is refused the same way, so its
-            # denials are never read as the target's access control.
-            return ExecutionOutcome(
-                outcome="session_expired", final_url=request.url,
-                error=_session_expired_message(session),
-                artifact=self._artifact(request.url, "session_expired", session_ref, case_ref=case_ref, finding_ref=finding_ref))
-        transport_cfg = ctx.config.get("transport", {}) or {}
-        method = (request.method or "GET").upper()
-        url = request.url
-        headers = dict(request.headers or {})
-        body = request.body
-
-        # P0-1: PLANNED_ACTION -- the "what we intend to send" half of a finding's
-        # audit trail, recorded once per execute() call before any scope/gate/
-        # budget decision. Read-only (case_ref-gated no-op otherwise); never
-        # affects what is actually sent below.
-        if case_ref:
-            try:
-                from harness import evidence_ledger
-                evidence_ledger.emit(
-                    evidence_ledger.EventType.PLANNED_ACTION, finding_ref,
-                    f"{method} {url}"[:500], data={"request": f"{method} {url}", "capability": capability},
-                    provenance=evidence_ledger.Provenance.capture(config=ctx.config), case_ref=case_ref)
-            except Exception:
-                pass
-
+        # The policy every send passes lives in run_context_send, shared with the
+        # synchronised burst (transport_burst): admit the call, then each hop.
+        call = await admit_call(self, request, capability=capability, session_ref=session_ref,
+                                case_ref=case_ref, allow_cancelled_cleanup=allow_cancelled_cleanup,
+                                allow_framing_headers=allow_framing_headers)
+        if isinstance(call, ExecutionOutcome):
+            return call
+        method, url = (request.method or "GET").upper(), request.url
+        headers, body = dict(request.headers or {}), request.body
         for _hop in range(max_redirects + 1):
-            if ctx.cancel.cancelled and not allow_cancelled_cleanup:
-                return ExecutionOutcome(outcome="cancelled", final_url=url,
-                                        artifact=self._artifact(url, "cancelled", session_ref, case_ref=case_ref, finding_ref=finding_ref))
-            # 1. Scope -- BEFORE any send, so an off-scope (redirect) target is never contacted.
-            if not ctx.scope.in_scope(url):
-                return ExecutionOutcome(outcome="out_of_scope", final_url=url,
-                                        artifact=self._artifact(url, "out_of_scope", session_ref, case_ref=case_ref, finding_ref=finding_ref))
-            reason = ctx.target_policy.denial_reason(url)
-            if reason:
-                return ExecutionOutcome(outcome="blocked", final_url=url, error=reason,
-                                        artifact=self._artifact(url, "blocked", session_ref, case_ref=case_ref, finding_ref=finding_ref))
-            # 1b. E5a route circuit -- a route that has only ever answered 5xx is not
-            #     probed further (after the gate-free checks above so an unsent request
-            #     spends neither gate nor budget). One send per cooldown is let through.
-            route_key = TransportHealth.route_key_for(method, url, session)
-            if ctx.health.route_blocked(route_key, float(
-                    transport_cfg.get("route_circuit_cooldown_seconds", 300))):
-                return ExecutionOutcome(
-                    outcome="route_unavailable", final_url=url,
-                    error=f"route {route_key[0]} {route_key[2]} answered 5xx to every request; "
-                          "paused until its cooldown ends",
-                    artifact=self._artifact(url, "route_unavailable", session_ref, case_ref=case_ref, finding_ref=finding_ref))
-            # 2. Gate -- reuse the SafetyGate decision (no contradictory rules). GET is
-            #    not treated as universally harmless: scope + budget still bind it, and a
-            #    mutating method is gated exactly as the validators' sends are.
-            decision = ctx.gate.authorize(validator_name=capability, method=method, url=url,
-                                          body=body if isinstance(body, str) else None,
-                                          finding_id=mutation_key or None)
-            if not decision.allowed:
-                return ExecutionOutcome(outcome="blocked", final_url=url, error=decision.reason,
-                                        artifact=self._artifact(url, "blocked", session_ref, case_ref=case_ref, finding_ref=finding_ref))
-            # 2b. ARC-3 pace -- one slot from this ORIGIN's process-wide bucket
-            #     (global_throttle), shared by every run and concurrent job, so the
-            #     configured rate binds the target however many callers send. Each
-            #     redirect hop is paced. A spent budget is refused at once, unpaced.
-            if getattr(ctx.budget, "remaining", None) != 0:
-                await global_throttle.acquire_origin(ScopePolicy.origin_of(url),
-                                                     capability=capability)
-                if ctx.cancel.cancelled and not allow_cancelled_cleanup:
-                    return ExecutionOutcome(outcome="cancelled", final_url=url,
-                                            artifact=self._artifact(url, "cancelled", session_ref, case_ref=case_ref, finding_ref=finding_ref))
-            # 3. Budget -- reserve atomically before sending; a denial does not count as executed.
-            # Only RequestBudget (and the driver child budget forwarding to it) takes a label.
-            if not (ctx.budget.reserve(1, label=capability) if hasattr(ctx.budget, "by_label")
-                    else ctx.budget.reserve(1)):
-                return ExecutionOutcome(outcome="budget_exhausted", final_url=url,
-                                        artifact=self._artifact(url, "budget_exhausted", session_ref, case_ref=case_ref, finding_ref=finding_ref))
-            # 3b. I05-B: the CONNECT target is pinned by the run's clients themselves
-            #     (AddressPins, at the socket): one address per name for the whole
-            #     run, special-purpose addresses refused. Scope, gate and credential
-            #     forwarding keep keying on the name.
-            # 4. Credential-forwarding rule: attach the session's auth headers ONLY
-            #    when this hop is the session's own origin. Cross-origin -> no creds.
-            credential_destination = bool(
-                session and ScopePolicy.origin_of(url) in session.allowed_origins)
-            # Without a session only identity credentials are withheld (and those
-            # were refused above); a CSRF/idempotency header goes out as before H1.
-            # A session's hop off its own origin drops every credential header.
-            withheld = is_identity_credential_header if session is None else is_credential_header
-            send_headers = {k: v for k, v in headers.items()
-                            if credential_destination or not withheld(k)}
-            if session and credential_destination:
-                for k, v in session.headers.items():
-                    send_headers.setdefault(k, v)
-            send_headers = _drop_transport_controlled(send_headers,
-                                                      allow_framing=allow_framing_headers)
-            use_http2 = bool((ctx.config.get("transport", {}) or {}).get("http2", False))
-            client = (session.client(ctx.timeout, http2=use_http2,
-                                     trust_policy=ctx.tls_policy, destination=url,
-                                     address_pins=ctx.address_pins)
-                      if session and credential_destination else ctx.default_client(destination=url))
-            request_kwargs: dict = {"headers": send_headers or None,
-                                    "content": body if isinstance(body, str) else None}
+            hop = await admit_hop(self, call, method, url, headers, body)
+            if isinstance(hop, ExecutionOutcome):
+                return hop
+            client = client_for(self, call, hop)
             started = time.perf_counter()
             try:
-                resp = await client.request(method, url, **request_kwargs)
-            except DestinationBlocked as e:   # refused at connect: nothing was sent
-                return ExecutionOutcome(outcome="blocked", final_url=url, error=str(e),
-                                        artifact=self._artifact(url, "destination_blocked", session_ref,
-                                                                case_ref=case_ref, finding_ref=finding_ref))
-            except Exception as e:  # transport error -> honest error artifact, never a crash
-                return ExecutionOutcome(outcome="error", final_url=url, error=str(e),
-                                        artifact=self._artifact(url, f"error:{type(e).__name__}", session_ref, case_ref=case_ref, finding_ref=finding_ref))
-
+                async with transport_politeness.in_flight(self.ctx, url, capability):
+                    resp = await client.request(method, url, headers=hop.send_headers or None,
+                                                content=body if isinstance(body, str) else None)
+            except Exception as e:   # DestinationBlocked: refused at connect, nothing sent
+                return send_failed(self, call, url, e)
             elapsed_ms = (time.perf_counter() - started) * 1000.0
-            self.sent_count += 1
-            for counter in _ambient_send_counters.get():
-                counter[0] += 1
-            ctx.health.route_observed(route_key, resp.status_code,
-                                      int(transport_cfg.get("route_5xx_threshold", 8)))
-            if capability != _HEALTH_CAPABILITY and ctx.server_errors is not None:
-                # Passive: a 5xx body is scanned for the follow-up; never raises.
-                ctx.server_errors.observe(
-                    method=method, url=url, status=resp.status_code, capability=capability,
-                    body_fn=lambda: getattr(resp, "text", ""), request_body=body,
-                    content_type=next((v for k, v in send_headers.items()
-                                       if (k or "").lower() == "content-type"), ""))
-            if session and credential_destination and capability != _HEALTH_CAPABILITY:
-                await self._session_feedback(session, resp.status_code, url)
-                await self._freshness_feedback(session, method, url, resp.status_code)
-            if ctx.route_feed is not None:
-                # route_feed: a route this run first saw now, in any response, goes
-                # back to the engagement's worklist (engagement.recrawl; off by default).
-                try:
-                    ctx.route_feed.observe_response(
-                        capability=capability, method=method, url=url,
-                        status=resp.status_code, request_headers=send_headers,
-                        request_body=body, response_headers=dict(resp.headers),
-                        response_body=lambda: getattr(resp, "text", ""),
-                        session=session if session and credential_destination else None)
-                except Exception:   # feedback is additive; never fail the send
-                    pass
-
-            observations = getattr(ctx, "observations", None)
-            if observations is not None and capability != _HEALTH_CAPABILITY:
-                # Passive, before any redirect is followed: an off-scope follow is
-                # refused, so this hop is the only place its Location is seen.
-                try:
-                    observations.observe(method=method, url=url, status=resp.status_code,
-                                         headers=dict(resp.headers),
-                                         body_fn=lambda: getattr(resp, "text", ""))
-                except Exception:   # feedback is additive; never fail the send
-                    pass
+            await after_response(self, call, hop, resp)
             if resp.status_code in _REDIRECT_CODES and resp.headers.get("location") and _hop < max_redirects:
                 nxt = urljoin(url, resp.headers["location"])
-                if not ctx.scope.same_origin(url, nxt):
+                if not self.ctx.scope.same_origin(url, nxt):
                     body = None
                 if resp.status_code in _REDIRECT_TO_GET:
                     method, body = "GET", None
                 headers = {}          # drop one-shot headers; creds re-decided by same-origin next hop
                 url = nxt
                 continue
-            if ctx.self_ownership is not None:
-                ctx.self_ownership.observe(
-                    source="transport", method=method, url=url, status=resp.status_code,
-                    principal_id=session.principal_id if session and credential_destination else "",
-                    response_body=resp.text,
-                    request_body=body if isinstance(body, str) else None)
-            return ExecutionOutcome(outcome="ok", status=resp.status_code, body=resp.text,
-                                    headers=dict(resp.headers), final_url=url,
-                                    artifact=self._artifact(
-                                        url, "ok", session_ref, status=resp.status_code, case_ref=case_ref, finding_ref=finding_ref,
-                                        method=method, req_headers=send_headers,
-                                        req_body=body if isinstance(body, str) else None,
-                                        resp_headers=dict(resp.headers), resp_body=resp.text,
-                                        capability=capability, elapsed_ms=elapsed_ms,
-                                        size_bytes=_response_size(resp)))
+            return ok_outcome(self, call, hop, resp, elapsed_ms)
         # Redirect budget exhausted -> return the last hop as ok-ish (no further follow).
         return ExecutionOutcome(outcome="ok", status=None, final_url=url,
-                                artifact=self._artifact(url, "redirect_limit", session_ref, case_ref=case_ref, finding_ref=finding_ref))
+                                artifact=self._artifact(url, "redirect_limit", session_ref,
+                                                        case_ref=call.case_ref, finding_ref=call.finding_ref))
+
+    async def execute_burst(self, requests: list, *, capability: str,
+                            session_ref: str | None = None, session_refs: list | None = None,
+                            case_ref: str = "", sync: str | None = None,
+                            allow_cancelled_cleanup: bool = False):
+        """Send `requests` as one synchronised burst (transport.burst_sync: gather,
+        last_byte or single_packet; `sync` overrides it). Every copy passes this
+        transport's policy before any is sent; no redirect is followed and no copy
+        is retried. A BurstOutcomes list (one ExecutionOutcome per request, in
+        order) whose `.dispatch` records the mode run and the release spread."""
+        from harness import transport_burst
+        return await transport_burst.execute_burst(
+            self, list(requests), capability=capability, session_ref=session_ref,
+            session_refs=session_refs, case_ref=case_ref, sync=sync,
+            allow_cancelled_cleanup=allow_cancelled_cleanup)
 
     # -- E5a: session health ----------------------------------------------------
 
@@ -701,8 +550,14 @@ class TargetTransport:
         monitor = self.ctx.freshness()
         if monitor is None or session.health in ("expired", "stale"):
             return
+        seen = (session.generation, session._refreshes)
         if monitor.observe(session, method, url, status):
             async with session.health_lock():
+                # Concurrent sends can each see the window turn stale; the first
+                # acts (refreshes, or tries to), and the rest, waking after it,
+                # stop here rather than spend the refresh limit on the same window.
+                if (session.generation, session._refreshes) != seen:
+                    return
                 await self._session_stale(session, monitor)
 
     async def _session_stale(self, session: ManagedSession, monitor) -> None:
@@ -1053,13 +908,13 @@ class RunContext:
         use_http2 = bool((self.config.get("transport", {}) or {}).get("http2", False))
         if profile.pool_key:
             if profile.pool_key not in self._fixture_clients:
-                self._fixture_clients[profile.pool_key] = _target_client(
+                self._fixture_clients[profile.pool_key] = _anon_cookies.no_store(_target_client(
                     verify=profile.context, timeout=self.timeout, http2=use_http2,
-                    pins=self.address_pins)
+                    pins=self.address_pins))
             return self._fixture_clients[profile.pool_key]
         if self._default_client is None:
-            self._default_client = _target_client(verify=profile.context, timeout=self.timeout,
-                                                  http2=use_http2, pins=self.address_pins)
+            self._default_client = _anon_cookies.no_store(_target_client(
+                verify=profile.context, timeout=self.timeout, http2=use_http2, pins=self.address_pins))
         return self._default_client
 
     def target_transport(self) -> "TargetTransport":
@@ -1074,6 +929,7 @@ class RunContext:
                           "generation": s.generation, "auth_failures": s.auth_failures}
                          for s in self.sessions.all()],
             "routes_paused": self.health.paused_routes(),
+            "hosts_paused": self.health.paused_hosts(),
             "events": self.health.events(),
             "budget_by_label": dict(getattr(self.budget, "by_label", {}) or {}),
         }

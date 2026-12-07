@@ -262,6 +262,7 @@ class _Case:
     # A self-service create with no DELETE route, run only under the owner's opt-in
     # (validators.write_integrity.allow_unrestorable_self_service_creates).
     unrestorable: bool = False
+    guardrail: dict | None = None    # G2a: the first guardrail that held this case or a part of it
 
 
 @dataclass

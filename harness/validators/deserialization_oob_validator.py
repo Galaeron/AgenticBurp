@@ -36,7 +36,7 @@ from urllib.parse import urlsplit, parse_qsl
 import httpx
 
 import harness.collaborator as _collab
-from harness import global_throttle
+from harness import global_throttle, guardrails
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult
@@ -149,8 +149,9 @@ class DeserializationOobValidator(Validator):
     def applies(self, finding: Finding, exchange: HttpExchange) -> bool:
         return super().applies(finding, exchange) and bool(self._sink_candidates(exchange))
 
-    def _skip(self, why: str) -> ValidationResult:
-        return ValidationResult(self.name, "skipped", "deserialization", summary=why)
+    def _skip(self, why: str, guardrail=None) -> ValidationResult:
+        return ValidationResult(self.name, "skipped", "deserialization", summary=why,
+                                guardrail=guardrail.to_dict() if guardrail else None)
 
     def _mutate(self, exchange: HttpExchange, loc: str, name: str, payload: str):
         """Return (url, headers, body) with the pickle sink `name` set to `payload`."""
@@ -179,11 +180,14 @@ class DeserializationOobValidator(Validator):
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
-            return self._skip(f"host {host!r} out of scope")
+            return self._skip(f"host {host!r} out of scope",
+                              guardrails.make("scope", reason=f"host {host!r} out of scope"))
         # Executing code on the target is strictly stronger than a read, so require
         # the mutating opt-in regardless of the HTTP method carrying the cookie.
         if not get_default_gate().config.allow_mutating_replay:
-            return self._skip("deserialization RCE beacon requires validators.allow_mutating_replay")
+            return self._skip("deserialization RCE beacon requires validators.allow_mutating_replay",
+                              guardrails.make("mutating_replay_off",
+                                              reason="a code-execution beacon is treated as a write"))
         sinks = self._sink_candidates(exchange)
         if not sinks:
             return self._skip("no base64-pickle value present to overwrite (no deserialization sink)")
@@ -193,6 +197,7 @@ class DeserializationOobValidator(Validator):
         # Beacons that got no response: a check whose beacon never reached the
         # target is not a negative. The gate's refusal stops the remaining sends.
         refused, unsent, timed_out, sends = "", [], [], 0
+        held = None   # G2b: the guardrail the gate's refusal named
         for loc, name in sinks:
             for shell in (False, True):  # urlopen beacon first, then os.system(curl) fallback
                 if refused:
@@ -210,6 +215,7 @@ class DeserializationOobValidator(Validator):
                                              content=body or None)
                 except SafetyGateBlocked as e:
                     refused = e.decision.reason
+                    held = guardrails.from_authorization(e.decision)
                     continue
                 except httpx.HTTPError as e:
                     if isinstance(e, _NEVER_SENT):
@@ -240,7 +246,8 @@ class DeserializationOobValidator(Validator):
                         f"no response ({why}); not a negative result",
                 evidence=f"Overwrote {len(sinks)} pickle-shaped sink(s) with a benign beacon payload; "
                          f"{answered} answered beacon(s) drew no collaborator hit, but a beacon that "
-                         f"never reached the target cannot call back.{waited}")
+                         f"never reached the target cannot call back.{waited}",
+                guardrail=held.to_dict() if held else None)
         unavailable = _collab.unavailable_result(collab, exchange.url, self.name, "deserialization")
         if unavailable is not None:
             return unavailable

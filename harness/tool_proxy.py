@@ -248,7 +248,7 @@ class ToolProxy:
             # A run that stopped the tool's traffic (budget, cancel, an expired session,
             # a paused route) ends the scan: what the tool saw is incomplete, not a 403.
             if out.outcome in ("budget_exhausted", "cancelled", "session_expired",
-                               "route_unavailable"):
+                               "route_unavailable", "host_paused"):
                 self.stop_reason = self.stop_reason or out.outcome
                 return 503, {}, f"harness tool proxy: run {out.outcome}".encode()
             if out.outcome == "error":
