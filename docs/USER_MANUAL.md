@@ -213,7 +213,9 @@ throttle:
 
 With `adaptive.enabled`, a 429 or 503 parks that origin: the next request to it
 waits out `Retry-After` (seconds or an HTTP date) or an exponential back-off,
-capped at `max_park_seconds`. The refused request is not resent.
+capped at `max_park_seconds`. A refused POST, or a request from a check that writes
+or bursts, is not resent; a GET, HEAD or OPTIONS from a read-only check is resent
+once after the park, and a second refusal stands.
 
 ## 4. Performance — why a request can take minutes, and the knob to change it
 

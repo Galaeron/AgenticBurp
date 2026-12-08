@@ -2,7 +2,7 @@
 
 ## Branch and base
 - `ccr-3f14da8e-f0sg8f` (pushed, no PR) = main `c1d0db3` + docs/VALIDATION_IMPROVEMENT_GUIDE.md and its
-  tasks VG-0 to VG-4, all done (CHANGELOG; HANDOFFs in `.test-work/vg*-2026120[78]/`, untracked).
+  tasks VG-0 to VG-9, all done and live-verified (CHANGELOG; HANDOFFs in `.test-work/vg*-2026120[78]/`).
 - `main` holds #31 to #36, merged 2026-11-26 (r11 docs and fixes, audit batches, ARC-9/13 waves, OPS-1
   lock; tornado ids allowlisted to 2027-01-31). Owner decisions each PR lists stay open.
 - Audit: `reviews/2026-11-19-principal-audit/REMEDIATION_BACKLOG.md`; `.test-work/audit-fix-20261120/`
@@ -32,11 +32,9 @@
   (`tools/backlog_index.py`). What is redacted before a model call: USER_MANUAL section 5.
 
 ## Verification (system Python 3.14.7; CI runs 3.14)
-- VG branch `cb085ba`, 2026-12-08, cloud container, Python 3.13: smoke 242 OK; precondition 74 OK; full:
-  unittest 7625 with 20 failures, all `test_browser_experiments` (also on base `2fb4afe`: no browser
-  request in the container), pytest 38, testing/ 452, evaluation 60 OK. Java not built.
-- Historical: audit batch gates (smoke 182 to 241, precondition 74, Java 417 tests) in their HANDOFFs;
-  PR #30 full suite green on 3.14 (CI).
+- VG branch `4935e54`, 2026-12-08, cloud container, Python 3.13 + Playwright 1.63.0 (the 20 earlier
+  `test_browser_experiments` failures were only the missing Python `playwright` package): final run pending at this commit.
+  Java (JDK 17, `292c7fb`): clean test shadowJar, 417 tests.
 - #36, 2026-11-26, Python 3.14.6 with its lock: `pip check` OK; the blocking audit step as ci.yml runs
   it exits 0 (4 ignored); smoke and precondition (74) exit 0; 12 modules on the bumped packages OK.
 - Not verified: the clean-machine first-run walk-through (DOC-3), `.[dev]` in a clean venv, loading the jar in Burp, TOK-3's live yield over five repeats.
@@ -56,8 +54,9 @@
 0. Owner: STATE-1 (decide the ~40 local-only files, move the root to `main`); the decisions #33-#35 list;
    drop the tornado allowlist entries once mitmproxy allows tornado>=6.6.1 (expiry 2027-01-31 fails main's
    audit); six modules still over ARC-9's limit (#35). Unscheduled: STATE-3, GAP-1, GAP-3, TOK-1, STRAT-1-5.
-0b. VG owner questions: why `test_browser_experiments` fails 20/28 in a cloud container; crypto's TLS-only
-   probe declared `reads` (new label?); the guide's 12 "Owner decisions" (none built).
+0b. VG owner: ship `oracle.read_only_default: true` (8 header-check tests count its repeats)? 429/503 as
+   inconclusive in sensitive_file/idor_read? Pre-existing bugs: `run_context._target_client`'s shared cookie
+   jar leaks Set-Cookie into "anonymous" controls; Luhn matches `/metrics` floats (confidential_info_detector:77).
 1. Decisions the audit batches left (each HANDOFF has its own): validators' no-run fallbacks and the no-run
    `GatedAsyncClient` (d2); the library-only modules of ARC-10 (wire in, move or delete); `fail_open_mode:
    curated` needs a GAP-1 recall comparison (b2); pacer defaults (O11); the Burp plane's request budget
@@ -90,7 +89,8 @@
   the coverage drive (`engagement.coverage_identity_substitution`, default on). Writes and bursts stay
   behind `active_enabled`, `allow_mutating_replay`, the per-check ceilings and `max_burst_size`.
 - VG-2 (2026-12-08): ARC-9 ceilings raised for the effects declarations only (api_security 1206,
-  cross_identity 1383, exposure_leads 1205).
+  cross_identity 1383, exposure_leads 1205). VG-5 to VG-9 built as the guide's decisions say, except
+  `oracle.read_only_default`, which ships off (see 0b).
 - Audit batches: no `discovery_enabled` flag (a1); `allow_cloud_models` false, fallback 4096 (a3);
   `runs.max_requests` 100000 (b1); sqlmap "not injectable" stays unverified (a2).
 

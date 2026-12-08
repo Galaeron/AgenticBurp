@@ -25,6 +25,9 @@ batches. The IDs are the audit's; each line names the behaviour that changed.
 
 ### Security and safety
 
+- VG-9: with `throttle.adaptive` on, a GET, HEAD or OPTIONS from one of the 16 read-only checks
+  that opt in (`resend_after_park`) is resent once after its origin's park; POSTs, burst checks,
+  `rate_limit` and sends inside `global_throttle.unpaced()` are never resent, and there is no loop.
 - VG-6: `subdomain_takeover` sends nothing outside a run (its raw-client fallback is gone): it
   reports "not fetched outside a run", not a negative result.
 - VG-4: `throttle.adaptive` (off by default) parks an origin after a 429 or 503 for its
