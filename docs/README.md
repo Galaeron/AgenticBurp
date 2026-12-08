@@ -23,7 +23,7 @@
 | Why a coverage check has (or lacks) a deterministic adapter (`check_adapter_missing`) | [COVERAGE_ADAPTERS.md](COVERAGE_ADAPTERS.md) |
 | Enable and read the write-path checks (cross-identity writes, tampering, mass assignment at create) | [WRITE_CHECKS.md](WRITE_CHECKS.md) |
 | Map coverage onto OWASP WSTG (all 117 tests; catalog ID errors) | [2026-11-12 WSTG gap review](WSTG_GAP_REVIEW_2026-11-12.md) |
-| Implement the offline validation improvements step by step (WAF block pages, effect labels, cross-negative matrix, adaptive pacing) | [VALIDATION_IMPROVEMENT_GUIDE.md](VALIDATION_IMPROVEMENT_GUIDE.md) |
+| Implement the offline validation improvements step by step (WAF block pages, effect labels, cross-negative matrix, pacing, severity cap, read-only oracle); the owner's validation decisions of 2026-12-08 | [VALIDATION_IMPROVEMENT_GUIDE.md](VALIDATION_IMPROVEMENT_GUIDE.md) |
 
 Historical measurements, plans and reviews describe their named revisions, not
 current capability. Code is authoritative for routing/configuration; executed
