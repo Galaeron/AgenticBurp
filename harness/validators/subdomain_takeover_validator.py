@@ -237,13 +237,14 @@ class SubdomainTakeoverValidator(Validator):
                 response = SimpleNamespace(status_code=outcome.status,
                                            text=outcome.body, headers=outcome.headers)
             else:
-                async with httpx.AsyncClient(
-                    timeout=self.timeout, follow_redirects=True,
-                    max_redirects=self.max_redirects,
-                ) as client:
-                    from harness import global_throttle
-                    await global_throttle.acquire()
-                    response = await client.get(url, headers={"User-Agent": self.user_agent})
+                # VG-6 (owner decision 2026-12-08): no raw-client fallback. Outside a
+                # run nothing is fetched; the host stays unchecked, never negative.
+                return TakeoverTestResult(
+                    f"Fingerprint: {host}", True, "low",
+                    f"Not fetched: {url} needs a run (no scope, budget or address pin "
+                    "outside one) -- inconclusive, not a negative result", "",
+                    vulnerable=False, checked=False,
+                    failure=f"{url}: not fetched outside a run", refused=True)
         except Exception as e:
             log.debug(f"Fingerprint fetch failed for {host}: {e}")
             return TakeoverTestResult(
