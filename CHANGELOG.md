@@ -25,6 +25,9 @@ batches. The IDs are the audit's; each line names the behaviour that changed.
 
 ### Security and safety
 
+- VG-4: `throttle.adaptive` (off by default) parks an origin after a 429 or 503 for its
+  `Retry-After` (seconds or HTTP date) or an exponential back-off capped at `max_park_seconds`;
+  the refused request is never resent, and sends inside `global_throttle.unpaced()` are exempt.
 - ARC-1: `/crawl`, `/crawl-roles`, `/probe-missing-auth`, `/active-probe`,
   `/engagement/{host}/advance`, `/engagement/{host}/investigate` and `/engagement/{host}/run`
   with `execute` answer 403 before sending unless `validators.active_enabled` is on.
@@ -57,6 +60,12 @@ batches. The IDs are the audit's; each line names the behaviour that changed.
 
 ### Verdicts and reports
 
+- VG-1: a WAF/CDN block or challenge page (`harness/intermediary_block.py`) is not an
+  authorization denial: the IDOR anonymous control and the logout/token-revocation checks
+  stay inconclusive instead of marking an object protected or reporting a held control.
+- VG-2: every validator declares what it may do to the target (`effects`, vocabulary in
+  `harness/validators/effects.py`); `test_validator_effects` checks the declarations against
+  each module's source. Declared only: nothing enforces them at dispatch.
 - EFF-1: a control outcome is held, failed or unknown; only a held control refutes a finding.
 - EFF-2: one class reading (`categories.finding_class`) and one class gate on every confirmation path.
 - EFF-3: issue counts have named units (occurrences, issues, root causes); the report and job
@@ -83,6 +92,8 @@ batches. The IDs are the audit's; each line names the behaviour that changed.
 
 ### Build, supply chain and tests
 
+- VG-3: `test_leg_cross_negatives` runs every live leg against every other leg's
+  self-test fixture; a leg that confirms on another class's fixture fails the test.
 - OPS-1: a blocking `pip-audit` job runs on pushes to `main` and `v*` tags, with a reviewed allowlist.
 - OPS-1 follow-up: `harness/requirements.lock` moves past the known vulnerabilities in cryptography
   (50.0.2, with pyOpenSSL 26.4.0), h2, msgpack, pyasn1, tornado (6.5.10), urllib3, urwid (4.0.13) and
@@ -97,6 +108,8 @@ batches. The IDs are the audit's; each line names the behaviour that changed.
 
 ### Documentation and project state
 
+- VG-0: LIMITATIONS and the user manual point to the run's change log
+  (`<run_id>.changes.json`) instead of saying there is none.
 - DOC-1: the README states no inventory counts.
 - DOC-3: one six-step first-run list in the README and the user manual.
 - DOC-4: the data-handling docs say exactly what `sanitize_for_inference` redacts and what it does not.

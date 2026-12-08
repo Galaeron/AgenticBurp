@@ -205,7 +205,15 @@ sent. `passive-only` forces both opt-ins off.
 ```yaml
 throttle:
   max_requests_per_second: 5
+  adaptive:                  # off by default
+    enabled: true            # park an origin after a 429/503
+    max_park_seconds: 30     # cap on Retry-After or the back-off
+    default_park_seconds: 2  # first park when no Retry-After is sent
 ```
+
+With `adaptive.enabled`, a 429 or 503 parks that origin: the next request to it
+waits out `Retry-After` (seconds or an HTTP date) or an exponential back-off,
+capped at `max_park_seconds`. The refused request is not resent.
 
 ## 4. Performance — why a request can take minutes, and the knob to change it
 
