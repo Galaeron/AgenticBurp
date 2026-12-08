@@ -79,6 +79,19 @@ class ValidatorEffectsTests(unittest.TestCase):
                 with self.subTest(validator=cls.__name__):
                     self.assertIn(fx.BURST, cls.effects)
 
+    def test_only_read_only_checks_resend_after_park(self):
+        # VG-9 (owner decision 2026-12-08, #3): opt-in per check, read-only checks
+        # only, never the rate-limit check or a burst check.
+        opted = [c for c in _concrete_validators() if getattr(c, "resend_after_park", False)]
+        self.assertTrue(opted, "no validator opted in to the VG-9 resend")
+        for cls in opted:
+            with self.subTest(validator=cls.__name__):
+                self.assertLessEqual(set(cls.effects), {fx.READS, fx.USES_CREDENTIALS})
+                self.assertIn(fx.READS, cls.effects)
+                self.assertNotIn(cls.name, global_throttle.BURST_CAPABILITIES)
+                self.assertNotEqual(cls.name, "rate_limit")
+        self.assertFalse(Validator.resend_after_park)   # the base default is off
+
     def test_exceptions_are_not_stale(self):
         names = {c.__name__ for c in _concrete_validators()}
         for (name, label), why in _EXCEPTIONS.items():

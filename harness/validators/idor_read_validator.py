@@ -289,6 +289,7 @@ class IdorReadValidator(Validator):
                        "insecure_direct_object_reference"}
     active = True
     effects = frozenset({fx.READS, fx.USES_CREDENTIALS})
+    resend_after_park = True   # VG-9: read-only (effects within reads/uses_credentials)
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
                  candidate_ids: list[str] | None = None, ownership=None, run_context=None):

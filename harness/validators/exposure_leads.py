@@ -587,7 +587,7 @@ def _without_credentials(headers: dict | None) -> dict:
 class _GetLeg(Validator):
     """A GET-only leg that sends through the run executor."""
 
-    active = True
+    active = resend_after_park = True   # VG-9: every leg here only reads (test_validator_effects)
 
     def __init__(self, allowed_hosts=None, timeout: float = 10.0, run_context=None):
         self.allowed_hosts = list(allowed_hosts or [])

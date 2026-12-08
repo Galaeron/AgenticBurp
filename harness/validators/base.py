@@ -223,6 +223,9 @@ class Validator(ABC):
     # VG-2: what this validator may do to the target (harness/validators/effects.py).
     # Every concrete validator overrides it; harness/test_validator_effects.py checks it.
     effects: frozenset[str] = frozenset()
+    # VG-9 (owner decision 2026-12-08): resend a GET/HEAD/OPTIONS once after a
+    # 429/503 park. Read-only checks only; test_validator_effects enforces it.
+    resend_after_park: bool = False
     _bound_run = None
 
     @property

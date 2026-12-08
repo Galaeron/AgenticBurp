@@ -98,6 +98,7 @@ class SubdomainTakeoverValidator(Validator):
     finding_classes = {"subdomain_takeover", "subdomain takeover", "dangling dns", "dangling_dns"}
     active = True
     effects = frozenset({fx.READS})
+    resend_after_park = True   # VG-9: read-only (effects within reads/uses_credentials)
 
     def __init__(self, timeout: float = 15.0, max_redirects: int = 3,
                  run_context=None):

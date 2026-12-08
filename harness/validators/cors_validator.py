@@ -131,6 +131,7 @@ class CorsValidator(Validator):
     finding_classes = {"cors", "cors misconfiguration", "cross-origin resource sharing"}
     active = True
     effects = frozenset({fx.READS})
+    resend_after_park = True   # VG-9: read-only (effects within reads/uses_credentials)
     
     def __init__(self, timeout: float = 10.0, max_redirects: int = 5,
                  run_context=None, allowed_hosts: list[str] | None = None):

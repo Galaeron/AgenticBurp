@@ -72,6 +72,7 @@ class WebsocketValidator(Validator):
                         "cross site websocket hijacking"}
     active = True
     effects = frozenset({fx.READS, fx.USES_CREDENTIALS})
+    resend_after_park = True   # VG-9: read-only (effects within reads/uses_credentials)
 
     def __init__(self, timeout: float = 10.0, max_redirects: int = 0,
                  run_context=None, allowed_hosts: list[str] | None = None):

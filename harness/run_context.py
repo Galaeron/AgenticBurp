@@ -464,13 +464,16 @@ class TargetTransport:
         that must write Content-Length / Transfer-Encoding / Connection itself (the
         request-smuggling probe); it never admits Host or Proxy-*. send_creds() --
         the model-driven agent's path -- does not take it."""
-        outcome = await self._execute(request, capability=capability, session_ref=session_ref,
-                                      case_ref=case_ref, max_redirects=max_redirects,
-                                      allow_cancelled_cleanup=allow_cancelled_cleanup,
-                                      allow_framing_headers=allow_framing_headers)
-        from harness import run_handoff
+        kw = dict(capability=capability, session_ref=session_ref, case_ref=case_ref,
+                  max_redirects=max_redirects, allow_cancelled_cleanup=allow_cancelled_cleanup,
+                  allow_framing_headers=allow_framing_headers)
+        outcome = await self._execute(request, **kw)
+        from harness import adaptive_pacing, run_handoff
         run_handoff.observe_execution(self.ctx, request, outcome, capability=capability,
                                       case_ref=current_case_ref() or case_ref)
+        # VG-9 (owner decision 2026-12-08): ONE resend (no loop) of an opted-in read after a park.
+        if outcome.status in (429, 503) and adaptive_pacing.may_resend(capability, request.method):
+            outcome = await adaptive_pacing.resend_once(self, request, outcome, kw)
         return outcome
 
     async def _execute(self, request: TypedRequest, *, capability: str,

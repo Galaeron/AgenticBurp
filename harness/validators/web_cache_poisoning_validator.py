@@ -69,6 +69,7 @@ class WebCachePoisoningValidator(Validator):
     finding_classes = {"web_cache_poisoning", "cache poisoning", "web cache poisoning", "cache_poisoning"}
     active = True
     effects = frozenset({fx.READS})
+    resend_after_park = True   # VG-9: read-only (effects within reads/uses_credentials)
 
     def __init__(self, timeout: float = 15.0, max_redirects: int = 5,
                  run_context=None, allowed_hosts: list[str] | None = None):

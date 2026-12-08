@@ -290,6 +290,10 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
 
         # Initialize validator registry
         self.validator_registry = ValidatorRegistry(config)
+        # VG-9: the checks that opted in to one resend after a 429/503 park.
+        adaptive_pacing.set_resend_capabilities(
+            v.name for v in self.validator_registry.validators.values()
+            if getattr(v, "resend_after_park", False))
 
         # Initialize effort budget
         effort_cfg = config.get("effort_budget", {})
