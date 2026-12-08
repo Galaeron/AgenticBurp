@@ -30,6 +30,7 @@ from harness.orchestrator_helpers import (
 )
 from harness.validators.base import (
     ValidationResult,
+    capped_severity,
     is_observation,
     mechanism_class_of,
     observed_result_of,
@@ -579,8 +580,10 @@ class ConfirmMixin:
             new = Finding(
                 vulnerability_class=proved_class,
                 confidence=min(1.0, max(proved.confidence, 0.0)),
-                severity=("info" if is_observation(proved)
-                          else proved.severity or source.severity or "medium"),
+                severity=capped_severity(
+                    ("info" if is_observation(proved)
+                     else proved.severity or source.severity or "medium"),
+                    getattr(proved, "severity_cap", "")),
                 summary=proved.summary or f"{proved.validator} confirmed {proved_class}",
                 evidence=proved.evidence or "",
                 suggested_test=(f"Proved by {proved.validator} while testing a "
@@ -958,6 +961,11 @@ class ConfirmMixin:
                     if result.confirmed:
                         finding.confirmed = True
                         finding.confidence = max(finding.confidence, result.confidence)
+                        capped = capped_severity(finding.severity, getattr(result, "severity_cap", ""))
+                        if capped != finding.severity:
+                            if finding.original_severity is None:
+                                finding.original_severity = finding.severity
+                            finding.severity = capped
                         # The model critique runs before validation; its verdict
                         # is an annotation (kept in review_note), never a demotion
                         # of a finding a deterministic leg just proved (r5: proven

@@ -11,6 +11,17 @@ from harness.categories import canonicalize, distinctive_token
 # detection that the harness did not reproduce with its own exchanges.
 TOOL_REPORTED = "tool_reported"
 
+_SEVERITY_ORDER = ("info", "low", "medium", "high", "critical")
+
+
+def capped_severity(severity: str, cap: str) -> str:
+    """VG-7: `severity` lowered to `cap` when it is more severe; otherwise unchanged
+    (also when either is not a known severity name)."""
+    sev, top = (severity or "").lower(), (cap or "").lower()
+    if sev not in _SEVERITY_ORDER or top not in _SEVERITY_ORDER:
+        return severity
+    return top if _SEVERITY_ORDER.index(sev) > _SEVERITY_ORDER.index(top) else severity
+
 
 @dataclass
 class ValidationResult:
@@ -59,6 +70,9 @@ class ValidationResult:
     # whose verdict is a hardening fact (a missing header, a disclosed stack
     # trace). "" keeps the coverage path's default.
     severity: str = ""
+    # VG-7 (owner decision 2026-12-08): the most severe a finding confirmed by this
+    # result may be; "" = no cap. A callback-only SSRF or XXE proof sets "medium".
+    severity_cap: str = ""
     # Per-parameter dispatch: the (parameter_location, parameter_name) inputs this
     # leg restricted its sends to, in the coverage case vocabulary (query,
     # body_form, body_json). The case driver binds a verdict to a parameter case

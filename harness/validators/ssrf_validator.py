@@ -280,6 +280,7 @@ class SsrfValidator(Validator):
                                                      "proof control")
                 return ValidationResult(
                     self.name, "confirmed", "ssrf", confidence=0.95, confirmed=True,
+                    severity_cap="medium",
                     summary=f"SSRF confirmed: the server fetched an attacker-controlled URL placed in "
                             f"the {loc} parameter {param!r}.",
                     evidence=f"Set {loc} param {param!r} to a unique collaborator URL; the target called "

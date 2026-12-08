@@ -257,6 +257,7 @@ class XxeValidator(Validator):
         if await collab.wait_for_hit(token, timeout=self.timeout):
             return ValidationResult(
                 self.name, "confirmed", "xxe", confidence=0.95, confirmed=True,
+                severity_cap="medium",
                 summary="XXE confirmed: the XML parser resolved an external entity and fetched an "
                         "attacker-controlled URL out-of-band.",
                 evidence=f"POSTed an XML document declaring an external entity pointing at a unique "
