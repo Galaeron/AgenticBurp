@@ -1,14 +1,12 @@
-# Current state — 2026-11-26 (earlier states: git history of this file)
+# Current state — 2026-12-08 (earlier states: git history of this file)
 
 ## Branch and base
-- `main` holds, merged in this order on 2026-11-26 (owner's OK): #31 (r11 post-mortem docs), #32 (r11
-  fixes R11-1 to R11-10), #33 (audit batches a1 to d3, O11, e1 docs/state), #34 (wave 5: ARC-13 ledger
-  chain, OPS-5 engagement stores, ARC-9 orchestrator split), #35 (wave 6: ARC-9 module splits) and
-  #36 (OPS-1 follow-up: the lock clears pip-audit; four tornado ids allowlisted to 2027-01-31).
-  Base before them: `0fb8cd5a` (PR #30, 2026-11-17). Owner decisions each PR lists stay open.
-- Audit and program: `reviews/2026-11-19-principal-audit/REMEDIATION_BACKLOG.md`;
-  `.test-work/audit-fix-20261120/PROGRAM.md` and one `<batch>/HANDOFF.md` per batch (main checkout,
-  untracked). What changed, by ID: [CHANGELOG.md](CHANGELOG.md) (Unreleased).
+- `ccr-3f14da8e-f0sg8f` (pushed, no PR) = main `c1d0db3` + docs/VALIDATION_IMPROVEMENT_GUIDE.md and its
+  tasks VG-0 to VG-4, all done (CHANGELOG; HANDOFFs in `.test-work/vg*-2026120[78]/`, untracked).
+- `main` holds #31 to #36, merged 2026-11-26 (r11 docs and fixes, audit batches, ARC-9/13 waves, OPS-1
+  lock; tornado ids allowlisted to 2027-01-31). Owner decisions each PR lists stay open.
+- Audit: `reviews/2026-11-19-principal-audit/REMEDIATION_BACKLOG.md`; `.test-work/audit-fix-20261120/`
+  (main checkout, untracked). What changed, by ID: [CHANGELOG.md](CHANGELOG.md) (Unreleased).
 - Not on main: `feat/scoreboard-scorer-20261116`, `fcb96d62` (rejected), `WorkingSunday`,
   `main-checkout-snapshot-20261101` (about 70 files nowhere else; split it per
   docs/I01_CANDIDATE_MANIFEST_2026-10-17.md) and the `origin/vibe/*` branches.
@@ -34,13 +32,11 @@
   (`tools/backlog_index.py`). What is redacted before a model call: USER_MANUAL section 5.
 
 ## Verification (system Python 3.14.7; CI runs 3.14)
-- This branch (e1), 2026-11-23: smoke exit 0 (241 tests, coverage gate passed); precondition 74 OK;
-  the 8 new doc checks and 10 neighbouring modules OK (one process each); evaluation_integrity 60 OK.
-  The full suite was not run locally (CI runs it once on the PR).
-- Integration tip `6fe5538c`: a gate run (smoke, precondition, per-module sweep, pytest-native, Java)
-  was in progress when this was written; its result is not recorded here. Per-batch gates are in the
-  HANDOFFs and are reported, not re-run: smoke 182 to 241, precondition 74; Java 417 tests, 0 failures
-  (c3, JDK 17, Gradle 8.7 offline). Historical: PR #30 full suite green on 3.14 (CI).
+- VG branch `cb085ba`, 2026-12-08, cloud container, Python 3.13: smoke 242 OK; precondition 74 OK; full:
+  unittest 7625 with 20 failures, all `test_browser_experiments` (also on base `2fb4afe`: no browser
+  request in the container), pytest 38, testing/ 452, evaluation 60 OK. Java not built.
+- Historical: audit batch gates (smoke 182 to 241, precondition 74, Java 417 tests) in their HANDOFFs;
+  PR #30 full suite green on 3.14 (CI).
 - #36, 2026-11-26, Python 3.14.6 with its lock: `pip check` OK; the blocking audit step as ci.yml runs
   it exits 0 (4 ignored); smoke and precondition (74) exit 0; 12 modules on the bumped packages OK.
 - Not verified: the clean-machine first-run walk-through (DOC-3), `.[dev]` in a clean venv, loading the jar in Burp, TOK-3's live yield over five repeats.
@@ -60,6 +56,8 @@
 0. Owner: STATE-1 (decide the ~40 local-only files, move the root to `main`); the decisions #33-#35 list;
    drop the tornado allowlist entries once mitmproxy allows tornado>=6.6.1 (expiry 2027-01-31 fails main's
    audit); six modules still over ARC-9's limit (#35). Unscheduled: STATE-3, GAP-1, GAP-3, TOK-1, STRAT-1-5.
+0b. VG owner questions: why `test_browser_experiments` fails 20/28 in a cloud container; crypto's TLS-only
+   probe declared `reads` (new label?); the guide's 12 "Owner decisions" (none built).
 1. Decisions the audit batches left (each HANDOFF has its own): validators' no-run fallbacks and the no-run
    `GatedAsyncClient` (d2); the library-only modules of ARC-10 (wire in, move or delete); `fail_open_mode:
    curated` needs a GAP-1 recall comparison (b2); pacer defaults (O11); the Burp plane's request budget
@@ -91,6 +89,8 @@
   enumeration and reset-answer guessing confirm by default; credential substitution is allowed inside
   the coverage drive (`engagement.coverage_identity_substitution`, default on). Writes and bursts stay
   behind `active_enabled`, `allow_mutating_replay`, the per-check ceilings and `max_burst_size`.
+- VG-2 (2026-12-08): ARC-9 ceilings raised for the effects declarations only (api_security 1206,
+  cross_identity 1383, exposure_leads 1205).
 - Audit batches: no `discovery_enabled` flag (a1); `allow_cloud_models` false, fallback 4096 (a3);
   `runs.max_requests` 100000 (b1); sqlmap "not injectable" stays unverified (a2).
 
