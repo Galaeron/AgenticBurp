@@ -1,7 +1,8 @@
 # Validation improvement guide (for an implementing agent)
 
-Written 2026-12-07 against `c1d0db3`. Every file, line and test named here was checked
-in that checkout. If a name has moved, find it with `grep -n`; if it is gone, **stop**
+Written 2026-12-07 against `c1d0db3`; VG-5 to VG-9 added 2026-12-08 from the owner's
+decisions (see [Owner decisions](#owner-decisions-2026-12-08)). Every file, line and test
+named here was checked in that checkout. If a name has moved, find it with `grep -n`; if it is gone, **stop**
 (see [When to stop](#when-to-stop-and-ask)).
 
 This guide is for a coding agent that should follow steps, not design. Each task
@@ -12,14 +13,15 @@ copied from them, and none may be.
 ## How to use this guide
 
 1. Read [AGENTS.md](../AGENTS.md) first. Its safeguards win over anything here.
-2. Do **one task per session**, in the order of the [task table](#tasks).
+2. Do **one task per session**, in the order of the [task table](#tasks). Never start a
+   task before the tasks in its "After" column are committed.
    Read only that task's section: `grep -n "^## VG-" docs/VALIDATION_IMPROVEMENT_GUIDE.md`,
    then read that range.
 3. Create `.test-work/vg<N>-<short-name>-<yyyymmdd>/BATCH.md` with the task id and
    the steps you plan. End the session by writing `HANDOFF.md` in the same folder
    (template at the end) and overwriting [NOTES.md](../NOTES.md) (40 lines at most).
-4. Do not do anything listed under [Owner decisions](#owner-decisions-do-not-implement),
-   even if it looks small.
+4. Do not build anything the [Owner decisions](#owner-decisions-2026-12-08) section
+   marks as not for this guide, even if it looks small.
 
 ## Rules for every task
 
@@ -80,13 +82,22 @@ HANDOFF.md as pre-existing and carry on. Do not fix it.
 
 ## Tasks
 
-| Id | What | Size | Main files |
-|---|---|---|---|
-| VG-0 | Fix two stale doc lines about the change list | tiny | `docs/LIMITATIONS.md`, `docs/USER_MANUAL.md` |
-| VG-1 | A WAF/CDN block page is not an authorization denial | small | new `harness/intermediary_block.py`; `idor_read_validator.py`; `auth_sequence_support.py` |
-| VG-2 | Validators declare their effects on the target as data | medium, mechanical | new `harness/validators/effects.py`; `base.py`; every validator module |
-| VG-3 | Cross-negative matrix over the leg self-test fixture | small, test only | new `harness/test_leg_cross_negatives.py` |
-| VG-4 | Park an origin after 429/503, honouring Retry-After (off by default) | medium | new `harness/adaptive_pacing.py`; `run_context.py`; `global_throttle.py`; `orchestrator.py`; `config.yaml` |
+| Id | What | Size | After | Main files |
+|---|---|---|---|---|
+| VG-0 | Fix two stale doc lines about the change list | tiny | - | `docs/LIMITATIONS.md`, `docs/USER_MANUAL.md` |
+| VG-1 | A WAF/CDN block page is not an authorization denial | small | - | new `harness/intermediary_block.py`; `idor_read_validator.py`; `auth_sequence_support.py` |
+| VG-2 | Validators declare their effects on the target as data | medium, mechanical | - | new `harness/validators/effects.py`; `base.py`; every validator module |
+| VG-3 | Cross-negative matrix over the leg self-test fixture | small, test only | - | new `harness/test_leg_cross_negatives.py` |
+| VG-4 | Park an origin after 429/503, honouring Retry-After (off by default) | medium | - | new `harness/adaptive_pacing.py`; `run_context.py`; `global_throttle.py`; `orchestrator.py`; `config.yaml` |
+| VG-5 | Label a WAF block page in the SPA crawl as "blocked", not as the app's guard | small | VG-1 | `harness/spa_navigation.py` |
+| VG-6 | subdomain_takeover sends nothing outside a run (no raw-client fallback) | small | - | `subdomain_takeover_validator.py`; `transport_inventory.py`; `docs/LIMITATIONS.md` |
+| VG-7 | Cap callback-only SSRF and XXE proofs at medium severity | small | - | `validators/base.py`; `ssrf_validator.py`; `xxe_validator.py`; `orchestrator_confirm.py`; `orchestrator_helpers.py` |
+| VG-8 | Repeat-proof (oracle) mode for read-only checks | small | VG-2 | `oracle_framework.py`; `orchestrator_confirm.py`; `validators/effects.py`; `config.yaml` |
+| VG-9 | Resend once after a park, for opted-in read-only checks | medium | VG-2, VG-4 | `validators/base.py`; `adaptive_pacing.py`; `run_context.py`; `orchestrator.py`; validator modules |
+
+VG-5 to VG-8 were trialled in this checkout on 2026-12-08 and then reverted: each
+task's new test failed before the change and passed after it, and the existing tests
+named in its verify step stayed green. VG-9 is specified, not trialled.
 
 ### Already in the code: do not build again
 
@@ -232,9 +243,8 @@ login pages use them.
      This one matters most: without it a 200 challenge page with no account name
      is read as "token revoked" and refutes the finding.
 
-Do **not** change `harness/spa_navigation.py` (`_denial_in_place`, and the
-`status >= 400` "guarded" rule near line 522). Changing how routes count as
-guarded changes crawl coverage: that is an owner decision.
+Do **not** change `harness/spa_navigation.py` in this task. Its block-page label is
+VG-5, which comes after this task.
 
 ### Step 3: unit tests
 
@@ -352,7 +362,8 @@ What a validator does to the target (reads only, writes, bursts, out-of-band
 callbacks, a browser, an external tool, a run identity's credentials) is written
 only in comments in `harness/validators/registry.py`. Make it a class attribute
 that a test checks against the code. This task **declares**; it does not
-**enforce** (refusing a check because of its effects is an owner decision).
+**enforce**: refusing a check because of its effects waits until program rules
+need it (owner decision 2026-12-08).
 
 ### Step 1: the vocabulary
 
@@ -363,7 +374,7 @@ Create `harness/validators/effects.py`:
 
 Labels describe the most a validator MAY do on some path, not what one run did.
 This is a declaration checked by harness/test_validator_effects.py; nothing
-enforces it at dispatch (an owner decision, docs/VALIDATION_IMPROVEMENT_GUIDE.md).
+enforces it at dispatch (owner decision 2026-12-08, docs/VALIDATION_IMPROVEMENT_GUIDE.md).
 """
 SENDS_NOTHING = "sends_nothing"        # decides from the captured exchange only
 READS = "reads"                        # sends GET/HEAD/OPTIONS to the target
@@ -717,7 +728,8 @@ Today only the iterative agent stops on distress statuses
 transport keeps sending at the configured pace after the target says "slow down".
 This task adds a per-origin "park" that the transport waits out before its next
 send to that origin. It is **off** in `config.yaml`. It does **not** resend the
-refused request (that is an owner decision): the validator still sees the 429/503.
+refused request: the validator still sees the 429/503. The one-time resend for
+opted-in checks is VG-9, a separate task.
 
 ### Step 1: the pacer (pure logic, injectable clock)
 
@@ -827,27 +839,600 @@ the four added lines, with `enabled: false`.
 ### Stop points for VG-4
 
 - Any existing transport test fails: stop. Do not adjust it.
-- You find yourself adding a resend or a retry loop: stop; that is an owner decision.
+- You find yourself adding a resend or a retry loop: stop; that is VG-9, not this task.
 
 ---
 
-## Owner decisions: do not implement
+## VG-5: label a WAF block page in the SPA crawl
 
-Each of these changes what counts as proof, what is sent, or what is reported.
-Write them in HANDOFF.md if a task makes one look necessary; do not build them.
+### Why
 
-1. Turning the N-of-N oracle on by default (`oracle.enabled`).
-2. Enforcing VG-2 effects at dispatch (refusing checks by effect or by program rules).
-3. Resending a request after a park, or any transport-wide retry on 429/503.
-4. Treating block pages differently in SPA route classification (`harness/spa_navigation.py`).
-5. Grouping or merging findings before proof (reconciliation across agents).
-6. A general differential leg (comparing two identities' answers for any route).
-7. Severity for out-of-band-only confirmations.
-8. What `confirmed=True` from sqlmap means for the proof tier.
-9. Removing the raw-client fallbacks in validators.
-10. A mail sink for email-based flows (WG-5).
-11. Tokenizing data before it reaches a cloud model.
-12. Exporting findings to Burp's issue list (Java; needs a JDK build to verify).
+`crawl_views` in `harness/spa_navigation.py` records a declared view that answers
+400 or more as "guarded" (`"/reports -> status 403"`, about line 522) and does not
+follow its links. A WAF block page is also a 403, so the summary says the app guards
+a view when a WAF refused the browser. Owner decision 2026-12-08: change the label
+only. The view is still not followed, and nothing else changes.
+
+### Steps
+
+1. VG-1 must be committed (this task uses `harness/intermediary_block.py`).
+2. In `harness/spa_navigation.py`, add after `from harness.browser_driver import is_cancelled`
+   (about line 35):
+   ```python
+   from harness.intermediary_block import intermediary_block
+   ```
+3. Replace the two lines
+   ```python
+               if isinstance(status, int) and status >= 400:
+                   guarded = f"{view_key(url)} -> status {status}"
+   ```
+   with:
+   ```python
+               if isinstance(status, int) and status >= 400:
+                   guarded = f"{view_key(url)} -> status {status}"
+                   if callable(text_of):
+                       try:
+                           vendor = intermediary_block(await text_of() or "")
+                       except Exception as exc:
+                           vendor = ""
+                           result.errors.append(f"text {view_key(url)}: {describe_error(exc)}")
+                       if vendor:
+                           # VG-5: a WAF/CDN page, not the app's guard. Still not followed.
+                           guarded = f"{view_key(url)} -> blocked by {vendor} (status {status})"
+   ```
+
+### Test
+
+Create `harness/test_spa_blocked_views.py`:
+
+```python
+"""VG-5: a declared view answered by a WAF block page is labelled blocked, not guarded."""
+import asyncio
+import unittest
+
+from harness.spa_navigation import crawl_views
+from harness.test_intermediary_block import CLOUDFLARE_BLOCK
+from harness.test_spa_declared_views import _FakeApp, view_key
+
+
+class _TextApp(_FakeApp):
+    """_FakeApp plus the page text a view shows (`texts`: view key -> text)."""
+
+    def __init__(self, *a, texts=None, **kw):
+        super().__init__(*a, **kw)
+        self.texts = texts or {}
+
+    async def text(self):
+        return self.texts.get(view_key(self.cur), "")
+
+
+class BlockedViewLabelTests(unittest.TestCase):
+    def _crawl(self, text):
+        views = {"/": (["/about"], []), "/about": ([], []), "/reports": ([], [])}
+        app = _TextApp(views, "[{path: 'about'}, {path: 'reports'}]",
+                       statuses={"/reports": 403}, texts={"/reports": text})
+        return asyncio.run(crawl_views(app, "http://desk.test/",
+                                       in_scope=lambda u: "desk.test" in u, declared_views=5))
+
+    def test_a_waf_block_page_is_labelled_blocked_not_guarded_by_the_app(self):
+        res = self._crawl(CLOUDFLARE_BLOCK)
+        self.assertEqual(res.guarded, ["/reports -> blocked by Cloudflare (status 403)"])
+        self.assertEqual(res.declared, [])
+
+    def test_an_app_403_keeps_the_status_label(self):
+        # Negative control: the application's own 403 is labelled as before.
+        res = self._crawl("<h1>Forbidden</h1>")
+        self.assertEqual(res.guarded, ["/reports -> status 403"])
+```
+
+The existing `test_an_error_status_is_guarded` in `harness/test_spa_declared_views.py`
+is a second negative control (its fake app has no page text) and must stay green.
+
+### Verify
+
+```sh
+python -m unittest harness.test_spa_blocked_views harness.test_spa_declared_views harness.test_spa_declared_children -v
+```
+
+Then the full suite, smoke and the precondition test.
+
+---
+
+## VG-6: subdomain_takeover sends nothing outside a run
+
+### Why
+
+When `SubdomainTakeoverValidator` is called without a run, `_check_fingerprint`
+(about line 238 of `harness/validators/subdomain_takeover_validator.py`) builds a raw
+`httpx.AsyncClient` that follows redirects with no scope check, no budget and no
+address pin. Owner decision 2026-12-08: remove that fallback now. Outside a run the
+host is reported as not fetched, which is never a negative.
+
+### Steps
+
+1. In `_check_fingerprint`, replace the whole `else:` branch (the
+   `async with httpx.AsyncClient(...)` block, about 7 lines) with:
+   ```python
+               else:
+                   # VG-6 (owner decision 2026-12-08): no raw-client fallback. Outside a
+                   # run nothing is fetched; the host stays unchecked, never negative.
+                   return TakeoverTestResult(
+                       f"Fingerprint: {host}", True, "low",
+                       f"Not fetched: {url} needs a run (no scope, budget or address pin "
+                       "outside one) -- inconclusive, not a negative result", "",
+                       vulnerable=False, checked=False,
+                       failure=f"{url}: not fetched outside a run", refused=True)
+   ```
+   Keep `import httpx`: the `run_context` branch still raises `httpx.TransportError`.
+2. In `harness/transport_inventory.py`:
+   - delete the two-line entry in `RAW_CLIENT_ALLOWLIST` that starts
+     `_site("validators/subdomain_takeover_validator.py",` (about line 379);
+   - in the `TransportSite("validators/subdomain_takeover_validator.py", ...)` entry
+     (about line 268), add the line `constructs_client=False,` right after
+     `ROUTING_EXECUTOR,` (the module no longer builds a client of its own; see the
+     `tool_proxy.py` entry for the same pattern).
+3. In `docs/LIMITATIONS.md` (about lines 96-101), remove `subdomain_takeover, ` from
+   the list of validators that fall back to a raw client, and delete the sentence
+   `` `subdomain_takeover`'s fallback follows redirects with no scope check. ``
+
+### Test
+
+Create `harness/test_subdomain_takeover_no_run.py`:
+
+```python
+"""VG-6: outside a run, subdomain_takeover fetches nothing and is not a negative."""
+import asyncio
+import unittest
+from unittest.mock import patch
+
+import httpx
+
+from harness.models import Finding, HttpExchange
+from harness.validators.subdomain_takeover_validator import SubdomainTakeoverValidator
+
+
+class NoRunTests(unittest.TestCase):
+    def test_no_run_sends_nothing_and_is_not_a_negative(self):
+        ex = HttpExchange(url="http://shop.invalid/help", method="GET", request_headers={},
+                          response_body='<a href="https://acme-docs.github.io/">docs</a>')
+        finding = Finding(vulnerability_class="subdomain_takeover", confidence=0.5, summary="s",
+                          evidence="e", suggested_test="t", basis="derived")
+        sent = []
+
+        async def fake_get(client, url, **kwargs):
+            sent.append(str(url))
+            return httpx.Response(404, text="nothing here", request=httpx.Request("GET", url))
+
+        with patch.object(httpx.AsyncClient, "get", fake_get):
+            res = asyncio.run(SubdomainTakeoverValidator(timeout=1.0).validate(finding, ex))
+        self.assertEqual(sent, [])
+        self.assertFalse(res.confirmed)
+        self.assertNotEqual(res.status, "not_confirmed")
+        self.assertIn("outside a run", res.summary)
+```
+
+Negative controls (existing, must stay green): `SubdomainTakeoverUnsentTests` in
+`harness/test_unsent_not_negative_rvu.py` (inside a run an unclaimed fingerprint
+still confirms) and the takeover scenario in `harness/test_validator_transport.py`.
+In the trial the result was `blocked`, with the summary naming "not fetched outside a run".
+
+### Verify
+
+```sh
+python -m unittest harness.test_subdomain_takeover_no_run harness.test_transport_inventory harness.test_validator_transport harness.test_unsent_not_negative_rvu harness.test_validators harness.test_data_handling_docs harness.test_first_run_docs
+```
+
+Then the full suite, smoke and the precondition test.
+
+---
+
+## VG-7: cap callback-only SSRF and XXE proofs at medium
+
+### Why
+
+A callback proves the server fetched a URL, not what it could reach. Owner decision
+2026-12-08: a confirmed SSRF, and an XXE confirmed only by a callback, report at most
+`medium`. Command injection and deserialization callbacks are **not** capped (there
+a callback means code ran), and XXE's in-band file read (about line 223 of
+`xxe_validator.py`, "XXE confirmed (in-band)") is **not** capped. A lower severity is
+never raised. The original severity is kept in `finding.original_severity`.
+
+A confirmed result reaches a finding's severity in three places, so all three apply
+the cap.
+
+### Steps
+
+1. `harness/validators/base.py`:
+   - Right above the `@dataclass` line that precedes `class ValidationResult` (about
+     line 15), add:
+     ```python
+     _SEVERITY_ORDER = ("info", "low", "medium", "high", "critical")
+
+
+     def capped_severity(severity: str, cap: str) -> str:
+         """VG-7: `severity` lowered to `cap` when it is more severe; otherwise unchanged
+         (also when either is not a known severity name)."""
+         sev, top = (severity or "").lower(), (cap or "").lower()
+         if sev not in _SEVERITY_ORDER or top not in _SEVERITY_ORDER:
+             return severity
+         return top if _SEVERITY_ORDER.index(sev) > _SEVERITY_ORDER.index(top) else severity
+     ```
+   - In `ValidationResult`, right after the field `severity: str = ""` (about line 61), add:
+     ```python
+         # VG-7 (owner decision 2026-12-08): the most severe a finding confirmed by this
+         # result may be; "" = no cap. A callback-only SSRF or XXE proof sets "medium".
+         severity_cap: str = ""
+     ```
+2. `harness/validators/ssrf_validator.py`, the only `"confirmed"` result (about line 280):
+   add `severity_cap="medium",` on the line after `self.name, "confirmed", "ssrf", confidence=0.95, confirmed=True,`.
+3. `harness/validators/xxe_validator.py`, the **out-of-band** confirmation only (about
+   line 257, summary "XXE confirmed: the XML parser resolved an external entity and
+   fetched an attacker-controlled URL out-of-band."): add `severity_cap="medium",` on
+   the line before `summary=`.
+4. `harness/orchestrator_confirm.py`:
+   - add `capped_severity,` to the `from harness.validators.base import (` list (about line 31);
+   - in the `if result.confirmed:` block (about line 959), right after
+     `finding.confidence = max(finding.confidence, result.confidence)`, add:
+     ```python
+                             capped = capped_severity(finding.severity, getattr(result, "severity_cap", ""))
+                             if capped != finding.severity:
+                                 if finding.original_severity is None:
+                                     finding.original_severity = finding.severity
+                                 finding.severity = capped
+     ```
+   - in the `new = Finding(` call (about line 581), replace
+     ```python
+                     severity=("info" if is_observation(proved)
+                               else proved.severity or source.severity or "medium"),
+     ```
+     with
+     ```python
+                     severity=capped_severity(
+                         ("info" if is_observation(proved)
+                          else proved.severity or source.severity or "medium"),
+                         getattr(proved, "severity_cap", "")),
+     ```
+5. `harness/orchestrator_helpers.py`:
+   - add `from harness.validators.base import capped_severity` after
+     `from harness.models import ComponentCandidate, Finding, HttpExchange` (about line 17);
+   - in `coverage_confirmation_finding` (about line 409), replace
+     `"severity": getattr(res, "severity", "") or "high",` with
+     ```python
+             "severity": capped_severity(getattr(res, "severity", "") or "high",
+                                         getattr(res, "severity_cap", "")),
+     ```
+
+### Test
+
+Create `harness/test_callback_severity_cap.py`:
+
+```python
+"""VG-7: a callback-only SSRF confirmation is capped at medium; a lower severity stays."""
+import asyncio
+import unittest
+
+from harness.models import AgentReport
+from harness.test_confirmation_soundness_rvd import _CallerBase, _UrlCheckApp, _exchange, _finding
+from harness.validators.base import capped_severity
+
+
+class CallbackSeverityCapTests(_CallerBase):
+    def _confirm_ssrf(self, severity):
+        from harness.collaborator import Collaborator
+        from harness.validators.ssrf_validator import SsrfValidator
+        app = _UrlCheckApp("fetch")
+        collab = Collaborator()
+        try:
+            orch = self._orch(hosts=("127.0.0.1",))
+            orch.validator_registry.active_enabled = True
+            v = SsrfValidator(allowed_hosts=["127.0.0.1"], collaborator=collab, timeout=5.0)
+            orch.validator_registry.validators = {v.name: v}
+            finding = _finding("ssrf")
+            finding.severity = severity
+            report = AgentReport(agent="ssrf", model="fake", findings=[finding])
+            asyncio.run(orch._validate_findings(
+                _exchange(f"http://127.0.0.1:{app.port}/check?url=http://example.invalid/"), [report]))
+            return finding
+        finally:
+            collab.stop()
+            app.close()
+
+    def test_callback_only_ssrf_is_capped_at_medium(self):
+        finding = self._confirm_ssrf("high")
+        self.assertTrue(finding.confirmed)
+        self.assertEqual(finding.severity, "medium")
+        self.assertEqual(finding.original_severity, "high")
+
+    def test_cap_never_raises_a_lower_severity(self):
+        # Negative control.
+        finding = self._confirm_ssrf("low")
+        self.assertTrue(finding.confirmed)
+        self.assertEqual(finding.severity, "low")
+        self.assertIsNone(finding.original_severity)
+
+
+class CappedSeverityTests(unittest.TestCase):
+    def test_table(self):
+        for sev, cap, want in (("critical", "medium", "medium"), ("high", "medium", "medium"),
+                               ("medium", "medium", "medium"), ("low", "medium", "low"),
+                               ("high", "", "high"), ("", "medium", ""), ("HIGH", "medium", "medium")):
+            with self.subTest(sev=sev, cap=cap):
+                self.assertEqual(capped_severity(sev, cap), want)
+```
+
+Before you commit, check by reading the diff that `command_injection_validator.py`,
+`deserialization_oob_validator.py` and XXE's in-band result have no `severity_cap`.
+
+### Verify
+
+```sh
+python -m unittest harness.test_callback_severity_cap harness.test_confirmation_soundness_rvd harness.test_oracle_gaps_xxe harness.test_confirmation_legs harness.test_oracle_wiring harness.test_validators
+```
+
+Then the full suite, smoke and the precondition test.
+
+---
+
+## VG-8: repeat-proof (oracle) mode for read-only checks
+
+### Why
+
+The oracle (`harness/oracle_framework.py`) re-runs a confirming check `n_required`
+times plus a negative control before a finding is `verified`. Today it runs for
+everything (`oracle.enabled: true`) or only for checks that send nothing
+(`safe_passive_default`). Owner decision 2026-12-08: run it for **read-only** checks,
+using the VG-2 labels. Later, once root-cause grouping lands, only for one finding
+per root cause (not part of this task).
+
+A check counts as read-only only when its declared effects are a subset of
+`{sends_nothing, reads, uses_credentials}`. A check with no declared effects is
+never re-run.
+
+### Steps
+
+1. VG-2 must be committed.
+2. `harness/validators/effects.py`: above `ALL_EFFECTS = ...`, add:
+   ```python
+   # VG-8: what the read-only oracle may re-run (no writes, bursts, callbacks, browser or tool).
+   READ_ONLY_EFFECTS = frozenset({SENDS_NOTHING, READS, USES_CREDENTIALS})
+   ```
+3. `harness/oracle_framework.py`, `OracleRegistry.oracle_for` (about line 289):
+   - add the keyword parameter `read_only: bool = False,` after `passive_only: bool = False,`;
+   - in the loop, right after the two `passive_only` lines, add:
+     ```python
+                 if read_only:
+                     from harness.validators.effects import READ_ONLY_EFFECTS
+                     effects = getattr(validator, "effects", frozenset())
+                     if not effects or not set(effects) <= READ_ONLY_EFFECTS:
+                         continue  # VG-8: undeclared, or may write/burst/call back/drive a tool
+     ```
+4. `harness/orchestrator_confirm.py`, `_oracle_gate` (about line 123):
+   - after `safe_passive_default = cfg.get("safe_passive_default", True)`, add
+     `read_only_default = cfg.get("read_only_default", False)`;
+   - change `if not enabled and not safe_passive_default:` to
+     `if not enabled and not safe_passive_default and not read_only_default:`;
+   - between the `if enabled:` branch and its `else:`, add:
+     ```python
+             elif read_only_default:
+                 # VG-8 (owner decision 2026-12-08): re-run only read-only checks.
+                 oracle = registry.oracle_for(oracle_finding, exchange, read_only=True)
+                 capsule = await oracle.run(oracle_finding, exchange) if oracle is not None else None
+     ```
+   The code default stays `False`, so tests that build their own config are unaffected.
+5. Commit steps 2-4 with the tests below **before** step 6.
+6. `harness/config.yaml`, in the `oracle:` block (about line 1114), after
+   `safe_passive_default: true`, add:
+   ```yaml
+     # VG-8 (owner decision 2026-12-08): re-run READ-ONLY confirming checks (declared
+     # effects within sends_nothing/reads/uses_credentials) n_required times plus a
+     # negative control. Only matters when validators.active_enabled is on.
+     read_only_default: true
+   ```
+   This is the only default this guide turns on; the owner decided it (the rule "a new
+   key goes in disabled" does not apply here). Then run the full suite. Many caller tests load the shipped `config.yaml`
+   (`harness/test_default_history_caller.py`'s `_config()`), so a test that counts
+   requests may now see the re-runs. If any test fails, **do not change it**: undo
+   step 6, commit nothing more, and list the failing tests in HANDOFF.md for the owner.
+
+### Test
+
+Create `harness/test_oracle_read_only.py`:
+
+```python
+"""VG-8: the read-only oracle re-runs only checks declared read-only."""
+import unittest
+
+from harness.test_oracle_wiring import (ConfirmingValidator, Harness, _exchange,
+                                        _patch_persistence, _report, run)
+from harness.validators import effects as fx
+
+
+# Test fakes: the base fake is named "ssrf" only so it needs no negative-control
+# builder; the real SSRF check is not read-only.
+class _ReadOnlyConfirming(ConfirmingValidator):
+    effects = frozenset({fx.READS})
+
+
+class _WritingConfirming(ConfirmingValidator):
+    effects = frozenset({fx.READS, fx.WRITES})
+
+
+def _confirm(validator, oracle_cfg):
+    h = Harness(validator, config={"oracle": oracle_cfg})
+    report = _report()
+    p1, p2, p3 = _patch_persistence()
+    with p1, p2, p3:
+        run(h._validate_findings(_exchange(), [report]))
+    return report.findings[0]
+
+
+class ReadOnlyOracleTests(unittest.TestCase):
+    _CFG = {"enabled": False, "read_only_default": True, "n_required": 2}
+
+    def test_read_only_check_is_reproduced_and_verified(self):
+        v = _ReadOnlyConfirming()
+        finding = _confirm(v, self._CFG)
+        self.assertEqual(v.calls, 3)            # 1 dispatch + n_required (2)
+        self.assertEqual(finding.verification_state, "verified")
+
+    def test_writing_check_is_never_re_run(self):
+        v = _WritingConfirming()
+        finding = _confirm(v, self._CFG)
+        self.assertEqual(v.calls, 1)
+        self.assertEqual(finding.verification_state, "candidate")
+
+    def test_undeclared_effects_are_never_re_run(self):
+        v = ConfirmingValidator()                # effects not declared
+        finding = _confirm(v, self._CFG)
+        self.assertEqual(v.calls, 1)
+        self.assertEqual(finding.verification_state, "candidate")
+
+    def test_mode_off_is_the_old_behaviour(self):
+        v = _ReadOnlyConfirming()
+        finding = _confirm(v, {"enabled": False, "read_only_default": False})
+        self.assertEqual(v.calls, 1)
+        self.assertEqual(finding.verification_state, "candidate")
+```
+
+### Verify
+
+```sh
+python -m unittest harness.test_oracle_read_only harness.test_oracle_wiring harness.test_oracle_framework harness.test_config_schema -v
+```
+
+Then the full suite, smoke and the precondition test (after step 6 too).
+
+---
+
+## VG-9: resend once after a park, for opted-in read-only checks
+
+Specified, **not** trialled. Read it fully before starting; if a step does not fit
+the code, stop.
+
+### Why
+
+With VG-4, a request answered 429/503 parks its origin, but the check still sees the
+429/503 and usually ends `inconclusive`. Owner decision 2026-12-08: a check may opt in
+to one resend after the park. Only read-only checks may opt in; the rate-limit check
+and the burst checks never may (the rate-limit check confirms "no rate limit" when it
+sees no 429, so a hidden 429 would create false positives).
+
+### Steps
+
+1. VG-2 and VG-4 must be committed.
+2. `harness/validators/base.py`, class `Validator`, after `effects`:
+   ```python
+       # VG-9 (owner decision 2026-12-08): resend a GET/HEAD/OPTIONS once after a
+       # 429/503 park. Read-only checks only; test_validator_effects enforces it.
+       resend_after_park: bool = False
+   ```
+3. `harness/adaptive_pacing.py`: add a module-level `_resend_capabilities: frozenset = frozenset()`,
+   a function `set_resend_capabilities(names) -> None` that stores `frozenset(names)`,
+   and `may_resend(capability: str, method: str) -> bool`, true only when the pacer is
+   enabled, `capability` is in the set, and `method.upper()` is GET, HEAD or OPTIONS.
+   `configure({})` (disabled) must leave `may_resend` false.
+4. `harness/run_context.py`, `TargetTransport.execute` (about line 452): after the
+   existing `run_handoff.observe_execution(...)` call and before `return outcome`, add:
+   ```python
+           from harness import adaptive_pacing, global_throttle
+           if (outcome.status in (429, 503) and not global_throttle.is_unpaced()
+                   and adaptive_pacing.may_resend(capability, request.method)):
+               await adaptive_pacing.pause(ScopePolicy.origin_of(request.url), self.ctx.cancel)
+               if not self.ctx.cancel.cancelled:
+                   outcome = await self._execute(
+                       request, capability=capability, session_ref=session_ref,
+                       case_ref=case_ref, max_redirects=max_redirects,
+                       allow_cancelled_cleanup=allow_cancelled_cleanup,
+                       allow_framing_headers=allow_framing_headers)
+                   run_handoff.observe_execution(self.ctx, request, outcome, capability=capability,
+                                                 case_ref=current_case_ref() or case_ref)
+   ```
+   One resend at most: there is no loop. The resend is a real request: it is paced,
+   gated and charged to the budget like any other.
+5. `harness/orchestrator.py`: right after `self.validator_registry = ValidatorRegistry(config)`
+   (about line 290), add:
+   ```python
+           from harness import adaptive_pacing
+           adaptive_pacing.set_resend_capabilities(
+               v.name for v in self.validator_registry.validators.values()
+               if getattr(v, "resend_after_park", False))
+   ```
+6. `harness/test_validator_effects.py`: add a test that every validator with
+   `resend_after_park = True` has `effects <= {fx.READS, fx.USES_CREDENTIALS}`, a
+   `name` not in `global_throttle.BURST_CAPABILITIES`, and a `name` other than
+   `"rate_limit"`.
+7. Opt in: set `resend_after_park = True` on each validator whose declared effects are
+   within `{fx.READS, fx.USES_CREDENTIALS}`, except `rate_limit` and the burst checks.
+   List them in HANDOFF.md. With the VG-4 pacer off by default, nothing resends until
+   the owner turns `throttle.adaptive.enabled` on.
+
+### Tests
+
+`harness/test_adaptive_resend.py`, built like VG-4's transport test (a local HTTP
+server, `RunContext.create(...)`, `ctx.executor().execute(...)`, the pacer configured
+in `setUp` and reset in `tearDown`, `adaptive_pacing._sleep` patched). The server
+answers the first `GET /a` with 429 and `Retry-After: 1`, then 200.
+
+1. Opted-in capability (`set_resend_capabilities({"probe"})`, `capability="probe"`):
+   the outcome is 200, the server received `/a` twice, one pause was recorded.
+2. Negative control, not opted in: the outcome is 429 and the server received `/a` once.
+3. Negative control, `POST /a` with the capability opted in: 429, received once.
+4. Negative control, pacer disabled: 429, received once, no pause.
+5. A server that answers 429 every time: exactly two requests, the second outcome is
+   429 (no loop).
+
+### Verify
+
+```sh
+python -m unittest harness.test_adaptive_resend harness.test_adaptive_pacing harness.test_adaptive_pacing_transport harness.test_validator_effects harness.test_run_context harness.test_global_throttle
+```
+
+Then the full suite, smoke and the precondition test.
+
+### Stop points for VG-9
+
+- `outcome.status` or `request.method` do not exist under those names: stop.
+- Any existing transport or rate-limit test fails: stop; do not adjust it.
+
+---
+
+## Owner decisions (2026-12-08)
+
+The owner decided these on 2026-12-08. "Task" means this guide implements it; anything
+else is **not** for an implementing agent following this guide.
+
+| # | Question | Decision | Where |
+|---|---|---|---|
+| 1 | Repeat each proof before `verified` (oracle) | Read-only checks now; one per root cause once #5 lands | VG-8; the root-cause part waits for #5 |
+| 2 | Enforce effect labels before a check runs | Declare now; enforce only when program rules need it | VG-2 declares; enforcement not scheduled |
+| 3 | Resend after the target says wait | Opt-in per check, read-only checks only, never rate-limit or burst checks | VG-9 |
+| 4 | WAF block pages in the SPA crawl | Change the label only | VG-5 |
+| 5 | Group findings by root cause before proving | Before proof, trying the next member when the representative fails | Not for this guide: needs a design session first (see below) |
+| 6 | General attack-versus-control check | Not decided (owner asked for an explanation) | Do not build |
+| 7 | Severity of callback-only proofs | SSRF and XXE capped at medium; command injection and deserialization unchanged | VG-7 |
+| 8 | sqlmap "confirmed" without harness reproduction | Split the flag: not confirmed, with a separate flag for the worklist's stop logic | Not for this guide (see below) |
+| 9 | Raw-client fallbacks (d2) | Remove subdomain_takeover's now; the other 11 later | VG-6 |
+| 10 | Mail inbox for reset checks (WG-5) | A local mail catcher for the owned lab first | Live lab work, not this guide |
+| 11 | Tokenize data before a model | No work now; required before cloud models are ever enabled | None |
+| 12 | Findings into Burp's issue list | Confirmed findings only, after a real Burp session | Java and a live Burp session, not this guide |
+
+Notes for the items this guide does not implement:
+
+- **#5** touches when proof runs. Root-cause keys already exist
+  (`harness/issues.py`, `root_cause_key`) but are used only for counting after proof.
+  The owner's earlier decision (2026-10-28, one proof per vulnerability) and
+  CURRENT_STATE open work 5 apply. It needs a design session by the owner or a
+  stronger agent before any code.
+- **#8**: the report, the issue export and the accounting already treat an
+  unreproduced sqlmap result as "tool-reported, not reproduced"
+  (`harness/test_tool_reported_accounting.py`). What still says confirmed is the
+  finding's own `confirmed` flag, which the worklist's stop logic reads
+  (`_derived_class_confirmed` and `stop_on_confirm` in `harness/worklist_investigator.py`).
+  Splitting it also touches the confirm path and the suppression gate
+  (`confirmation_gate.apply_confirmation_suppression`, which can mark an unconfirmed
+  finding "[Unverified]" and cap its severity). That is a cross-cutting change for a
+  stronger agent.
+- **#2 later**, **#6**, **#10**, **#11**, **#12**: as the table says.
 
 ## When to stop and ask
 

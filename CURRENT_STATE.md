@@ -64,8 +64,8 @@
    `GatedAsyncClient` (d2); the library-only modules of ARC-10 (wire in, move or delete); `fail_open_mode:
    curated` needs a GAP-1 recall comparison (b2); pacer defaults (O11); the Burp plane's request budget
    (c3); smoke policy for slow loopback modules (d3); tag audit `needs: full` and an allowlist lifetime (b3).
-2. WSTG review: INJT-14 has no row, ATHN-04 no bypass leg, WG-4 needs an owner decision, WG-5 a mail
-   sink (backlog WG-*). R11-7b (live trial) remains; R11-8 is still `[ ]` though its sub-items are done.
+2. WSTG review: INJT-14 has no row, ATHN-04 no bypass leg, WG-4 needs an owner decision, WG-5 a local
+   mail catcher for the lab (decided 2026-12-08). R11-7b (live trial) remains; R11-8 is still `[ ]` though its sub-items are done.
 3. Owner review of `8040dbf5` (policy reads a decoded NUL both ways). r6 follow-ups (coverage-drive time, end-of-run accounting, passive proofs with artifact ids; briefs
    T1-T6 in `.test-work/r5-r6-detection-analysis-20261109/ANALYSIS.md`); sqlmap rows keep confirmed=True
    for stop logic; a resumed journal can skip the query probe; skipped keys advance the lower-tier rotation.
@@ -77,7 +77,7 @@
    0 sends never conclude. `redact_headers` has no X-CSRF-Token entry; `harness/active_verification.py`
    falls back to llama3.1:8b. Code review 02 residuals: docs/CODE_REVIEW_02_TRIAGE_2026-10-19.md.
 
-## Owner decisions in force (detail: the triage docs, the batch HANDOFFs)
+## Owner decisions in force (detail: the triage docs, the batch HANDOFFs; validation, 2026-12-08: [guide](docs/VALIDATION_IMPROVEMENT_GUIDE.md#owner-decisions-2026-12-08))
 - `/analyze`: one shared pile per site; `engagement_id` names a pile. Stored SSTI opt-in (`{ssti: 2}`).
 - CSRF on real targets is manual-check only. CORS reflection without credentials confirms with a
   note. An XSS dialog showing the computed value confirms. An MFA step-up redirect is not a denial.
