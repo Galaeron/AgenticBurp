@@ -33,6 +33,7 @@ from typing import Any, Protocol
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from harness.browser_driver import is_cancelled
+from harness.intermediary_block import intermediary_block
 
 __all__ = ["LINK_TARGETS_JS", "SpaCrawlResult", "ViewAdapter", "ViewRefused", "crawl_views",
            "describe_error", "resolve_view", "view_key"]
@@ -521,6 +522,15 @@ async def crawl_views(adapter: ViewAdapter, start_url: str, *, in_scope, max_vie
             status = status_of() if callable(status_of) else None
             if isinstance(status, int) and status >= 400:
                 guarded = f"{view_key(url)} -> status {status}"
+                if callable(text_of):
+                    try:
+                        vendor = intermediary_block(await text_of() or "")
+                    except Exception as exc:
+                        vendor = ""
+                        result.errors.append(f"text {view_key(url)}: {describe_error(exc)}")
+                    if vendor:
+                        # VG-5: a WAF/CDN page, not the app's guard. Still not followed.
+                        guarded = f"{view_key(url)} -> blocked by {vendor} (status {status})"
             elif not _same_view(current, url):
                 guarded = f"{view_key(url)} -> {view_key(current)}"
             elif callable(text_of):
