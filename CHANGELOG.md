@@ -25,6 +25,8 @@ batches. The IDs are the audit's; each line names the behaviour that changed.
 
 ### Security and safety
 
+- VG-6: `subdomain_takeover` sends nothing outside a run (its raw-client fallback is gone): it
+  reports "not fetched outside a run", not a negative result.
 - VG-4: `throttle.adaptive` (off by default) parks an origin after a 429 or 503 for its
   `Retry-After` (seconds or HTTP date) or an exponential back-off capped at `max_park_seconds`;
   the refused request is never resent, and sends inside `global_throttle.unpaced()` are exempt.
@@ -60,6 +62,15 @@ batches. The IDs are the audit's; each line names the behaviour that changed.
 
 ### Verdicts and reports
 
+- VG-8: `oracle.read_only_default` (off in the shipped config) repeats a proof from a check
+  whose declared effects are only `sends_nothing`, `reads` or `uses_credentials` before marking
+  it verified; undeclared checks and checks that write, burst, call back or drive a browser or
+  tool are never re-run.
+- VG-7: a server-side request forgery or XML external entity proof that rests only on an
+  out-of-band callback is capped at medium severity; the original severity is kept on the
+  finding (`original_severity`).
+- VG-5: the SPA crawl labels a WAF/CDN block page `blocked by <vendor>` instead of a guarded
+  view, and still does not follow it.
 - VG-1: a WAF/CDN block or challenge page (`harness/intermediary_block.py`) is not an
   authorization denial: the IDOR anonymous control and the logout/token-revocation checks
   stay inconclusive instead of marking an object protected or reporting a held control.
