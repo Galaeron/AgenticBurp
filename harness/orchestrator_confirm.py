@@ -133,13 +133,16 @@ class ConfirmMixin:
            the oracle ONLY for validators with `active=False` (no live traffic).
            Pure re-analysis of the already-captured exchange; safe to ship ON.
         3. `enabled=true`: full oracle -- all applicable validators, including
-           active ones (3x+ probes per finding). Must be explicitly opted in."""
+           active ones (3x+ probes per finding). Must be explicitly opted in.
+        4. `enabled=false, read_only_default=true` (VG-8): runs the oracle only
+           for validators whose declared effects are read-only (VG-2 labels)."""
         from harness import oracle_framework
         cfg = (getattr(self, "config", {}) or {}).get("oracle", {}) or {}
         enabled = cfg.get("enabled", False)
         safe_passive_default = cfg.get("safe_passive_default", True)
+        read_only_default = cfg.get("read_only_default", False)
 
-        if not enabled and not safe_passive_default:
+        if not enabled and not safe_passive_default and not read_only_default:
             oracle_framework.stamp_finding(finding, None)
             return
 
@@ -150,6 +153,10 @@ class ConfirmMixin:
         oracle_finding = routing_finding if routing_finding is not None else finding
         if enabled:
             capsule = await registry.verify(oracle_finding, exchange)
+        elif read_only_default:
+            # VG-8 (owner decision 2026-12-08): re-run only read-only checks.
+            oracle = registry.oracle_for(oracle_finding, exchange, read_only=True)
+            capsule = await oracle.run(oracle_finding, exchange) if oracle is not None else None
         else:
             # safe_passive_default: passive-only oracle, zero new requests
             oracle = registry.oracle_for(oracle_finding, exchange, passive_only=True)

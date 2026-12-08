@@ -13,5 +13,8 @@ OUT_OF_BAND = "out_of_band"            # needs a callback/collaborator listener
 BROWSER = "browser"                    # drives a headless browser
 EXTERNAL_TOOL = "external_tool"        # runs a host tool or container (sqlmap, ...)
 
+# VG-8: what the read-only oracle may re-run (no writes, bursts, callbacks, browser or tool).
+READ_ONLY_EFFECTS = frozenset({SENDS_NOTHING, READS, USES_CREDENTIALS})
+
 ALL_EFFECTS = frozenset({SENDS_NOTHING, READS, WRITES, USES_CREDENTIALS, BURST,
                          OUT_OF_BAND, BROWSER, EXTERNAL_TOOL})
