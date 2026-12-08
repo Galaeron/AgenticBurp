@@ -24,6 +24,7 @@ MODULE_LINE_LIMIT = 1200
 # orchestrator split, with ARC-13 and OPS-5 at the wave-5 merge).
 # A module may shrink and then drops out of the table; it may not grow.
 # Raise a ceiling only with the owner's say-so. The table lists the remaining ARC-9 splits.
+# VG-2 (owner, 2026-12-08): three ceilings raised by the effects import and declarations only.
 # ARC-9 wave 6 split twelve modules into facades over sibling modules; they left the table.
 # The tests that prove patches still reach the moved code: server.py (test_server_router_split),
 # store.py (test_store_facade), coverage_model.py, coverage_tracker.py, api_surface_discovery.py
@@ -32,9 +33,10 @@ MODULE_LINE_LIMIT = 1200
 OVERSIZED_CEILING = {
     "experiment.py": 1721,
     "engagement.py": 1446,
-    "validators/cross_identity_validator.py": 1381,
+    "validators/cross_identity_validator.py": 1383,
     "issues.py": 1226,
-    "validators/api_security_validator.py": 1204,
+    "validators/exposure_leads.py": 1205,
+    "validators/api_security_validator.py": 1206,
     "iterative_agent.py": 1201,
 }
 
