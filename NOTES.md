@@ -16,7 +16,7 @@ Live checks (owned Juice Shop 20.5.0 on :3002 in docker, real `harness.server`, 
 model-driven agent paths, VG-7's split-off finding path, VG-8 on a check with no effects, loading the jar in Burp.
 
 Verification on `4935e54` (Python 3.13, Playwright 1.63.0 venv with --system-site-packages):
-final run in `.test-work/vg-integration-20261208/final2-4935e54/` (result pending at this commit).
+smoke 242 OK; precondition 74 OK; full exit 0 (unittest 7645 OK, 8 skipped; pytest 38; testing/ 452 OK; eval 60 OK).
 The earlier 20 `test_browser_experiments` failures were the missing Python `playwright` package only.
 
 Owner questions:

@@ -33,7 +33,7 @@
 
 ## Verification (system Python 3.14.7; CI runs 3.14)
 - VG branch `4935e54`, 2026-12-08, cloud container, Python 3.13 + Playwright 1.63.0 (the 20 earlier
-  `test_browser_experiments` failures were only the missing Python `playwright` package): final run pending at this commit.
+  `test_browser_experiments` failures were only the missing Python `playwright` package): smoke 242 OK; precondition 74 OK; full exit 0 (unittest 7645 OK, 8 skipped; pytest 38; testing/ 452 OK; eval 60 OK).
   Java (JDK 17, `292c7fb`): clean test shadowJar, 417 tests.
 - #36, 2026-11-26, Python 3.14.6 with its lock: `pip check` OK; the blocking audit step as ci.yml runs
   it exits 0 (4 ignored); smoke and precondition (74) exit 0; 12 modules on the bumped packages OK.
