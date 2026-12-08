@@ -36,6 +36,16 @@ class OriginPacerTests(unittest.TestCase):
         self.assertEqual(p.wait_for(A), 0.0)
         self.assertEqual(p.stats()["parks"], 0)
 
+    def test_a_park_is_logged_and_a_success_is_not(self):
+        p, _ = _pacer()
+        with self.assertLogs("harness.adaptive_pacing", level="WARNING") as logs:
+            p.observe(A, 429, "5")
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("parking it for 5.0 s", logs.output[0])
+        with self.assertNoLogs("harness.adaptive_pacing", level="WARNING"):
+            p.observe(A, 200, None)
+            p.observe(A, 500, None)
+
     def test_retry_after_seconds(self):
         p, clock = _pacer()
         self.assertEqual(p.observe(A, 429, "3"), 3.0)

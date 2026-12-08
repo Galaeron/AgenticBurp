@@ -15,11 +15,13 @@ from __future__ import annotations
 
 import asyncio
 import email.utils
+import logging
 import threading
 import time
 from datetime import datetime, timezone
 
 _DISTRESS = frozenset({429, 503})
+_log = logging.getLogger(__name__)
 
 # Patched by tests; the transport's pause goes through this alias.
 _sleep = asyncio.sleep
@@ -82,7 +84,10 @@ class OriginPacer:
                 self._parks += 1
                 self._total_park_s += park
                 self._max_park_s_seen = max(self._max_park_s_seen, park)
-            return park
+        if park > 0.0:   # the only operator-visible trace of a park
+            _log.warning("adaptive pacing: %s answered %s; parking it for %.1f s "
+                         "(Retry-After %r, streak %d)", origin, status, park, retry_after, streak)
+        return park
 
     def wait_for(self, origin: str) -> float:
         """Seconds until `origin`'s park ends; 0.0 if not parked or disabled."""
