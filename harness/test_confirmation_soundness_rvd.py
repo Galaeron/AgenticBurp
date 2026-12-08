@@ -340,7 +340,7 @@ class IdorResidualCallerTests(_CallerBase):
         report, _sent = self._verdict(403, anon_text=CLOUDFLARE_BLOCK)
         self.assertFalse(report.confirmed, report.summary)
         self.assertEqual(report.status, "inconclusive", report.summary)
-        self.assertIn("Cloudflare block page", report.evidence)
+        self.assertIn("an intermediary's block page (Cloudflare)", report.evidence)
         self.assertNotIn("so the object is protected", report.evidence)
 
     def test_failed_absent_id_control_is_a_weaker_candidate(self):

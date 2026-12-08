@@ -52,6 +52,7 @@ import httpx
 
 from harness import global_throttle
 from harness.control_outcome import CONTROL_HELD
+from harness.intermediary_block import intermediary_block
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult
@@ -597,9 +598,13 @@ class AuthSequenceValidator(Validator):
                 denial = _token_denial(anon_got, identifiers)
                 if denial:
                     return (url, carrier, got, anon_got, denial), ""
+                blocker = intermediary_block(anon_got.text or "")
                 failed = failed or (
                     f"the anonymous control GET {urlsplit(url).path} answered HTTP "
-                    f"{anon_got.status_code}, which is not a denial of the account read")
+                    f"{anon_got.status_code}"
+                    + (f" with an intermediary's block page ({blocker}), not the application's answer,"
+                       if blocker else "")
+                    + ", which is not a denial of the account read")
                 break
         return None, failed
 
@@ -788,8 +793,11 @@ class AuthSequenceValidator(Validator):
                     else:
                         denial = _anonymous_denial(status, anon_got.text or "", location)
                         if not denial:
+                            blocker = intermediary_block(anon_got.text or "")
                             anon_answer = f"HTTP {status}" + (
-                                f" (redirect to {location})" if 300 <= status < 400 and location else "")
+                                f" (redirect to {location})" if 300 <= status < 400 and location else "") + (
+                                f" with an intermediary's block page ({blocker}), not the application's"
+                                if blocker else "")
                 if not denial:
                     unproven = unproven or (
                         f"GET {url} returned authenticated content (HTTP {got.status_code}) to the "

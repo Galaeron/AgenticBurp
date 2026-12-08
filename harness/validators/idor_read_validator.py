@@ -529,8 +529,8 @@ class IdorReadValidator(Validator):
             if blocker:
                 candidate = candidate or (
                     f"the unauthenticated control read of the foreign object answered HTTP {s_a} "
-                    f"with a {blocker} block page, written by an intermediary rather than the "
-                    f"application, so the object was not shown to be protected")
+                    f"with an intermediary's block page ({blocker}), not the "
+                    f"application's answer, so the object was not shown to be protected")
                 continue
             denied = _denial(s_a, b_a, loc_a)
             if not denied:
