@@ -1123,6 +1123,10 @@ oracle:
   # ship ON: these are pure re-analysis of the already-captured exchange, zero
   # new requests. The full active oracle (above) stays behind oracle.enabled.
   safe_passive_default: true
+  # VG-8 (owner decision 2026-12-08): re-run READ-ONLY confirming checks (declared
+  # effects within sends_nothing/reads/uses_credentials) n_required times plus a
+  # negative control. Only matters when validators.active_enabled is on.
+  read_only_default: true
 
 # Surfacing controls for the report and findings API.
 reporting:

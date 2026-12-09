@@ -43,6 +43,19 @@ from harness.validators.csp_validator import CspValidator
 from harness.validators.recon_validator import ReconValidator
 from harness.validators.sqlmap import SqlmapValidator
 
+
+def _read_only_oracle_off(test):
+    """VG-8: the shipped config turns `oracle.read_only_default` on, which re-runs a
+    confirming read-only check. This test counts CSP/CORS requests, not the oracle,
+    so it pins the mode off (owner-approved, 2026-12-09)."""
+    from harness.test_default_history_caller import _config
+
+    def config():
+        cfg = _config()
+        cfg.setdefault("oracle", {})["read_only_default"] = False
+        return cfg
+    return patch("harness.test_confirmation_soundness_rve._config", config)(test)
+
 HOST = "shop.invalid"
 BASE = f"http://{HOST}"
 _HTML = {"Content-Type": "text/html; charset=utf-8"}
@@ -332,6 +345,7 @@ class ObservedPersistenceTests(_Caller):
 
 # ------------------------------------------------------------------ B. csp_validator
 class CspVerdictTests(_Caller):
+    @_read_only_oracle_off
     def test_html_without_csp_is_a_confirmed_csp_claim(self):
         report, target = self._csp("csp", _page(), _serving(_HTML))
         self.assertEqual((report.status, report.confirmed), ("confirmed", True))
@@ -600,6 +614,7 @@ class CspIdentityTests(_Caller):
         self.assertIn(f"Content-Security-Policy: {_ADEQUATE_CSP}", report.evidence)
         self.assertEqual((report.status, report.confirmed), ("not_confirmed", False))
 
+    @_read_only_oracle_off
     def test_failed_fresh_fetch_falls_back_to_the_captured_headers(self):
         def down(method, url, headers):
             raise httpx.ConnectError("connection refused")

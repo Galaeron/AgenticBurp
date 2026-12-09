@@ -1,9 +1,12 @@
 """VG-8: the read-only oracle re-runs only checks declared read-only."""
 import unittest
 
+from harness.test_default_history_caller import _config as _shipped_config
+from harness.test_evidence_only_verdicts import _HTML, HOST, _Caller, _finding, _page, _serving
 from harness.test_oracle_wiring import (ConfirmingValidator, Harness, _exchange,
                                         _patch_persistence, _report, run)
 from harness.validators import effects as fx
+from harness.validators.csp_validator import CspValidator
 
 
 # Test fakes: the base fake is named "ssrf" only so it needs no negative-control
@@ -50,4 +53,48 @@ class ReadOnlyOracleTests(unittest.TestCase):
         v = _ReadOnlyConfirming()
         finding = _confirm(v, {"enabled": False, "read_only_default": False})
         self.assertEqual(v.calls, 1)
+        self.assertEqual(finding.verification_state, "candidate")
+
+
+# ------------------------------------------------ the shipped default (VG-8 step 6)
+# unittest.TestCase is named explicitly so test_no_orphan_test_files sees a test case.
+class ShippedReadOnlyDefaultTests(_Caller, unittest.TestCase):
+    """The real Orchestrator, built from the committed harness/config.yaml (with
+    validators.active_enabled on, as _CallerBase sets it), re-runs a read-only
+    confirming check (csp: reads + uses_credentials) through the oracle. The live
+    proof that such a re-run verifies a check with a negative control (JWT alg:none
+    on Juice Shop) is in .test-work/fix-vg8-luhn-20261209/HANDOFF.md."""
+
+    def test_shipped_config_turns_the_read_only_oracle_on(self):
+        oracle = _shipped_config()["oracle"]
+        self.assertIs(oracle.get("read_only_default"), True)
+        self.assertIs(oracle.get("enabled"), False)       # the full oracle stays opt-in
+
+    def _csp_finding(self, orch_cfg_edit=None):
+        finding = _finding("csp")
+        orch_factory = self._orch
+
+        def orch(*args, **kwargs):
+            o = orch_factory(*args, **kwargs)
+            if orch_cfg_edit:
+                orch_cfg_edit(o.config)
+            return o
+        self._orch = orch
+        _reports, _proofs, target = self._dispatch(
+            "csp", CspValidator(allowed_hosts=[HOST]), finding, _page(), _serving(_HTML))
+        return finding, target
+
+    def test_read_only_check_is_reproduced_under_the_shipped_config(self):
+        finding, target = self._csp_finding()
+        n_required = _shipped_config()["oracle"]["n_required"]
+        self.assertEqual([r[0] for r in target.requests], ["GET"] * (1 + n_required))
+        self.assertTrue(finding.oracle_reason.startswith("reproduced N-of-N"), finding.oracle_reason)
+        # csp has no negative-control builder, so a reproduced claim stays a candidate.
+        self.assertEqual(finding.verification_state, "candidate")
+
+    def test_control_mode_off_sends_one_get_and_stays_a_candidate(self):
+        finding, target = self._csp_finding(
+            lambda cfg: cfg["oracle"].update(read_only_default=False))
+        self.assertEqual([r[0] for r in target.requests], ["GET"])
+        self.assertNotIn("reproduced", finding.oracle_reason)
         self.assertEqual(finding.verification_state, "candidate")

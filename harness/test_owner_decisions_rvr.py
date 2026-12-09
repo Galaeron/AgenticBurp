@@ -34,6 +34,19 @@ from harness.validators.auth_sequence_validator import AuthSequenceValidator
 from harness.validators.cors_validator import CorsValidator
 
 
+def _read_only_oracle_off(test):
+    """VG-8: the shipped config turns `oracle.read_only_default` on, which re-runs a
+    confirming read-only check. This test counts CSP/CORS requests, not the oracle,
+    so it pins the mode off (owner-approved, 2026-12-09)."""
+    from harness.test_default_history_caller import _config
+
+    def config():
+        cfg = _config()
+        cfg.setdefault("oracle", {})["read_only_default"] = False
+        return cfg
+    return patch("harness.test_confirmation_soundness_rve._config", config)(test)
+
+
 # ------------------------------------------- R1 MFA step-up is not a denial
 # unittest.TestCase is named explicitly (already in _CallerBase's MRO) so the
 # static collection guard in test_no_orphan_test_files sees this as a test case.
@@ -138,6 +151,7 @@ class CorsReflectionNoteTests(_CallerBase, unittest.TestCase):
         tests = json.loads(results[0].raw_output or "[]")
         return reports, next((t for t in tests if t["test"] == "Origin Reflection"), None)
 
+    @_read_only_oracle_off
     def test_reflection_without_credentials_confirms_with_the_limited_note(self):
         reports, probe = self._run(credentials=False)
         self.assertEqual([r.status for r in reports], ["confirmed"], _verdicts(reports))
@@ -152,6 +166,7 @@ class CorsReflectionNoteTests(_CallerBase, unittest.TestCase):
         self.assertIn("no Access-Control-Allow-Credentials", probe["evidence"])
         self.assertIn(_LIMITED, probe["evidence"])
 
+    @_read_only_oracle_off
     def test_reflection_with_credentials_says_the_authenticated_response_is_readable(self):
         reports, probe = self._run(credentials=True)
         self.assertEqual([r.status for r in reports], ["confirmed"], _verdicts(reports))

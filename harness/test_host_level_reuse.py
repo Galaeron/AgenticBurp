@@ -35,6 +35,19 @@ from harness.validators.cors_validator import CorsValidator
 from harness.validators.csp_validator import CspValidator
 from harness.validators.recon_validator import ReconValidator
 
+
+def _read_only_oracle_off(test):
+    """VG-8: the shipped config turns `oracle.read_only_default` on, which re-runs a
+    confirming read-only check. This test counts CSP/CORS requests, not the oracle,
+    so it pins the mode off (owner-approved, 2026-12-09)."""
+    from harness.test_default_history_caller import _config
+
+    def config():
+        cfg = _config()
+        cfg.setdefault("oracle", {})["read_only_default"] = False
+        return cfg
+    return patch("harness.test_confirmation_soundness_rve._config", config)(test)
+
 HOSTS = ["127.0.0.1"]
 _HTML = "<html><head><title>t</title></head><body><a href='/shop/items/2'>x</a></body></html>"
 
@@ -346,6 +359,7 @@ class HeaderAuditReuseTests(_AuditBase):
         self.assertEqual((after_audit, after_review), (1, 1))
         self.assertTrue(reports[0].summary.startswith("covered by header-audit:"))
 
+    @_read_only_oracle_off
     def test_a_template_the_audit_never_saw_is_fetched(self):
         site = _Site()
         orch = self._csp(site)
@@ -354,6 +368,7 @@ class HeaderAuditReuseTests(_AuditBase):
         self.assertEqual((after_audit, after_review), (1, 2))
         self.assertTrue(reports[0].confirmed)                    # the review ran its own check
 
+    @_read_only_oracle_off
     def test_a_second_identity_is_fetched_again(self):
         site = _Site()
         orch = self._csp(site)
@@ -374,6 +389,7 @@ class HeaderAuditReuseTests(_AuditBase):
             sessions=[("alice", "sid=alice")])
         self.assertEqual((after_audit, after_review), (1, 1))
 
+    @_read_only_oracle_off
     def test_control_without_a_registry_fetches_for_the_review_too(self):
         site = _Site()
         orch = self._csp(site)
@@ -382,6 +398,7 @@ class HeaderAuditReuseTests(_AuditBase):
         self.assertEqual((after_audit, after_review), (1, 2))
         self.assertTrue(reports[0].confirmed)
 
+    @_read_only_oracle_off
     def test_control_patching_the_audit_routing_out_fetches_for_the_review_too(self):
         async def pass_through(self_registry, validator, exchange, classes, *, case_ref, call):
             return await call()
