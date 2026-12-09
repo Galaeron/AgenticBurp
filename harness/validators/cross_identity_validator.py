@@ -70,6 +70,7 @@ log = logging.getLogger(__name__)
 from harness import access_control_gate
 from harness import identity_compare
 from harness import identity_headers
+from harness.intermediary_block import throttled
 from harness.models import Finding, HttpExchange
 from .base import Validator, ValidationResult
 from . import effects as fx
@@ -193,11 +194,11 @@ class _UnsentProbe(identity_compare.Probe):
 
 
 def _not_reached(probe) -> bool:
-    """True when no HTTP response was obtained for this probe. A request that was
-    refused or never sent is neither a denial nor an authorization verdict: it must
-    never be compared as if the target had answered (R10). A real response never has
-    status 0."""
-    return isinstance(probe, _UnsentProbe) or (getattr(probe, "status", 0) or 0) <= 0
+    """True when the application gave no answer: a request refused or never sent
+    (R10; a real response never has status 0), or a 429/503 from the target's rate
+    limiter (FIX-429). Neither is a denial nor an authorization verdict."""
+    status = getattr(probe, "status", 0) or 0
+    return isinstance(probe, _UnsentProbe) or status <= 0 or bool(throttled(status))
 
 
 def _auth_signature(headers: dict | None) -> tuple:
@@ -597,9 +598,10 @@ class CrossIdentityValidator(Validator):
         return ValidationResult(validator=self.name, status="skipped", finding_class=fc, summary=why)
 
     def _blocked(self, fc: str, why: str, evidence: str = "") -> ValidationResult:
-        """The access-control check was refused or never sent (R10). Not a negative:
-        no control_outcome, so it is never read as a held control."""
-        return ValidationResult(validator=self.name, status="blocked", finding_class=fc,
+        """The access-control check was refused or never sent (R10), or the target's rate
+        limiter answered (FIX-429: inconclusive). Not a negative: no control_outcome."""
+        status = "inconclusive" if "not the application's answer" in why else "blocked"
+        return ValidationResult(validator=self.name, status=status, finding_class=fc,
                                 confidence=0.0, confirmed=False, summary=why, evidence=evidence)
 
     def _ownership_decision(self, principal, url: str):
@@ -678,7 +680,7 @@ class CrossIdentityValidator(Validator):
 
     @staticmethod
     def _unsent_reason(probe) -> str:
-        return getattr(probe, "outcome", "") or "not sent"
+        return getattr(probe, "outcome", "") or throttled(getattr(probe, "status", 0)) or "not sent"
 
     @staticmethod
     def _incomplete_detail(errored: int, unsent: int, unsent_why: str) -> str:
@@ -1112,9 +1114,10 @@ class CrossIdentityValidator(Validator):
             raise asyncio.CancelledError
         undone = "original restored" if restore_sent else "object unchanged, no restore needed"
         controls = [after] + ([restored] if restore_sent else [])
-        if failure or attack is None or after is None or not attack.ok or not after.ok:
-            return ValidationResult(self.name, "error", fc,
-                                    summary=f"Write probe incomplete; {undone}. " + failure,
+        limited = throttled(getattr(attack, "status", 0)) or throttled(getattr(after, "status", 0))
+        if failure or limited or attack is None or after is None or not attack.ok or not after.ok:
+            return ValidationResult(self.name, "inconclusive" if limited and not failure else "error", fc,
+                                    summary=f"Write probe incomplete; {undone}. " + (failure or limited),
                                     evidence=evidence)
         if attack.status in {401, 403}:
             return ValidationResult(self.name, "not_confirmed", fc,
@@ -1352,13 +1355,10 @@ class CrossIdentityValidator(Validator):
                          f"principal(s) for {self._object_ref(exchange.url)!r}.",
                 control_outcome="inconclusive")
         if errored or unsent:
-            # An errored or unsent probe is an UNKNOWN, not a denial. Without this guard it
-            # silently drops out of `considered`, so a single remaining denial
-            # satisfies rejects==considered and the leg reports "access correctly
-            # restricted" at 0.8 with control_outcome="control_held" -- which the
-            # downgrade block in orchestrator_confirm treats as a refutation,
-            # turning a network/scope failure into a confident clean bill of
-            # health against a real IDOR/BOLA lead. Report inconclusive, never held.
+            # An errored or unsent probe is an UNKNOWN, not a denial: without this guard a
+            # single remaining denial satisfies rejects==considered and the leg reports a
+            # held control, which orchestrator_confirm treats as a refutation of a real
+            # IDOR/BOLA lead (see the BFLA twin above). Report inconclusive, never held.
             return ValidationResult(
                 validator=self.name, status="not_confirmed", finding_class=fc, confidence=0.0, confirmed=False,
                 summary=f"Cross-identity access-control test INCONCLUSIVE: {rejects} identity/identities "

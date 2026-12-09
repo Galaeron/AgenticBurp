@@ -52,7 +52,7 @@ import httpx
 
 from harness import global_throttle
 from harness.control_outcome import CONTROL_HELD
-from harness.intermediary_block import intermediary_block
+from harness.intermediary_block import intermediary_block, throttled
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult
@@ -889,6 +889,9 @@ class AuthSequenceValidator(Validator):
         # Accepted weak password: 2xx and the response doesn't signal a policy rejection.
         rejected = re.search(r"weak|too short|at least \d+|minimum|complexity|policy|strength|invalid password",
                              body, re.I)
+        if throttled(resp.status_code):
+            return ValidationResult(self.name, "inconclusive", fc, confidence=0.0, confirmed=False,
+                                    summary=f"Weak password policy not tested: {throttled(resp.status_code)}.")
         if 200 <= resp.status_code < 300 and not rejected:
             return ValidationResult(
                 self.name, "confirmed", fc, confidence=0.8, confirmed=True,
@@ -968,6 +971,12 @@ class AuthSequenceValidator(Validator):
                         'name="<CSRF>" value="<V>"', b, flags=re.I)
             return b
 
+        if limited := throttled(vstatus) or throttled(istatus):
+            # FIX-429: a rate limiter answering one probe makes the two differ, or both alike.
+            return ValidationResult(self.name, "inconclusive", fc, confidence=0.0, confirmed=False,
+                                    summary=f"Username enumeration not tested: {limited}.",
+                                    evidence=f"Existing account -> HTTP {vstatus}, non-existent -> "
+                                             f"HTTP {istatus}; identifiers redacted.")
         vmask, imask = _mask(vbody, valid_user), _mask(ibody, invalid_user)
 
         async def proof() -> dict:

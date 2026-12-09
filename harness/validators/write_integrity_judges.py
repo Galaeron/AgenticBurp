@@ -13,7 +13,7 @@ from .sequence_validator import _AUTHORITY_RE, _is_priv, _present_privileged
 from .write_integrity_support import (
     BUSINESS_RULE_TAMPER, _Case, _created_id, CROSS_IDENTITY_WRITE, _field_of, _flat,
     FORGED_AUTHORSHIP, _ID_KEYS, _ID_SUFFIX, _item_url, log, _Made, _ok2xx, _pid, _Plan, _ref_stem,
-    _refused, _same_value, _VARIANT_WORDS,
+    _refused, _same_value, throttled, _VARIANT_WORDS,
 )
 
 
@@ -194,7 +194,7 @@ class _JudgingMixin:
                                  "read-back carries none of them", "control_held")
 
     def _judge_validation(self, case: _Case, plan: _Plan):
-        notes, accepted, lead = [], [], []
+        notes, accepted, lead, unsettled = [], [], [], []
         dups = [m for m in plan.attacks if m.label.startswith("duplicate")]
         if dups:
             first, second = dups
@@ -202,12 +202,13 @@ class _JudgingMixin:
                     and first.item != second.item:
                 (accepted if first.obj is not None and second.obj is not None else lead).append(
                     f"a duplicate of a unique create was stored as a second object ({second.item})")
+            elif _ok2xx(first.sent) and throttled(second.status):
+                unsettled.append(f"the duplicate create: {throttled(second.status)}")
             elif _ok2xx(first.sent):
                 notes.append(f"the duplicate was refused (HTTP {second.status})"
                              + (f" (not read back by logging in: {second.login_why})"
                                 if plan.login_url and second.login_why else ""))
         empty = next(m for m in plan.attacks if m.label == "empty")
-        unsettled = []
         if _ok2xx(empty.sent):
             if empty.obj is not None:
                 # Only a field the read-back returns as "" counts: a field it never
@@ -223,6 +224,8 @@ class _JudgingMixin:
                 lead.append("a create with every string field empty was accepted (HTTP "
                             f"{empty.status}) but could not be read back"
                             + (f" ({empty.login_why})" if empty.login_why else ""))
+        elif empty.sent is not None and throttled(empty.status):
+            unsettled.append(f"the empty create: {throttled(empty.status)}")
         elif empty.sent is not None:
             if empty.login_result == "stored":
                 accepted.append(f"a create with every string field empty was stored despite HTTP "

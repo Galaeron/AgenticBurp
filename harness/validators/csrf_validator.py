@@ -21,6 +21,7 @@ from urllib.parse import parse_qsl, urlsplit
 import httpx
 
 from harness import browser_driver, global_throttle
+from harness.intermediary_block import throttled
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult
@@ -408,6 +409,11 @@ class CsrfValidator(Validator):
                         f"delivery nor absence of Origin/SameSite protection).",
                 evidence=" ".join(evidence_parts)), exchange, headers_lower)
 
+        if throttled(status_code):
+            return self._guided(ValidationResult(
+                self.name, "inconclusive", "csrf", confidence=0.0, confirmed=False,
+                summary=f"Replay without CSRF token not decided: {throttled(status_code)}.",
+                evidence=f"{method} {exchange.url} without token → {status_code}."), exchange, headers_lower)
         return ValidationResult(
             self.name, "not_confirmed", "csrf", confidence=0.0, confirmed=False,
             summary=f"Replay without CSRF token returned {status_code} (rejected).",

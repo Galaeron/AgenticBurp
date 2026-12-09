@@ -39,6 +39,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from harness import global_throttle
+from harness.intermediary_block import throttled
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import get_default_gate
 from .base import Validator, ValidationResult
@@ -236,8 +237,11 @@ class ToctouValidator(Validator):
 
         responses = await asyncio.gather(*[fire_one(i) for i in range(1, n + 1)])
         clean = 0
-        for r in responses:
+        for i, r in enumerate(responses, 1):
             if r is None:
+                continue
+            if throttled(r.status_code):   # FIX-429: the rate limiter answered, not the application
+                unanswered.append(f"#{i}: {throttled(r.status_code)}")
                 continue
             body = r.text or ""
             if 200 <= r.status_code < 400 and not _REJECTION.search(body):

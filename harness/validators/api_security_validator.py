@@ -4,14 +4,11 @@ API Security Validator
 Active validator covering three of the API-security agent's checks that
 lend themselves to a concrete probe from a single captured exchange:
 
-1. Mass assignment -- resend a JSON body with an extra unexpected
-   field; confirmed only on a controlled change of the written object: a
-   baseline GET before the write shows the field absent or holding another
-   value, the write is accepted (2xx), and an independent GET read-back
-   shows the submitted value. An echo, a field already set before, or a
-   change with no readable baseline is a candidate, never a confirmation.
-   The field is harness-invented metadata: a confirmation shows that
-   unknown body fields are bound, not that a protected property changes.
+1. Mass assignment -- resend a JSON body with an extra unexpected field;
+   confirmed only on a controlled change: a baseline GET shows the field absent
+   or holding another value, the write is accepted (2xx), and an independent
+   read-back shows the submitted value. An echo, a field already set, or no
+   readable baseline is a candidate. The field is harness-invented metadata.
 2. Unbounded resource consumption -- resend with a very large
    limit/count/page_size query parameter and see if the server caps it.
    Confirmed only when the answer's item list follows the requested limit:
@@ -19,9 +16,9 @@ lend themselves to a concrete probe from a single captured exchange:
    _SMALL_LIMIT for a control request asking for _SMALL_LIMIT, with no
    declared cap below the count. A large body alone is a candidate.
 
-A probe that was refused or got no response is neither a pass nor a
-failure: the result says the check is incomplete (blocked when every probe
-was refused), never that the endpoint is safe.
+A probe that was refused, got no response or met the target's rate limiter
+(a 429/503, FIX-429) is neither a pass nor a failure: the check is incomplete
+(blocked when every probe was refused), never a sign that the endpoint is safe.
 
 3. Excessive data exposure -- replay the captured GET as its own principal.
    Confirmed only when the answer holds an unmasked field from a fixed
@@ -32,12 +29,10 @@ was refused), never that the endpoint is safe.
    registered sessions and observed account identifiers, never from a merely
    different id. A second read as the caller must show the same value and an
    anonymous read is the control.
-   Routed by response evidence as well as by label: a finding of any class
-   (BOLA, BFLA, IDOR, info disclosure...) on a captured GET whose response or
-   evidence body holds an allowlisted field with an unmasked value also reaches
-   this check (`exposure_fields`), in addition to its own validator. An
-   operator access-matrix answer that the caller may read the object type
-   (`allowed`) stops a confirmation on another account's object.
+   Routed by response evidence as well as by label: a finding of any class on a
+   captured GET whose response holds an allowlisted field with an unmasked value
+   also reaches this check (`exposure_fields`). An access-matrix answer that the
+   caller may read the object type (`allowed`) stops a confirmation.
 
 API-versioning/inventory issues stay agent-only (whether an endpoint "looks"
 deprecated or internal is judgment), and this validator says so explicitly.
@@ -54,6 +49,7 @@ from urllib.parse import urljoin, urlparse, parse_qs, urlunparse
 from .base import Validator, ValidationResult
 from . import effects as fx
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.intermediary_block import throttled
 
 if TYPE_CHECKING:
     from harness.models import Finding, HttpExchange
@@ -766,13 +762,13 @@ class ApiSecurityValidator(Validator):
                              else cross._anonymous_session_ref()))
 
         def unsent(out, role):
-            status = "error" if out.outcome == "error" else "blocked"
-            why = out.error or out.outcome
+            why = throttled(out.status) if out.ok else out.error or out.outcome
+            status = "error" if out.outcome == "error" else "inconclusive" if out.ok else "blocked"
             return result(status, f"Exposure {role} replay was not answered ({why}); the check is "
                                   "incomplete, not a pass", limitation=why)
 
         baseline = await send(True)
-        if not baseline.ok:
+        if not baseline.ok or throttled(baseline.status):
             return unsent(baseline, "baseline")
         accounts = self._exposure_accounts(identities, run, _principal_for)
         hits = _exposure_hits(baseline, accounts, caller.id, anonymous)
@@ -788,7 +784,7 @@ class ApiSecurityValidator(Validator):
                                            "identified account, and none in the claims of the "
                                            "caller's session token").with_artifacts(baseline=baseline)
         attack = await send(True)
-        if not attack.ok:
+        if not attack.ok or throttled(attack.status):
             return unsent(attack, "repeat")
         repeat = {h[:2]: h for h in _exposure_hits(attack, accounts, caller.id, anonymous)}
         stable = [h for h in hits if repeat.get(h[:2]) == h]
@@ -1045,6 +1041,8 @@ class ApiSecurityValidator(Validator):
             return _incomplete("Mass Assignment Probe", "readback",
                                f"The write was accepted (status {status}) but its read-back got no "
                                f"response {unread}, so whether {field} was stored is unknown")
+        if throttled(status):
+            return _incomplete("Mass Assignment Probe", "throttled", f"The write: {throttled(status)}")
         return ApiSecurityTestResult(
             "Mass Assignment Probe", True, "low",
             f"Unexpected field not reflected back (status {status}) and not seen "
@@ -1087,8 +1085,8 @@ class ApiSecurityValidator(Validator):
         except Exception as e:
             log.debug(f"Mass assignment state read failed: {e}")
             return None, f"(GET {url} failed: {type(e).__name__}: {e})", False
-        if not 200 <= got.status_code < 300:
-            return None, f"(GET {url} -> status {got.status_code})", True
+        if not 200 <= got.status_code < 300:   # FIX-429: a rate limiter's answer is no answer
+            return None, f"(GET {url} -> status {got.status_code})", not throttled(got.status_code)
         try:
             return got.json(), "", True
         except Exception:
@@ -1181,6 +1179,8 @@ class ApiSecurityValidator(Validator):
                 f"{limit_param}={_HUGE_LIMIT} -> {response.status_code}, {body_len} bytes",
                 vulnerable=False, candidate=True,
             )
+        if limited := throttled(response.status_code):
+            return _incomplete("Unbounded Limit Probe", "throttled", f"{limit_param}={_HUGE_LIMIT}: {limited}")
         return ApiSecurityTestResult(
             "Unbounded Limit Probe", True, "low",
             f"{limit_param}={_HUGE_LIMIT} returned {body_len} bytes (status {response.status_code}) -- "

@@ -42,6 +42,7 @@ import httpx
 from harness import global_throttle, identity_compare
 import harness.missing_auth_probe as map_
 from harness.control_outcome import CONTROL_HELD
+from harness.intermediary_block import throttled
 from harness.models import Finding, HttpExchange
 from harness.run_observations import public_keys_in
 from .base import SentAnswer, Validator, ValidationResult
@@ -458,6 +459,11 @@ class JwtForgeValidator(Validator):
             return sent if sent[0] is not None and map_._substantive(*sent) else None
         if g_status is None:
             return _counted(ValidationResult(self.name, "error", "jwt", summary=f"garbage-token control probe failed ({g_body or 'no response'})"))
+        if throttled(g_status):
+            return _counted(ValidationResult(
+                self.name, "inconclusive", "jwt", confidence=0.0, confirmed=False,
+                summary=f"JWT check incomplete: the garbage-signature control was not answered by the "
+                        f"application ({throttled(g_status)}); not a negative result"))
         if map_._substantive(g_status, g_body):
             # The endpoint accepts an INVALID-signature token. That is EITHER the
             # unverified-signature bug (the server never checks the signature) OR a
@@ -469,12 +475,12 @@ class JwtForgeValidator(Validator):
             if n_sent[0] is None:
                 n_sent = await _send(exchange.url, _hdrs_no_token())
             n_status, n_body = n_sent
-            if n_status is None:
+            if n_status is None or throttled(n_status):
                 return _counted(ValidationResult(
                     self.name, "inconclusive", "jwt", confidence=0.0, confirmed=False,
                     summary=f"JWT check incomplete: a garbage-signature token was accepted (HTTP "
                             f"{g_status}) but the tokenless control got no response "
-                            f"({n_body or 'no response'}), so an unverified signature cannot be told "
+                            f"({throttled(n_status) or n_body or 'no response'}), so an unverified signature cannot be told "
                             f"from an endpoint that ignores the token; not a negative result",
                     evidence=f"invalid-signature token -> HTTP {g_status} at {exchange.url}; the "
                              f"same request with no token was never answered."))
@@ -551,8 +557,8 @@ class JwtForgeValidator(Validator):
         for label, forged in forgeries:
             f_sent = await _send(exchange.url, _hdrs(forged))
             f_status, f_body = f_sent
-            if f_status is None:
-                misses.append(f"{label}: {f_body or 'no response'}")
+            if f_status is None or throttled(f_status):
+                misses.append(f"{label}: {throttled(f_status) or f_body or 'no response'}")
                 continue
             if f_status is not None and map_._substantive(f_status, f_body):
                 kidnote = " (kid key-confusion)" if "kid" in label else ""

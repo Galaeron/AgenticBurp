@@ -34,6 +34,7 @@ from types import SimpleNamespace
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from harness import global_throttle
+from harness.intermediary_block import throttled
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult, artifact_id_of
@@ -310,6 +311,9 @@ class VerbTamperValidator(Validator):
                     errors.append(f"{label}: {getattr(art, 'transport_outcome', '') or resp.error}")
                 return None, "", None
             status, text = self._response_parts(resp)
+            if throttled(status):   # FIX-429: the rate limiter answered, not the application
+                errors.append(f"{label}: {throttled(status)}")
+                return None, "", None
             return status, text, resp
 
         for method in _SAFE_METHODS:

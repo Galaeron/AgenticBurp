@@ -42,6 +42,7 @@ from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlsplit
 
 from harness import global_throttle
 from harness.control_outcome import CONTROL_FAILED
+from harness.intermediary_block import throttled
 from harness.feature_workflow import extract_forms
 from harness.models import Finding, HttpExchange
 from .base import ValidationResult, Validator
@@ -585,6 +586,8 @@ class NosqlValidator(Validator):
             exchange, user_name, pass_name, administrator=True)
         if probe is None or not probe.ok:
             return self._result("error", "administrator operator probe failed to execute")
+        if limited := throttled(probe.status) or throttled(control.status):
+            return self._result("inconclusive", f"operator-shaped login not decided: {limited}")
         if probe.status == 200 and _administrator_readback(probe.final_url, probe.body or ""):
             return self._result(
                 "confirmed",

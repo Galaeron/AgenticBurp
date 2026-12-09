@@ -9,6 +9,10 @@ Signatures are vendor-specific strings only. Generic words ("forbidden",
 "access denied", "blocked", "captcha") are deliberately absent: the
 application's own denial pages use them. A missed block page keeps today's
 behaviour; a false match only makes a check inconclusive.
+
+FIX-429: `throttled` is the same rule for a status. A 429 or 503 is the target's
+rate limiter or availability answering, not the application, so it never denies,
+refutes or confirms anything: a check that meets one is inconclusive.
 """
 from __future__ import annotations
 
@@ -39,3 +43,15 @@ def intermediary_block(body: str) -> str:
         if pattern.search(text):
             return vendor
     return ""
+
+
+# FIX-429: statuses a rate limiter or an unavailable front end sends (500/502/504
+# are not here: a payload can cause them).
+_THROTTLE_STATUSES = {429: "429 (rate limited)", 503: "503 (unavailable)"}
+
+
+def throttled(status) -> str:
+    """Why a 429/503 answer decides nothing, e.g. "the target answered 429 (rate
+    limited), not the application's answer"; "" for any other status."""
+    what = _THROTTLE_STATUSES.get(status) if isinstance(status, int) else None
+    return f"the target answered {what}, not the application's answer" if what else ""
