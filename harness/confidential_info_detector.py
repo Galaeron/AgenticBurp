@@ -178,6 +178,31 @@ def _luhn_ok(digits: str) -> bool:
     return total % 10 == 0
 
 
+# A card candidate that is part of a number is not a card: the fraction or the
+# exponent of a float (Prometheus `/metrics`: `process_cpu_seconds_total
+# 4.123456789012347`), the integer part before a decimal point, or a grouped run
+# longer than a card's 19 digits.
+_NUMBER_BEFORE = re.compile(r"(?:\.|\d[eE][+-]?)$")
+_NUMBER_AFTER = re.compile(r"\.\d|[eE][+-]?\d")
+
+
+def _inside_a_number(text: str, start: int, end: int) -> bool:
+    end = start + len(text[start:end].rstrip(" -"))
+    if _NUMBER_BEFORE.search(text, max(0, start - 3), start) or _NUMBER_AFTER.match(text, end):
+        return True
+    # The whole run, extended over the separators the candidate itself uses.
+    seps = set(text[start:end]) & {" ", "-"}
+
+    def joins(i: int, step: int) -> bool:
+        return (0 <= i < len(text) and text[i].isdigit()) or (
+            text[i:i + 1] in seps and 0 <= i + step < len(text) and text[i + step].isdigit())
+    while start > 0 and joins(start - 1, -1):
+        start -= 1
+    while end < len(text) and joins(end, 1):
+        end += 1
+    return sum(c.isdigit() for c in text[start:end]) > 19
+
+
 def _redact(value: str) -> str:
     """Mask the middle of a matched value: keep a few chars at each end so the
     finding is recognizable/greppable without reproducing the secret."""
@@ -212,7 +237,7 @@ def _scan_text(text: str, location: str) -> list[ConfidentialMatch]:
         found = 0
         for m in pat.rx.finditer(text):
             raw = m.group(0)
-            if pat.luhn and not _luhn_ok(raw):
+            if pat.luhn and (not _luhn_ok(raw) or _inside_a_number(text, m.start(), m.end())):
                 continue
             # A digit run inside a createdAt/updatedAt-style field is a date or
             # epoch value, never a card number or ID.
