@@ -432,6 +432,12 @@ class GatedAsyncClient:
         self._headers = dict(httpx_kwargs.get("headers") or {})
         self._follow_redirects = bool(httpx_kwargs.get("follow_redirects", False))
         self._max_redirects = int(httpx_kwargs.get("max_redirects", 5) or 5)
+        # FIX-COOKIE: the run's clients keep no cookies, so a cookie the target sets
+        # in THIS conversation (a login page's session for its CSRF token, an MFA
+        # step-1 session) is carried here, to this conversation's later sends only,
+        # as the private client's own jar does when no run is entered.
+        from harness.target_cookies import CookieCarry
+        self._run_cookies = CookieCarry()
 
     async def __aenter__(self) -> "GatedAsyncClient":
         await self._client.__aenter__()
@@ -482,6 +488,7 @@ class GatedAsyncClient:
         for name in ("content-type", "cookie"):
             if name not in lower and built.headers.get(name):
                 send_headers[name] = built.headers[name]
+        send_headers = self._run_cookies.apply(str(built.url), send_headers)
         # A gate other than the run's own still restricts; the run's gate itself is
         # consulted once, by the transport, so its counters are not spent twice.
         if self._gate is not run.gate:
@@ -494,6 +501,7 @@ class GatedAsyncClient:
             body=body, max_redirects=self._max_redirects if follow else 0)
         request = httpx.Request(method, outcome.final_url or str(built.url))
         if outcome.ok:
+            self._run_cookies.observe(outcome.final_url or str(built.url), outcome.headers)
             # The run's exchange artifact id lets a validator name this send as a
             # proof's baseline/attack/control (validators.base.artifact_id_of).
             return outcome.to_httpx_response(method, str(request.url))

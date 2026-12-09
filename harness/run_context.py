@@ -27,8 +27,8 @@ Three defects this closes, together:
     no run of their own reach it via `standalone_context()` / `transport_for()`.
 
 Backward compatible: nothing here runs unless a caller builds a RunContext and uses
-its executor. Browser/container adapters are T08, not claimed here. Cookie jars are
-per session, never shared across principals.
+its executor. Browser/container adapters are T08, not claimed here. Target clients
+keep no cookies between sends (harness.target_cookies, FIX-COOKIE).
 """
 from __future__ import annotations
 
@@ -57,6 +57,7 @@ from harness.safety_gate import SafetyGate, SafetyGateConfig
 from harness.security import is_credential_header, is_identity_credential_header
 from harness.tls_policy import TLSPolicy
 from harness.target_request_policy import TargetRequestPolicy
+from harness.target_cookies import CookieCarry, no_store_cookies
 
 # ARC-9: parts of this module live in sibling modules; every name stays importable
 # from here. The siblings read this module's names at call time (patches reach them).
@@ -532,6 +533,7 @@ class TargetTransport:
             except Exception:
                 pass
 
+        hop_cookies = CookieCarry()   # FIX-COOKIE: this call's redirect chain only
         for _hop in range(max_redirects + 1):
             if ctx.cancel.cancelled and not allow_cancelled_cleanup:
                 return ExecutionOutcome(outcome="cancelled", final_url=url,
@@ -602,7 +604,7 @@ class TargetTransport:
             if session and credential_destination:
                 for k, v in session.headers.items():
                     send_headers.setdefault(k, v)
-            send_headers = _drop_transport_controlled(send_headers,
+            send_headers = _drop_transport_controlled(hop_cookies.apply(url, send_headers),
                                                       allow_framing=allow_framing_headers)
             use_http2 = bool((ctx.config.get("transport", {}) or {}).get("http2", False))
             client = (session.client(ctx.timeout, http2=use_http2,
@@ -668,6 +670,7 @@ class TargetTransport:
                     pass
             if resp.status_code in _REDIRECT_CODES and resp.headers.get("location") and _hop < max_redirects:
                 nxt = urljoin(url, resp.headers["location"])
+                hop_cookies.observe(url, resp.headers)
                 if not ctx.scope.same_origin(url, nxt):
                     body = None
                 if resp.status_code in _REDIRECT_TO_GET:
@@ -837,15 +840,15 @@ def _target_client(*, verify, timeout: float, http2: bool,
                    pins: "AddressPins | None") -> httpx.AsyncClient:
     """An httpx client for target traffic whose connections honour the run's pins.
 
-    ARC-14: trust_env=False on the client and its transport, so no environment
-    proxy (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY), .netrc or SSL_CERT_* setting is
-    applied: every send connects to the pinned target address itself."""
+    ARC-14: trust_env=False on the client and its transport, so no environment proxy
+    (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY), .netrc or SSL_CERT_* setting is applied: every
+    send connects to the pinned target address itself. FIX-COOKIE: its jar keeps nothing."""
     transport = httpx.AsyncHTTPTransport(verify=verify, http2=http2, trust_env=False)
     backend = _pinned_backend(pins)
     if backend is not None:
         transport._pool._network_backend = backend
     return httpx.AsyncClient(follow_redirects=False, verify=verify, timeout=timeout,
-                             cookies=httpx.Cookies(), http2=http2, transport=transport,
+                             cookies=no_store_cookies(), http2=http2, transport=transport,
                              trust_env=False)
 
 
