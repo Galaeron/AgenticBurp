@@ -25,6 +25,10 @@ batches. The IDs are the audit's; each line names the behaviour that changed.
 
 ### Security and safety
 
+- Target clients keep no cookies between sends: a Set-Cookie from one request (a login, say) is
+  never sent on a later "anonymous" control. A cookie is carried only along one call's redirect
+  chain or one `GatedAsyncClient` conversation, to the same origin; identities send only their
+  registered credentials (per-session cookie jars are gone).
 - VG-9: with `throttle.adaptive` on, a GET, HEAD or OPTIONS from one of the 16 read-only checks
   that opt in (`resend_after_park`) is resent once after its origin's park; POSTs, burst checks,
   `rate_limit` and sends inside `global_throttle.unpaced()` are never resent, and there is no loop.
@@ -65,7 +69,13 @@ batches. The IDs are the audit's; each line names the behaviour that changed.
 
 ### Verdicts and reports
 
-- VG-8: `oracle.read_only_default` (off in the shipped config) repeats a proof from a check
+- A 429 or 503 never decides a verdict: on a send that would decide it, the check is inconclusive
+  ("the target answered 429 (rate limited), not the application's answer"). Covers the exposure
+  legs, idor_read, cross_identity, api_security, auth_sequence, jwt_forge, write_integrity,
+  business_flow and other active legs; `rate_limit` still confirms on a 429.
+- The card-number (Luhn) check ignores digit runs inside a number (decimals, exponents) and runs
+  longer than 19 digits, so Prometheus `/metrics` values are no longer reported as card numbers.
+- VG-8: `oracle.read_only_default` (on in the shipped config) repeats a proof from a check
   whose declared effects are only `sends_nothing`, `reads` or `uses_credentials` before marking
   it verified; undeclared checks and checks that write, burst, call back or drive a browser or
   tool are never re-run.
