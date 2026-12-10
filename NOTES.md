@@ -19,7 +19,8 @@ CI on `aea0ec6` green. Live on owned Juice Shop 20.5.0 (:3002, docker) and stand
 task and fix compared with base (PR #38 lists the cases).
 Regression (model-free `investigate`, runs.max_requests 100000):
 3bdf01a vs aea0ec6: same 167 findings, 153 confirmed; only change the 3 /metrics Luhn cells.
-Store totals on a fresh fix store: rerun in progress (`.test-work/fixes-live-20261210/clean/`).
+Fresh stores (`clean/`): 65 vs 65 proof-bound cases; 33/72/23 vs 33/71/22 issues/records/root causes;
+the one row gone is the /metrics "Credit-card number" false positive.
 Lesson: compare stores only from fresh databases; the store does not re-save a finding whose
 fingerprint is already stored, so a reused `harness_state.db` shows fewer rows and issue groups.
 
