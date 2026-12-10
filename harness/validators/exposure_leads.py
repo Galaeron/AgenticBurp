@@ -1,12 +1,9 @@
 """
 Content-exposure leads -> verdicts (r9).
 
-r9 raised exposure leads that no validator decided. A model finding labelled
-`exposed_directory_listing`, `exposed_metrics_endpoint` or `public_metrics_endpoint`
-canonicalises to nothing, so it got "no confirmation validator available". The passive
-AV-EXPOSURE-01 leg did confirm the same listing and metrics captures, but it sends
-nothing, so its proofs were legacy (no exchange artifacts). These GET-only legs fetch
-what such a capture points at and keep the exchanges as proof artifacts.
+r9 raised exposure leads (`exposed_directory_listing`, `exposed_metrics_endpoint`...)
+that no validator decided. These GET-only legs fetch what such a capture points at
+and keep the exchanges as proof artifacts.
 
 - ListingExposureValidator: the capture is a directory listing (an HTML index, or a
   JSON array/object of file entries). It fetches each listed file and classifies the
@@ -14,29 +11,23 @@ what such a capture points at and keep the exchanges as proof artifacts.
   confidential, data dumps, package manifests. A sensitive file confirms. Listed
   files the server refuses (403 and similar) are named in the evidence.
 - FilterBypassValidator: a listed file the server refuses while it serves a sibling
-  with another extension (an extension allow-list). It tries the standard NUL
-  encodings before an allowed extension (`name.bak%2500.md`, `name.bak%00.md`). The
-  encoding must pass two checks. Positive control: the same encoding on a served
-  listed file returns that file's exact bytes. Negative control: the same encoding
-  on a name that does not exist must not return a file. The bypass is its own finding
-  (improper input validation / path filter bypass), apart from the listing.
-- MetricsExposureValidator: the capture is a metrics exposition (Prometheus /
-  OpenMetrics text). A credential-free GET must return the exposition. A
-  credential-free GET of a sibling path that does not exist must not. It records what
-  the exposition reveals: family names, prefixes, label keys and build-info versions.
-- SensitiveFileValidator: the capture is one file, not a listing, and the listing
-  classifier calls it sensitive (an information_disclosure lead on a confidential
-  document, say). A credential-free GET must still return a sensitive file. A
-  credential-free GET of a nonexistent sibling with the same extension must not
-  return the same body. If it does, the route is a catch-all and the verdict is
-  inconclusive.
+  with another extension. It tries NUL encodings before an allowed extension
+  (`name.bak%2500.md`). Positive control: the encoding on a served listed file returns
+  its exact bytes; negative control: on a nonexistent name it returns no file.
+- MetricsExposureValidator: a credential-free GET of a captured metrics exposition
+  must return it, and one of a nonexistent sibling path must not. It records family
+  names, prefixes, label keys and build-info versions.
+- SensitiveFileValidator: the capture is one file the listing classifier calls
+  sensitive. A credential-free GET must still return a sensitive file, and one of a
+  nonexistent sibling must not return the same body (else a catch-all: inconclusive).
 - WellKnownValidator: once per origin, fetches /.well-known/security.txt
   (RFC 9116) and /.well-known/csaf/provider-metadata.json. It reports what is
   published as an observation (severity info), never as a vulnerability.
 
 Every send goes through the run executor (scope lock, safety gate, budget) as a GET
 with no redirects, and every verdict names its baseline, attack and control exchanges.
-Evidence names files, sizes, hashes and content classes, never a file's values.
+Evidence names files, sizes, hashes and content classes, never a file's values. A
+429/503 is the rate limiter's answer, not the application's: inconclusive (FIX-429).
 """
 from __future__ import annotations
 
@@ -51,7 +42,9 @@ from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 
 from harness import scope_lock
 from harness.categories import canonicalize
+from harness.intermediary_block import throttled
 from .base import Validator, ValidationResult
+from . import effects as fx
 from .content_exposure_validator import _LISTING, _PROM_HELP, _PROM_TYPE
 
 if TYPE_CHECKING:
@@ -586,7 +579,7 @@ def _without_credentials(headers: dict | None) -> dict:
 class _GetLeg(Validator):
     """A GET-only leg that sends through the run executor."""
 
-    active = True
+    active = resend_after_park = True   # VG-9: every leg here only reads (test_validator_effects)
 
     def __init__(self, allowed_hosts=None, timeout: float = 10.0, run_context=None):
         self.allowed_hosts = list(allowed_hosts or [])
@@ -632,6 +625,12 @@ class _GetLeg(Validator):
         why = getattr(outcome, "error", "") or ""
         return f"{outcome.outcome}" + (f" ({why})" if why else "")
 
+    @classmethod
+    def _unanswered(cls, *outcomes) -> str:
+        """Why a send decides nothing (no answer, or a rate limiter's: FIX-429), or ""."""
+        bad = next((o for o in outcomes if not o.ok or throttled(o.status)), None)
+        return "" if bad is None else throttled(bad.status) if bad.ok else cls._refusal(bad)
+
 
 def _absent_name(seed: str, extension: str = "") -> str:
     return f"av-absent-{_sha(seed)[:10]}{extension}"
@@ -665,14 +664,14 @@ class _ListingLeg(_GetLeg):
         control_ext = _extension(files[0].name) if files else ".txt"
         control = await self._get(finding, directory + _absent_name(exchange.url, control_ext),
                                   headers, session_ref)
-        out["control"] = control if control.executed else None
+        out["control"] = control if control.executed and not throttled(control.status) else None
         for entry in files[:MAX_LISTED_FETCHES]:
             got = await self._get(finding, entry.url, headers, session_ref)
-            if not got.executed:
+            if not got.executed or throttled(got.status):
                 if got.outcome in ("out_of_scope", "blocked"):
                     out["unsent"].append(f"{entry.name}: {got.outcome}")
                     continue
-                out["refused_run"] = self._refusal(got)
+                out["refused_run"] = throttled(got.status) or self._refusal(got)
                 break
             out["fetched"].append((entry, got))
         return out
@@ -699,6 +698,7 @@ class ListingExposureValidator(_ListingLeg):
     """Fetch the files a directory listing names and classify their content."""
 
     name = "listing_exposure_validator"
+    effects = frozenset({fx.READS, fx.USES_CREDENTIALS})
     capability = "listing_exposure"
     finding_classes = {"exposed_directory_listing", "directory_listing", "directory listing",
                        "directory_indexing", "sensitive_file_exposure", "backup_file_exposure",
@@ -722,10 +722,9 @@ class ListingExposureValidator(_ListingLeg):
         baseline, control = survey["baseline"], survey["control"]
         if baseline is None:
             return self._result(finding, "skipped", f"listing re-fetch declined: {survey['refused_run']}")
-        if not baseline.ok:
+        if why := self._unanswered(baseline):
             return self._result(finding, "inconclusive",
-                                f"the listing re-fetch got no answer ({self._refusal(baseline)}); "
-                                f"not a negative result")
+                                f"the listing re-fetch got no answer ({why}); not a negative result")
         relisted = parse_listing(_as_exchange(exchange.url, baseline))
         if not relisted:
             return self._result(finding, "not_confirmed",
@@ -811,6 +810,7 @@ class FilterBypassValidator(_ListingLeg):
     """A listed file refused for its extension, fetched through a NUL encoding."""
 
     name = "filter_bypass_validator"
+    effects = frozenset({fx.READS, fx.USES_CREDENTIALS})
     capability = "filter_bypass"
     finding_classes = {"path_filter_bypass", "filter_bypass", "extension_filter_bypass",
                        "improper_input_validation", "null_byte_injection", "poison_null_byte",
@@ -835,12 +835,14 @@ class FilterBypassValidator(_ListingLeg):
         baseline_listing, control = survey["baseline"], survey["control"]
         if baseline_listing is None:
             return self._result(finding, "skipped", f"listing re-fetch declined: {survey['refused_run']}")
-        if not baseline_listing.ok:
+        if why := self._unanswered(baseline_listing):
             return self._result(finding, "inconclusive",
-                                f"the listing re-fetch got no answer ({self._refusal(baseline_listing)}); "
-                                f"not a negative result")
+                                f"the listing re-fetch got no answer ({why}); not a negative result")
         served = [(e, g) for e, g in survey["fetched"] if self._served(g, control)]
         refused = [(e, g) for e, g in survey["fetched"] if g.status in _REFUSED_STATUSES]
+        if not refused and survey["refused_run"]:
+            return self._result(finding, "inconclusive", f"filter check incomplete: listed files were "
+                                f"not all fetched ({survey['refused_run']}); not a negative result")
         if not refused:
             return self._result(finding, "not_confirmed",
                                 f"no listed file is refused by the server ({len(served)} served); "
@@ -857,20 +859,24 @@ class FilterBypassValidator(_ListingLeg):
         allowed_ext = _extension(cal_entry.name)
         session_ref, headers = survey["session"]
         absent = ListedEntry(_absent_name(exchange.url, ".bak"), survey["directory"] + _absent_name(exchange.url, ".bak"))
-        tried, unsent = [], []
+        tried, unsent, limited = [], [], ""
         targets = [(e, g) for e, g in refused if _extension(e.name).lower() != allowed_ext.lower()][:MAX_BYPASS_TARGETS]
         for encoding in NUL_ENCODINGS:
             cal = await self._get(finding, _bypass_url(cal_entry, encoding, allowed_ext), headers, session_ref)
-            if not cal.executed:
-                unsent.append(f"{encoding}: {self._refusal(cal)}")
+            neg = await self._get(finding, _bypass_url(absent, encoding, allowed_ext), headers, session_ref) \
+                if cal.executed and not throttled(cal.status) else cal
+            limited = limited or throttled(cal.status) or throttled(neg.status)
+            if not cal.executed or throttled(cal.status) or throttled(neg.status):
+                unsent.append(f"{encoding}: {throttled(cal.status) or throttled(neg.status) or self._refusal(cal)}")
                 continue
-            neg = await self._get(finding, _bypass_url(absent, encoding, allowed_ext), headers, session_ref)
             calibrated = cal.ok and _is_2xx(cal.status) and cal.body == cal_got.body
             bypassed = []
             for entry, direct in targets:
                 attempt = await self._get(finding, _bypass_url(entry, encoding, allowed_ext), headers, session_ref)
-                if not attempt.executed:
-                    unsent.append(f"{entry.name}{encoding}{allowed_ext}: {self._refusal(attempt)}")
+                limited = limited or throttled(attempt.status)
+                if not attempt.executed or throttled(attempt.status):
+                    unsent.append(f"{entry.name}{encoding}{allowed_ext}: "
+                                  f"{throttled(attempt.status) or self._refusal(attempt)}")
                     continue
                 body = attempt.body or ""
                 distinct = (attempt.ok and _is_2xx(attempt.status) and body.strip()
@@ -908,9 +914,9 @@ class FilterBypassValidator(_ListingLeg):
                         f"negative control: {absent.name}{encoding}{allowed_ext} answered HTTP {neg.status}",
                         "file values redacted"]),
                 ).with_artifacts(baseline=direct, attack=attempt, controls=[neg, cal])
-        if not tried and unsent:
-            return self._result(finding, "skipped",
-                                f"filter-bypass probes could not be sent ({unsent[0]})")
+        if limited or (not tried and unsent):
+            return self._result(finding, "inconclusive" if limited else "skipped",
+                                f"filter-bypass probes could not be sent ({limited or unsent[0]})")
         first = next(iter(tried), None)
         detail = (f"{len(targets)} refused listed file(s) tried with {', '.join(NUL_ENCODINGS)} before "
                   f"{allowed_ext}; " + "; ".join(f"{e.name}{enc}{allowed_ext}: HTTP {a.status}"
@@ -937,6 +943,7 @@ class MetricsExposureValidator(_GetLeg):
     """A metrics exposition that answers without credentials."""
 
     name = "metrics_exposure_validator"
+    effects = frozenset({fx.READS, fx.USES_CREDENTIALS})
     capability = "metrics_exposure"
     finding_classes = {"exposed_metrics_endpoint", "public_metrics_endpoint", "metrics_exposure",
                        "unauthenticated_metrics", "information_disclosure", "info_disclosure"}
@@ -964,10 +971,9 @@ class MetricsExposureValidator(_GetLeg):
         sibling = urlunsplit((parts.scheme, parts.netloc,
                               parts.path.rstrip("/") + "-" + _absent_name(exchange.url), "", ""))
         control = await self._get(finding, sibling, anonymous, None)
-        if not (baseline.ok and attack.ok and control.ok):
-            refused = next(o for o in (baseline, attack, control) if not o.ok)
+        if why := self._unanswered(baseline, attack, control):
             return self._result(finding, "inconclusive",
-                                f"metrics check incomplete: {self._refusal(refused)}; not a negative result")
+                                f"metrics check incomplete: {why}; not a negative result")
         if not (attack.ok and is_metrics_exposition(attack.status, attack.headers, attack.body or "")):
             return self._result(
                 finding, "not_confirmed",
@@ -1036,6 +1042,7 @@ class SensitiveFileValidator(_GetLeg):
     """A sensitive file, captured on its own, that is served without credentials."""
 
     name = "sensitive_file_validator"
+    effects = frozenset({fx.READS, fx.USES_CREDENTIALS})
     capability = "sensitive_file"
     finding_classes = {"sensitive_file_exposure", "backup_file_exposure", "exposed_backup_file",
                        "exposed_file", "confidential_document_exposure", "credential_exposure",
@@ -1066,10 +1073,9 @@ class SensitiveFileValidator(_GetLeg):
         sibling = urlunsplit((parts.scheme, parts.netloc,
                               directory + _absent_name(exchange.url, _extension(name)), "", ""))
         control = await self._get(finding, sibling, anonymous, None)
-        if not (baseline.ok and attack.ok and control.ok):
-            refused = next(o for o in (baseline, attack, control) if not o.ok)
+        if why := self._unanswered(baseline, attack, control):
             return self._result(finding, "inconclusive",
-                                f"file check incomplete: {self._refusal(refused)}; not a negative result")
+                                f"file check incomplete: {why}; not a negative result")
         artifacts = dict(baseline=baseline, attack=attack, controls=[control])
         served = classify_listed_file(name, attack.status, attack.headers, attack.body or "")
         if served is None:
@@ -1111,6 +1117,7 @@ class WellKnownValidator(_GetLeg):
     """security.txt and CSAF provider metadata, once per origin, as observations."""
 
     name = "well_known_validator"
+    effects = frozenset({fx.READS})
     capability = "well_known"
     finding_classes = {"security_txt", "security.txt", "well_known", "csaf", "csaf_provider_metadata"}
 
@@ -1152,11 +1159,9 @@ class WellKnownValidator(_GetLeg):
         csaf = parse_csaf_metadata(attack.status, attack.body or "")
         control_url = origin + "/.well-known/" + _absent_name(origin, ".txt")
         control = await self._get(finding, control_url, {}, None)
-        if not (baseline.ok and attack.ok and control.ok):
-            refused = next(o for o in (baseline, attack, control) if not o.ok)
+        if why := self._unanswered(baseline, attack, control):
             return self._result(finding, "inconclusive",
-                                f".well-known probe incomplete: {self._refusal(refused)}; "
-                                f"not a negative result")
+                                f".well-known probe incomplete: {why}; not a negative result")
         if parse_security_txt(control.status, control.headers, control.body or ""):
             result = self._result(finding, "inconclusive",
                                   "a nonexistent .well-known path also answers with security.txt fields; "

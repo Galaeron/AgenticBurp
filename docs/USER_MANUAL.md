@@ -205,7 +205,17 @@ sent. `passive-only` forces both opt-ins off.
 ```yaml
 throttle:
   max_requests_per_second: 5
+  adaptive:                  # off by default
+    enabled: true            # park an origin after a 429/503
+    max_park_seconds: 30     # cap on Retry-After or the back-off
+    default_park_seconds: 2  # first park when no Retry-After is sent
 ```
+
+With `adaptive.enabled`, a 429 or 503 parks that origin: the next request to it
+waits out `Retry-After` (seconds or an HTTP date) or an exponential back-off,
+capped at `max_park_seconds`. A refused POST, or a request from a check that writes
+or bursts, is not resent; a GET, HEAD or OPTIONS from a read-only check is resent
+once after the park, and a second refusal stands.
 
 ## 4. Performance — why a request can take minutes, and the knob to change it
 
@@ -300,7 +310,9 @@ secrets and PII in captured traffic; it does not redact anything.
   `DELETE /engagement/{host}/evidence` wipe (also behind
   `server.enable_wipe_endpoint`) still acts on the current store only.
   Active file-upload / stored-XSS tests may **leave artifacts on the target** and
-  there is no automatic cleanup — track and remove them manually.
+  nothing removes them automatically. The run's change log (`<run_id>.changes.json`
+  beside the run manifest) lists every non-read request the target accepted; use it
+  to find and remove them by hand.
 
 ## 6. Building the Burp extension
 

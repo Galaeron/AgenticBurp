@@ -61,6 +61,7 @@ from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult
+from . import effects as fx
 from harness.validators.sqlmap import _looks_like_json, _content_type_of
 
 
@@ -218,6 +219,7 @@ class StoredXssValidator(Validator):
                        "cross-site scripting", "cross_site_scripting", "second order xss",
                        "second_order_xss"}
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS, fx.BROWSER})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
                  driver=None, run_context=None):

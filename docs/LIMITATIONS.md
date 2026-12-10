@@ -95,10 +95,9 @@ real engagement. Status tags: **[fixed]**, **[partial]**, **[open]**,
   only through a run's transport. These validators still fall back to a raw client
   when called without a run context: csp, header_injection, http_request_smuggling,
   jwt_forge, oauth, race_condition, rate_limit, recon, sqlmap (its boolean-probe
-  fallback), subdomain_takeover, toctou and web_cache_poisoning. The no-run
+  fallback), toctou and web_cache_poisoning. The no-run
   `safety_gate.GatedAsyncClient` is gate-authorised but has no run budget or
-  address pin. `subdomain_takeover`'s fallback follows redirects with no scope
-  check. The normal pipeline passes a run context and uses the scoped path;
+  address pin. The normal pipeline passes a run context and uses the scoped path;
   `transport_inventory.RAW_CLIENT_ALLOWLIST` lists every remaining raw client with
   its reason, and a test fails on any new one.
 - **[by-design] Scope is hostname-only.** The port is not part of the check, so
@@ -112,8 +111,11 @@ real engagement. Status tags: **[fixed]**, **[partial]**, **[open]**,
 - **[open] Active tests can change/leave state on the target.** Mutating replays
   (race/TOCTOU bursts, mass-assignment) and the OOB deserialization RCE proof run
   once active+mutating are enabled and burst caps raised; file-upload/stored-XSS
-  tests can leave artifacts with no automatic cleanup or change-list. RCE-class
-  proofs may need explicit rules-of-engagement sign-off.
+  tests can leave artifacts. Every non-read request the target accepted (2xx) is
+  listed in the run's change log, `<run_id>.changes.json` beside the run manifest,
+  when the run has an output directory (server investigation jobs do); only a
+  workflow with a cleanup step restores anything. RCE-class proofs may need
+  explicit rules-of-engagement sign-off.
 
 ## Model backend & data
 

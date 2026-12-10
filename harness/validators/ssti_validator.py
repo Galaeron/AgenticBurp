@@ -35,6 +35,7 @@ from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult, artifact_id_of
+from . import effects as fx
 from .injection_targets import (param_targets, mutate, replay_headers, select_targets,
                                 coverage_note, tested_inputs)
 
@@ -75,6 +76,7 @@ class SstiValidator(Validator):
     finding_classes = {"ssti", "template injection", "server-side template injection",
                        "server side template injection"}
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
                  run_context=None, readback_urls: list[str] | None = None):

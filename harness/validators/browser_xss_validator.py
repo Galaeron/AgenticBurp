@@ -38,6 +38,7 @@ from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from .base import Validator, ValidationResult
+from . import effects as fx
 from harness.client_routes import PAGE, ROUTE, SEGMENT, fragment_route
 from . import route_candidates
 from .injection_targets import NAMED_PARAMETER_UNTESTED, tested_inputs
@@ -100,6 +101,7 @@ class BrowserXssValidator(Validator):
     name = "browser_xss"
     finding_classes = {"xss"}
     active = True  # executes payloads in a real browser -- gated by active_enabled
+    effects = frozenset({fx.READS, fx.USES_CREDENTIALS, fx.BROWSER})
 
     def __init__(self, *, timeout: float = 15.0, allowed_hosts: list[str] | None = None,
                  wait_ms: int = 1200, max_visits: int = 8, driver=None,

@@ -23,6 +23,7 @@ import httpx
 
 from harness import security
 from .base import Validator, ValidationResult
+from . import effects as fx
 from .send_failures import SendFailures
 
 if TYPE_CHECKING:
@@ -128,6 +129,8 @@ class ReconValidator(Validator):
     name = "recon_validator"
     finding_classes = {"recon", "reconnaissance", "attack surface mapping", "attack map"}
     active = True
+    effects = frozenset({fx.READS})
+    resend_after_park = True   # VG-9: read-only (effects within reads/uses_credentials)
     
     def __init__(self, timeout: float = 15.0, max_redirects: int = 10,
                  max_depth: int = 5, run_context=None, allowed_hosts: list[str] | None = None):

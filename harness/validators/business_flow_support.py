@@ -183,8 +183,10 @@ def _ok(outcome) -> bool:
 
 
 def _refused(outcome) -> bool:
+    """The application refused the write (a 4xx); a 429 is the rate limiter's (FIX-429)."""
+    from harness.intermediary_block import throttled
     return outcome is not None and getattr(outcome, "ok", False) and \
-        outcome.status is not None and 400 <= outcome.status < 500
+        outcome.status is not None and 400 <= outcome.status < 500 and not throttled(outcome.status)
 
 
 def _doc(outcome):

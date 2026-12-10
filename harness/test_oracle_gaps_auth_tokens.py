@@ -39,6 +39,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from harness.models import AgentReport, HttpExchange
 from harness.test_confirmation_soundness_rve import _CallerBase, _finding, _json_exchange
+from harness.test_intermediary_block import CLOUDFLARE_CHALLENGE
 from harness.validators.auth_sequence_validator import AuthSequenceValidator
 
 _USERS = {"ann@example.test": ("pw-ann-123", 7, True), "bob@example.test": ("pw-bob-456", 8, False)}
@@ -63,10 +64,11 @@ class _TokenApp:
     answers with a question only for an account that has one."""
 
     def __init__(self, *, revoke_path=None, revokes=True, advertise=True, pre_token=None,
-                 lookup_differs=True):
+                 lookup_differs=True, challenge_after_revoke: bool = False):
         app = self
         self.received: list[dict] = []
         self.live: dict[str, str] = {}
+        self.revoked: set[str] = set()
         lock = threading.Lock()
 
         class Handler(BaseHTTPRequestHandler):
@@ -99,6 +101,9 @@ class _TokenApp:
                 if url.path == "/rest/me":
                     email = app.live.get(self._token())
                     if not email:
+                        if challenge_after_revoke and self._token() in app.revoked:
+                            # VG-1: a CDN challenge answers in place of the application.
+                            return self._send(200, CLOUDFLARE_CHALLENGE)
                         return self._send(401, json.dumps({"error": "unauthorized"}))
                     return self._send(200, json.dumps({"user": {"email": email}}))
                 if url.path == "/rest/question":
@@ -131,6 +136,7 @@ class _TokenApp:
                     if revokes:
                         with lock:
                             app.live.pop(self._token(), None)
+                            app.revoked.add(self._token())
                     return self._send(200, "{}")
                 return self._send(404, json.dumps({"error": "not found"}))
 
@@ -220,6 +226,17 @@ class TokenLogoutTests(_Base):
         self.assertEqual(report.status, "not_confirmed", report.summary)
         self.assertIn("Token revoked on logout", report.summary)
         self.assertEqual(report.control_outcome, "control_held")   # EFF-1
+        self.assertIn("/rest/session/revoke", [r["path"] for r in app.received])
+
+    def test_challenge_page_after_revocation_is_not_a_held_control(self):
+        # VG-1: a 200 CDN challenge without the account name is not "token
+        # revoked": the check stays unproven and never refutes the finding.
+        app = self.app(revoke_path="/rest/session/revoke", revokes=True,
+                       challenge_after_revoke=True)
+        report = self.dispatch("session_timeout", _login(app))
+        self.assertEqual(report.status, "inconclusive", report.summary)
+        self.assertIn("Logout invalidation unproven", report.summary)
+        self.assertNotEqual(report.control_outcome, "control_held")
         self.assertIn("/rest/session/revoke", [r["path"] for r in app.received])
 
     def test_crawled_logout_route_that_keeps_the_token_confirms(self):

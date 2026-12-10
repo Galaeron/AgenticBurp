@@ -12,6 +12,7 @@ from urllib.parse import quote, urlsplit, urlunsplit
 
 from .cross_identity_validator import _principal_for, _unwrap_envelope
 from harness import naming
+from harness.intermediary_block import throttled
 from harness.models import Finding, HttpExchange
 
 
@@ -211,7 +212,10 @@ def _ok2xx(outcome) -> bool:
 
 
 def _refused(outcome) -> bool:
-    return outcome is not None and outcome.ok and 400 <= (outcome.status or 0) < 500
+    """The application refused the send (a 4xx). A 429 is the target's rate limiter, not a
+    refusal (FIX-429)."""
+    return (outcome is not None and outcome.ok and 400 <= (outcome.status or 0) < 500
+            and not throttled(outcome.status))
 
 
 @dataclass
@@ -312,10 +316,10 @@ def _login_session(outcome) -> str:
 
 
 def _login_refused(outcome) -> bool:
-    """An answered login that issued no session or token (a 5xx or no answer is
-    not a refusal: it says nothing about the credentials)."""
+    """An answered login that issued no session or token (a 5xx, a 429 or no answer
+    is not a refusal: it says nothing about the credentials)."""
     return (outcome is not None and outcome.ok and outcome.status is not None
-            and outcome.status < 500 and not _login_session(outcome))
+            and outcome.status < 500 and not throttled(outcome.status) and not _login_session(outcome))
 
 
 _VARIANT_WORDS = {

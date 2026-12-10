@@ -333,6 +333,16 @@ class IdorResidualCallerTests(_CallerBase):
                 self.assertIn("so the object is protected", report.evidence)
                 self.assertEqual(report.confidence, 0.5)
 
+    def test_waf_block_page_is_not_authorization_denial(self):
+        # VG-1: a WAF/CDN block page on the anonymous control is not the
+        # application's denial, so the object is not shown to be protected.
+        from harness.test_intermediary_block import CLOUDFLARE_BLOCK
+        report, _sent = self._verdict(403, anon_text=CLOUDFLARE_BLOCK)
+        self.assertFalse(report.confirmed, report.summary)
+        self.assertEqual(report.status, "inconclusive", report.summary)
+        self.assertIn("an intermediary's block page (Cloudflare)", report.evidence)
+        self.assertNotIn("so the object is protected", report.evidence)
+
     def test_failed_absent_id_control_is_a_weaker_candidate(self):
         # A 5xx for the absent id leaves the three-way differential unproven, so
         # the object is not classed as protected and no anonymous replay is spent.

@@ -28,6 +28,7 @@ from harness.coverage_evidence_case import EvidenceCase, evidence_for
 from harness.models import HttpExchange
 from harness.orchestrator import Orchestrator
 from harness.test_default_history_caller import _config, _RecordingModel
+from harness.test_intermediary_block import CLOUDFLARE_BLOCK
 from harness.test_confirmation_soundness_rve import (_CallerBase, _finding, _json_exchange,
                                                      _verdicts)
 from harness.validators.auth_sequence_validator import AuthSequenceValidator
@@ -40,9 +41,12 @@ class _LogoutApp:
     """Login issues a fresh `sid`; /my-account needs a live sid; /logout clears
     the cookie client-side and, when `invalidates`, also server-side."""
 
-    def __init__(self, invalidates: bool, account: str = _ACCOUNT):
+    def __init__(self, invalidates: bool, account: str = _ACCOUNT,
+                 block_after_logout: bool = False):
         app = self
         self.account = account
+        self.block_after_logout = block_after_logout
+        self.logged_out = False
         self.received: list[dict] = []
         self.sessions = {_OPERATOR}
         lock = threading.Lock()
@@ -88,14 +92,18 @@ class _LogoutApp:
                                            "<form action='/login' method='post'>"
                                            "<input name='password' type='password'></form></html>")
                 if path == "/logout":
-                    if invalidates:
-                        with lock:
+                    with lock:
+                        app.logged_out = True
+                        if invalidates:
                             app.sessions.discard(self._sid())
                     return self._send(302, headers={"Location": "/login",
                                                     "Set-Cookie": "sid=; Path=/; Max-Age=0"})
                 if path == "/my-account":
                     if self._sid() in app.sessions:
                         return self._send(200, app.account)
+                    if app.block_after_logout and app.logged_out:
+                        # VG-1: a WAF answers in place of the application.
+                        return self._send(403, CLOUDFLARE_BLOCK)
                     return self._send(302, headers={"Location": "/login"})
                 return self._send(404, "not found")
 
@@ -183,6 +191,16 @@ class LogoutInvalidationCallerTests(EvidenceCase, _Base):
         self.assertEqual(reports[0].control_outcome, "control_held")
         self.assertEqual(1, len(app.logout_sends()))
         self.assertNotEqual(_OPERATOR, app.logout_sends()[0]["sid"])
+
+    def test_waf_block_after_logout_is_not_a_held_control(self):
+        # VG-1: a WAF block page on the replay after logout is not the app
+        # denying the session, so the check is unproven, never a held control.
+        app = self._app(invalidates=True, block_after_logout=True)
+        reports = self._run("logout_invalidation", _login(app))
+        self.assertFalse(any(r.confirmed for r in reports), _verdicts(reports))
+        self.assertEqual([r.status for r in reports], ["inconclusive"], _verdicts(reports))
+        self.assertIn("Logout invalidation unproven", reports[0].summary)
+        self.assertNotEqual(reports[0].control_outcome, "control_held")
 
     def test_no_fresh_session_sends_nothing_to_logout(self):
         app = self._app(invalidates=False)

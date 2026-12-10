@@ -65,8 +65,10 @@ import secrets
 import string
 from urllib.parse import quote, urlsplit, urlunsplit
 
+from harness.intermediary_block import throttled
 from harness.models import Finding, HttpExchange
 from .base import Validator, ValidationResult
+from . import effects as fx
 from .client_trust_validator import _discounts, _flat, _flatten, _json
 from .cross_identity_validator import _auth_signature, _object_lock
 # ARC-9: these helpers moved verbatim into sibling modules. The names below are what this
@@ -113,6 +115,7 @@ class BusinessFlowValidator(Validator):
     name = "business_flow"
     finding_classes = FINDING_CLASSES
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS, fx.BURST})
     mechanism_version = "1"
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, run_context=None,
@@ -146,6 +149,16 @@ class BusinessFlowValidator(Validator):
             fc, kind = case_or_fc.finding.vulnerability_class, case_or_fc.kind
         else:
             fc, kind = case_or_fc, _claimed_kind(case_or_fc) or ""
+        # FIX-429: a write the rate limiter answered (429/503) leaves a negative undecided,
+        # and an undecided result names it.
+        limited = next((throttled(o.status) for o in getattr(case_or_fc, "sent", ())
+                        if throttled(getattr(o, "status", None))), "")
+        if limited and status == "not_confirmed":
+            status, summary = "inconclusive", (f"business_flow not decided: a write was not answered by "
+                                               f"the application ({limited})" + self._residue_text(case_or_fc))
+            kw.pop("control_outcome", None)
+        elif limited and status == "inconclusive":
+            summary += f" (a write was not answered by the application: {limited})"
         res = ValidationResult(self.name, status, fc, summary=summary,
                                confirmed=status == "confirmed", **kw)
         if kind:

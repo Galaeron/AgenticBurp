@@ -52,10 +52,12 @@ from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 import httpx
 
 from harness import access_control_gate, global_throttle
+from harness.intermediary_block import intermediary_block, throttled
 from harness.missing_auth_probe import _AUTH_HEADERS
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult
+from . import effects as fx
 from .send_failures import SendFailures
 
 # Query keys that carry an object reference an IDOR would swap.
@@ -171,6 +173,8 @@ def _denial(status, body: str, location: str) -> str:
     401/403, a redirect to a login page, or a 2xx login page. A 5xx, a 404, a
     rate limit or a page that is neither the object nor a login wall says
     nothing about who may read the object."""
+    if intermediary_block(body):
+        return ""   # VG-1: a WAF/CDN page, not the application's answer
     if status in (401, 403):
         return f"HTTP {status}"
     if status in _REDIRECT:
@@ -284,6 +288,8 @@ class IdorReadValidator(Validator):
     finding_classes = {"idor", "bola", "broken_object_level_authorization",
                        "insecure_direct_object_reference"}
     active = True
+    effects = frozenset({fx.READS, fx.USES_CREDENTIALS})
+    resend_after_park = True   # VG-9: read-only (effects within reads/uses_credentials)
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
                  candidate_ids: list[str] | None = None, ownership=None, run_context=None):
@@ -460,7 +466,7 @@ class IdorReadValidator(Validator):
         # The absent-id control must itself be a healthy answer: without it the
         # endpoint was never shown to tell a real object from an absent one.
         missing_failed = ("failed or was blocked" if missing is None
-                          else f"answered HTTP {s_miss}" if s_miss >= 500 else "")
+                          else f"answered HTTP {s_miss}" if s_miss >= 500 else throttled(s_miss))
 
         foreigns = _foreign_ids(value, self.candidate_ids)
         if not foreigns:
@@ -480,6 +486,7 @@ class IdorReadValidator(Validator):
         # the first protected object ends the probe, as before.
         unready = self._two_principal_ready()
         two_why = ""
+        limited = ""  # FIX-429: a foreign read the rate limiter answered decides nothing
         failures = SendFailures()
         for cand in foreigns:
             foreign_url = _with_id(exchange, kind, key, cand)
@@ -487,6 +494,9 @@ class IdorReadValidator(Validator):
             if fr is None:
                 continue
             s_f, b_f, _ = fr
+            if throttled(s_f):
+                limited = limited or throttled(s_f)
+                continue
             if not _is_object(s_f, b_f):
                 continue
             if not _distinct(s_own, b_own, s_f, b_f):
@@ -519,6 +529,19 @@ class IdorReadValidator(Validator):
                 candidate = candidate or (
                     f"the foreign object is also served without credentials (HTTP {s_a}), so it is "
                     f"public to everyone, not protected from this principal")
+                continue
+            blocker = intermediary_block(b_a)
+            if throttled(s_a):
+                candidate = candidate or (
+                    f"the unauthenticated control read of the foreign object answered HTTP {s_a}, "
+                    f"which is not an authorization denial ({throttled(s_a)}), so the object was "
+                    f"not shown to be protected")
+                continue
+            if blocker:
+                candidate = candidate or (
+                    f"the unauthenticated control read of the foreign object answered HTTP {s_a} "
+                    f"with an intermediary's block page ({blocker}), not the "
+                    f"application's answer, so the object was not shown to be protected")
                 continue
             denied = _denial(s_a, b_a, loc_a)
             if not denied:
@@ -620,6 +643,13 @@ class IdorReadValidator(Validator):
                           f"broken object-level authorization."))
         if failures.failures:
             return failures.result(self.name, "idor", "IDOR foreign reads")
+        if limited:
+            return ValidationResult(
+                self.name, "inconclusive", "idor", confidence=0.0, confirmed=False,
+                summary=f"IDOR check incomplete: a foreign read was not answered by the application "
+                        f"({limited}); not a negative result",
+                evidence=f"On the {kind} id {key!r}, {limited} on a foreign id, so access control "
+                         f"was not shown to hold.")
         return ValidationResult(
             self.name, "not_confirmed", "idor", confidence=0.0, confirmed=False,
             summary="No cross-object read: foreign ids were denied or returned no distinct object",

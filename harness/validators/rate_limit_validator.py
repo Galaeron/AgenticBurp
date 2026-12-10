@@ -58,6 +58,7 @@ from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import get_default_gate
 from .base import Validator, ValidationResult
+from . import effects as fx
 
 # Language / signals that a rate limit or lockout DID engage -- any of these on
 # any attempt refutes "no rate limiting".
@@ -111,6 +112,7 @@ class RateLimitValidator(Validator):
                        "missing rate limiting", "brute force", "brute_force", "brute-force",
                        "account lockout", "weak lockout", "lockout", "no lockout"}
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS, fx.BURST})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
                  min_attempts: int = 5, run_context=None, confirm_reset_answer: bool = True):

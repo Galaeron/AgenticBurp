@@ -30,6 +30,7 @@ from harness.orchestrator_helpers import (
 )
 from harness.validators.base import (
     ValidationResult,
+    capped_severity,
     is_observation,
     mechanism_class_of,
     observed_result_of,
@@ -132,13 +133,16 @@ class ConfirmMixin:
            the oracle ONLY for validators with `active=False` (no live traffic).
            Pure re-analysis of the already-captured exchange; safe to ship ON.
         3. `enabled=true`: full oracle -- all applicable validators, including
-           active ones (3x+ probes per finding). Must be explicitly opted in."""
+           active ones (3x+ probes per finding). Must be explicitly opted in.
+        4. `enabled=false, read_only_default=true` (VG-8): runs the oracle only
+           for validators whose declared effects are read-only (VG-2 labels)."""
         from harness import oracle_framework
         cfg = (getattr(self, "config", {}) or {}).get("oracle", {}) or {}
         enabled = cfg.get("enabled", False)
         safe_passive_default = cfg.get("safe_passive_default", True)
+        read_only_default = cfg.get("read_only_default", False)
 
-        if not enabled and not safe_passive_default:
+        if not enabled and not safe_passive_default and not read_only_default:
             oracle_framework.stamp_finding(finding, None)
             return
 
@@ -149,6 +153,10 @@ class ConfirmMixin:
         oracle_finding = routing_finding if routing_finding is not None else finding
         if enabled:
             capsule = await registry.verify(oracle_finding, exchange)
+        elif read_only_default:
+            # VG-8 (owner decision 2026-12-08): re-run only read-only checks.
+            oracle = registry.oracle_for(oracle_finding, exchange, read_only=True)
+            capsule = await oracle.run(oracle_finding, exchange) if oracle is not None else None
         else:
             # safe_passive_default: passive-only oracle, zero new requests
             oracle = registry.oracle_for(oracle_finding, exchange, passive_only=True)
@@ -579,8 +587,10 @@ class ConfirmMixin:
             new = Finding(
                 vulnerability_class=proved_class,
                 confidence=min(1.0, max(proved.confidence, 0.0)),
-                severity=("info" if is_observation(proved)
-                          else proved.severity or source.severity or "medium"),
+                severity=capped_severity(
+                    ("info" if is_observation(proved)
+                     else proved.severity or source.severity or "medium"),
+                    getattr(proved, "severity_cap", "")),
                 summary=proved.summary or f"{proved.validator} confirmed {proved_class}",
                 evidence=proved.evidence or "",
                 suggested_test=(f"Proved by {proved.validator} while testing a "
@@ -958,6 +968,11 @@ class ConfirmMixin:
                     if result.confirmed:
                         finding.confirmed = True
                         finding.confidence = max(finding.confidence, result.confidence)
+                        capped = capped_severity(finding.severity, getattr(result, "severity_cap", ""))
+                        if capped != finding.severity:
+                            if finding.original_severity is None:
+                                finding.original_severity = finding.severity
+                            finding.severity = capped
                         # The model critique runs before validation; its verdict
                         # is an annotation (kept in review_note), never a demotion
                         # of a finding a deterministic leg just proved (r5: proven

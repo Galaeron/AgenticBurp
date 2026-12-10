@@ -293,17 +293,25 @@ class OracleRegistry:
         exchange: HttpExchange,
         *,
         passive_only: bool = False,
+        read_only: bool = False,
     ) -> Oracle | None:
         """Pick an oracle for this finding: the applicable validator whose class
         matches, wrapped with its negative control. None when nothing applies.
 
         `passive_only=True` restricts to validators with `active=False` (sends no
         live traffic). Used by `safe_passive_default` to run the oracle without
-        sending any new requests, even when `oracle.enabled` is False."""
+        sending any new requests, even when `oracle.enabled` is False.
+        `read_only=True` (VG-8) restricts to validators whose declared effects are
+        a non-empty subset of READ_ONLY_EFFECTS; undeclared ones are skipped."""
         candidates = self._registry.for_finding(finding, exchange)
         for validator in candidates:
             if passive_only and getattr(validator, "active", True):
                 continue  # skip validators that send traffic when passive_only
+            if read_only:
+                from harness.validators.effects import READ_ONLY_EFFECTS
+                effects = getattr(validator, "effects", frozenset())
+                if not effects or not set(effects) <= READ_ONLY_EFFECTS:
+                    continue  # VG-8: undeclared, or may write/burst/call back/drive a tool
             name = getattr(validator, "name", "")
             builder = self._builders.get(name)
             return Oracle(

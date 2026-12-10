@@ -1,14 +1,13 @@
-# Current state — 2026-11-26 (earlier states: git history of this file)
+# Current state — 2026-12-10 (earlier states: git history of this file)
 
 ## Branch and base
-- `main` holds, merged in this order on 2026-11-26 (owner's OK): #31 (r11 post-mortem docs), #32 (r11
-  fixes R11-1 to R11-10), #33 (audit batches a1 to d3, O11, e1 docs/state), #34 (wave 5: ARC-13 ledger
-  chain, OPS-5 engagement stores, ARC-9 orchestrator split), #35 (wave 6: ARC-9 module splits) and
-  #36 (OPS-1 follow-up: the lock clears pip-audit; four tornado ids allowlisted to 2027-01-31).
-  Base before them: `0fb8cd5a` (PR #30, 2026-11-17). Owner decisions each PR lists stay open.
-- Audit and program: `reviews/2026-11-19-principal-audit/REMEDIATION_BACKLOG.md`;
-  `.test-work/audit-fix-20261120/PROGRAM.md` and one `<batch>/HANDOFF.md` per batch (main checkout,
-  untracked). What changed, by ID: [CHANGELOG.md](CHANGELOG.md) (Unreleased).
+- `ccr-3f14da8e-f0sg8f` = PR #38 (open to main) = main `c1d0db3` + docs/VALIDATION_IMPROVEMENT_GUIDE.md,
+  its tasks VG-0 to VG-9 and four fixes (cookie isolation, 429/503 inconclusive, VG-8 on, Luhn), all
+  live-verified (CHANGELOG; HANDOFFs in `.test-work/vg*-2026120[78]/`, `.test-work/fixes-live-20261210/`).
+- `main` holds #31 to #36, merged 2026-11-26 (r11 docs and fixes, audit batches, ARC-9/13 waves, OPS-1
+  lock; tornado ids allowlisted to 2027-01-31). Owner decisions each PR lists stay open.
+- Audit: `reviews/2026-11-19-principal-audit/REMEDIATION_BACKLOG.md`; `.test-work/audit-fix-20261120/`
+  (main checkout, untracked). What changed, by ID: [CHANGELOG.md](CHANGELOG.md) (Unreleased).
 - Not on main: `feat/scoreboard-scorer-20261116`, `fcb96d62` (rejected), `WorkingSunday`,
   `main-checkout-snapshot-20261101` (about 70 files nowhere else; split it per
   docs/I01_CANDIDATE_MANIFEST_2026-10-17.md) and the `origin/vibe/*` branches.
@@ -34,13 +33,9 @@
   (`tools/backlog_index.py`). What is redacted before a model call: USER_MANUAL section 5.
 
 ## Verification (system Python 3.14.7; CI runs 3.14)
-- This branch (e1), 2026-11-23: smoke exit 0 (241 tests, coverage gate passed); precondition 74 OK;
-  the 8 new doc checks and 10 neighbouring modules OK (one process each); evaluation_integrity 60 OK.
-  The full suite was not run locally (CI runs it once on the PR).
-- Integration tip `6fe5538c`: a gate run (smoke, precondition, per-module sweep, pytest-native, Java)
-  was in progress when this was written; its result is not recorded here. Per-batch gates are in the
-  HANDOFFs and are reported, not re-run: smoke 182 to 241, precondition 74; Java 417 tests, 0 failures
-  (c3, JDK 17, Gradle 8.7 offline). Historical: PR #30 full suite green on 3.14 (CI).
+- PR #38 `aea0ec6`, 2026-12-10, cloud container, Python 3.13 + Playwright 1.63.0 (the 20 earlier
+  `test_browser_experiments` failures were only the missing Python `playwright` package): smoke 242 OK; precondition 74 OK; full exit 0 (unittest 7727 OK, 8 skipped; pytest 38; testing/ 452 OK; eval 60 OK). CI green.
+  Java (JDK 17, `292c7fb`): clean test shadowJar, 417 tests.
 - #36, 2026-11-26, Python 3.14.6 with its lock: `pip check` OK; the blocking audit step as ci.yml runs
   it exits 0 (4 ignored); smoke and precondition (74) exit 0; 12 modules on the bumped packages OK.
 - Not verified: the clean-machine first-run walk-through (DOC-3), `.[dev]` in a clean venv, loading the jar in Burp, TOK-3's live yield over five repeats.
@@ -60,12 +55,14 @@
 0. Owner: STATE-1 (decide the ~40 local-only files, move the root to `main`); the decisions #33-#35 list;
    drop the tornado allowlist entries once mitmproxy allows tornado>=6.6.1 (expiry 2027-01-31 fails main's
    audit); six modules still over ARC-9's limit (#35). Unscheduled: STATE-3, GAP-1, GAP-3, TOK-1, STRAT-1-5.
+0b. PR #38 owner: review the cookie design (per-session jars gone; test_run_context's cookie test changed);
+   injection legs still read 429 as not_confirmed; `cross_identity._blocked` is string-based.
 1. Decisions the audit batches left (each HANDOFF has its own): validators' no-run fallbacks and the no-run
    `GatedAsyncClient` (d2); the library-only modules of ARC-10 (wire in, move or delete); `fail_open_mode:
    curated` needs a GAP-1 recall comparison (b2); pacer defaults (O11); the Burp plane's request budget
    (c3); smoke policy for slow loopback modules (d3); tag audit `needs: full` and an allowlist lifetime (b3).
-2. WSTG review: INJT-14 has no row, ATHN-04 no bypass leg, WG-4 needs an owner decision, WG-5 a mail
-   sink (backlog WG-*). R11-7b (live trial) remains; R11-8 is still `[ ]` though its sub-items are done.
+2. WSTG review: INJT-14 has no row, ATHN-04 no bypass leg, WG-4 needs an owner decision, WG-5 a local
+   mail catcher for the lab (decided 2026-12-08). R11-7b (live trial) remains; R11-8 is still `[ ]` though its sub-items are done.
 3. Owner review of `8040dbf5` (policy reads a decoded NUL both ways). r6 follow-ups (coverage-drive time, end-of-run accounting, passive proofs with artifact ids; briefs
    T1-T6 in `.test-work/r5-r6-detection-analysis-20261109/ANALYSIS.md`); sqlmap rows keep confirmed=True
    for stop logic; a resumed journal can skip the query probe; skipped keys advance the lower-tier rotation.
@@ -77,7 +74,7 @@
    0 sends never conclude. `redact_headers` has no X-CSRF-Token entry; `harness/active_verification.py`
    falls back to llama3.1:8b. Code review 02 residuals: docs/CODE_REVIEW_02_TRIAGE_2026-10-19.md.
 
-## Owner decisions in force (detail: the triage docs, the batch HANDOFFs)
+## Owner decisions in force (detail: the triage docs, the batch HANDOFFs; validation, 2026-12-08: [guide](docs/VALIDATION_IMPROVEMENT_GUIDE.md#owner-decisions-2026-12-08))
 - `/analyze`: one shared pile per site; `engagement_id` names a pile. Stored SSTI opt-in (`{ssti: 2}`).
 - CSRF on real targets is manual-check only. CORS reflection without credentials confirms with a
   note. An XSS dialog showing the computed value confirms. An MFA step-up redirect is not a denial.
@@ -91,6 +88,9 @@
   enumeration and reset-answer guessing confirm by default; credential substitution is allowed inside
   the coverage drive (`engagement.coverage_identity_substitution`, default on). Writes and bursts stay
   behind `active_enabled`, `allow_mutating_replay`, the per-check ceilings and `max_burst_size`.
+- VG-2 (2026-12-08): ARC-9 ceilings raised for the effects declarations only (api_security 1206,
+  cross_identity 1383, exposure_leads 1205). VG-5 to VG-9 built as the guide's decisions say. 2026-12-09:
+  `oracle.read_only_default` ships on; 429/503 is inconclusive; no client keeps a target-set cookie.
 - Audit batches: no `discovery_enabled` flag (a1); `allow_cloud_models` false, fallback 4096 (a3);
   `runs.max_requests` 100000 (b1); sqlmap "not injectable" stays unverified (a2).
 

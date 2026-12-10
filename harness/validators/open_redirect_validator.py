@@ -37,6 +37,7 @@ from harness.models import Finding, HttpExchange
 from harness.run_observations import allowed_redirect_targets
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult
+from . import effects as fx
 from .injection_targets import (param_targets, mutate, replay_headers, select_targets,
                                 coverage_note, tested_inputs, NAMED_PARAMETER_UNTESTED)
 
@@ -146,6 +147,7 @@ class OpenRedirectValidator(Validator):
     name = "open_redirect"
     finding_classes = {"open_redirect", "open redirect", "url redirect"}
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0):
         self.allowed_hosts = allowed_hosts or []

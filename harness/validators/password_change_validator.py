@@ -25,6 +25,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from harness import scope_lock
 from harness.models import Finding, HttpExchange
 from .base import Validator, ValidationResult
+from . import effects as fx
 
 FINDING_CLASS = "session_after_password_change"
 
@@ -66,6 +67,7 @@ class PasswordChangeSessionValidator(Validator):
         "sessions not invalidated on password change",
     }
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
                  run_context=None):

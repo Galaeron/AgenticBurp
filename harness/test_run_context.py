@@ -352,8 +352,10 @@ class CookieAndRedirectTests(unittest.TestCase):
         collects = [r for r in self.srv.httpd.received if r["path"] == "/collect"]
         self.assertEqual(len(collects), 2)
         s1_collect, s2_collect = collects[0], collects[1]
-        self.assertIn("sess=SERVERVAL", s1_collect["cookie"] or "")   # s1 carried its cookie back
-        self.assertIsNone(s2_collect["cookie"])                        # s2's jar is isolated
+        # FIX-COOKIE: no client keeps a cookie the target set; a session sends only the
+        # credentials it was registered with (s1 has none), so neither carries sess.
+        self.assertIsNone(s1_collect["cookie"])
+        self.assertIsNone(s2_collect["cookie"])                        # s2 is isolated
 
     def test_off_scope_redirect_blocked_before_destination(self):
         # allowed host is 127.0.0.1; the redirect points at "localhost" (a different

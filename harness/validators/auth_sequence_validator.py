@@ -52,9 +52,11 @@ import httpx
 
 from harness import global_throttle
 from harness.control_outcome import CONTROL_HELD
+from harness.intermediary_block import intermediary_block, throttled
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult
+from . import effects as fx
 # ARC-9: these helpers moved verbatim into sibling modules. The names below are what this
 # module's own code reads, or what callers import from it.
 from .auth_sequence_support import (
@@ -84,6 +86,7 @@ class AuthSequenceValidator(Validator):
         "no exp claim", "jwt without exp",
     }
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
                  confirm_lookup: bool = True):
@@ -595,9 +598,13 @@ class AuthSequenceValidator(Validator):
                 denial = _token_denial(anon_got, identifiers)
                 if denial:
                     return (url, carrier, got, anon_got, denial), ""
+                blocker = intermediary_block(anon_got.text or "")
                 failed = failed or (
                     f"the anonymous control GET {urlsplit(url).path} answered HTTP "
-                    f"{anon_got.status_code}, which is not a denial of the account read")
+                    f"{anon_got.status_code}"
+                    + (f" with an intermediary's block page ({blocker}), not the application's answer,"
+                       if blocker else "")
+                    + ", which is not a denial of the account read")
                 break
         return None, failed
 
@@ -786,8 +793,11 @@ class AuthSequenceValidator(Validator):
                     else:
                         denial = _anonymous_denial(status, anon_got.text or "", location)
                         if not denial:
+                            blocker = intermediary_block(anon_got.text or "")
                             anon_answer = f"HTTP {status}" + (
-                                f" (redirect to {location})" if 300 <= status < 400 and location else "")
+                                f" (redirect to {location})" if 300 <= status < 400 and location else "") + (
+                                f" with an intermediary's block page ({blocker}), not the application's"
+                                if blocker else "")
                 if not denial:
                     unproven = unproven or (
                         f"GET {url} returned authenticated content (HTTP {got.status_code}) to the "
@@ -879,6 +889,9 @@ class AuthSequenceValidator(Validator):
         # Accepted weak password: 2xx and the response doesn't signal a policy rejection.
         rejected = re.search(r"weak|too short|at least \d+|minimum|complexity|policy|strength|invalid password",
                              body, re.I)
+        if throttled(resp.status_code):
+            return ValidationResult(self.name, "inconclusive", fc, confidence=0.0, confirmed=False,
+                                    summary=f"Weak password policy not tested: {throttled(resp.status_code)}.")
         if 200 <= resp.status_code < 300 and not rejected:
             return ValidationResult(
                 self.name, "confirmed", fc, confidence=0.8, confirmed=True,
@@ -958,6 +971,12 @@ class AuthSequenceValidator(Validator):
                         'name="<CSRF>" value="<V>"', b, flags=re.I)
             return b
 
+        if limited := throttled(vstatus) or throttled(istatus):
+            # FIX-429: a rate limiter answering one probe makes the two differ, or both alike.
+            return ValidationResult(self.name, "inconclusive", fc, confidence=0.0, confirmed=False,
+                                    summary=f"Username enumeration not tested: {limited}.",
+                                    evidence=f"Existing account -> HTTP {vstatus}, non-existent -> "
+                                             f"HTTP {istatus}; identifiers redacted.")
         vmask, imask = _mask(vbody, valid_user), _mask(ibody, invalid_user)
 
         async def proof() -> dict:

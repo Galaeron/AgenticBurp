@@ -40,9 +40,11 @@ import httpx
 
 from harness import global_throttle, upload_files
 from harness.control_outcome import CONTROL_HELD
+from harness.intermediary_block import throttled
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult
+from . import effects as fx
 from .injection_targets import replay_headers
 
 _NONCE = secrets.token_hex(6)
@@ -161,6 +163,7 @@ class FileUploadValidator(Validator):
     finding_classes = {"file_upload", "file upload", "arbitrary file upload",
                        "file upload vulnerability", "unrestricted file upload"}
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 15.0,
                  run_context=None):
@@ -351,6 +354,11 @@ class FileUploadValidator(Validator):
                         f"{resp.status_code}) may be a missing token or field; not a negative result",
                 evidence=f"POST {url} with {filename} (text/html) → {resp.status_code} without the "
                          f"source page's fresh form fields.")
+        if throttled(resp.status_code):
+            return ValidationResult(
+                self.name, "inconclusive", "file_upload", confidence=0.0, confirmed=False,
+                summary=f"File-upload check incomplete: {throttled(resp.status_code)}; not a negative result",
+                evidence=f"POST {url} with {filename} (text/html) → {resp.status_code}.")
         if resp.status_code >= 400:
             return ValidationResult(
                 self.name, "not_confirmed", "file_upload", confidence=0.0, confirmed=False,
@@ -409,6 +417,9 @@ class FileUploadValidator(Validator):
                 break
             except httpx.HTTPError as e:
                 errors.append(f"GET {cand}: {e.__class__.__name__}")
+                continue
+            if throttled(r.status_code):
+                errors.append(f"GET {cand}: {throttled(r.status_code)}")
                 continue
             answered += 1
             if r.status_code < 400 and marker in (r.text or ""):

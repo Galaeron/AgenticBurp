@@ -34,9 +34,11 @@ from types import SimpleNamespace
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from harness import global_throttle
+from harness.intermediary_block import throttled
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult, artifact_id_of
+from . import effects as fx
 from .injection_targets import replay_headers
 
 log = logging.getLogger(__name__)
@@ -90,6 +92,7 @@ class VerbTamperValidator(Validator):
     finding_classes = {"misconfig", "misconfiguration", "verb tamper", "verb_tamper",
                        "method tampering", "http method", "http_method"}
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
                  try_mutating_methods: bool = False, run_context=None,
@@ -308,6 +311,9 @@ class VerbTamperValidator(Validator):
                     errors.append(f"{label}: {getattr(art, 'transport_outcome', '') or resp.error}")
                 return None, "", None
             status, text = self._response_parts(resp)
+            if throttled(status):   # FIX-429: the rate limiter answered, not the application
+                errors.append(f"{label}: {throttled(status)}")
+                return None, "", None
             return status, text, resp
 
         for method in _SAFE_METHODS:

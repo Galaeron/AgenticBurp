@@ -50,9 +50,11 @@ from urllib.parse import quote, urljoin, urlsplit, urlunsplit, parse_qsl, urlenc
 import httpx
 
 from harness import global_throttle
+from harness.intermediary_block import throttled
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult
+from . import effects as fx
 from .injection_targets import replay_headers
 
 # Fields whose value the SERVER should own; a client-supplied one is the bug.
@@ -479,6 +481,7 @@ class ClientTrustValidator(Validator):
         "price_manipulation", "price manipulation", "logic_flaw", "logic flaw",
     }
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0):
         self.allowed_hosts = allowed_hosts or []
@@ -573,6 +576,11 @@ class ClientTrustValidator(Validator):
                         evidence=f"POST {exchange.url} with {vkey}={sentinel} and the captured {ckey} "
                                  f"→ {resp.status_code}; the source page that mints a fresh {ckey} "
                                  f"never answered.")
+                if throttled(resp.status_code):
+                    return ValidationResult(
+                        self.name, "inconclusive", "business_logic", confidence=0.0, confirmed=False,
+                        summary=f"Client-trust check incomplete: the tampered {vkey} write: "
+                                f"{throttled(resp.status_code)}; not a negative result")
                 if resp.status_code >= 400:
                     return ValidationResult(
                         self.name, "not_confirmed", "business_logic", confidence=0.0, confirmed=False,
@@ -587,6 +595,9 @@ class ClientTrustValidator(Validator):
                 for t in targets:
                     try:
                         rr = await self._send(client, "GET", t, read_headers, None)
+                        if throttled(rr.status_code):
+                            errors.append(f"GET {t}: {throttled(rr.status_code)}")
+                            continue
                         pages.append(rr.text or "")
                     except SafetyGateBlocked as e:
                         # Nothing more can send once the gate refuses (budget, scope).
@@ -681,6 +692,10 @@ class ClientTrustValidator(Validator):
                 resp = await self._send(client, method, url, headers, _encode(body_fields, kind))
             except httpx.HTTPError as e:
                 obs.error = f"{method} {url}: {e.__class__.__name__}"
+                errors.append(obs.error)
+                return
+            if throttled(resp.status_code):   # FIX-429: the rate limiter answered, not the application
+                obs.error = f"{method} {url}: {throttled(resp.status_code)}"
                 errors.append(obs.error)
                 return
             obs.resp, obs.status = resp, resp.status_code

@@ -266,6 +266,7 @@ TRANSPORT_SITES: tuple[TransportSite, ...] = (
                   owner="confirmation", note="crawl/common-file/fingerprint fetches use per-dispatch "
                        "invocation scope, budget, cancellation and executor routing."),
     TransportSite("validators/subdomain_takeover_validator.py", CHANNEL_HTTP, SCOPE_TARGET, ROUTING_EXECUTOR,
+                  constructs_client=False,
                   owner="confirmation", note="provider fingerprint fetch uses per-dispatch invocation "
                        "scope, budget, cancellation and executor routing."),
     TransportSite("validators/web_cache_poisoning_validator.py", CHANNEL_HTTP, SCOPE_TARGET, ROUTING_EXECUTOR,
@@ -376,8 +377,6 @@ RAW_CLIENT_ALLOWLIST: tuple[RawClientSite, ...] = (
           RAW_LEGACY_NO_RUN, _NO_RUN),
     _site("validators/sqlmap.py", "SqlmapValidator._boolean_probe_fallback.routed",
           RAW_LEGACY_NO_RUN, _NO_RUN),
-    _site("validators/subdomain_takeover_validator.py",
-          "SubdomainTakeoverValidator._check_fingerprint", RAW_LEGACY_NO_RUN, _NO_RUN),
     _site("validators/toctou_validator.py", "ToctouValidator._get_json",
           RAW_LEGACY_NO_RUN, _NO_RUN),
     _site("validators/toctou_validator.py", "ToctouValidator.validate.fire_one",

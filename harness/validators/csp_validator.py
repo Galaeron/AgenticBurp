@@ -36,6 +36,7 @@ import httpx
 from harness import security
 
 from .base import Validator, ValidationResult, header_fingerprint
+from . import effects as fx
 
 if TYPE_CHECKING:
     from harness.models import Finding, HttpExchange
@@ -158,6 +159,8 @@ class CspValidator(Validator):
     # so a CSP claim and a framing claim are each decided by their own check.
     audit_classes = ("csp", "clickjacking")
     active = True
+    effects = frozenset({fx.READS, fx.USES_CREDENTIALS})
+    resend_after_park = True   # VG-9: read-only (effects within reads/uses_credentials)
 
     def __init__(self, timeout: float = 10.0, max_redirects: int = 5,
                  run_context=None, allowed_hosts: list[str] | None = None):

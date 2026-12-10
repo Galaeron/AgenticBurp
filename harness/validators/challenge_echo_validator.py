@@ -44,8 +44,10 @@ import secrets
 from urllib.parse import urlsplit
 
 from harness import scope_lock
+from harness.intermediary_block import throttled
 from harness.models import Finding, HttpExchange
 from .base import Validator, ValidationResult
+from . import effects as fx
 
 _REJECTION = re.compile(r"\b(wrong|invalid|incorrect|failed|denied|mismatch|not match)", re.I)
 _ID_LIKE = re.compile(r"(?:^|_)id$|id$|uuid|token|nonce|csrf|key$", re.I)
@@ -145,6 +147,7 @@ class ChallengeEchoValidator(Validator):
         "anti-automation bypass", "anti_automation_bypass",
     }
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
                  confirm: bool = True, active_submit: bool = False, max_submissions: int = 4):
@@ -292,7 +295,7 @@ class ChallengeEchoValidator(Validator):
             return self._result("not_confirmed",
                                 f"{where} answers with the same fields on every call: a static "
                                 f"resource, not an issued challenge", confidence=0.0)
-        sent = 0
+        sent, limited = 0, ""   # limited: FIX-429, a submission the rate limiter answered
         for template, slot in submissions:
             if slot not in {k for k in first} and slot.lower() not in {k.lower() for k in first}:
                 continue
@@ -307,7 +310,7 @@ class ChallengeEchoValidator(Validator):
             target = f"{method} {urlsplit(template.url).path}"
 
             async def submit(value, fresh):
-                nonlocal sent
+                nonlocal sent, limited
                 fields = dict(body)
                 for k in fields:
                     if k != slot and k in fresh:
@@ -321,6 +324,9 @@ class ChallengeEchoValidator(Validator):
                     capability=self.name, session_ref=ref)
                 if not result.executed:
                     return None
+                if throttled(result.status):
+                    limited = limited or throttled(result.status)
+                    return None
                 return result
 
             fresh = await fetch()
@@ -328,7 +334,8 @@ class ChallengeEchoValidator(Validator):
                 continue
             control = await submit("wrong-" + secrets.token_hex(3), fresh)
             if control is None:
-                return self._result("skipped", "the run refused the control submission")
+                return (self._result("inconclusive", f"the control submission: {limited}") if limited
+                        else self._result("skipped", "the run refused the control submission"))
             if _accepted(control.status, control.body or ""):
                 return self._result(
                     "not_confirmed",
@@ -353,6 +360,8 @@ class ChallengeEchoValidator(Validator):
                         strong=True)
             if sent >= self.max_submissions:
                 break
+        if limited:
+            return self._result("inconclusive", f"Challenge check incomplete: a submission: {limited}")
         return self._result("not_confirmed",
                             f"No field of {where} passed the challenge ({sent} submission(s), "
                             f"each control rejected)", confidence=0.0)

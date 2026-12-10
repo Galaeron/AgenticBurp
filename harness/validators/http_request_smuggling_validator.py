@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from .base import Validator, ValidationResult
+from . import effects as fx
 from .send_failures import SendFailures
 
 if TYPE_CHECKING:
@@ -63,6 +64,7 @@ class HttpRequestSmugglingValidator(Validator):
         "te.te",
     }
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.BURST})
     
     def __init__(self, timeout: float = 30.0, max_redirects: int = 0,
                  run_context=None, allowed_hosts: list[str] | None = None):

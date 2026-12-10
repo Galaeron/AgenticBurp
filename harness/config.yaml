@@ -264,6 +264,10 @@ adaptive_respin:
 # explicit confirm_unlimited, and every change is recorded in the run manifest.
 throttle:
   max_requests_per_second: 0   # 0 = unlimited
+  adaptive:                    # VG-4: park an origin after 429/503 (Retry-After honoured)
+    enabled: false
+    max_park_seconds: 30
+    default_park_seconds: 2
 
 # Cloud models reachable via Ollama's /api/chat but NOT listed by /api/tags, so
 # they must be declared here to appear in the UI model pickers (GET /models).
@@ -1119,6 +1123,10 @@ oracle:
   # ship ON: these are pure re-analysis of the already-captured exchange, zero
   # new requests. The full active oracle (above) stays behind oracle.enabled.
   safe_passive_default: true
+  # VG-8 (owner decision 2026-12-08): re-run READ-ONLY confirming checks (declared
+  # effects within sends_nothing/reads/uses_credentials) n_required times plus a
+  # negative control. Only matters when validators.active_enabled is on.
+  read_only_default: true
 
 # Surfacing controls for the report and findings API.
 reporting:

@@ -39,9 +39,11 @@ from urllib.parse import urlsplit
 import httpx
 
 from harness import global_throttle
+from harness.intermediary_block import throttled
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import get_default_gate
 from .base import Validator, ValidationResult
+from . import effects as fx
 # reuse the sequence leg's authority-field machinery so routing/detection agree
 from .sequence_validator import _PRIV_FIELDS, _AUTHORITY_RE, _walk, _is_priv, _present_privileged
 from harness.validators.sqlmap import _looks_like_json, _content_type_of
@@ -81,6 +83,7 @@ class ToctouValidator(Validator):
                        "privilege escalation race", "race privilege escalation",
                        "priv esc race", "check-then-act", "check then act"}
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS, fx.BURST})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0,
                  burst_size: int = 12, run_context=None):
@@ -234,8 +237,11 @@ class ToctouValidator(Validator):
 
         responses = await asyncio.gather(*[fire_one(i) for i in range(1, n + 1)])
         clean = 0
-        for r in responses:
+        for i, r in enumerate(responses, 1):
             if r is None:
+                continue
+            if throttled(r.status_code):   # FIX-429: the rate limiter answered, not the application
+                unanswered.append(f"#{i}: {throttled(r.status_code)}")
                 continue
             body = r.text or ""
             if 200 <= r.status_code < 400 and not _REJECTION.search(body):

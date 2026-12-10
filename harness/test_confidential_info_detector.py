@@ -123,5 +123,51 @@ class ScanEndpointTests(unittest.TestCase):
         self.assertEqual(r.json()["match_count"], 0)
 
 
+class CardNumberInsideANumberTests(unittest.TestCase):
+    """A Luhn-valid digit run that is part of a float, an exponent or a run longer
+    than 19 digits is not a card (Prometheus `/metrics` output). Every run below
+    is Luhn-valid on its own."""
+
+    def _cards(self, body):
+        return [m for m in cid.scan_response(_ex(body)) if m.pattern == "Credit-card number"]
+
+    def test_fraction_of_a_prometheus_float_is_not_a_card(self):
+        self.assertEqual(self._cards("process_cpu_seconds_total 4.123456789012347\n"), [])
+
+    def test_integer_part_of_a_float_is_not_a_card(self):
+        self.assertEqual(self._cards('nodejs_heap_bytes{app="x"} 4111111111111111.5\n'), [])
+
+    def test_exponent_of_a_float_is_not_a_card(self):
+        self.assertEqual(self._cards("go_gc_ratio 1.5e-4111111111111111\n"), [])
+
+    def test_grouped_run_longer_than_19_digits_is_not_a_card(self):
+        self.assertEqual(self._cards("ref 4111 1111 1111 1111 1111 1111 end"), [])
+
+    def test_prometheus_exposition_through_the_scan_route_has_no_card(self):
+        import harness.server as server_module
+        from fastapi.testclient import TestClient
+        client = TestClient(server_module.app, base_url="http://localhost",
+                            headers={"Authorization": f"Bearer {server_module._mutation_token()}"})
+        body = ("# TYPE process_cpu_seconds_total counter\n"
+                'process_cpu_seconds_total{app="juiceshop"} 4.123456789012347\n'
+                'nodejs_eventloop_lag_mean_seconds{app="juiceshop"} 0.4111111111111111\n')
+        r = client.post("/scan/confidential", json={
+            "url": "http://127.0.0.1:3002/metrics", "method": "GET", "request_headers": {},
+            "request_body": "", "response_status": 200,
+            "response_headers": {"Content-Type": "text/plain; version=0.0.4"}, "response_body": body})
+        self.assertEqual(r.status_code, 200)
+        self.assertNotIn("Credit-card number", r.text)
+
+    # -- controls: real card-shaped strings still match
+    def test_control_standard_test_pans_still_match(self):
+        for body in ("card 4111111111111111 on file", "card 4111 1111 1111 1111 on file",
+                     "card 5555-5555-5555-4444 on file", "amex 378282246310005",
+                     "card 378282246310005.", '{"card":"4111111111111111","exp":"12/30"}',
+                     '{"pan": 5555555555554444}', "<td>5555-5555-5555-4444</td>",
+                     "<li>4111 1111 1111 1111</li>"):
+            with self.subTest(body=body):
+                self.assertEqual(len(self._cards(body)), 1, body)
+
+
 if __name__ == "__main__":
     unittest.main()

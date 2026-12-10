@@ -1,6 +1,7 @@
 """Run-context sessions and route health, split from run_context.py (ARC-9).
 
-One persistent client and cookie jar per principal (SessionManager) and the
+One persistent client per principal (SessionManager; its jar keeps no cookies,
+harness.target_cookies) and the
 per-route 5xx circuit (TransportHealth). Import these names from
 harness.run_context; this module reads run_context's names at call time.
 """
@@ -31,9 +32,9 @@ class HealthProbe:
 @dataclass
 class ManagedSession:
     """A principal's authenticated session: its auth headers plus its OWN persistent
-    httpx client (with an isolated cookie jar). Reusing one client per session keeps
-    connections warm (fixes the per-request-client waste) while guaranteeing cookies
-    never cross principals."""
+    httpx client. Reusing one client per session keeps connections warm (fixes the
+    per-request-client waste). FIX-COOKIE: the client keeps no cookies, so a session
+    sends only the credentials in `headers`; a Set-Cookie never rides along."""
     session_id: str
     principal_id: str
     headers: dict = field(default_factory=dict)   # Authorization/etc.; the credential, kept out of findings

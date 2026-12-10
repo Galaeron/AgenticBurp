@@ -60,6 +60,7 @@ from urllib.parse import urlsplit
 
 from harness.models import Finding, HttpExchange
 from .base import ValidationResult, Validator
+from . import effects as fx
 from .cross_identity_validator import (
     _PRIVILEGED_ROLE,
     _auth_signature,
@@ -77,7 +78,7 @@ from .write_integrity_support import (
     _ends_with_id, _field_of, FINDING_CLASSES, _flat, FORGED_AUTHORSHIP, _item_url, _json_object,
     _KIND_ALIASES, _login_refused, _LOGIN_SENDS, _login_session, _Made, MASS_ASSIGNMENT_CREATE,
     _number, _object_of, _ok2xx, _PASSWORD_KEY, _pid, _Plan, _polluted, _RATING, _refused,
-    route_set, _run_identities, _same_value, _TAMPER_VALUE, UNAUTHORIZED_UPDATE, _unique_keys,
+    route_set, _run_identities, _same_value, _TAMPER_VALUE, throttled, UNAUTHORIZED_UPDATE, _unique_keys,
 )
 from .write_integrity_plans import _PlanningMixin
 from .write_integrity_judges import _JudgingMixin
@@ -132,6 +133,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
     name = "write_integrity"
     finding_classes = FINDING_CLASSES
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
     mechanism_version = "1"
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, run_context=None,
@@ -745,6 +747,10 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                                 f"Positive control failed: an in-range {method} of {key} returned HTTP "
                                 f"{getattr(control, 'status', None)} and did not read back; no tamper "
                                 f"was sent." + undone, evidence=evidence)
+        if limited := throttled(attack.status) or throttled(getattr(attack_read, "status", None)):
+            return self._result("inconclusive", fc, f"The tamper or its read-back was not answered by the "
+                                                    f"application ({limited})." + undone,
+                                evidence=evidence).with_artifacts(**artifacts)
         if _refused(attack):
             return self._result("not_confirmed", fc,
                                 f"The server refused {key}={_TAMPER_VALUE} (HTTP {attack.status}) after "
@@ -905,6 +911,10 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                                 f"Positive control failed: re-writing the object's own {key}={before!r} "
                                 f"returned HTTP {getattr(control, 'status', None)} and did not read back; "
                                 f"no forged value was sent." + undone, evidence=evidence)
+        if limited := throttled(attack.status) or throttled(getattr(attack_read, "status", None)):
+            return self._result("inconclusive", fc, f"The forged update or its read-back was not answered "
+                                                    f"by the application ({limited})." + undone,
+                                evidence=evidence).with_artifacts(**artifacts)
         if _refused(attack):
             return self._result("not_confirmed", fc,
                                 f"The server refused an update setting {key} to {forged!r} ({whose}) "
@@ -1136,6 +1146,11 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                 return self._result("inconclusive", fc,
                                     f"The {reader_kind}'s read-back of {path} returned no object, so the "
                                     f"write's effect is unknown." + undone,
+                                    evidence=evidence).with_artifacts(**artifacts)
+            limited = next((throttled(a.status) for _, a, _ in attempts if throttled(getattr(a, "status", 0))), "")
+            if limited:
+                return self._result("inconclusive", fc, f"A write was not answered by the application "
+                                                        f"({limited})." + undone,
                                     evidence=evidence).with_artifacts(**artifacts)
             return self._result("not_confirmed", fc,
                                 f"The write returned HTTP {getattr(last, 'status', None)} but the "

@@ -27,8 +27,8 @@ Three defects this closes, together:
     no run of their own reach it via `standalone_context()` / `transport_for()`.
 
 Backward compatible: nothing here runs unless a caller builds a RunContext and uses
-its executor. Browser/container adapters are T08, not claimed here. Cookie jars are
-per session, never shared across principals.
+its executor. Browser/container adapters are T08, not claimed here. Target clients
+keep no cookies between sends (harness.target_cookies, FIX-COOKIE).
 """
 from __future__ import annotations
 
@@ -57,6 +57,7 @@ from harness.safety_gate import SafetyGate, SafetyGateConfig
 from harness.security import is_credential_header, is_identity_credential_header
 from harness.tls_policy import TLSPolicy
 from harness.target_request_policy import TargetRequestPolicy
+from harness.target_cookies import CookieCarry, no_store_cookies
 
 # ARC-9: parts of this module live in sibling modules; every name stays importable
 # from here. The siblings read this module's names at call time (patches reach them).
@@ -464,13 +465,16 @@ class TargetTransport:
         that must write Content-Length / Transfer-Encoding / Connection itself (the
         request-smuggling probe); it never admits Host or Proxy-*. send_creds() --
         the model-driven agent's path -- does not take it."""
-        outcome = await self._execute(request, capability=capability, session_ref=session_ref,
-                                      case_ref=case_ref, max_redirects=max_redirects,
-                                      allow_cancelled_cleanup=allow_cancelled_cleanup,
-                                      allow_framing_headers=allow_framing_headers)
-        from harness import run_handoff
+        kw = dict(capability=capability, session_ref=session_ref, case_ref=case_ref,
+                  max_redirects=max_redirects, allow_cancelled_cleanup=allow_cancelled_cleanup,
+                  allow_framing_headers=allow_framing_headers)
+        outcome = await self._execute(request, **kw)
+        from harness import adaptive_pacing, run_handoff
         run_handoff.observe_execution(self.ctx, request, outcome, capability=capability,
                                       case_ref=current_case_ref() or case_ref)
+        # VG-9 (owner decision 2026-12-08): ONE resend (no loop) of an opted-in read after a park.
+        if outcome.status in (429, 503) and adaptive_pacing.may_resend(capability, request.method):
+            outcome = await adaptive_pacing.resend_once(self, request, outcome, kw)
         return outcome
 
     async def _execute(self, request: TypedRequest, *, capability: str,
@@ -529,6 +533,7 @@ class TargetTransport:
             except Exception:
                 pass
 
+        hop_cookies = CookieCarry()   # FIX-COOKIE: this call's redirect chain only
         for _hop in range(max_redirects + 1):
             if ctx.cancel.cancelled and not allow_cancelled_cleanup:
                 return ExecutionOutcome(outcome="cancelled", final_url=url,
@@ -566,6 +571,11 @@ class TargetTransport:
             #     configured rate binds the target however many callers send. Each
             #     redirect hop is paced. A spent budget is refused at once, unpaced.
             if getattr(ctx.budget, "remaining", None) != 0:
+                # VG-4: wait out this origin's 429/503 park (off unless
+                # throttle.adaptive.enabled). Never resends the refused request.
+                if not global_throttle.is_unpaced():
+                    from harness import adaptive_pacing
+                    await adaptive_pacing.pause(ScopePolicy.origin_of(url), ctx.cancel)
                 await global_throttle.acquire_origin(ScopePolicy.origin_of(url),
                                                      capability=capability)
                 if ctx.cancel.cancelled and not allow_cancelled_cleanup:
@@ -594,7 +604,7 @@ class TargetTransport:
             if session and credential_destination:
                 for k, v in session.headers.items():
                     send_headers.setdefault(k, v)
-            send_headers = _drop_transport_controlled(send_headers,
+            send_headers = _drop_transport_controlled(hop_cookies.apply(url, send_headers),
                                                       allow_framing=allow_framing_headers)
             use_http2 = bool((ctx.config.get("transport", {}) or {}).get("http2", False))
             client = (session.client(ctx.timeout, http2=use_http2,
@@ -618,6 +628,11 @@ class TargetTransport:
             self.sent_count += 1
             for counter in _ambient_send_counters.get():
                 counter[0] += 1
+            if not global_throttle.is_unpaced():
+                from harness import adaptive_pacing
+                if adaptive_pacing.pacer.enabled:   # disabled: resp is not even read
+                    adaptive_pacing.pacer.observe(ScopePolicy.origin_of(url), resp.status_code,
+                                                  resp.headers.get("retry-after"))
             ctx.health.route_observed(route_key, resp.status_code,
                                       int(transport_cfg.get("route_5xx_threshold", 8)))
             if capability != _HEALTH_CAPABILITY and ctx.server_errors is not None:
@@ -655,6 +670,7 @@ class TargetTransport:
                     pass
             if resp.status_code in _REDIRECT_CODES and resp.headers.get("location") and _hop < max_redirects:
                 nxt = urljoin(url, resp.headers["location"])
+                hop_cookies.observe(url, resp.headers)
                 if not ctx.scope.same_origin(url, nxt):
                     body = None
                 if resp.status_code in _REDIRECT_TO_GET:
@@ -824,15 +840,15 @@ def _target_client(*, verify, timeout: float, http2: bool,
                    pins: "AddressPins | None") -> httpx.AsyncClient:
     """An httpx client for target traffic whose connections honour the run's pins.
 
-    ARC-14: trust_env=False on the client and its transport, so no environment
-    proxy (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY), .netrc or SSL_CERT_* setting is
-    applied: every send connects to the pinned target address itself."""
+    ARC-14: trust_env=False on the client and its transport, so no environment proxy
+    (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY), .netrc or SSL_CERT_* setting is applied: every
+    send connects to the pinned target address itself. FIX-COOKIE: its jar keeps nothing."""
     transport = httpx.AsyncHTTPTransport(verify=verify, http2=http2, trust_env=False)
     backend = _pinned_backend(pins)
     if backend is not None:
         transport._pool._network_backend = backend
     return httpx.AsyncClient(follow_redirects=False, verify=verify, timeout=timeout,
-                             cookies=httpx.Cookies(), http2=http2, transport=transport,
+                             cookies=no_store_cookies(), http2=http2, transport=transport,
                              trust_env=False)
 
 

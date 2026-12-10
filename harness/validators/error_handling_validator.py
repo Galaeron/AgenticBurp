@@ -27,6 +27,7 @@ import re
 from typing import TYPE_CHECKING
 
 from .base import Validator, ValidationResult
+from . import effects as fx
 
 if TYPE_CHECKING:
     from harness.models import Finding, HttpExchange
@@ -118,6 +119,7 @@ class ErrorHandlingValidator(Validator):
     name = "error_handling_validator"
     finding_classes: set[str] = set()   # coverage dispatch only; see the module docstring
     active = False
+    effects = frozenset({fx.SENDS_NOTHING})
 
     def get_name(self) -> str:
         return self.name

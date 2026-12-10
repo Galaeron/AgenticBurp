@@ -59,8 +59,10 @@ from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlsplit
 import httpx
 
 from .base import Validator, ValidationResult
+from . import effects as fx
 from .send_failures import SendFailures
 from harness.safety_gate import get_default_gate
+from harness.intermediary_block import throttled
 
 if TYPE_CHECKING:
     from harness.models import Finding, HttpExchange
@@ -396,6 +398,7 @@ class RaceConditionValidator(Validator):
     name = "race_condition_validator"
     finding_classes = {"race_condition", "race condition", "toctou", "time of check to time of use"}
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS, fx.BURST})
 
     def __init__(self, timeout: float = 15.0, max_redirects: int = 0,
                  burst_size: int = _BURST_SIZE, run_context=None,
@@ -602,6 +605,14 @@ class RaceConditionValidator(Validator):
             repeated = clean_successes >= 2
             if failures.failures and not repeated:
                 return failures.result(self.get_name(), finding.vulnerability_class, "Race burst")
+            limited = next((throttled(s) for s in status_counts if throttled(s)), "")
+            if limited and not repeated:   # FIX-429: the burst met the rate limiter, not the operation
+                return ValidationResult(
+                    validator=self.get_name(), status="inconclusive",
+                    finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                    summary=f"Race burst not decided: copies were not answered by the application "
+                            f"({limited}); not a negative result",
+                    evidence=f"Status code distribution across burst: {status_counts}; {dispatch_note}")
             readback_note = ""
             if readback is not None and repeated:
                 verdict = await self._readback_verdict(

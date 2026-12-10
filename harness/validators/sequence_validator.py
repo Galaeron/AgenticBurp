@@ -41,9 +41,11 @@ import httpx
 
 from harness import global_throttle
 from harness.control_outcome import CONTROL_HELD
+from harness.intermediary_block import throttled
 from harness.models import Finding, HttpExchange, request_body_is_placeholder
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .base import Validator, ValidationResult
+from . import effects as fx
 from harness.validators.sqlmap import _looks_like_json, _content_type_of
 
 # Canonical privilege/authority fields to inject. value = the privileged value.
@@ -130,6 +132,7 @@ class SequenceValidator(Validator):
                        "privilege escalation", "api_security", "api security",
                        "broken_access_control"}
     active = True
+    effects = frozenset({fx.READS, fx.WRITES, fx.USES_CREDENTIALS})
 
     def __init__(self, *, allowed_hosts: list[str] | None = None, timeout: float = 10.0):
         self.allowed_hosts = allowed_hosts or []
@@ -277,12 +280,16 @@ class SequenceValidator(Validator):
                 #    encoded in the SAME format as the captured request (json or form).
                 try:
                     await global_throttle.acquire()
-                    await client.request(method, exchange.url, headers=headers,
-                                         content=self._encode(kind, {**base_body, **cands}))
+                    wrote = await client.request(method, exchange.url, headers=headers,
+                                                 content=self._encode(kind, {**base_body, **cands}))
                 except SafetyGateBlocked as e:
                     return self._skip(f"mutating replay not authorized: {e.decision.reason}")
                 # 3. verify read (B): independent GET -- did any field persist (at any depth)?
                 v_status, after = await self._get_json(client, exchange.url, headers)
+                if limited := throttled(wrote.status_code) or throttled(v_status):
+                    return ValidationResult(self.name, "inconclusive", "mass_assignment", confidence=0.0,
+                                            confirmed=False, summary=f"mass-assignment write->re-read "
+                                            f"not decided: {limited}")
                 if not isinstance(after, dict):
                     return self._not_confirmed(f"verification read returned no JSON object "
                                                f"(GET -> {v_status})")
@@ -359,7 +366,7 @@ class SequenceValidator(Validator):
                    if k.lower() not in ("content-length", "host", "content-type")}
         headers["Content-Type"] = "application/json"
         read_headers = {k: v for k, v in headers.items() if k.lower() != "content-type"}
-        wrote = after_doc = restored = check_doc = None
+        wrote = after_resp = after_doc = restored = check_doc = None
         attempted, failure, cancelled = False, "", False
         try:
             async with GatedAsyncClient(gate, self.name, timeout=self.timeout,
@@ -398,7 +405,7 @@ class SequenceValidator(Validator):
                     await global_throttle.acquire()
                     wrote = await client.request(method, url, headers=headers,
                                                  content=json.dumps(attack_body))
-                    _, after_doc = await self._read(client, url, read_headers)
+                    after_resp, after_doc = await self._read(client, url, read_headers)
                 except SafetyGateBlocked as e:
                     attempted = wrote is not None
                     failure = f"write not authorized: {e.decision.reason}"
@@ -453,6 +460,10 @@ class SequenceValidator(Validator):
             raise asyncio.CancelledError
         if wrote is None:
             return self._skip(f"mutating replay not authorized ({failure}); nothing was written")
+        if limited := throttled(wrote.status_code) or throttled(getattr(after_resp, "status_code", None)):
+            return ValidationResult(self.name, "inconclusive", "mass_assignment", confidence=0.0,
+                                    confirmed=False, summary=f"the {method} of {path}: {limited}; "
+                                    f"snapshot restored and verified")
         stored = read_object(after_doc) or {}
         flipped = sorted(f for f, v in cands.items()
                          if _is_priv(stored.get(f), v) and not _is_priv(original.get(f), v))

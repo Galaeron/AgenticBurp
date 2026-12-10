@@ -285,9 +285,15 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         from harness import global_throttle
         _throttle_cfg = config.get("throttle", {}) or {}
         global_throttle.configure(_throttle_cfg.get("max_requests_per_second", 0))
+        from harness import adaptive_pacing
+        adaptive_pacing.configure(_throttle_cfg.get("adaptive") or {})
 
         # Initialize validator registry
         self.validator_registry = ValidatorRegistry(config)
+        # VG-9: the checks that opted in to one resend after a 429/503 park.
+        adaptive_pacing.set_resend_capabilities(
+            v.name for v in self.validator_registry.validators.values()
+            if getattr(v, "resend_after_park", False))
 
         # Initialize effort budget
         effort_cfg = config.get("effort_budget", {})
