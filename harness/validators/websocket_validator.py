@@ -55,6 +55,11 @@ class WebsocketTestResult:
     evidence: str
     vulnerable: bool = False
     checked: bool = True
+    # R13-1: what was sent and answered, for the proof's artifact record (never in
+    # raw_output). "" when the handshake was not sent.
+    raw_request: str = ""
+    response: str = ""
+    upgraded: bool = False
 
     def to_dict(self) -> dict:
         return {
@@ -144,10 +149,16 @@ class WebsocketValidator(Validator):
 
             result = self._attempt_handshake(ws_url, cookie_header)
             tests = [result]
+            artifacts = {}
+            if result.vulnerable:
+                withdrawn, artifacts = self._proof_handshakes(
+                    ws_url, cookie_header, result, tests, finding.vulnerability_class)
+                if withdrawn is not None:
+                    return withdrawn
 
             summary = (result.detail if result.checked else
                        "Could not complete a handshake attempt (see detail) -- inconclusive")
-            return ValidationResult(
+            verdict = ValidationResult(
                 validator=self.get_name(),
                 status="confirmed" if result.vulnerable else ("not_confirmed" if result.checked else "error"),
                 finding_class=finding.vulnerability_class,
@@ -157,6 +168,7 @@ class WebsocketValidator(Validator):
                 evidence=result.evidence,
                 raw_output=self._build_raw_output(tests),
             )
+            return verdict.with_artifacts(**artifacts) if artifacts else verdict
         except Exception as e:
             log.error(f"WebSocket validation error: {e}")
             return ValidationResult(
@@ -175,7 +187,69 @@ class WebsocketValidator(Validator):
             return url.replace("https://", "wss://", 1)
         return None
 
-    def _attempt_handshake(self, ws_url: str, cookie_header: str | None) -> WebsocketTestResult:
+    def _proof_handshakes(self, ws_url, cookie_header, attack, tests, finding_class):
+        """R13-1: (withdrawn result or None, with_artifacts kwargs) for a forged-Origin
+        upgrade. Two more handshakes, sent only after that upgrade and through the
+        same scope, gate and budget: the same-origin handshake (baseline) and the
+        same-origin handshake with an unsupported Sec-WebSocket-Version (control),
+        which a server that decides handshakes refuses. A control that upgrades
+        too means the 101 is not a decision on Origin: the confirmation is
+        withdrawn. Nothing is recorded or sent outside a bound run with a case."""
+        from harness.tool_artifacts import current_case_run
+        rc, case_ref = current_case_run(self.run_context)
+        if self.run_context is None or rc is None:
+            return None, {}
+        origin = self._http_origin(ws_url)
+        baseline = self._attempt_handshake(ws_url, cookie_header, origin=origin)
+        control = self._attempt_handshake(ws_url, cookie_header, origin=origin, version="99")
+        tests.extend([baseline, control])
+        ids = {name: self._record_handshake(rc, case_ref, ws_url, shake, cookie_header)
+               for name, shake in (("attack", attack), ("baseline", baseline), ("control", control))}
+        if control.upgraded:
+            return ValidationResult(
+                validator=self.get_name(), status="inconclusive", finding_class=finding_class,
+                confidence=0.0, confirmed=False,
+                summary=("CSWSH candidate, not confirmed: the server also upgraded a handshake with an "
+                         "unsupported Sec-WebSocket-Version, so its 101 is not a decision on Origin"),
+                evidence=f"{attack.evidence}; control {control.evidence}",
+                raw_output=self._build_raw_output(tests)), {}
+        return None, {"baseline": ids["baseline"] or None, "attack": ids["attack"] or None,
+                      "controls": (ids["control"],) if ids["control"] else ()}
+
+    @staticmethod
+    def _http_origin(ws_url: str) -> str:
+        parsed = urlparse(ws_url)
+        scheme = "https" if parsed.scheme == "wss" else "http"
+        return f"{scheme}://{parsed.netloc}"
+
+    def _record_handshake(self, rc, case_ref, ws_url, shake, cookie_header) -> str:
+        from harness import security
+        from harness.tool_artifacts import record_tool_exchange
+        if not shake.raw_request:
+            return ""
+        http_url = self._http_origin(ws_url) + (urlparse(ws_url).path or "/")
+        if urlparse(ws_url).query:
+            http_url += "?" + urlparse(ws_url).query
+
+        def headers(lines):
+            out = {}
+            for line in lines:
+                name, sep, value = line.partition(":")
+                if sep and name.strip():
+                    out[name.strip()] = value.strip()
+            return security.redact_headers(out)
+        req_lines = shake.raw_request.split("\r\n")
+        resp_lines = shake.response.split("\r\n\r\n", 1)[0].split("\r\n")
+        return record_tool_exchange(
+            rc, case_ref, tool="websocket.handshake", url=http_url,
+            request={"method": "GET", "url": http_url, "request_line": req_lines[0],
+                     "headers": headers(req_lines[1:])},
+            response={"status_line": resp_lines[0], "headers": headers(resp_lines[1:]),
+                      "upgraded": shake.upgraded},
+            complete=bool(shake.checked and shake.response), known_values=(cookie_header or "",))
+
+    def _attempt_handshake(self, ws_url: str, cookie_header: str | None, *,
+                           origin: str = _SPOOFED_ORIGIN, version: str = "13") -> WebsocketTestResult:
         parsed = urlparse(ws_url)
         host = parsed.hostname
         port = parsed.port or (443 if parsed.scheme == "wss" else 80)
@@ -190,8 +264,8 @@ class WebsocketValidator(Validator):
             "Upgrade: websocket",
             "Connection: Upgrade",
             f"Sec-WebSocket-Key: {ws_key}",
-            "Sec-WebSocket-Version: 13",
-            f"Origin: {_SPOOFED_ORIGIN}",
+            f"Sec-WebSocket-Version: {version}",
+            f"Origin: {origin}",
         ]
         if cookie_header:
             request_lines.append(f"Cookie: {cookie_header}")
@@ -222,6 +296,14 @@ class WebsocketValidator(Validator):
 
         status_line = response.split("\r\n", 1)[0]
         upgraded = "101" in status_line and "witching" in status_line.lower()
+        sent = {"raw_request": raw_request.decode(errors="replace"), "response": response,
+                "upgraded": upgraded}
+        if origin != _SPOOFED_ORIGIN or version != "13":
+            # A proof handshake (R13-1): what it drew, never a verdict of its own.
+            return WebsocketTestResult(
+                "CSWSH Proof Handshake", True, "info",
+                f"Origin {origin}, version {version}: {status_line}",
+                f"Response status line: {status_line}", checked=True, **sent)
 
         if upgraded:
             return WebsocketTestResult(
@@ -230,14 +312,14 @@ class WebsocketValidator(Validator):
                 f"handshake sent with Origin: {_SPOOFED_ORIGIN} -- if the connection was "
                 f"authenticated by cookie alone, this confirms Cross-Site WebSocket Hijacking "
                 f"exposure: any site the victim visits can open this same connection as them",
-                f"Response status line: {status_line}", vulnerable=True,
+                f"Response status line: {status_line}", vulnerable=True, **sent,
             )
         return WebsocketTestResult(
             "CSWSH Handshake Probe", True, "low",
             f"Server did not upgrade the connection with a spoofed Origin (status line: {status_line}) "
             "-- consistent with Origin validation being enforced, though this doesn't rule out other "
             "handshake requirements (e.g. a required custom header/token) also being the reason",
-            f"Response status line: {status_line}", vulnerable=False,
+            f"Response status line: {status_line}", vulnerable=False, **sent,
         )
 
     def _authorize_raw_handshake(self, ws_url: str, cookie_header: str | None) -> str:
