@@ -49,12 +49,14 @@ SCHEMA_VERSION = 1
 # order (test_run_handoff checks this list against orchestrator_chain's source).
 RUN_PHASES = ("discovery", "header_audit", "business_context", "experiments", "worklist",
               "recrawl", "capture_review", "chain_rounds", "second_order", "coverage_drive",
-              "retry_rounds", "final_pass", "experiments_final", "finalise")
+              "retry_rounds", "late_hours_cells", "final_pass", "experiments_final", "finalise")
 # Opened only when their feature is on (engagement.recrawl / engagement.retry_rounds /
-# engagement.final_pass), or, for experiments_final, only while its deadline (the
+# engagement.final_pass; late_hours_cells when engagement.late_hours.unconfirmed_streak
+# tripped and time is left before the retry rounds' stop point), or, for experiments_final, only while its deadline (the
 # coverage deadline, and the investigation deadline less the finalise reserve) has
 # not passed; otherwise it is recorded as skipped, with why (R11-4b).
-CONDITIONAL_PHASES = frozenset({"recrawl", "retry_rounds", "final_pass", "experiments_final"})
+CONDITIONAL_PHASES = frozenset({"recrawl", "retry_rounds", "late_hours_cells", "final_pass",
+                                "experiments_final"})
 TERMINAL_PHASE = "finalise"
 # Sends after this phase begins count as testing a worklist node.
 _TESTING_FROM = "worklist"
