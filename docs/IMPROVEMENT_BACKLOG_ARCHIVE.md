@@ -5918,7 +5918,7 @@ Non-negotiables apply:
 - **Acceptance criteria:** the run's proofs show business_flow and AV-PWCHANGE-01 cases sent,
   with every residue named in the change log.
 
-### [ ] R13-6 — Measure why model-driven hypotheses rarely confirm
+### [x] R13-6 — Measure why model-driven hypotheses rarely confirm
 - **Domain:** Detection yield / cost · **Effort:** M · **Depends on:** none ·
   **Mode:** LOOP (offline analysis of the r11 and r13 stores, read-only).
 - **Evidence (SUPPORTED):** findings confirmed per agent, r11 → r13:
@@ -5935,6 +5935,24 @@ Non-negotiables apply:
   - (c) Only then cut model calls for classes with no confirming leg, or file the missing legs.
 - **Acceptance criteria:** an analysis note with (a) and (b) for both runs, SUPPORTED. Any code
   change becomes its own item.
+- **Result (2026-12-12, read-only, SUPPORTED):** note `.test-work/r13-fixes-20261212/R13-6-analysis.md`
+  (main checkout), scripts and outputs in `r13-6-scripts/` beside it. Population: findings whose
+  `model` is gpt-oss-20b (r11 679 / 97 confirmed; r13 625 / 63).
+  - (a) r11: 23 of 97 confirmations were cross-class (10 api_security credential-secret on the
+    caller's own token, 7 well_known observations, 4 metrics for missing headers, 1 listing, 1
+    websocket), 8 adjacent, 66 matched. r13: 2 cross-class (sensitive_file for a missing header;
+    api_security for `/rest/memories` IDOR), 2 adjacent, 59 matched.
+  - (b) unconfirmed r11 582 / r13 562: no leg for the class 248 / 243 (no plan 105 / 108,
+    observe-only 79 / 81, only another class's leg 64 / 54); validator declined the shape 146 /
+    137; leg ran and the control held 105 / 96; ran, inconclusive 69 / 70; positive on a sibling
+    11 / 14. Per agent and class in the note (idor: 3b 41 of 107, mostly single-principal idor_read;
+    sqli: 41 of 49 refuted by sqlmap; recon 54 of 75 and csrf 17 of 33 observe-only).
+  - For R13-2: all 15 late idor "found" claims went to idor_read / cross_identity at once (159
+    sends); 12 came back inconclusive (one principal, no declared owner) and 3 declined path-string
+    ids; 8 of the 15 re-ran `/rest/captcha`. The 3 injection claims reached no sending leg (polling
+    transport; jwt_forge GET-only). Immediate routing exists already, so R13-2 is about stopping
+    repeats and unfit specialties, not routing.
+  - (c) eleven proposals in the note; none filed yet.
 
 ### [ ] R13-7 — Name the differing fields when a write_integrity restore does not verify
 - **Domain:** Write safety / reporting · **Effort:** S · **Depends on:** none ·
