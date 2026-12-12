@@ -78,9 +78,49 @@ class _StructuredBase(_ProofCallerBase, unittest.TestCase):
 class BrowserXssProofTests(_StructuredBase):
     URL = "http://127.0.0.1:9/search?q=shoes"
 
-    def _run(self, browser, cls="xss", validator_cls=BrowserXssValidator, key="browser_xss"):
-        validator = validator_cls(allowed_hosts=list(self.HOSTS), driver=browser, wait_ms=0, max_visits=3)
+    def _run(self, browser, cls="xss", validator_cls=BrowserXssValidator, key="browser_xss",
+             controls=True):
+        validator = validator_cls(allowed_hosts=list(self.HOSTS), driver=browser, wait_ms=0, max_visits=3,
+                                  proof_controls=controls)
         return self._confirm(key, validator, _finding(cls), _exchange(self.URL))
+
+    def test_controls_off_sends_no_extra_load_and_stays_a_candidate(self):
+        # validators.structured_proof_controls off (the shipped default): the same
+        # confirmation, its verdict and summary unchanged, no extra load.
+        on_browser, off_browser = _FakeBrowser(), _FakeBrowser()
+        _r, on_reports, _p = self._run(on_browser)
+        run_id, reports, proofs = self._run(off_browser, controls=False)
+        self.assertEqual([r.status for r in reports], ["confirmed"], _verdicts(reports))
+        self.assertEqual(reports[0].summary.split(" at ")[0], on_reports[0].summary.split(" at ")[0])
+        self.assertEqual(len(off_browser.visits), len(on_browser.visits) - 2)
+        self.assertFalse(any("benign" in v or v == self.URL for v in off_browser.visits))
+        proof = self._stored_proof(proofs)
+        self.assertIn("structured_proof_controls", proof["limitation"])
+        self.assertTrue(proof["attack_artifact_id"])
+        self._assert_candidate(run_id, proof, self.URL, "xss")
+
+    def test_controls_off_never_withdraws_a_confirmation(self):
+        # The page would fail the benign-value control, but no control is sent.
+        run_id, reports, proofs = self._run(_FakeBrowser(control_runs=True), controls=False)
+        self.assertEqual([r.status for r in reports], ["confirmed"], _verdicts(reports))
+        self._assert_candidate(run_id, self._stored_proof(proofs), self.URL, "xss")
+
+    def test_the_shipped_config_keeps_controls_off(self):
+        from pathlib import Path
+
+        import yaml
+
+        from harness.config_schema import parse_validators_flags
+        from harness.validators.registry import ValidatorRegistry
+        shipped = yaml.safe_load((Path(__file__).parent / "config.yaml").read_text(encoding="utf-8"))
+        self.assertIs(shipped["validators"]["structured_proof_controls"], False)
+        self.assertFalse(parse_validators_flags({})["structured_proof_controls"])
+        cfg = dict(shipped, validators=dict(shipped["validators"], structured_proof_controls="on"))
+        registry = ValidatorRegistry(cfg)
+        self.assertTrue(registry.validators["browser_xss"].proof_controls)
+        self.assertTrue(registry.validators["dom_xss"].proof_controls)
+        self.assertTrue(registry.validators["websocket"].proof_controls)
+        self.assertFalse(ValidatorRegistry(shipped).validators["browser_xss"].proof_controls)
 
     def test_confirmed_execution_with_its_three_loads_is_a_counted_vulnerability(self):
         browser = _FakeBrowser()
@@ -111,7 +151,7 @@ class BrowserXssProofTests(_StructuredBase):
         # Defect injection: the same execution, validated with no run and no case,
         # names nothing (no invented ids) and its proof would stay legacy.
         validator = BrowserXssValidator(allowed_hosts=list(self.HOSTS), driver=_FakeBrowser(),
-                                        wait_ms=0, max_visits=3)
+                                        wait_ms=0, max_visits=3, proof_controls=True)
         result = asyncio.run(validator.validate(_finding("xss"), _exchange(self.URL)))
         self.assertEqual(result.status, "confirmed")
         self.assertEqual((result.baseline_artifact_id, result.attack_artifact_id,
@@ -120,7 +160,7 @@ class BrowserXssProofTests(_StructuredBase):
     def test_dom_xss_confirmation_is_a_counted_vulnerability(self):
         url = "http://127.0.0.1:9/#/search?q=shoes"
         validator = DomXssValidator(allowed_hosts=list(self.HOSTS), driver=_FakeBrowser(), wait_ms=0,
-                                    max_visits=3)
+                                    max_visits=3, proof_controls=True)
         run_id, reports, proofs = self._confirm("dom_xss", validator, _finding("dom_xss"), _exchange(url))
         self.assertEqual([r.status for r in reports], ["confirmed"], _verdicts(reports))
         self._assert_counted(run_id, self._stored_proof(proofs), url, "dom_xss")
@@ -147,9 +187,23 @@ class WebsocketProofTests(_StructuredBase):
         self.addCleanup(server.shutdown)
         return server, f"http://127.0.0.1:{server.server_address[1]}/socket.io/?EIO=4&transport=websocket"
 
-    def _run(self, url):
-        validator = WebsocketValidator(allowed_hosts=list(self.HOSTS), timeout=5.0)
+    def _run(self, url, controls=True):
+        validator = WebsocketValidator(allowed_hosts=list(self.HOSTS), timeout=5.0, proof_controls=controls)
         return self._confirm("websocket_validator", validator, _finding("cswsh"), _exchange(url))
+
+    def test_controls_off_sends_no_proof_handshake_and_stays_a_candidate(self):
+        server, url = self._server()
+        run_id, reports, proofs = self._run(url, controls=False)
+        self.assertEqual([r.status for r in reports], ["confirmed"], _verdicts(reports))
+        self.assertTrue(all("attacker-controlled" in s for s in server.received), server.received)
+        proof = self._stored_proof(proofs)
+        self.assertIn("structured_proof_controls", proof["limitation"])
+        self._assert_candidate(run_id, proof, url, "cswsh")
+
+    def test_controls_off_never_withdraws_on_a_server_that_upgrades_anything(self):
+        _server, url = self._server(upgrade_anything=True)
+        _run_id, reports, _proofs = self._run(url, controls=False)
+        self.assertEqual([r.status for r in reports], ["confirmed"], _verdicts(reports))
 
     def test_forged_origin_upgrade_with_its_handshakes_is_a_counted_vulnerability(self):
         server, url = self._server()

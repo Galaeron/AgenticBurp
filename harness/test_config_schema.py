@@ -107,7 +107,17 @@ class ParseValidatorsFlagsTests(unittest.TestCase):
 
     def test_missing_keys_default_false(self):
         flags = config_schema.parse_validators_flags({})
-        self.assertEqual(flags, {"active_enabled": False, "allow_mutating_replay": False})
+        self.assertEqual(flags, {"active_enabled": False, "allow_mutating_replay": False,
+                                 "structured_proof_controls": False})
+
+    def test_structured_proof_controls_parse_strictly(self):
+        # R13-1: the proof-controls key takes the same strict vocabulary.
+        self.assertTrue(config_schema.parse_validators_flags(
+            {"structured_proof_controls": "on"})["structured_proof_controls"])
+        self.assertFalse(config_schema.parse_validators_flags(
+            {"structured_proof_controls": "false"})["structured_proof_controls"])
+        with self.assertRaises(ValueError):
+            config_schema.parse_validators_flags({"structured_proof_controls": "sort of"})
 
 
 class SafeDefaultGuardTests(unittest.TestCase):

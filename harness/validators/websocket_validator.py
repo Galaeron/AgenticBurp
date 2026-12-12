@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
-from .base import Validator, ValidationResult
+from .base import PROOF_CONTROLS_OFF, Validator, ValidationResult
 from . import effects as fx
 
 if TYPE_CHECKING:
@@ -80,8 +80,12 @@ class WebsocketValidator(Validator):
     resend_after_park = True   # VG-9: read-only (effects within reads/uses_credentials)
 
     def __init__(self, timeout: float = 10.0, max_redirects: int = 0,
-                 run_context=None, allowed_hosts: list[str] | None = None):
+                 run_context=None, allowed_hosts: list[str] | None = None,
+                 proof_controls: bool = False):
         self.timeout = timeout
+        # R13-1: validators.structured_proof_controls (default off) -- the two proof
+        # handshakes sent after a forged-Origin upgrade (_proof_handshakes).
+        self.proof_controls = bool(proof_controls)
         self.run_context = run_context
         # Safety item #12: opens a raw socket to the ws host -- enforce scope first.
         self.allowed_hosts = allowed_hosts or []
@@ -168,6 +172,8 @@ class WebsocketValidator(Validator):
                 evidence=result.evidence,
                 raw_output=self._build_raw_output(tests),
             )
+            if artifacts.get("limitation"):
+                verdict.limitation = artifacts.pop("limitation")
             return verdict.with_artifacts(**artifacts) if artifacts else verdict
         except Exception as e:
             log.error(f"WebSocket validation error: {e}")
@@ -194,11 +200,17 @@ class WebsocketValidator(Validator):
         same-origin handshake with an unsupported Sec-WebSocket-Version (control),
         which a server that decides handshakes refuses. A control that upgrades
         too means the 101 is not a decision on Origin: the confirmation is
-        withdrawn. Nothing is recorded or sent outside a bound run with a case."""
+        withdrawn. Nothing is recorded or sent outside a bound run with a case.
+        With validators.structured_proof_controls off (the default) nothing more is
+        sent: only the forged-Origin handshake is named, and the proof stays a
+        candidate."""
         from harness.tool_artifacts import current_case_run
         rc, case_ref = current_case_run(self.run_context)
         if self.run_context is None or rc is None:
             return None, {}
+        if not self.proof_controls:
+            attack_id = self._record_handshake(rc, case_ref, ws_url, attack, cookie_header)
+            return None, {"attack": attack_id or None, "limitation": PROOF_CONTROLS_OFF}
         origin = self._http_origin(ws_url)
         baseline = self._attempt_handshake(ws_url, cookie_header, origin=origin)
         control = self._attempt_handshake(ws_url, cookie_header, origin=origin, version="99")

@@ -5841,7 +5841,7 @@ Non-negotiables apply:
   - Negative control: a browser_xss result with no observed execution stays a candidate.
   - One token without `exp` seen on 10 routes is one root cause; two tokens with different
     claim sets are two.
-- **Result (VERIFIED offline, DONE 183284ae):**
+- **Result (VERIFIED offline, DONE 183284ae, controls gated in bddef743):**
   - (a) The browser driver's visits carried no run artifact id (checked: only
     `execute_browser_step` recorded one). `harness/tool_artifacts.py` records a tool exchange
     through that same path (ExchangeArtifact, redacted blobs, a case-bound ledger event; no
@@ -5852,8 +5852,12 @@ Non-negotiables apply:
   - (b) websocket_validator names the forged-Origin handshake (attack), the same-origin
     handshake (baseline) and the same-origin handshake with Sec-WebSocket-Version 99
     (control); a control that upgrades too withdraws the confirmation.
-  - Traffic: the two extra loads or handshakes are sent only after a confirmation, through the
-    same scope, gate, budget and throttle. A run that confirms nothing sends nothing more.
+  - Traffic (bddef743): the two extra loads or handshakes are behind
+    `validators.structured_proof_controls`, **default false** in `harness/config.yaml` (read via
+    `config_schema.parse_validators_flags`). Off: nothing extra is sent, only the attack exchange
+    is named, verdict and summary unchanged (nothing is withdrawn), and the proof stays a
+    candidate with the `PROOF_CONTROLS_OFF` limitation. On: sent only after a confirmation,
+    through the same scope, gate, budget and throttle. Token expiry sends nothing: not gated.
   - (c) `_check_token_expiry` records the captured exchange that holds the token as an
     OBSERVATION (it sends nothing; JWT values scrubbed) and names it as its one artifact.
     `assessment_health.OBSERVATION_PROOF_CHECKS` admits that one-artifact shape for
@@ -5867,6 +5871,9 @@ Non-negotiables apply:
     a control that shows the product are not; no case names no ids; WebSocket counted, origin
     check and upgrade-anything controls not; one token on 10 routes is 1 root cause and 1
     group, two claim sets are 2. Smoke 242 OK, precondition 74 OK, 78 touched modules OK.
+    bddef743: 19 tests (key off: no extra visit or handshake, a candidate, never withdrawn; key
+    on: counted); smoke 242 OK, precondition 74 OK; the browser_xss, dom_xss, websocket,
+    config_schema, pipeline_gate, proof_artifacts, validator_split and split-guard modules OK.
   - Not verified live. In r13's store, 8 of the 28 session_expiry proofs read a run identity's
     header (these would stay candidates); 16 read the captured request, 4 a `setupToken`.
 
