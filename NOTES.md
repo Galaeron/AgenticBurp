@@ -1,21 +1,23 @@
 # Session handoff (overwrite at the end of each session; 40 lines at most)
 
-## 2026-11-26: merge the r11 and principal-audit stack to main
-Branch `ccr-eb5addff-9zxd82` (PR #36) on `integrate/audit-fixes-g-20261124` (PR #35's tip `6031d704`).
+## 2026-12-12: complexity and architecture review (docs only, no code changed)
+Branch `claude/friendly-cerf-p0nleg` from main `c1d0db3`.
 
 Done:
-- CI was green on #31 to #35 (full suite, Java, advisory pip-audit). The main-only
-  `dependency-audit-blocking` job (OPS-1) had never run; pip-audit found 29 known vulnerabilities in
-  8 lock packages. #36 bumps them within mitmproxy 12.3.1's caps and allowlists the four tornado ids
-  fixed only in 6.6+ (mitmproxy caps tornado<=6.5.10; the harness runs mitmdump, no tornado server).
-- Merge order: #31, #32, #33, #34, #35, #36, each retargeted to `main` after the one before merged.
-  The pushes for #33 to #35 fail only the blocking audit job; #36's push is the first that passes it.
+- `reviews/2026-12-12-complexity-architecture/REVIEW.md`: measurements and a ranked top-20 list,
+  with a suggested order of work. Each item names its files and lines.
 
-Next (owner):
-1. Check main's CI on #36's merge commit (full suite and `dependency-audit-blocking`).
-2. The owner decisions #33, #34 and #35 list (CURRENT_STATE.md open work 0 and 1).
-3. Before 2027-01-31: drop or renew the tornado entries in `.github/pip-audit-allowlist.toml`.
+Next (owner decides; the review's "Suggested order of work" gives the order):
+1. Confirm or refute the probable defect in item #1 with a caller-level test plus a negative control.
+   The worry: per-validator `validators.<name>.enabled: false` is not honoured on the engagement legs
+   path (`orchestrator_chain_legs.py:219` builds sqlmap itself; `_confirm` dispatches at :591-602).
+2. Weeks 1–2 quick wins: ruff, mypy and import-linter gates with baselines (#16); a committed OpenAPI
+   contract with Java fixtures (#11); settle ARC-10 as delete, plus the blind-kit fork (#14).
 
-Not verified: the full suite on #36 locally (its CI runs it); the clean-machine first run (DOC-3).
+Still open from the previous session (owner):
+- Check main's CI on #36's merge commit (full suite and `dependency-audit-blocking`).
+- Before 2027-01-31: drop or renew the tornado entries in `.github/pip-audit-allowlist.toml`.
 
-Edit the backlog through `docs/IMPROVEMENT_BACKLOG_ARCHIVE.md`, then `python tools/backlog_index.py --write`.
+Verification this session: Python 3.13.18 in a fresh venv; `pip install -e ".[dev]"` succeeded. The full
+unittest tier was still running at the first commit; its result comes in a follow-up commit. Not run: smoke/native/evaluation tiers as
+`harness.suite`, Java, live runs.
