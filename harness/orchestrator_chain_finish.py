@@ -14,6 +14,18 @@ from harness.orchestrator_helpers import log
 from harness.orchestrator_review import review_captured_exchanges
 
 
+def collect_result_findings(state, base_url, projected=()) -> list[dict]:
+    """The engagement result's findings: each endpoint's findings (url defaulting
+    to the endpoint's path, method its method), then the experiment projection's.
+    R13-4: a path-only URL is resolved here, once, against the run's target origin
+    (evidence.absolute_finding_url), so accounting never builds a route ":///path"."""
+    from harness.evidence import absolute_finding_url
+    rows = [dict(f, url=f.get("url") or ep.path, method=ep.method)
+            for ep in state.endpoints.values() for f in ep.findings] + list(projected)
+    return [dict(f, url=absolute_finding_url(f.get("url") or "", base_url)) if f.get("url") else f
+            for f in rows]
+
+
 class ChainFinishMixin:
     async def _engagement_stage_finish(self, ns):
         """After the drive: server-error follow-up, retry rounds, final pass, the final experiment
@@ -409,8 +421,7 @@ class ChainFinishMixin:
         health = assessment_health(ns.coverage, ns._errors)
         return {
             "assessment": health,
-            "findings": [dict(f, url=f.get("url") or ep.path, method=ep.method)
-                         for ep in ns.state.endpoints.values() for f in ep.findings] + _experiment_projection["findings"],
+            "findings": collect_result_findings(ns.state, ns.base_url, _experiment_projection["findings"]),
             **ns._resume_report(),
             "summary": ns.state.summary(),
             "worklist": ns.state.result_worklist(50),

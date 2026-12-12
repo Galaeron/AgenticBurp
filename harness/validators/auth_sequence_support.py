@@ -137,26 +137,38 @@ def _is_expiry_class(low: str) -> bool:
             or ("never expire" in low and any(w in low for w in ("token", "session", "jwt"))))
 
 
-def _session_jwts(exchange, ctx) -> list[tuple[str, list[str], bool]]:
+def token_identity(payload) -> str:
+    """R13-1: a run-independent id for one token's shape: its issuer and its claim
+    names, hashed (never a claim value). Two logins of one account flow share it;
+    a session token and a 2FA setup token with other claims do not."""
+    import hashlib
+    payload = payload if isinstance(payload, dict) else {}
+    shape = json.dumps([str(payload.get("iss") or ""), sorted(str(k) for k in payload)])
+    return hashlib.sha256(shape.encode("utf-8")).hexdigest()[:12]
+
+
+def _session_jwts(exchange, ctx, *, identities: bool = False) -> list[tuple]:
     """(where, claim names, never_expires) for each distinct session JWT the run
     already holds: the captured login response's token, the captured request's
     identity credential headers, then the run identities' credential headers.
-    `where` names the place, never the value."""
+    `where` names the place, never the value. With `identities`, each row also
+    carries its token_identity and its source: "response" or "request" (the
+    captured exchange holds it) or "identity" (a run identity's header)."""
     from types import SimpleNamespace
     from harness.security import is_identity_credential_header
     from .jwt_forge_validator import _JWT_RE, _decode
-    candidates: list[tuple[str, str]] = []
+    candidates: list[tuple[str, str, str]] = []
     status = exchange.response_status or 0
     if 200 <= status < 300 and exchange.response_body:
         resp = SimpleNamespace(text=exchange.response_body,
                                headers=httpx.Headers(exchange.response_headers or {}))
         minted = _login_token(resp)
         if minted is not None:
-            candidates.append((f"the captured response's {minted[0]}", minted[1]))
+            candidates.append((f"the captured response's {minted[0]}", minted[1], "response"))
     for name, value in (exchange.request_headers or {}).items():
         if is_identity_credential_header(name):
             for match in _JWT_RE.finditer(value or ""):
-                candidates.append((f"the captured request's {name} header", match.group(1)))
+                candidates.append((f"the captured request's {name} header", match.group(1), "request"))
     sessions = getattr(ctx, "sessions", None)
     for session in (sessions.identities() if sessions is not None else []):
         for name, value in (session.headers or {}).items():
@@ -164,9 +176,9 @@ def _session_jwts(exchange, ctx) -> list[tuple[str, list[str], bool]]:
                 for match in _JWT_RE.finditer(value or ""):
                     label = session.name or session.principal_id or session.session_id
                     candidates.append((f"run identity {label!r}'s {name} header",
-                                       match.group(1)))
+                                       match.group(1), "identity"))
     out, seen = [], set()
-    for where, token in candidates:
+    for where, token, source in candidates:
         decoded = _decode(token)
         if decoded is None or token in seen:
             continue
@@ -174,7 +186,8 @@ def _session_jwts(exchange, ctx) -> list[tuple[str, list[str], bool]]:
         _lifetime, never = _token_lifetime(token)
         payload = decoded[1]
         claims = sorted(str(k) for k in payload)[:12] if isinstance(payload, dict) else []
-        out.append((where, claims, never))
+        out.append((where, claims, never, token_identity(payload), source) if identities
+                   else (where, claims, never))
     return out
 
 

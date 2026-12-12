@@ -294,11 +294,56 @@ def confirmed_issue_inventory(findings, run_id, proof_lookup):
     return list(proven.values())
 
 
+# R13-1: decode-only checks that send nothing, by validator. Their proof names one
+# artifact: the captured exchange the decoded value came from, recorded under the
+# case as an OBSERVATION with this proof shape and check. Every other validator
+# keeps the three-artifact rule (baseline, attack, at least one control).
+OBSERVATION_PROOF_CHECKS = {'auth_sequence': frozenset({'token_expiry'})}
+OBSERVATION_PROOF_SHAPE = 'captured_observation'
+
+
+def is_observation_proof(proof) -> bool:
+    """A proof of an allow-listed decode-only check that names exactly one
+    artifact (its attack) and no baseline or control."""
+    return bool(proof.get('validator') in OBSERVATION_PROOF_CHECKS and proof.get('attack_artifact_id')
+                and not proof.get('baseline_artifact_id') and not (proof.get('control_artifact_ids') or []))
+
+
+def _observation_resolves(proof, case_id, events) -> bool:
+    from harness import store
+    checks = OBSERVATION_PROOF_CHECKS.get(proof.get('validator'), frozenset())
+    for event in events:
+        data = event.get('data') or {}
+        if (event.get('case_ref') == case_id and event.get('event_type') == 'observation'
+                and data.get('artifact_id') == proof['attack_artifact_id'] and data.get('outcome') == 'ok'
+                and data.get('proof_shape') == OBSERVATION_PROOF_SHAPE and data.get('check') in checks
+                and data.get('request') and data.get('response')
+                and store.evidence_blob_resolves(data.get('request_blob', ''))
+                and store.evidence_blob_resolves(data.get('response_blob', ''))):
+            return True
+    return False
+
+
+def observation_token_shape(proof) -> str:
+    """The token shape a session_expiry observation proof names (auth_sequence's
+    "token shape <id>"), or ""."""
+    import re
+    match = re.search(r'token shape ([0-9a-f]{12})', str(proof.get('observed_result') or ''))
+    return match.group(1) if match else ''
+
+
 def stored_proof_artifacts_resolve(proof):
-    """Require exact case-bound successful execution events and intact evidence blobs."""
+    """Require exact case-bound successful execution events and intact evidence
+    blobs; for an allow-listed decode-only check (is_observation_proof), its one
+    case-bound captured-exchange observation."""
     from harness import store
     case = proof.get('case') or {}
     case_id = case.get('case_id')
+    if case_id and is_observation_proof(proof):
+        events = store.ledger_events_for(case_id)
+        if case.get('finding_ref') and case['finding_ref'] != case_id:
+            events += store.ledger_events_for(case['finding_ref'])
+        return _observation_resolves(proof, case_id, events)
     refs = [proof.get('baseline_artifact_id'), proof.get('attack_artifact_id'),
             *(proof.get('control_artifact_ids') or [])]
     if not case_id or not all(refs) or len(set(refs)) < 3:
@@ -426,7 +471,7 @@ def confirmed_issue_accounting(findings, run_id, proof_lookup, *, run_proofs=(),
         refs = [proof.get('baseline_artifact_id'), proof.get('attack_artifact_id'),
                 *(proof.get('control_artifact_ids') or [])]
         structured = bool(proof.get('executed') and not proof.get('legacy', True)
-                          and len(set(refs)) >= 3 and all(refs))
+                          and ((len(set(refs)) >= 3 and all(refs)) or is_observation_proof(proof)))
         resolved = bool(structured and artifact_resolver and artifact_resolver(proof))
         # An external tool's detection the harness did not reproduce is its own tier:
         # never confirmed, never proof-bound, never folded into the generic candidates.
@@ -465,6 +510,9 @@ def confirmed_issue_accounting(findings, run_id, proof_lookup, *, run_proofs=(),
                 root = finding['root_cause_id']
             elif validator in ROUTE_INDEPENDENT_MECHANISMS and policy:
                 root = ('mechanism', validator, proof.get('validator_version') or '', policy)
+            elif is_observation_proof(proof) and observation_token_shape(proof):
+                # R13-1: one token read on ten routes is one flaw: group per token.
+                root = ('token', validator, observation_token_shape(proof))
             else:
                 root = case_key(case)
             boundary = (case.get('principal_id', ''), case.get('parameter_location', ''),
