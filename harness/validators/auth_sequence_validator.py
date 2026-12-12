@@ -405,34 +405,63 @@ class AuthSequenceValidator(Validator):
         Nothing is sent. Evidence names where each token was found and its claim
         names, never a token or claim value."""
         fc = "session_expiry"
-        found = _session_jwts(exchange, self.run_context)
+        found = _session_jwts(exchange, self.run_context, identities=True)
         if not found:
             return ValidationResult(
                 self.name, "skipped", fc,
                 summary="Token expiry not tested: the capture and the run's identities hold no "
                         "session JWT (an opaque token's lifetime is not visible). Nothing was "
                         "sent.")
-        lasting = [(where, claims) for where, claims, never in found if never]
+        # R13-1: a token the captured exchange holds first -- that exchange is the
+        # proof's one artifact -- then a run identity's.
+        lasting = sorted(((where, shape, source) for where, _c, never, shape, source in found if never),
+                         key=lambda row: row[2] == "identity")
         rows = "; ".join(f"{where}: claims {', '.join(claims) or '(none)'}"
-                         for where, claims, _never in found[:4])
+                         for where, claims, *_rest in found[:4])
         if lasting:
-            where, _claims = lasting[0]
-            return ValidationResult(
+            where, shape, source = lasting[0]
+            result = ValidationResult(
                 self.name, "confirmed", fc, confidence=0.85, confirmed=True,
-                summary=f"Session token never expires: {where} is a JWT with no exp claim.",
+                summary=(f"Session token never expires: {where} is a JWT with no exp claim "
+                         f"(token shape {shape}: issuer and claim names, hashed)."),
                 evidence=f"Decoded {len(found)} session JWT(s) the run holds ({rows}). "
                          f"{len(lasting)} of them carry no exp claim, so the server issues a "
                          f"session token that stays valid until its signing key changes. "
                          f"Decoded only; nothing was sent. Token values redacted.",
                 raw_output=json.dumps({"check": "token_expiry",
-                                       "tokens": [{"where": w, "claims": c, "exp": not n}
-                                                  for w, c, n in found]}),
+                                       "tokens": [{"where": w, "claims": c, "exp": not n, "shape": s}
+                                                  for w, c, n, s, _src in found]}),
                 mechanism_classes=(fc,))
+            if source != "identity":
+                return result.with_artifacts(attack=self._captured_artifact(exchange, shape) or None)
+            return result
         return ValidationResult(
             self.name, "not_confirmed", fc, confidence=0.0, confirmed=False,
             summary=f"Session token expires: every session JWT the run holds ({len(found)}) "
                     f"carries an exp claim.",
             evidence=f"Decoded {rows}. Decoded only; nothing was sent. Token values redacted.")
+
+    def _captured_artifact(self, exchange, shape: str) -> str:
+        """R13-1: the captured exchange that holds the token, recorded once under
+        the case as an OBSERVATION (it was read, not sent), redacted, with this
+        check's proof shape. "" outside a run with a case scope."""
+        from harness import security
+        from harness.tool_artifacts import current_case_run, record_tool_exchange
+        rc, case_ref = current_case_run(self.run_context)
+        if rc is None:
+            return ""
+        return record_tool_exchange(
+            rc, case_ref, tool="captured.exchange", url=exchange.url,
+            request={"method": exchange.method, "url": security.redact_secrets_in_url(exchange.url),
+                     "headers": security.redact_headers(dict(exchange.request_headers or {})),
+                     "body": security.redact_secrets_in_body(exchange.request_body)},
+            response={"status": exchange.response_status,
+                      "headers": security.redact_headers(dict(exchange.response_headers or {})),
+                      "body": security.redact_secrets_in_body(exchange.response_body)},
+            complete=True, observation=True,
+            known_values=tuple((exchange.request_headers or {}).values()),
+            extra={"proof_shape": "captured_observation", "check": "token_expiry",
+                   "token_shape": shape})
 
     # --- logout invalidation (session_timeout, WSTG-SESS-06) ------------------
     async def _check_logout_invalidation(self, exchange) -> ValidationResult:

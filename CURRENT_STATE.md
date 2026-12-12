@@ -1,4 +1,4 @@
-# Current state — 2026-12-10 (earlier states: git history of this file)
+# Current state — 2026-12-12 (earlier states: git history of this file)
 
 ## Branch and base
 - `ccr-3f14da8e-f0sg8f` = PR #38 (open to main) = main `c1d0db3` + docs/VALIDATION_IMPROVEMENT_GUIDE.md,
@@ -45,10 +45,10 @@
   `JAVA_HOME` at `.audit-external/toolchains/jdk17`.
 
 ## Live runs (owned Juice Shop on 127.0.0.1:3002 only; sqlmap only from `harness/sqlmap:1.10.9`)
-- r11 (job d157da1bd9fd on `0fb8cd5a`, gpt-oss-20b, :3002, 2026-11-17/18): 23.1 h, 282,316 requests,
-  5,242 model calls (19.9 M tokens); 377 of 1,154 findings proof-bound confirmed. By c2's root-cause
-  rules (scratch copy of the store): 117 vulnerability groups are 18 root causes. r10 (`8727c42d`):
-  138 of 1,181 confirmed, 13 of 116 solved. Files (main checkout): `.test-work/juice-shop-24h-20261117-r11/`.
+- r13 (job 979faca0ec90, PR #38 `aea0ec68`, 2026-12-11/12): 23.1 h, 244,030 requests (r11 282,316); 18 root
+  causes (17 real; r11 18 of 117 groups), no cross-class rows; XSS/DOM XSS/CSWSH stay candidates; last 7 h
+  confirmed nothing. r12 stopped at 6.2 h on ARC-3's 100k `runs.max_requests`. R13-1/2/3/4/6/7 fixed on
+  local `claude/r13-fixes-464a1d` (on #38; HANDOFF `.test-work/r13-fixes-20261212/`); post-mortems `.test-work/juice-shop-24h-*-r1[13]/`.
 - 2026-11-14 oracle run (each leg aimed at its endpoint by hand): 22 of 60 confirmed, 20 of 98 solved.
 
 ## Open work (priority order)

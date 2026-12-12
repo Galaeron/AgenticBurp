@@ -773,13 +773,31 @@ class WorklistChainCallerTests(_EngagementCallerBase, unittest.TestCase):
         self.assertEqual(len(result["outcomes"]), 1)
 
     def test_negative_control_without_the_filter_investigates_twice(self):
+        # R13-2's repeat suppression (engagement.late_hours, on by default) would also
+        # stop the second probe of the same target, so this control turns the run's
+        # guard off to isolate the duplicate-capture filter.
+        result, model = self._probes(
+            [self.capture("10:00"), self.capture("10:01")],
+            extra=[patch.object(worklist_investigator, "_without_duplicate_captures",
+                                lambda nodes, duplicates: nodes),
+                   patch("harness.late_hours.IterativeGuard.from_config", return_value=None)])
+        summary = result["worklist_summary"]
+        self.assertEqual(summary["investigated"], 2)
+        self.assertEqual(summary["duplicates_skipped"], [])
+
+    def test_without_the_filter_repeat_suppression_still_stops_the_second_probe(self):
+        # R13-2: with the duplicate-capture filter off, the late-hours guard is the
+        # second line: the same target, already probed to an unconfirmed verdict,
+        # is not probed again.
+        from harness.late_hours import SKIP_REPEAT_UNCONFIRMED
         result, model = self._probes(
             [self.capture("10:00"), self.capture("10:01")],
             extra=[patch.object(worklist_investigator, "_without_duplicate_captures",
                                 lambda nodes, duplicates: nodes)])
         summary = result["worklist_summary"]
-        self.assertEqual(summary["investigated"], 2)
+        self.assertEqual(summary["investigated"], 1)
         self.assertEqual(summary["duplicates_skipped"], [])
+        self.assertEqual([s["reason"] for s in summary["skipped"]], [SKIP_REPEAT_UNCONFIRMED])
 
 
 def _previous_fair_cells(items, unauthenticated=frozenset()):

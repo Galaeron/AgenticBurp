@@ -387,6 +387,23 @@ class ProofLedger:
         return [p.to_dict() for p in self.all()]
 
 
+def absolute_finding_url(url: str, target_origin: str) -> str:
+    """R13-4: a finding URL as an absolute URL. A path-only URL ("/Metrics", as an
+    engagement endpoint keys its routes) is resolved against the run's target
+    origin (scheme://host:port of `target_origin`); any URL that names a host, and
+    anything that is not a path, is returned unchanged. Called once, where a run
+    collects its findings, so report-time grouping never guesses a host."""
+    from urllib.parse import urlsplit
+    url = url or ""
+    parts = urlsplit(url)
+    if parts.scheme or parts.netloc or not url.startswith("/") or url.startswith("//"):
+        return url
+    origin = urlsplit(target_origin or "")
+    if not (origin.scheme and origin.netloc):
+        return url
+    return f"{origin.scheme}://{origin.netloc}{url}"
+
+
 def is_tool_reported(proof: dict | None) -> bool:
     """True for a proof (to_dict/store shape) whose verdict is an external tool's
     detection the harness did not reproduce (ProofRecord.evidence_source)."""

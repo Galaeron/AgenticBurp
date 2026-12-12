@@ -5478,6 +5478,8 @@ Non-negotiables apply:
 - **Expect residue:** orders stay; a coupon carried in the path stays applied; 2FA
   usually stays disabled, because re-enabling needs a fresh TOTP. All of it is named
   in the change log.
+- **Not run in r13 (2026-12-12):** the kit set no `mutating_ceiling_by_check.business_flow`,
+  so the leg recorded 0 proofs and 0 sends. See R13-5.
 
 ### [x] R11-7c — business_flow gaps not covered by R11-7
 - **Mode:** LOOP (offline). **DONE offline (2026-11-19)**, branch
@@ -5776,3 +5778,297 @@ Non-negotiables apply:
   endpoints were such paths. Worth doing as its own item, because it changes the matrix
   denominator, not just the accounting. Only drop a `null`, `file` or `-1` segment that
   no capture took from a response, and test it against the R11-9 template fixture.
+
+## r13 post-mortem batch — 2026-12-12 (R13-*)
+
+**Why this batch exists.** r13 was a 24 h Juice Shop run (job `979faca0ec90`, 2026-12-11/12) on
+`aea0ec68`: PR #38's tip code, which is main `c1d0db35` plus VG-0..VG-9, FIX-COOKIE and FIX-429.
+- It found the same real issues as r11 with fewer requests:
+  - 18 vulnerability root causes, 17 after one duplicate (r11: about 16-18 by hand);
+  - 244,030 requests (r11: 282,258);
+  - no cross-class confirmations (R11-1 works).
+- What it did not do:
+  - Real XSS, DOM XSS and CSWSH confirmations count only as candidates.
+  - The last 7 h produced no confirmed finding.
+  - The iterative agent lost 37 replies at the output cap (r11: 10).
+  - The owner-approved write legs never ran.
+
+Sources (main checkout): `.test-work/juice-shop-24h-20261211-r13/r13-postmortem.md`, plus
+`mine-r13.txt` and `mine-r11.txt` (r9's miner, run on both). Run numbers are **SUPPORTED**: they
+come from the run's store, result.json, analyze.log, network.jsonl and launcher log. Code
+references are **VERIFIED** at `aea0ec68`; line numbers can differ slightly on main.
+
+**Order:** R13-1 → R13-4 → R13-7 → R13-6 (analysis) → R13-2 → R13-3. R13-5 and R13-3's cap
+setting wait for the owner. R13-1 and R13-4 change what a run reports, so they come before the
+next measured run.
+
+Non-negotiables apply:
+- New behaviour ships OFF where it adds traffic.
+- Each item needs a caller-level test and a negative control.
+- `full` must be green before close.
+- Nothing may be specific to Juice Shop.
+
+### [x] R13-1 — Structured proofs for the browser, WebSocket and token-expiry legs  ★
+- **Domain:** Issue accounting / validators · **Effort:** M · **Depends on:** none ·
+  **Mode:** LOOP (offline).
+- **Evidence (VERIFIED):**
+  - `assessment_health.py:421-435`: a vulnerability-kind proof counts only when it is executed,
+    not legacy, and names three distinct, resolvable artifacts (baseline, attack, at least one
+    control). Anything else is a `candidate`.
+  - `browser_xss_validator.py`, `dom_xss_validator.py` and `websocket_validator.py` never call
+    `ValidationResult.with_artifacts` (`validators/base.py:102-108`).
+  - auth_sequence's `_check_token_expiry` (`auth_sequence_validator.py:400-437`) decodes the
+    held JWTs and sends nothing, so it has no artifact to name.
+  - `ProofRecord.from_validation_result` (`evidence.py:293-309`) marks such a result
+    "legacy/unstructured".
+- **Evidence (SUPPORTED, r13):** all of these are confirmed proofs with `artifacts_resolved`
+  false, so the headline's 18 root causes leave out reflected XSS, DOM XSS and CSWSH:
+  - browser_xss: 12 groups; dom_xss: 13; websocket_validator: 3;
+  - auth_sequence session_expiry: 28 groups, one login JWT with no `exp`, filed per route on
+    10 paths.
+  - r11 was the same.
+- **Recommendation:**
+  - (a) The browser legs name the exchange they load (attack), the captured exchange
+    (baseline) and a benign-value load (control). Not checked: whether the browser driver's
+    sends already carry run artifact ids (INFERRED).
+  - (b) websocket_validator names its forged-Origin handshake, the same-origin handshake and
+    its control.
+  - (c) A decode-only check gets a proof shape whose artifact is the captured exchange that
+    holds the token. Group session_expiry per token (issuer and claim set), not per route.
+  - (d) Keep the three-artifact rule for every other validator.
+- **Acceptance criteria:** caller-level tests through the real dispatch.
+  - A confirmed browser_xss result with its three artifacts counts as a vulnerability.
+  - Negative control: a browser_xss result with no observed execution stays a candidate.
+  - One token without `exp` seen on 10 routes is one root cause; two tokens with different
+    claim sets are two.
+- **Result (VERIFIED offline, DONE 183284ae, controls gated in bddef743):**
+  - (a) The browser driver's visits carried no run artifact id (checked: only
+    `execute_browser_step` recorded one). `harness/tool_artifacts.py` records a tool exchange
+    through that same path (ExchangeArtifact, redacted blobs, a case-bound ledger event; no
+    id outside a run with a case). `validators/browser_proof.py`: on a confirmation,
+    browser_xss and dom_xss name the attack load, the captured URL's load (baseline) and the
+    attack URL with a benign value (control). A control that also shows the product withdraws
+    the confirmation (inconclusive).
+  - (b) websocket_validator names the forged-Origin handshake (attack), the same-origin
+    handshake (baseline) and the same-origin handshake with Sec-WebSocket-Version 99
+    (control); a control that upgrades too withdraws the confirmation.
+  - Traffic (bddef743): the two extra loads or handshakes are behind
+    `validators.structured_proof_controls`, **default false** in `harness/config.yaml` (read via
+    `config_schema.parse_validators_flags`). Off: nothing extra is sent, only the attack exchange
+    is named, verdict and summary unchanged (nothing is withdrawn), and the proof stays a
+    candidate with the `PROOF_CONTROLS_OFF` limitation. On: sent only after a confirmation,
+    through the same scope, gate, budget and throttle. Token expiry sends nothing: not gated.
+  - (c) `_check_token_expiry` records the captured exchange that holds the token as an
+    OBSERVATION (it sends nothing; JWT values scrubbed) and names it as its one artifact.
+    `assessment_health.OBSERVATION_PROOF_CHECKS` admits that one-artifact shape for
+    auth_sequence's token_expiry check only. Its proof names a token shape (issuer and claim
+    names, hashed); accounting groups it per shape, and `issues.root_cause_key` adds the shape
+    to session_expiry's key. A token only a run identity holds still names no artifact: candidate.
+  - (d) Every other validator keeps the three-artifact rule (tested: a one-artifact proof of
+    another validator stays a candidate).
+  - Tests: `harness/test_r13_structured_proofs.py` (14, through `_validate_findings` in an
+    entered run, stored resolver): browser_xss and dom_xss counted; no observed execution and
+    a control that shows the product are not; no case names no ids; WebSocket counted, origin
+    check and upgrade-anything controls not; one token on 10 routes is 1 root cause and 1
+    group, two claim sets are 2. Smoke 242 OK, precondition 74 OK, 78 touched modules OK.
+    bddef743: 19 tests (key off: no extra visit or handshake, a candidate, never withdrawn; key
+    on: counted); smoke 242 OK, precondition 74 OK; the browser_xss, dom_xss, websocket,
+    config_schema, pipeline_gate, proof_artifacts, validator_split and split-guard modules OK.
+  - Not verified live. In r13's store, 8 of the 28 session_expiry proofs read a run identity's
+    header (these would stay candidates); 16 read the captured request, 4 a `setupToken`.
+
+### [ ] R13-2 — Spend the last hours where they can still confirm something
+- **Domain:** Scheduling / yield · **Effort:** M · **Depends on:** R13-6 (a) ·
+  **Mode:** LOOP (offline); efficacy LIVE.
+- **Evidence (SUPPORTED, r13):**
+  - From 00:28 to 07:36 UTC (hours 16-23) no finding was confirmed.
+  - That time went almost entirely to iterative_agent: 118 runs, 18 "found" (idor 15,
+    injection 3), none confirmed.
+  - It used about 1,480 model calls (28% of the run) and about 150 requests an hour.
+  - 3,506 coverage cells were still pending at the end.
+  - r11 was the same: about 1 confirmed after 01 UTC.
+- **Evidence (VERIFIED):** the end-of-run allocation is R11-4/R11-4b's final pass, bounded by
+  the investigation deadline less the finalise reserve (`orchestrator_chain_finish.py:311-323`).
+  Not traced: how the worklist and the final pass share the last hours.
+- **Recommendation:**
+  - First learn why the 18 "found" claims never confirmed (R13-6 a).
+  - Then route an iterative "found" claim to its validator at once.
+  - Also stop worklist investigation after a run of unconfirmed results and hand the rest to
+    pending coverage cells in priority order.
+- **Acceptance criteria:** a caller-level test with a fake clock.
+  - After K unconfirmed iterative runs, the remaining time goes to pending cells.
+  - Negative control: a worklist that keeps confirming keeps its time.
+  - No pass starts after the soft-cancel deadline.
+- **Progress (816a2520, offline half; the live criterion is open):**
+  - `harness/late_hours.py`: repeat suppression and the polling-transport injection skip
+    (both default on; they only remove sends) and `engagement.late_hours.unconfirmed_streak`
+    (K, default 0 = off). From the retry rounds on, K unconfirmed probes stop iterative
+    probing; the rounds stop and the time up to their stop point drives the queued cells.
+  - VERIFIED offline (`harness.test_late_hours`, fake clock through investigate_engagement,
+    the real investigate_worklist and run_retry_rounds): after K the cells get the time; a
+    confirming worklist keeps it; nothing starts past the stop point; K = 0 schedules as
+    before; a repeat is suppressed and new evidence reopens it. Smoke, precondition OK.
+  - SUPPORTED (result.json outcomes): retry rounds confirmed 0 of 126 probes (r11) and 0 of
+    118 (r13); the earlier sweeps' longest unconfirmed streak was 20 (r11) and 25 (r13), with
+    24 confirmations each. Proposed kit value: K = 20.
+
+### [ ] R13-3 — Stop losing iterative_agent replies at the output cap
+- **Domain:** Model / cost · **Effort:** S-M · **Depends on:** none · **Mode:** LOOP
+  (offline); raising the cap is an OWNER run setting.
+- **Evidence (VERIFIED):**
+  - A reply that fills its cap is retried once at twice the cap (`ollama_client.py:876-888`;
+    `_CAPPED_RETRY_FACTOR = 2`, `ollama_client_wire.py:145`).
+  - A second full reply is discarded with OllamaOutputCappedError (`ollama_client.py:481-489`).
+- **Evidence (SUPPORTED, r13):** the run used `max_output_tokens` 2048 and reasoning_effort low.
+  - 182 replies were retried at 4,096 (r11: 118), and 37 were lost (r11: 10).
+  - All were iterative_agent; 22 of the 37 came after hour 15.
+  - Prompt p90 was 5,761 tokens (r11: 5,354).
+- **Recommendation:**
+  - Find which iterative steps run long: is it step-history growth or a free-form reply?
+  - Cap the history each step re-sends, or ask for a tighter reply schema.
+  - A larger cap costs wall time: about 108 s for 4,096 tokens at 38 tok/s. Leave that to the
+    owner.
+- **Acceptance criteria:**
+  - A test pins the iterative step prompt under a bound after K steps, with the newest steps
+    kept.
+  - Live: next run's losses are at most r11's 10.
+- **Progress (67ea3616, offline half; the live criterion is open):**
+  - Which steps run long (SUPPORTED, r13 `llama-server.log`, 5,286 calls): prompt growth,
+    not a free-form reply. 219 replies hit a cap (182 at 2,048, 37 at 4,096). Their prompts
+    had a median of 5,622 tokens (others 3,608). The cap rate was 0.2% under 3,000 prompt
+    tokens, 0.8% at 3,000-4,500, 11.6% at 4,500-6,000 and 15.4% at 6,000-8,000.
+  - What grows (VERIFIED): TOK-3 already bounds the step history. The PRIOR ATTEMPTS block
+    was bounded only by count, 25 lines of up to about 360 characters each. On a long URL
+    it took the prompt from 3,442 tokens at step 8 to 6,000 at step 30.
+  - Change: `harness/iterative_prompt.py` adds a 2,400-character budget to that block, the
+    newest lines kept (the newest always shown); the header says how many are shown. The
+    same run's step-30 prompt is 3,589 tokens. `max_output_tokens` and
+    `_CAPPED_RETRY_FACTOR` are unchanged.
+  - Tests: `harness/test_iterative_prompt.py` (the step-30 prompt is at most 4,000 tokens with
+    a contiguous newest run of attempts; with the budget lifted it breaks the bound; a
+    3-step history is byte-identical with and without the budget).
+
+### [x] R13-4 — Resolve path-only finding URLs before building routes and root causes
+- **Domain:** Issue accounting · **Effort:** S · **Depends on:** none · **Mode:** LOOP (offline).
+- **Evidence (VERIFIED):** `assessment_health.py:451-455` builds a proof instance's route from
+  `urlsplit(finding url)`. A path-only URL gives origin `://` and route `:///Metrics`.
+- **Evidence (SUPPORTED, r13):**
+  - 499 of result.json's 1,101 findings carry path-only URLs.
+  - One vulnerability root cause (misconfig on `:///Metrics`) duplicates the `/Metrics` +
+    `/metrics` one.
+- **Recommendation:** resolve a path-only URL against the run's target origin, once, where
+  findings are collected. Do not guess at report time.
+- **Acceptance criteria:**
+  - A path-only finding and a full-URL finding for the same metrics route give one root cause.
+  - Negative control: the same path on two hosts stays two.
+- **Result (VERIFIED offline, DONE 183284ae):** the collection point is the engagement
+  result's findings (`orchestrator_chain_finish`, which filed an endpoint finding's url as
+  `ep.path`). `collect_result_findings` resolves a path-only URL there against the run's
+  `base_url` origin (`evidence.absolute_finding_url`); a URL naming a host is unchanged.
+  Tests in `harness/test_r13_structured_proofs.py`: two resolved proofs (`/Metrics` filed
+  path-only, `/metrics` full) give 1 root cause; with no origin (defect injection) 2; the same
+  path on two hosts stays 2.
+
+### [ ] R13-5 — Give the next live kit the owner-approved write legs  [OWNER/LIVE]
+- **Domain:** Live-run kit · **Effort:** S · **Depends on:** owner confirmation ·
+  **Mode:** LIVE.
+- **Evidence (SUPPORTED, r13):** `mutating_ceiling_by_check` held only
+  browser_stored_experiment, second_order_plant and ssti.
+  - business_flow recorded 0 proofs and 0 sends.
+  - AV-PWCHANGE-01 sent nothing (612 not applicable, 30 skipped).
+- **Evidence (VERIFIED):**
+  - business_flow needs its own ceiling entry (`validators/registry.py:365-380`,
+    `business_flow_validator.py:183-187`).
+  - password_change_session needs `mutating_ceiling_by_check.password_change_session >= 2`
+    (R11-8 b).
+- **Recommendation:** with the owner's yes, the next kit's `config.local.yaml` sets
+  `business_flow: 8` (R11-7b) and `password_change_session: 2`, on a fresh container. Expect
+  the residue R11-7b lists.
+- **Acceptance criteria:** the run's proofs show business_flow and AV-PWCHANGE-01 cases sent,
+  with every residue named in the change log.
+
+### [x] R13-6 — Measure why model-driven hypotheses rarely confirm
+- **Domain:** Detection yield / cost · **Effort:** M · **Depends on:** none ·
+  **Mode:** LOOP (offline analysis of the r11 and r13 stores, read-only).
+- **Evidence (SUPPORTED):** findings confirmed per agent, r11 → r13:
+  - idor 11/109 → 4/111; misconfig 25/61 → 5/43; api_security 18/80 → 12/61;
+  - sqli 1/46 → 0/49; csrf 0/38 → 0/33.
+  - In all: about 88 of 665 → 54 of 617.
+  - Plan-dispatch notes show validators declining the request shape (cross_identity and
+    idor_read: 56; verbose_error_validator: 28; api_security_validator: 10).
+- **Recommendation:**
+  - (a) For each confirmation in both runs, record the confirming validator and whether its
+    mechanism matches the class. This shows how many of r11's 88 were R11-1 cross-class.
+  - (b) For unconfirmed hypotheses, count why: no leg for the class, shape declined, or the
+    leg ran and the control held.
+  - (c) Only then cut model calls for classes with no confirming leg, or file the missing legs.
+- **Acceptance criteria:** an analysis note with (a) and (b) for both runs, SUPPORTED. Any code
+  change becomes its own item.
+- **Result (2026-12-12, read-only, SUPPORTED):** note `.test-work/r13-fixes-20261212/R13-6-analysis.md`
+  (main checkout), scripts and outputs in `r13-6-scripts/` beside it. Population: findings whose
+  `model` is gpt-oss-20b (r11 679 / 97 confirmed; r13 625 / 63).
+  - (a) r11: 23 of 97 confirmations were cross-class (10 api_security credential-secret on the
+    caller's own token, 7 well_known observations, 4 metrics for missing headers, 1 listing, 1
+    websocket), 8 adjacent, 66 matched. r13: 2 cross-class (sensitive_file for a missing header;
+    api_security for `/rest/memories` IDOR), 2 adjacent, 59 matched.
+  - (b) unconfirmed r11 582 / r13 562: no leg for the class 248 / 243 (no plan 105 / 108,
+    observe-only 79 / 81, only another class's leg 64 / 54); validator declined the shape 146 /
+    137; leg ran and the control held 105 / 96; ran, inconclusive 69 / 70; positive on a sibling
+    11 / 14. Per agent and class in the note (idor: 3b 41 of 107, mostly single-principal idor_read;
+    sqli: 41 of 49 refuted by sqlmap; recon 54 of 75 and csrf 17 of 33 observe-only).
+  - For R13-2: all 15 late idor "found" claims went to idor_read / cross_identity at once (159
+    sends); 12 came back inconclusive (one principal, no declared owner) and 3 declined path-string
+    ids; 8 of the 15 re-ran `/rest/captcha`. The 3 injection claims reached no sending leg (polling
+    transport; jwt_forge GET-only). Immediate routing exists already, so R13-2 is about stopping
+    repeats and unfit specialties, not routing.
+  - (c) eleven proposals in the note; none filed yet.
+
+### [x] R13-7 — Name the differing fields when a write_integrity restore does not verify
+- **Domain:** Write safety / reporting · **Effort:** S · **Depends on:** none ·
+  **Mode:** LOOP (offline).
+- **Evidence (SUPPORTED, r13):** the leg confirmed an anonymous price write on
+  `/api/Products/1`, and the restore PUT answered 200. The log still read "RESTORE FAILED ...
+  restore it manually".
+  - A read-only GET after the run shows the original price (updated 2026-12-11 22:24 UTC).
+  - So the restore worked and only the check failed.
+- **Evidence (VERIFIED):** `restore_ok` compares the whole read-back object with the original
+  after `_stable` drops volatile keys (`write_integrity_validator.py:709-712`;
+  `cross_identity_validator.py:310-317`).
+  - Cause not found. Either another field differs, or another leg wrote the object between the
+    restore and the read-back (INFERRED).
+- **Recommendation:**
+  - On a mismatch, name the fields that differ in the message and the run handoff.
+  - Report the restored field's own read-back separately.
+  - Keep RESTORE FAILED when the restored field itself is wrong.
+- **Acceptance criteria:**
+  - Fixture: an unrelated field changes between the restore and the read-back. The message
+    names that field and the restored field verifies.
+  - Negative control: the restored field still differs, which gives RESTORE FAILED.
+- **Result (VERIFIED offline, DONE 67ea3616):**
+  - `write_integrity_support._restore_check` judges a restore on the field it restored
+    (case- and separator-insensitive, numeric-equal) and lists every stable top-level field
+    that differs from the snapshot. All three update restores use it: business_rule_tamper,
+    forged authorship on update, unauthorized_update.
+  - The evidence and the `run_handoff` restore detail carry
+    `restored_field=<key>:<read-back> (snapshot <value>, verified|NOT verified);
+    fields_differ=<fields>`. A verified restore with other differing fields says so in the
+    summary ("Other fields read back differently ... : name."); it is not a failure.
+    RESTORE FAILED stays when the restored field itself is wrong.
+  - Tests: `test_write_integrity.RestoreReadBackTests` (3: another writer renames the item
+    after the restore, confirmed and named; the restore PUT is dropped, RESTORE FAILED with
+    `fields_differ=quantity`; an untouched read-back names nothing) and
+    `test_write_integrity_update` `bystander` (unauthorized_update, `description` named).
+  - r13 cause (SUPPORTED, read-only look at the run's evidence blobs): other legs, sqlmap
+    among them, were writing `/api/Products/1` at the same seconds. The leg's snapshot
+    already held another leg's `name` (`../../../../etc/passwd`); another leg then put the
+    name back, so the read-back's `name` differed while `price` read 1.99.
+  - Not fixed here: the snapshot can capture another leg's in-flight write, and the restore
+    then writes it back. Serialising writes per object across legs is a separate item.
+
+**Considered, not filed:**
+- sqlmap on the captcha routes (3,288 injection requests, about 18 active minutes) and
+  `/api/Challenges` (3,307, about 29 minutes). Both are within R11-3's 900 s per endpoint
+  family, so this is by design.
+- r12 (job `cf72aa960b14`) stopped after 6.2 h at ARC-3's `runs.max_requests` default of
+  100,000. That default is an owner decision, and a long live run raises it in
+  `config.local.yaml` (r13 did).

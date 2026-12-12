@@ -615,6 +615,18 @@ engagement:
   final_pass:
     enabled: false
     reserve_seconds: 60
+  # Late hours (harness/late_hours.py, R13-2). repeat_suppression: an iterative probe
+  # whose target (specialty, method, normalized route, parameter names) this run already
+  # probed to an unconfirmed verdict is not started again, unless the route has gained a
+  # finding since. skip_untestable_shapes: no injection probe on a polling-transport
+  # request. Both only remove sends. unconfirmed_streak (K): from the retry rounds on,
+  # after K agent probes in a row confirm nothing, no further probe starts and the time
+  # left before the retry rounds' reserve goes to the pending coverage cells. 0 = off.
+  # DEFAULT OFF: it moves traffic from the worklist into the coverage legs.
+  late_hours:
+    repeat_suppression: true
+    skip_untestable_shapes: true
+    unconfirmed_streak: 0
   # When on, with phase_slices and coverage_drive_seconds set, the coverage drive also
   # gets the time the last sliced phase left unused (r11: the chain rounds used 0.4 s
   # of a 3 h slice), up to investigation_seconds. DEFAULT OFF: the drive keeps exactly
@@ -933,6 +945,12 @@ validators:
   # DEFAULT: off here -- ships byte-for-byte unchanged (one validate() call,
   # no extra traffic). A live/local run turns it on via config.local.yaml.
   confirm_replay: false
+  # R13-1: after a confirmation, browser_xss / dom_xss also load the captured URL
+  # and a benign-value URL, and the websocket leg sends a same-origin and an
+  # unsupported-version handshake, so the proof names baseline, attack and control
+  # and counts as a vulnerability. SAFE DEFAULT: off here -- no extra sends; those
+  # proofs stay candidates. A live/local run turns it on via config.local.yaml.
+  structured_proof_controls: false
   # Ceiling on how many times the race-condition validator repeats a
   # mutating request concurrently. This can only lower the effective
   # limit below safety_gate.py's own hard ceiling (20) -- it cannot raise

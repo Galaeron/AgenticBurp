@@ -78,6 +78,7 @@ from .write_integrity_support import (
     _ends_with_id, _field_of, FINDING_CLASSES, _flat, FORGED_AUTHORSHIP, _item_url, _json_object,
     _KIND_ALIASES, _login_refused, _LOGIN_SENDS, _login_session, _Made, MASS_ASSIGNMENT_CREATE,
     _number, _object_of, _ok2xx, _PASSWORD_KEY, _pid, _Plan, _polluted, _RATING, _refused,
+    _restore_check, _restore_note, _restore_summary,
     route_set, _run_identities, _same_value, _TAMPER_VALUE, throttled, UNAUTHORIZED_UPDATE, _unique_keys,
 )
 from .write_integrity_plans import _PlanningMixin
@@ -707,11 +708,11 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                 except Exception as exc:
                     failure += f"; restore raised {type(exc).__name__}: {exc}"
         restore_sent = undo is not None
-        restore_ok = (not restore_sent and not any(getattr(x, "executed", False) for x in (control, attack))) or (
-            _ok2xx(undo) and _object_of(check) is not None
-            and _stable(_object_of(check)) == _stable(original))
+        restore_ok = (not restore_sent and not any(getattr(x, "executed", False) for x in (control, attack))) \
+            or _restore_check(undo, check, original, key)[0]
+        note = "; " + _restore_note(undo, check, original, key) if restore_sent else ""
         detail = (f"write_integrity restore {'verified' if restore_ok else 'NOT verified'} "
-                  f"(restore HTTP {getattr(undo, 'status', None)}) on {url}")
+                  f"(restore HTTP {getattr(undo, 'status', None)}) on {url}{note}")
         try:
             from harness import run_handoff
             ids = [getattr(x, "artifact_id", "") for x in (control, attack) if x is not None]
@@ -725,7 +726,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                     f"attack_status={getattr(attack, 'status', None)}; stored={stored!r}; "
                     f"restore={'sent' if restore_sent else 'not_needed'}; "
                     f"restore_status={getattr(undo, 'status', None)}; "
-                    f"restore_succeeded={str(restore_ok).lower()}")
+                    f"restore_succeeded={str(restore_ok).lower()}{note}")
         if not restore_ok:
             message = (f"RESTORE FAILED: write_integrity could not restore {key}={before!r} on {url} "
                        f"and verify it -- restore it manually. " + evidence
@@ -736,7 +737,8 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
             return self._result("error", fc, message, evidence=evidence)
         if cancelled:
             raise asyncio.CancelledError
-        undone = " Original value restored and verified." if restore_sent else ""
+        undone = _restore_summary(undo, check, original, key, " Original value restored and verified.") \
+            if restore_sent else ""
         if failure:
             return self._result("error", fc, "write_integrity probe incomplete." + undone + " " + failure,
                                 evidence=evidence)
@@ -828,8 +830,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
         failure, cancelled = "", False
 
         def restored() -> bool:
-            obj = _object_of(check)
-            return _ok2xx(undo) and obj is not None and _stable(obj) == _stable(original)
+            return _restore_check(undo, check, original, key)[0]
 
         async def restore():
             nonlocal undo, check, restorer
@@ -874,8 +875,9 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
         restore_sent = undo is not None
         restore_ok = (not restore_sent and not any(getattr(x, "executed", False) for x in (control, attack))) \
             or restored()
+        note = "; " + _restore_note(undo, check, original, key) if restore_sent else ""
         detail = (f"write_integrity restore {'verified' if restore_ok else 'NOT verified'} "
-                  f"(restore HTTP {getattr(undo, 'status', None)} as {restorer or 'nobody'}) on {url}")
+                  f"(restore HTTP {getattr(undo, 'status', None)} as {restorer or 'nobody'}) on {url}{note}")
         try:
             from harness import run_handoff
             ids = [getattr(x, "artifact_id", "") for x in (control, attack) if x is not None]
@@ -889,7 +891,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                     f"attack_status={getattr(attack, 'status', None)}; stored={stored!r}; "
                     f"restore={'sent' if restore_sent else 'not_needed'}; "
                     f"restore_status={getattr(undo, 'status', None)}; restored_by={restorer or '-'}; "
-                    f"restore_succeeded={str(restore_ok).lower()}")
+                    f"restore_succeeded={str(restore_ok).lower()}{note}")
         if not restore_ok:
             message = (f"RESTORE FAILED: write_integrity could not write {key}={before!r} back on {url} "
                        f"and verify it -- restore it manually. " + evidence
@@ -900,7 +902,8 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
             return self._result("error", fc, message, evidence=evidence)
         if cancelled:
             raise asyncio.CancelledError
-        undone = " The snapshot was written back and verified." if restore_sent else ""
+        undone = _restore_summary(undo, check, original, key, f" {key} was written back and verified.") \
+            if restore_sent else ""
         if failure:
             return self._result("error", fc, "write_integrity probe incomplete." + undone + " " + failure,
                                 evidence=evidence)
@@ -1065,7 +1068,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                     undo = await self._send(case, method, url, restore_body, ident=who, cleanup=True)
                 check = await self._send(case, "GET", url, ident=reader, cleanup=True)
                 restorer = "anonymous" if who is None else _pid(who)
-                if changed(check) is False:
+                if _restore_check(undo, check, original, field)[0]:
                     return
 
         try:
@@ -1091,9 +1094,10 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                 except Exception as exc:
                     failure += f"; restore raised {type(exc).__name__}: {exc}"
         restore_sent = undo is not None
-        restore_ok = changed(check) is False if restore_sent else not may_have_changed()
+        restore_ok = _restore_check(undo, check, original, field)[0] if restore_sent else not may_have_changed()
+        note = "; " + _restore_note(undo, check, original, field) if restore_sent else ""
         detail = (f"write_integrity restore {'verified' if restore_ok else 'NOT verified'} "
-                  f"(restore HTTP {getattr(undo, 'status', None)} as {restorer or 'nobody'}) on {url}")
+                  f"(restore HTTP {getattr(undo, 'status', None)} as {restorer or 'nobody'}) on {url}{note}")
         try:
             from harness import run_handoff
             ids = [getattr(a, "artifact_id", "") for _, a, _ in attempts]
@@ -1110,7 +1114,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                     f"({reader_kind}); field={field} (from the {source} body); writes=[{tried}]; "
                     f"restore={'sent' if restore_sent else 'not_needed'}; "
                     f"restore_status={getattr(undo, 'status', None)}; restored_by={restorer or '-'}; "
-                    f"restore_succeeded={str(restore_ok).lower()}")
+                    f"restore_succeeded={str(restore_ok).lower()}{note}")
         if not restore_ok:
             message = (f"RESTORE FAILED: write_integrity could not write {field}={before!r} back on {url} "
                        f"and verify it -- restore it manually. " + evidence
@@ -1121,7 +1125,8 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
             return self._result("error", fc, message, evidence=evidence)
         if cancelled:
             raise asyncio.CancelledError
-        undone = " The snapshot was written back and verified." if restore_sent else ""
+        undone = _restore_summary(undo, check, original, field, f" {field} was written back and verified.") \
+            if restore_sent else ""
         if failure or not attempts:
             return self._result("error", fc, f"{tag} probe incomplete." + undone + " " + failure,
                                 evidence=evidence)

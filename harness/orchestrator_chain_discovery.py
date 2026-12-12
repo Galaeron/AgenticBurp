@@ -198,6 +198,13 @@ class ChainDiscoveryMixin:
             ns._retry_ledger = retry_rounds.RetryLedger()
             ns._worklist_kwargs = ns._retry_ledger.wire(ns._worklist_kwargs)
             ns._review_kwargs["model_failed"] = ns._retry_ledger.review_failed
+        # R13-2 engagement.late_hours: one guard per engagement, on every worklist
+        # sweep. Repeat suppression and the shape skip only remove sends (on by default);
+        # the unconfirmed streak (off by default) hands the late hours to pending cells.
+        from harness import late_hours
+        ns._iterative_guard = late_hours.IterativeGuard.from_config(self.config)
+        if ns._iterative_guard is not None:
+            ns._worklist_kwargs = {**ns._worklist_kwargs, "iterative_guard": ns._iterative_guard}
         # R11-4 engagement.final_pass (off by default): before finalise, the time left
         # goes to the budget-skipped worklist nodes, the drive legs never attempted and
         # the replays the per-endpoint share held (harness/final_pass.py). It needs the

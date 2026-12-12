@@ -165,7 +165,8 @@ def _breaker_retry_after() -> float:
 
 async def run_retry_rounds(cfg: RetryRoundsConfig, ledger: RetryLedger, *, deadline: float | None,
                            base_budgets: dict, sweep, review, reviewed: set, cancelled=lambda: False,
-                           retry_after=None, clock=time.monotonic, sleep=asyncio.sleep) -> dict:
+                           retry_after=None, clock=time.monotonic, sleep=asyncio.sleep,
+                           handoff=None) -> dict:
     """Run retry rounds until a stop condition (module docstring). Returns the report.
 
     `sweep(budgets, deadline) -> (fresh outcomes, worklist summary)` runs one retry
@@ -175,7 +176,9 @@ async def run_retry_rounds(cfg: RetryRoundsConfig, ledger: RetryLedger, *, deadl
     ones whose model review failed are taken out of it. `base_budgets` has
     max_nodes, step_budget, max_precondition_legs and max_reviews. `retry_after()`
     gives the seconds until the model can be called again (default: the Ollama
-    circuit breaker's)."""
+    circuit breaker's). `handoff()`, if given, is checked before each round: when it
+    returns a reason (R13-2: the iterative guard's unconfirmed streak tripped), the
+    rounds stop with that reason and the caller gives the rest of the time elsewhere."""
     retry_after = retry_after or _breaker_retry_after
     report: dict = {"enabled": True, "growth": cfg.growth, "reserve_seconds": cfg.reserve_seconds,
                     "rounds": [], "stopped_by": None, "findings": 0, "confirmed": 0,
@@ -189,6 +192,10 @@ async def run_retry_rounds(cfg: RetryRoundsConfig, ledger: RetryLedger, *, deadl
     while True:
         if cancelled():
             report["stopped_by"] = "cancelled"
+            break
+        handed_off = handoff() if handoff is not None else None
+        if handed_off:
+            report["stopped_by"] = handed_off
             break
         if cfg.max_rounds and round_no >= cfg.max_rounds:
             report["stopped_by"] = "max_rounds"

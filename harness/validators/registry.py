@@ -63,6 +63,8 @@ class ValidatorRegistry:
         # Validate approval at construction, before any validator can send.
         self.collaborator = ConfiguredCollaborator(config)
         cfg = config.get("validators", {})
+        from harness.config_schema import parse_validators_flags as _flags
+        _proof_controls = _flags(cfg)["structured_proof_controls"]  # R13-1, default off
         self._disabled_capabilities = {name for name, value in cfg.items()
                                        if isinstance(value, dict) and value.get("enabled") is False
                                        and name != "cross_identity"}
@@ -183,6 +185,7 @@ class ValidatorRegistry:
             self.validators["websocket"] = WebsocketValidator(
                 timeout=float(websocket_cfg.get("timeout", 10.0)),
                 allowed_hosts=_sqlmap_allowed,
+                proof_controls=_proof_controls,
             )
 
         # Race Condition validator
@@ -389,7 +392,8 @@ class ValidatorRegistry:
                 allowed_hosts=config.get("server", {}).get("allowed_hosts", []),
                 wait_ms=int(dom_cfg.get("wait_ms", 1200)),
                 max_visits=int(dom_cfg.get("max_visits", 8)),
-                cdp_endpoint=dom_cfg.get("cdp_endpoint") or None)
+                cdp_endpoint=dom_cfg.get("cdp_endpoint") or None,
+                proof_controls=_proof_controls)
 
         # Verbose error / stack trace / debug info validator (passive -- no network).
         verbose_cfg = cfg.get("verbose_error", {})
@@ -448,6 +452,7 @@ class ValidatorRegistry:
                 wait_ms=int(bxss_cfg.get("wait_ms", 1200)),
                 max_visits=int(bxss_cfg.get("max_visits", 8)),
                 cdp_endpoint=bxss_cfg.get("cdp_endpoint") or None,
+                proof_controls=_proof_controls,
             )
 
         # Cross-identity (Autorize-style) access-control validator. DEFAULT OFF

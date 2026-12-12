@@ -9,7 +9,9 @@ only in how a PUT is checked:
   locked   checked: only the object's owner may PUT (401 anonymous, 403 others);
   inert    answers 200 to any PUT and changes nothing (the "200 that changes
            nothing" negative control);
-  sticky   the first PUT lands, every later PUT is ignored (a restore that fails).
+  sticky   the first PUT lands, every later PUT is ignored (a restore that fails);
+  bystander  unchecked, and another writer changes `description` right after the
+           second PUT (the restore) lands (R13-7).
 
 Each test runs over real HTTP through a RunContext whose gate admits the writes,
 and checks what was left behind: the store equals its seed again and the run's
@@ -32,7 +34,7 @@ _OWNERS = {"Bearer a": "alice", "Bearer b": "bob", "Bearer admin": "admin"}
 
 def _seed():
     obj = {"id": 1, "name": "desk", "description": "oak", "price": 10}
-    return {c: {1: dict(obj)} for c in ("things", "locked", "inert", "sticky")}
+    return {c: {1: dict(obj)} for c in ("things", "locked", "inert", "sticky", "bystander")}
 
 
 class _Store(BaseHTTPRequestHandler):
@@ -77,6 +79,10 @@ class _Store(BaseHTTPRequestHandler):
             if self.server.sticky_puts > 1:
                 return self.reply(200, {"status": "success", "data": objs[oid]})
         objs[oid] = {**data, "id": oid}
+        if coll == "bystander":
+            self.server.bystander_puts += 1
+            if self.server.bystander_puts == 2:
+                objs[oid]["description"] = "changed elsewhere"
         return self.reply(200, {"status": "success", "data": objs[oid]})
 
 
@@ -84,6 +90,7 @@ class _Fixture(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _Store)
         self.server.data, self.server.received, self.server.sticky_puts = _seed(), [], 0
+        self.server.bystander_puts = 0
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.origin = f"http://127.0.0.1:{self.server.server_port}"
         self.runs = []
@@ -117,7 +124,7 @@ class _Fixture(unittest.IsolatedAsyncioTestCase):
         reg = ValidatorRegistry(cfg)
         ledger = principals.OwnershipLedger()
         if owners:
-            for coll in ("things", "locked", "inert", "sticky"):
+            for coll in ("things", "locked", "inert", "sticky", "bystander"):
                 ledger.declare(f"{self.origin}/api/{coll}/1", owner="alice")
         reg.set_ownership(ledger)
         return reg, run
@@ -226,6 +233,18 @@ class UnauthorizedUpdateTests(_Fixture):
         self.assertEqual(result.status, "error", result.summary)
         self.assertTrue(result.summary.startswith("RESTORE FAILED"), result.summary)
         self.assertTrue(run.change_log.failed_restores())
+
+    async def test_a_field_another_writer_changed_is_named_not_a_failed_restore(self):
+        result, run = await self.direct("/api/bystander/1")
+        self.assertEqual(result.status, "confirmed", result.summary)
+        self.assertIn("this leg did not change them): description.", result.summary)
+        self.assertIn("fields_differ=description", result.evidence)
+        self.assertEqual(self.server.data["bystander"][1]["name"], "desk")
+        self.assertEqual(run.change_log.failed_restores(), [])
+        entries = [e for e in run.change_log.entries() if e["method"] == "PUT"
+                   and e["restore_status"] != "restore_send"]
+        self.assertEqual({e["restore_status"] for e in entries}, {"restored"}, entries)
+        self.assertTrue(all("fields_differ=description" in e["restore_detail"] for e in entries))
 
     async def test_no_owner_or_admin_session_is_skipped_without_a_write(self):
         result, _ = await self.direct("/api/things/1", owners=False, admin=False)

@@ -45,6 +45,7 @@ from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from harness.client_routes import PAGE, QUERY, ROUTE, SEGMENT, fragment_route
 from .base import Validator, ValidationResult
+from .browser_proof import name_browser_proof
 from . import effects as fx
 from . import route_candidates
 from .injection_targets import NAMED_PARAMETER_UNTESTED, tested_inputs
@@ -113,8 +114,12 @@ class DomXssValidator(Validator):
 
     def __init__(self, *, timeout: float = 15.0, allowed_hosts: list[str] | None = None,
                  wait_ms: int = 1200, max_visits: int = 8, driver=None,
-                 cdp_endpoint: str | None = None, run_context=None):
+                 cdp_endpoint: str | None = None, run_context=None,
+                 proof_controls: bool = False):
         self.timeout = timeout
+        # R13-1: validators.structured_proof_controls (default off) -- the baseline
+        # and benign-value loads a confirmation's proof names (browser_proof.py).
+        self.proof_controls = bool(proof_controls)
         self.allowed_hosts = allowed_hosts or []
         self.wait_ms = wait_ms
         self.max_visits = max_visits
@@ -332,10 +337,17 @@ class DomXssValidator(Validator):
                     continue
             if how:
                 summary, evidence = self._executed(c, how, expected, a, b)
-                return ValidationResult(
+                confirmed = ValidationResult(
                     validator=self.name, status="confirmed", finding_class="dom_xss",
                     confidence=0.95, confirmed=True, summary=summary, evidence=evidence,
                     raw_output=obs.all_text()[:800], tested_parameters=tested)
+                # R13-1: name the attack load, the captured URL's load and a
+                # benign-value control (two more loads, after execution only).
+                return await name_browser_proof(
+                    confirmed, validator=self, driver=driver, run_context=rc, attack_url=url,
+                    attack_obs=obs, captured_url=exchange.url, payload=c.payload,
+                    expected=expected, headers=exchange.request_headers, visit_kw=visit_kw,
+                    dialog_messages=_dialog_messages)
             note, detail = _unmatched_signal(obs)
             if note and signal is None:
                 signal = (url, note, detail)

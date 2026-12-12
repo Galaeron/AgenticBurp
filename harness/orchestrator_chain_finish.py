@@ -14,6 +14,18 @@ from harness.orchestrator_helpers import log
 from harness.orchestrator_review import review_captured_exchanges
 
 
+def collect_result_findings(state, base_url, projected=()) -> list[dict]:
+    """The engagement result's findings: each endpoint's findings (url defaulting
+    to the endpoint's path, method its method), then the experiment projection's.
+    R13-4: a path-only URL is resolved here, once, against the run's target origin
+    (evidence.absolute_finding_url), so accounting never builds a route ":///path"."""
+    from harness.evidence import absolute_finding_url
+    rows = [dict(f, url=f.get("url") or ep.path, method=ep.method)
+            for ep in state.endpoints.values() for f in ep.findings] + list(projected)
+    return [dict(f, url=absolute_finding_url(f.get("url") or "", base_url)) if f.get("url") else f
+            for f in rows]
+
+
 class ChainFinishMixin:
     async def _engagement_stage_finish(self, ns):
         """After the drive: server-error follow-up, retry rounds, final pass, the final experiment
@@ -24,6 +36,7 @@ class ChainFinishMixin:
         from harness.assessment_health import new_review_stats
         from harness import retry_rounds
         from harness import worklist_investigator
+        from harness import late_hours
         # engagement.server_errors (harness/server_errors.py): the 5xx answers this run's
         # own sends drew. A stack trace is a confirmed disclosure; a database error is an
         # injection lead, and up to max_lead_confirmations leads go to the leg for their
@@ -109,6 +122,31 @@ class ChainFinishMixin:
                 ns._errors.append({"phase": "capture_review", "error": ns._overlap.error})
             ns._journal_phase("review")
 
+        async def _drive_pending(stop_at):
+            """The coverage cells the drive queued and never attempted, in the drive's
+            order, with the leg budget it has left, until `stop_at` (R11-4's final
+            pass and R13-2's late-hours hand-off)."""
+            if not ns._drive_hooks or not ns._coverage_trackers:
+                return None
+            tracker = ns._coverage_trackers[-1]
+            if not (tracker.queued - tracker.attempted):
+                return None
+            used = ns.coverage.get("cases_driven" if ns._drive_hooks["case_mode"] else "legs_driven") or 0
+            budget_left = max(0, int(self.coverage_leg_budget) - int(used))
+            if budget_left <= 0:
+                return {"stopped_by": "leg budget", "dispatches": 0,
+                        "queued_not_attempted": len(tracker.queued - tracker.attempted)}
+            return await tracker.drive_remaining(
+                ns._drive_hooks["run_leg"], case_mode=ns._drive_hooks["case_mode"], budget=budget_left,
+                deadline=stop_at, field_cap=self.coverage_parameter_field_cap)
+
+        # R13-2 engagement.late_hours.unconfirmed_streak: the late hours (the retry
+        # rounds and the final pass) count the agent probes that confirm nothing.
+        _guard = ns._iterative_guard
+        if _guard is not None:
+            _guard.start_counting()
+        _guard_kwargs = {"iterative_guard": _guard} if _guard is not None else {}
+
         # engagement.retry_rounds: until reserve_seconds before the deadline, sweep the
         # worklist and review captures again with growing budgets, for the nodes and
         # captures earlier passes left (harness/retry_rounds.py). Off by default.
@@ -124,7 +162,7 @@ class ChainFinishMixin:
                     step_budget=budgets["step_budget"],
                     max_precondition_legs=budgets["max_precondition_legs"],
                     summary_out=summary, stop_on_confirm=ns.stop_on_confirm, deadline=deadline,
-                    **ns._retry_ledger.sweep_kwargs())
+                    **ns._retry_ledger.sweep_kwargs(), **_guard_kwargs)
                 fresh = [o for o in outs if not o.get("resumed")]
                 ns.outcomes.extend(fresh)
                 ns.all_findings.extend(f for o in fresh for f in o.get("findings_detail", []))
@@ -147,12 +185,38 @@ class ChainFinishMixin:
                                   "max_reviews": self.capture_review_limit},
                     sweep=_retry_sweep, review=_retry_review, reviewed=ns._reviewed_captures,
                     cancelled=lambda: bool(ns.run_context is not None
-                                           and ns.run_context.cancel.cancelled)))
+                                           and ns.run_context.cancel.cancelled),
+                    handoff=(lambda: late_hours.SKIP_UNCONFIRMED_STREAK if _guard.tripped else None)
+                    if _guard is not None else None))
             except Exception as e:  # extra rounds are a bonus -- never sink the run
                 log.warning("investigate_engagement: retry rounds failed: %s", e)
                 ns._errors.append({"phase": "retry_rounds", "error": f"{type(e).__name__}: {e}"})
             log.info("investigate_engagement: retry rounds -- %d round(s), stopped by %s",
                      len(ns._retry_report.get("rounds") or []), ns._retry_report.get("stopped_by"))
+            # R13-2: the streak tripped -- the time up to the rounds' stop point goes to
+            # the pending coverage cells. Nothing starts past that point or once cancelled.
+            if _guard is not None and _guard.tripped:
+                _handoff_stop_at = ns._investigation_deadline - ns._retry_cfg.reserve_seconds
+                _guard.handoff = {"budget_s": ns._budget_left(_handoff_stop_at),
+                                  "result": None, "stopped_by": None}
+                if ns.run_context is not None and ns.run_context.cancel.cancelled:
+                    _guard.handoff["stopped_by"] = "cancelled"
+                elif time.monotonic() >= _handoff_stop_at:
+                    _guard.handoff["stopped_by"] = "deadline"
+                else:
+                    ns._instr.phases.begin("late_hours_cells",
+                                           budget_s=ns._budget_left(_handoff_stop_at))
+                    try:
+                        _guard.handoff["result"] = await _drive_pending(_handoff_stop_at)
+                        _guard.handoff["stopped_by"] = ("no_pending_cells"
+                                                        if _guard.handoff["result"] is None else "done")
+                    except Exception as e:  # the hand-off is a bonus -- never sink the run
+                        log.warning("investigate_engagement: late-hours hand-off failed: %s", e)
+                        ns._errors.append({"phase": "late_hours_cells",
+                                           "error": f"{type(e).__name__}: {e}"})
+                        _guard.handoff["stopped_by"] = "error"
+                log.info("investigate_engagement: late hours -- streak tripped after %s probe(s); "
+                         "pending cells: %s", _guard.tripped_after, _guard.handoff["stopped_by"])
 
         # R11-4 engagement.final_pass: with time left before the deadline (less its
         # reserve for finalise), one pass in priority order over the worklist nodes a
@@ -185,7 +249,7 @@ class ChainFinishMixin:
                     step_budget=budgets["step_budget"],
                     max_precondition_legs=budgets["max_precondition_legs"],
                     summary_out=summary, stop_on_confirm=ns.stop_on_confirm, deadline=stop_at,
-                    **ns._final_ledger.sweep_kwargs())
+                    **ns._final_ledger.sweep_kwargs(), **_guard_kwargs)
                 fresh = [o for o in outs if not o.get("resumed")]
                 for o in fresh:
                     o["final_pass"] = True
@@ -198,20 +262,7 @@ class ChainFinishMixin:
                         "budget_exhausted": skipped.get("budget_exhausted", 0),
                         "time_budget": skipped.get("time_budget", 0)}
 
-            async def _final_drive_legs(stop_at):
-                if not ns._drive_hooks or not ns._coverage_trackers:
-                    return None
-                tracker = ns._coverage_trackers[-1]
-                if not (tracker.queued - tracker.attempted):
-                    return None
-                used = ns.coverage.get("cases_driven" if ns._drive_hooks["case_mode"] else "legs_driven") or 0
-                budget_left = max(0, int(self.coverage_leg_budget) - int(used))
-                if budget_left <= 0:
-                    return {"stopped_by": "leg budget", "dispatches": 0,
-                            "queued_not_attempted": len(tracker.queued - tracker.attempted)}
-                return await tracker.drive_remaining(
-                    ns._drive_hooks["run_leg"], case_mode=ns._drive_hooks["case_mode"], budget=budget_left,
-                    deadline=stop_at, field_cap=self.coverage_parameter_field_cap)
+            _final_drive_legs = _drive_pending
 
             async def _final_held_replays(stop_at):
                 if not ns._held_cells or not ns._coverage_trackers:
@@ -409,8 +460,7 @@ class ChainFinishMixin:
         health = assessment_health(ns.coverage, ns._errors)
         return {
             "assessment": health,
-            "findings": [dict(f, url=f.get("url") or ep.path, method=ep.method)
-                         for ep in ns.state.endpoints.values() for f in ep.findings] + _experiment_projection["findings"],
+            "findings": collect_result_findings(ns.state, ns.base_url, _experiment_projection["findings"]),
             **ns._resume_report(),
             "summary": ns.state.summary(),
             "worklist": ns.state.result_worklist(50),
@@ -434,6 +484,7 @@ class ChainFinishMixin:
                 "review_overlap": ns._overlap.report() if ns._overlap is not None else None,
                 "idle_review": ns._idle_review.report() if ns._idle_review is not None else None,
                 "retry_rounds": ns._retry_report,
+                "late_hours": _guard.report() if _guard is not None else {"enabled": False},
                 # R11-4: the final pass over the work the phase budgets left.
                 "final_pass": ns._final_report,
                 "session_events": list(getattr(ns.run_context.freshness(), "events", []) or [])

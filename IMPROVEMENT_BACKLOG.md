@@ -40,7 +40,7 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked (s
 
 ---
 
-55 open items.
+58 open items.
 
 ## P1 — Product blockers (before regular practitioner use)
 
@@ -272,3 +272,17 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked (s
 ### [ ] R11-8 — Detection gaps behind Strix findings r11 sent requests for but never reported
 - **Domain:** Detection · **Effort:** M per sub-item · **Mode:** LOOP (offline); (b) and (c)
   change confirmation policy, so they need OWNER sign-off.
+
+## r13 post-mortem batch — 2026-12-12 (R13-*)
+
+### [ ] R13-2 — Spend the last hours where they can still confirm something
+- **Domain:** Scheduling / yield · **Effort:** M · **Depends on:** R13-6 (a) ·
+  **Mode:** LOOP (offline); efficacy LIVE.
+
+### [ ] R13-3 — Stop losing iterative_agent replies at the output cap
+- **Domain:** Model / cost · **Effort:** S-M · **Depends on:** none · **Mode:** LOOP
+  (offline); raising the cap is an OWNER run setting.
+
+### [ ] R13-5 — Give the next live kit the owner-approved write legs  [OWNER/LIVE]
+- **Domain:** Live-run kit · **Effort:** S · **Depends on:** owner confirmation ·
+  **Mode:** LIVE.

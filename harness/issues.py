@@ -823,9 +823,9 @@ def root_cause_key(finding: dict) -> tuple | None:
     | `config`      | csp (framing), cors, missing_headers, cookie_flags,  | class            |
     |               | verbose_error, server_banner, insecure_transport,    |                  |
     |               | crypto                                               |                  |
-    | `session`     | jwt, session_fixation / _timeout / _expiry,          | class            |
+    | `session`     | jwt, session_fixation / _timeout / _expiry,          | class (+token:   |
     |               | session_after_password_change; an api_security       |                  |
-    |               | proof of a secret in the session token only          |                  |
+    |               | proof of a secret in the session token only          | R13-1 shape)     |
     | `injection`   | sqli, nosql, xss, dom_xss, command_injection, ssti,  | endpoint         |
     |               | path_traversal, xxe, header_injection, open_redirect,| template,        |
     |               | ssrf, file_upload, deserialization                   | input, class     |
@@ -862,7 +862,7 @@ def root_cause_key(finding: dict) -> tuple | None:
     if cls in _SESSION_ROOT_CLASSES or (
             cls == "api_security" and _TOKEN_CLAIM_MARK in observed
             and _RESPONSE_FIELD_MARK not in observed):
-        return (host, "session", cls)
+        return (host, "session", cls, *re.findall(r"token shape ([0-9a-f]{12})", observed)[:cls == "session_expiry"])
     template = normalize_path(url).lower() if url else ""
     if cls in _INPUT_BEARING_CLASSES:
         return (host, "injection", template, _affected_input(finding), cls)

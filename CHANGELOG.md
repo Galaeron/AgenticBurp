@@ -69,6 +69,18 @@ batches. The IDs are the audit's; each line names the behaviour that changed.
 
 ### Verdicts and reports
 
+- R13-1: browser_xss, dom_xss and the CSWSH leg name baseline, attack and control exchanges
+  (a captured-URL load, the executing load and a benign-value load; the forged-Origin,
+  same-origin and unsupported-version handshakes) and count as vulnerabilities when
+  `validators.structured_proof_controls` is on. It ships off: no extra sends, and those proofs
+  stay candidates with a limitation saying so. A control that also shows the product withdraws
+  the confirmation. auth_sequence's decode-only token-expiry proof names the captured exchange
+  that holds the token, and session_expiry groups per token (issuer and claim names), not per route.
+- R13-4: a path-only finding URL is resolved against the run's target origin where findings are
+  collected, so accounting no longer builds a `:///path` route and duplicate root cause.
+- R13-7: a write_integrity restore is judged on the field it restored. The evidence and the run
+  handoff name the restored field's read-back and every other field that differs; RESTORE FAILED
+  means the restored field itself is wrong.
 - A 429 or 503 never decides a verdict: on a send that would decide it, the check is inconclusive
   ("the target answered 429 (rate limited), not the application's answer"). Covers the exposure
   legs, idor_read, cross_identity, api_security, auth_sequence, jwt_forge, write_integrity,
@@ -102,6 +114,15 @@ batches. The IDs are the audit's; each line names the behaviour that changed.
 
 ### Model cost and routing
 
+- R13-3: the iterative step prompt's PRIOR ATTEMPTS block has a 2,400-character budget, newest
+  lines kept (`harness/iterative_prompt.py`); a step-30 prompt on a long URL drops from about 6,000
+  to 3,589 tokens. No output cap changed.
+- R13-2: an iterative probe is not started again on a target this run already settled
+  unconfirmed (a new finding on the route reopens it), and no injection probe runs on a
+  polling-transport request (`engagement.late_hours.repeat_suppression` and
+  `skip_untestable_shapes`, on: both only remove sends). `engagement.late_hours.unconfirmed_streak`
+  (K, shipped 0 = off) stops the retry rounds after K unconfirmed probes and gives the time left to
+  the pending coverage cells.
 - TOK-2: agent routing matches parameter names and URL path segments by token, not substring.
 - TOK-3: the iterative agent shows the latest 8 steps in full (`iterative_agent.history_window`)
   and summarises earlier ones.
