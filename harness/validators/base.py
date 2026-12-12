@@ -166,6 +166,13 @@ def proof_artifact_kwargs(result) -> dict:
     return kwargs
 
 
+# R13-1: the one limitation a CONFIRMED result carries onto its proof -- its baseline
+# and control sends are behind validators.structured_proof_controls (default off),
+# so it names only its attack exchange and stays a candidate.
+PROOF_CONTROLS_OFF = ("proof controls are off (validators.structured_proof_controls): no baseline or "
+                      "control exchange was sent, so this proof stays a candidate")
+
+
 def proof_limitation_of(result, limit: int = 500) -> str:
     """ProofRecord.limitation for a result that is not a confirmation: the
     validator's own `limitation`, else its summary, else its evidence's first line,
@@ -174,7 +181,7 @@ def proof_limitation_of(result, limit: int = 500) -> str:
     reason was left in the VALIDATION_DECISION ledger."""
     status = (getattr(result, "status", "") or "").lower()
     if getattr(result, "confirmed", False) or status == "confirmed":
-        return ""
+        return PROOF_CONTROLS_OFF if getattr(result, "limitation", "") == PROOF_CONTROLS_OFF else ""
     reason = (getattr(result, "limitation", "") or getattr(result, "summary", "") or
               next(iter((getattr(result, "evidence", "") or "").strip().splitlines()), "") or
               "the validator gave no reason")

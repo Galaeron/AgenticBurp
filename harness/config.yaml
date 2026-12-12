@@ -933,6 +933,12 @@ validators:
   # DEFAULT: off here -- ships byte-for-byte unchanged (one validate() call,
   # no extra traffic). A live/local run turns it on via config.local.yaml.
   confirm_replay: false
+  # R13-1: after a confirmation, browser_xss / dom_xss also load the captured URL
+  # and a benign-value URL, and the websocket leg sends a same-origin and an
+  # unsupported-version handshake, so the proof names baseline, attack and control
+  # and counts as a vulnerability. SAFE DEFAULT: off here -- no extra sends; those
+  # proofs stay candidates. A live/local run turns it on via config.local.yaml.
+  structured_proof_controls: false
   # Ceiling on how many times the race-condition validator repeats a
   # mutating request concurrently. This can only lower the effective
   # limit below safety_gate.py's own hard ceiling (20) -- it cannot raise

@@ -70,6 +70,7 @@ class _ValidatorsSection(BaseModel):
     model_config = ConfigDict(extra="allow")
     active_enabled: bool = False
     allow_mutating_replay: bool = False
+    structured_proof_controls: bool = False
 
 
 def parse_validators_flags(cfg: dict) -> dict:
@@ -94,7 +95,8 @@ def parse_validators_flags(cfg: dict) -> dict:
         parsed = _ValidatorsSection.model_validate(cfg or {})
     except Exception as e:
         raise ValueError(f"invalid validators config: {e}") from e
-    return {"active_enabled": parsed.active_enabled, "allow_mutating_replay": parsed.allow_mutating_replay}
+    return {"active_enabled": parsed.active_enabled, "allow_mutating_replay": parsed.allow_mutating_replay,
+            "structured_proof_controls": parsed.structured_proof_controls}
 
 
 class _PrivacySection(BaseModel):

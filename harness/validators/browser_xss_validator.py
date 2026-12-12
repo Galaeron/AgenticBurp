@@ -106,8 +106,12 @@ class BrowserXssValidator(Validator):
 
     def __init__(self, *, timeout: float = 15.0, allowed_hosts: list[str] | None = None,
                  wait_ms: int = 1200, max_visits: int = 8, driver=None,
-                 cdp_endpoint: str | None = None, run_context=None):
+                 cdp_endpoint: str | None = None, run_context=None,
+                 proof_controls: bool = False):
         self.timeout = timeout
+        # R13-1: validators.structured_proof_controls (default off) -- the baseline
+        # and benign-value loads a confirmation's proof names (browser_proof.py).
+        self.proof_controls = bool(proof_controls)
         self.allowed_hosts = allowed_hosts or []
         self.wait_ms = wait_ms
         self.max_visits = max_visits

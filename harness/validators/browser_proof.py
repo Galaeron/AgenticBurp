@@ -14,6 +14,10 @@ scope, gate, budget and throttle as the attack load; a run that confirms nothing
 sends nothing more. Outside an entered run with a case scope nothing is recorded
 and the result is returned as it was (no ids are invented).
 
+The two extra loads are behind validators.structured_proof_controls, default off.
+Off: nothing more is sent, only the attack load is named, the verdict and summary
+stay as they were, and the proof stays a candidate with a limitation saying so.
+
 A control that also shows the product means the page shows it without the payload:
 the confirmation is withdrawn (inconclusive). A baseline or control that did not
 load is left unnamed, so the proof stays a candidate.
@@ -26,6 +30,8 @@ from urllib.parse import quote, quote_plus
 
 from harness import global_throttle
 from harness.tool_artifacts import current_case_run, record_tool_exchange
+
+from .base import PROOF_CONTROLS_OFF
 
 
 def benign_url(url: str, payload: str) -> tuple[str, str]:
@@ -76,6 +82,9 @@ async def name_browser_proof(result, *, validator, driver, run_context, attack_u
         return result
     tool = f"{validator.name}.visit"
     attack = _record(rc, case_ref, tool, attack_url, attack_obs, headers)
+    if not getattr(validator, "proof_controls", False):
+        result.limitation = PROOF_CONTROLS_OFF
+        return result.with_artifacts(attack=attack or None)
 
     async def load(url):
         await global_throttle.acquire()
