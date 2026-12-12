@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass, field as dc_field
 from urllib.parse import quote, urlsplit, urlunsplit
 
-from .cross_identity_validator import _principal_for, _unwrap_envelope
+from .cross_identity_validator import _principal_for, _stable, _unwrap_envelope
 from harness import naming
 from harness.intermediary_block import throttled
 from harness.models import Finding, HttpExchange
@@ -348,3 +348,33 @@ def _run_identities(run) -> list[dict]:
 
 def _pid(ident: dict | None) -> str:
     return _principal_for(ident).id if ident else "anonymous"
+
+
+def _restore_check(undo, check, original, key) -> tuple[bool, object, list[str]]:
+    """R13-7: (the restored field reads back as the snapshot, its read-back value, the
+    stable top-level fields that differ from the snapshot). Only the restored field
+    decides the restore; another field that differs is reported, not failed."""
+    obj = _object_of(check) if _ok2xx(undo) else None
+    found, now = _field_of(obj, key)
+    was = _field_of(original, key)[1]
+    a, b = _stable(original or {}), _stable(obj or {})
+    differ = sorted(str(k) for k in set(a) | set(b) if k not in a or k not in b or a[k] != b[k])
+    return obj is not None and found and (now == was or _same_value(now, was)), now, differ
+
+
+def _restore_note(undo, check, original, key) -> str:
+    """The read-back of a sent restore: the restored field's own value against the
+    snapshot, then every field that differs from the snapshot (a field other than the
+    restored one points at another writer or a server-side rewrite)."""
+    ok, now, differ = _restore_check(undo, check, original, key)
+    return (f"restored_field={key}:{now!r} (snapshot {_field_of(original, key)[1]!r}, "
+            f"{'verified' if ok else 'NOT verified'}); fields_differ={','.join(differ) or '-'}")
+
+
+def _restore_summary(undo, check, original, key, text: str) -> str:
+    """`text` for a verified restore, plus the other fields that read back differently
+    from the snapshot: named, not failed (R13-7)."""
+    others = [d for d in _restore_check(undo, check, original, key)[2] if _flat(d) != _flat(key)]
+    return text + (f" Other fields read back differently from the snapshot (another writer or a "
+                   f"server-side rewrite; this leg did not change them): {', '.join(others)}."
+                   if others else "")

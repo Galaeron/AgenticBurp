@@ -84,7 +84,9 @@ _DUP_BLOCK = "skipped: identical request already sent this active-probe session"
 # Back-to-back duplicate proposals of the SAME earlier attempt tolerated before
 # the run is stopped as stuck (see _DuplicateStreak).
 _MAX_CONSECUTIVE_DUPLICATES = 2
-_PRIOR_ATTEMPTS_WINDOW = 25     # attempt lines carried in each prompt
+# R13-3: the PRIOR ATTEMPTS block (newest lines, by count and characters) lives there.
+from harness.iterative_prompt import PRIOR_ATTEMPTS_WINDOW as _PRIOR_ATTEMPTS_WINDOW  # noqa: F401,E402
+from harness.iterative_prompt import prior_attempts_block as _prior_attempts_block  # noqa: E402
 _VALUE_EXCERPT_CHARS = 60       # payload value shown per attempt line
 _TARGET_RENDER_CHARS = 160      # normalized target shown per attempt line
 _OUTCOME_RENDER_CHARS = 100     # outcome (status+length, or block reason) per line
@@ -390,19 +392,6 @@ class AttemptRecord:
                 f"{_excerpt(self.target, _TARGET_RENDER_CHARS)}"
                 f" | {_excerpt(self.outcome, _OUTCOME_RENDER_CHARS)}")
 
-
-def _prior_attempts_block(attempts: list[AttemptRecord], duplicates: int) -> str:
-    """The compact "PRIOR ATTEMPTS (do not repeat)" block each prompt carries:
-    the last <=25 distinct attempts, one line each with its outcome, plus the
-    count of distinct requests tried."""
-    shown = attempts[-_PRIOR_ATTEMPTS_WINDOW:]
-    head = (f"PRIOR ATTEMPTS (do not repeat) -- distinct requests tried: {len(attempts)}; "
-            f"duplicate proposals rejected: {duplicates}")
-    if not shown:
-        return head + "\n(none yet)"
-    if len(shown) < len(attempts):
-        head += f"; showing the last {len(shown)}"
-    return head + "\n" + "\n".join(a.line() for a in shown)
 
 # A path segment that is an OBJECT IDENTIFIER an IDOR swaps: all-digits
 # (/tickets/1) or a long hex/uuid (/tickets/a1b2c3d4-...). Mirrors the
