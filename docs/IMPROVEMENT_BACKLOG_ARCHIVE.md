@@ -5892,6 +5892,18 @@ Non-negotiables apply:
   - After K unconfirmed iterative runs, the remaining time goes to pending cells.
   - Negative control: a worklist that keeps confirming keeps its time.
   - No pass starts after the soft-cancel deadline.
+- **Progress (816a2520, offline half; the live criterion is open):**
+  - `harness/late_hours.py`: repeat suppression and the polling-transport injection skip
+    (both default on; they only remove sends) and `engagement.late_hours.unconfirmed_streak`
+    (K, default 0 = off). From the retry rounds on, K unconfirmed probes stop iterative
+    probing; the rounds stop and the time up to their stop point drives the queued cells.
+  - VERIFIED offline (`harness.test_late_hours`, fake clock through investigate_engagement,
+    the real investigate_worklist and run_retry_rounds): after K the cells get the time; a
+    confirming worklist keeps it; nothing starts past the stop point; K = 0 schedules as
+    before; a repeat is suppressed and new evidence reopens it. Smoke, precondition OK.
+  - SUPPORTED (result.json outcomes): retry rounds confirmed 0 of 126 probes (r11) and 0 of
+    118 (r13); the earlier sweeps' longest unconfirmed streak was 20 (r11) and 25 (r13), with
+    24 confirmations each. Proposed kit value: K = 20.
 
 ### [ ] R13-3 — Stop losing iterative_agent replies at the output cap
 - **Domain:** Model / cost · **Effort:** S-M · **Depends on:** none · **Mode:** LOOP
