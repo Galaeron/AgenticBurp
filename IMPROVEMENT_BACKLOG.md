@@ -40,7 +40,7 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked (s
 
 ---
 
-62 open items.
+58 open items.
 
 ## P1 — Product blockers (before regular practitioner use)
 
@@ -275,10 +275,6 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked (s
 
 ## r13 post-mortem batch — 2026-12-12 (R13-*)
 
-### [ ] R13-1 — Structured proofs for the browser, WebSocket and token-expiry legs  ★
-- **Domain:** Issue accounting / validators · **Effort:** M · **Depends on:** none ·
-  **Mode:** LOOP (offline).
-
 ### [ ] R13-2 — Spend the last hours where they can still confirm something
 - **Domain:** Scheduling / yield · **Effort:** M · **Depends on:** R13-6 (a) ·
   **Mode:** LOOP (offline); efficacy LIVE.
@@ -287,17 +283,6 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked (s
 - **Domain:** Model / cost · **Effort:** S-M · **Depends on:** none · **Mode:** LOOP
   (offline); raising the cap is an OWNER run setting.
 
-### [ ] R13-4 — Resolve path-only finding URLs before building routes and root causes
-- **Domain:** Issue accounting · **Effort:** S · **Depends on:** none · **Mode:** LOOP (offline).
-
 ### [ ] R13-5 — Give the next live kit the owner-approved write legs  [OWNER/LIVE]
 - **Domain:** Live-run kit · **Effort:** S · **Depends on:** owner confirmation ·
   **Mode:** LIVE.
-
-### [ ] R13-6 — Measure why model-driven hypotheses rarely confirm
-- **Domain:** Detection yield / cost · **Effort:** M · **Depends on:** none ·
-  **Mode:** LOOP (offline analysis of the r11 and r13 stores, read-only).
-
-### [ ] R13-7 — Name the differing fields when a write_integrity restore does not verify
-- **Domain:** Write safety / reporting · **Effort:** S · **Depends on:** none ·
-  **Mode:** LOOP (offline).

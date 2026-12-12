@@ -1,35 +1,39 @@
 # Session handoff (overwrite at the end of each session; 40 lines at most)
 
-## 2026-12-10: VG-0 to VG-9 plus four fixes, all on PR #38 (open to main)
-Branch `ccr-3f14da8e-f0sg8f`, base main `c1d0db3` + the guide. One subagent per task in its own
-worktree; each commit reviewed and cherry-picked here. Evidence (main checkout, untracked):
-`.test-work/vg*-2026120[78]/`, `.test-work/vg-live-*`, `.test-work/fixes-live-20261210/`.
+## 2026-12-12: R13-1 to R13-7 fixes, local branch `claude/r13-fixes-464a1d` (not pushed)
+Run r13 (job 979faca0ec90, PR #38 `aea0ec68`, 2026-12-11/12, owned Juice Shop): post-mortem and data
+in the main checkout's `.test-work/juice-shop-24h-20261211-r13/` (r11: `-20261117-r11/`). The filing is
+`12ffa182` on docs branch `docs/r13-postmortem-20261212` (from main, not pushed). This branch's base is
+`base/r13-fixes-20261212` @ `8e5048a9` (PR #38 tip `11fa5779` + the filing; not pushed).
+A coordinator ran one medium-effort session per stream, each in its own worktree, and reviewed and
+merged each branch. HANDOFF (per item SHAs, tests, what is left, the R13-5 kit fragment):
+`.test-work/r13-fixes-20261212/HANDOFF.md` in the main checkout.
 
-Done (CHANGELOG, Unreleased): VG-0 docs; VG-1 WAF page is not a denial; VG-2 `effects` on every
-validator; VG-3 cross-leg negatives; VG-4 adaptive pacing (off); VG-5 SPA "blocked by <vendor>"; VG-6
-takeover sends nothing outside a run; VG-7 callback-only SSRF/XXE capped at medium; VG-8 read-only
-oracle, now ON by default; VG-9 one resend after a park (needs `throttle.adaptive.enabled`).
-Fixes the owner approved 2026-12-09: no target client keeps a server-set cookie (`target_cookies.py`);
-429/503 gives inconclusive (`intermediary_block.throttled`, 22 files); the 8 CSP/CORS count tests pin
-`read_only_default: False`; Luhn ignores digits inside decimal/exponent numbers.
+Done (CHANGELOG, Unreleased; archive entries closed or Progress recorded):
+- R13-1 closed: browser_xss/dom_xss/CSWSH proofs name baseline/attack/control when
+  `validators.structured_proof_controls` is on (shipped off: no extra sends, they stay candidates);
+  token expiry names the captured exchange and groups per token.
+- R13-4 closed: path-only finding URLs resolved against the target origin where findings are collected.
+- R13-7 closed: a write_integrity restore is judged on its restored field; other differing fields named.
+- R13-3 progress: PRIOR ATTEMPTS block has a 2,400-char budget (`harness/iterative_prompt.py`); no cap changed.
+- R13-6 closed: analysis note `.test-work/r13-fixes-20261212/R13-6-analysis.md` (SUPPORTED).
+- R13-2 progress: `harness/late_hours.py`; repeat suppression and polling-shape skip on (remove sends);
+  `engagement.late_hours.unconfirmed_streak` shipped 0 (off).
 
-Verification on `aea0ec6` (Python 3.13, Playwright 1.63.0 venv with --system-site-packages): smoke 242
-OK; precondition 74 OK; full exit 0 (unittest 7727 OK, 8 skipped; pytest 38; testing/ 452 OK; eval 60 OK).
-CI on `aea0ec6` green. Live on owned Juice Shop 20.5.0 (:3002, docker) and stand-in targets: every
-task and fix compared with base (PR #38 lists the cases).
-Regression (model-free `investigate`, runs.max_requests 100000):
-3bdf01a vs aea0ec6: same 167 findings, 153 confirmed; only change the 3 /metrics Luhn cells.
-Fresh stores (`clean/`): 65 vs 65 proof-bound cases; 33/72/23 vs 33/71/22 issues/records/root causes;
-the one row gone is the /metrics "Credit-card number" false positive.
-Lesson: compare stores only from fresh databases; the store does not re-save a finding whose
-fingerprint is already stored, so a reused `harness_state.db` shows fewer rows and issue groups.
+Verification on the tip (system Python 3.14): smoke 242 OK; precondition 74 OK; 144 tests of the touched
+modules (late_hours, config_schema, r13_structured_proofs, iterative_prompt, write_integrity(_update),
+pipeline_gate, split_guard, onboarding_state) OK. No full suite locally: CI runs it once pushed.
 
-Owner questions:
-1. Cookie design: per-session cookie jars are gone. `test_run_context::test_cookies_do_not_cross_sessions`
-   now expects no carried cookie. A session sends only the credentials it was registered with.
-2. 429 still reads as not_confirmed in the injection legs; `cross_identity._blocked` matches strings.
-3. VG-8: should the oracle re-run only the first applicable read-only check, or each of them?
+Owner decisions:
+1. PR #37 vs PR #38 integration order (this branch stacks on #38).
+2. The iterative reply cap (`max_output_tokens` 2048 / reasoning effort); R13-3 only bounded the prompt.
+3. Push `base/r13-fixes-20261212`, `docs/r13-postmortem-20261212` and this branch; open a PR.
+4. R13-5 next-kit fragment (in HANDOFF): business_flow 8, password_change_session 2,
+   structured_proof_controls true, late_hours.unconfirmed_streak 20, on a fresh container.
+5. Remove container `av-js-24h-r13` and the r12/r13 worktrees.
+6. File R13-6's 11 proposals and stream B's possible item: a leg's snapshot taken while another leg is
+   mid-write gets restored as the "original".
 
-Exact next step: owner reviews and merges PR #38. A real-model 24 h run (r12) on the owner's machine
-should start from the PR tip. No model can run in the cloud container (no GPU; model hosts are blocked).
+Exact next step: owner decides 1-3; then the next live 24 h run uses the R13-5 fragment, and its
+post-mortem checks R13-2 (late-hours yield) and R13-3 (at most 10 replies lost at the cap).
 Edit the backlog through `docs/IMPROVEMENT_BACKLOG_ARCHIVE.md`, then `python tools/backlog_index.py --write`.

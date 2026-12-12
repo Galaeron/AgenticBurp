@@ -1,4 +1,4 @@
-# Current state — 2026-12-10 (earlier states: git history of this file)
+# Current state — 2026-12-12 (earlier states: git history of this file)
 
 ## Branch and base
 - `ccr-3f14da8e-f0sg8f` = PR #38 (open to main) = main `c1d0db3` + docs/VALIDATION_IMPROVEMENT_GUIDE.md,
@@ -47,8 +47,8 @@
 ## Live runs (owned Juice Shop on 127.0.0.1:3002 only; sqlmap only from `harness/sqlmap:1.10.9`)
 - r13 (job 979faca0ec90, PR #38 `aea0ec68`, 2026-12-11/12): 23.1 h, 244,030 requests (r11 282,316); 18 root
   causes (17 real; r11 18 of 117 groups), no cross-class rows; XSS/DOM XSS/CSWSH stay candidates; last 7 h
-  confirmed nothing. r12 stopped at 6.2 h on ARC-3's 100k `runs.max_requests`. Backlog R13-* (R13-1/4
-  first). Post-mortems (main checkout): `.test-work/juice-shop-24h-20261211-r13/`, `-20261117-r11/`.
+  confirmed nothing. r12 stopped at 6.2 h on ARC-3's 100k `runs.max_requests`. R13-1/2/3/4/6/7 fixed on
+  local `claude/r13-fixes-464a1d` (on #38; HANDOFF `.test-work/r13-fixes-20261212/`); post-mortems `.test-work/juice-shop-24h-*-r1[13]/`.
 - 2026-11-14 oracle run (each leg aimed at its endpoint by hand): 22 of 60 confirmed, 20 of 98 solved.
 
 ## Open work (priority order)
