@@ -503,6 +503,12 @@ def _skip_reason(node: dict, eligible: bool, investigated: int, max_nodes: int,
     return "no_applicable_hypothesis"
 
 
+def _guard_url(node: dict) -> str:
+    """The node's route with its captured query, for the guard's shape rule."""
+    query = str((node.get("template") or {}).get("query") or "")
+    return f"http://node{node.get('path') or '/'}" + (f"?{query}" if query else "")
+
+
 def _precondition_warranted(precondition_fn, node: dict, exchange) -> bool:
     """Whether `precondition_fn` would run any leg on this node. A function
     without a `warranted(node, exchange)` attribute is assumed to warrant one
@@ -536,6 +542,7 @@ async def investigate_worklist(
     on_outcome=None,
     legs_done: set[str] | None = None,
     scanner_overlap_appendix: bool | None = None,
+    iterative_guard=None,
 ) -> list[dict]:
     """Drive `probe_fn` over the top `max_nodes` actionable worklist nodes.
 
@@ -605,6 +612,13 @@ async def investigate_worklist(
     still run). A node whose request carries query, form or JSON parameters keeps
     its injection probe either way. None reads `reporting.scanner_overlap_appendix` from the enclosing
     RunContext's config; with no run or the shipped default it is off.
+
+    `iterative_guard` (R13-2, harness/late_hours.IterativeGuard), one per engagement:
+    an agent probe it blocks is not started and spends no `max_nodes` slot (a repeat
+    of a target settled unconfirmed, a shape no leg can test, or any probe once its
+    unconfirmed streak tripped); the node's shape-driven legs still run. A node an
+    earlier sweep finished (`completed`) is resumed as before. Each probe that
+    returns is recorded on it. None (the default) changes nothing.
 
     Returns a per-node outcome list; findings are folded back into `state`."""
     from harness.coverage_tracker import _principal_of
@@ -677,6 +691,23 @@ async def investigate_worklist(
         if overlap_skip:
             # HU-8: out of the agent budget, not counted as eligible work.
             eligible, derived, open_probes = False, None, []
+        # R13-2: probes the run's guard blocks are not started (a node an earlier
+        # sweep finished is resumed below as before).
+        guard_reason = None
+        if (iterative_guard is not None and open_probes
+                and not (completed is not None and node_key(node) in completed)):
+            kept = []
+            for probe in open_probes:
+                why = iterative_guard.block_reason(node, probe[0], _guard_url(node))
+                if why is None:
+                    kept.append(probe)
+                else:
+                    iterative_guard.note_blocked(why)
+                    guard_reason = guard_reason or why
+            if guard_reason is not None:
+                open_probes = kept
+                derived = open_probes[0] if open_probes else None
+                eligible = derived is not None
         if eligible:
             eligible_count += 1
         do_agent = eligible and investigated < max_nodes
@@ -691,8 +722,8 @@ async def investigate_worklist(
         precond_possible = precondition_fn is not None and not is_junk_node
         if not do_agent and not precond_possible:
             skipped.append({"path": node.get("path"), "method": node.get("method", "GET"),
-                            "reason": _skip_reason(node, eligible, investigated, max_nodes, False,
-                                                   overlap_skip)})
+                            "reason": guard_reason or _skip_reason(
+                                node, eligible, investigated, max_nodes, False, overlap_skip)})
             continue  # no agent hypothesis AND no shape-driven leg to run -- skip
         reach = node.get("reachable_roles", []) or []
         # probe from the lowest-trust identity that can reach it (strongest proof).
@@ -722,11 +753,11 @@ async def investigate_worklist(
         do_precond = warrants and (max_precondition_legs is None
                                    or precondition_run < max_precondition_legs)
         if not do_agent and not do_precond:
-            if legs_ran_before and not eligible:
+            if legs_ran_before and not eligible and guard_reason is None:
                 continue  # an earlier sweep of this run attempted its legs; nothing new
             reason = (SKIP_BUDGET_EXHAUSTED if warrants
-                      else _skip_reason(node, eligible, investigated, max_nodes, False,
-                                        overlap_skip))
+                      else guard_reason or _skip_reason(node, eligible, investigated, max_nodes,
+                                                        False, overlap_skip))
             skipped.append({"path": node.get("path"), "method": node.get("method", "GET"),
                             "reason": reason})
             continue
@@ -812,12 +843,15 @@ async def investigate_worklist(
                                  "error": repr(e), "precondition_findings": len(precond_findings),
                                  "findings_detail": list(node_findings)})
                 continue
+            if iterative_guard is not None:
+                iterative_guard.record(node, specialty, agent_stop, agent_findings)
             node_findings.extend(agent_findings)
 
         if not do_agent and not precond_findings:
             skipped.append({"path": node.get("path"), "method": node.get("method", "GET"),
-                            "reason": _skip_reason(node, eligible, investigated, max_nodes,
-                                                   policy_blocked_leg, overlap_skip)})
+                            "reason": (None if policy_blocked_leg else guard_reason)
+                            or _skip_reason(node, eligible, investigated, max_nodes,
+                                            policy_blocked_leg, overlap_skip)})
             continue  # a shape-scan that confirmed nothing -- don't record an empty outcome
 
         if node_findings:
@@ -868,6 +902,12 @@ async def investigate_worklist(
             if stop_on_confirm and any(f.get("confirmed") for f in node_findings):
                 break
             continue
+        if iterative_guard is not None:
+            why = iterative_guard.block_reason(node, specialty, _guard_url(node))
+            if why is not None:
+                iterative_guard.note_blocked(why)
+                skipped.append(dict(entry, reason=why))
+                continue
         if deadline is not None and time.monotonic() >= deadline:
             skipped.append(dict(entry, reason=SKIP_TIME_BUDGET))
             continue
@@ -881,6 +921,8 @@ async def investigate_worklist(
             outcomes.append({"path": node.get("path"), "specialty": specialty,
                              "error": repr(e), "precondition_findings": 0, "findings_detail": []})
             continue
+        if iterative_guard is not None:
+            iterative_guard.record(node, specialty, agent_stop, node_findings)
         if node_findings:
             state.ingest_findings(exchange.url, exchange.method, node_findings)
         outcomes.append({
@@ -908,9 +950,11 @@ async def investigate_worklist(
              "%d node(s) skipped (of %d eligible)",
              base_url, investigated, precondition_run, len(skipped), eligible_count)
     if summary_out is not None:
+        from harness.late_hours import NEXT_ACTIONS as _late_hours_actions
         by_reason: dict[str, int] = {}
         for s in skipped:
             s.setdefault("next_action", {
+                **_late_hours_actions,
                 "missing_template": "Capture the actual request and response",
                 "no_applicable_hypothesis": "Inspect deterministic coverage or add a supported check",
                 "budget_exhausted": "Resume with additional budget",
