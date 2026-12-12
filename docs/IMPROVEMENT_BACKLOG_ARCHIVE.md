@@ -5808,7 +5808,7 @@ Non-negotiables apply:
 - `full` must be green before close.
 - Nothing may be specific to Juice Shop.
 
-### [ ] R13-1 — Structured proofs for the browser, WebSocket and token-expiry legs  ★
+### [x] R13-1 — Structured proofs for the browser, WebSocket and token-expiry legs  ★
 - **Domain:** Issue accounting / validators · **Effort:** M · **Depends on:** none ·
   **Mode:** LOOP (offline).
 - **Evidence (VERIFIED):**
@@ -5841,6 +5841,34 @@ Non-negotiables apply:
   - Negative control: a browser_xss result with no observed execution stays a candidate.
   - One token without `exp` seen on 10 routes is one root cause; two tokens with different
     claim sets are two.
+- **Result (VERIFIED offline, DONE 183284ae):**
+  - (a) The browser driver's visits carried no run artifact id (checked: only
+    `execute_browser_step` recorded one). `harness/tool_artifacts.py` records a tool exchange
+    through that same path (ExchangeArtifact, redacted blobs, a case-bound ledger event; no
+    id outside a run with a case). `validators/browser_proof.py`: on a confirmation,
+    browser_xss and dom_xss name the attack load, the captured URL's load (baseline) and the
+    attack URL with a benign value (control). A control that also shows the product withdraws
+    the confirmation (inconclusive).
+  - (b) websocket_validator names the forged-Origin handshake (attack), the same-origin
+    handshake (baseline) and the same-origin handshake with Sec-WebSocket-Version 99
+    (control); a control that upgrades too withdraws the confirmation.
+  - Traffic: the two extra loads or handshakes are sent only after a confirmation, through the
+    same scope, gate, budget and throttle. A run that confirms nothing sends nothing more.
+  - (c) `_check_token_expiry` records the captured exchange that holds the token as an
+    OBSERVATION (it sends nothing; JWT values scrubbed) and names it as its one artifact.
+    `assessment_health.OBSERVATION_PROOF_CHECKS` admits that one-artifact shape for
+    auth_sequence's token_expiry check only. Its proof names a token shape (issuer and claim
+    names, hashed); accounting groups it per shape, and `issues.root_cause_key` adds the shape
+    to session_expiry's key. A token only a run identity holds still names no artifact: candidate.
+  - (d) Every other validator keeps the three-artifact rule (tested: a one-artifact proof of
+    another validator stays a candidate).
+  - Tests: `harness/test_r13_structured_proofs.py` (14, through `_validate_findings` in an
+    entered run, stored resolver): browser_xss and dom_xss counted; no observed execution and
+    a control that shows the product are not; no case names no ids; WebSocket counted, origin
+    check and upgrade-anything controls not; one token on 10 routes is 1 root cause and 1
+    group, two claim sets are 2. Smoke 242 OK, precondition 74 OK, 78 touched modules OK.
+  - Not verified live. In r13's store, 8 of the 28 session_expiry proofs read a run identity's
+    header (these would stay candidates); 16 read the captured request, 4 a `setupToken`.
 
 ### [ ] R13-2 — Spend the last hours where they can still confirm something
 - **Domain:** Scheduling / yield · **Effort:** M · **Depends on:** R13-6 (a) ·
@@ -5886,7 +5914,7 @@ Non-negotiables apply:
     kept.
   - Live: next run's losses are at most r11's 10.
 
-### [ ] R13-4 — Resolve path-only finding URLs before building routes and root causes
+### [x] R13-4 — Resolve path-only finding URLs before building routes and root causes
 - **Domain:** Issue accounting · **Effort:** S · **Depends on:** none · **Mode:** LOOP (offline).
 - **Evidence (VERIFIED):** `assessment_health.py:451-455` builds a proof instance's route from
   `urlsplit(finding url)`. A path-only URL gives origin `://` and route `:///Metrics`.
@@ -5899,6 +5927,13 @@ Non-negotiables apply:
 - **Acceptance criteria:**
   - A path-only finding and a full-URL finding for the same metrics route give one root cause.
   - Negative control: the same path on two hosts stays two.
+- **Result (VERIFIED offline, DONE 183284ae):** the collection point is the engagement
+  result's findings (`orchestrator_chain_finish`, which filed an endpoint finding's url as
+  `ep.path`). `collect_result_findings` resolves a path-only URL there against the run's
+  `base_url` origin (`evidence.absolute_finding_url`); a URL naming a host is unchanged.
+  Tests in `harness/test_r13_structured_proofs.py`: two resolved proofs (`/Metrics` filed
+  path-only, `/metrics` full) give 1 root cause; with no origin (defect injection) 2; the same
+  path on two hosts stays 2.
 
 ### [ ] R13-5 — Give the next live kit the owner-approved write legs  [OWNER/LIVE]
 - **Domain:** Live-run kit · **Effort:** S · **Depends on:** owner confirmation ·
