@@ -428,8 +428,10 @@ guarantees structural, so they no longer depend on every caller remembering a co
 - **Environment.** Python 3.13.18 in a fresh virtual environment with `pip install -e ".[dev]"`. This
   succeeded; CURRENT_STATE lists a clean-venv `.[dev]` install as never verified, and this was on 3.13, not
   the 3.14 CI uses. The Java code was not built in this review.
-- **Full unittest tier.** `python -m unittest discover -t . -s harness -p "test_*.py"` — still running when this file was first committed; the result is added
-  in a follow-up commit. The smoke, native and evaluation tiers were not run separately.
+- **Full unittest tier.** `python -m unittest discover -t . -s harness -p "test_*.py"` — **exit 0: 7,593 tests,
+  OK, 8 skipped, in 2,572 s (about 43 min)** on Python 3.13.18. The run printed an 18 MB log, mostly
+  INFO lines from loopback legs, plus unclosed-socket `ResourceWarning`s: both make failures harder to
+  find (see #18 and #19). The smoke, native and evaluation tiers were not run separately.
 - **Import graph and cycles.** An AST import graph over `harness/` with Tarjan's strongly connected
   components.
 - **Function size and complexity.** An AST walk counting branch points (cyclomatic complexity).

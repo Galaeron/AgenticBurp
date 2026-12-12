@@ -18,6 +18,6 @@ Still open from the previous session (owner):
 - Check main's CI on #36's merge commit (full suite and `dependency-audit-blocking`).
 - Before 2027-01-31: drop or renew the tornado entries in `.github/pip-audit-allowlist.toml`.
 
-Verification this session: Python 3.13.18 in a fresh venv; `pip install -e ".[dev]"` succeeded. The full
-unittest tier was still running at the first commit; its result comes in a follow-up commit. Not run: smoke/native/evaluation tiers as
+Verification this session: Python 3.13.18 in a fresh venv; `pip install -e ".[dev]"` succeeded. Full unittest
+tier (`unittest discover -t . -s harness`): exit 0, 7,593 tests OK, 8 skipped, 2,572 s. Not run: smoke/native/evaluation tiers as
 `harness.suite`, Java, live runs.
