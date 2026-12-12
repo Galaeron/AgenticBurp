@@ -138,10 +138,15 @@ class _Store(BaseHTTPRequestHandler):
         refused = self.rules(coll, data, objs, oid)
         if refused:
             return self.reply(*refused)
+        self.server.updates += 1
+        if "drop_restore" in self.server.modes and self.server.updates == 3:
+            return self.reply(200, {"status": "success", "data": self.public(coll, objs[oid])})
         if self.command == "PUT":
             objs[oid] = {**data, "id": oid}
         else:
             objs[oid].update(data)
+        if "bystander" in self.server.modes and self.server.updates == 3:
+            objs[oid]["name"] = "renamed elsewhere"   # another writer, between restore and read-back
         return self.reply(200, {"status": "success", "data": self.public(coll, objs[oid])})
 
     do_PUT = do_PATCH = update
@@ -162,7 +167,7 @@ _RESTORE_ROUTES = ["DELETE /api/items/{id}", "DELETE /api/notes/{id}", "DELETE /
 class _Fixture(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _Store)
-        self.server.data, self.server.next_id = _seed(), 100
+        self.server.data, self.server.next_id, self.server.updates = _seed(), 100, 0
         self.server.owners = {("lists", 1): "Bearer a", ("lists", 2): "Bearer b",
                               ("items", 10): "Bearer a"}
         self.server.modes, self.server.received, self.server.bodies = set(), [], []
@@ -324,6 +329,49 @@ class BusinessRuleTamperTests(_Fixture):
         self.assertEqual(result.status, "skipped", result.summary)
         self.assertIn("discount-code", result.summary)
         self.assertEqual(self.writes(), [])
+
+
+class RestoreReadBackTests(_Fixture):
+    """R13-7: a restore is judged on the field it restored. The update tamper sends
+    three PUTs (control, tamper, restore); the store acts on the third."""
+    _BODY = {"listId": 1, "name": "seed", "quantity": 3}
+
+    def write_entries(self, run):
+        return [e for e in run.change_log.entries() if e["capability"] == "write_integrity"
+                and e["restore_status"] != "restore_send"]
+
+    async def test_another_field_changed_after_the_restore_is_named_not_failed(self):
+        self.server.modes.add("bystander")
+        result, run = await self.dispatch("business_rule_tamper", "/api/items/10", self._BODY, method="PUT")
+        self.assertEqual(result.status, "confirmed", result.summary)
+        self.assertIn("this leg did not change them): name.", result.summary)
+        self.assertIn("restore_succeeded=true; restored_field=quantity:3 (snapshot 3, verified); "
+                      "fields_differ=name", result.evidence)
+        self.assertEqual(self.server.data["items"][10]["quantity"], 3)
+        entries = self.write_entries(run)
+        self.assertEqual({e["restore_status"] for e in entries}, {"restored"}, entries)
+        self.assertTrue(all("fields_differ=name" in e["restore_detail"] for e in entries), entries)
+        self.assertEqual(run.change_log.failed_restores(), [])
+
+    async def test_a_restore_that_leaves_the_restored_field_wrong_still_fails(self):
+        self.server.modes.add("drop_restore")
+        with self.assertLogs("harness.validators.write_integrity_validator", "ERROR"):
+            result, run = await self.dispatch("business_rule_tamper", "/api/items/10", self._BODY,
+                                              method="PUT")
+        self.assertEqual(result.status, "error", result.summary)
+        self.assertTrue(result.summary.startswith("RESTORE FAILED"), result.summary)
+        self.assertIn("restored_field=quantity:-1 (snapshot 3, NOT verified); fields_differ=quantity",
+                      result.summary)
+        failed = run.change_log.failed_restores()
+        self.assertTrue(failed and all("fields_differ=quantity" in e["restore_detail"] for e in failed),
+                        failed)
+
+    async def test_an_untouched_read_back_names_no_field(self):
+        result, run = await self.dispatch("business_rule_tamper", "/api/items/10", self._BODY, method="PUT")
+        self.assertEqual(result.status, "confirmed", result.summary)
+        self.assertNotIn("Other fields", result.summary)
+        self.assertIn("fields_differ=-", result.evidence)
+        self.assert_store_restored()
 
 
 class MassAssignmentCreateTests(_Fixture):

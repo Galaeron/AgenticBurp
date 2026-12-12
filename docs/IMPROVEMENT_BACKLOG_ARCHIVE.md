@@ -5885,6 +5885,21 @@ Non-negotiables apply:
   - A test pins the iterative step prompt under a bound after K steps, with the newest steps
     kept.
   - Live: next run's losses are at most r11's 10.
+- **Progress (67ea3616, offline half; the live criterion is open):**
+  - Which steps run long (SUPPORTED, r13 `llama-server.log`, 5,286 calls): prompt growth,
+    not a free-form reply. 219 replies hit a cap (182 at 2,048, 37 at 4,096). Their prompts
+    had a median of 5,622 tokens (others 3,608). The cap rate was 0.2% under 3,000 prompt
+    tokens, 0.8% at 3,000-4,500, 11.6% at 4,500-6,000 and 15.4% at 6,000-8,000.
+  - What grows (VERIFIED): TOK-3 already bounds the step history. The PRIOR ATTEMPTS block
+    was bounded only by count, 25 lines of up to about 360 characters each. On a long URL
+    it took the prompt from 3,442 tokens at step 8 to 6,000 at step 30.
+  - Change: `harness/iterative_prompt.py` adds a 2,400-character budget to that block, the
+    newest lines kept (the newest always shown); the header says how many are shown. The
+    same run's step-30 prompt is 3,589 tokens. `max_output_tokens` and
+    `_CAPPED_RETRY_FACTOR` are unchanged.
+  - Tests: `harness/test_iterative_prompt.py` (the step-30 prompt is at most 4,000 tokens with
+    a contiguous newest run of attempts; with the budget lifted it breaks the bound; a
+    3-step history is byte-identical with and without the budget).
 
 ### [ ] R13-4 — Resolve path-only finding URLs before building routes and root causes
 - **Domain:** Issue accounting · **Effort:** S · **Depends on:** none · **Mode:** LOOP (offline).
@@ -5954,7 +5969,7 @@ Non-negotiables apply:
     repeats and unfit specialties, not routing.
   - (c) eleven proposals in the note; none filed yet.
 
-### [ ] R13-7 — Name the differing fields when a write_integrity restore does not verify
+### [x] R13-7 — Name the differing fields when a write_integrity restore does not verify
 - **Domain:** Write safety / reporting · **Effort:** S · **Depends on:** none ·
   **Mode:** LOOP (offline).
 - **Evidence (SUPPORTED, r13):** the leg confirmed an anonymous price write on
@@ -5975,6 +5990,26 @@ Non-negotiables apply:
   - Fixture: an unrelated field changes between the restore and the read-back. The message
     names that field and the restored field verifies.
   - Negative control: the restored field still differs, which gives RESTORE FAILED.
+- **Result (VERIFIED offline, DONE 67ea3616):**
+  - `write_integrity_support._restore_check` judges a restore on the field it restored
+    (case- and separator-insensitive, numeric-equal) and lists every stable top-level field
+    that differs from the snapshot. All three update restores use it: business_rule_tamper,
+    forged authorship on update, unauthorized_update.
+  - The evidence and the `run_handoff` restore detail carry
+    `restored_field=<key>:<read-back> (snapshot <value>, verified|NOT verified);
+    fields_differ=<fields>`. A verified restore with other differing fields says so in the
+    summary ("Other fields read back differently ... : name."); it is not a failure.
+    RESTORE FAILED stays when the restored field itself is wrong.
+  - Tests: `test_write_integrity.RestoreReadBackTests` (3: another writer renames the item
+    after the restore, confirmed and named; the restore PUT is dropped, RESTORE FAILED with
+    `fields_differ=quantity`; an untouched read-back names nothing) and
+    `test_write_integrity_update` `bystander` (unauthorized_update, `description` named).
+  - r13 cause (SUPPORTED, read-only look at the run's evidence blobs): other legs, sqlmap
+    among them, were writing `/api/Products/1` at the same seconds. The leg's snapshot
+    already held another leg's `name` (`../../../../etc/passwd`); another leg then put the
+    name back, so the read-back's `name` differed while `price` read 1.99.
+  - Not fixed here: the snapshot can capture another leg's in-flight write, and the restore
+    then writes it back. Serialising writes per object across legs is a separate item.
 
 **Considered, not filed:**
 - sqlmap on the captcha routes (3,288 injection requests, about 18 active minutes) and
