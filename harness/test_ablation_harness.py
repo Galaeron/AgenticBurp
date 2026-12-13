@@ -515,5 +515,128 @@ class MetricsTableTests(_TempStoreCase):
         self.assertIn("needs runner impl", table)  # E, and only E
 
 
+# ---------------------------------------------------------------------------
+# Refactor item 13: the live CLI path -- per-run state isolation, forced-passive
+# config, corpus loading and per-agent attribution.
+# ---------------------------------------------------------------------------
+class _PromptRecordingStub(_StubOllama):
+    def __init__(self):
+        self.user_prompts: list[str] = []
+
+    async def chat_json_metered(self, model, system_prompt, user_prompt, temperature=0.1):
+        if _SQLI_ANCHOR in system_prompt:
+            self.user_prompts.append(user_prompt)
+        return await super().chat_json_metered(model, system_prompt, user_prompt, temperature)
+
+
+class RunIsolationTests(_TempStoreCase):
+    """Two runs of one variant over the same exchange. With isolation (the
+    default) the second run's sqli prompt is built from the exchange alone;
+    sharing the process-wide state (negative control) feeds it the findings
+    the first run stored, so the runs are not independent."""
+
+    _PRIOR = "PRIOR FINDINGS ON THIS HOST"
+
+    def _second_run_prompts(self, host: str, **runner_kw) -> tuple[list[str], list[str]]:
+        stubs: list[_PromptRecordingStub] = []
+
+        def factory():
+            stubs.append(_PromptRecordingStub())
+            return stubs[-1]
+        runner = ah.orchestrator_variant_runner(model_stub_factory=factory, **runner_kw)
+        cfg = _variant("A").config_transform(_config_scoped(host))
+        # Two URLs on one host: within a run the second exchange may see the
+        # first's findings (intended); the first exchange of a run must not.
+        other = dict(_sqli_exchange(host), url=f"http://{host}/api/orders?id=1'", label="sqli_2")
+        exchanges = [_sqli_exchange(host), other]
+        first = runner(_variant("A"), cfg, exchanges)
+        runner(_variant("A"), cfg, exchanges)
+        self.assertGreaterEqual(first.tp, 1)
+        return stubs[0].user_prompts, stubs[1].user_prompts
+
+    def test_each_run_starts_from_its_own_input(self):
+        first, second = self._second_run_prompts(f"iso-on.{_ROOT_HOST}")
+        self.assertTrue(first and second)
+        self.assertNotIn(self._PRIOR, first[0])
+        self.assertNotIn(self._PRIOR, second[0])
+
+    def test_control_shared_state_leaks_prior_findings_into_the_next_run(self):
+        first, second = self._second_run_prompts(f"iso-off.{_ROOT_HOST}", isolate_state=False)
+        self.assertNotIn(self._PRIOR, first[0])
+        self.assertIn(self._PRIOR, second[0])     # run 1's finding on the other URL
+
+    def test_isolation_restores_the_global_state(self):
+        from harness import cache, store
+        before = (store._DB_PATH, cache._cache)
+        with ah.isolated_state() as tmp:
+            self.assertNotEqual(store._DB_PATH, before[0])
+            self.assertTrue(str(store._DB_PATH).startswith(str(tmp)))
+        self.assertEqual((store._DB_PATH, cache._cache), before)
+
+    def test_per_label_attribution_and_errors_recorded(self):
+        host = f"attr.{_ROOT_HOST}"
+        runner = ah.orchestrator_variant_runner(model_stub_factory=_StubOllama)
+        m = runner(_variant("B"), _variant("B").config_transform(_config_scoped(host)),
+                   [_sqli_exchange(host), _benign_exchange(host)])
+        row = m.per_label["sqli_shape"]
+        self.assertEqual(row["agents"], {"sqli": ["sql_injection"]})
+        self.assertEqual(row["dispatched"], ["sqli"])
+        self.assertEqual(row["agent_errors"], {})
+        self.assertGreaterEqual(row["seconds"], 0)
+        self.assertEqual(sorted(m.per_label), ["benign", "sqli_shape"])
+
+
+class PassiveConfigTests(unittest.TestCase):
+    _corpus = [{"url": "http://127.0.0.1:5001/api/x"}, {"url": "http://127.0.0.1:5001/y"}]
+
+    def test_overlay_cannot_turn_an_active_key_back_on(self):
+        overlay = {"validators": {"active_enabled": True, "allow_mutating_replay": True},
+                   "autonomous_discovery": {"enabled": True},
+                   "ollama": {"base_url": "http://127.0.0.1:8089"}}
+        cfg = ah.passive_config(_base_config(), overlay, self._corpus)
+        self.assertEqual(ah.passive_problems(cfg), [])
+        self.assertFalse(cfg["validators"]["active_enabled"])
+        self.assertEqual(cfg["ollama"]["base_url"], "http://127.0.0.1:8089")   # overlay kept
+        self.assertEqual(cfg["server"]["allowed_hosts"], ["127.0.0.1:5001"])
+
+    def test_control_passive_problems_flags_an_active_config(self):
+        cfg = _base_config()
+        cfg["validators"]["active_enabled"] = True
+        self.assertIn("validators.active_enabled=True", ah.passive_problems(cfg))
+
+    def test_cli_refuses_nothing_when_passive_and_base_is_not_mutated(self):
+        base = _base_config()
+        snapshot = copy.deepcopy(base)
+        ah.passive_config(base, {"validators": {"active_enabled": True}}, self._corpus)
+        self.assertEqual(base, snapshot)
+
+
+class CorpusAndAttributionTests(unittest.TestCase):
+    def test_load_capture_corpus_keeps_scored_and_negative_labels(self):
+        import json
+        rows = [{"label": l, "url": "http://h/x", "method": "GET"} for l in
+                ("setup: alice login", "TP1: SQLi", "TP8: race", "TN2: safe", "TP3: IDOR")]
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "c.json"
+            path.write_text(json.dumps(rows), encoding="utf-8")
+            got = ah.load_capture_corpus(path, {"TP1": "A03:Injection", "TP3": "A01:Broken-Access-Control"})
+        self.assertEqual([e["label"] for e in got], ["TP1", "TN2", "TP3"])
+
+    def test_attribution_counts_unique_tp_and_fp(self):
+        truth = {"TP1": "A03:Injection"}
+        run = RunMetrics(per_label={
+            "TP1": {"agents": {"sqli": ["sql_injection"], "xss": ["reflected xss"],
+                               "cors": ["cors misconfiguration"]}, "agent_errors": {}},
+            "TN1": {"agents": {"cors": ["cors misconfiguration"]}, "agent_errors": {"jwt": "boom"}},
+        })
+        att = ah.per_agent_attribution([ah.VariantResult(_variant("A"), [run])], truth)
+        self.assertEqual(att["sqli"]["A"], {"tp": 1, "unique_tp": 0, "fp": 0, "errors": 0})
+        self.assertEqual(att["cors"]["A"]["fp"], 2)
+        self.assertEqual(att["jwt"]["A"]["errors"], 1)
+        run.per_label["TP1"]["agents"].pop("xss")
+        att = ah.per_agent_attribution([ah.VariantResult(_variant("A"), [run])], truth)
+        self.assertEqual(att["sqli"]["A"]["unique_tp"], 1)
+
+
 if __name__ == "__main__":
     unittest.main()
