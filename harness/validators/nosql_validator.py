@@ -46,6 +46,7 @@ from harness.feature_workflow import extract_forms
 from harness.models import Finding, HttpExchange
 from .routing import LabelRule
 from .base import ValidationResult, Validator
+from .readiness import Refusal
 from .injection_targets import (
     BODY, PARTIAL_COVERAGE, QUERY, coverage_note, guessed_body, param_targets,
     replay_headers, select_targets, tested_inputs)
@@ -255,6 +256,22 @@ def boolean_families(value: str) -> list[tuple[str, tuple[str, str, str, str]]]:
 
 class NosqlValidator(Validator):
     name = "nosql"
+    polling_excluded = True
+
+    @classmethod
+    def readiness(cls, q):
+        if _login_boundary(q.exchange):
+            q.mechanism = "nosql.login_operator"
+        elif operator_targets(q.exchange) or path_id_segments(q.exchange):
+            # r7: the finding's own request, one parameter at a time.
+            q.mechanism = "nosql.operator_differential"
+        else:
+            return Refusal("needs_prerequisite", "missing_parameter",
+                           "a captured query or body parameter is required")
+        if q.method not in {"GET", "HEAD"} and q.writes_refused_by_run:
+            return Refusal("policy_denied", "mutating_policy_denied",
+                           "this procedure needs explicit mutating replay permission")
+        return None
     # Engagement-path labels this leg confirms (validators/routing.py).
     engagement_labels = LabelRule(phrases=("nosql", "mongodb injection", "mongo injection"))
     finding_classes = {"nosql", "nosql injection", "mongodb injection"}

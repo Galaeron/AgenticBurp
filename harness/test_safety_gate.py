@@ -531,6 +531,11 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             # gate-routed transport (send_creds), charged to the check's mutating
             # ceiling; it holds no raw client.
             "password_change_validator.py",
+            # readiness.py (refactor item 5): ReadinessQuery.method upper-cases the
+            # captured method once for the classes' readiness shape comparisons
+            # (capability_for_check performs no I/O). The module holds no client,
+            # gate call or transport, so the method is never sent from there.
+            "readiness.py",
         }
 
         violations = []

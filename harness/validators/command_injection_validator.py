@@ -79,6 +79,7 @@ async def _wait_for_any(collab, tokens: list[str], timeout: float) -> str | None
 
 class CommandInjectionValidator(Validator):
     name = "command_injection"
+    polling_excluded = True
     # Engagement-path labels this leg confirms (validators/routing.py).
     engagement_labels = LabelRule(phrases=("command",), exact=frozenset({
         "rce", "remote code execution", "code injection", "shell injection"}))
@@ -149,7 +150,7 @@ class CommandInjectionValidator(Validator):
                 return SentAnswer(("ok", outcome.body or ""), outcome.artifact_id)
             try:
                 await global_throttle.acquire()
-                async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+                async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
                                             follow_redirects=False, verify=False) as client:
                     resp = await client.request(method, url, headers=headers or None,
                                                 content=body or None)

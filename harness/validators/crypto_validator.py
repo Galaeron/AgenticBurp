@@ -22,9 +22,10 @@ import ssl
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 from .base import Validator, ValidationResult
+from .readiness import Refusal
 from .send_failures import SendFailures
 
 if TYPE_CHECKING:
@@ -67,6 +68,20 @@ class CryptoValidator(Validator):
     """
 
     name = "crypto_validator"
+    unbound_checks = {"WSTG-CONF-07": "HTTP absence does not prove HTTPS HSTS policy"}
+
+    @classmethod
+    def check_precondition(cls, q):
+        plain_http = q.exchange is not None and urlsplit(q.exchange.url).scheme == "http"
+        if q.check_id == "WSTG-CRYP-01":
+            if plain_http:
+                return Refusal("unsupported", "protocol_inapplicable", "no TLS surface on this HTTP target")
+            return Refusal("unsupported", "check_adapter_missing", "no TLS configuration adapter is bound")
+        if q.check_id == "WSTG-CONF-07" and plain_http:
+            # RFC 6797 8.1: a browser ignores Strict-Transport-Security over plain HTTP.
+            return Refusal("unsupported", "protocol_inapplicable",
+                           "HSTS applies to HTTPS responses; this target is plain HTTP")
+        return super().check_precondition(q)
     finding_classes = {"crypto", "cryptography", "weak crypto", "weak_crypto", "tls", "ssl"}
     active = True
 

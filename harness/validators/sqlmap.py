@@ -51,6 +51,7 @@ class SqlmapValidator(Validator):
     No model-generated command line or URL is ever executed.
     """
     name = "sqlmap"
+    polling_excluded = True
     # Engagement-path labels this leg confirms (validators/routing.py).
     engagement_labels = LabelRule(phrases=("sqli", "sql injection", "sql_injection"), excludes=("nosql",))
     finding_classes = {"sqli", "sql injection"}
@@ -842,7 +843,7 @@ class SqlmapValidator(Validator):
                     raise httpx.TransportError(answer.error or answer.outcome)
                 return answer.to_httpx_response(method, url)
             from harness.safety_gate import GatedAsyncClient
-            async with GatedAsyncClient(get_default_gate(), self.name,
+            async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context,
                                         timeout=10, follow_redirects=False) as client:
                 return await client.request(method, url, headers=headers, content=probe_body or None)
 

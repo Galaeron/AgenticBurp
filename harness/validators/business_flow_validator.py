@@ -67,6 +67,7 @@ from urllib.parse import quote, urlsplit, urlunsplit
 
 from harness.models import Finding, HttpExchange
 from .base import Validator, ValidationResult
+from .readiness import Refusal, needs_writes
 from .client_trust_validator import _discounts, _flat, _flatten, _json
 from .cross_identity_validator import _auth_signature, _object_lock
 # ARC-9: these helpers moved verbatim into sibling modules. The names below are what this
@@ -111,6 +112,24 @@ def kind_for(vulnerability_class: str, exchange: HttpExchange) -> str | None:
 
 class BusinessFlowValidator(Validator):
     name = "business_flow"
+
+    @classmethod
+    def readiness(cls, q):
+        if q.method not in {"POST", "PUT", "PATCH"}:
+            return Refusal("unsupported", "unsupported_method",
+                           "a business flow replays a captured POST/PUT/PATCH write")
+        kind = kind_for(q.finding_class, q.exchange)
+        if kind is None:
+            return Refusal("unsupported", "no_flow_shape",
+                           "the capture has no checkout, coupon or 2FA-disable shape for this check")
+        refusal = needs_writes(q, "business flows require explicit mutating replay permission")
+        if refusal is not None:
+            return refusal
+        if "business_flow" not in (q.gate_config.mutating_ceiling_by_check or {}):
+            return Refusal("policy_denied", "mutating_ceiling_missing",
+                           "business flows need an explicit mutating_ceiling_by_check.business_flow")
+        q.mechanism = "business_flow." + kind
+        return None
     finding_classes = FINDING_CLASSES
     active = True
     mechanism_version = "1"

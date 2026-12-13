@@ -36,6 +36,7 @@ import httpx
 from harness import security
 
 from .base import Validator, ValidationResult, header_fingerprint
+from .readiness import Refusal
 
 if TYPE_CHECKING:
     from harness.models import Finding, HttpExchange
@@ -152,6 +153,19 @@ class CspValidator(Validator):
     """Validator for CSP weaknesses and clickjacking exposure."""
 
     name = "csp_validator"
+    header_audit = True
+
+    @classmethod
+    def readiness(cls, q):
+        content_type = next((str(v).lower() for k, v in q.exchange.response_headers.items()
+                             if k.lower() == "content-type"), "")
+        if not content_type:
+            return Refusal("needs_prerequisite", "missing_response_media_type",
+                           "observed response media type is required")
+        if "html" not in content_type:
+            return Refusal("unsupported", "non_html_response",
+                           "this CSP procedure requires an HTML response")
+        return None
     finding_classes = {"csp", "content security policy", "content_security_policy", "clickjacking"}
     # The universal header audit evaluates each class listed here from one fetch
     # (CspValidator.audit), not whichever finding class a set iteration yields first,

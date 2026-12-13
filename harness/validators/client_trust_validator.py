@@ -54,6 +54,7 @@ from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .routing import LabelRule
 from .base import Validator, ValidationResult
+from .readiness import Refusal, needs_writes
 from .injection_targets import replay_headers
 
 # Fields whose value the SERVER should own; a client-supplied one is the bug.
@@ -474,6 +475,22 @@ class _Obs:
 
 class ClientTrustValidator(Validator):
     name = "client_trust"
+
+    @classmethod
+    def readiness(cls, q):
+        # WG-2 item 5: the tamper is a write and a granted plan/membership may
+        # have no undo, so the drive needs explicit mutating permission too.
+        if q.method not in {"POST", "PUT", "PATCH"}:
+            return Refusal("unsupported", "unsupported_method",
+                           "client-trust tampers a captured POST/PUT/PATCH write")
+        if not has_trust_shape(q.exchange):
+            return Refusal("unsupported", "no_trust_field",
+                           "the captured body has no server-owned field to tamper")
+        refusal = needs_writes(q, "client-trust tampers require explicit mutating replay permission")
+        if refusal is not None:
+            return refusal
+        q.mechanism = "client_trust.tamper"
+        return None
     # Engagement-path labels this leg confirms (validators/routing.py).
     engagement_labels = LabelRule(phrases=("client_trust", "business", "client-side", "price",
                                            "excessive trust", "logic_flaw"))
@@ -557,7 +574,7 @@ class ClientTrustValidator(Validator):
         refresh_failures: list[str] = []
         refused, errors = "", []
         try:
-            async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+            async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=True, verify=False) as client:
                 tampered = dict(fields)
                 tampered[vkey] = str(sentinel)
@@ -713,7 +730,7 @@ class ClientTrustValidator(Validator):
             return _authority_state(obj) if isinstance(obj, dict) else None
 
         try:
-            async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+            async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=True, verify=False) as client:
                 await write(client, dict(fields), ctl)
                 # A usable baseline: a payment control the server refuses (the legitimate

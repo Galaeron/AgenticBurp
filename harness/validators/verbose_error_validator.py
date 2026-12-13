@@ -73,6 +73,7 @@ class VerboseErrorValidator(Validator):
     in captured HTTP responses."""
 
     name = "verbose_error_validator"
+    header_audit = True
     finding_classes = {
         "verbose_error", "stack_trace", "debug_info", "information_disclosure",
         "error_disclosure", "debug_mode",

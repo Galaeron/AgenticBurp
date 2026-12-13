@@ -60,6 +60,7 @@ from urllib.parse import urlsplit
 
 from harness.models import Finding, HttpExchange
 from .base import ValidationResult, Validator
+from .readiness import Refusal, needs_writes
 from .cross_identity_validator import (
     _PRIVILEGED_ROLE,
     _auth_signature,
@@ -130,6 +131,26 @@ def _is_create(exchange: HttpExchange) -> bool:
 
 class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
     name = "write_integrity"
+    takes_ownership = True
+
+    @classmethod
+    def readiness(cls, q):
+        kind = kind_for(q.finding_class, q.exchange)
+        if q.method not in {"POST", "PUT", "PATCH"} or kind is None:
+            return Refusal("unsupported", "unsupported_method",
+                           "write checks need a captured JSON create or update")
+        if _json_object(q.exchange.request_body) is None:
+            return Refusal("needs_prerequisite", "missing_json_body",
+                           "a captured JSON object body is required")
+        if not _is_create(q.exchange) and kind not in (BUSINESS_RULE_TAMPER, FORGED_AUTHORSHIP,
+                                                       UNAUTHORIZED_UPDATE):
+            return Refusal("unsupported", "unsupported_method",
+                           "this write check needs a POST create to a collection")
+        refusal = needs_writes(q, "write checks require explicit mutating replay permission")
+        if refusal is not None:
+            return refusal
+        q.mechanism = "write_integrity." + kind
+        return None
     finding_classes = FINDING_CLASSES
     active = True
     mechanism_version = "1"

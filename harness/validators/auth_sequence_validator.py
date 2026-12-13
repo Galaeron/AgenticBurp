@@ -56,6 +56,7 @@ from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 from .routing import LabelRule
 from .base import Validator, ValidationResult
+from .readiness import Ready, Refusal
 # ARC-9: these helpers moved verbatim into sibling modules. The names below are what this
 # module's own code reads, or what callers import from it.
 from .auth_sequence_support import (
@@ -75,8 +76,90 @@ USER_ENUMERATION = re.compile(
     re.I)
 
 
+# Catalog checks whose leg replays a captured credential write (or, for
+# username enumeration, a GET lookup that takes the identifier in its query).
+_CREDENTIAL_CHECKS = frozenset({"WSTG-ATHN-07", "WSTG-SESS-03", "WSTG-IDNT-04",
+                                "WSTG-ATHN-11", "WSTG-SESS-06"})
+_REGISTRATION_WORDS = ("regist", "signup", "sign-up")
+_LOGIN_WORDS = ("login", "signin", "sign-in", "session")
+
+
+def _credential_check_readiness(q):
+    """Readiness of one _CREDENTIAL_CHECKS row on its capture (no I/O): a Refusal,
+    a Ready, or None. Sets q.mechanism / q.finding_class for the row's sub-check."""
+    fields, _kind = _parse_body(q.exchange)
+    password, user = _find_key(fields, _PASS_KEYS), _find_key(fields, _USER_KEYS)
+    path = q.path
+    if (q.check_id == "WSTG-IDNT-04" and q.method == "GET"
+            and _query_identifier(q.exchange) is not None):
+        # R11-8 (c): a GET lookup that takes the account identifier in its
+        # query (a recovery lookup). r11 never dispatched one: only a
+        # captured credential write passed this gate.
+        q.mechanism = "auth.account_lookup"
+        return Ready("identifier lookup")
+    if q.method not in {"POST", "PUT"}:
+        return Refusal("unsupported", "unsupported_method",
+                       "auth procedure needs a captured credential write")
+    if q.check_id == "WSTG-ATHN-07":
+        if not any(word in path for word in _REGISTRATION_WORDS):
+            return Refusal("unsupported", "unsupported_boundary",
+                           "weak-password procedure requires registration")
+        q.finding_class, q.mechanism = "weak_password_policy", "auth.weak_password_policy"
+    elif q.check_id == "WSTG-ATHN-11":
+        # WG-2 row: the MFA leg replays a step-1 login, never a registration.
+        if (any(word in path for word in _REGISTRATION_WORDS)
+                or not any(word in path for word in _LOGIN_WORDS + ("auth",))):
+            return Refusal("unsupported", "unsupported_boundary",
+                           "MFA procedure requires an observed login")
+        q.mechanism = "auth.mfa_bypass"
+    elif q.check_id == "WSTG-IDNT-04":
+        # WG-2 row: the enumeration leg swaps the captured username (the
+        # password is optional), so a capture without one must not spend budget.
+        q.mechanism = "auth.username_enumeration"
+        if not user or not str(fields.get(user) or "").strip():
+            return Refusal("needs_prerequisite", "missing_credentials",
+                           "a captured username/email field is required")
+    elif q.check_id == "WSTG-SESS-06":
+        # WG-3: the logout leg mints its own throwaway login from the
+        # captured one, so it needs that login, as session fixation does.
+        if not any(word in path for word in _LOGIN_WORDS):
+            return Refusal("unsupported", "unsupported_boundary",
+                           "logout invalidation requires an observed login")
+        q.mechanism = "auth.logout_invalidation"
+    else:
+        if not any(word in path for word in _LOGIN_WORDS):
+            return Refusal("unsupported", "unsupported_boundary",
+                           "session fixation requires an observed login")
+        q.finding_class, q.mechanism = "session_fixation", "auth.session_fixation"
+    if q.check_id != "WSTG-IDNT-04" and (not password or not user):
+        return Refusal("needs_prerequisite", "missing_credentials",
+                       "captured username/password fields are required")
+    return None
+
+
 class AuthSequenceValidator(Validator):
     name = "auth_sequence"
+    unbound_checks = {
+        "WSTG-ATHN-04": "generic authentication bypass has no exact bound procedure"}
+
+    @classmethod
+    def readiness(cls, q):
+        if q.check_id == "WSTG-SESS-07":
+            # R11-8 (b): decodes the session JWTs the run already holds; sends nothing,
+            # so it needs no mutating-replay permission, and no JWT means no case.
+            if not _session_jwts(q.exchange, q.run_context):
+                return Refusal("needs_prerequisite", "missing_credentials",
+                               "no session JWT in the capture or the run's identities")
+            q.mechanism = "auth.token_expiry"
+            return Ready("decode-only token expiry check")
+        if q.check_id in _CREDENTIAL_CHECKS:
+            verdict = _credential_check_readiness(q)
+            if verdict is not None:
+                return verdict
+        if q.writes_refused_by_run:
+            return Refusal("policy_denied", "mutating_policy_denied",
+                           "this procedure needs explicit mutating replay permission")
+        return None
     # Engagement-path labels this leg confirms (validators/routing.py).
     engagement_labels = LabelRule(
         phrases=("session fixation", "session_fixation", "weak password", "weak_password",

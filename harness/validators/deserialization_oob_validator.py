@@ -211,7 +211,7 @@ class DeserializationOobValidator(Validator):
                 sends += 1
                 try:
                     await global_throttle.acquire()
-                    async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+                    async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
                                                 follow_redirects=False, verify=False) as client:
                         await client.request(method, url, headers=headers or None,
                                              content=body or None)

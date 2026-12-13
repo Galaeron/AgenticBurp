@@ -155,7 +155,7 @@ class SsrfValidator(Validator):
             run = current_run_context()
             if run is not None:
                 return await self._send_in_run(run, method, url, headers, body, unsent, label)
-            async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+            async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 resp = await client.request(method, url, headers=headers or None,
                                             content=body or None)

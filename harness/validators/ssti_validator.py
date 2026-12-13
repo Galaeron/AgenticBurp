@@ -73,6 +73,7 @@ def _restore_succeeded(outcome) -> tuple[bool, str]:
 
 class SstiValidator(Validator):
     name = "ssti"
+    polling_excluded = True
     # Engagement-path labels this leg confirms (validators/routing.py).
     engagement_labels = LabelRule(phrases=("ssti", "template injection"))
     finding_classes = {"ssti", "template injection", "server-side template injection",
@@ -147,7 +148,7 @@ class SstiValidator(Validator):
                     capability=self.name, session_ref=session_ref,
                     case_ref=finding.finding_id or "", max_redirects=redirects)
             await global_throttle.acquire()
-            async with GatedAsyncClient(get_default_gate(), self.name,
+            async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context,
                                         timeout=self.timeout, follow_redirects=False,
                                         verify=False) as client:
                 resp = await client.request(send_method, send_url,

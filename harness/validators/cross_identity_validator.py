@@ -54,7 +54,6 @@ validators.active_enabled (it sends live requests), and scoped to
 server.allowed_hosts. Reads are GET-only; writes need the mutating gate.
 """
 from __future__ import annotations
-from harness import scope_lock
 import re
 import asyncio
 import json
@@ -66,12 +65,10 @@ from urllib.parse import urlparse, parse_qs
 
 log = logging.getLogger(__name__)
 
-
-from harness import access_control_gate
-from harness import identity_compare
-from harness import identity_headers
+from harness import access_control_gate, identity_compare, identity_headers, scope_lock
 from harness.models import Finding, HttpExchange
 from .base import Validator, ValidationResult
+from . import readiness_rules
 
 # A path segment that looks like an OBJECT IDENTIFIER (the thing an IDOR swaps):
 # all-digits (/orders/1), a long hex/uuid (/tickets/a1b2c3d4-...), or a long hash.
@@ -451,6 +448,8 @@ def _object_lock(url: str) -> asyncio.Lock:
 
 class CrossIdentityValidator(Validator):
     name = "cross_identity"
+    takes_ownership = True
+    readiness = classmethod(readiness_rules.cross_identity)
     active = True  # sends live requests; only runs when validators.active_enabled
 
     def __init__(self, allowed_hosts: list[str] | None = None,

@@ -207,6 +207,36 @@ class Validator(ABC):
     # result from another version is never reused.
     mechanism_version: str = "1"
     _bound_run = None
+    # Refactor item 5: what the registry reads from the class, never from its name.
+    # polling_excluded: the leg mutates a parameter or body (injection) or replays a
+    # state-changing request (CSRF), so an Engine.IO long-poll (framing, not input)
+    # is no target (volatile_params.is_polling_transport; planner's
+    # POLLING_EXCLUDED_CAPABILITIES is the planning-side list).
+    polling_excluded: bool = False
+    # header_audit: run on every captured exchange by the universal header audit.
+    header_audit: bool = False
+    # takes_ownership: the leg consults the declared-ownership ledger before it
+    # confirms (ValidatorRegistry.set_ownership injects it).
+    takes_ownership: bool = False
+    # unbound_checks: catalog check id -> why this class has no exact procedure for it.
+    unbound_checks: dict[str, str] = {}
+
+    @classmethod
+    def check_precondition(cls, q):
+        """Readiness before availability (the capture may be None): a Refusal or None.
+        See validators/readiness.py."""
+        reason = cls.unbound_checks.get(q.check_id)
+        if reason:
+            from .readiness import Refusal
+            return Refusal("unsupported", "check_adapter_missing", reason)
+        return None
+
+    @classmethod
+    def readiness(cls, q):
+        """The class's shape and permission gates for a catalog check on a capture:
+        a readiness.Refusal, a readiness.Ready, or None (no objection). Performs no
+        I/O; may set q.mechanism / q.finding_class."""
+        return None
 
     @property
     def run_context(self):

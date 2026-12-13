@@ -117,6 +117,7 @@ def _mutate_last_segment(url: str, value: str) -> str | None:
 
 class PathTraversalValidator(Validator):
     name = "path_traversal"
+    polling_excluded = True
     # Engagement-path labels this leg confirms (validators/routing.py).
     engagement_labels = LabelRule(phrases=("traversal", "lfi", "file inclusion"))
     finding_classes = {"path_traversal", "path traversal", "directory traversal",
@@ -303,7 +304,7 @@ class PathTraversalValidator(Validator):
                     text = outcome.body or ""
                 else:
                     await global_throttle.acquire()
-                    async with GatedAsyncClient(get_default_gate(), self.name,
+                    async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context,
                                                 timeout=self.timeout,
                                                 follow_redirects=False,
                                                 verify=False) as client:

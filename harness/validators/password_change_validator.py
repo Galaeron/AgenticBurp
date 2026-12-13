@@ -25,6 +25,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 from harness import scope_lock
 from harness.models import Finding, HttpExchange
 from .base import Validator, ValidationResult
+from .readiness import Ready, Refusal
 
 FINDING_CLASS = "session_after_password_change"
 
@@ -60,6 +61,22 @@ def _is_class(low: str) -> bool:
 
 class PasswordChangeSessionValidator(Validator):
     name = "password_change_session"
+
+    @classmethod
+    def readiness(cls, q):
+        if q.check_id != "AV-PWCHANGE-01":
+            return None
+        if change_shape(q.exchange) is None:
+            return Refusal("unsupported", "unsupported_boundary",
+                           "needs a captured change-password request")
+        gate = getattr(q.run_context, "gate", None)
+        if gate is None or not gate.config.allow_mutating_replay or \
+                gate.mutating_headroom(None, "password_change_session")[2] < 2:
+            return Refusal("policy_denied", "mutating_policy_denied",
+                           "the change and its restore need allow_mutating_replay and "
+                           "mutating_ceiling_by_check.password_change_session >= 2")
+        q.mechanism = "auth.password_change_session"
+        return Ready("password change with restore")
     finding_classes = {
         FINDING_CLASS, "session after password change", "token survives password change",
         "session survives password change", "session not revoked on password change",

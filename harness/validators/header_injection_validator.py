@@ -57,6 +57,7 @@ class HeaderInjectionValidator(Validator):
     """Validator for HTTP response header (CRLF) injection."""
 
     name = "header_injection_validator"
+    polling_excluded = True
     finding_classes = {"header_injection", "header injection", "crlf injection", "crlf_injection",
                         "response splitting", "smtp header injection", "email header injection"}
     active = True
