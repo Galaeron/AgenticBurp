@@ -90,6 +90,16 @@ batches. The IDs are the audit's; each line names the behaviour that changed.
 
 ### Build, supply chain and tests
 
+- REV-16a (review 2026-12-12): a `lint` CI job runs ruff 0.17.7 (syntax errors, undefined
+  names, unused redefinitions; rules in `pyproject.toml`). REV-16b: a per-function size and
+  complexity ratchet (`harness/function_complexity_baseline.json`, 118 functions).
+- REV-11: `burp-extension/src/test/resources/harness-openapi.json` is the committed API
+  contract. `harness/test_api_contract.py` fails on drift, and the Java `ApiContractTest`
+  requires every field of the Burp models to exist in the server's schemas.
+- REV-14: deleted the five unwired experimental modules `report_share`, `provider_trace`,
+  `mcp_adapter`, `fix_verifier` and `rag_retriever`, and the blind-test-kit's stale copy of
+  `harness/`. **Blind kit:** `harness_driver.py` now drives the installed `harness` package;
+  hand the tester a wheel (`pip wheel --no-deps -w dist .`) with the kit.
 - OPS-1: a blocking `pip-audit` job runs on pushes to `main` and `v*` tags, with a reviewed allowlist.
 - OPS-1 follow-up: `harness/requirements.lock` moves past the known vulnerabilities in cryptography
   (50.0.2, with pyOpenSSL 26.4.0), h2, msgpack, pyasn1, tornado (6.5.10), urllib3, urwid (4.0.13) and

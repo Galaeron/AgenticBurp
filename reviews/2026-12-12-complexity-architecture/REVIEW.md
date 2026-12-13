@@ -389,6 +389,45 @@ audit logger's claim.
 - Fix or remove pointers to untracked files.
 - Generate the module map in ARCHITECTURE.md from the import graph.
 
+## Status (updated 2026-12-13)
+
+Done on `claude/friendly-cerf-p0nleg`. Each commit message gives its own verification.
+
+| ID | Item | What landed |
+|---|---|---|
+| REV-1 | #1 | Per-validator `enabled` flags hold on the engagement legs path. The defect was confirmed by a caller test that failed before the fix. |
+| REV-8a | #8 (part) | The 43 inline `__import__` calls became top-level imports. |
+| REV-13a | #13 (part) | The dead 60-line copy of the routing prompt was deleted. |
+| REV-7a | #7 (first step) | `ValidatorRegistry` is imported lazily: `import harness.validators.base` loads 5 modules, not 89. |
+| REV-14a | #14 (part) | Five experimental modules were deleted (ARC-10). `work_queue` stays for #6 and `execution_planes` for #12. |
+| REV-14b | #14 (part) | The 19,900-line blind-kit fork was deleted. The kit's driver now runs the real package. |
+| REV-16a | #16 (part) | A `lint` CI job runs ruff with the rule sets the tree now passes. Seven undefined annotation names and two duplicate imports were fixed. |
+| REV-16b | #16, #3 | A per-function size and complexity ratchet, with a 118-function baseline. |
+| REV-11 | #11 | The OpenAPI document is committed; a Python drift test and a Java `ApiContractTest` guard it. |
+
+Open, as separate batches (AGENTS.md: one batch per session):
+
+- **Ready to start**
+  - #2 one verdict model;
+  - #5 validator specs;
+  - #9 test seams;
+  - #17 persistence;
+  - #18 error policy;
+  - #19 observability;
+  - #8 the rest (app factory, `Depends`);
+  - #16 the rest (mypy allowlist, import-linter after #7, more ruff rule sets).
+- **Need an owner decision first**
+  - #10: fail-fast config is a behaviour change for existing local configs.
+  - #12: which plane owns verdicts.
+  - #13: running the ablation needs a model and the corpus.
+  - #15: moving 485 test modules to `tests/` touches every suite selection.
+  - #20: whether to stop tracking `.test-work/` (110 files), and fixing CURRENT_STATE's pointers to untracked files.
+- **Large, after #9**
+  - #3 typed stages;
+  - #4 explicit run context;
+  - #6 one scheduler;
+  - #7 the rest (layers).
+
 ## Suggested order of work
 
 1. **Weeks 1–2: quick wins that make later work safer.**
