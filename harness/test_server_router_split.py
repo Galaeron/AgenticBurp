@@ -1,17 +1,19 @@
 """ARC-9 (2026-11-19 principal audit), server part: harness.server split into
-router modules (harness/server_routes_*.py), registered on harness.server.app.
+router modules (harness/server_routes_*.py), registered on the app create_app()
+builds (harness.server.app is the default one). Each router receives the app's
+HarnessServer (refactor item 8), never the server module.
 
 Caller level: one route of each router answers through harness.server.app, and an
 active route is refused (403) by the shared admission before its handler runs.
 Structure: every route of each router is on the app; the endpoint and request-model
 names stay readable on harness.server, and a router name that would shadow one of
 server's own fails the import; every name a test patches on harness.server is
-defined in server.py and read by the routers as srv.<name>, so the patch reaches
-the route.
-A reload of harness.server keeps the names.
+a HarnessServer name (or defined in server.py) and read by the routers as
+srv.<name>, so the patch reaches the route.
+A reload of harness.server drops the default app; the names resolve on the next one.
 Negative controls: with admission opened the same request reaches the handler; a
 router that reads a patched name as its own global is reported; a shadowing name
-raises, and so does a reload without the record of the last load's names.
+raises.
 
 Passive: a temporary store, active mode off; nothing sends target traffic.
 """
@@ -155,7 +157,7 @@ class RouterStructureTests(unittest.TestCase):
 
     def router_routes(self) -> dict:
         return {module.__name__: {(tuple(sorted(r.methods)), r.path, r.endpoint.__name__)
-                                  for r in module.build_router(self.server).routes}
+                                  for r in module.build_router(self.server.app.state.harness_server).routes}
                 for module in self.server.ROUTER_MODULES}
 
     def test_every_router_route_is_on_the_app(self):
@@ -189,39 +191,29 @@ class RouterStructureTests(unittest.TestCase):
 
     def test_negative_control_a_shadowing_router_name_raises(self):
         exported = self.exported()
-        for name in exported:
-            delattr(self.server, name)
+        self.assertEqual(self.server._router_names(), exported)
+        # Set through vars(): the patch-target scan below would (rightly) report
+        # a plain `server.health = ...` as a patch that reaches no route.
+        vars(self.server)["health"] = object()
         try:
-            self.assertEqual(self.server._router_names(), exported)
-            # Set through vars(): the patch-target scan below would (rightly) report
-            # a plain `server.health = ...` as a patch that reaches no route.
-            vars(self.server)["health"] = object()
             with self.assertRaisesRegex(RuntimeError, "'health' is not unique"):
                 self.server._router_names()
         finally:
-            for name, obj in exported.items():
-                setattr(self.server, name, obj)
+            del vars(self.server)["health"]
         self.assertIs(self.server.health, exported["health"])
 
-    def test_reload_keeps_the_router_names(self):
-        """importlib.reload(harness.server), which several tests do, runs the module
-        again in its old namespace; the names the last load exported are dropped
-        first, so they do not count as collisions. Negative control: without that
-        record the reload fails on the first exported name."""
+    def test_reload_drops_the_default_app_and_the_names_follow(self):
+        """importlib.reload(harness.server), which several tests do, drops the
+        default app; the next access builds a fresh one and the endpoint names
+        resolve to its routes. Control: the old app's endpoint is not the new one."""
+        old_app, old_health = self.server.app, self.server.health
         importlib.reload(self.server)
+        self.assertIsNone(vars(self.server)["_DEFAULT_SERVER"])
         exported = self.exported()
-        self.assertEqual(set(self.server._ROUTER_EXPORTS), set(exported))
+        self.assertIsNot(self.server.app, old_app)
         for name, obj in exported.items():
             self.assertIs(getattr(self.server, name), obj, name)
-        names = self.server._ROUTER_EXPORTS
-        del vars(self.server)["_ROUTER_EXPORTS"]
-        try:
-            with self.assertRaisesRegex(RuntimeError, "is not unique in harness.server"):
-                importlib.reload(self.server)
-        finally:
-            vars(self.server)["_ROUTER_EXPORTS"] = names
-            importlib.reload(self.server)
-        self.assertIs(self.server.health, self.exported()["health"])
+        self.assertIsNot(self.server.health, old_health)
 
 
 def _server_patch_targets() -> dict[str, list[str]]:
@@ -282,6 +274,12 @@ def _own_reads(source: str, names: set[str], filename: str) -> list[str]:
     return problems
 
 
+def _server_state_names() -> set[str]:
+    """The names a router reads as srv.<name>: HarnessServer attributes and state."""
+    from harness.server_app import HarnessServer
+    return {n for n in dir(HarnessServer) if not n.startswith("__")} | set(HarnessServer.STATE_NAMES)
+
+
 class ServerPatchTargetTests(unittest.TestCase):
     """A patch of harness.server.<name> must reach the routes that use it."""
 
@@ -297,7 +295,7 @@ class ServerPatchTargetTests(unittest.TestCase):
     def test_patched_names_are_defined_in_server(self):
         import harness.server as server
         routers = {m.__name__ for m in server.ROUTER_MODULES}
-        defined = _module_bindings(self.server_source)
+        defined = _module_bindings(self.server_source) | _server_state_names()
         for name, where in sorted(self.targets.items()):
             in_router = any(hasattr(__import__(m, fromlist=["_"]), name) for m in routers)
             if name in defined or not (hasattr(server, name) or in_router):
@@ -306,7 +304,7 @@ class ServerPatchTargetTests(unittest.TestCase):
                       f"so the patch does not reach the route")
 
     def test_routers_read_patched_names_through_srv(self):
-        names = set(self.targets) & _module_bindings(self.server_source)
+        names = set(self.targets) & (_module_bindings(self.server_source) | _server_state_names())
         problems = []
         for path in sorted(HARNESS.glob("server_routes_*.py")):
             problems += _own_reads(path.read_text(encoding="utf-8"), names, path.name)

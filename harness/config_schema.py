@@ -16,9 +16,11 @@ This module:
   - redacted_effective_config(cfg): the merged config with secrets removed, for
     an effective-config dump.
 
-The pydantic model is deliberately permissive (extra keys allowed): its job is
-to validate the knobs that matter, not to reject every config with a field this
-module has not enumerated.
+The pydantic model here is deliberately permissive (extra keys allowed): its job
+is the cross-field safety rules, on any config dict a caller builds. The strict,
+typed model of the whole file (unknown keys and wrong types are errors; the
+server refuses to start on any error) is harness.config_model, which also runs
+these cross-field checks.
 """
 from __future__ import annotations
 

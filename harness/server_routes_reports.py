@@ -2,10 +2,10 @@
 app map and write-ups, and a finding's evidence reconstruction.
 
 ARC-9: split out of harness/server.py. build_router(srv, router) adds these
-routes to `router` (harness.server passes app.router) and reads per-process
-state and the helpers tests patch through server module `srv`
-(srv.orchestrator, srv._require_auth, ...) at request time, so each server
-module gets its own state."""
+routes to `router` (harness.server_app.build_app passes app.router) and reads per-process
+state and the helpers tests patch through the HarnessServer `srv`
+(srv.orchestrator, srv._require_auth, ...) at request time, so each app
+gets its own state."""
 from __future__ import annotations
 
 import asyncio
@@ -16,7 +16,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 
 
 def build_router(srv, router: APIRouter | None = None) -> APIRouter:
-    """The reports routes, bound to server module `srv`, added to `router`
+    """The reports routes, bound to the HarnessServer `srv`, added to `router`
     (a new APIRouter when none is given)."""
     router = APIRouter() if router is None else router
 

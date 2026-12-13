@@ -208,7 +208,7 @@ def _unregistered(server, scanned) -> set:
 
 
 def _synthetic_router(srv, *, gated: bool) -> APIRouter:
-    """A router module's shape: one handler, a closure over the server module,
+    """A router module's shape: one handler, a closure over the HarnessServer,
     that reaches standalone_context through srv.orchestrator.run_active_probe."""
     router = APIRouter()
 
@@ -392,8 +392,8 @@ class TrafficRouteRegistryTests(unittest.TestCase):
         self.assertEqual(lazy, [])
         scan = TrafficScan()
         registered, included = FastAPI(), FastAPI()
-        registered.router.routes.extend(_synthetic_router(self.server, gated=False).routes)
-        included.include_router(_synthetic_router(self.server, gated=False))
+        registered.router.routes.extend(_synthetic_router(self.server.app.state.harness_server, gated=False).routes)
+        included.include_router(_synthetic_router(self.server.app.state.harness_server, gated=False))
         self.assertIn(("POST", "/synthetic-traffic"),
                       scan.traffic_routes(registered, self.server.orchestrator))
         self.assertEqual(scan.traffic_routes(included, self.server.orchestrator), {})
@@ -434,7 +434,7 @@ class TrafficRouteRegistryTests(unittest.TestCase):
         registry but still ungated, the dependency check reports it; its gated twin
         passes both."""
         app_routes = list(self.server.app.routes)
-        ungated = _synthetic_router(self.server, gated=False).routes
+        ungated = _synthetic_router(self.server.app.state.harness_server, gated=False).routes
         scanned = TrafficScan().traffic_routes(types.SimpleNamespace(routes=app_routes + ungated),
                                                self.server.orchestrator)
         self.assertIn("ConfirmMixin.run_active_probe", scanned[("POST", "/synthetic-traffic")])
@@ -443,7 +443,7 @@ class TrafficRouteRegistryTests(unittest.TestCase):
         with patch.object(self.server, "ACTIVE_TRAFFIC_ROUTES", listed):
             self.assertEqual(_ungated(self.server, app_routes + ungated),
                              [("POST", "/synthetic-traffic")])
-            gated = _synthetic_router(self.server, gated=True).routes
+            gated = _synthetic_router(self.server.app.state.harness_server, gated=True).routes
             self.assertEqual(_ungated(self.server, app_routes + gated), [])
 
 

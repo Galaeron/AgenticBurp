@@ -3,10 +3,10 @@ bounded admission), list, poll, fetch the result and cancel. The job registry it
 stays in harness.server: one shared state.
 
 ARC-9: split out of harness/server.py. build_router(srv, router) adds these
-routes to `router` (harness.server passes app.router) and reads per-process
-state and the helpers tests patch through server module `srv`
-(srv.orchestrator, srv._require_auth, ...) at request time, so each server
-module gets its own state."""
+routes to `router` (harness.server_app.build_app passes app.router) and reads per-process
+state and the helpers tests patch through the HarnessServer `srv`
+(srv.orchestrator, srv._require_auth, ...) at request time, so each app
+gets its own state."""
 from __future__ import annotations
 
 import asyncio
@@ -77,7 +77,7 @@ class InvestigateRequest(_BaseModel):
 
 
 def build_router(srv, router: APIRouter | None = None) -> APIRouter:
-    """The investigate routes, bound to server module `srv`, added to `router`
+    """The investigate routes, bound to the HarnessServer `srv`, added to `router`
     (a new APIRouter when none is given)."""
     router = APIRouter() if router is None else router
 
@@ -239,7 +239,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
             except Exception as exc:
                 run_context.run_journal = None
                 log.warning('run journal unavailable (%s); this job is not journaled', type(exc).__name__)
-        output_dir = Path(runs_cfg.get('output_dir') or Path(srv.__file__).parent / 'run-output')
+        output_dir = Path(runs_cfg.get('output_dir') or srv.harness_dir / 'run-output')
         # HU-5: the run's handoff + change log, persisted beside the manifest as it runs.
         from harness import run_handoff
         run_handoff.attach(run_context, host=host, base_url=req.base_url, output_dir=output_dir)
