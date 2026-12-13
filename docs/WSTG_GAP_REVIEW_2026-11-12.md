@@ -7,7 +7,8 @@ Method: a keyword map over non-test `harness/**/*.py`, then reading module docst
 each candidate site. Keyword hits in agent prompts alone count as **A**, not coverage. The Burp
 extension's executors were checked through `harness/execution_planes.py`; only the Java-only
 capabilities (logout invalidation, workflow boundary replay, reflected-XSS context) change a tier.
-Filed as WG-1..WG-6 in IMPROVEMENT_BACKLOG.md.
+Filed as WG-1..WG-6 in IMPROVEMENT_BACKLOG.md. (`execution_planes.py` was deleted as dead code
+on 2026-12-13; read it from git history at c1d0db35.)
 Status: VERIFIED against code on this date. Detection quality on live targets stays OWNER/LIVE.
 
 Tiers: **V** = a validator leg confirms it with a deterministic oracle. **D** = deterministic

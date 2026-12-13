@@ -1,8 +1,9 @@
 """ARC-10: a library-only module is marked, so nobody mistakes it for an enforced control.
 
-Seven modules had no production importer: `execution_planes` reads like an enforced
-control but is only a record. Each one that is still not imported by production code
-must say so: an `EXPERIMENTAL = True` constant and an "EXPERIMENTAL" line in its
+Seven modules had no production importer. Six of them (execution_planes, report_share,
+provider_trace, mcp_adapter, fix_verifier, rag_retriever) were deleted as dead code
+(refactor item 14, 2026-12-13); `work_queue` stays for a planned wiring. Each listed
+module that is still not imported by production code must say so: an `EXPERIMENTAL = True` constant and an "EXPERIMENTAL" line in its
 docstring. Wiring one in later (then it has an importer) or deleting it are owner
 decisions; this test only makes sure the state is stated, not hidden.
 
@@ -17,8 +18,9 @@ import unittest
 
 import harness
 
-ARC10_MODULES = ("execution_planes", "report_share", "work_queue", "provider_trace",
-                 "mcp_adapter", "fix_verifier", "rag_retriever")
+ARC10_MODULES = ("work_queue",)
+DELETED_MODULES = ("execution_planes", "report_share", "provider_trace",
+                   "mcp_adapter", "fix_verifier", "rag_retriever")
 
 _ROOT = os.path.dirname(os.path.abspath(harness.__file__))
 
@@ -122,6 +124,10 @@ class ExperimentalMarkerTests(unittest.TestCase):
             mod = importlib.import_module(f"harness.{module}")
             self.assertIs(mod.EXPERIMENTAL, True, module)
             self.assertIn("EXPERIMENTAL", mod.__doc__, module)
+
+    def test_deleted_modules_stay_deleted(self):
+        for module in DELETED_MODULES:
+            self.assertFalse(os.path.exists(os.path.join(_ROOT, module + ".py")), module)
 
     def test_the_importer_scan_sees_each_import_form(self):
         fake = os.path.join(_ROOT, "zz_fake_importer.py")
