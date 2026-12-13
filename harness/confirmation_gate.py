@@ -706,15 +706,6 @@ def is_uncorroborated_catchall_guess(finding, catchall_classes=None) -> bool:
     return _generic_class_key(vc) in catchall_classes
 
 
-def _controlled_negative_classes(validation_reports: list | None) -> set:
-    """Back-compat wrapper: canonical finding classes for which a validator
-    produced a real controlled NEGATIVE, ignoring case identity. Superseded by
-    `_controlled_negatives` (FR-5/F09) for the gate's own matching, which binds
-    a negative to the parameter it actually tested; kept here for any external
-    caller that still wants the plain class set."""
-    return set(_controlled_negatives(validation_reports).keys())
-
-
 def _controlled_negatives(validation_reports: list | None) -> dict:
     """Case-aware collector (FR-5/F09) of controlled NEGATIVEs: validators that
     actually ran, returned `not_confirmed` (R08) AND observed their control hold

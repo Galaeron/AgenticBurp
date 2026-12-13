@@ -11,7 +11,6 @@ from harness.prompt_validator import (
     EncodingValidationError,
     HttpPromptValidator,
     get_validator,
-    set_default_validator,
     validate_system_prompt,
     validate_user_prompt,
     validate_prompts,
@@ -138,18 +137,6 @@ class TestPromptValidator(unittest.TestCase):
         with self.assertRaises(LengthValidationError):
             self.validator.validate_prompts(system_prompt, user_prompt)
     
-    def test_sanitize_for_logging(self):
-        """Sanitize should handle long prompts and sensitive data."""
-        long_prompt = "x" * 500
-        result = self.validator.sanitize_for_logging(long_prompt)
-        self.assertEqual(len(result), 203)  # 200 + "..."
-        
-        # Test sensitive data redaction
-        sensitive_prompt = "password=secret123"
-        result = self.validator.sanitize_for_logging(sensitive_prompt)
-        self.assertNotIn("secret123", result)
-        self.assertIn("[REDACTED]", result)
-    
     def test_stats_tracking(self):
         """Validation statistics should be tracked."""
         self.validator.validate_user_prompt("valid prompt")
@@ -267,17 +254,6 @@ class TestGlobalValidator(unittest.TestCase):
         """get_validator should return a validator instance."""
         validator = get_validator()
         self.assertIsInstance(validator, PromptValidator)
-    
-    def test_set_default_validator(self):
-        """set_default_validator should set the global validator."""
-        original = get_validator()
-        custom = PromptValidator()
-        set_default_validator(custom)
-        
-        self.assertIs(get_validator(), custom)
-        
-        # Restore original
-        set_default_validator(original)
     
     def test_validate_system_prompt(self):
         """validate_system_prompt should work with default validator."""

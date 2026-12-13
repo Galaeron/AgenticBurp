@@ -554,27 +554,6 @@ class PromptValidator:
         self._stats['passed'] += 1
         return prompt
     
-    def sanitize_for_logging(self, prompt: str, max_length: int = 200) -> str:
-        """Sanitize a prompt for safe logging."""
-        if not isinstance(prompt, str):
-            return f"<{type(prompt).__name__}>"
-        
-        # Truncate
-        if len(prompt) > max_length:
-            prompt = prompt[:max_length] + "..."
-        
-        # Remove potentially sensitive patterns
-        sensitive_patterns = [
-            r'\b(password|secret|token|key|credential|api_key|auth|bearer)\s*[=:]\s*[^\s]+',
-            r'[0-9]{16,}',  # Credit card-like numbers
-            r'\b(http|https)://[^\s]+',  # URLs
-        ]
-        
-        for pattern in sensitive_patterns:
-            prompt = re.sub(pattern, "[REDACTED]", prompt, flags=re.IGNORECASE)
-        
-        return prompt
-    
     def get_stats(self) -> dict:
         """Get validation statistics."""
         return self._stats.copy()
@@ -605,12 +584,6 @@ def get_validator() -> PromptValidator:
     if _default_validator is None:
         _default_validator = PromptValidator()
     return _default_validator
-
-
-def set_default_validator(validator: PromptValidator) -> None:
-    """Set the default prompt validator instance."""
-    global _default_validator
-    _default_validator = validator
 
 
 # =============================================================================

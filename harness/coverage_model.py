@@ -532,18 +532,6 @@ class CoverageMatrix:
     def cells(self) -> dict[tuple[str, str, str], CellResult]:
         return dict(self._cells)
 
-    def for_endpoint(self, endpoint_key: str) -> dict[tuple[str, str], CellResult]:
-        """All (identity, check_id) → result for one endpoint."""
-        return {(i, c): r for (i, e, c), r in self._cells.items() if e == endpoint_key}
-
-    def for_identity(self, identity: str) -> dict[tuple[str, str], CellResult]:
-        """All (endpoint_key, check_id) → result for one identity."""
-        return {(e, c): r for (i, e, c), r in self._cells.items() if i == identity}
-
-    def for_check(self, check_id: str) -> dict[tuple[str, str], CellResult]:
-        """All (identity, endpoint_key) → result for one check."""
-        return {(i, e): r for (i, e, c), r in self._cells.items() if c == check_id}
-
     def summary(self) -> dict:
         """Aggregate counts by status, phase, and check."""
         by_status: dict[str, int] = {}

@@ -726,21 +726,6 @@ def get_audit_logger() -> AuditLogger:
     return _default_logger
 
 
-def set_default_audit_logger(logger: AuditLogger) -> None:
-    """Set the default audit logger."""
-    global _default_logger
-    _default_logger = logger
-
-
-def log_audit_event(
-    event_type: AuditEventType,
-    level: AuditLogLevel = AuditLogLevel.INFO,
-    **kwargs,
-) -> str:
-    """Log an audit event using the default logger."""
-    return get_audit_logger().log(event_type, level, **kwargs)
-
-
 # =============================================================================
 # Convenience Functions
 # =============================================================================

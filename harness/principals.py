@@ -308,9 +308,6 @@ class OwnershipLedger:
         return (object_ref in self._by_ref or run_agnostic(object_ref) in self._by_ref
                 or bool(self._pattern_matches(object_ref, method)))
 
-    def owner_of(self, object_ref: str) -> OwnershipFact | None:
-        return self.lookup(object_ref)
-
     def authorization_source(self, principal: Principal, object_ref: str,
                              method: str = "GET") -> tuple[AuthzDecision, str, str]:
         """(decision, source, provenance). An operator declaration (or a recorded

@@ -350,5 +350,3 @@ class Check:
         return f"{self.id} (internal scenario)"
 
     # Back-compat alias; only meaningful for genuine WSTG ids.
-    def wstg_ref(self) -> str:
-        return self.reference_label()

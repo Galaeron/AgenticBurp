@@ -309,29 +309,3 @@ def load_exchanges(source: str, *, allowed_hosts: list[str] | None = None,
     return out
 
 
-def seed_engagement_state(state, exchanges: list[HttpExchange]) -> int:
-    """Fold imported exchanges into an `EngagementState`'s surface.
-
-    Each import becomes a `SurfaceEndpoint` (keyed METHOD+normalized path), with
-    object-scoping inferred from the path and the response retained as a reachable
-    signal, so the Burp-discovered surface enters the fused worklist and the
-    coverage matrix exactly like a crawl-discovered one. Returns the number of
-    endpoints touched. The credential-bearing exchange itself is what the
-    confirmation legs need, so callers should ALSO run these exchanges through
-    analyze()/the precondition legs; this just makes the surface visible for
-    prioritisation."""
-    import harness.engagement as eng
-    n = 0
-    for ex in exchanges or []:
-        path = eng.normalize_path(ex.url)
-        ep = state._ep(ex.method, path)
-        # object-scoping is a stored field on SurfaceEndpoint (unlike role_crawl's
-        # computed property), so set it from the normalized path shape.
-        if "{id}" in path:
-            ep.object_scoped = True
-        # A 2xx with a substantive body means this identity reached it.
-        if ex.response_status and 200 <= ex.response_status < 300 and len((ex.response_body or "").strip()) > 2:
-            if "imported:burp" not in ep.reachable_roles:
-                ep.reachable_roles.append("imported:burp")
-        n += 1
-    return n

@@ -176,30 +176,6 @@ class AgentManager:
         """
         return list(self.agents.keys())
     
-    def get_agent_config(self, name: str) -> dict:
-        """
-        Get configuration for a specific agent.
-        
-        Args:
-            name: The name of the agent
-            
-        Returns:
-            Configuration dictionary for the agent
-        """
-        return self._agent_configs.get(name, {})
-    
-    def is_agent_enabled(self, name: str) -> bool:
-        """
-        Check if an agent is enabled.
-        
-        Args:
-            name: The name of the agent
-            
-        Returns:
-            True if the agent is enabled, False otherwise
-        """
-        return name in self.agents
-    
     def register_agent(self, name: str, agent_class: Type[BaseAgent], config: dict | None = None) -> bool:
         """Initialize a runtime agent using agent_defaults; publish only on success."""
         if name in self.agents:
@@ -213,40 +189,6 @@ class AgentManager:
             return False
         self._agent_configs[name] = acfg
         self.agents[name] = agent
-        return True
-    
-    def unregister_agent(self, name: str) -> bool:
-        """
-        Unregister an agent.
-        
-        Args:
-            name: The name of the agent to unregister
-            
-        Returns:
-            True if unregistration succeeded, False otherwise
-        """
-        if name not in self.agents:
-            log.warning(f"Agent {name} not found")
-            return False
-        
-        del self.agents[name]
-        log.info(f"Unregistered agent: {name}")
-        return True
-    
-    def reload_agent(self, name: str) -> bool:
-        """Recreate an existing agent from current configuration (not module reload).
-
-        Use its actual class so manually registered agents also work. A failed
-        recreation leaves the running instance intact.
-        """
-        if name not in self.agents:
-            return False
-        try:
-            replacement = self._create_agent(type(self.agents[name]), self._agent_configs.get(name, {}))
-        except Exception as exc:
-            log.error("Failed to recreate agent %s: %s", name, exc)
-            return False
-        self.agents[name] = replacement
         return True
     
     def get_agent_metadata(self, name: str) -> dict | None:
@@ -298,24 +240,6 @@ class AgentManager:
             })
         
         return result
-    
-    def get_agents_by_tag(self, tag: str) -> list[str]:
-        """
-        Get all enabled agents with a specific tag.
-        
-        Args:
-            tag: The tag to filter by
-            
-        Returns:
-            List of agent names with the specified tag
-        """
-        result = []
-        for name in self.agents:
-            metadata = self.get_agent_metadata(name)
-            if metadata and tag in metadata.get('tags', []):
-                result.append(name)
-        return result
-    
     
     def run_agent(self, name: str, exchange, max_body_chars: int = 6000,
                   prior_context: str = "", effort_budget=None) -> AgentReport:

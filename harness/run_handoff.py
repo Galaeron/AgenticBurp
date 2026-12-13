@@ -356,11 +356,6 @@ class RunHandoff:
                 row["examples"].append(example)
         self.persist(throttle=1.0)
 
-    def set_lead_recommendations(self, items: list[dict], *, source: str = "") -> None:
-        self.lead_recommendations = {"status": "provided", "source": source,
-                                     "items": list(items or [])}
-        self.persist()
-
     def finish(self, status: str, result: dict | None = None) -> None:
         with self._lock:
             self.status = status

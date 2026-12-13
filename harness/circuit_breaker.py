@@ -414,11 +414,6 @@ class CircuitBreakerRegistry:
         for breaker in self._breakers.values():
             breaker.reset()
     
-    def set_default_config(self, config: CircuitBreakerConfig) -> None:
-        """Set the default configuration for new circuit breakers."""
-        self._default_config = config
-
-
 # Global registry instance
 _registry: Optional[CircuitBreakerRegistry] = None
 

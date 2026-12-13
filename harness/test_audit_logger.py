@@ -16,8 +16,6 @@ from harness.audit_logger import (
     AuditStorageUnavailable,
     _default_audit_log_path,
     get_audit_logger,
-    set_default_audit_logger,
-    log_audit_event,
     log_llm_prompt,
     log_llm_response,
     log_llm_error,
@@ -548,26 +546,6 @@ class TestGlobalAuditLogger(unittest.TestCase):
         """get_audit_logger should return a logger instance."""
         logger = get_audit_logger()
         self.assertIsInstance(logger, AuditLogger)
-    
-    def test_set_default_audit_logger(self):
-        """set_default_audit_logger should set the global logger."""
-        original = get_audit_logger()
-        custom = AuditLogger(enable_console=False, enable_file=False)
-        set_default_audit_logger(custom)
-        
-        self.assertIs(get_audit_logger(), custom)
-        
-        # Restore original
-        set_default_audit_logger(original)
-    
-    def test_log_audit_event(self):
-        """log_audit_event should log events using the default logger."""
-        event_id = log_audit_event(
-            event_type=AuditEventType.LLM_PROMPT,
-            level=AuditLogLevel.INFO,
-        )
-        
-        self.assertIsNotNone(event_id)
     
     def test_convenience_functions(self):
         """Convenience functions should work."""
