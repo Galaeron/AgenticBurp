@@ -37,6 +37,7 @@ from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
+from .routing import LabelRule
 from .base import Validator, ValidationResult
 from harness.client_routes import PAGE, ROUTE, SEGMENT, fragment_route
 from . import route_candidates
@@ -98,6 +99,8 @@ def _unmatched_signal(obs) -> tuple[str, str]:
 
 class BrowserXssValidator(Validator):
     name = "browser_xss"
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("xss", "cross-site scripting", "cross_site"))
     finding_classes = {"xss"}
     active = True  # executes payloads in a real browser -- gated by active_enabled
 

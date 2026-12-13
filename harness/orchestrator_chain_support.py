@@ -339,9 +339,7 @@ NO_APPLICABLE_LEG = "no_applicable_leg"
 _AUTHN_ONLY_MARKERS = ("broken authentication", "broken_authentication")
 
 
-_USER_ENUMERATION = _re.compile(
-    r"(?:user|username|account|email|login)s?[\s_-]*enumerat|enumerat\w*\s+(?:of\s+)?(?:user|account)",
-    _re.I)
+from harness.validators.auth_sequence_validator import USER_ENUMERATION as _USER_ENUMERATION  # noqa: E402
 
 
 def _authentication_only_class(vc: str) -> bool:

@@ -44,6 +44,7 @@ from harness import global_throttle
 from harness.control_outcome import CONTROL_FAILED
 from harness.feature_workflow import extract_forms
 from harness.models import Finding, HttpExchange
+from .routing import LabelRule
 from .base import ValidationResult, Validator
 from .injection_targets import (
     BODY, PARTIAL_COVERAGE, QUERY, coverage_note, guessed_body, param_targets,
@@ -254,6 +255,8 @@ def boolean_families(value: str) -> list[tuple[str, tuple[str, str, str, str]]]:
 
 class NosqlValidator(Validator):
     name = "nosql"
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("nosql", "mongodb injection", "mongo injection"))
     finding_classes = {"nosql", "nosql injection", "mongodb injection"}
     active = True
 

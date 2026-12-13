@@ -52,6 +52,7 @@ import httpx
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from .routing import LabelRule
 from .base import Validator, ValidationResult
 from .injection_targets import replay_headers
 
@@ -473,6 +474,9 @@ class _Obs:
 
 class ClientTrustValidator(Validator):
     name = "client_trust"
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("client_trust", "business", "client-side", "price",
+                                           "excessive trust", "logic_flaw"))
     finding_classes = {
         "business_logic", "business logic", "business logic vulnerability",
         "client_side_controls", "client-side controls", "excessive trust",

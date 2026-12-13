@@ -26,6 +26,7 @@ import harness.collaborator as _collab
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from .routing import LabelRule
 from .base import SentAnswer, Validator, ValidationResult, artifact_id_of
 from .injection_targets import (param_targets, mutate, replay_headers, select_targets,
                                 coverage_note, tested_inputs)
@@ -78,6 +79,9 @@ async def _wait_for_any(collab, tokens: list[str], timeout: float) -> str | None
 
 class CommandInjectionValidator(Validator):
     name = "command_injection"
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("command",), exact=frozenset({
+        "rce", "remote code execution", "code injection", "shell injection"}))
     finding_classes = {"command_injection", "command injection", "os command injection",
                        "rce", "remote code execution", "code injection", "shell injection"}
     active = True

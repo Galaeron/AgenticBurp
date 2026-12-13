@@ -23,6 +23,7 @@ import httpx
 from harness import browser_driver, global_throttle
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from .routing import LabelRule
 from .base import Validator, ValidationResult
 from .injection_targets import replay_headers
 
@@ -181,6 +182,8 @@ def _cross_site_form_fields(exchange: HttpExchange) -> tuple[dict, list[tuple[st
 
 class CsrfValidator(Validator):
     name = "csrf"
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("csrf", "cross-site request forgery", "cross site request forgery"))
     finding_classes = {"csrf", "cross-site request forgery", "cross site request forgery", "xsrf"}
     active = True
 

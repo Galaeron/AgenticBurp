@@ -57,6 +57,7 @@ import httpx
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import get_default_gate
+from .routing import LabelRule
 from .base import Validator, ValidationResult
 
 # Language / signals that a rate limit or lockout DID engage -- any of these on
@@ -107,6 +108,8 @@ def _rejected(resp) -> bool:
 
 class RateLimitValidator(Validator):
     name = "rate_limit"
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("rate limit", "rate_limit", "lockout", "brute"))
     finding_classes = {"rate_limit", "rate limit", "no rate limiting", "missing rate limit",
                        "missing rate limiting", "brute force", "brute_force", "brute-force",
                        "account lockout", "weak lockout", "lockout", "no lockout"}

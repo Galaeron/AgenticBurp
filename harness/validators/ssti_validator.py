@@ -34,6 +34,7 @@ import httpx
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from .routing import LabelRule
 from .base import Validator, ValidationResult, artifact_id_of
 from .injection_targets import (param_targets, mutate, replay_headers, select_targets,
                                 coverage_note, tested_inputs)
@@ -72,6 +73,8 @@ def _restore_succeeded(outcome) -> tuple[bool, str]:
 
 class SstiValidator(Validator):
     name = "ssti"
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("ssti", "template injection"))
     finding_classes = {"ssti", "template injection", "server-side template injection",
                        "server side template injection"}
     active = True

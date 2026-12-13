@@ -58,6 +58,7 @@ from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlsplit
 
 import httpx
 
+from .routing import LabelRule
 from .base import Validator, ValidationResult
 from .send_failures import SendFailures
 from harness.safety_gate import get_default_gate
@@ -394,6 +395,8 @@ class RaceConditionValidator(Validator):
     """Validator for check-then-act race conditions via a concurrent request burst."""
 
     name = "race_condition_validator"
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("race_condition", "race condition"))
     finding_classes = {"race_condition", "race condition", "toctou", "time of check to time of use"}
     active = True
 

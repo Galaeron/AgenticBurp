@@ -68,9 +68,10 @@ def _java_switch_case_labels() -> set[str]:
 
 
 def _python_registry_keys() -> set[str]:
-    """Every self.validators["<key>"] = ... registration in registry.py."""
-    text = REGISTRY_PY.read_text(encoding="utf-8")
-    return set(re.findall(r'self\.validators\[\s*"([A-Za-z0-9_]+)"\s*\]\s*=', text))
+    """Every key ValidatorRegistry can register: the validator factory's SPECS
+    (refactor item 1: the registry builds every validator from that table)."""
+    from harness.validators.factory import SPECS
+    return set(SPECS)
 
 
 def _python_val_by_conf_keys() -> set[str]:

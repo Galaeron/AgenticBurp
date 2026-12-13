@@ -24,6 +24,7 @@ import harness.collaborator as _collab
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from .routing import LabelRule
 from .base import SentAnswer, Validator, ValidationResult, artifact_id_of
 from .injection_targets import (param_targets, select_targets, coverage_note, tested_inputs,
                                 NAMED_PARAMETER_UNTESTED)
@@ -110,6 +111,8 @@ def _candidate_params(exchange: HttpExchange) -> list[tuple[str, str]]:
 
 class SsrfValidator(Validator):
     name = "ssrf"
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("ssrf", "server-side request", "server_side_request"))
     finding_classes = {"ssrf", "server_side_request_forgery"}
     active = True
 

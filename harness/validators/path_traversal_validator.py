@@ -33,6 +33,7 @@ from harness import global_throttle
 from harness.categories import canonicalize
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked, ActionRiskTier
+from .routing import LabelRule
 from .base import Validator, ValidationResult
 from .injection_targets import (param_targets, mutate, replay_headers, select_targets, coverage_note,
                                 tested_inputs, NAMED_PARAMETER_UNTESTED)
@@ -116,6 +117,8 @@ def _mutate_last_segment(url: str, value: str) -> str | None:
 
 class PathTraversalValidator(Validator):
     name = "path_traversal"
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("traversal", "lfi", "file inclusion"))
     finding_classes = {"path_traversal", "path traversal", "directory traversal",
                        "lfi", "local file inclusion", "file inclusion"}
     active = True

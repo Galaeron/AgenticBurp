@@ -43,6 +43,7 @@ from harness import global_throttle
 from harness.control_outcome import CONTROL_HELD
 from harness.models import Finding, HttpExchange, request_body_is_placeholder
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from .routing import LabelRule
 from .base import Validator, ValidationResult
 from harness.validators.sqlmap import _looks_like_json, _content_type_of
 
@@ -126,6 +127,9 @@ def _present_privileged(obj, field, priv) -> bool:
 
 class SequenceValidator(Validator):
     name = "sequence"
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("mass", "assignment", "privilege"),
+                                  exact=frozenset({"api_security", "api security"}))
     finding_classes = {"mass_assignment", "mass assignment", "privilege_escalation",
                        "privilege escalation", "api_security", "api security",
                        "broken_access_control"}

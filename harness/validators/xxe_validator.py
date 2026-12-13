@@ -27,6 +27,7 @@ import harness.collaborator as _collab
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from .routing import LabelRule
 from .base import Validator, ValidationResult
 
 
@@ -154,6 +155,8 @@ def _inject_file_entity(body: str, file_uri: str = _FILE_URI) -> str:
 
 class XxeValidator(Validator):
     name = "xxe"
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("xxe", "xml external", "xml_external"))
     finding_classes = {"xxe", "xml_external_entity", "xml_external_entities"}
     active = True
 

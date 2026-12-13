@@ -41,6 +41,7 @@ import httpx
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import get_default_gate
+from .routing import LabelRule
 from .base import Validator, ValidationResult
 # reuse the sequence leg's authority-field machinery so routing/detection agree
 from .sequence_validator import _PRIV_FIELDS, _AUTHORITY_RE, _walk, _is_priv, _present_privileged
@@ -76,6 +77,10 @@ def _unanswered(result) -> str:
 
 class ToctouValidator(Validator):
     name = "toctou"
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(
+        phrases=("toctou", "time-of-check", "time of check", "check-then-act", "check then act"),
+        together=(("privilege", "race"), ("race", "escalat")))
     finding_classes = {"toctou", "time-of-check", "time of check", "toctou_privilege_escalation",
                        "time-of-check to time-of-use", "time of check to time of use",
                        "privilege escalation race", "race privilege escalation",

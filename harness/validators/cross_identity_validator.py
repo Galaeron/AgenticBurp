@@ -921,9 +921,9 @@ class CrossIdentityValidator(Validator):
                   .get("write_integrity") or {})
         if wi_cfg.get("enabled", True) is False:
             return self._skip(fc, why + " (validators.write_integrity is disabled, so no update check ran)")
-        from .write_integrity_validator import WriteIntegrityValidator
-        leg = WriteIntegrityValidator(allowed_hosts=sorted(self.allowed_hosts),
-                                      run_context=self.run_context, allow_writes=self.allow_writes)
+        from .factory import build_validator
+        leg = build_validator("write_integrity", run_context=self.run_context, restore_routes=(),
+                              allowed_hosts=sorted(self.allowed_hosts), allow_writes=self.allow_writes)
         leg.ownership = self.ownership
         got = await leg.unauthorized_update(finding, exchange)
         if got.status == "skipped":

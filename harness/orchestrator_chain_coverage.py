@@ -77,9 +77,8 @@ class ChainCoverageMixin:
                 # I1 matrix-driver: build a confirmation->validator map (reusing the
                 # instances above + a few cheap extra legs) and actively fire each
                 # applicable leg-backed cell, recording the real leg status.
-                from harness.validators.verb_tamper_validator import VerbTamperValidator
-                from harness.validators.csrf_validator import CsrfValidator
-                from harness.validators.file_upload_validator import FileUploadValidator
+                from harness.orchestrator_chain_legs import engagement_factory
+                _factory = engagement_factory(self)
                 _val_by_conf = {
                     "cross_identity": ns._xval, "idor_read": ns._idor_read, "jwt_forge": ns._jwt, "browser_xss": ns._bxss,
                     "stored_xss": ns._sxss, "ssrf": ns._ssrf, "xxe": ns._xxe,
@@ -89,15 +88,11 @@ class ChainCoverageMixin:
                     "dom_xss": ns._domxss, "toctou": ns._toctou, "write_integrity": ns._wi,
                     # Its override POSTs can create; they are undone through the
                     # same restore routes as write_integrity's creates.
-                    "verb_tamper": VerbTamperValidator(allowed_hosts=self.allowed_hosts,
-                                                         run_context=ns.run_context,
-                                                         restore_routes=ns._wi_cfg.get("restore_routes") or (),
-                                                         route_inventory=lambda: list(ns.state.endpoints)),
-                    "csrf": CsrfValidator(allowed_hosts=self.allowed_hosts,
-                                           run_context=ns.run_context),
+                    "verb_tamper": _factory.build("verb_tamper", run_context=ns.run_context,
+                                                  route_inventory=lambda: list(ns.state.endpoints)),
+                    "csrf": _factory.build("csrf", run_context=ns.run_context),
                     "nosql": ns._nosql,
-                    "file_upload": FileUploadValidator(allowed_hosts=self.allowed_hosts,
-                                                         run_context=ns.run_context),
+                    "file_upload": _factory.build("file_upload", run_context=ns.run_context),
                 }
                 _sqlmap_inst = self.validator_registry.validators.get("sqlmap")
                 if _sqlmap_inst is not None:

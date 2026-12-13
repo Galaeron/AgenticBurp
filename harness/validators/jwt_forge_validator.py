@@ -44,6 +44,7 @@ import harness.missing_auth_probe as map_
 from harness.control_outcome import CONTROL_HELD
 from harness.models import Finding, HttpExchange
 from harness.run_observations import public_keys_in
+from .routing import LabelRule
 from .base import SentAnswer, Validator, ValidationResult
 
 _JWT_RE = re.compile(r"\b(eyJ[A-Za-z0-9_\-]+\.eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]*)\b")
@@ -253,6 +254,8 @@ _JWT_CLAIM_CLASSES = frozenset({"jwt", "auth"})
 
 class JwtForgeValidator(Validator):
     name = "jwt_forge"
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("jwt", "algorithm confusion", "algorithm_confusion", "weak_token"))
     # R11-1: a forged token's acceptance, filed apart from a finding of another
     # class, is a jwt finding (not "auth", the first of finding_classes' canonicals).
     mechanism_class = "jwt"

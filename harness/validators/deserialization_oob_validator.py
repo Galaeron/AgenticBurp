@@ -39,6 +39,7 @@ import harness.collaborator as _collab
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from .routing import LabelRule
 from .base import Validator, ValidationResult
 from .injection_targets import replay_headers
 
@@ -108,8 +109,34 @@ _NEVER_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout,
                httpx.UnsupportedProtocol, httpx.LocalProtocolError)
 
 
+def sink_candidates(exchange: HttpExchange) -> list[tuple[str, str]]:
+    """(location, name) points where a base64-pickle value currently lives --
+    the deserialization sink to overwrite. Cookies first (the classic pickle
+    sink), then query/body params."""
+    out: list[tuple[str, str]] = []
+    headers = exchange.request_headers or {}
+    cookie = headers.get("Cookie") or headers.get("cookie")
+    if cookie:
+        for part in cookie.split(";"):
+            if "=" in part:
+                n, _, v = part.strip().partition("=")
+                if _b64_decodes_to_pickle(v):
+                    out.append(("cookie", n))
+    for n, v in parse_qsl(urlsplit(exchange.url).query, keep_blank_values=True):
+        if _b64_decodes_to_pickle(v):
+            out.append(("query", n))
+    body = exchange.request_body or ""
+    if body and "=" in body and _b64_decodes_to_pickle(body.split("=", 1)[-1]):
+        for n, v in parse_qsl(body, keep_blank_values=True):
+            if _b64_decodes_to_pickle(v):
+                out.append(("body", n))
+    return out
+
+
 class DeserializationOobValidator(Validator):
     name = "deserialization_oob"
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("deserial", "pickle", "object injection"))
     finding_classes = {"deserialization", "insecure deserialization", "insecure_deserialization",
                        "pickle", "python pickle", "object injection"}
     active = True
@@ -124,27 +151,7 @@ class DeserializationOobValidator(Validator):
         return _collab.resolve(self._collab)
 
     def _sink_candidates(self, exchange: HttpExchange):
-        """(location, name) points where a base64-pickle value currently lives --
-        the deserialization sink to overwrite. Cookies first (the classic pickle
-        sink), then query/body params."""
-        out: list[tuple[str, str]] = []
-        headers = exchange.request_headers or {}
-        cookie = headers.get("Cookie") or headers.get("cookie")
-        if cookie:
-            for part in cookie.split(";"):
-                if "=" in part:
-                    n, _, v = part.strip().partition("=")
-                    if _b64_decodes_to_pickle(v):
-                        out.append(("cookie", n))
-        for n, v in parse_qsl(urlsplit(exchange.url).query, keep_blank_values=True):
-            if _b64_decodes_to_pickle(v):
-                out.append(("query", n))
-        body = exchange.request_body or ""
-        if body and "=" in body and _b64_decodes_to_pickle(body.split("=", 1)[-1]):
-            for n, v in parse_qsl(body, keep_blank_values=True):
-                if _b64_decodes_to_pickle(v):
-                    out.append(("body", n))
-        return out
+        return sink_candidates(exchange)
 
     def applies(self, finding: Finding, exchange: HttpExchange) -> bool:
         return super().applies(finding, exchange) and bool(self._sink_candidates(exchange))
