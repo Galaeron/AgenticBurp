@@ -72,28 +72,31 @@ import re
 import sys
 from pathlib import Path
 
-HARNESS_DIR = Path(__file__).parent / "harness"
-sys.path.insert(0, str(HARNESS_DIR))
+# The kit drives the REAL `harness` package: install it (`pip install <repo>` or a release
+# wheel), or run from a full checkout, where the repository root below is put on sys.path.
+# It no longer vendors a copy of harness/ (REV-14: the copy had drifted from the shipped code).
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if (_REPO_ROOT / "harness" / "__init__.py").is_file() and str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
 
 
 def load_config():
+    """The package's committed defaults (harness/config.yaml), as the harness ships them."""
     import yaml
-    with open(HARNESS_DIR / "config.yaml") as f:
-        return yaml.safe_load(f)
+    from importlib.resources import files
+    return yaml.safe_load(files("harness").joinpath("config.yaml").read_text(encoding="utf-8"))
 
 
 def build_orchestrator(state_db: str, cache_db: str):
-    import store
-    store._DB_PATH = state_db
-    import cache
+    from harness import cache, store
+    from harness.orchestrator import Orchestrator
+    store._DB_PATH = Path(state_db)
     cache.init_cache(db_path=cache_db)
-    import orchestrator as orch_mod
-    orch = orch_mod.Orchestrator(load_config())
-    return orch
+    return Orchestrator(load_config())
 
 
 def make_exchange(e: dict):
-    from models import HttpExchange
+    from harness.models import HttpExchange
     return HttpExchange(
         url=e["url"], method=e["method"],
         request_headers=e.get("request_headers", {}), request_body=e.get("request_body", ""),
@@ -111,7 +114,7 @@ def build_agent_specialty_map(orch):
 # ---------------------------------------------------------------------------
 
 async def cmd_record(args):
-    from ollama_client import OllamaResult
+    from harness.ollama_client import OllamaResult
 
     orch = build_orchestrator(args.state_db, args.cache_db)
     agent_specialty = build_agent_specialty_map(orch)
@@ -195,7 +198,7 @@ def load_answers_module(path: str):
 
 
 async def cmd_run(args):
-    from ollama_client import OllamaResult
+    from harness.ollama_client import OllamaResult
 
     orch = build_orchestrator(args.state_db, args.cache_db)
     agent_specialty = build_agent_specialty_map(orch)

@@ -49,8 +49,8 @@ real engagement. Status tags: **[fixed]**, **[partial]**, **[open]**,
 - **[open] "Blind" is a misnomer for the committed targets.** `test-target`
   (PixelMart) and `blind-target-2` are developed-against tuning corpora. The only
   genuinely-blind mechanism is `testing/blind-test-kit/` (its target has no
-  committed answer key); it is also the kit most likely to need rewiring — see
-  below.
+  committed answer key). Its driver drives the installed `harness` package; it no
+  longer vendors a copy (REV-14), so a blind run describes the code it was given.
 
 ## Fits into a tester's workflow poorly
 

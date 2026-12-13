@@ -23,9 +23,9 @@ the existing results and exact reproduction commands.
 
 ## `blind-test-kit/` — for a genuine, uncontaminated measurement
 
-A self-contained package (own harness copy, a sanitized target with
-every hint stripped, a generalized version of the same three-phase
-driver) meant to be handed to a **different agent who did not build the
+A package for a blind tester (a sanitized target with every hint
+stripped and a generalized version of the same three-phase driver,
+which drives the real `harness` package) meant to be handed to a **different agent who did not build the
 target and does not have the answer key.** This is the only way to get
 a real signal on detection quality rather than a self-graded regression
 check — see `blind-test-kit/METHODOLOGY.md` for the full procedure and
@@ -35,8 +35,12 @@ shallow exploration; the next produced a real, verified result after
 fixing two bugs in the tester's own answers file — see
 `blind-test-kit/run-2-results/RUN_2_CORRECTED_RESULTS.md`).
 
-**If you're about to hand this to someone for a blind run:** zip
-`blind-test-kit/` and send that — don't send `test-target/` (it has the
+**If you're about to hand this to someone for a blind run:** build the
+harness wheel from the repository root (`pip wheel --no-deps -w dist .`),
+zip `blind-test-kit/`, and send both; the tester runs
+`pip install dist/burp_llm_harness-*.whl` before `harness_driver.py`. The kit no
+longer carries its own copy of `harness/` (that copy had drifted from the
+shipped code; REV-14) — don't send `test-target/` (it has the
 answer key and the exploit-payload capture script sitting right in it),
 and don't send the `run-*-results/` folders inside `blind-test-kit/`
 either (they'd leak a prior run's discovered endpoints to a fresh
