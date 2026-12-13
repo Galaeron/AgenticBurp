@@ -63,3 +63,14 @@ harness = ["config.yaml", "workflow_pack_data/*.pack.json"]
 # Use `python -m harness.suite full` for both plus standalone evaluation tests.
 testpaths = ["harness"]
 python_files = ["test_*.py"]
+
+[tool.ruff]
+# REV-16 (review 2026-12-12, item #16): a lint gate that holds today and blocks regressions.
+# Start with the rule sets the tree already passes; add a rule set when its violations are fixed.
+# testing/test-target is a developed-against target corpus, not harness code.
+extend-exclude = ["testing/test-target", "archive", ".test-work"]
+
+[tool.ruff.lint]
+# E9/F63/F7: syntax and statement errors; F82: undefined names (annotation-only names
+# go under `if TYPE_CHECKING:`); F811: a redefinition of an unused name.
+select = ["E9", "F63", "F7", "F82", "F811"]

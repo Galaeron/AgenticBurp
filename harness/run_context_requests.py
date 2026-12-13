@@ -3,11 +3,16 @@ split from run_context.py (ARC-9). Import these names from harness.run_context.
 """
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import contextlib
 import contextvars
 from dataclasses import dataclass, field
 
 import httpx
+
+if TYPE_CHECKING:  # names used only in annotations
+    from harness import evidence
 
 
 # ---------------------------------------------------------------------------

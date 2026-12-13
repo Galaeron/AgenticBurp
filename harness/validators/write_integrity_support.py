@@ -3,7 +3,6 @@ verbatim out of write_integrity_validator.py (ARC-9). Nothing here sends a reque
 
 from __future__ import annotations
 
-import logging
 import json
 import logging
 import re

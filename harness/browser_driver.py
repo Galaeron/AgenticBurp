@@ -1105,7 +1105,6 @@ class PlaywrightDriver:
 async def execute_browser_step(step, url, run_context, case_ref, *, observe_marker=""):
     """One typed browser tool invocation, owned by the existing workflow engine."""
     from dataclasses import asdict
-    import json
     from harness import evidence, evidence_ledger, store, security
     from harness.workflow_engine import StepResult, StepStatus
     session = run_context.sessions.get(step.session_ref)

@@ -24,6 +24,8 @@ Pattern categories:
 - Parameter patterns (e.g., ?id=, ?user=)
 """
 from __future__ import annotations
+
+from typing import TYPE_CHECKING
 import re
 import json
 import logging
@@ -32,6 +34,9 @@ from typing import Optional
 from urllib.parse import unquote_plus
 
 from harness.models import HttpExchange
+
+if TYPE_CHECKING:  # names used only in annotations
+    from harness.models import AgentReport
 
 log = logging.getLogger("harness.fast_path")
 
