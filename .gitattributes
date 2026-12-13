@@ -8,3 +8,7 @@ tools/ffuf-wordlist-seclists.txt -text
 burp-extension/gradlew text eol=lf
 burp-extension/gradlew.bat text eol=crlf
 burp-extension/gradle/wrapper/gradle-wrapper.jar binary
+
+# Refactor item 13: prompt text files are sent to the model byte-for-byte (two carry
+# raw CR LF characters), so git must never convert their line endings.
+harness/prompts/** -text

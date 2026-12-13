@@ -64,8 +64,14 @@ reference to) -- the same "load once, override at runtime" shape as
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import copy
+import os
+import shutil
+import sys
+import tempfile
 import time
+from pathlib import Path
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -220,6 +226,11 @@ class RunMetrics:
     time_to_first_finding_s: float | None = None
     cost_tokens: int = 0
     wall_time_s: float = 0.0
+    # Per exchange label: {"seconds", "dispatched", "agents": {agent: [classes]},
+    # "agent_errors": {agent: error}, "degraded"}. Lets a run attribute each TP/FP
+    # to the agent(s) that produced it and tell a model failure from a clean miss.
+    per_label: dict = field(default_factory=dict)
+    agent_errors: int = 0                              # agent reports with raw_error
 
 
 @dataclass
@@ -405,6 +416,7 @@ async def run_variant_async(
     *,
     single_agent: str = DEFAULT_SINGLE_AGENT,
     label_category: dict[str, str] | None = None,
+    on_exchange: Callable[[Variant, str, dict], None] | None = None,
 ) -> RunMetrics:
     """Run every synthetic exchange in `exchanges` through `orch.analyze()`
     with `variant`'s call-site kwargs, sequentially (later exchanges' prior
@@ -428,6 +440,8 @@ async def run_variant_async(
     """
     kwargs = variant_analyze_kwargs(variant.key, single_agent=single_agent)
     labeled_findings: dict[str, list[str]] = {}
+    per_label: dict[str, dict] = {}
+    agent_errors = 0
     tokens_total = 0
     prev_tokens = 0
     first_finding_s: float | None = None
@@ -436,12 +450,25 @@ async def run_variant_async(
     for idx, e in enumerate(exchanges):
         label = e.get("label") or f"ex{idx}"
         ex = _exchange_from_dict(e)
+        t_ex = time.perf_counter()
         resp = await orch.analyze(ex, **kwargs)
         spent = max(resp.effort_spent_tokens - prev_tokens, 0)
         tokens_total += spent
         prev_tokens = resp.effort_spent_tokens
         classes = [f.vulnerability_class for rep in resp.agent_reports for f in rep.findings]
         labeled_findings[label] = classes
+        errors = {rep.agent: rep.raw_error for rep in resp.agent_reports if rep.raw_error}
+        agent_errors += len(errors)
+        per_label[label] = {
+            "seconds": round(time.perf_counter() - t_ex, 3),
+            "dispatched": list(resp.dispatched_agents),
+            "agents": {rep.agent: [f.vulnerability_class for f in rep.findings]
+                       for rep in resp.agent_reports if rep.findings},
+            "agent_errors": errors,
+            "degraded": bool(getattr(resp, "degraded", False)),
+        }
+        if on_exchange is not None:
+            on_exchange(variant, label, per_label[label])
         if classes and first_finding_s is None:
             first_finding_s = round(time.perf_counter() - t0, 4)
     wall_time_s = time.perf_counter() - t0
@@ -462,7 +489,32 @@ async def run_variant_async(
         time_to_first_finding_s=first_finding_s,
         cost_tokens=tokens_total,
         wall_time_s=round(wall_time_s, 4),
+        per_label=per_label,
+        agent_errors=agent_errors,
     )
+
+
+@contextlib.contextmanager
+def isolated_state():
+    """A fresh state DB and exchange cache for one run, restored afterwards.
+
+    Without this, runs share the process-wide state DB: findings an earlier run
+    (another variant, or an earlier repeat) stored for the host's other URLs are
+    fed into the next run's prompts as PRIOR FINDINGS ON THIS HOST from its very
+    first exchange (and earlier observations of an endpoint come back too), so
+    runs are not independent and variants are not compared on the same input. The exchange cache is keyed by config and that prior
+    context, so a repeat whose context matches an earlier one could also be
+    served the cached analysis instead of a fresh model answer."""
+    from harness import cache, store
+    tmp = tempfile.mkdtemp(prefix="ablation_run_")
+    orig_db, orig_cache = store._DB_PATH, cache._cache
+    try:
+        store._DB_PATH = Path(tmp) / "state.db"
+        cache.init_cache(db_path=os.path.join(tmp, "cache.db"))
+        yield Path(tmp)
+    finally:
+        store._DB_PATH, cache._cache = orig_db, orig_cache
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 def orchestrator_variant_runner(
@@ -471,6 +523,8 @@ def orchestrator_variant_runner(
     model_stub_factory: Callable[[], Any] | None = None,
     single_agent: str = DEFAULT_SINGLE_AGENT,
     label_category: dict[str, str] | None = None,
+    isolate_state: bool = True,
+    on_exchange: Callable[[Variant, str, dict], None] | None = None,
 ) -> Callable[[Variant, dict, object], RunMetrics]:
     """Build a `variant_runner` for `run_ablation` that drives each variant
     through the REAL `Orchestrator.analyze()` path: constructs an Orchestrator
@@ -480,6 +534,10 @@ def orchestrator_variant_runner(
     its own fresh stub/orchestrator instance), and runs `corpus` (a list of
     exchange dicts, see `run_variant_async`) through it.
 
+    `isolate_state` (default True) gives each run its own state DB and
+    exchange cache (`isolated_state`); False shares the process-wide ones, so
+    a later run's prompts carry the findings earlier runs stored.
+
     E's config_transform is a no-op (identity, see NO_GRAPH_RESIDUAL), so
     this runner exercises E exactly like A over `corpus` -- it does NOT call
     `investigate_engagement`. E's row is therefore still not a real
@@ -487,7 +545,7 @@ def orchestrator_variant_runner(
     flag set so `render_table` flags it, and callers must not read E's row
     as a distinct measurement from A's.
     """
-    def _runner(variant: Variant, config: dict, corpus) -> RunMetrics:
+    def _run(variant: Variant, config: dict, corpus) -> RunMetrics:
         cfg = {k: v for k, v in (config or {}).items() if k != MARKER}
         factory = orchestrator_factory
         if factory is None:
@@ -498,14 +556,181 @@ def orchestrator_variant_runner(
             install_stub_model(orch, model_stub_factory())
         return asyncio.run(run_variant_async(
             variant, list(corpus or []), orch,
-            single_agent=single_agent, label_category=label_category))
+            single_agent=single_agent, label_category=label_category,
+            on_exchange=on_exchange))
+
+    def _runner(variant: Variant, config: dict, corpus) -> RunMetrics:
+        if not isolate_state:
+            return _run(variant, config, corpus)
+        with isolated_state():
+            return _run(variant, config, corpus)
     return _runner
 
 
-# No `if __name__ == "__main__":` entrypoint: this module is instrument-only.
-# An OWNER live run plugs a real (unstubbed) model in via
-# `orchestrator_variant_runner(model_stub_factory=None)` against a real,
-# multi-exchange corpus with real ground truth -- analogous to how
-# testing/blind-target-2/run_blind_eval.py's own `if __name__ == "__main__":`
-# block plugs its importable functions into a live run. Importing this
-# module runs nothing.
+# ---------------------------------------------------------------------------
+# Live CLI (refactor item 13): run the ablation over a captured corpus with a
+# real local model, analysis forced passive.
+# ---------------------------------------------------------------------------
+
+# Every key that could make analyze() send to a target or call out to the
+# internet, forced off AFTER the operator's overlay is merged, so no overlay
+# can turn one back on. The corpus is analyzed as captured traffic only.
+PASSIVE_OVERRIDES: dict[str, dict] = {
+    "validators": {"active_enabled": False, "allow_mutating_replay": False},
+    "autonomous_discovery": {"enabled": False},
+    "iterative_agent": {"enabled": False},
+    "browser_xss": {"enabled": False},
+    "driver_capture": {"enabled": False},
+    "cross_site_poc": {"enabled": False},
+    "engagement": {"auto_escalate": False, "driver_execute": False, "feature_crawl": False,
+                   "coverage_drive_legs": False, "coverage_drive_cases": False},
+    "github_advisories": {"enabled": False},
+    "kev_check": {"enabled": False},
+    "package_registry_checks": {"enabled": False},
+    "privacy": {"external_lookups": False},
+    "coordinator": {"cloud_primary": False},
+}
+
+# Default variants for a live run: E is excluded because it runs exactly like A
+# (see NO_GRAPH_RESIDUAL) and would only double A's cost.
+LIVE_VARIANTS = "ABCDFG"
+
+
+def _deep_merge(base: dict, over: dict) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in (over or {}).items():
+        out[k] = _deep_merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) \
+            else copy.deepcopy(v)
+    return out
+
+
+def passive_config(base: dict, overlay: dict | None, corpus: list[dict]) -> dict:
+    """`base` deep-merged with `overlay` (model/backend settings), then forced
+    passive (PASSIVE_OVERRIDES) and scoped to exactly the corpus hosts."""
+    from urllib.parse import urlsplit
+    cfg = _deep_merge(_deep_merge(base or {}, overlay or {}), PASSIVE_OVERRIDES)
+    hosts = sorted({urlsplit(e["url"]).netloc for e in corpus})
+    cfg.setdefault("server", {})["allowed_hosts"] = hosts
+    return cfg
+
+
+def passive_problems(cfg: dict) -> list[str]:
+    """Each PASSIVE_OVERRIDES key that `cfg` does not hold at its forced value."""
+    return [f"{sec}.{k}={cfg.get(sec, {}).get(k)!r}"
+            for sec, keys in PASSIVE_OVERRIDES.items() for k, want in keys.items()
+            if (cfg.get(sec) or {}).get(k) != want]
+
+
+def load_capture_corpus(path, label_category: dict[str, str]) -> list[dict]:
+    """A capture file (testing/test-target/capture_exchanges.py's output) as
+    run_variant_async exchanges: label = the prefix before ':' ("TP3"); kept
+    only when it is a scored true positive (in `label_category`) or a TN*
+    true negative. Setup exchanges and unscored labels (TP8, a race condition
+    one exchange cannot show) are dropped, so they count neither way."""
+    import json
+    rows = json.loads(Path(path).read_text(encoding="utf-8"))
+    out = []
+    for e in rows:
+        label = str(e.get("label", "")).split(":")[0].strip()
+        if label in label_category or label.startswith("TN"):
+            out.append({**e, "label": label})
+    return out
+
+
+def per_agent_attribution(results: list[VariantResult], label_category: dict[str, str]) -> dict:
+    """For each agent, per variant: exchanges where it produced the ground-truth
+    category (tp), where it was the ONLY agent to do so (unique_tp), where it
+    produced any other category (fp), and its error count -- summed over repeats.
+    An agent with unique_tp 0 contributes no detection another agent did not also
+    make in that run; its fp count is what it costs."""
+    from testing.score import classify
+    out: dict[str, dict[str, dict]] = {}
+    for res in results:
+        for run in res.runs:
+            for label, row in run.per_label.items():
+                truth = label_category.get(label)
+                hitters = [a for a, cls in row["agents"].items()
+                           if truth and truth in {classify(c) for c in cls}]
+                for agent, cls in row["agents"].items():
+                    cats = {c for c in (classify(x) for x in cls) if c}
+                    cell = out.setdefault(agent, {}).setdefault(
+                        res.variant.key, {"tp": 0, "unique_tp": 0, "fp": 0, "errors": 0})
+                    if agent in hitters:
+                        cell["tp"] += 1
+                        if len(hitters) == 1:
+                            cell["unique_tp"] += 1
+                    cell["fp"] += len(cats - {truth})
+                for agent in row["agent_errors"]:
+                    out.setdefault(agent, {}).setdefault(
+                        res.variant.key, {"tp": 0, "unique_tp": 0, "fp": 0, "errors": 0})["errors"] += 1
+    return out
+
+
+def main(argv=None) -> int:
+    import argparse
+    import json
+    import yaml
+    ap = argparse.ArgumentParser(description="Run the architecture ablation over a captured "
+                                 "corpus with a real model; analysis is forced passive.")
+    ap.add_argument("--corpus", required=True, help="capture JSON (capture_exchanges.py output)")
+    ap.add_argument("--overlay", help="YAML deep-merged over harness/config.yaml (model/backend "
+                    "settings); passive overrides are applied after it")
+    ap.add_argument("--variants", default=LIVE_VARIANTS)
+    ap.add_argument("--repeats", type=int, default=3)
+    ap.add_argument("--limit", type=int, default=0, help="first N exchanges only (smoke)")
+    ap.add_argument("--labels", default="", help="comma-separated labels to keep (smoke)")
+    ap.add_argument("--single-agent", default=DEFAULT_SINGLE_AGENT, help="variant B's agent")
+    ap.add_argument("--out", required=True, help="output directory")
+    args = ap.parse_args(argv)
+
+    from testing.score import _LABEL_CATEGORY as label_category
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    corpus = load_capture_corpus(args.corpus, label_category)
+    if args.labels:
+        keep = {x.strip() for x in args.labels.split(",") if x.strip()}
+        corpus = [e for e in corpus if e["label"] in keep]
+    if args.limit:
+        corpus = corpus[:args.limit]
+    if not corpus:
+        print("empty corpus", file=sys.stderr)
+        return 2
+    harness_dir = Path(__file__).resolve().parents[1] / "harness"
+    base = yaml.safe_load((harness_dir / "config.yaml").read_text(encoding="utf-8")) or {}
+    overlay = yaml.safe_load(Path(args.overlay).read_text(encoding="utf-8")) if args.overlay else {}
+    cfg = passive_config(base, overlay, corpus)
+    problems = passive_problems(cfg)
+    if problems:
+        print(f"refusing: not passive: {problems}", file=sys.stderr)
+        return 3
+    (out / "effective-config.json").write_text(json.dumps(cfg, indent=1, default=str), encoding="utf-8")
+    variants = [v for v in VARIANTS if v.key in set(args.variants)]
+    progress = (out / "progress.jsonl").open("a", encoding="utf-8")
+
+    def on_exchange(variant, label, row):
+        progress.write(json.dumps({"t": round(time.time(), 1), "variant": variant.key,
+                                   "label": label, **row}) + "\n")
+        progress.flush()
+
+    runner = orchestrator_variant_runner(single_agent=args.single_agent,
+                                         label_category=label_category, on_exchange=on_exchange)
+    started = time.time()
+    results = run_ablation(corpus, runner, variants=variants, base_config=cfg, repeats=args.repeats)
+    progress.close()
+    doc = {
+        "corpus": str(args.corpus), "labels": [e["label"] for e in corpus],
+        "variants": [v.key for v in variants], "repeats": args.repeats,
+        "elapsed_s": round(time.time() - started, 1),
+        "aggregate": [aggregate(r) for r in results],
+        "runs": {r.variant.key: [vars(m) for m in r.runs] for r in results},
+        "per_agent": per_agent_attribution(results, label_category),
+    }
+    (out / "results.json").write_text(json.dumps(doc, indent=1, default=str), encoding="utf-8")
+    table = render_table(results)
+    (out / "table.md").write_text(table + "\n", encoding="utf-8")
+    print(table)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
