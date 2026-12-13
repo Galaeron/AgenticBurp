@@ -3,12 +3,12 @@
 This module is the single source of the admission dependency and its registry:
 the router modules (harness/server_routes_*.py) import `_ACTIVE_TRAFFIC` and
 `_admit_active_traffic` from here, never a copy. Scope admission
-(_require_active_scope, _require_target_fetch) stays in harness.server beside the
+(_require_active_scope, _require_target_fetch) stays in harness.server_app beside the
 orchestrator whose scope it reads.
 
-The dependency serves whichever server module built the app: harness.server sets
-`app.state.harness_server` to itself, and the dependency reads the auth token and
-the orchestrator through it at request time.
+The dependency serves whichever HarnessServer built the app: build_app sets
+`app.state.harness_server` to it, and the dependency reads the auth token and the
+orchestrator through it at request time.
 """
 from __future__ import annotations
 
