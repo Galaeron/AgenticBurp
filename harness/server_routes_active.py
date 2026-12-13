@@ -23,6 +23,7 @@ from harness import security, server_admission, store
 from harness.models import HttpExchange
 from harness.orchestrator_confirm import ProbeScopeRefused
 from harness.server_admission import _ACTIVE_TRAFFIC
+import asyncio
 
 log = logging.getLogger("harness.server")
 
@@ -229,7 +230,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                 run_context=run_context, session_ref=session_ref,
             )
         out = result.to_dict()
-        await __import__("asyncio").to_thread(
+        await asyncio.to_thread(
             srv._update_engagement, store.host_of(req.base_url),
             lambda st: st.ingest_endpoints(out.get("endpoints", [])))
         return out
@@ -281,7 +282,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         registered: list[dict] = []
         if req.register_identities:
             try:
-                registered = await __import__("asyncio").to_thread(_register_role_identities, roles)
+                registered = await asyncio.to_thread(_register_role_identities, roles)
                 out["registered_identities"] = registered
             except Exception as e:
                 # Identity registration is a convenience layered on top of the crawl;
@@ -296,7 +297,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                 st.ingest_identity(f"rolecrawl:{r.name or r.role}", r.role, source="seed")
             for ri in registered:
                 st.ingest_identity(ri["name"], ri["role"], source="seed")
-        await __import__("asyncio").to_thread(srv._update_engagement, store.host_of(req.base_url), _ingest)
+        await asyncio.to_thread(srv._update_engagement, store.host_of(req.base_url), _ingest)
         return out
 
     @router.post("/probe-missing-auth", dependencies=_ACTIVE_TRAFFIC)
@@ -450,10 +451,10 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                 session_refs=_role_route_sessions(run_context, "advance", roles, req.base_url))
         out = result.to_dict()
 
-        await __import__("asyncio").to_thread(
+        await asyncio.to_thread(
             srv._update_engagement, host, lambda st: st.ingest_role_crawl(out))
 
-        snap = await __import__("asyncio").to_thread(store.load_engagement, host)
+        snap = await asyncio.to_thread(store.load_engagement, host)
         st = engagement.EngagementState.from_dict(snap or {"host": host})
         return {"host": host, "crawl": out, "worklist": st.worklist(),
                 "ready_tasks": st.pending(), "blocked_tasks": st.blocked(), "summary": st.summary()}

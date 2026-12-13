@@ -12,6 +12,7 @@ import asyncio
 
 from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import JSONResponse, PlainTextResponse
+import sqlite3
 
 
 
@@ -41,7 +42,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         # Pass the effective config so an operator's reporting.* surfacing gates
         # (config.local.yaml) actually apply to this live report; all gates ship
         # OFF, so the default report is byte-identical.
-        markdown = await __import__("asyncio").to_thread(
+        markdown = await asyncio.to_thread(
             report_generator.generate_report_for_host, url, srv.orchestrator.effort_budget.ledger,
             config=srv.config,
             engagement_id=engagement_id,
@@ -108,7 +109,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
             try:
                 return (json.loads(journal.read_result(job["job_id"])),
                         {"job_id": job["job_id"], "used": True, "note": "newest readable result"})
-            except (ValueError, OSError, __import__("sqlite3").Error):
+            except (ValueError, OSError, sqlite3.Error):
                 continue
         return {}, {"job_id": None, "used": False,
                     "note": "no readable investigation result; blocked_on uses stored findings and the ledger only"}
@@ -189,10 +190,10 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         srv._require_auth(authorization)
         srv._require_read_auth(authorization)
         from harness import evidence_ledger
-        reconstruction = await __import__("asyncio").to_thread(
+        reconstruction = await asyncio.to_thread(
             evidence_ledger.reconstruct_persisted, finding_ref, engagement_id=engagement_id,
             captured_principal=captured_principal_id)
-        recipe = await __import__("asyncio").to_thread(
+        recipe = await asyncio.to_thread(
             evidence_ledger.reproduction_recipe_persisted, finding_ref, engagement_id=engagement_id,
             captured_principal=captured_principal_id)
         if not reconstruction.get("event_count"):

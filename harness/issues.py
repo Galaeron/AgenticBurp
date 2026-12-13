@@ -34,6 +34,7 @@ from harness.categories import (canonicalize, distinctive_token, finding_class,
                                  is_lead_label)
 from harness.engagement import normalize_path
 from harness import security
+from harness import confirmation_gate
 
 _ISSUE_VERSION = 2   # 2: csp/cors issues group by host + header_fingerprint (E2)
 
@@ -1072,7 +1073,7 @@ def export_issue(issue: Issue, *, proofs_by_case: dict | None = None) -> dict:
         "confirmed": confirmed,
         # "confirmed" | "tool_reported" | "candidate" (see evidence_state).
         "evidence_state": state,
-        **__import__("harness.confirmation_gate", fromlist=["finding_triage"]).finding_triage(
+        **confirmation_gate.finding_triage(
             {**best, "confirmed": confirmed}),
         # R01/R06: oracle verification state must survive export, distinct
         # from the legacy `confirmed` (leg fired once) axis -- a consumer

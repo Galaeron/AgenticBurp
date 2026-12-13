@@ -25,6 +25,9 @@ from harness.ollama_client import OllamaCloudModelRefusedError
 from harness.server_admission import _ACTIVE_TRAFFIC
 from harness.server_routes_active import _role_sessions
 from harness.server_routes_engagement import _declarations_target
+import sqlite3
+from harness import coordinator
+from harness import ollama_client
 
 log = logging.getLogger("harness.server")
 
@@ -191,7 +194,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                 import json
                 prior_result = json.loads(await asyncio.to_thread(journal.read_result, req.resume_job_id))
                 coverage_checkpoint = (prior_result.get('coverage') or {}).get('checkpoint')
-            except (ValueError, OSError, __import__('sqlite3').Error, AttributeError):
+            except (ValueError, OSError, sqlite3.Error, AttributeError):
                 result_missing = True
             if not result_missing:
                 if not isinstance(coverage_checkpoint, dict) or coverage_checkpoint.get('context_key') != resume_context_key(srv.config):
@@ -264,7 +267,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                 run_id=job_id, target_identifier=host, config=security.sanitize_data(srv.config),
                 cache_namespace=run_context.cache_namespace, output_dir=runs_cfg.get("output_dir"),
                 model_versions={"coordinator": srv.orchestrator.coordinator_model,
-                            "critique": __import__("harness.coordinator", fromlist=["reasoning_model"]).reasoning_model(srv.config),
+                            "critique": coordinator.reasoning_model(srv.config),
                             "surface_prioritization": (srv.config.get("surface_prioritization") or {}).get("model", srv.orchestrator.coordinator_model),
                             "agents": sorted({getattr(a, "model", "")
                                               for a in srv.orchestrator.agent_manager.agents.values()
@@ -277,11 +280,11 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                             "critique_provider": (srv.config.get("critique") or {}).get("provider", "ollama"),
                             # AR-10 P2: whether Ollama calls ran with thinking on
                             # (ollama.think); "off" means no reasoning-mode result.
-                            "think": __import__("harness.ollama_client", fromlist=["think_setting"]).think_setting(
+                            "think": ollama_client.think_setting(
                                 (srv.config.get("ollama") or {}).get("think")),
                             # Which wire protocol served the model calls (ollama.api) and
                             # the output cap / reasoning effort it ran with.
-                            "model_backend": __import__("harness.ollama_client", fromlist=["backend_setting"]).backend_setting(
+                            "model_backend": ollama_client.backend_setting(
                                 srv.config.get("ollama"))})
         except Exception:
             job.update(status='error', finished_at=_time.time(),
@@ -463,7 +466,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
             content = await asyncio.to_thread(journal.read_result, job_id)
         except ValueError:
             raise HTTPException(status_code=503, detail='result artifact missing or corrupt') from None
-        except (OSError, __import__('sqlite3').Error):
+        except (OSError, sqlite3.Error):
             raise HTTPException(status_code=503, detail='result storage unavailable') from None
         if offset > len(content):
             raise HTTPException(status_code=416, detail='offset exceeds result size')
