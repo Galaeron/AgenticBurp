@@ -1,8 +1,7 @@
 """orchestrator_chain_support.py -- helpers of the engagement loop (ARC-9 split of
 orchestrator_chain.py): the confirmation cache, the driver budget scope, the
-coverage-drive leg-routing predicates, the per-run object-id harvesters and
-`EngagementRun`, the state object the investigate_engagement stages share.
-Moved verbatim."""
+coverage-drive leg-routing predicates and the per-run object-id harvesters.
+Moved verbatim. The stages' typed inputs and outputs are in orchestrator_chain_stages.py."""
 from __future__ import annotations
 
 import contextlib
@@ -410,23 +409,3 @@ def _record_no_applicable_leg(finding: dict, leg: str, reason: str) -> None:
         return
     finding.setdefault("leg_disposition", NO_APPLICABLE_LEG)
     finding.setdefault("leg_disposition_reason", f"{leg}: {reason}" if leg else reason)
-
-
-class EngagementRun:
-    """The locals `investigate_engagement` shares between its stages, as attributes of one object.
-
-    ARC-9: the method was one 2,600-line function; each stage is now a method of its own
-    (orchestrator_chain_*.py) and a local that more than one stage touches lives here.
-    The driver seeds it with the call's arguments; stages read and write the rest."""
-
-    def __init__(self, **values):
-        self.__dict__.update(values)
-
-    def __getattr__(self, name):
-        # Only reached for an attribute no stage has set yet. The old single function raised
-        # UnboundLocalError (a NameError) for a local read before its assignment, and
-        # `except NameError` guards in the stages depend on it (feature_caps, set only when the
-        # feature crawl runs); keep that exception. Protocol probes (`__deepcopy__`) stay AttributeError.
-        if name.startswith("__"):
-            raise AttributeError(name)
-        raise UnboundLocalError(f"cannot access local variable {name!r} where it is not associated with a value")
