@@ -471,8 +471,8 @@ def _has_pickle_shape(exchange: HttpExchange) -> bool:
     """A cookie/param whose value base64-decodes to pickle bytes -- a
     deserialization sink. Reuses the deser leg's own detector so routing and the
     leg never drift."""
-    from harness.validators.deserialization_oob_validator import DeserializationOobValidator
-    return bool(DeserializationOobValidator()._sink_candidates(exchange))
+    from harness.validators.deserialization_oob_validator import sink_candidates
+    return bool(sink_candidates(exchange))
 
 
 def _has_client_trust_shape(exchange: HttpExchange) -> bool:

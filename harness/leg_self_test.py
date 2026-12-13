@@ -167,16 +167,6 @@ def _default_cases() -> list[LegCase]:
     provisional, same as any other unverified class (fail-safe default, not
     an oversight to special-case)."""
     from harness.models import HttpExchange
-    from harness.validators.ssti_validator import SstiValidator
-    from harness.validators.open_redirect_validator import OpenRedirectValidator
-    from harness.validators.ssrf_validator import SsrfValidator
-    from harness.validators.sequence_validator import SequenceValidator
-    from harness.validators.command_injection_validator import CommandInjectionValidator
-    from harness.validators.deserialization_oob_validator import DeserializationOobValidator
-    from harness.validators.auth_sequence_validator import AuthSequenceValidator
-    from harness.validators.stored_xss_validator import StoredXssValidator
-    from harness.validators.jwt_forge_validator import JwtForgeValidator
-    from harness.validators.csrf_validator import CsrfValidator
     from harness import browser_driver
 
     def _get(base_url, path):
@@ -230,51 +220,57 @@ def _default_cases() -> list[LegCase]:
         return HttpExchange(url=f"{base_url}{path}", method="GET",
                             request_headers={"Authorization": f"Bearer {seed}"}, request_body="")
 
+    def _leg(name, **overrides):
+        # Refactor item 1: the self-test builds each leg through the one factory,
+        # scoped to the loopback fixture, with the shared OOB listener.
+        from harness.validators.factory import build_validator
+        return build_validator(name, allowed_hosts=["127.0.0.1"], collaborator=None, **overrides)
+
     return [
         LegCase("ssti", "ssti",
-                lambda: SstiValidator(allowed_hosts=["127.0.0.1"]),
+                lambda: _leg("ssti"),
                 lambda b: _get(b, "/ssti/render?q=seed"), lambda b: _get(b, "/ssti/echo?q=seed")),
 
         LegCase("open_redirect", "open_redirect",
-                lambda: OpenRedirectValidator(allowed_hosts=["127.0.0.1"]),
+                lambda: _leg("open_redirect"),
                 lambda b: _get(b, "/redirect/open?url=/seed"), lambda b: _get(b, "/redirect/safe?url=/seed")),
 
         LegCase("ssrf", "ssrf",
-                lambda: SsrfValidator(allowed_hosts=["127.0.0.1"], timeout=1.0),
+                lambda: _leg("ssrf", timeout=1.0),
                 lambda b: _get(b, "/ssrf/fetch?url=http://example.invalid/x"),
                 lambda b: _get(b, "/ssrf/safe?url=http://example.invalid/x")),
 
         LegCase("mass_assignment", "mass_assignment",
-                lambda: SequenceValidator(allowed_hosts=["127.0.0.1"]),
+                lambda: _leg("sequence"),
                 lambda b: _profile_patch(b, "/account/profile"), lambda b: _profile_patch(b, "/account/profile-safe"),
                 setup=_reset("/account/reset")),
 
         LegCase("privilege escalation", "privilege_escalation",
-                lambda: SequenceValidator(allowed_hosts=["127.0.0.1"]),
+                lambda: _leg("sequence"),
                 lambda b: _profile_patch(b, "/account/profile"), lambda b: _profile_patch(b, "/account/profile-safe"),
                 setup=_reset("/account/reset")),
 
         LegCase("command_injection", "command_injection",
-                lambda: CommandInjectionValidator(allowed_hosts=["127.0.0.1"], timeout=1.0),
+                lambda: _leg("command_injection", timeout=1.0),
                 lambda b: _get(b, "/cmdi/ping?host=seed"), lambda b: _get(b, "/cmdi/safe?host=seed"),
                 available=lambda: shutil.which("curl") is not None),
 
         LegCase("deserialization", "deserialization",
-                lambda: DeserializationOobValidator(allowed_hosts=["127.0.0.1"], timeout=2.0),
+                lambda: _leg("deserialization_oob", timeout=2.0),
                 lambda b: _pickle_cookie(b, "/deser/load"), lambda b: _pickle_cookie(b, "/deser/safe")),
 
         LegCase("session_fixation", "session_fixation",
-                lambda: AuthSequenceValidator(allowed_hosts=["127.0.0.1"]),
+                lambda: _leg("auth_sequence"),
                 lambda b: _auth_post(b, "/auth/login-fixation", '{"username": "alice", "password": "x"}'),
                 lambda b: _auth_post(b, "/auth/login-rotate", '{"username": "alice", "password": "x"}')),
 
         LegCase("weak_password", "weak_password",
-                lambda: AuthSequenceValidator(allowed_hosts=["127.0.0.1"]),
+                lambda: _leg("auth_sequence"),
                 lambda b: _auth_post(b, "/auth/register-weak", '{"username": "alice", "password": "alicepw123"}'),
                 lambda b: _auth_post(b, "/auth/register-strong", '{"username": "alice", "password": "alicepw123"}')),
 
         LegCase("username_enumeration", "username_enumeration",
-                lambda: AuthSequenceValidator(allowed_hosts=["127.0.0.1"]),
+                lambda: _leg("auth_sequence"),
                 lambda b: _auth_post(b, "/auth/login-enum", '{"username": "alice", "password": "alicepw"}'),
                 lambda b: _auth_post(b, "/auth/login-uniform", '{"username": "alice", "password": "alicepw"}')),
 
@@ -282,7 +278,7 @@ def _default_cases() -> list[LegCase]:
         # browser (RV-E R19, RV-E2 E2), so without Playwright the case cannot
         # pass and is reported unavailable instead of run (RV-M M4).
         LegCase("xss", "xss",
-                lambda: StoredXssValidator(allowed_hosts=["127.0.0.1"]),
+                lambda: _leg("stored_xss"),
                 lambda b: _comment_post(b, "/stored/comments"), lambda b: _comment_post(b, "/stored/comments-safe"),
                 setup=_reset("/stored/reset"),
                 available=lambda: browser_driver.playwright_available(),
@@ -290,7 +286,7 @@ def _default_cases() -> list[LegCase]:
                                    "planted payload executes in a browser"),
 
         LegCase("jwt", "jwt",
-                lambda: JwtForgeValidator(allowed_hosts=["127.0.0.1"]),
+                lambda: _leg("jwt_forge"),
                 lambda b: _jwt_get(b, "/jwt/kid"), lambda b: _jwt_get(b, "/jwt/kid-safe")),
 
         # LB-5: cross-site browser PoC for CSRF -- gated on BOTH Playwright
@@ -306,8 +302,8 @@ def _default_cases() -> list[LegCase]:
         # against the mechanism/validator in
         # harness/test_leg_live_verification.py, not via this TP/NEG pairing.
         LegCase("csrf", "csrf",
-                lambda: CsrfValidator(
-                    allowed_hosts=["127.0.0.1"], cross_site_poc_enabled=True,
+                lambda: _leg(
+                    "csrf", cross_site_poc_enabled=True,
                     cross_site_readback_url=lambda u: u.replace("/transfer", "/state")),
                 lambda b: _csrf_poc_exchange(b, "/csrf-poc/transfer"),
                 lambda b: _csrf_poc_exchange(b, "/csrf-poc/transfer-origin"),

@@ -54,6 +54,7 @@ from harness import global_throttle
 from harness.control_outcome import CONTROL_HELD
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from .routing import LabelRule
 from .base import Validator, ValidationResult
 # ARC-9: these helpers moved verbatim into sibling modules. The names below are what this
 # module's own code reads, or what callers import from it.
@@ -67,9 +68,21 @@ from .auth_sequence_support import (
     _USER_KEYS, _WEAK_PASSWORD, _with_query_value,
 )
 
+# An ACCOUNT enumeration label ("User Enumeration", "enumeration of accounts"), never
+# "Broken Object/Resource Enumeration": the engagement path routes it to this leg.
+USER_ENUMERATION = re.compile(
+    r"(?:user|username|account|email|login)s?[\s_-]*enumerat|enumerat\w*\s+(?:of\s+)?(?:user|account)",
+    re.I)
+
 
 class AuthSequenceValidator(Validator):
     name = "auth_sequence"
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(
+        phrases=("session fixation", "session_fixation", "weak password", "weak_password",
+                 "broken authentication", "broken_authentication", "2fa", "mfa", "two_factor",
+                 "two-factor", "multi_factor", "second factor"),
+        pattern=USER_ENUMERATION, extra=lambda low: _is_logout_class(low))
     finding_classes = {
         "session_fixation", "session fixation",
         "weak_password", "weak password", "weak password policy", "weak_password_policy",

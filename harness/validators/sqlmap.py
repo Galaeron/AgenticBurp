@@ -13,6 +13,7 @@ from harness.control_outcome import CONTROL_NOT_RUN
 from harness.models import Finding, HttpExchange, TestPlan
 from harness.planner import exchange_fingerprint, plan_key_fingerprint
 from harness.categories import canonicalize
+from .routing import LabelRule
 from .base import TOOL_REPORTED, Validator, ValidationResult
 from harness.safety_gate import get_default_gate
 # ARC-9: these helpers moved verbatim into sibling modules. The names below are what this
@@ -50,6 +51,8 @@ class SqlmapValidator(Validator):
     No model-generated command line or URL is ever executed.
     """
     name = "sqlmap"
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("sqli", "sql injection", "sql_injection"), excludes=("nosql",))
     finding_classes = {"sqli", "sql injection"}
     active = True
 

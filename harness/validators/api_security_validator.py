@@ -51,6 +51,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin, urlparse, parse_qs, urlunparse
 
+from .factory import build_validator as _build_validator
 from .base import Validator, ValidationResult
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
 
@@ -583,9 +584,9 @@ class ApiSecurityValidator(Validator):
         """R11-6 (b): an update with no captured body (or only the crawler's guess)
         is probed by the sequence leg with a body built from the object's own read
         (settable fields only, snapshot restored and verified)."""
-        from .sequence_validator import SequenceValidator
-        seq = SequenceValidator(allowed_hosts=list(getattr(self, "allowed_hosts", None) or []),
-                                timeout=getattr(self, "timeout", 10.0))
+        seq = _build_validator("sequence", run_context=self.run_context,
+                              allowed_hosts=list(getattr(self, "allowed_hosts", None) or []),
+                              timeout=getattr(self, "timeout", 10.0))
         res = await seq.validate_from_read(exchange)
         res.validator = self.get_name()
         res.finding_class = finding.vulnerability_class
@@ -718,7 +719,7 @@ class ApiSecurityValidator(Validator):
         run = self.run_context or current_run_context()
         if run is None:
             return result("skipped", "Sensitive-field exposure needs a run with registered sessions")
-        cross = CrossIdentityValidator(run_context=run)
+        cross = _build_validator("cross_identity", run_context=run, allowed_hosts=[])
         identities = cross._run_identities(urlparse(exchange.url).hostname or "")
         signature = _auth_signature(exchange.request_headers)
         source = _source_identity(identities, signature)
@@ -901,11 +902,9 @@ class ApiSecurityValidator(Validator):
         if run is None:
             return _incomplete(name, "blocked", "A replayed create needs a run (sessions, change "
                                                 "log, restore); nothing was written")
-        wi_cfg = ((getattr(run, "config", None) or {}).get("validators") or {}).get("write_integrity") or {}
-        leg = WriteIntegrityValidator(
-            allowed_hosts=[urlparse(exchange.url).hostname or ""], run_context=run,
-            restore_routes=wi_cfg.get("restore_routes") or (),
-            allow_writes=bool(run.gate.config.allow_mutating_replay))
+        leg = _build_validator("write_integrity", run_context=run,
+                              allowed_hosts=[urlparse(exchange.url).hostname or ""],
+                              allow_writes=bool(run.gate.config.allow_mutating_replay))
         probe = (finding.model_copy(update={"vulnerability_class": MASS_ASSIGNMENT_CREATE})
                  if finding is not None and hasattr(finding, "model_copy") else None)
         if probe is None:

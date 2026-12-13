@@ -36,6 +36,7 @@ from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from harness.run_observations import allowed_redirect_targets
 from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from .routing import LabelRule
 from .base import Validator, ValidationResult
 from .injection_targets import (param_targets, mutate, replay_headers, select_targets,
                                 coverage_note, tested_inputs, NAMED_PARAMETER_UNTESTED)
@@ -144,6 +145,8 @@ def _redirect_params(exchange: HttpExchange) -> list[tuple[str, str]]:
 
 class OpenRedirectValidator(Validator):
     name = "open_redirect"
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("redirect",))
     finding_classes = {"open_redirect", "open redirect", "url redirect"}
     active = True
 

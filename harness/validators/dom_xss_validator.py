@@ -44,6 +44,7 @@ from urllib.parse import urlsplit, urlunsplit
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from harness.client_routes import PAGE, QUERY, ROUTE, SEGMENT, fragment_route
+from .routing import LabelRule
 from .base import Validator, ValidationResult
 from . import route_candidates
 from .injection_targets import NAMED_PARAMETER_UNTESTED, tested_inputs
@@ -104,6 +105,8 @@ def _unmatched_signal(obs) -> tuple[str, str]:
 
 class DomXssValidator(Validator):
     name = "dom_xss"
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("dom_xss", "dom-based", "client-side xss"), together=(("dom", "xss"),))
     finding_classes = {"dom_xss", "dom xss", "dom-based xss", "dom based xss",
                        "dom-based cross-site scripting", "client-side xss",
                        "client side xss", "client-side cross-site scripting"}
