@@ -1,9 +1,8 @@
 """orchestrator_chain_legs.py -- Stage 2 of investigate_engagement: the header audit and the confirmation legs.
 
 ARC-9 split of the old 2,600-line `investigate_engagement`: the body moved verbatim, cut at
-top-level statements. A local that more than one stage touches is an attribute of the shared
-`EngagementRun` (`ns`, built by the driver in orchestrator_chain.py); a stage that finishes
-the run early returns the result, otherwise None."""
+top-level statements. The stage takes the outputs it reads as typed parameters and returns its own output
+(orchestrator_chain_stages.py, refactor item 3)."""
 from __future__ import annotations
 
 import asyncio
@@ -12,6 +11,9 @@ import uuid
 
 # FR-6: need the module too (the driver scope reads its ambient run) -- aliased because
 # investigate_engagement and several methods have a `run_context` parameter that would shadow it.
+from harness.orchestrator_chain_stages import (
+    DiscoveryOut, EngagementArgs, EngagementValidators, LegsOut, carry,
+)
 from harness import run_context as _run_context_mod
 from harness import evidence, global_throttle, scope_discovery, store
 from harness.orchestrator_chain_support import (
@@ -32,7 +34,7 @@ from harness.run_context import transport_for
 
 
 # The engagement legs a declared label routes to (validators/routing.py), by factory
-# name: (EngagementRun attribute, class the finding is validated as, leg label
+# name: (EngagementValidators field, class the finding is validated as, leg label
 # stamped on confirmed_by_leg, confidence floor). auth_sequence is dispatched apart
 # (it has a shape gap and validates the label itself).
 ENGAGEMENT_LEGS: dict[str, tuple[str, str, str, float]] = {
@@ -67,78 +69,82 @@ def engagement_factory(orch):
                             collaborator=collaborator if collaborator is not None else CONFIGURED)
 
 
-def build_engagement_validators(orch, ns) -> None:
-    """Build every engagement leg on `ns`, bound to `ns.run_context`, from the one
-    validator factory (refactor item 1). Reads ns.run_context, ns.ownership,
-    ns.roles, ns._all_captured, ns.state, ns.stop_on_confirm and ns.objective_class."""
+def build_engagement_validators(orch, *, run_context, ownership, roles, all_captured, state,
+                                stop_on_confirm, objective_class) -> EngagementValidators:
+    """Every engagement leg, bound to `run_context`, from the one validator factory
+    (refactor item 1)."""
     factory = engagement_factory(orch)
-    run = ns.run_context
+    run = run_context
+    legs = EngagementValidators()
 
     def build(name, **overrides):
         return factory.build(name, run_context=run, **overrides)
 
     # WL-04: the declared-ownership source (D1 seam); None means a cross-identity
     # match is a `supported` lead, never a confirmation.
-    ns._xval = build("cross_identity", ownership=ns.ownership)
+    legs._xval = build("cross_identity", ownership=ownership)
     # Single-principal IDOR read-differential, seeded with foreign ids observed in the
     # run and any target ids the operator declared. Alone it never confirms (RV-D2).
-    ns._idor_read = build("idor_read", ownership=ns.ownership, candidate_ids=(
+    legs._idor_read = build("idor_read", ownership=ownership, candidate_ids=(
         list(factory.section("idor_read").get("candidate_ids", []) or [])
-        + _harvest_object_ids(ns._all_captured, {r.principal_id() for r in ns.roles})))
-    ns._bxss = build("browser_xss")
-    ns._jwt = build("jwt_forge")
-    ns._ssrf = build("ssrf")
-    ns._xxe = build("xxe")
-    ns._cmdi = build("command_injection")
+        + _harvest_object_ids(all_captured, {r.principal_id() for r in roles})))
+    legs._bxss = build("browser_xss")
+    legs._jwt = build("jwt_forge")
+    legs._ssrf = build("ssrf")
+    legs._xxe = build("xxe")
+    legs._cmdi = build("command_injection")
     # Stored SSTI often evaluates on a separate public render: only GET pages already
     # observed in this engagement; the validator keeps the set bounded and same-origin.
-    readbacks = _ssti_readback_urls(ns._all_captured)
+    readbacks = _ssti_readback_urls(all_captured)
     readbacks.sort(key=lambda u: ("/post" not in urlsplit(u).path.lower(), u))
-    ns._ssti = build("ssti", readback_urls=readbacks)
-    ns._path = build("path_traversal")
-    ns._redir = build("open_redirect")
-    ns._seq = build("sequence")
-    ns._deser = build("deserialization_oob")
-    ns._auth = build("auth_sequence")
-    ns._ct = build("client_trust")
+    legs._ssti = build("ssti", readback_urls=readbacks)
+    legs._path = build("path_traversal")
+    legs._redir = build("open_redirect")
+    legs._seq = build("sequence")
+    legs._deser = build("deserialization_oob")
+    legs._auth = build("auth_sequence")
+    legs._ct = build("client_trust")
     # Write integrity: restore routes are the operator's declarations plus every
     # route this engagement observed; nothing is written for a create with no DELETE.
-    ns._wi_cfg = factory.section("write_integrity")
-    ns._wi = build("write_integrity", route_inventory=lambda: list(ns.state.endpoints))
-    ns._wi.ownership = ns.ownership
-    ns._sxss = build("stored_xss")
-    ns._rate = build("rate_limit")
-    ns._reset = build("reset_token")
-    ns._domxss = build("dom_xss")
-    ns._toctou = build("toctou")
-    ns._csrf = build("csrf")
-    ns._nosql = build("nosql")
-    ns._race = build("race_condition")
-    ns._sqlmap = build("sqlmap", quick_only=bool(ns.stop_on_confirm and ns.objective_class == "sqli"))
+    legs._wi_cfg = factory.section("write_integrity")
+    legs._wi = build("write_integrity", route_inventory=lambda: list(state.endpoints))
+    legs._wi.ownership = ownership
+    legs._sxss = build("stored_xss")
+    legs._rate = build("rate_limit")
+    legs._reset = build("reset_token")
+    legs._domxss = build("dom_xss")
+    legs._toctou = build("toctou")
+    legs._csrf = build("csrf")
+    legs._nosql = build("nosql")
+    legs._race = build("race_condition")
+    legs._sqlmap = build("sqlmap", quick_only=bool(stop_on_confirm and objective_class == "sqli"))
+    return legs
 
 
 class ChainLegsMixin:
-    async def _engagement_stage_legs(self, ns):
+    async def _engagement_stage_legs(self, args: EngagementArgs, disc: DiscoveryOut) -> LegsOut:
         """Header audit and the confirmation legs: the run's execution registry, the validators the
         worklist confirms with, and the `_probe`/`_confirm`/`_apply`/`_precondition` closures
         the later stages drive."""
+        legs = LegsOut()
+        legs.workflow_results = carry(disc, 'workflow_results')
         from harness import engagement_builder
         from harness import role_crawl
-        ns._instr.phases.begin("header_audit")
+        disc._instr.phases.begin("header_audit")
         # Universal header audit: run CORS, CSP, verbose-error validators
         # against EVERY captured exchange from discovery + feature_crawl.
         # This catches header-level issues the LLM agents never labelled.
-        ns._all_captured = list(getattr(ns.rc, "captured", None) or [])
+        legs._all_captured = list(getattr(disc.rc, "captured", None) or [])
         try:
-            ns._all_captured.extend(ns.feature_caps)  # noqa: F821 -- set in the feature_crawl block above
+            legs._all_captured.extend(disc.feature_caps)  # noqa: F821 -- set in the feature_crawl block above
         except NameError:
             pass
-        if not (ns.stop_on_confirm and ns.objective_class):
+        if not (args.stop_on_confirm and args.objective_class):
             try:
-                await universal_header_audit(self, ns.state, ns._all_captured, run_context=ns.run_context)
+                await universal_header_audit(self, disc.state, legs._all_captured, run_context=args.run_context)
             except Exception as e:
                 log.warning("investigate_engagement: universal header audit failed: %s", e)
-                ns._errors.append({"phase": "universal_header_audit", "error": f"{type(e).__name__}: {e}"})
+                disc._errors.append({"phase": "universal_header_audit", "error": f"{type(e).__name__}: {e}"})
                 from harness import telemetry
                 telemetry.record_swallowed_exception("universal_header_audit", e)
 
@@ -146,9 +152,9 @@ class ChainLegsMixin:
             # ARCH-1: forward THIS engagement's run_context so the iterative
             # probe's sends spend the run's budget/transport, not a throwaway one.
             return await self.run_active_probe(exchange, hypothesis, specialty,
-                                               step_budget=sb, run_context=ns.run_context,
-                                               deadline=ns._investigation_deadline)
-        ns._probe = _probe
+                                               step_budget=sb, run_context=args.run_context,
+                                               deadline=disc._investigation_deadline)
+        legs._probe = _probe
 
         # Cross-identity confirmation for the investigation path: register the
         # roles as replay identities and confirm access-control findings the
@@ -159,38 +165,41 @@ class ChainLegsMixin:
         from harness.validators.base import ValidationResult
         from harness import missing_auth_probe
         from harness.models import Finding
-        host = urlsplit(ns.base_url).hostname or ""
-        if ns.run_context is not None:
+        host = urlsplit(args.base_url).hostname or ""
+        if args.run_context is not None:
             declarations = ((self.config.get("engagement", {}) or {})
                             .get("declared_workflows", []))
             if declarations:
                 try:
                     executed = await engagement_builder.execute_declared_workflows(
-                        declarations, ns.run_context)
-                    ns.workflow_results = [r.to_dict() for r in executed]
+                        declarations, args.run_context)
+                    legs.workflow_results = [r.to_dict() for r in executed]
                 except Exception as e:
-                    ns._errors.append({"phase": "declared_workflows",
+                    disc._errors.append({"phase": "declared_workflows",
                                        "error": f"{type(e).__name__}: {e}"})
-        for r in ns.roles:
+        for r in args.roles:
             if r.headers:
                 # Register under a DISTINCT principal id (R10): two same-role users
                 # with different credentials must not overwrite each other under a
                 # shared `role` key. Role is still carried for privilege checks.
                 identity_headers.set_identity(host, r.principal_id(), dict(r.headers), r.role)
-        ns.ownership = self._configure_ownership(ns.base_url, engagement_owners=getattr(ns.state, "owners", None),
-                                                 run_context=ns.run_context, install=False)
-        if ns.run_context is not None:
+        legs.ownership = self._configure_ownership(args.base_url, engagement_owners=getattr(disc.state, "owners", None),
+                                                 run_context=args.run_context, install=False)
+        if args.run_context is not None:
             # R11-5: the engagement's protected routes, for the write checks.
-            ns.run_context.protected_paths = list(getattr(ns.state, "protected_paths", None) or [])
-        if (ns.ownership is None and ns.run_context is not None
+            args.run_context.protected_paths = list(getattr(disc.state, "protected_paths", None) or [])
+        if (legs.ownership is None and args.run_context is not None
                 and self._experiments_config().get("enabled", False)):
             # Ticket G: share ONE ledger between the experiment cycle and the
             # cross-identity validator, so an ownership fact an experiment
             # establishes is what that validator consults.
-            ns.ownership = self._experiment_ownership(ns.state, ns.run_context, ns.base_url)
+            legs.ownership = self._experiment_ownership(disc.state, args.run_context, args.base_url)
         # Refactor item 1: every leg comes from the one validator factory, from this
         # run's config and bound to this run (build_engagement_validators).
-        build_engagement_validators(self, ns)
+        val = legs.validators = build_engagement_validators(
+            self, run_context=args.run_context, ownership=legs.ownership, roles=args.roles,
+            all_captured=legs._all_captured, state=disc.state,
+            stop_on_confirm=args.stop_on_confirm, objective_class=args.objective_class)
         from harness.validators.routing import (ACCESS_CONTROL, MISSING_AUTH, NO_LEG,
                                                 WRITE_INTEGRITY, engagement_leg)
 
@@ -202,9 +211,9 @@ class ChainLegsMixin:
         # model-review path (orchestrator_confirm._validate_findings) through
         # run_context, so a check that ran for the worklist is not run again for the
         # review or the drive.
-        ns._cached_validate = _ConfirmationCache(
-            ns.run_context, lambda cls, exchange: _rb4_case(cls, exchange).case_id,
-            registry=ns._exec_registry).confirm
+        legs._cached_validate = _ConfirmationCache(
+            args.run_context, lambda cls, exchange: _rb4_case(cls, exchange).case_id,
+            registry=disc._exec_registry).confirm
 
         # RB-4/INV-2: this path (worklist_investigator's confirm_fn for agent
         # findings, and its precondition_fn for every shape-driven leg dispatch
@@ -215,7 +224,7 @@ class ChainLegsMixin:
         # per-call) so every case _apply builds this run shares a stable
         # run_id, matching how PASS1's RunContext-derived run_id is stable across
         # one analyze() call.
-        _rb4_run_id = ns.run_context.run_id if ns.run_context is not None else uuid.uuid4().hex
+        _rb4_run_id = args.run_context.run_id if args.run_context is not None else uuid.uuid4().hex
         from harness.categories import canonicalize as _rb4_canon
         from harness import evidence_ledger
 
@@ -226,7 +235,7 @@ class ChainLegsMixin:
             hdrs = dict(exchange.request_headers or {})
             if not hdrs:
                 return "anonymous"
-            for r in ns.roles:
+            for r in args.roles:
                 if dict(r.headers or {}) == hdrs:
                     pid = getattr(r, "principal_id", None)
                     return str(pid()) if callable(pid) else (getattr(r, "role", None) or "")
@@ -279,7 +288,7 @@ class ChainLegsMixin:
             except Exception as e:  # bookkeeping never sinks the graph loop
                 log.debug("r5: binding %s proof to stored findings failed on %s: %s",
                           validator_name, exchange.url, e)
-        ns._bind_stored = _bind_stored
+        legs._bind_stored = _bind_stored
 
         async def _apply(finding, res, leg, floor, exchange):
             # I04: an unconfirmed check that leaves a human-verifiable candidate
@@ -370,7 +379,7 @@ class ChainLegsMixin:
                            suggested_test=finding.get("suggested_test") or "", basis="derived",
                            parameter_location=str(finding.get("parameter_location") or ""),
                            parameter_name=str(finding.get("parameter_name") or ""))
-        ns._as_finding = _as_finding
+        legs._as_finding = _as_finding
 
         _protected: list = []   # RV-S: this target's declared routes, built on first use
 
@@ -406,8 +415,8 @@ class ChainLegsMixin:
                     method = (exchange.method or "GET").upper()
                     if not _protected:
                         _protected.append(protected_routes.ProtectedRoutes.for_target(
-                            self.config, ns.base_url,
-                            engagement_paths=getattr(ns.state, "protected_paths", None)))
+                            self.config, args.base_url,
+                            engagement_paths=getattr(disc.state, "protected_paths", None)))
                     declared = _protected[0].match(method, exchange.url)
                     baseline = exchange.request_headers
                     # The anonymous replay keeps only public headers, so a supplied
@@ -415,7 +424,7 @@ class ChainLegsMixin:
                     # the same names count as the baseline's credentials, so an app
                     # that authenticates only through one can confirm (RV-S
                     # residuals 2 and 3).
-                    supplied = {k.lower() for r in ns.roles for k in (r.headers or {})}
+                    supplied = {k.lower() for r in args.roles for k in (r.headers or {})}
 
                     def _credential(name):
                         return missing_auth_probe.credential_header(name, supplied)
@@ -424,7 +433,7 @@ class ChainLegsMixin:
                         # The probe identity of an anonymously reached node is
                         # anonymous, so the baseline borrows the highest-trust
                         # supplied identity's credential headers.
-                        authed = [r for r in ns.roles if any(_credential(k) for k in (r.headers or {}))]
+                        authed = [r for r in args.roles if any(_credential(k) for k in (r.headers or {}))]
                         if authed:
                             top = max(authed, key=lambda r: role_crawl._trust(r.role))
                             baseline = {**(baseline or {}), **{
@@ -432,14 +441,14 @@ class ChainLegsMixin:
                     # ARC-7: the probe sends only through a run. This analysis's run
                     # (or the enclosing one) when there is one, else a standalone one
                     # that is closed here.
-                    _probe_run = ns.run_context or _run_context_mod.current_run_context()
+                    _probe_run = args.run_context or _run_context_mod.current_run_context()
                     _probe_owned = None
                     if _probe_run is None:
                         _probe_owned = _probe_run = _run_context_mod.standalone_context(
                             self.allowed_hosts, config=self.config, active_mode=True)
                     try:
                         outcome = await missing_auth_probe.probe(
-                            ns.base_url, (method, path),
+                            args.base_url, (method, path),
                             allowed_hosts=self.allowed_hosts,
                             baseline_headers=baseline,
                             send_garbage_token=False,
@@ -480,12 +489,12 @@ class ChainLegsMixin:
                 # Before access control: "cross_identity_write" and friends are
                 # creates this leg reads back and deletes, not object reads.
                 try:
-                    await _apply(finding, await ns._cached_validate(ns._wi, _as_finding(finding, "write_integrity"), exchange, routed_class="write_integrity"),
+                    await _apply(finding, await legs._cached_validate(val._wi, _as_finding(finding, "write_integrity"), exchange, routed_class="write_integrity"),
                            "write-integrity", 0.9, exchange)
                 except Exception:
                     return
             elif _leg == ACCESS_CONTROL:
-                _gap = _access_control_shape_gap(exchange, ns._xval)
+                _gap = _access_control_shape_gap(exchange, val._xval)
                 if _gap:
                     # No baseline GET to a POST route, no replay of a list read.
                     _record_no_applicable_leg(finding, "cross-identity", _gap)
@@ -497,7 +506,7 @@ class ChainLegsMixin:
                     # W-16: baseline read through the single TargetTransport (this run's
                     # when present, else a standalone one). send_creds forwards the probe
                     # role's own credentials; max_redirects=0 == follow_redirects=False.
-                    _tt, _owned = transport_for(ns.run_context, allowed_hosts=self.allowed_hosts,
+                    _tt, _owned = transport_for(args.run_context, allowed_hosts=self.allowed_hosts,
                                                 config=self.config, active_mode=True)
                     try:
                         await global_throttle.acquire()
@@ -513,14 +522,14 @@ class ChainLegsMixin:
                         if _owned is not None:
                             await _owned.aclose()
                 try:
-                    await _apply(finding, await ns._cached_validate(ns._xval, _as_finding(finding, "idor"), exchange, routed_class="idor"), "cross-identity", 0.9, exchange)
+                    await _apply(finding, await legs._cached_validate(val._xval, _as_finding(finding, "idor"), exchange, routed_class="idor"), "cross-identity", 0.9, exchange)
                     # Single-principal follow-up: if no second identity confirmed a
                     # cross-identity breach, run the object-id read differential
                     # (own vs foreign vs absent) as the captured principal. It never
                     # confirms (RV-D2), so `_apply` leaves the finding unconfirmed
                     # and keeps only any manual-verification guidance it carries.
                     if not finding.get("confirmed"):
-                        await _apply(finding, await ns._cached_validate(ns._idor_read, _as_finding(finding, "idor"), exchange, routed_class="idor"), "idor-read", 0.75, exchange)
+                        await _apply(finding, await legs._cached_validate(val._idor_read, _as_finding(finding, "idor"), exchange, routed_class="idor"), "idor-read", 0.75, exchange)
                 except Exception:
                     return
             elif _leg == "auth_sequence":
@@ -531,21 +540,21 @@ class ChainLegsMixin:
                     _record_no_applicable_leg(finding, "auth-sequence", _gap)
                     return
                 try:
-                    await _apply(finding, await ns._cached_validate(ns._auth, _as_finding(finding, low or "broken_authentication"), exchange, routed_class=low or "broken_authentication"),
+                    await _apply(finding, await legs._cached_validate(val._auth, _as_finding(finding, low or "broken_authentication"), exchange, routed_class=low or "broken_authentication"),
                            "auth-sequence", 0.85, exchange)
                 except Exception:
                     return
             elif _leg != NO_LEG:
                 attr, routed, leg_label, floor = ENGAGEMENT_LEGS[_leg]
                 try:
-                    await _apply(finding, await ns._cached_validate(
-                        getattr(ns, attr), _as_finding(finding, routed), exchange,
+                    await _apply(finding, await legs._cached_validate(
+                        getattr(val, attr), _as_finding(finding, routed), exchange,
                         routed_class=routed), leg_label, floor, exchange)
                     # reflected browser_xss handles GET reflections; a write-shaped
                     # exchange may instead be a STORED-XSS plant point -- try that leg too.
                     if (_leg == "browser_xss" and not finding.get("confirmed")
                             and _method in ("POST", "PUT", "PATCH")):
-                        await _apply(finding, await ns._cached_validate(ns._sxss, _as_finding(finding, "xss"), exchange, routed_class="xss"), "stored-xss", 0.9, exchange)
+                        await _apply(finding, await legs._cached_validate(val._sxss, _as_finding(finding, "xss"), exchange, routed_class="xss"), "stored-xss", 0.9, exchange)
                 except Exception:
                     return
             else:
@@ -553,7 +562,7 @@ class ChainLegsMixin:
                 # read: no engagement leg tests the class. Say so; never a negative.
                 _record_no_applicable_leg(
                     finding, "", f"no engagement confirmation leg tests class {vc!r}")
-        ns._confirm = _confirm
+        legs._confirm = _confirm
 
         # --- proactive, precondition-driven leg routing (HANDOVER_6 §4) ---------
         # Run a confirmation leg wherever the ENDPOINT'S SHAPE warrants it, not only
@@ -571,24 +580,25 @@ class ChainLegsMixin:
                  "suggested_test": "", "basis": "derived", "proactive_leg": vclass}
             await _confirm(f, exchange.model_copy())
             return f if f.get("confirmed") else None
-        ns._confirm_leg = _confirm_leg
+        legs._confirm_leg = _confirm_leg
 
         async def _precondition(node, exchange):
             """Legs the node's shape warrants, run regardless of agent labels.
             Returns only CONFIRMED findings."""
             path = node.get("path", "/")
             confirmed = []
-            for vclass, ex in shape_precondition_legs(node, exchange, ns.roles, ns.base_url):
-                if ns.objective_class and vclass != ns.objective_class:
+            for vclass, ex in shape_precondition_legs(node, exchange, args.roles, args.base_url):
+                if args.objective_class and vclass != args.objective_class:
                     continue
                 r = await _confirm_leg(vclass, ex, path)
                 if r:
                     confirmed.append(r)
             return confirmed
-        ns._precondition = _precondition
+        legs._precondition = _precondition
 
         # Lets the worklist spend its precondition budget only on nodes that
         # warrant a leg (pure: shape routing sends nothing).
         _precondition.warranted = lambda node, exchange: any(
-            not ns.objective_class or vclass == ns.objective_class
-            for vclass, _ in shape_precondition_legs(node, exchange, ns.roles, ns.base_url))
+            not args.objective_class or vclass == args.objective_class
+            for vclass, _ in shape_precondition_legs(node, exchange, args.roles, args.base_url))
+        return legs

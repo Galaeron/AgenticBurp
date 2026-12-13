@@ -24,6 +24,7 @@ CHAIN_MODULES = (
     "orchestrator_chain_worklist",
     "orchestrator_chain_coverage",
     "orchestrator_chain_finish",
+    "orchestrator_chain_stages",
 )
 
 

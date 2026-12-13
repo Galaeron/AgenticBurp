@@ -23,8 +23,11 @@ def _engagement(config, collaborator):
     ns = types.SimpleNamespace(run_context=run, ownership=None, roles=[], _all_captured=[],
                                state=types.SimpleNamespace(endpoints=[]),
                                stop_on_confirm=False, objective_class="")
-    build_engagement_validators(orch, ns)
-    return ns, run
+    legs = build_engagement_validators(
+        orch, run_context=ns.run_context, ownership=ns.ownership, roles=ns.roles,
+        all_captured=ns._all_captured, state=ns.state, stop_on_confirm=ns.stop_on_confirm,
+        objective_class=ns.objective_class)
+    return legs, run
 
 
 class EngagementLegsFromFactoryTest(unittest.TestCase):

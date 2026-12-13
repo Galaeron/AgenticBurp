@@ -4,8 +4,8 @@ The graph-driven engagement loop: plan/run_engagement, auto-escalation,
 credential-grant checks, and the investigate_engagement driver.
 
 ARC-9: investigate_engagement's body is six stage methods in the five
-orchestrator_chain_{discovery,legs,worklist,coverage,finish}.py mixins, sharing one
-`EngagementRun`; the helpers they use are in orchestrator_chain_support.py. `self` state is
+orchestrator_chain_{discovery,legs,worklist,coverage,finish}.py mixins; each takes the typed
+outputs it reads and returns its own (orchestrator_chain_stages.py, refactor item 3); the helpers they use are in orchestrator_chain_support.py. `self` state is
 initialised in Orchestrator.__init__ and resolved across mixins via the MRO.
 """
 from __future__ import annotations
@@ -25,8 +25,8 @@ from harness.orchestrator_chain_coverage import ChainCoverageMixin
 from harness.orchestrator_chain_discovery import ChainDiscoveryMixin
 from harness.orchestrator_chain_finish import ChainFinishMixin
 from harness.orchestrator_chain_legs import ChainLegsMixin
+from harness.orchestrator_chain_stages import EngagementArgs
 from harness.orchestrator_chain_support import (
-    EngagementRun,
     _driver_scope,
     _invalidated_headers,
     _responses_materially_same,
@@ -142,22 +142,7 @@ class ChainMixin(
         if driver_ceiling is not None and (type(driver_ceiling) is not int or driver_ceiling < 0):
             raise ValueError("engagement.driver_max_requests must be a nonnegative integer")
         enclosing = _run_context_mod.current_run_context()
-        owned = None
-        if enclosing is None:
-            cfg = self.config if isinstance(self.config, dict) else {}
-            runs_cfg = cfg.get("runs", {}) or {}
-            ceiling = runs_cfg.get("max_requests")
-            if ceiling is None:
-                ceiling = (cfg.get("analyze", {}) or {}).get("max_requests")
-            ceiling = 1000 if ceiling is None else ceiling
-            if isinstance(ceiling, bool) or not isinstance(ceiling, int) or ceiling < 0:
-                raise ValueError("the engagement run ceiling (runs.max_requests, else "
-                                 "analyze.max_requests) must be a nonnegative integer")
-            owned = _run_context_mod.RunContext.create(
-                allowed_hosts=self.allowed_hosts, config=cfg, max_requests=ceiling,
-                gate_config={**per_run_gate_config(cfg, getattr(self, "validator_registry", None)),
-                             "allow_mutating_replay": False},
-                timeout=float(runs_cfg.get("request_timeout_seconds", 15.0)))
+        owned = self._driver_owned_run() if enclosing is None else None
 
         p = urlsplit(base_url)
         origin = f"{p.scheme}://{p.netloc}"
@@ -179,33 +164,7 @@ class ChainMixin(
                 plan = await self.plan_engagement(host, max_targets=max_targets, base_url=base_url)
                 funded = [t for t in plan["targets"]
                           if t["action"] != "deferred" and t["method"].upper() == "GET"]
-                analyzed: list[dict] = []
-                for t in funded:
-                    if run.cancel.cancelled or run.budget.remaining == 0:
-                        break
-                    url = origin + t["path"].replace("{id}", "1")
-                    if url in seen_urls or not scope_discovery.is_host_allowed(url, self.allowed_hosts):
-                        continue
-                    seen_urls.add(url)
-                    try:
-                        await global_throttle.acquire()
-                        out = await _tt.send("GET", url, capability="engagement_execute",
-                                             max_redirects=0)  # match follow_redirects=False
-                        if not out.ok:
-                            analyzed.append({"url": url, "error": out.error or out.outcome})
-                            continue
-                        exchange = HttpExchange(
-                            url=url, method="GET", request_headers={}, request_body="",
-                            response_status=out.status, response_headers=dict(out.headers),
-                            response_body=(out.body or "")[: self.max_body_chars])
-                        # Harness-fetched traffic, not a supplied capture (I02-C); the
-                        # page analysis borrows this run rather than owning another.
-                        result = await self.analyze(exchange, retain_observation=False,
-                                                    run_context=run)
-                        n = len([f for r in result.agent_reports for f in r.findings])
-                        analyzed.append({"url": url, "findings": n})
-                    except Exception as e:
-                        analyzed.append({"url": url, "error": e.__class__.__name__})
+                analyzed = await self._driver_execute_targets(run, _tt, funded, origin, seen_urls)
                 # SUMMARIZE this round (the condensed feedback the next plan reacts to).
                 rounds.append(self._summarize_round(rnd, host, analyzed))
                 if not analyzed:  # nothing new was funded/runnable -> converged
@@ -222,6 +181,56 @@ class ChainMixin(
         return {"host": host, "executed": True, "rounds": rounds, "run": run_info,
                 "targets_after": after["targets"], "guidance": after["guidance"],
                 "summary": (await self._engagement_summary(host))}
+
+    def _driver_owned_run(self):
+        """The run an executing run_engagement owns when no run encloses it: runs.max_requests,
+        else analyze.max_requests, else 1000; the live gate with mutating replay off."""
+        cfg = self.config if isinstance(self.config, dict) else {}
+        runs_cfg = cfg.get("runs", {}) or {}
+        ceiling = runs_cfg.get("max_requests")
+        if ceiling is None:
+            ceiling = (cfg.get("analyze", {}) or {}).get("max_requests")
+        ceiling = 1000 if ceiling is None else ceiling
+        if isinstance(ceiling, bool) or not isinstance(ceiling, int) or ceiling < 0:
+            raise ValueError("the engagement run ceiling (runs.max_requests, else "
+                             "analyze.max_requests) must be a nonnegative integer")
+        return _run_context_mod.RunContext.create(
+            allowed_hosts=self.allowed_hosts, config=cfg, max_requests=ceiling,
+            gate_config={**per_run_gate_config(cfg, getattr(self, "validator_registry", None)),
+                         "allow_mutating_replay": False},
+            timeout=float(runs_cfg.get("request_timeout_seconds", 15.0)))
+
+    async def _driver_execute_targets(self, run, _tt, funded, origin, seen_urls) -> list[dict]:
+        """One re-planning round's EXECUTE step: GET and analyze each funded target once,
+        inside `run`, until it is cancelled or its budget is spent."""
+        analyzed: list[dict] = []
+        for t in funded:
+            if run.cancel.cancelled or run.budget.remaining == 0:
+                break
+            url = origin + t["path"].replace("{id}", "1")
+            if url in seen_urls or not scope_discovery.is_host_allowed(url, self.allowed_hosts):
+                continue
+            seen_urls.add(url)
+            try:
+                await global_throttle.acquire()
+                out = await _tt.send("GET", url, capability="engagement_execute",
+                                     max_redirects=0)  # match follow_redirects=False
+                if not out.ok:
+                    analyzed.append({"url": url, "error": out.error or out.outcome})
+                    continue
+                exchange = HttpExchange(
+                    url=url, method="GET", request_headers={}, request_body="",
+                    response_status=out.status, response_headers=dict(out.headers),
+                    response_body=(out.body or "")[: self.max_body_chars])
+                # Harness-fetched traffic, not a supplied capture (I02-C); the
+                # page analysis borrows this run rather than owning another.
+                result = await self.analyze(exchange, retain_observation=False,
+                                            run_context=run)
+                n = len([f for r in result.agent_reports for f in r.findings])
+                analyzed.append({"url": url, "findings": n})
+            except Exception as e:
+                analyzed.append({"url": url, "error": e.__class__.__name__})
+        return analyzed
 
     def _summarize_round(self, rnd: int, host: str, analyzed: list) -> dict:
         found = sum(a.get("findings", 0) for a in analyzed)
@@ -797,7 +806,7 @@ class ChainMixin(
         `protected_paths` and `owners` are the operator's engagement declarations
         (I16): merged into the state after discovery, where the missing-auth (RV-S)
         and ownership (RV-T) confirmations read them. None or empty changes nothing."""
-        ns = EngagementRun(
+        args = EngagementArgs(
             base_url=base_url, roles=roles, max_nodes=max_nodes, step_budget=step_budget,
             discovery_max_probes=discovery_max_probes,
             discovery_max_endpoints=discovery_max_endpoints,
@@ -807,11 +816,11 @@ class ChainMixin(
             objective_task=objective_task, objective_provider=objective_provider,
             seed_exchanges=seed_exchanges, coverage_checkpoint=coverage_checkpoint,
             protected_paths=protected_paths, owners=owners)
-        await self._engagement_stage_discovery(ns)
-        await self._engagement_stage_legs(ns)
-        early = await self._engagement_stage_worklist(ns)
-        if early is not None:  # objective mode finished the run in the worklist stage
-            return early
-        await self._engagement_stage_rounds(ns)
-        await self._engagement_stage_coverage(ns)
-        return await self._engagement_stage_finish(ns)
+        disc = await self._engagement_stage_discovery(args)
+        legs = await self._engagement_stage_legs(args, disc)
+        wl = await self._engagement_stage_worklist(args, disc, legs)
+        if isinstance(wl, dict):  # objective mode finished the run in the worklist stage
+            return wl
+        rounds_out = await self._engagement_stage_rounds(args, disc, wl)
+        cov = await self._engagement_stage_coverage(args, disc, legs, wl)
+        return await self._engagement_stage_finish(args, disc, legs, wl, rounds_out, cov)
