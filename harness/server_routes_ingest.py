@@ -18,6 +18,8 @@ from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel as _BaseModel
 
+from harness.api_models import (EstimateResponse, PlaneDispatch, StoredTestPlan, ToolRecommendations,
+                                 ValidationResultAck, documented)
 from harness import active_verification, security, store
 from harness.models import (AnalysisRequest, AnalysisResponse, EstimateRequest, HttpExchange, PlanDispatchRequest, PlaneValidationSubmission, PrioritizeRequest, PrioritizeResponse, PrioritizeResultItem)
 from harness.ollama_client import OllamaCloudModelRefusedError
@@ -72,7 +74,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
     (a new APIRouter when none is given)."""
     router = APIRouter() if router is None else router
 
-    @router.get("/test-plans/{plan_id}")
+    @router.get("/test-plans/{plan_id}", responses=documented(StoredTestPlan))
     async def test_plan(plan_id: str, authorization: str | None = Header(default=None)):
         srv._require_auth(authorization)
         srv._require_read_auth(authorization)
@@ -96,7 +98,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         return ({"active_enabled": bool(flags["active_enabled"]),
                  "allow_mutating_replay": bool(flags["allow_mutating_replay"])}, budget)
 
-    @router.post("/test-plans/{plan_id}/dispatch")
+    @router.post("/test-plans/{plan_id}/dispatch", responses=documented(PlaneDispatch))
     async def dispatch_test_plan(plan_id: str, req: PlanDispatchRequest,
                                  authorization: str | None = Header(default=None)):
         """Issue the single-use nonce and live policy for one Burp-plane run (ARC-4).
@@ -122,7 +124,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         log.info("Burp dispatch issued plan=%s policy=%s budget=%s", plan_id, policy, budget)
         return {"plan_id": plan_id, "dispatch_nonce": nonce, "policy": policy, "request_budget": budget}
 
-    @router.post("/validation-results")
+    @router.post("/validation-results", responses=documented(ValidationResultAck))
     async def validation_result(submission: PlaneValidationSubmission, authorization: str | None = Header(default=None)):
         srv._require_auth(authorization)
         # The execution plane (normally Burp) posts only the observed result.
@@ -189,7 +191,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
             log.error("Unhandled error during analysis: %s", security.safe_error_summary(e))
             return JSONResponse(status_code=500, content={"error": security.safe_error_summary(e)})
 
-    @router.post("/estimate")
+    @router.post("/estimate", responses=documented(EstimateResponse))
     async def estimate(req: EstimateRequest, authorization: str | None = Header(default=None)):
         """
         Projects total token cost for running the full assessment across the
@@ -334,7 +336,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
             return {"tools": [t.to_dict() for t in grouped.get(category, [])]}
         return {"by_category": {c: [t.to_dict() for t in ts] for c, ts in grouped.items()}}
 
-    @router.post("/tools/recommend")
+    @router.post("/tools/recommend", responses=documented(ToolRecommendations))
     async def tools_recommend(req: ToolRecommendRequest, authorization: str | None = Header(default=None)):
         """Recommend tools for a finding (or batch): which external tool to reach
         for, why, and a command templated to the target -- the 'agent needs a tool,

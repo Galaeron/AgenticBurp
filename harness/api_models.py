@@ -1,0 +1,164 @@
+"""Response models for the routes that return a plain dict (refactor item 11).
+
+These routes build their reply by hand (a store row, an activity-feed window,
+an effort projection). Each model here names that reply's shape so the
+committed API schema (api/openapi.json, written by harness.api_contract)
+documents it, and the Burp extension's copies of these shapes are checked
+against that schema (burp-extension ApiContractDriftTest).
+
+They are declared on the routes as documentation (`responses=`), not as
+`response_model=`: the reply is still sent exactly as built, with no
+filtering. harness/test_api_contract.py checks that the producers' real output
+validates against each model, so a producer that drifts from its model fails
+there. Every model accepts extra keys: a field added to a reply is not an
+error until it is added here and to the schema.
+"""
+from __future__ import annotations
+
+from typing import Any, Optional
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from harness.models import TestPlan
+
+
+class _Reply(BaseModel):
+    model_config = ConfigDict(extra="allow")
+
+
+class ModelsInfo(_Reply):
+    """GET /models: the model choices the UI's dropdowns offer."""
+    local: list[str]
+    cloud: list[str]
+    all: list[str]
+    coordinator_model: str
+    agent_models: list[str]
+
+
+class ActivityEvent(_Reply):
+    """One event of the live activity feed (harness/activity_feed.py)."""
+    seq: int
+    ts: float
+    kind: str
+    message: str
+    agent: str = ""
+    level: str = "info"
+    detail: dict[str, Any] = Field(default_factory=dict)
+
+
+class ActivitySnapshot(_Reply):
+    """GET /activity: a window of events and the latest seq. `dropped` is set
+    only when polling with ?since=N."""
+    latest_seq: int
+    dropped: int = 0
+    events: list[ActivityEvent]
+
+
+class IdentityInfo(_Reply):
+    """One row of GET /identities, and the POST /identities reply."""
+    id: str
+    name: str
+    role: str
+    notes: str = ""
+    created_at: Optional[float] = None
+
+
+class SessionInfo(_Reply):
+    """One row of GET /hosts/{host}/sessions (store.sessions_for_host)."""
+    session_id: str
+    identity_id: str
+    identity_name: Optional[str] = None
+    identity_role: Optional[str] = None
+    host: str
+    exchange_hash: str
+    label: str = ""
+    created_at: Optional[float] = None
+
+
+class SessionCreated(_Reply):
+    """POST /sessions reply. The new session's id is `id` here, `session_id`
+    in GET /hosts/{host}/sessions."""
+    id: str
+    identity_id: str
+    host: str
+    exchange_hash: str
+    label: str = ""
+
+
+class PlanePolicy(_Reply):
+    """The live policy a Burp-plane run executes under."""
+    active_enabled: bool
+    allow_mutating_replay: bool
+
+
+class PlaneDispatch(_Reply):
+    """POST /test-plans/{plan_id}/dispatch: the single-use nonce and live policy
+    (ARC-4). request_budget null = no request ceiling."""
+    plan_id: str
+    dispatch_nonce: str
+    policy: PlanePolicy
+    request_budget: Optional[int] = None
+
+
+class ValidationResultAck(_Reply):
+    """POST /validation-results: the accepted result and, for a retryable
+    capability that did not confirm, the next attempt."""
+    accepted: bool
+    plan_id: str
+    next_plan: Optional[TestPlan] = None
+    handover_required: bool = False
+    note: str = ""
+
+
+class StoredTestPlan(_Reply):
+    """GET /test-plans/{plan_id}: the stored plan row (store.get_test_plan),
+    keyed `plan_id` (a TestPlan's `id`), with its current status."""
+    plan_id: str
+    host: Optional[str] = None
+    url: Optional[str] = None
+    capability: str
+    finding_class: str
+    status: str
+    source_exchange_hash: str = ""
+    mutation: dict[str, Any] = Field(default_factory=dict)
+    success_signals: list[str] = Field(default_factory=list)
+    category: Optional[str] = None
+    execution_plane: str
+    severity: Optional[str] = None
+    confidence: Optional[float] = None
+    escalated: bool = False
+
+
+class EstimateResponse(_Reply):
+    """POST /estimate: projected token cost (effort.estimate_for_urls)."""
+    urls_total: int
+    urls_scored: int
+    urls_unscored: int
+    urls_high_risk: int
+    estimated_total_tokens: int
+    calibrated_from_real_calls: bool
+    breakdown: dict[str, int]
+    assumptions: dict[str, float]
+
+
+class ToolRecommendation(_Reply):
+    """One tool recommendation (tool_catalog.Recommendation.to_dict), as in
+    POST /tools/recommend and AnalysisResponse.tool_recommendations."""
+    tool: str
+    category: str
+    reason: str
+    command: str
+    url: str
+    kind: str
+    for_finding: str = ""
+    target_url: str = ""
+
+
+class ToolRecommendations(_Reply):
+    """POST /tools/recommend."""
+    recommendations: list[ToolRecommendation]
+
+
+def documented(model) -> dict:
+    """The `responses=` value that documents a route's 200 reply as `model`."""
+    return {200: {"model": model, "description": "Successful Response"}}

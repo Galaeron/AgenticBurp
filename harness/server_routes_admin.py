@@ -13,6 +13,7 @@ import secrets
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel as _BaseModel, ConfigDict, Field, model_validator as _model_validator, StrictBool
 
+from harness.api_models import ActivitySnapshot, ModelsInfo, documented
 from harness import security
 from harness.models import EffortStatus
 
@@ -294,7 +295,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                                        "validators, and/or coordinator")
         return changed
 
-    @router.get("/models")
+    @router.get("/models", responses=documented(ModelsInfo))
     async def list_models(authorization: str | None = Header(default=None)):
         """Model choices for the tester's dropdowns: local Ollama tags + the cloud
         models config declares (not in /api/tags), plus the currently-selected
@@ -320,7 +321,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
             raise HTTPException(status_code=400, detail="nothing to set: provide coordinator and/or agent_model")
         return result
 
-    @router.get("/activity")
+    @router.get("/activity", responses=documented(ActivitySnapshot))
     async def activity(since: int = 0, limit: int = 100, authorization: str | None = Header(default=None)):
         """Live agent-activity feed (V1). Poll with the last seq you saw
         (`?since=N`) to get everything after it, plus the current latest_seq and a

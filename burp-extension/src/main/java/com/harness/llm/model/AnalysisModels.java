@@ -4,10 +4,12 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Wire-format POJOs. Field names must match the JSON keys the Python
- * harness (models.py) actually produces/consumes -- these two files are
- * the narrow interface between the two halves of this system and have
- * to be kept in sync by hand, since there's no shared schema.
+ * Wire-format POJOs. The Python server is the single source of these
+ * shapes: its API contract is committed as api/openapi.json (written from
+ * create_app() by `python -m harness.api_contract`, and checked current by
+ * harness/test_api_contract.py). ApiContractDriftTest fails when a field
+ * here is not in that contract, has an incompatible JSON type, or when a
+ * class the extension sends lacks a property the server requires.
  */
 public class AnalysisModels {
 
