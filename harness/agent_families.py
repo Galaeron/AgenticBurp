@@ -144,25 +144,18 @@ def compose_family_prompt(members: list["BaseAgent"]) -> str:
     only addition is a short routing instruction telling the model to keep
     each finding's `vulnerability_class` specific to the sub-specialty it
     actually belongs to, which is what preserves confirmation parity."""
+    from harness import prompts
     from harness.agents.base_agent import _COMMON_RULES
 
-    parts = [
-        _COMMON_RULES,
-        "\n\nYou are covering MULTIPLE specialties in this single call. "
-        "For EACH finding, set vulnerability_class to the SPECIFIC "
-        "sub-specialty it belongs to (e.g. \"sqli\", \"xss\"), exactly as "
-        "that specialty's own instructions below would have you name it -- "
-        "never a combined or family-level label. Consider every specialty "
-        "listed below independently; report findings across all of them, "
-        "not just the first.",
-    ]
+    # The routing section is one line of text; its file adds a trailing newline
+    # for readability, which is not part of the prompt.
+    parts = [_COMMON_RULES, prompts.section("family_prompt.md", "routing").removesuffix("\n")]
     for member in members:
-        parts.append(f"\n\n--- Specialty: {member.name} ---\n" + member.specialty_prompt)
+        parts.append(prompts.render_section("family_prompt.md", "specialty_heading", name=member.name)
+                     + member.specialty_prompt)
         if member.tactical_guide:
-            parts.append(
-                f"\n\nTactical guide for {member.name} "
-                "(concrete steps to try on THIS exchange):\n" + member.tactical_guide
-            )
+            parts.append(prompts.render_section("family_prompt.md", "tactical_heading", name=member.name)
+                         + member.tactical_guide)
     return "".join(parts)
 
 
