@@ -24,6 +24,6 @@ the tornado entries in `.github/pip-audit-allowlist.toml`.
 Verification on the branch tip (Python 3.13.18 venv with `.[dev]`; JDK 17 + Gradle 8.7 wrapper):
 - smoke exit 0 (241 tests, coverage gate); precondition 74 OK; native 38 passed; evaluation 452 OK
   (18 skipped) + 60 OK; `ruff check` clean; `./gradlew clean test shadowJar` 419 tests, 0 failures.
-- full unittest tier: run on this tip in progress (result to be recorded in the next commit)
+- full unittest tier on 8a240d2: exit 0, 7,533 OK, 8 skipped, 2,594 s (-67 vs 7b8eb71 = 72 tests of deleted ARC-10 modules removed, 5 ratchet/contract tests added)
 - REV-1's commit alone: full tier 7,600 tests OK (8 skipped).
 Not run: live runs, loading the jar in Burp, CI itself (first run of the `lint` job is on push).
