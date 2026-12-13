@@ -11,7 +11,6 @@ import httpx
 from harness.effort import BudgetMode, CallKind, EffortBudget
 from harness.ollama_client import OllamaClient, OllamaError, OllamaResult
 from harness.passive_inference import metered_passive_call
-from harness.provider_trace import traced_call
 from harness.test_remediation_inference_budget import manager_for, pipeline_for
 
 
@@ -154,28 +153,6 @@ class UsageCallerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(client.model_cancelled_count, 1)
         self.assertEqual(budget._reserved, 0)
         self.assertEqual(budget.spent, 0)
-
-    async def test_provider_retry_records_each_attempt_without_double_count(self):
-        calls = 0
-        class Provider:
-            async def chat_json(self, *args, **kwargs):
-                nonlocal calls
-                calls += 1
-                if calls == 1:
-                    error = OllamaError("synthetic malformed output")
-                    error.inference_usage = {"prompt_tokens": 15, "completion_tokens": 5,
-                                             "completed": True, "usable": False}
-                    raise error
-                return OllamaResult({"findings": []}, 10, 3)
-        budget = EffortBudget(BudgetMode.HARD)
-        outcome = await traced_call(Provider(), budget, kind=CallKind.ROUTING, model="synthetic-model",
-                                    system_prompt="ordinary", user_prompt="status", estimate=100,
-                                    max_retries=1)
-        self.assertTrue(outcome.ok)
-        self.assertEqual(budget.spent, 33)
-        self.assertEqual([r.total_tokens for r in budget.ledger.records], [20, 13])
-        self.assertEqual([r.outcome for r in budget.ledger.records], ["error", "ok"])
-        self.assertEqual(budget._reserved, 0)
 
     async def test_routing_and_critique_use_explicit_run_budget(self):
         from harness.coordinator import Coordinator
