@@ -53,7 +53,7 @@ after them gives a suggested order of work, because some items enable others.
 
 Effort: S = days, M = 1–3 weeks, L = more than 3 weeks.
 
-### 1. One composition root for validators (M) — includes a probable defect
+### 1. One composition root for validators (M) — its defect is confirmed and fixed
 
 **Problem.** `ValidatorRegistry.__init__` builds each validator from config
 (`harness/validators/registry.py:61`, 414 lines). The engagement path builds about 24 of them again, itself,
@@ -63,8 +63,8 @@ the registry, and it never checks the per-validator `enabled` flags (**static**)
 own `enabled` check with a special case: `cross_identity`'s flag means one thing in the registry and another
 in the drive (`orchestrator_chain_coverage.py:122-132`, "Honouring it here dropped IDOR/BOLA from every drive").
 
-**Risk.** `validators.<name>.enabled: false` probably does not stop that validator on the worklist path.
-The code path, traced but not executed:
+**Defect (confirmed on 2026-12-13, fixed as REV-1).** `validators.<name>.enabled: false` did not stop
+that validator on the worklist path. The code path:
 1. `_confirm` (`orchestrator_chain_legs.py:591-602`) sends a SQLi finding to the stage's own `_sqlmap`
    instance.
 2. It runs through `ns._cached_validate` and then `ExecutionRegistry.run` (`execution_registry.py:290`).
@@ -72,7 +72,11 @@ The code path, traced but not executed:
 3. Any exception there ends in a bare `return`.
 
 The global `active_enabled` gate is enforced earlier, at the route, so this affects only the
-per-validator switches. Write a caller-level test with a negative control first, to confirm or refute it.
+per-validator switches. `harness/test_engagement_validator_enabled.py` drives `investigate_engagement`:
+before the fix, a disabled sqlmap was still called once and confirmed the finding. The fix adds
+`ValidatorRegistry.config_disabled` and checks it at the one chokepoint, `_ConfirmationCache.validate`
+(`orchestrator_chain_support.py`). This closes the defect, not the item: the legs still build their own
+validators.
 
 **Do.** The registry becomes the only factory. It builds per-run instances
 (`bind_run_context`, `registry.py:879`, already exists), and every path asks it whether a validator is
@@ -392,7 +396,7 @@ audit logger's claim.
    - #11: API contract.
    - #14: delete dead code.
    - #7: the `validators/__init__` quick win.
-   - #1: the caller test that confirms or refutes the `enabled` defect.
+   - #1: the `enabled` defect. Done on 2026-12-13 (REV-1).
 2. **Next: the semantic core.**
    - #1: one factory for validators.
    - #2: one verdict model.
@@ -439,5 +443,5 @@ guarantees structural, so they no longer depend on every caller remembering a co
   F401,F811,F841,B904,PLR0912,PLR0915,C901 --statistics` over production files.
 - **Import cost.** `python -X importtime -c "import harness.server"`.
 - **Packaging.** `pip wheel --no-deps .`, then listing the archive.
-- **Not run.** Live runs, the Burp jar and model accuracy. The `enabled`-flag defect in #1 is **static**
-  until a test confirms it.
+- **Not run.** Live runs, the Burp jar and model accuracy. The `enabled`-flag defect in #1 was later
+  confirmed by a caller-level test, which failed before the fix and passes after it (see #1).

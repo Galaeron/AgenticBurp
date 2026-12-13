@@ -25,6 +25,13 @@ batches. The IDs are the audit's; each line names the behaviour that changed.
 
 ### Security and safety
 
+- REV-1 (review 2026-12-12, item #1): the engagement path now honours
+  `validators.enabled: false` and `validators.<name>.enabled: false` for the confirmation
+  legs it builds itself. Before, the registry left a disabled validator out, but
+  `investigate_engagement` still ran it (for example sqlmap on an SQLi-shaped worklist
+  node) and could confirm with it. A disabled leg now comes back `skipped` with control
+  outcome `not_run`. `cross_identity` keeps its exception: its flag arms only the
+  registry's tester-fed instance.
 - ARC-1: `/crawl`, `/crawl-roles`, `/probe-missing-auth`, `/active-probe`,
   `/engagement/{host}/advance`, `/engagement/{host}/investigate` and `/engagement/{host}/run`
   with `execute` answer 403 before sending unless `validators.active_enabled` is on.
