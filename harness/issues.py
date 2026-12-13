@@ -1073,8 +1073,7 @@ def export_issue(issue: Issue, *, proofs_by_case: dict | None = None) -> dict:
         "confirmed": confirmed,
         # "confirmed" | "tool_reported" | "candidate" (see evidence_state).
         "evidence_state": state,
-        **confirmation_gate.finding_triage(
-            {**best, "confirmed": confirmed}),
+        **confirmation_gate.finding_triage({**best, "confirmed": confirmed}),
         # R01/R06: oracle verification state must survive export, distinct
         # from the legacy `confirmed` (leg fired once) axis -- a consumer
         # reading only `confirmed` cannot tell a leg-confirmed-but-unverified
