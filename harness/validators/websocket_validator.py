@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
 from .base import Validator, ValidationResult
+from .readiness import Refusal
 
 if TYPE_CHECKING:
     from harness.models import Finding, HttpExchange
@@ -67,6 +68,20 @@ class WebsocketValidator(Validator):
     """Validator for Cross-Site WebSocket Hijacking (CSWSH) exposure."""
 
     name = "websocket_validator"
+
+    @classmethod
+    def readiness(cls, q):
+        # Cross-site hijacking rides the cookie a browser attaches on its own;
+        # a long-poll capture is not a WebSocket handshake.
+        from harness.volatile_params import is_polling_transport
+        if is_polling_transport(q.exchange.url or ""):
+            return Refusal("unsupported", "polling_transport",
+                           "the capture is a long-polling request, not a WebSocket handshake")
+        if not ambient_cookie(q.exchange):
+            return Refusal("unsupported", "no_ambient_credential",
+                           "cross-site WebSocket hijacking needs a cookie-bearing handshake")
+        q.mechanism = "websocket.cross_origin_handshake"
+        return None
     finding_classes = {"websocket", "websockets", "cswsh", "cross-site websocket hijacking",
                         "cross site websocket hijacking"}
     active = True

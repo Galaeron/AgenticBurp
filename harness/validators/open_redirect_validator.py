@@ -145,6 +145,7 @@ def _redirect_params(exchange: HttpExchange) -> list[tuple[str, str]]:
 
 class OpenRedirectValidator(Validator):
     name = "open_redirect"
+    polling_excluded = True
     # Engagement-path labels this leg confirms (validators/routing.py).
     engagement_labels = LabelRule(phrases=("redirect",))
     finding_classes = {"open_redirect", "open redirect", "url redirect"}
@@ -225,7 +226,7 @@ class OpenRedirectValidator(Validator):
             return None
         try:
             await global_throttle.acquire()
-            async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+            async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 return await client.request(method, url, headers=headers or None, content=body or None)
         except (SafetyGateBlocked, httpx.HTTPError):
@@ -266,7 +267,7 @@ class OpenRedirectValidator(Validator):
                 bypass_tried += 1 if shape else 0
                 try:
                     await global_throttle.acquire()
-                    async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+                    async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
                                                 follow_redirects=False, verify=False) as client:
                         resp = await client.request(method, url, headers=headers or None, content=body or None)
                 except SafetyGateBlocked as e:

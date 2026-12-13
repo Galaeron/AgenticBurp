@@ -126,6 +126,11 @@ class ReconValidator(Validator):
     """
     
     name = "recon_validator"
+    unbound_checks = {
+        "WSTG-CONF-06": "method enumeration is not a security verdict",
+        "WSTG-INFO-02": "fingerprinting is reconnaissance, without this check adapter",
+        "WSTG-INFO-05": "comments alone do not establish sensitive disclosure",
+    }
     finding_classes = {"recon", "reconnaissance", "attack surface mapping", "attack map"}
     active = True
     

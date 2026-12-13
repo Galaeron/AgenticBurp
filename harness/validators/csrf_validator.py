@@ -182,6 +182,7 @@ def _cross_site_form_fields(exchange: HttpExchange) -> tuple[dict, list[tuple[st
 
 class CsrfValidator(Validator):
     name = "csrf"
+    polling_excluded = True
     # Engagement-path labels this leg confirms (validators/routing.py).
     engagement_labels = LabelRule(phrases=("csrf", "cross-site request forgery", "cross site request forgery"))
     finding_classes = {"csrf", "cross-site request forgery", "cross site request forgery", "xsrf"}
@@ -361,7 +362,7 @@ class CsrfValidator(Validator):
                 status_code = outcome.status or 0
             else:
                 await global_throttle.acquire()
-                async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+                async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
                                             follow_redirects=False, verify=False) as client:
                     resp = await client.request(method, exchange.url,
                                                 headers=strip_headers or None,

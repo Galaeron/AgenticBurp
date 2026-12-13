@@ -127,6 +127,7 @@ class CorsValidator(Validator):
     """
     
     name = "cors_validator"
+    header_audit = True
     finding_classes = {"cors", "cors misconfiguration", "cross-origin resource sharing"}
     active = True
     
@@ -400,7 +401,7 @@ class CorsValidator(Validator):
             # probes are GET/OPTIONS only (see _test_preflight_bypass), so the
             # gate admits them without allow_mutating_replay.
             async with GatedAsyncClient(
-                get_default_gate(), self.get_name(),
+                get_default_gate(), self.get_name(), run_context=self.run_context,
                 timeout=self.timeout,
                 follow_redirects=follow_redirects,
                 max_redirects=self.max_redirects,

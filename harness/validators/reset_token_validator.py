@@ -126,6 +126,8 @@ def analyze_tokens(tokens: list[str], *, known_values: list[str] | None = None
 
 class ResetTokenValidator(Validator):
     name = "reset_token"
+    unbound_checks = {
+        "WSTG-SESS-01": "generic session management has no exact bound procedure"}
     # Engagement-path labels this leg confirms (validators/routing.py).
     engagement_labels = LabelRule(phrases=("reset_token", "reset token", "predictable token",
                                            "weak token", "token entropy"))
@@ -194,7 +196,7 @@ class ResetTokenValidator(Validator):
         # evidence the tokens are random. A refusal stops sampling.
         refused, errors, answered = "", [], 0
         try:
-            async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+            async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 for i in range(1, self.samples + 1):
                     await global_throttle.acquire()

@@ -155,6 +155,7 @@ def _inject_file_entity(body: str, file_uri: str = _FILE_URI) -> str:
 
 class XxeValidator(Validator):
     name = "xxe"
+    polling_excluded = True
     # Engagement-path labels this leg confirms (validators/routing.py).
     engagement_labels = LabelRule(phrases=("xxe", "xml external", "xml_external"))
     finding_classes = {"xxe", "xml_external_entity", "xml_external_entities"}
@@ -212,7 +213,7 @@ class XxeValidator(Validator):
         #    response. Definitive, needs no collaborator, and is a read-only PoC.
         try:
             await global_throttle.acquire()
-            async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+            async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 resp = await client.request(
                     method, exchange.url, headers=headers,
@@ -246,7 +247,7 @@ class XxeValidator(Validator):
             await global_throttle.acquire()
             # The XML POST is a mutating send -> route it through the safety gate
             # (needs the allow_mutating_replay opt-in).
-            async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+            async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 callback = collab.url(token)
                 await client.request(method, exchange.url, headers=headers,

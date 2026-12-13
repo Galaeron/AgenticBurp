@@ -52,7 +52,8 @@ from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 from harness import scope_lock
 from harness.categories import canonicalize
 from .base import Validator, ValidationResult
-from .content_exposure_validator import _LISTING, _PROM_HELP, _PROM_TYPE
+from .readiness_rules import captured_get_shape, metrics_capture, sensitive_file_capture
+from .content_exposure_validator import _LISTING, _SAMPLE, is_metrics_exposition
 
 if TYPE_CHECKING:
     from harness.models import Finding, HttpExchange
@@ -487,22 +488,9 @@ def classify_listed_file(name: str, status, headers: dict | None, body: str) -> 
 # Metrics exposition
 # --------------------------------------------------------------------------- #
 
-_SAMPLE = re.compile(r"^([A-Za-z_:][\w:]*)(\{[^}]*\})?\s+[-+0-9.eEInfNa]+(?:\s+\d+)?\s*$", re.M)
 _LABEL = re.compile(r'([A-Za-z_]\w*)="((?:[^"\\]|\\.)*)"')
 _VERSION_KEYS = ("version", "revision", "branch", "goversion", "go_version", "nodejs_version",
                  "runtime_version", "build", "release")
-
-
-def is_metrics_exposition(status, headers: dict | None, body: str) -> bool:
-    """A 2xx Prometheus/OpenMetrics text exposition: a `# HELP` and a `# TYPE` line,
-    or a text/plain; version=0.0.4 / openmetrics body with sample lines."""
-    if not _is_2xx(status) or not (body or "").strip() or _is_html(body):
-        return False
-    if _PROM_HELP.search(body) and _PROM_TYPE.search(body):
-        return True
-    ctype = _header(headers, "content-type").lower()
-    declared = "openmetrics" in ctype or ("text/plain" in ctype and "version=0.0.4" in ctype)
-    return declared and len(_SAMPLE.findall(body)) >= 3
 
 
 def summarize_metrics(body: str) -> dict:
@@ -650,6 +638,8 @@ def _fetch_summary(entry: ListedEntry, outcome) -> str:
 class _ListingLeg(_GetLeg):
     """Shared listing fetch: re-fetch the listing, a nonexistent sibling and the
     listed files."""
+    readiness = captured_get_shape(parse_listing, "not_a_listing",
+                                   "the captured response is not a directory listing")
 
     async def _survey(self, finding, exchange, entries):
         session_ref, headers = self._captured_identity(exchange)
@@ -937,6 +927,8 @@ class MetricsExposureValidator(_GetLeg):
     """A metrics exposition that answers without credentials."""
 
     name = "metrics_exposure_validator"
+    readiness = captured_get_shape(metrics_capture, "not_metrics",
+                                   "the captured response is not a metrics exposition")
     capability = "metrics_exposure"
     finding_classes = {"exposed_metrics_endpoint", "public_metrics_endpoint", "metrics_exposure",
                        "unauthenticated_metrics", "information_disclosure", "info_disclosure"}
@@ -1036,6 +1028,8 @@ class SensitiveFileValidator(_GetLeg):
     """A sensitive file, captured on its own, that is served without credentials."""
 
     name = "sensitive_file_validator"
+    readiness = captured_get_shape(sensitive_file_capture, "not_a_sensitive_file",
+                                   "the captured response is not a sensitive file")
     capability = "sensitive_file"
     finding_classes = {"sensitive_file_exposure", "backup_file_exposure", "exposed_backup_file",
                        "exposed_file", "confidential_document_exposure", "credential_exposure",

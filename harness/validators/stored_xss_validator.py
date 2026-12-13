@@ -214,6 +214,7 @@ def _plant_field_order(items) -> list[str]:
 
 class StoredXssValidator(Validator):
     name = "stored_xss"
+    polling_excluded = True
     finding_classes = {"xss", "stored xss", "stored_xss", "persistent xss", "persistent_xss",
                        "cross-site scripting", "cross_site_scripting", "second order xss",
                        "second_order_xss"}
@@ -437,7 +438,7 @@ class StoredXssValidator(Validator):
 
         candidate, via = None, ""
         try:
-            async with GatedAsyncClient(gate, self.name, timeout=self.timeout,
+            async with GatedAsyncClient(gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 found = await fetch_source_form(_Recorded(client, attempts, "source page GET"),
                                                 self._source_page_candidates(exchange),
@@ -527,7 +528,7 @@ class StoredXssValidator(Validator):
         rejected: list[str] = []
         for payload in _payloads(a, b):
             try:
-                async with GatedAsyncClient(gate, self.name, timeout=self.timeout,
+                async with GatedAsyncClient(gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                             follow_redirects=False, verify=False) as client:
                     if await self._plant(client, exchange, method, payload, headers, attempts,
                                          write_path, chosen, rejected) is None:

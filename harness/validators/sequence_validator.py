@@ -243,7 +243,7 @@ class SequenceValidator(Validator):
         headers.setdefault("Content-Type",
                            "application/json" if kind == "json" else "application/x-www-form-urlencoded")
         try:
-            async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+            async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 # 1. baseline read
                 b_status, baseline = await self._get_json(client, exchange.url, headers)
@@ -366,7 +366,7 @@ class SequenceValidator(Validator):
         wrote = after_doc = restored = check_doc = None
         attempted, failure, cancelled = False, "", False
         try:
-            async with GatedAsyncClient(gate, self.name, timeout=self.timeout,
+            async with GatedAsyncClient(gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 snap_resp, doc = await self._read(client, url, read_headers)
                 fields, why = body_from_read(doc) if doc is not None else (

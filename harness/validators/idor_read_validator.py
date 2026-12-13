@@ -281,6 +281,7 @@ def _distinct(sa, ba: str, sb, bb: str) -> bool:
 
 class IdorReadValidator(Validator):
     name = "idor_read"
+    takes_ownership = True
     finding_classes = {"idor", "bola", "broken_object_level_authorization",
                        "insecure_direct_object_reference"}
     active = True
@@ -317,7 +318,7 @@ class IdorReadValidator(Validator):
             failures.attempted += 1
         try:
             await global_throttle.acquire()
-            async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+            async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 resp = await client.request("GET", url, headers=headers or None)
             location = (getattr(resp, "headers", None) or {}).get("location", "") or ""

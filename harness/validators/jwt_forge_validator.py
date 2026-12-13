@@ -46,6 +46,7 @@ from harness.models import Finding, HttpExchange
 from harness.run_observations import public_keys_in
 from .routing import LabelRule
 from .base import SentAnswer, Validator, ValidationResult
+from .readiness import Refusal
 
 _JWT_RE = re.compile(r"\b(eyJ[A-Za-z0-9_\-]+\.eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]*)\b")
 # Claims that, when present, we flip to an elevated value -- so a confirmed forge
@@ -254,6 +255,18 @@ _JWT_CLAIM_CLASSES = frozenset({"jwt", "auth"})
 
 class JwtForgeValidator(Validator):
     name = "jwt_forge"
+
+    @classmethod
+    def readiness(cls, q):
+        if q.method != "GET":
+            return Refusal("unsupported", "unsupported_method", "JWT forge replay is GET-only")
+        token = _extract_jwt(q.exchange.request_headers)
+        if not token:
+            return Refusal("needs_prerequisite", "missing_jwt", "an observed JWT is required")
+        if not _decode(token[1]):
+            return Refusal("needs_prerequisite", "undecodable_jwt",
+                           "a complete decodable observed JWT is required")
+        return None
     # Engagement-path labels this leg confirms (validators/routing.py).
     engagement_labels = LabelRule(phrases=("jwt", "algorithm confusion", "algorithm_confusion", "weak_token"))
     # R11-1: a forged token's acceptance, filed apart from a finding of another

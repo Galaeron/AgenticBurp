@@ -26,6 +26,7 @@ from urllib.parse import urlparse, parse_qs, urlencode, urlunparse
 import httpx
 
 from .base import Validator, ValidationResult
+from .readiness import Refusal
 from .send_failures import SendFailures
 
 if TYPE_CHECKING:
@@ -78,6 +79,14 @@ class OAuthValidator(Validator):
     """
 
     name = "oauth_validator"
+
+    @classmethod
+    def readiness(cls, q):
+        if not has_oauth_shape(q.exchange):
+            return Refusal("unsupported", "not_an_oauth_request",
+                           "no OAuth authorization or token parameters in the captured URL")
+        q.mechanism = "oauth.flow_checks"
+        return None
     finding_classes = {"oauth", "oauth2", "oidc", "openid connect"}
     active = True
 
