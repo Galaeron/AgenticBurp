@@ -88,7 +88,7 @@ class MetricScopeTest(unittest.TestCase):
 
 class ScoreProvenanceWiringTest(unittest.TestCase):
     """R01/R05: score.py's own `_score_provenance` is the real production
-    consumer of harness.score_provenance -- not just a hermetically-tested
+    consumer of evaluation.score_provenance -- not just a hermetically-tested
     helper with no caller. Requires the repo root importable (score.py adds
     it lazily itself via `_ensure_harness_importable`)."""
 

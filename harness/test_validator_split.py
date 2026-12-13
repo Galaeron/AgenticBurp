@@ -101,7 +101,7 @@ def machinery_in(source: str) -> list[str]:
 def used_names() -> dict[str, set[str]]:
     """Every name the repo imports from, or reads off an alias of, one of the four modules."""
     found = {m: set() for m in SPLITS}
-    for root in (HARNESS, REPO / "testing", REPO / "evaluation_integrity", REPO / "tools"):
+    for root in (HARNESS, REPO / "testing", REPO / "evaluation_integrity", REPO / "evaluation", REPO / "tools"):
         if not root.is_dir():
             continue
         for path in root.rglob("*.py"):

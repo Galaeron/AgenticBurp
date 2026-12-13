@@ -37,7 +37,7 @@ from pathlib import Path
 # this module itself is always loaded -- as a bare `score` module with
 # `testing/` on sys.path (e.g. testing/test_score.py, testing/nightly_precision.py,
 # `python score.py`), and ALSO as a dotted `testing.score` import (e.g.
-# harness/ablation_harness.py, which puts the repo root -- not testing/ -- on
+# evaluation/ablation_harness.py, which puts the repo root -- not testing/ -- on
 # sys.path). The guarded sys.path insert below makes the bare `import
 # eval_metrics` resolve in both cases, mirroring testing/strict_score.py's
 # proven approach for the same edge.
@@ -267,7 +267,7 @@ def _ensure_harness_importable() -> None:
     """score.py is deliberately harness-free at import time (kept cheap/GPU-
     free for callers like testing/test_score.py that only need the pure
     scoring math); the repo root is only added to sys.path lazily, right
-    before the one thing that needs harness.score_provenance (R01)."""
+    before the one thing that needs evaluation.score_provenance (R01)."""
     repo_root = str(Path(__file__).resolve().parent.parent)
     if repo_root not in sys.path:
         sys.path.insert(0, repo_root)
@@ -282,7 +282,7 @@ UNRECORDED_CACHE_REVISION = "unrecorded-historical-cache"
 def _score_provenance(*, corpus: str, conf: float, min_severity: str,
                       n_exchanges: int, cache_path: Path | None, refresh: bool) -> dict:
     """R01/R05/R45: bind this score artifact to an auditable ScoreProvenance
-    record -- the actual production consumer of harness.score_provenance,
+    record -- the actual production consumer of evaluation.score_provenance,
     replacing "a score file exists" with an explicit fresh/historical/invalid
     label. `complete` is n_exchanges > 0 (the run actually scored something);
     `inputs_hash` is over the fixture's own real cache file when resolvable,
@@ -306,7 +306,7 @@ def _score_provenance(*, corpus: str, conf: float, min_severity: str,
       nested "fresh" beside the outer historical-cache label."""
     import uuid
     _ensure_harness_importable()
-    from harness.score_provenance import ScoreProvenance, freshness_label as _score_freshness
+    from evaluation.score_provenance import ScoreProvenance, freshness_label as _score_freshness
 
     inputs_hash = ""
     if cache_path is not None and cache_path.exists():
@@ -332,11 +332,11 @@ def _score_provenance(*, corpus: str, conf: float, min_severity: str,
 
 
 def compute_inputs_hash(paths):
-    """Lazily delegates to harness.score_provenance -- imported here (not at
+    """Lazily delegates to evaluation.score_provenance -- imported here (not at
     module load) so score.py's own import stays GPU/harness-free for callers
     that only need the pure scoring math (e.g. testing/test_score.py)."""
     _ensure_harness_importable()
-    from harness.score_provenance import compute_inputs_hash as _cih
+    from evaluation.score_provenance import compute_inputs_hash as _cih
     return _cih(paths)
 
 

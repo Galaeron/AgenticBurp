@@ -209,7 +209,7 @@ class FacadeShapeTests(unittest.TestCase):
     def test_callers_outside_the_store_never_import_a_repository(self):
         # A caller that imported harness.store_x directly would bypass every facade patch.
         offenders = []
-        roots = [HARNESS, REPO / "testing", REPO / "evaluation_integrity"]
+        roots = [HARNESS, REPO / "testing", REPO / "evaluation_integrity", REPO / "evaluation"]
         for path in sorted(p for root in roots if root.is_dir() for p in root.rglob("*.py")):
             if ("__pycache__" in path.parts or path.name.startswith("test_")
                     or path.stem in REPOSITORIES + ("store",)):

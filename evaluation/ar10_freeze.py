@@ -1,7 +1,7 @@
 """AR-10 part C: freeze every repeat's export after the last repeat (spec 4.4).
 
 For each repeat it copies result.json and replay-audit.json from the run directory,
-computes that run's acceptance.json (harness.ar10_acceptance), hashes the three
+computes that run's acceptance.json (evaluation.ar10_acceptance), hashes the three
 files and writes the `ar10-freeze/1` manifest the sealed scorer checks first:
 
     <out-dir>/freeze.json
@@ -19,7 +19,7 @@ import json
 import sys
 from pathlib import Path
 
-from harness import ar10_acceptance, ar10_scorer
+from evaluation import ar10_acceptance, ar10_scorer
 
 MANIFEST_NAME = "freeze.json"
 

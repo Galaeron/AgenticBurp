@@ -30,7 +30,8 @@ import json
 import sys
 from pathlib import Path
 
-from harness import ar10_scorer, security
+from harness import security
+from evaluation import ar10_scorer
 from harness.assessment_health import _ORPHAN_REASONS
 
 SCHEMA = "ar10-acceptance/1"

@@ -2,7 +2,7 @@
 
 Stubs ONLY the model boundary (same principle as
 harness.test_pipeline_gate._install_silent_model /
-harness.ablation_harness.install_stub_model): every agent AgentManager
+evaluation.ablation_harness.install_stub_model): every agent AgentManager
 constructs shares the SAME ollama object passed into `AgentManager(config,
 ollama)` (see AgentManager._create_agent's `ollama=ollama`), and
 FamilyRunner (harness/agent_families.py) calls out through
@@ -331,7 +331,7 @@ class ConfigDefaultTests(unittest.TestCase):
         self.assertEqual(cfg.get("coordinator", {}).get("routing_mode"), "agents")
 
     def test_variant_g_listed_in_ablation_variants(self):
-        from harness.ablation_harness import VARIANTS
+        from evaluation.ablation_harness import VARIANTS
         keys = [v.key for v in VARIANTS]
         self.assertIn("G", keys)
         g = next(v for v in VARIANTS if v.key == "G")

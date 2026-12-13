@@ -161,7 +161,7 @@ def _scan_callers() -> dict:
     moved = {m: s.facade for s in SPLITS.values() for m in s.moved}
     used: dict[str, dict[str, str]] = {f: {} for f in facades}
     direct: list[str] = []
-    for root in (HARNESS, REPO / "testing", REPO / "tools", REPO / "evaluation_integrity"):
+    for root in (HARNESS, REPO / "testing", REPO / "tools", REPO / "evaluation_integrity", REPO / "evaluation"):
         for path in sorted(root.rglob("*.py")) if root.is_dir() else []:
             if "__pycache__" in path.parts or path.name == Path(__file__).name:
                 continue          # this guard names the facades and moved modules itself

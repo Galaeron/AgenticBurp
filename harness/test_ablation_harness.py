@@ -42,8 +42,8 @@ from pathlib import Path
 
 import yaml
 
-import harness.ablation_harness as ah
-from harness.ablation_harness import RunMetrics, Variant, run_ablation
+import evaluation.ablation_harness as ah
+from evaluation.ablation_harness import RunMetrics, Variant, run_ablation
 
 _HARNESS_DIR = Path(__file__).resolve().parent
 

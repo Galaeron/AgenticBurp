@@ -48,7 +48,7 @@ def product_modules() -> list[Path]:
 
 
 def files_with_tests() -> list[Path]:
-    roots = [HARNESS, REPO / "testing", REPO / "evaluation_integrity"]
+    roots = [HARNESS, REPO / "testing", REPO / "evaluation_integrity", REPO / "evaluation"]
     return sorted(p for root in roots if root.is_dir() for p in root.rglob("test_*.py")
                   if "__pycache__" not in p.parts)
 

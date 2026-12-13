@@ -25,7 +25,7 @@ Two entry points:
     either: pure recomputation over what is already in `saved`.
 
 REUSE (not reimplemented here):
-  * `harness.score_provenance.ScoreProvenance`             -- run provenance.
+  * `evaluation.score_provenance.ScoreProvenance`             -- run provenance.
   * `testing.strict_score` / `testing.evidence_grade`      -- all scoring.
   * `testing.labels.manifest.Manifest`                     -- ground truth.
   * `harness.store.finding_observations` / `all_host_findings` -- exact
@@ -82,7 +82,7 @@ from labels.manifest import Manifest  # noqa: E402
 from strict_score import Predictions  # noqa: E402
 import evidence_grade as _evidence_grade  # noqa: E402
 
-from harness.score_provenance import ScoreProvenance  # noqa: E402
+from evaluation.score_provenance import ScoreProvenance  # noqa: E402
 from harness.confirmation_gate import (  # noqa: E402
     should_quarantine_as_lead, is_low_confidence_generic_guess,
     is_uncorroborated_catchall_guess,
@@ -272,7 +272,7 @@ def attribute_findings(
 def _resolve_instrumentation(instrumentation: dict | None) -> dict:
     """calls/tokens/model identity: any field the caller did not supply is
     recorded as the explicit `UNAVAILABLE` sentinel, never a fabricated 0 --
-    same discipline as harness/score_provenance.py's freshness labels and
+    same discipline as evaluation/score_provenance.py's freshness labels and
     testing/strict_score.py's evidence_supported sentinel."""
     fields = ("model_calls", "prompt_tokens", "completion_tokens", "total_tokens", "model")
     src = instrumentation or {}

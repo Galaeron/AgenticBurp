@@ -38,7 +38,7 @@ _TEST_FILES = ("harness/test_*.py", "harness/testing_fixtures/*.py", "testing/te
 def third_party_roots(root: Path) -> dict[str, list[str]]:
     """Top-level third-party modules imported by the suite's test files under `root`."""
     stdlib = set(sys.stdlib_module_names)
-    local = {"harness", "testing", "evaluation_integrity"}
+    local = {"harness", "testing", "evaluation_integrity", "evaluation"}
     for folder in ("harness", "testing", "evaluation_integrity", "evaluation_integrity/tests",
                    "harness/testing_fixtures"):
         base = root / folder

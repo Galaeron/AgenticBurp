@@ -1,7 +1,7 @@
 """AR-10 P3 (owner decision Q4): part B's frozen acceptance.json and the freeze manifest.
 
-Driven through the CLIs the operator runs: `harness.ar10_freeze` after the last
-repeat, then `harness.ar10_scorer` on what it froze. Each criterion is shown passing
+Driven through the CLIs the operator runs: `evaluation.ar10_freeze` after the last
+repeat, then `evaluation.ar10_scorer` on what it froze. Each criterion is shown passing
 on a clean synthetic run directory, failing when its artifact violates it, and
 unknown when its input is missing. Synthetic fixtures only: no live run, no real
 mapping, no private file of a real run.
@@ -19,7 +19,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from harness import ar10_acceptance, ar10_freeze, ar10_scorer
+from evaluation import ar10_acceptance, ar10_freeze, ar10_scorer
 from harness.test_ar10_scorer import JWT, LOGIN, SQLI, mapping
 from harness import test_issue_accounting as tia   # module access: its tests are not re-collected
 

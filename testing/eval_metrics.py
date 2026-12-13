@@ -12,7 +12,7 @@ their own private arithmetic:
     (corpus-wide) precision/recall return ``0.0`` on a zero denominator.
     F1 is the harmonic mean, with ``None`` propagated and a zero-vs-zero
     (or zero-vs-nonzero) case collapsing to ``0.0`` rather than raising.
-  * ``harness/ablation_harness.py``'s ``_precision``/``_recall`` (same
+  * ``evaluation/ablation_harness.py``'s ``_precision``/``_recall`` (same
     tp/(tp+fp), tp/(tp+fn) formulas, ``None`` on a zero denominator) and
     ``_agg`` (mean via ``statistics.fmean``, dispersion via
     ``statistics.pstdev``, both rounded to 3dp, filtering ``None`` values).

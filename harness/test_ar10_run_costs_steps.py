@@ -21,7 +21,7 @@ from unittest.mock import patch
 
 import httpx
 
-from harness import ar10_scorer
+from evaluation import ar10_scorer
 from harness import instrumentation
 from harness import test_instrumentation as ti
 from harness import test_iterative_run_diagnostics as p1

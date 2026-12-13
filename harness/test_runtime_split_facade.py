@@ -139,7 +139,7 @@ _PATCHED_CACHE: dict[str, set[str]] = {}
 def patched_names(facade: str) -> set[str]:
     if facade not in _PATCHED_CACHE:
         names = set()
-        roots = [HARNESS, REPO / "testing", REPO / "evaluation_integrity"]
+        roots = [HARNESS, REPO / "testing", REPO / "evaluation_integrity", REPO / "evaluation"]
         for path in sorted(p for root in roots if root.is_dir() for p in root.rglob("test_*.py")
                            if "__pycache__" not in p.parts):
             text = path.read_text(encoding="utf-8-sig", errors="ignore")
@@ -351,7 +351,7 @@ class FacadeShapeTests(unittest.TestCase):
         siblings = {s for _a, sibs in FACADES.values() for s in sibs}
         skip = siblings | set(FACADES)
         offenders = []
-        roots = [HARNESS, REPO / "testing", REPO / "evaluation_integrity"]
+        roots = [HARNESS, REPO / "testing", REPO / "evaluation_integrity", REPO / "evaluation"]
         for path in sorted(p for root in roots if root.is_dir() for p in root.rglob("*.py")):
             if "__pycache__" in path.parts or path.name.startswith("test_") or path.stem in skip:
                 continue

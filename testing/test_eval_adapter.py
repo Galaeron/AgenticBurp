@@ -238,7 +238,7 @@ class BuildEvalArtifactCallerLevelTests(unittest.TestCase):
         self.assertEqual(overall["fp"], 0, artifact["metrics"])
         self.assertEqual(overall["recall"], 1.0)
 
-        # ScoreProvenance, reused verbatim from harness.score_provenance.
+        # ScoreProvenance, reused verbatim from evaluation.score_provenance.
         prov = artifact["provenance"]
         self.assertEqual(prov["git_revision"], "deadbeef")
         self.assertEqual(prov["run_id"], "run-1")
