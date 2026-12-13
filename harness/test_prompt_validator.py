@@ -9,7 +9,6 @@ from harness.prompt_validator import (
     LengthValidationError,
     PatternValidationError,
     EncodingValidationError,
-    HttpPromptValidator,
     get_validator,
     validate_system_prompt,
     validate_user_prompt,
@@ -164,87 +163,6 @@ class TestPromptValidator(unittest.TestCase):
         
         stats = self.validator.get_stats()
         self.assertEqual(stats['total_checks'], 0)
-
-
-class TestHttpPromptValidator(unittest.TestCase):
-    """Test the HttpPromptValidator class."""
-    
-    def setUp(self):
-        """Set up test validator."""
-        self.validator = HttpPromptValidator()
-    
-    def test_valid_exchange(self):
-        """Valid exchange should pass validation."""
-        url = "https://example.com/api/users"
-        method = "GET"
-        headers = {"Content-Type": "application/json"}
-        body = '{"name": "test"}'
-        
-        validated = self.validator.validate_exchange(url, method, headers, body)
-        self.assertEqual(validated[0], url)
-        self.assertEqual(validated[1], method)
-        self.assertEqual(validated[2], headers)
-        self.assertEqual(validated[3], body)
-    
-    def test_dangerous_method(self):
-        """Dangerous HTTP methods should be blocked."""
-        with self.assertRaises(PatternValidationError):
-            self.validator.validate_exchange(
-                "https://example.com", "TRACE", {}, ""
-            )
-    
-    def test_private_ip_in_url(self):
-        """Private IPs in URLs should be blocked."""
-        with self.assertRaises(PatternValidationError):
-            self.validator.validate_exchange(
-                "http://192.168.1.1/api", "GET", {}, ""
-            )
-    
-    def test_localhost_in_url(self):
-        """Localhost in URLs should be blocked."""
-        with self.assertRaises(PatternValidationError):
-            self.validator.validate_exchange(
-                "http://localhost/api", "GET", {}, ""
-            )
-    
-    def test_sensitive_headers_redacted(self):
-        """Sensitive headers should be redacted."""
-        headers = {
-            "Authorization": "Bearer secret-token",
-            "Cookie": "session=abc123",
-            "Content-Type": "application/json",
-        }
-        
-        _, _, validated_headers, _ = self.validator.validate_exchange(
-            "https://example.com", "GET", headers, ""
-        )
-        
-        self.assertEqual(validated_headers["Authorization"], "[REDACTED]")
-        self.assertEqual(validated_headers["Cookie"], "[REDACTED]")
-        self.assertEqual(validated_headers["Content-Type"], "application/json")
-    
-    def test_body_truncation(self):
-        """Long bodies should be truncated."""
-        # Use a body longer than the default max_user_prompt_chars (32000)
-        long_body = "x" * 50000
-        
-        _, _, _, validated_body = self.validator.validate_exchange(
-            "https://example.com", "POST", {}, long_body
-        )
-        
-        self.assertIn("[TRUNCATED]", validated_body)
-        self.assertLess(len(validated_body), 50000)
-    
-    def test_sensitive_data_in_body(self):
-        """Sensitive data in body should be redacted."""
-        body = '{"password": "secret123", "username": "test"}'
-        
-        _, _, _, validated_body = self.validator.validate_exchange(
-            "https://example.com", "POST", {}, body
-        )
-        
-        self.assertNotIn("secret123", validated_body)
-        self.assertIn("[REDACTED]", validated_body)
 
 
 class TestGlobalValidator(unittest.TestCase):

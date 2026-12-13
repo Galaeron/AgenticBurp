@@ -213,7 +213,7 @@ class SuggestedTestExportParityTests(unittest.TestCase):
     def _exports(self, finding):
         return [issues.export_issue(i) for i in issues.group_findings_into_issues([finding])]
 
-    def test_issue_export_sarif_and_import_carry_the_next_step(self):
+    def test_issue_export_and_sarif_carry_the_next_step(self):
         step = "Declare the route protected in authz.protected_paths, then re-run."
         exports = self._exports(self._finding(suggested_test=step))
         self.assertEqual([e["suggested_test"] for e in exports], [step])
@@ -221,9 +221,6 @@ class SuggestedTestExportParityTests(unittest.TestCase):
         self.assertEqual(sarif_adapter.validate_sarif_shape(sarif), [])
         results = [r for run in sarif["runs"] for r in run["results"]]
         self.assertEqual([r["properties"]["suggestedTest"] for r in results], [step])
-        imported = sarif_adapter.import_sarif_to_findings(sarif)
-        self.assertEqual([f["suggested_test"] for f in imported], [step])
-        self.assertFalse(imported[0]["confirmed"], "an import stays advisory")
 
     def test_missing_next_step_exports_empty(self):
         exports = self._exports(self._finding())

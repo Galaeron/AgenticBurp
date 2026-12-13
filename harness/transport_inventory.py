@@ -324,8 +324,6 @@ RAW_CLIENT_ALLOWLIST: tuple[RawClientSite, ...] = (
           "npm registry lookup; public egress."),
     _site("package_registry_checks.py", "PackageRegistryClient._check_pypi", RAW_EGRESS,
           "PyPI registry lookup; public egress."),
-    _site("package_registry_checks.py", "PackageRegistryClient._load_malware_feeds", RAW_EGRESS,
-          "public malware-feed download; public egress."),
     # ---- llm: the model plane ----
     _site("ollama_client.py", "OllamaClient._probe_context_windows", RAW_LLM,
           "model-server context-window probe (the configured Ollama / llama-server host)."),

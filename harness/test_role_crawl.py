@@ -467,22 +467,22 @@ class ProbeSynthesisHelperTests(unittest.TestCase):
     """Pure helpers behind the method/body/query fix -- no network."""
 
     def test_resolve_prefers_post_over_put_when_both_declared(self):
-        self.assertEqual(role_crawl._resolve_probe_method({"PUT", "POST", "OPTIONS"}), "POST")
+        self.assertEqual(role_crawl._resolve_probe_methods({"PUT", "POST", "OPTIONS"})[0], "POST")
 
     def test_resolve_defaults_to_get_when_get_declared(self):
-        self.assertEqual(role_crawl._resolve_probe_method({"GET", "POST"}), "GET")
+        self.assertEqual(role_crawl._resolve_probe_methods({"GET", "POST"})[0], "GET")
         self.assertEqual(role_crawl._resolve_probe_methods({"GET", "PUT", "OPTIONS"}),
                          ("GET", "PUT"))
 
     def test_resolve_defaults_to_get_with_no_method_info(self):
         # No entry in path_methods (passive JS/HTML crawl only) -- must not
         # invent a non-GET method out of nothing.
-        self.assertEqual(role_crawl._resolve_probe_method(None), "GET")
-        self.assertEqual(role_crawl._resolve_probe_method(set()), "GET")
+        self.assertEqual(role_crawl._resolve_probe_methods(None), ("GET",))
+        self.assertEqual(role_crawl._resolve_probe_methods(set()), ("GET",))
 
     def test_resolve_refuses_destructive_or_unknown_method(self):
-        self.assertIsNone(role_crawl._resolve_probe_method({"DELETE"}))
-        self.assertIsNone(role_crawl._resolve_probe_method({"CONNECT"}))
+        self.assertEqual(role_crawl._resolve_probe_methods({"DELETE"}), ())
+        self.assertEqual(role_crawl._resolve_probe_methods({"CONNECT"}), ())
 
     def test_synthesize_body_is_empty_for_get(self):
         self.assertEqual(role_crawl._synthesize_body("GET", "/api/anything"), ("", ""))

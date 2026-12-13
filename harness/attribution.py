@@ -23,7 +23,47 @@ from __future__ import annotations
 import re
 
 from harness import categories
-from harness.recall_benchmark import confirmation_leg_of
+
+# "|| cross-identity CONFIRMED: ..." is how a leg stamps its own confirmation into
+# a finding's evidence (orchestrator._apply). Recover the leg name from that.
+_LEG_RX = re.compile(r"\b([a-z][a-z0-9]*(?:-[a-z0-9]+)*)\s+CONFIRMED\b")
+# hyphenated evidence names -> the underscored leg/class tokens used elsewhere.
+_LEG_ALIASES = {
+    "cross-identity": "cross_identity", "browser-xss": "browser_xss",
+    "jwt-forge": "jwt_forge", "command-injection": "command_injection",
+    "path-traversal": "path_traversal", "open-redirect": "open_redirect",
+}
+
+
+def confirmation_leg_of(f: dict) -> str:
+    """The confirmation leg that proved a finding (moved here from the deleted
+    recall_benchmark scorer, refactor item 14).
+
+    Prefers the STRUCTURED `confirmed_by_leg` field (2026-09-17 coverage-
+    recovery plan, Step 4), stamped by _validate_findings/
+    coverage_confirmation_finding at the same moment as proof_id -- reliable
+    regardless of how a leg happened to phrase its evidence text. Falls back,
+    for legacy findings with no structured stamp, to the evidence stamp
+    ("... || cross-identity CONFIRMED: ..."), an explicit proactive_leg field,
+    or a validation_hints prefix. Empty when nothing names a leg. Normalised
+    to the underscored token form (cross_identity, jwt_forge)."""
+    structured = f.get("confirmed_by_leg")
+    if structured:
+        leg = str(structured).strip().lower()
+        return _LEG_ALIASES.get(leg, leg)
+    ev = f.get("evidence") or ""
+    m = _LEG_RX.search(ev)
+    if m:
+        leg = m.group(1).lower()
+        return _LEG_ALIASES.get(leg, leg)
+    pl = f.get("proactive_leg")
+    if pl:
+        return str(pl).strip().lower()
+    for h in f.get("validation_hints", []) or []:
+        if isinstance(h, str) and ":" in h:
+            return h.split(":", 1)[0].strip().lower()
+    return ""
+
 
 # The class each confirmation leg is authoritative for -- the leg proved THIS
 # class, whatever the agent had labelled the finding.

@@ -7,8 +7,8 @@ from types import SimpleNamespace
 
 from harness.workflow_engine import (
     Assertion, Extractor, ExtractorKind, StepStatus, Workflow, WorkflowResult,
-    WorkflowStep, bind_template, execute_misuse_variant, execute_workflow,
-    extract_all, json_pointer, misuse_variants, MisuseVariant, workflow_from_dict,
+    WorkflowStep, bind_template, execute_workflow,
+    extract_all, json_pointer, workflow_from_dict,
 )
 
 
@@ -170,13 +170,6 @@ class ExecutionTests(unittest.TestCase):
         self.assertEqual(result.steps[0].reason, "access denied")
         self.assertEqual(calls, [])
 
-    def test_misuse_variants_are_plans_not_verdicts(self):
-        variants = misuse_variants(self._workflow(), alternate_session_ref="bob")
-        kinds = {(v.kind, v.step_id) for v in variants}
-        self.assertIn(("skip_prerequisite", "approve"), kinds)
-        self.assertIn(("repeat", "create"), kinds)
-        self.assertIn(("switch_principal", "approve"), kinds)
-
     def test_resume_preserves_values_and_dependencies_without_replaying_create(self):
         wf = self._workflow()
         prior = WorkflowResult(wf.id, wf.version,
@@ -200,31 +193,6 @@ class ExecutionTests(unittest.TestCase):
         result = asyncio.run(execute_workflow(self._workflow(), ctx))
         self.assertEqual(result.cleanup_completed, [])
         self.assertEqual(result.steps[-1].status, StepStatus.BLOCKED)
-
-    def test_skip_repeat_and_switch_variants_execute_exact_shape(self):
-        wf = Workflow("skip", (
-            WorkflowStep("setup", "POST", "http://t.test/setup", "alice"),
-            WorkflowStep("approve", "POST", "http://t.test/items/{{item_id}}/approve",
-                         "manager", prerequisites=("setup",)),))
-        ctx = _Context([_out(200)])
-        skipped = asyncio.run(execute_misuse_variant(
-            wf, MisuseVariant("skip_prerequisite", "approve"), ctx,
-            initial_values={"item_id":"7"}))
-        self.assertEqual(skipped.steps[0].status, StepStatus.PASSED)
-        self.assertEqual(len(ctx._executor.calls), 1)
-
-        one = Workflow("single", (WorkflowStep("act", "POST", "http://t.test/x", "alice"),))
-        ctx = _Context([_out(200), _out(200)])
-        repeated = asyncio.run(execute_misuse_variant(one, MisuseVariant("repeat", "act"), ctx))
-        self.assertEqual(len(ctx._executor.calls), 2)
-        self.assertTrue(repeated.complete)
-
-        ctx = _Context([_out(200)])
-        switched = asyncio.run(execute_misuse_variant(
-            one, MisuseVariant("switch_principal", "act", "bob"), ctx))
-        self.assertEqual(ctx._executor.calls[0][1]["session_ref"], "bob")
-        self.assertTrue(switched.complete)
-
 
 class UnknownAssertionKindFailsClosedTests(unittest.TestCase):
     """SC-4: an unrecognized assertion kind must be rejected at load time and
@@ -319,11 +287,8 @@ class UnknownAssertionKindFailsClosedTests(unittest.TestCase):
 class RealTransportWorkflowTests(unittest.TestCase):
     """Readable create->approve->verify fixture; transport and executor are real."""
 
-    def _run(self, vulnerable, variant=None):
+    def _run(self, vulnerable):
         state = {"items": {}, "next": 1, "calls": [], "vulnerable": vulnerable}
-        if variant:
-            state["items"]["1"] = {"owner": "alice", "approved": False}
-            state["next"] = 2
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *args):
                 pass
@@ -382,11 +347,6 @@ class RealTransportWorkflowTests(unittest.TestCase):
                 # is closed" on the Windows proactor loop, because the connections
                 # were opened on the (now-closed) first loop (see c4435fce).
                 try:
-                    if variant:
-                        wf = __import__("harness.workflow_engine",
-                                        fromlist=["workflow_from_dict"]).workflow_from_dict(declaration)
-                        return await execute_misuse_variant(
-                            wf, variant, ctx, initial_values={"id": "1"})
                     return (await engagement_builder.execute_declared_workflows(
                         [declaration], ctx))[0]
                 finally:
@@ -409,23 +369,6 @@ class RealTransportWorkflowTests(unittest.TestCase):
         self.assertEqual(by_id["verify"].status, StepStatus.BLOCKED)
         self.assertNotIn(("GET", "/items/1", "alice"), state["calls"])
         self.assertEqual(result.cleanup_completed, ["cleanup"])
-
-    def test_actual_transport_skip_prerequisite_vulnerable_and_patched(self):
-        variant = MisuseVariant("skip_prerequisite", "approve")
-        vulnerable, vstate = self._run(True, variant)
-        patched, pstate = self._run(False, variant)
-        self.assertEqual(vulnerable.steps[0].status, StepStatus.PASSED)
-        self.assertEqual(patched.steps[0].reason, "access denied")
-        self.assertIn(("POST", "/items/1/approve", "bob"), vstate["calls"])
-        self.assertIn(("POST", "/items/1/approve", "bob"), pstate["calls"])
-
-    def test_actual_transport_repeat_is_exactly_two_sends(self):
-        variant = MisuseVariant("repeat", "create")
-        result, state = self._run(True, variant)
-        creates = [c for c in state["calls"] if c[:2] == ("POST", "/items")]
-        self.assertEqual(len(creates), 2)
-        self.assertTrue(result.complete)
-
 
 if __name__ == "__main__":
     unittest.main()

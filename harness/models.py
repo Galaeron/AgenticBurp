@@ -120,7 +120,7 @@ class Finding(BaseModel):
     # at the SAME moment as proof_id/case_id. Before this field existed, the
     # only way to recover which leg (if any) confirmed a finding was to regex
     # -parse its free-text evidence string for a "<leg> CONFIRMED" stamp
-    # (recall_benchmark.confirmation_leg_of) -- fragile, and silently empty for
+    # (attribution.confirmation_leg_of) -- fragile, and silently empty for
     # any confirmation path that phrased its evidence differently. Empty means
     # no leg is known to have proved it, structurally, not by string luck.
     confirmed_by_leg: str = ""

@@ -1,5 +1,7 @@
 # INV-2 — Raw confirmation versus durable proof
 
+> Note (2026-12-13): `harness/recall_benchmark.py` was deleted as dead code (refactor item 14); `confirmation_leg_of` now lives in `harness/attribution.py`. Line references below are to commit c1d0db35.
+
 - **Item:** INV-2 (`docs/INVESTIGATION_DISPATCH_2026-09-20.md`)
 - **Date:** 2026-09-21
 - **HEAD at time of writing:** `b3d40a2203f422936e0c9bdff71a5526710af148`

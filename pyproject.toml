@@ -60,7 +60,7 @@ namespaces = false
 include-package-data = false
 
 [tool.setuptools.package-data]
-harness = ["config.yaml", "workflow_pack_data/*.pack.json"]
+harness = ["config.yaml"]
 
 [tool.pytest.ini_options]
 # Most tests use unittest; three pytest-native modules need a separate runner.

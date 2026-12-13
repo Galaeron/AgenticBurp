@@ -215,11 +215,6 @@ def _resolve_probe_methods(methods: set[str] | None) -> tuple[str, ...]:
     return ()
 
 
-def _resolve_probe_method(methods: set[str] | None) -> str | None:
-    """Legacy one-method helper for callers needing a representative verb."""
-    selected = _resolve_probe_methods(methods)
-    return selected[0] if selected else None
-
 # Trust ordering for the built-in identity roles (identity.IdentityRole). A role
 # reaching something a STRICTLY higher-trust role also reaches is normal; a
 # lower-trust role reaching something a higher one can't is the interesting

@@ -10,7 +10,6 @@ from __future__ import annotations
 import json
 import re
 import asyncio
-from dataclasses import replace
 from dataclasses import dataclass, field
 from enum import Enum
 from html.parser import HTMLParser
@@ -389,63 +388,6 @@ async def execute_workflow(workflow: Workflow, run_context, *, initial_values=No
                         + (f" ({sr.reason})" if sr.reason else "")
                         + (f" HTTP {sr.status_code}" if sr.status_code is not None else "")))
     return result
-
-
-@dataclass(frozen=True)
-class MisuseVariant:
-    kind: str
-    step_id: str
-    session_ref: str = ""
-
-
-def misuse_variants(workflow: Workflow, *, alternate_session_ref: str = "") -> tuple[MisuseVariant, ...]:
-    """Deterministic initial T07 variants; these are plans, not confirmations."""
-    out: list[MisuseVariant] = []
-    for step in workflow.steps:
-        if step.cleanup:
-            continue
-        if step.prerequisites:
-            out.append(MisuseVariant("skip_prerequisite", step.id))
-        out.append(MisuseVariant("repeat", step.id))
-        if alternate_session_ref and alternate_session_ref != step.session_ref:
-            out.append(MisuseVariant("switch_principal", step.id, alternate_session_ref))
-    return tuple(out)
-
-
-async def execute_misuse_variant(workflow: Workflow, variant: MisuseVariant, run_context,
-                                 *, initial_values=None) -> WorkflowResult:
-    """Execute one bounded misuse plan through the same policy executor.
-
-    The caller supplies extracted IDs/tokens when intentionally skipping setup;
-    missing values still block. A repeat contains exactly two target sends. A
-    principal switch changes only the selected step's session reference.
-    """
-    target = next((s for s in workflow.steps if s.id == variant.step_id), None)
-    if target is None or target.cleanup:
-        raise ValueError("misuse variant references an unknown/non-executable step")
-    cleanup = tuple(s for s in workflow.steps if s.cleanup)
-    if variant.kind == "skip_prerequisite":
-        selected = replace(target, prerequisites=())
-        shaped = Workflow(f"{workflow.id}:skip:{target.id}", (selected,) + tuple(
-            replace(c, prerequisites=(selected.id,)) for c in cleanup),
-            workflow.version, workflow.invariant)
-    elif variant.kind == "switch_principal":
-        selected = replace(target, session_ref=variant.session_ref)
-        prefix = tuple(s for s in workflow.steps if not s.cleanup and s.id != target.id)
-        # Keep only the target's actual prerequisite prefix.
-        needed = set(target.prerequisites)
-        prefix = tuple(s for s in prefix if s.id in needed)
-        shaped = Workflow(f"{workflow.id}:switch:{target.id}", prefix + (selected,) + cleanup,
-                          workflow.version, workflow.invariant)
-    elif variant.kind == "repeat":
-        first = replace(target, id=f"{target.id}:first", prerequisites=())
-        second = replace(target, id=f"{target.id}:repeat", prerequisites=(first.id,))
-        shaped = Workflow(f"{workflow.id}:repeat:{target.id}", (first, second),
-                          workflow.version, workflow.invariant)
-    else:
-        raise ValueError(f"unknown misuse variant: {variant.kind}")
-    return await execute_workflow(shaped, run_context, initial_values=initial_values,
-                                  capability=f"workflow:{variant.kind}")
 
 
 def _load_assertion(a: dict) -> Assertion:
