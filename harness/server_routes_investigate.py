@@ -264,7 +264,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                 run_id=job_id, target_identifier=host, config=security.sanitize_data(srv.config),
                 cache_namespace=run_context.cache_namespace, output_dir=runs_cfg.get("output_dir"),
                 model_versions={"coordinator": srv.orchestrator.coordinator_model,
-                            "critique": __import__("harness.coordinator", fromlist=["reasoning_model"]).reasoning_model(srv.config),
+                            "reasoning": __import__("harness.coordinator", fromlist=["reasoning_model"]).reasoning_model(srv.config),
                             "surface_prioritization": (srv.config.get("surface_prioritization") or {}).get("model", srv.orchestrator.coordinator_model),
                             "agents": sorted({getattr(a, "model", "")
                                               for a in srv.orchestrator.agent_manager.agents.values()
@@ -274,7 +274,6 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                             # remote provider. Read from config, not from a live
                             # provider object, so this never touches an API key.
                             "coordinator_provider": (srv.config.get("coordinator") or {}).get("provider", "ollama"),
-                            "critique_provider": (srv.config.get("critique") or {}).get("provider", "ollama"),
                             # AR-10 P2: whether Ollama calls ran with thinking on
                             # (ollama.think); "off" means no reasoning-mode result.
                             "think": __import__("harness.ollama_client", fromlist=["think_setting"]).think_setting(

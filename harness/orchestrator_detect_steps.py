@@ -220,12 +220,7 @@ class DetectStepsMixin:
                 break
 
             log.info("Adaptive re-spin round %d dispatching %s (%s)", _round + 1, new_agents, reason)
-            # _rev/_rej/_outcome (critique counts + typed stage outcome, R08/PR-7)
-            # are discarded here exactly as they already were pre-PR-7 -- adaptive
-            # re-spin's own critique counts were never folded into the top-level
-            # n_reviewed/n_rejected either. Unchanged, out of scope: this is an
-            # opt-in path (adaptive_respin.enabled + cloud_primary), off by default.
-            round_reports, _rev, _rej, _outcome = await self.analysis_pipeline.run_full_analysis(
+            round_reports = await self.analysis_pipeline.run_full_analysis(
                 exchange, new_agents, prior_context, self.max_body_chars
             )
             extra_reports.extend(round_reports)

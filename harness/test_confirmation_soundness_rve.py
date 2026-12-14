@@ -568,8 +568,7 @@ class RelabelCallerTests(_CallerBase):
                     validation_hints=hints)
 
         async def pipeline(*args, **kwargs):
-            return ([AgentReport(agent="sqli", model="fake", findings=[f])], 0, 0,
-                    StageOutcome(name="critique", status="skipped", reason="fixture"))
+            return [AgentReport(agent="sqli", model="fake", findings=[f])]
 
         async def no_network(client, method, url, **kwargs):
             raise AssertionError(f"unexpected network: {method} {url}")

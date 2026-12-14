@@ -138,7 +138,7 @@ class TestSettingsEndpointExposesRedactedDiagnostics(_EnvVarSandbox):
         result = _asyncio.run(server.get_settings(authorization=f"Bearer {server._mutation_token()}"))
         self.assertIn("llm_providers", result)
         self.assertIn("coordinator", result["llm_providers"])
-        self.assertIn("critique", result["llm_providers"])
+        self.assertNotIn("critique", result["llm_providers"])  # removed in batch I2
         self.assertNotIn("sk-should-never-appear", repr(result))
 
 

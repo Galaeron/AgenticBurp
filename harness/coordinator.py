@@ -163,7 +163,7 @@ def _curated_fallback(exchange, available_agents: list[str]) -> list[str]:
 
 def reasoning_model(config: dict) -> str:
     """The model for REASONING-heavy work -- the iterative agent's investigation
-    and the adversarial critique pass -- selected by the cloud-coordinator seam
+    -- selected by the cloud-coordinator seam
     (Phase 4).
 
     Returns the cloud model ONLY when `coordinator.cloud_reasoning` is enabled AND

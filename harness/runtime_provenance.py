@@ -32,7 +32,7 @@ def describe(config, orchestrator, startup_source):
         "ollama": {"seed": effective["ollama"]["seed"]},
         "agents": agent_controls,
     }
-    for role in ("coordinator", "agent_defaults", "critique"):
+    for role in ("coordinator", "agent_defaults"):
         controls[role] = {key: effective.get(role, {}).get(key) for key in ("model", "temperature")}
         controls[role]["provider"] = effective.get(role, {}).get("provider", "ollama")
         controls[role]["seed"] = effective.get(role, {}).get("seed")

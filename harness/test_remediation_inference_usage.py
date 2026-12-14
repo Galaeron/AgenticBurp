@@ -62,7 +62,7 @@ class UsageCallerTests(unittest.IsolatedAsyncioTestCase):
         budget = EffortBudget(BudgetMode.HARD)
         manager = manager_for(client, names=("cors",))
         from harness.models import HttpExchange
-        reports, _, _, _ = await pipeline_for(manager, budget, client).run_full_analysis(
+        reports = await pipeline_for(manager, budget, client).run_full_analysis(
             HttpExchange(url="https://ordinary.invalid/status", method="GET"), ["cors"], "", 6000)
         self.assertTrue(reports[0].raw_error)
         self.assertEqual(reports[0].findings, [])
@@ -154,25 +154,19 @@ class UsageCallerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(budget._reserved, 0)
         self.assertEqual(budget.spent, 0)
 
-    async def test_routing_and_critique_use_explicit_run_budget(self):
+    async def test_routing_uses_explicit_run_budget(self):
         from harness.coordinator import Coordinator
         from harness.models import AgentReport, Finding, HttpExchange
         client = self.client(lambda request: self.response(
-            json.dumps({"dispatch": ["cors"], "reason": "ordinary headers", "reviews": []}),
+            json.dumps({"dispatch": ["cors"], "reason": "ordinary headers"}),
             prompt_eval_count=20, eval_count=5))
         budget = EffortBudget(BudgetMode.HARD)
         exchange = HttpExchange(url="https://ordinary.invalid/status", method="GET")
         dispatch, _ = await Coordinator(client, {"coordinator": {"model": "synthetic-model"}}).choose_agents(
             exchange, ["cors"], effort_budget=budget)
         self.assertEqual(dispatch, ["cors"])
-        pipeline = pipeline_for(manager_for(client), budget, client)
-        pipeline.config.update({"critique": {"enabled": True}, "coordinator": {"model": "synthetic-model"}})
-        report = AgentReport(agent="cors", model="synthetic-model", findings=[Finding(
-            vulnerability_class="cors", confidence=0.6, summary="ordinary header observation",
-            evidence="header exists", suggested_test="analyst review", basis="observed")])
-        await pipeline._critique(exchange, [report])
-        self.assertEqual([r.kind for r in budget.ledger.records], [CallKind.ROUTING, CallKind.CRITIQUE])
-        self.assertEqual(budget.spent, 50)
+        self.assertEqual([r.kind for r in budget.ledger.records], [CallKind.ROUTING])
+        self.assertEqual(budget.spent, 25)
 
     async def test_missing_instrumentation_defect_is_detected(self):
         client = self.client(lambda request: self.response("invalid", prompt_eval_count=12, eval_count=7))

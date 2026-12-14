@@ -383,7 +383,7 @@ class HardeningReuseTests(unittest.IsolatedAsyncioTestCase):
             reports = [AgentReport(agent=name, model="m", findings=[],
                                    raw_error="boom" if name in self.fail_agents else None)
                        for name in dispatch]
-            return reports, 0, 0, StageOutcome(name="critique", status="disabled")
+            return reports
 
         for patcher in (patch.object(self.orch, "_choose_agents", AsyncMock(return_value=(list(_ROUTED), "test"))),
                         patch.object(self.orch.analysis_pipeline, "run_full_analysis", pipeline)):
@@ -520,7 +520,8 @@ class HardeningReuseTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_skip_is_never_a_failure_or_a_degraded_response(self):
         await self.analyse(json_cap("/api/a", headers=_CORS_OPEN), json_cap("/api/b", headers=_CORS_OPEN))
         self.assertFalse(self.responses[1].degraded)
-        self.assertEqual(self.responses[1].stage_outcomes[0].name, "critique")
+        self.assertTrue(self.responses[1].stage_outcomes)
+        self.assertFalse(any(o.status == "failed" for o in self.responses[1].stage_outcomes))
 
 
 # --------------------------------------------------------------------------

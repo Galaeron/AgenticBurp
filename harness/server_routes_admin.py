@@ -133,9 +133,6 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
 
         configured = {srv.orchestrator.coordinator_model}
         configured.update(a.model for a in srv.orchestrator.agent_manager.agents.values())
-        crit = (srv.config.get("critique") or {}).get("model")
-        if crit:
-            configured.add(crit)
         local_models = sorted(m for m in configured if m and not is_cloud_model(m))
         missing = [m for m in local_models if not _is_present(m)]
 
@@ -228,7 +225,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
             # active-validator gate and the cross-identity arm at run time.
             "validators": srv.orchestrator.validator_registry.state(),
             # Cloud-coordinator reasoning seam (Phase 4): whether the iterative agent
-            # + critique run on the cloud model (sends real content off-host).
+            # runs on the cloud model (sends real content off-host).
             "coordinator": srv.orchestrator.cloud_reasoning_state(),
             # P2.2: redacted per-role provider diagnostics -- provider name, model,
             # whether a remote provider is configured, and whether its API-key env
@@ -237,8 +234,6 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
             "llm_providers": {
                 "coordinator": _llm_provider.provider_diagnostics(
                     srv.orchestrator.config.get("coordinator", {}) or {}),
-                "critique": _llm_provider.provider_diagnostics(
-                    srv.orchestrator.config.get("critique", {}) or {}),
             },
         }
 

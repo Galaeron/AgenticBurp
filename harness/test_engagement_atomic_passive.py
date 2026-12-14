@@ -34,6 +34,11 @@ class ContextProvider(_InertStubOllama):
         self.marker = "ordinary-A"
         self.prompts = []
 
+    async def discovered_context_window(self, model):
+        # A served window that fits a whole family prompt: these tests check
+        # what context reaches the prompt, so nothing may be elided to fit.
+        return {"window": 32768, "source": "props", "model_max": None}
+
     async def chat_json_metered(self, model, system_prompt, user_prompt, temperature=0.1, seed=None):
         self.prompts.append(user_prompt)
         if "coordinator in a security-testing harness" in system_prompt:
@@ -599,20 +604,21 @@ class PassiveAnalyzeSnapshotTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await ctx.aclose()
 
-    async def test_failed_stage_and_agent_error_are_never_cached_as_success(self):
-        from harness.models import StageOutcome, AgentReport
-        for mode in ["failed-stage", "agent-error"]:
+    async def test_agent_error_is_never_cached_as_success(self):
+        # (A failed critique StageOutcome was the other mode until batch I2
+        # removed the critique pass; the pipeline now returns reports only.)
+        from harness.models import AgentReport
+        for mode in ["agent-error"]:
             with self.subTest(mode=mode):
                 self.orch = _build(_InertStubOllama())
                 self.orch.config.setdefault("runs", {})["hypothesis_cache"] = {"enabled": True}
                 ctx = RunContext.create(allowed_hosts=["run-summary.test"], config=self.orch.config)
                 exchange = HttpExchange(url="http://run-summary.test/" + mode, method="GET", response_status=200, response_body="ok")
-                failure = ([AgentReport(agent="misconfig", model="synthetic", findings=[], raw_error="synthetic error")] if mode == "agent-error" else [],
-                           0, 0, StageOutcome(name="critique", status="failed" if mode == "failed-stage" else "completed"))
-                success = ([], 0, 0, StageOutcome(name="critique", status="completed"))
+                failure = [AgentReport(agent="sqli", model="synthetic", findings=[], raw_error="synthetic error")]
+                success = []
                 pipeline = AsyncMock(side_effect=[failure, success])
                 try:
-                    with patch.object(self.orch, "_choose_agents", AsyncMock(return_value=(["misconfig"], "ordinary"))), \
+                    with patch.object(self.orch, "_choose_agents", AsyncMock(return_value=(["sqli"], "ordinary"))), \
                             patch.object(self.orch.analysis_pipeline, "run_full_analysis", pipeline):
                         first = await self.orch.analyze(exchange, run_context=ctx, engagement_id=mode)
                         second = await self.orch.analyze(exchange, run_context=ctx, engagement_id=mode)
@@ -629,15 +635,15 @@ class PassiveAnalyzeSnapshotTests(unittest.IsolatedAsyncioTestCase):
         from harness.models import AnalysisResponse, StageOutcome
         self.orch.config.setdefault("runs", {})["hypothesis_cache"] = {"enabled": True}
         exchange = HttpExchange(url="http://run-summary.test/stored-failure", method="GET", response_status=200, response_body="ok")
-        failed = StageOutcome(name="critique", status="failed")
+        failed = StageOutcome(name="agent_dispatch", status="failed")
         full = AnalysisResponse(coordinator_model="synthetic", dispatched_agents=[], agent_reports=[],
                                 summary="stored failure", stage_outcomes=[failed], degraded=True)
         hypothesis = SimpleNamespace(reports=[], stage_outcomes=[failed], dispatch=[], reason="stored failure", findings_reviewed=0, findings_rejected=0)
-        pipeline = AsyncMock(return_value=([], 0, 0, StageOutcome(name="critique", status="completed")))
+        pipeline = AsyncMock(return_value=[])
         with patch.object(cache.get_cache(), "get", return_value=full), \
                 patch.object(cache.get_cache(), "get_hypothesis", return_value=hypothesis), \
                 patch.object(self.orch.analysis_pipeline, "run_full_analysis", pipeline), \
-                patch.object(self.orch, "_choose_agents", AsyncMock(return_value=(["misconfig"], "ordinary"))):
+                patch.object(self.orch, "_choose_agents", AsyncMock(return_value=(["sqli"], "ordinary"))):
             response = await self.orch.analyze(exchange, engagement_id="eng-A")
         self.assertEqual(pipeline.call_count, 1)
         self.assertFalse(response.degraded)
@@ -724,10 +730,14 @@ class PassiveAnalyzeSnapshotTests(unittest.IsolatedAsyncioTestCase):
         await self.orch.analyze(exchange, engagement_id="eng-A")
         self.assertEqual(len(provider.prompts), calls)
         retrieve = knowledge.retrieve
+        retrieve_for_family = knowledge.retrieve_for_family
         def unscoped(agent_name, ex, **kwargs):
             return retrieve(agent_name, ex)
+        def unscoped_family(member_names, ex, **kwargs):  # family routing is the default
+            return retrieve_for_family(member_names, ex)
         provider.prompts.clear()
-        with patch.object(knowledge, "retrieve", side_effect=unscoped):
+        with patch.object(knowledge, "retrieve", side_effect=unscoped), \
+                patch.object(knowledge, "retrieve_for_family", side_effect=unscoped_family):
             await self.orch.analyze(exchange, engagement_id="eng-A", bypass_cache=True)
         with self.assertRaises(AssertionError):
             self.assertNotIn("_MARKER", " ".join(provider.prompts))

@@ -26,7 +26,7 @@ from unittest.mock import patch
 import httpx
 
 from harness import evidence_ledger, report_generator, sarif_adapter, store
-from harness.models import AgentReport, StageOutcome
+from harness.models import AgentReport
 from harness.test_confirmation_soundness_rve import _CallerBase, _finding, _json_exchange, _verdicts
 from harness.test_default_history_caller import _exchange
 from harness.test_unsent_not_negative_rvl import _MfaApp, _text
@@ -208,8 +208,7 @@ class CorsNoteStorageExportTests(_CallerBase, unittest.TestCase):
         finding = _finding("cors").model_copy(update={"evidence": finding_evidence})
 
         async def pipeline(*args, **kwargs):
-            return ([AgentReport(agent="cors", model="fake", findings=[finding])], 0, 0,
-                    StageOutcome(name="critique", status="skipped", reason="fixture"))
+            return [AgentReport(agent="cors", model="fake", findings=[finding])]
         request, sent = _cors_server(credentials=credentials)
         with patch("harness.analysis_pipeline.AnalysisPipeline.run_full_analysis", pipeline), \
                 patch.object(httpx.AsyncClient, "request", request):

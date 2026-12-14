@@ -18,7 +18,10 @@ reinvented).
 
 Variant mechanism (RB-7 seam findings; see each `_*` config_transform below
 and `variant_analyze_kwargs` for the exact code path each rides):
-  A  current            -- baseline; zero overrides, zero call kwargs.
+  A  current            -- baseline; zero overrides, zero call kwargs. Since
+                            refactor batch I2 that is family routing, no
+                            critique pass (both removed/flipped from the
+                            item-13 results, which used the older A).
   B  general-model      -- `Orchestrator.analyze(exchange, force_agents=[x])`
                             per-call kwarg forces dispatch to exactly one
                             agent, bypassing fast_path/coordinator routing.
@@ -29,9 +32,9 @@ and `variant_analyze_kwargs` for the exact code path each rides):
                             `Coordinator` availability so `dispatched_agents`
                             is always `[]`; deterministic non-LLM legs
                             (shape/validator/known-vuln resolution) still run.
-  D  minus-critique     -- pure config: `critique.enabled = False` ->
-                            `AnalysisPipeline._critique` short-circuits to
-                            `(0, 0)`, so `findings_reviewed`/`_rejected` stay 0.
+  D  minus-critique     -- RETIRED in refactor batch I2: the critique pass it
+                            switched off no longer exists (key kept unused so
+                            old result tables stay unambiguous).
   E  minus-graph-loop   -- RESIDUAL (NOT wired): the graph is
                             `investigate_engagement`/orchestrator_chain.py,
                             reached only via a separate entry point
@@ -45,17 +48,13 @@ and `variant_analyze_kwargs` for the exact code path each rides):
                             `Coordinator._curated_fallback`'s high-value
                             shape-keyed subset instead of firing every
                             available agent.
-  G  agent-families      -- pure config: `coordinator.routing_mode =
-                            "families"` (AR-1, harness/agent_families.py).
-                            AgentManager.run_multiple_agents collapses the
-                            SAME dispatched agent set into one composed
-                            model call per routed family instead of one
-                            call per agent; agent SELECTION is untouched.
-                            MECHANISM/revertibility only here -- whether
-                            the collapse retains recall (P2-2) is owner-
-                            reported, not measured by this harness.
+  G  agent-families      -- RETIRED in refactor batch I2: family routing is
+                            now the default (A); see P for the per-agent mode.
+  P  per-agent          -- pure config: `coordinator.routing_mode = "agents"`,
+                            one model call per dispatched agent (the older
+                            fan-out); agent SELECTION is unchanged.
 
-Only A/E are pure passthrough; B/D/F/G are runtime config and/or call-kwarg
+Only A/E are pure passthrough; B/C/F/P are runtime config and/or call-kwarg
 overrides applied to a DEEP-COPIED base config (`copy.deepcopy`, never
 `harness/config.yaml` on disk and never a dict the caller still holds a
 reference to) -- the same "load once, override at runtime" shape as
@@ -150,12 +149,6 @@ def _deterministic_only(cfg):
     return c
 
 
-def _minus_critique(cfg):
-    c = _tag(cfg, "D")
-    c.setdefault("critique", {})["enabled"] = False  # pure-config ablation
-    return c
-
-
 def _minus_graph_loop(cfg):
     # RESIDUAL: unchanged config, see NO_GRAPH_RESIDUAL. Distinguishing E
     # from A needs an entry-point choice (investigate_engagement) a runner
@@ -173,15 +166,13 @@ def _strong_single(cfg):
     return c
 
 
-def _family_routing(cfg):
-    # AR-1's P2-2 collapse candidate: pure config, same shape as D/F --
-    # AgentManager.run_multiple_agents reads coordinator.routing_mode
-    # (see harness/agent_families.py) and collapses the SAME dispatched
-    # agent set into per-family composed calls. Agent SELECTION
-    # (_choose_agents/dispatch) is untouched by this transform or by the
-    # mode it sets; only the model-call fan-out changes.
-    c = _tag(cfg, "G")
-    c.setdefault("coordinator", {})["routing_mode"] = "families"
+def _per_agent_routing(cfg):
+    # The per-agent fan-out (pure config, same shape as F): AgentManager.
+    # run_multiple_agents reads coordinator.routing_mode and runs one model
+    # call per dispatched agent instead of one per routed family. Agent
+    # SELECTION (_choose_agents/dispatch) is untouched.
+    c = _tag(cfg, "P")
+    c.setdefault("coordinator", {})["routing_mode"] = "agents"
     return c
 
 
@@ -197,20 +188,19 @@ class Variant:
 
 
 VARIANTS: tuple[Variant, ...] = (
-    Variant("A", "current", "36 specialists + graph loop + critique (baseline)", _identity),
+    Variant("A", "current", "shipped defaults: specialists in family calls, no critique "
+            "(baseline)", _identity),
     Variant("B", "general-model", "one general model + tools, no specialists "
             "(force_agents=[single_agent] bypasses routing)", _general_model),
     Variant("C", "deterministic-only", "deterministic detectors/validators, no LLM agents "
             "(every agent disabled at runtime)", _deterministic_only),
-    Variant("D", "minus-critique", "baseline minus the adversarial critique pass", _minus_critique),
     Variant("E", "minus-graph-loop", "captured-exchange analyze() only, no investigate_engagement "
             "(RESIDUAL -- see NO_GRAPH_RESIDUAL, needs an owner-run engagement corpus)",
             _minus_graph_loop, True),
     Variant("F", "strong-single", "baseline routing forced to the curated fail-open subset "
             "(closest available seam to a single, more selective policy)", _strong_single),
-    Variant("G", "agent-families", "baseline routing collapsed to per-family composed model "
-            "calls (coordinator.routing_mode='families') -- AR-1's P2-2 collapse candidate; "
-            "MECHANISM/revertibility only, efficacy is owner-reported", _family_routing),
+    Variant("P", "per-agent", "baseline with one model call per dispatched agent "
+            "(coordinator.routing_mode='agents') instead of one per family", _per_agent_routing),
 )
 
 
@@ -593,7 +583,7 @@ PASSIVE_OVERRIDES: dict[str, dict] = {
 
 # Default variants for a live run: E is excluded because it runs exactly like A
 # (see NO_GRAPH_RESIDUAL) and would only double A's cost.
-LIVE_VARIANTS = "ABCDFG"
+LIVE_VARIANTS = "ABCFP"
 
 
 def _deep_merge(base: dict, over: dict) -> dict:

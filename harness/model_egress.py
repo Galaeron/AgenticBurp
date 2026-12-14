@@ -24,8 +24,7 @@ from harness.ollama_client import (OllamaCloudModelRefusedError, cloud_refusal_r
 # Sections whose `model` key names an Ollama model a call is sent to.
 log = logging.getLogger(__name__)
 
-_MODEL_SECTIONS = ("coordinator", "agent_defaults", "critique", "surface_prioritization",
-                   "writeups")
+_MODEL_SECTIONS = ("coordinator", "agent_defaults", "surface_prioritization", "writeups")
 
 
 def allow_cloud_models(config: dict | None) -> bool:
@@ -41,10 +40,10 @@ def _routed_to_ollama(section: dict) -> bool:
 def model_slots(config: dict | None, agent_models: dict | None = None) -> list[dict]:
     """Every slot that sends prompts to an Ollama model: [{slot, model}].
 
-    - `<section>.model` for the coordinator, agent defaults, critique, surface
+    - `<section>.model` for the coordinator, agent defaults, surface
       prioritization and writeups;
     - `coordinator.cloud_model` only while `cloud_primary` (routing) or
-      `cloud_reasoning` (reasoning and critique) uses it;
+      `cloud_reasoning` (the iterative agent's reasoning) uses it;
     - `agents.<name>.model` for each agent not disabled;
     - `agent_models`, the models live agents resolved: {agent name: model}, or
       a list of models (the run manifest's model_versions.agents).
@@ -95,8 +94,8 @@ def egress_state(config: dict | None, agent_models: dict | None = None) -> dict:
     except ValueError:
         allowed, invalid = False, True
     cloud = [row for row in model_slots(config, agent_models) if is_cloud_model(row["model"])]
-    remote = sorted(name for name in ("coordinator", "critique")
-                    if isinstance(config.get(name), dict) and not _routed_to_ollama(config[name]))
+    remote = ["coordinator"] if (isinstance(config.get("coordinator"), dict)
+                                 and not _routed_to_ollama(config["coordinator"])) else []
     state = {"allow_cloud_models": allowed, "cloud_slots": cloud,
              "egress": bool(cloud) and allowed, "refused": bool(cloud) and not allowed,
              "remote_providers": remote}

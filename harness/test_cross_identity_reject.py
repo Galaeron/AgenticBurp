@@ -376,9 +376,7 @@ class CrossIdentityAnalyzeLevelControlOutcomeTests(unittest.IsolatedAsyncioTestC
                 exchange = HttpExchange(method="GET", url="http://audit.invalid/?id=1")
                 with patch.object(
                         orch.analysis_pipeline, "run_full_analysis",
-                        new=AsyncMock(return_value=(
-                            [report], 0, 0,
-                            StageOutcome(name="critique", status="disabled")))), \
+                        new=AsyncMock(return_value=[report])), \
                      patch.object(orch.validator_registry, "for_finding",
                                   return_value=[validator]):
                     await orch.analyze(exchange, force_agents=["sqli"], bypass_cache=True)

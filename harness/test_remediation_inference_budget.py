@@ -55,7 +55,7 @@ def manager_for(provider, routing="agents", names=("cors", "csp")):
 
 def pipeline_for(manager, budget, provider):
     return AnalysisPipeline(manager, budget, None,
-                            {"critique": {"enabled": False}}, ollama_client=provider)
+                            {}, ollama_client=provider)
 
 
 class PassiveBudgetCallerTests(unittest.IsolatedAsyncioTestCase):
@@ -70,7 +70,7 @@ class PassiveBudgetCallerTests(unittest.IsolatedAsyncioTestCase):
         provider = FakeProvider()
         manager = manager_for(provider)
         budget = EffortBudget(BudgetMode.HARD, total_tokens=4000)
-        reports, _, _, _ = await self.call_pipeline(manager, budget, provider)
+        reports = await self.call_pipeline(manager, budget, provider)
         self.assertEqual(provider.calls, 2)
         self.assertEqual(provider.unmetered_calls, 0)
         self.assertEqual(len(budget.ledger.records), 2)
@@ -82,7 +82,7 @@ class PassiveBudgetCallerTests(unittest.IsolatedAsyncioTestCase):
         provider = FakeProvider()
         manager = manager_for(provider, "families", ("cors", "csp", "ordinary_custom"))
         budget = EffortBudget(BudgetMode.HARD, total_tokens=4000)
-        reports, _, _, _ = await self.call_pipeline(manager, budget, provider)
+        reports = await self.call_pipeline(manager, budget, provider)
         self.assertEqual({r.agent for r in reports}, {"family:config_headers", "ordinary_custom"})
         self.assertEqual(provider.calls, 2)
         self.assertEqual(provider.unmetered_calls, 0)
@@ -100,7 +100,7 @@ class PassiveBudgetCallerTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(provider.calls, 1)
         self.assertEqual(budget._reserved, 1600)
         provider.finish.set()
-        reports, _, _, _ = await task
+        reports = await task
         self.assertEqual(sum(r.raw_error is not None for r in reports), 1)
         self.assertEqual(budget.spent, 25)
         self.assertEqual(budget._reserved, 0)
@@ -119,7 +119,7 @@ class PassiveBudgetCallerTests(unittest.IsolatedAsyncioTestCase):
         provider = FakeProvider(fail=True)
         manager = manager_for(provider)
         budget = EffortBudget(BudgetMode.HARD)
-        reports, _, _, _ = await self.call_pipeline(manager, budget, provider)
+        reports = await self.call_pipeline(manager, budget, provider)
         self.assertEqual(provider.calls, 2)
         self.assertTrue(all(r.raw_error and not r.findings for r in reports))
         self.assertEqual(budget.spent, 0)

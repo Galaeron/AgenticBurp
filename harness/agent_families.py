@@ -1,11 +1,11 @@
 """AR-1 (LOOP half): opt-in agent-family routing -- the P2-2 collapse
 candidate (ablation variant G).
 
-SHIPS OFF: the committed default is `coordinator.routing_mode: "agents"`
-(harness/config.yaml), which is today's full per-agent fan-out and IS the
-revert state. This module implements the MECHANISM and its REVERTIBILITY
-only -- whether collapsing calls retains recall is an owner-reported
-ablation (P2-2), never claimed here.
+THE DEFAULT since refactor batch I2 (owner-approved 2026-12-14):
+`coordinator.routing_mode: "families"` in harness/config.yaml. The item-13
+ablation measured variant G at the per-agent mode's TP (8.8), FP 18.0 vs 19.6,
+-23% tokens (one app, one local model). `routing_mode: "agents"`, the full
+per-agent fan-out, stays available as the revert state and ablation baseline.
 
 The collapse lives ENTIRELY in the model-call FAN-OUT
 (`AgentManager.run_multiple_agents`), NOT in agent SELECTION --
@@ -144,12 +144,16 @@ def compose_family_prompt(members: list["BaseAgent"]) -> str:
     only addition is a short routing instruction telling the model to keep
     each finding's `vulnerability_class` specific to the sub-specialty it
     actually belongs to, which is what preserves confirmation parity."""
-    from harness import prompts
     from harness.agents.base_agent import _COMMON_RULES
+    return _compose_family_system_prompt(_COMMON_RULES, _family_specialty(members))
 
-    # The routing section is one line of text; its file adds a trailing newline
-    # for readability, which is not part of the prompt.
-    parts = [_COMMON_RULES, prompts.section("family_prompt.md", "routing").removesuffix("\n")]
+
+def _family_specialty(members: list["BaseAgent"]) -> str:
+    """Every member's headed specialty and tactical guide, in member order:
+    the part of the family system prompt after the shared rules and routing
+    line, and the part prompt_budget may shorten to fit the context window."""
+    from harness import prompts
+    parts = []
     for member in members:
         parts.append(prompts.render_section("family_prompt.md", "specialty_heading", name=member.name)
                      + member.specialty_prompt)
@@ -157,6 +161,64 @@ def compose_family_prompt(members: list["BaseAgent"]) -> str:
             parts.append(prompts.render_section("family_prompt.md", "tactical_heading", name=member.name)
                          + member.tactical_guide)
     return "".join(parts)
+
+
+def _compose_family_system_prompt(rules: str, specialty: str) -> str:
+    from harness import prompts
+    # The routing section is one line of text; its file adds a trailing newline
+    # for readability, which is not part of the prompt.
+    return rules + prompts.section("family_prompt.md", "routing").removesuffix("\n") + specialty
+
+
+class _FamilyPromptSubject:
+    """What prompt_budget.fit_agent_prompts reads from an agent, for one family
+    call: the composed system prompt, the primary member's user prompt with
+    every member's methodology notes, and the family's member names (for the
+    rules that depend on which specialties are present)."""
+
+    def __init__(self, family_name: str, members: list["BaseAgent"]):
+        self.name = f"family:{family_name}"
+        self.member_names = tuple(m.name for m in members)
+        self._primary = members[0]
+        self.specialty_prompt = _family_specialty(members)
+        # Header-only only when every member is: a body-reading member needs
+        # the parameter rule (prompt_budget.relevant_rules).
+        budgets = [m.input_body_chars for m in members]
+        self.input_body_chars = None if any(b is None for b in budgets) else max(budgets)
+
+    def _system_prompt(self) -> str:
+        from harness.agents.base_agent import _COMMON_RULES
+        return _compose_family_system_prompt(_COMMON_RULES, self.specialty_prompt)
+
+    def _compose_system_prompt(self, rules: str, specialty: str) -> str:
+        return _compose_family_system_prompt(rules, specialty)
+
+    def _prompt_view(self, exchange):
+        return self._primary._prompt_view(exchange)
+
+    def _user_prompt(self, exchange, max_body_chars: int, prior_context: str = "", **kw) -> str:
+        return self._primary._user_prompt(exchange, max_body_chars, prior_context,
+                                          knowledge_members=list(self.member_names), **kw)
+
+
+async def _fitted_prompts(subject: _FamilyPromptSubject, primary: "BaseAgent", exchange,
+                          body_budget: int, prior_context: str) -> tuple[str, str, dict | None]:
+    """(system, user, prompt_fit) for a family call, as BaseAgent.run builds
+    them: fitted when the primary member carries a run budget, unfitted when
+    it does not (an agent built outside AgentManager) or fitting fails."""
+    from harness import prompt_budget
+    budget = await prompt_budget.resolve(primary.prompt_budget, primary.ollama, primary.model)
+    if budget is not None:
+        try:
+            return prompt_budget.fit_agent_prompts(subject, exchange, body_budget,
+                                                   prior_context, budget)
+        except Exception as fit_error:  # a fitting fault must not cost the family its run
+            prompt_budget.log.warning("%s prompt fitting failed (%s); sending it unfitted",
+                                      subject.name, type(fit_error).__name__)
+            return (subject._system_prompt(),
+                    subject._user_prompt(exchange, body_budget, prior_context),
+                    {"fits": False, "error": type(fit_error).__name__, "elided": []})
+    return subject._system_prompt(), subject._user_prompt(exchange, body_budget, prior_context), None
 
 
 class FamilyRunner:
@@ -202,18 +264,21 @@ class FamilyRunner:
         label = f"family:{self.family_name}"
         body_budget = self._body_budget(max_body_chars)
         reported_budget = agent._reported_body_budget(body_budget, max_body_chars)
+        prompt_fit = None
         try:
             # SKL-5: ground every routed member, not just the primary --
             # one built-in note per member under knowledge.FAMILY_NOTE_CAP.
-            user_prompt = agent._user_prompt(
-                exchange, body_budget, prior_context,
-                knowledge_members=[member.name for member in self.members])
+            # TOK-4: the composed prompt is fitted to the context window the
+            # same way BaseAgent.run fits a single agent's.
+            subject = _FamilyPromptSubject(self.family_name, self.members)
+            system_prompt, user_prompt, prompt_fit = await _fitted_prompts(
+                subject, agent, exchange, body_budget, prior_context)
             from harness.passive_inference import passive_chat_json
             from harness.ollama_client import model_stage
             with model_stage(label):
                 parsed = await passive_chat_json(
                     agent.ollama, effort_budget, model=agent.model,
-                    system_prompt=self._system_prompt(), user_prompt=user_prompt,
+                    system_prompt=system_prompt, user_prompt=user_prompt,
                     temperature=agent.temperature,
                 )
             raw_findings = required_findings(parsed)
@@ -227,15 +292,15 @@ class FamilyRunner:
             components = [ComponentCandidate(**c) for c in raw_components]
             return AgentReport(agent=label, model=agent.model,
                                 findings=findings, components=components,
-                                input_body_chars=reported_budget)
+                                input_body_chars=reported_budget, prompt_fit=prompt_fit)
         except OllamaError as e:
             return AgentReport(agent=label, model=agent.model, findings=[], raw_error=str(e),
-                                input_body_chars=reported_budget)
+                                input_body_chars=reported_budget, prompt_fit=prompt_fit)
         except Exception as e:  # malformed model output, schema mismatch, etc.
             return AgentReport(
                 agent=label, model=agent.model, findings=[],
                 raw_error=f"Family call failed to parse model output: {e}",
-                input_body_chars=reported_budget,
+                input_body_chars=reported_budget, prompt_fit=prompt_fit,
             )
 
     def _emit_hypotheses(self, findings: list) -> None:
