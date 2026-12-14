@@ -392,8 +392,8 @@ class CaptureReviewElisionTest(unittest.TestCase):
         self._check_elided(stats, agent_calls, _budget(8192), small_whole=True)
 
     def test_control_without_fitting_the_check_fails(self):
-        def unfitted(agent, exchange, body_chars, prior_context, budget):
-            return agent._system_prompt(), agent._user_prompt(exchange, body_chars, prior_context), None
+        def unfitted(agent, exchange, body_chars, prior_context, budget, **kw):
+            return agent._system_prompt(), agent._user_prompt(exchange, body_chars, prior_context, **kw), None
 
         with patch.object(prompt_budget, "fit_agent_prompts", side_effect=unfitted):
             _, stats, agent_calls = self._review(4096)
