@@ -29,6 +29,8 @@ import time
 from collections import deque
 from dataclasses import dataclass, field
 
+from harness import events
+
 
 @dataclass
 class ActivityEvent:
@@ -95,7 +97,22 @@ feed = ActivityFeed()
 
 
 def publish(kind: str, message: str, **kw) -> "ActivityEvent | None":
-    return feed.publish(kind, message, **kw)
+    """Publish through the one emitter (harness.events); the feed is the sink."""
+    try:
+        return events.emit(kw.get("agent") or "activity_feed", f"activity.{kind}",
+                           {"message": message, **kw})
+    except Exception:   # the feed never raises into the observed work
+        return None
+
+
+def _sink(event: "events.Event") -> "ActivityEvent | None":
+    """The /activity ring buffer: the sink for every `activity.*` event (item 19)."""
+    payload = dict(event.payload)
+    message = payload.pop("message", "")
+    return feed.publish(event.kind.split(".", 1)[1], message, **payload)
+
+
+events.register_sink("activity", _sink)
 
 
 def since(seq: int) -> dict:
