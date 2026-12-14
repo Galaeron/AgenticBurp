@@ -362,33 +362,17 @@ def _case_outcome(case: LegCase, base_url: str) -> tuple[bool, str]:
 
     if case.setup:
         case.setup(base_url)
-    tp = asyncio.run(_validate_in_run(validator, case, case.build_tp(base_url)))
+    tp = asyncio.run(validator.validate(_finding(case.finding_class), case.build_tp(base_url)))
     if not _is_executed_confirmation(tp):
         return False, f"the positive probe returned {tp.status!r}, not an executed confirmation"
 
     if case.setup:
         case.setup(base_url)
-    neg = asyncio.run(_validate_in_run(validator, case, case.build_neg(base_url)))
+    neg = asyncio.run(validator.validate(_finding(case.finding_class), case.build_neg(base_url)))
     if not _is_executed_refutation(neg):
         return False, f"the negative control returned {neg.status!r}, not an executed refutation"
 
     return True, "confirmed the vulnerable endpoint and refuted its negative control"
-
-
-async def _validate_in_run(validator, case: LegCase, exchange):
-    """Refactor item 4: an active leg sends only through a run. A leg with none of
-    its own (bound, or an enclosing one) is validated inside a standalone run
-    scoped to the loopback fixture, under the self-test's scoped gate."""
-    if validator.run_context is not None:
-        return await validator.validate(_finding(case.finding_class), exchange)
-    from harness.run_context import standalone_context
-    from harness.safety_gate import ambient_gate
-    run = standalone_context(["127.0.0.1"], gate=ambient_gate())
-    try:
-        async with run:
-            return await validator.validate(_finding(case.finding_class), exchange)
-    finally:
-        await run.aclose()
 
 
 def _case_passes(case: LegCase, base_url: str) -> bool:
