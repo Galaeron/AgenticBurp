@@ -486,13 +486,12 @@ def get_ollama_circuit_breaker(name: str = "ollama", config: CircuitBreakerConfi
     gives every caller its own independent, always-CLOSED breaker with no
     memory of previous failures. Any code that wants Ollama-call failures
     to actually trip a breaker across multiple call sites (e.g. the main
-    orchestrator's agent dispatch AND the critique pass) must go through
-    this accessor, not `OllamaCircuitBreaker(...)` directly. Found via a
-    from-scratch audit: `analysis_pipeline._critique()` was constructing a
-    fresh `OllamaClient()` -- and therefore a fresh, never-tripped breaker
-    -- on every single critique call, while the orchestrator's own
-    long-lived breaker accumulated real state. See CHANGELOG / audit
-    report for the reproduction.
+    orchestrator's agent dispatch AND routing) must go through this
+    accessor, not `OllamaCircuitBreaker(...)` directly. Found via a
+    from-scratch audit: the since-removed critique pass constructed a fresh
+    `OllamaClient()` -- and therefore a fresh, never-tripped breaker -- on
+    every call, while the orchestrator's own long-lived breaker accumulated
+    real state. See CHANGELOG / audit report for the reproduction.
     """
     registry = get_registry()
     if name not in registry._breakers:
@@ -595,7 +594,7 @@ class scoped_ollama_breaker:
     singleton by design (see get_ollama_circuit_breaker's docstring), so
     "isolation" here means snapshot-and-restore around the registry's one
     instance, not swapping in a second instance -- callers elsewhere in the
-    process (e.g. a concurrently running critique pass) still observe the
+    process (e.g. a concurrently running agent call) still observe the
     same object identity throughout, matching today's sharing semantics.
     Only the *state* (open/closed, failure counts) is scoped to the `with`
     block.

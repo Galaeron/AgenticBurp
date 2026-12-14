@@ -958,9 +958,9 @@ class ConfirmMixin:
                     if result.confirmed:
                         finding.confirmed = True
                         finding.confidence = max(finding.confidence, result.confidence)
-                        # The model critique runs before validation; its verdict
-                        # is an annotation (kept in review_note), never a demotion
-                        # of a finding a deterministic leg just proved (r5: proven
+                        # An earlier review verdict is an annotation (kept in
+                        # review_note), never a demotion of a finding a
+                        # deterministic leg just proved (r5: proven
                         # jwt/idor rows stayed "downgraded").
                         if (not finding.review_verdict
                                 or confirmation_gate.is_demoting_verdict(finding.review_verdict)):

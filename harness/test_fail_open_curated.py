@@ -2,7 +2,7 @@
 
 Default ("all") keeps the recall-safe fire-everything fallback. Opt-in
 ("curated") fires a high-value, shape-keyed subset instead, so a routing failure
-does not dispatch all ~36 agents. The curated set always covers the "easiest to
+does not dispatch every agent. The curated set always covers the "easiest to
 miss" core and never comes out empty.
 """
 import asyncio

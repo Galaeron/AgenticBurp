@@ -319,7 +319,7 @@ def is_confirmable_class(vuln_class: str | None) -> bool:
 # shows CONFIRMED vs not at a glance instead of asking a reader to interpret a
 # raw confidence number ("unconfirmed != confirmed in the UI"). Derived from the
 # confirmed flag plus the review verdict the suppression gate / cross-identity
-# reject / critique already set -- one canonical mapping for the findings API,
+# reject / other review gates already set -- one canonical mapping for the findings API,
 # the report, and the Burp tab.
 # --------------------------------------------------------------------------- #
 STATE_CONFIRMED = "CONFIRMED"
@@ -328,12 +328,12 @@ STATE_LEAD = "LEAD"
 
 # Verdicts meaning a reliable check had its shot and the finding did not hold up
 # (a live-verified leg refuted it or could not run a negative, a cross-identity
-# reject, or a critique rejection) -> demoted, weakest actionable state.
+# reject, or a review rejection) -> demoted, weakest actionable state.
 _LEAD_VERDICTS = frozenset({
     "unconfirmed_hypothesis",   # REFUTED: a live-verified leg ran and stayed silent
     "inconclusive_unverified",  # live-verified leg for the class, but none ran a negative
     "downgraded",               # cross-identity reject cap (every other identity denied)
-    "rejected",                 # adversarial critique rejected the hypothesis
+    "rejected",                 # a review rejected the hypothesis (once: the removed critique)
     # header_noise_gate.ENVIRONMENT_VERDICT: cleartext transport on a plain-HTTP
     # loopback target (a fact of the test deployment, a hardening item)
     "environment_observation",
@@ -391,7 +391,7 @@ def _confirmed_and_verdict(finding) -> tuple[bool, str]:
 # reason; the LEAD state value itself is unchanged for API compatibility.
 LEAD_REFUTED = "refuted"          # a held negative control said no
 LEAD_UNTESTED = "untested"        # no leg ran a held negative for this case
-LEAD_REJECTED = "rejected"        # cross-identity reject cap or critique rejection
+LEAD_REJECTED = "rejected"        # cross-identity reject cap or a review rejection
 LEAD_ENVIRONMENT = "environment"  # a fact of the test deployment, a hardening item
 LEAD_REASONS = (LEAD_REFUTED, LEAD_UNTESTED, LEAD_REJECTED, LEAD_ENVIRONMENT)
 _LEAD_REASON_BY_VERDICT = {

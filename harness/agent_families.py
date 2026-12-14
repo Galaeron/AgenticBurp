@@ -204,20 +204,23 @@ async def _fitted_prompts(subject: _FamilyPromptSubject, primary: "BaseAgent", e
                           body_budget: int, prior_context: str) -> tuple[str, str, dict | None]:
     """(system, user, prompt_fit) for a family call, as BaseAgent.run builds
     them: fitted when the primary member carries a run budget, unfitted when
-    it does not (an agent built outside AgentManager) or fitting fails."""
+    it does not (an agent built outside AgentManager) or fitting fails. The
+    members' methodology notes are read once, off the event loop."""
     from harness import prompt_budget
     budget = await prompt_budget.resolve(primary.prompt_budget, primary.ollama, primary.model)
+    retrieved = await primary.fetch_knowledge(exchange, list(subject.member_names))
     if budget is not None:
         try:
             return prompt_budget.fit_agent_prompts(subject, exchange, body_budget,
-                                                   prior_context, budget)
+                                                   prior_context, budget, retrieved=retrieved)
         except Exception as fit_error:  # a fitting fault must not cost the family its run
             prompt_budget.log.warning("%s prompt fitting failed (%s); sending it unfitted",
                                       subject.name, type(fit_error).__name__)
             return (subject._system_prompt(),
-                    subject._user_prompt(exchange, body_budget, prior_context),
+                    subject._user_prompt(exchange, body_budget, prior_context, retrieved=retrieved),
                     {"fits": False, "error": type(fit_error).__name__, "elided": []})
-    return subject._system_prompt(), subject._user_prompt(exchange, body_budget, prior_context), None
+    return (subject._system_prompt(),
+            subject._user_prompt(exchange, body_budget, prior_context, retrieved=retrieved), None)
 
 
 class FamilyRunner:

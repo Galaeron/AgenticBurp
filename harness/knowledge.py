@@ -306,9 +306,11 @@ def _external_notes(engagement_id: str = "") -> list[dict]:
     `engagement_id` (P2.3, optional): "" (default) keeps the prior global-only
     behaviour; a non-empty value additionally surfaces THAT engagement's own
     private notes, never another engagement's -- see store.list_knowledge_notes."""
+    from harness import store
     try:
-        from harness import store
         rows = store.list_knowledge_notes(engagement_id=(engagement_id or None))
+    except store.StoreCallOnEventLoop:
+        raise   # a caller bug (read on the event loop), not a store hiccup: never hide it
     except Exception:
         return []
     out = []

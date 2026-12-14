@@ -225,9 +225,9 @@ class ValidationConfig:
         # method, also a verb in this list) and "token" (an ordinary word
         # for describing a missing-auth-token finding) both occur in the
         # same sentence, four unrelated words apart. That finding text
-        # then feeds into the critique pass's own user prompt (see
-        # orchestrator.py's _critique), so this silently failed critique
-        # -- shipping every finding on the exchange unreviewed -- for
+        # then fed into the (since removed) critique pass's own user prompt,
+        # so this silently failed the critique -- shipping every finding on
+        # the exchange unreviewed -- for
         # exactly the finding category (missing/absent tokens) this
         # harness exists to produce. Same failure shape as the
         # shell-chaining fix above: unbounded intervening text can't

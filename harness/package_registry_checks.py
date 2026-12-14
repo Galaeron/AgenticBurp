@@ -18,7 +18,7 @@ log = logging.getLogger("harness.package_registry_checks")
 #
 # This is a FIRST-CLASS, separate step from LLM reasoning -- deterministic
 # advisory-DB matching that runs AFTER agent extraction and BEFORE
-# any rediscovery or critique passes.
+# any rediscovery pass.
 
 _NPM_REGISTRY = "https://registry.npmjs.org"
 _PYPI_REGISTRY = "https://pypi.org/pypi"

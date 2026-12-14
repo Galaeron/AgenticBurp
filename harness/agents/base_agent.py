@@ -1,4 +1,5 @@
 from __future__ import annotations
+import asyncio
 from abc import ABC, abstractmethod
 from typing import NamedTuple
 
@@ -232,10 +233,35 @@ class BaseAgent(ABC):
         return _PromptView(exchange=exchange,
                            **security.cached_exchange_view("prompt_view", raw, build))
 
+    def _knowledge_text(self, exchange: HttpExchange,
+                        knowledge_members: list[str] | None = None) -> str:
+        """The raw methodology notes for this agent's prompt (or, with
+        `knowledge_members`, for a family call). Reads stored notes from the store,
+        so an async caller runs it through fetch_knowledge.
+
+        Stored legacy/manual notes have no captured-principal attribution. A scoped
+        passive analysis uses only the shared built-in methodology; exact-owned
+        findings arrive through its filtered prior_context."""
+        from harness import store
+        include_external = not bool(store._CURRENT_CAPTURED_PRINCIPAL.get())
+        if knowledge_members is None:
+            return knowledge.retrieve(self.name, exchange, include_external=include_external)
+        return knowledge.retrieve_for_family(knowledge_members, exchange,
+                                             include_external=include_external)
+
+    async def fetch_knowledge(self, exchange: HttpExchange,
+                              knowledge_members: list[str] | None = None) -> str:
+        """_knowledge_text read once, in a worker thread (the store is SQLite: a read
+        on the event loop blocks every coroutine). Its result is passed to each
+        _user_prompt rebuild as `retrieved=`, so prompt fitting reads the store once.
+        to_thread copies the context, so the captured principal is seen there too."""
+        return await asyncio.to_thread(self._knowledge_text, exchange, knowledge_members)
+
     def _user_prompt(self, exchange: HttpExchange, max_body_chars: int, prior_context: str = "",
                      *, include_knowledge: bool = True, context_fit: bool = False,
                      omitted: list[str] | tuple = (),
-                     knowledge_members: list[str] | None = None) -> str:
+                     knowledge_members: list[str] | None = None,
+                     retrieved: str | None = None) -> str:
         """`include_knowledge=False` leaves out the methodology notes; `context_fit` marks a
         body cut as made to fit the context window; `omitted` names the parts left
         out for it (prompt_budget.fit_agent_prompts). The defaults are unchanged.
@@ -243,7 +269,9 @@ class BaseAgent(ABC):
         `knowledge_members` (SKL-5) is set only by a family call
         (agent_families.FamilyRunner): the methodology block then covers
         every routed member via knowledge.retrieve_for_family. None (every
-        agents-mode call) keeps the per-agent knowledge.retrieve block."""
+        agents-mode call) keeps the per-agent knowledge.retrieve block.
+        `retrieved` is that block's raw text, already fetched (fetch_knowledge) by an
+        async caller; None reads it here, which reads the store (never on the loop)."""
         view = exchange if isinstance(exchange, _PromptView) else self._prompt_view(exchange)
         exchange = view.exchange
         prior_context = security.sanitize_text(prior_context)
@@ -314,19 +342,11 @@ class BaseAgent(ABC):
             prior_block = prompts.render_section("user_prompt.md", "prior_findings",
                                                  prior_context=_neutralize_fence_breakout(prior_context))
 
-        # Stored legacy/manual notes have no captured-principal attribution.
-        # A scoped passive analysis uses only the shared built-in methodology;
-        # exact-owned findings arrive through its filtered prior_context.
-        from harness import store
-        retrieved = ""
-        if include_knowledge:
-            include_external = not bool(store._CURRENT_CAPTURED_PRINCIPAL.get())
-            if knowledge_members is None:
-                retrieved = knowledge.retrieve(self.name, exchange,
-                                               include_external=include_external)
-            else:
-                retrieved = knowledge.retrieve_for_family(
-                    knowledge_members, exchange, include_external=include_external)
+        if not include_knowledge:
+            retrieved = ""
+        else:
+            if retrieved is None:
+                retrieved = self._knowledge_text(exchange, knowledge_members)
             retrieved = security.sanitize_text(retrieved)
         knowledge_block = ""
         if retrieved:
@@ -429,18 +449,21 @@ class BaseAgent(ABC):
             # the window the model's server reports; None (an agent built
             # outside AgentManager) still sends the prompts unfitted.
             budget = await prompt_budget.resolve(self.prompt_budget, self.ollama, self.model)
+            retrieved = await self.fetch_knowledge(exchange)
             if budget is None:
                 system_prompt = self._system_prompt()
-                user_prompt = self._user_prompt(exchange, body_budget, prior_context)
+                user_prompt = self._user_prompt(exchange, body_budget, prior_context,
+                                                retrieved=retrieved)
             else:
                 try:
                     system_prompt, user_prompt, prompt_fit = prompt_budget.fit_agent_prompts(
-                        self, exchange, body_budget, prior_context, budget)
+                        self, exchange, body_budget, prior_context, budget, retrieved=retrieved)
                 except Exception as fit_error:  # a fitting fault must not cost the agent its run
                     prompt_budget.log.warning("%s prompt fitting failed (%s); sending it unfitted",
                                               self.name, type(fit_error).__name__)
                     system_prompt = self._system_prompt()
-                    user_prompt = self._user_prompt(exchange, body_budget, prior_context)
+                    user_prompt = self._user_prompt(exchange, body_budget, prior_context,
+                                                    retrieved=retrieved)
                     prompt_fit = {"fits": False, "error": type(fit_error).__name__, "elided": []}
             with model_stage(self.name):
                 parsed = await passive_chat_json(

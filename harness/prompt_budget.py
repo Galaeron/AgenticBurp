@@ -361,16 +361,19 @@ def _prompt_body_lengths(view) -> dict[str, int]:
 
 
 def fit_agent_prompts(agent: "BaseAgent", exchange: "HttpExchange", body_chars: int,
-                      prior_context: str, budget: PromptBudget) -> tuple[str, str, dict | None]:
+                      prior_context: str, budget: PromptBudget, *,
+                      retrieved: str | None = None) -> tuple[str, str, dict | None]:
     """(system_prompt, user_prompt, record) for `agent` on `exchange`, within
-    `budget`. `record` is None when the full prompts already fit."""
+    `budget`. `record` is None when the full prompts already fit. `retrieved` is the
+    methodology-notes text an async caller fetched once (BaseAgent.fetch_knowledge);
+    every rebuild below reuses it instead of reading the store again."""
     from harness.agents.base_agent import _COMMON_RULES
 
     # One sanitized view for every rebuild below: sanitizing a large body is
     # most of the cost of building a user prompt.
     view = agent._prompt_view(exchange)
     system = agent._system_prompt()
-    user = agent._user_prompt(view, body_chars, prior_context)
+    user = agent._user_prompt(view, body_chars, prior_context, retrieved=retrieved)
     original = _sent_tokens(system, user)
     if original <= budget.prompt_tokens:
         return system, user, None
@@ -385,7 +388,7 @@ def fit_agent_prompts(agent: "BaseAgent", exchange: "HttpExchange", body_chars: 
             state["rules"], state["specialty"] + omitted_sections_note(state["sections"]))
         u = agent._user_prompt(view, state["body"], state["prior"],
                                include_knowledge=state["knowledge"], context_fit=state["body"] < body_chars,
-                               omitted=state["omitted"])
+                               omitted=state["omitted"], retrieved=retrieved)
         return s, u, _sent_tokens(s, u)
 
     def fits() -> bool:

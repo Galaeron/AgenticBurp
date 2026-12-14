@@ -188,7 +188,8 @@ async def integrate(
             f = f.model_copy(update={"confirmed": False})
         held.append(f)
     outcome.held_findings = held
-    outcome.grounding = _grounding(result, exchange)
+    # knowledge.retrieve reads stored notes from SQLite: off the event loop.
+    outcome.grounding = await asyncio.to_thread(_grounding, result, exchange)
 
     if not held:
         # Nothing to validate/remember, but a pivot hint may still be worth

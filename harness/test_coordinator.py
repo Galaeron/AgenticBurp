@@ -216,7 +216,7 @@ class FailOpenTelemetryTests(unittest.IsolatedAsyncioTestCase):
     """Phase 1.4: the coordinator fail-open must be OBSERVABLE, not just safe.
     A routing failure that falls back to all agents has to increment the
     process-wide telemetry counters -- otherwise the historically-silent
-    "quietly firing all 36 agents on every exchange" state is invisible again."""
+    "quietly firing every agent on every exchange" state is invisible again."""
 
     def setUp(self):
         self.ollama = AsyncMock()

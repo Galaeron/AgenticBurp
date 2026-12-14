@@ -89,8 +89,9 @@ class Finding(BaseModel):
     severity: str = "info"  # "info" | "low" | "medium" | "high" | "critical"
     owasp_category: Optional[str] = None  # e.g. "A01:2021-Broken Access Control"
 
-    # Populated by the orchestrator's critique pass (§6-style adversarial
-    # review), not by the specialist agent itself. None until reviewed.
+    # Populated by the harness's own review gates (access-control cap,
+    # cross-identity reject, noise gates, validators), not by the specialist
+    # agent itself. None until reviewed.
     original_confidence: Optional[float] = None
     review_verdict: Optional[str] = None  # "survived" | "downgraded" | "rejected"
     review_note: Optional[str] = None
@@ -183,7 +184,7 @@ class Finding(BaseModel):
 
 # R02: fields this harness's own deterministic pipeline owns -- the
 # orchestrator's confirmation/proof linkage (orchestrator_confirm.py), its
-# critique pass, and attribution.py's relabeling. A specialist agent's raw
+# review gates, and attribution.py's relabeling. A specialist agent's raw
 # JSON is untrusted model output; if it echoes any of these key names (all
 # appear throughout this harness's own prompts, docs, and prior findings
 # shown back to the model), that must never become a persisted authority
@@ -433,9 +434,12 @@ class ValidationReport(BaseModel):
 
 
 class StageOutcome(BaseModel):
-    """Typed health outcome for one pipeline stage (e.g. the critique pass).
+    """Typed health outcome for one model-backed pipeline stage.
 
-    R08/PR-7: before this existed, AnalysisPipeline._critique() returned a bare
+    No stage emits one since refactor batch I2 removed the critique pass, its only
+    producer; the type stays for API compatibility and any future stage.
+
+    R08/PR-7: before this existed, the critique stage returned a bare
     (0, 0) tuple on THREE different situations -- critique disabled by config,
     a genuinely healthy pass that reviewed 0 candidates (none met the
     confidence threshold), and a FAILED pass where the model call raised
@@ -475,9 +479,9 @@ class AnalysisResponse(BaseModel):
     agent_reports: list[AgentReport]
     summary: str
     highest_confidence_finding: Optional[Finding] = None
-    # How many findings were sent through the adversarial critique pass,
-    # and how many survived/were downgraded/rejected -- a reader-visible
-    # signal that review happened, distinct from just claiming it did.
+    # How many findings were reviewed, and how many were rejected -- a
+    # reader-visible signal that review happened. The critique pass that
+    # filled these was removed in refactor batch I2; they stay 0.
     findings_reviewed: int = 0
     findings_rejected: int = 0
     validation_reports: list[ValidationReport] = Field(default_factory=list)
@@ -507,7 +511,7 @@ class AnalysisResponse(BaseModel):
     coordinator_fallback: bool = False
     # B2-1: True when the shared ollama circuit breaker (harness.circuit_breaker
     # .get_ollama_circuit_breaker("ollama")) was OPEN during this analysis --
-    # agent/critique calls short-circuited without hitting the model, so this
+    # agent calls short-circuited without hitting the model, so this
     # result is degraded/false-negative-shaped rather than a clean miss.
     # Observability only: does not change breaker trip/reset behavior.
     agents_circuit_open: bool = False
@@ -517,10 +521,9 @@ class AnalysisResponse(BaseModel):
     # free-text validation_reports compatibility view above. Empty when no
     # validator ran.
     proof_records: list[dict] = Field(default_factory=list)
-    # R08/PR-7: the typed per-stage health record(s) for this analysis (currently
-    # just critique -- one StageOutcome per run_full_analysis call this exchange
-    # made, e.g. one for the first dispatch batch and one for the early-termination
-    # remainder). See StageOutcome above for what distinguishes "completed with 0
+    # R08/PR-7: the typed per-stage health record(s) for this analysis. Empty
+    # since refactor batch I2 removed the critique pass, the only stage that
+    # recorded one. See StageOutcome above for what distinguishes "completed with 0
     # reviewed", "disabled" and "failed". Additive/default-empty: a caller that
     # predates this field simply sees an empty list, exactly as before.
     stage_outcomes: list[StageOutcome] = Field(default_factory=list)
