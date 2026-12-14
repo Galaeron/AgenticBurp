@@ -131,7 +131,7 @@ Assembled from the mixins below. `__init__` constructs: `OllamaClient`, the coor
 
 The specialist agents are `BaseAgent` subclasses, each with a `name` attribute, discovered at runtime by `AgentPluginSystem` (file scan of the `agents/` directory). `BaseAgent` handles: prompt construction with exchange body truncation (preserves high-signal content like stack traces beyond the truncation point via regex), quarantine fencing (random-nonce boundaries to contain prompt injection from target responses), and structured finding extraction.
 
-There are 31 specialist agents. The default routing mode (`coordinator.routing_mode: "families"`) groups the dispatched agents into the families below and issues one composed call per family; `"agents"` makes one model call per dispatched agent (kept as the ablation baseline):
+The default routing mode (`coordinator.routing_mode: "families"`) groups the dispatched agents into the families below and issues one composed call per family; `"agents"` makes one model call per dispatched agent (kept as the ablation baseline):
 
 | Family | Members |
 |---|---|
