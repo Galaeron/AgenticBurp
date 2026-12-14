@@ -104,7 +104,7 @@ class _DriveMixin:
             evidence=(getattr(res, "evidence", "") or "")[:200],
             executed=executed, attempts=fresh, referenced_attempts=referenced)
 
-    # --- R11-4 final pass (harness/final_pass.py): the drive goes on, same tracker ---
+    # --- R11-4 final pass (harness/run_queue.py FinalPass): the drive goes on, same tracker ---
 
     def reopen_unattempted(self) -> int:
         """Put back to PENDING each queued cell the drive never attempted, which

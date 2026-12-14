@@ -24,11 +24,10 @@ class ChainFinishMixin:
         fin._final_report = carry(disc, '_final_report')
         fin.chains = carry(rounds_out, 'chains')
         fin.coverage = carry(cov, 'coverage')
-        from harness import final_pass as _final_pass_mod
         from harness.ollama_client import context_window_error
         from harness import coverage_tracker
         from harness.assessment_health import new_review_stats
-        from harness import retry_rounds
+        from harness import run_queue
         from harness import worklist_investigator
         # engagement.server_errors (harness/server_errors.py): the 5xx answers this run's
         # own sends drew. A stack trace is a confirmed disclosure; a database error is an
@@ -115,9 +114,10 @@ class ChainFinishMixin:
                 disc._errors.append({"phase": "capture_review", "error": wl._overlap.error})
             disc._journal_phase("review")
 
-        # engagement.retry_rounds: until reserve_seconds before the deadline, sweep the
-        # worklist and review captures again with growing budgets, for the nodes and
-        # captures earlier passes left (harness/retry_rounds.py). Off by default.
+        # engagement.retry_rounds: the run queue's retry_rounds phase. Until its reserve
+        # before the deadline, one requeued item sweeps the worklist and reviews captures
+        # again with budgets grown per attempt, for the nodes and captures earlier passes
+        # left (harness/run_queue.py, RetryRounds). Off by default.
         if disc._retry_ledger is not None:
             disc._instr.phases.begin("retry_rounds", budget_s=disc._budget_left(
                 disc._investigation_deadline - disc._retry_cfg.reserve_seconds))
@@ -146,12 +146,12 @@ class ChainFinishMixin:
                 return stats["reviewed"], produced
 
             try:
-                disc._retry_report.update(await retry_rounds.run_retry_rounds(
-                    disc._retry_cfg, disc._retry_ledger, deadline=disc._investigation_deadline,
+                disc._retry_report.update(await run_queue.drain_job(disc._queue, run_queue.RetryRounds(
+                    disc._retry_cfg, disc._retry_ledger,
                     base_budgets={"max_nodes": args.max_nodes, "step_budget": args.step_budget,
                                   "max_precondition_legs": disc._max_precondition_legs,
                                   "max_reviews": self.capture_review_limit},
-                    sweep=_retry_sweep, review=_retry_review, reviewed=disc._reviewed_captures,
+                    sweep=_retry_sweep, review=_retry_review, reviewed=disc._reviewed_captures),
                     cancelled=lambda: bool(args.run_context is not None
                                            and args.run_context.cancel.cancelled)))
             except Exception as e:  # extra rounds are a bonus -- never sink the run
@@ -160,10 +160,11 @@ class ChainFinishMixin:
             log.info("investigate_engagement: retry rounds -- %d round(s), stopped by %s",
                      len(disc._retry_report.get("rounds") or []), disc._retry_report.get("stopped_by"))
 
-        # R11-4 engagement.final_pass: with time left before the deadline (less its
-        # reserve for finalise), one pass in priority order over the worklist nodes a
+        # R11-4 engagement.final_pass: the run queue's final_pass phase. With time left
+        # before the deadline (less its reserve for finalise), the worklist nodes a
         # budget skipped, the drive legs never attempted and the replays the
-        # per-endpoint share held (harness/final_pass.py). Every leg goes through the
+        # per-endpoint share held are queued items, run in priority order
+        # (harness/run_queue.py, FinalPass). Every leg goes through the
         # same dispatch, gates and caps as before; the pass only reuses time.
         if disc._final_cfg.enabled and disc._final_ledger is not None:
             _final_stop_at = disc._investigation_deadline - disc._final_cfg.reserve_seconds
@@ -181,7 +182,7 @@ class ChainFinishMixin:
                 unsettled = len(disc._final_ledger.outcomes) - len(disc._final_ledger.settled())
                 if not left and not unsettled:
                     return None
-                budgets = retry_rounds.round_budgets(
+                budgets = run_queue.round_budgets(
                     {"max_nodes": args.max_nodes, "step_budget": args.step_budget,
                      "max_precondition_legs": disc._max_precondition_legs}, disc._retry_cfg, _final_rounds + 1)
                 summary: dict = {}
@@ -199,7 +200,7 @@ class ChainFinishMixin:
                 wl.all_findings.extend(f for o in fresh for f in o.get("findings_detail", []))
                 skipped = summary.get("skipped_by_reason") or {}
                 return {"budgets": budgets, "skipped_before": left, "ran": len(fresh),
-                        "settled": sum(1 for o in fresh if retry_rounds.is_settled(o)),
+                        "settled": sum(1 for o in fresh if run_queue.is_settled(o)),
                         "findings": sum(len(o.get("findings_detail") or []) for o in fresh),
                         "budget_exhausted": skipped.get("budget_exhausted", 0),
                         "time_budget": skipped.get("time_budget", 0)}
@@ -256,12 +257,11 @@ class ChainFinishMixin:
                         "stopped_by": stopped}
 
             try:
-                fin._final_report = await _final_pass_mod.run_final_pass(
-                    disc._final_cfg, deadline=disc._investigation_deadline,
-                    steps={"worklist_nodes": _final_worklist_nodes,
-                           "drive_legs": _final_drive_legs,
-                           "held_replays": _final_held_replays},
-                    cancelled=_final_cancelled, clock=time.monotonic)
+                fin._final_report = await run_queue.drain_job(disc._queue, run_queue.FinalPass(
+                    disc._final_cfg, {"worklist_nodes": _final_worklist_nodes,
+                                      "drive_legs": _final_drive_legs,
+                                      "held_replays": _final_held_replays}),
+                    cancelled=_final_cancelled)
             except Exception as e:  # the pass is a bonus -- never sink the run
                 log.warning("investigate_engagement: final pass failed: %s", e)
                 disc._errors.append({"phase": "final_pass", "error": f"{type(e).__name__}: {e}"})
@@ -436,7 +436,7 @@ class ChainFinishMixin:
                 "spa_views": getattr(disc.rc, "spa_views", None) or [],
                 "form_templates": getattr(disc.rc, "form_templates", None),
                 "recrawl": wl._recrawl_report,
-                "phase_schedule": disc._schedule.report() if disc._schedule.active else None,
+                "phase_schedule": disc._queue.report() if disc._queue.active else None,
                 "review_overlap": wl._overlap.report() if wl._overlap is not None else None,
                 "idle_review": wl._idle_review.report() if wl._idle_review is not None else None,
                 "retry_rounds": disc._retry_report,

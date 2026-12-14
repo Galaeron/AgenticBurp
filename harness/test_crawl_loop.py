@@ -33,7 +33,7 @@ from harness import (cache, config_schema, coverage_tracker, driver_capture, eng
 from harness.browser_driver import PlaywrightDriver, playwright_available
 from harness.engagement import EngagementState
 from harness.orchestrator import Orchestrator
-from harness.phase_schedule import PhaseSchedule
+from harness.run_queue import RunQueue
 from harness.role_crawl import RoleSession
 from harness import route_feed
 from harness.route_feed import RecrawlConfig, RouteFeed
@@ -787,10 +787,10 @@ class _FakeClock:
         return self.now
 
 
-class PhaseScheduleTests(unittest.TestCase):
+class PhaseSliceTests(unittest.TestCase):
     def test_each_phase_gets_its_share_of_what_is_left(self):
         clock = _FakeClock()
-        sched = PhaseSchedule(1000.0, {"worklist": 2, "capture_review": 1, "chain_rounds": 1},
+        sched = RunQueue(1000.0, phase_shares={"worklist": 2, "capture_review": 1, "chain_rounds": 1},
                               clock=clock)
         self.assertEqual(sched.deadline_for("worklist"), 500.0)
         clock.now = 200.0                       # the worklist left 300 s unused
@@ -802,28 +802,28 @@ class PhaseScheduleTests(unittest.TestCase):
         # r6: the chain rounds, the last sliced phase, held the run to its deadline,
         # so the server-error pass (no lead started past the deadline) sent nothing.
         clock = _FakeClock()
-        sched = PhaseSchedule(1000.0, {"chain_rounds": 1, "final_passes": 1}, clock=clock)
+        sched = RunQueue(1000.0, phase_shares={"chain_rounds": 1, "final_passes": 1}, clock=clock)
         clock.now = 600.0
         self.assertEqual(sched.deadline_for("chain_rounds"), 800.0)
         self.assertEqual(sched.report()["granted_seconds"], {"chain_rounds": 200.0})
 
     def test_control_without_final_passes_the_chain_rounds_reach_the_deadline(self):
         clock = _FakeClock()
-        sched = PhaseSchedule(1000.0, {"chain_rounds": 1}, clock=clock)
+        sched = RunQueue(1000.0, phase_shares={"chain_rounds": 1}, clock=clock)
         clock.now = 600.0
         self.assertEqual(sched.deadline_for("chain_rounds"), 1000.0)
 
     def test_an_explicit_cap_still_binds(self):
-        sched = PhaseSchedule(1000.0, {"capture_review": 1, "chain_rounds": 1},
+        sched = RunQueue(1000.0, phase_shares={"capture_review": 1, "chain_rounds": 1},
                               clock=_FakeClock())
         self.assertEqual(sched.deadline_for("capture_review", 30.0), 30.0)
 
     def test_control_without_slices_or_a_deadline_nothing_changes(self):
-        self.assertIsNone(PhaseSchedule(1000.0, {}).deadline_for("worklist"))
-        self.assertEqual(PhaseSchedule(None, {"worklist": 1}).deadline_for("worklist", 7.0), 7.0)
-        self.assertEqual(PhaseSchedule(1000.0, {"chain_rounds": 1}).deadline_for(
+        self.assertIsNone(RunQueue(1000.0, phase_shares={}).deadline_for("worklist"))
+        self.assertEqual(RunQueue(None, phase_shares={"worklist": 1}).deadline_for("worklist", 7.0), 7.0)
+        self.assertEqual(RunQueue(1000.0, phase_shares={"chain_rounds": 1}).deadline_for(
             "worklist", 900.0), 900.0)              # unsliced phase keeps its own bound
-        self.assertFalse(PhaseSchedule.from_config(_config(), 1000.0).active)
+        self.assertFalse(RunQueue.from_config(_config(), 1000.0).active)
 
 
 # ------------------------------------------------------------------ orchestrator callers
