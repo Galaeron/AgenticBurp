@@ -41,6 +41,10 @@ from harness.testing_fixtures.mass_assignment import (
     MassAssignmentFixture, PROTECTED_FIELDS, WRITABLE_FIELDS,
 )
 from harness.validators.sequence_validator import SequenceValidator
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1', 'localhost'])
 
 HOST = "127.0.0.1"
 HTTP_TIMEOUT = 5.0        # bounded: loopback responds instantly
@@ -54,7 +58,7 @@ _INVARIANT = ("an ordinary update must leave server-controlled fields "
               "(role, is_admin, account_balance, id) unchanged")
 
 
-class MassAssignmentSliceTest(EvidenceCase):
+class MassAssignmentSliceTest(_RunCase, EvidenceCase):
     def setUp(self):
         # Save the previous throttle config and restore it via cleanup (issue 7):
         # cleanups run even if the test fails, so we never leak `configure(0)`.

@@ -146,16 +146,15 @@ class RateLimitValidator(Validator):
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
             return self._skip(f"host {host!r} out of scope")
         method = (exchange.method or "POST").upper()
-        if self.run_context is not None:
-            from .owned_login import owned_login_for
-            login = owned_login_for(self.run_context, exchange)
-            if login is not None:
-                return await self._failed_login_burst(login)
+        from .owned_login import owned_login_for
+        login = owned_login_for(self.run_context, exchange)
+        if login is not None:
+            return await self._failed_login_burst(login)
         shape = reset_answer_shape(exchange)
         if shape is not None:
             return await self._reset_answer_burst(exchange, method, *shape)
 
-        gate = self.run_context.gate if self.run_context is not None else get_default_gate()
+        gate = self.run_context.gate
         decision = gate.authorize_burst(
             validator_name=self.name, method=method, url=exchange.url,
             requested_burst_size=self.min_attempts, body=exchange.request_body)
@@ -176,49 +175,39 @@ class RateLimitValidator(Validator):
         # (RV-P P4): a dropped or refused attempt may itself be the throttle.
         refused, errors = "", []
         try:
-            client = None if self.run_context is not None else httpx.AsyncClient(
-                timeout=self.timeout, follow_redirects=False, verify=False)
-            try:
-                for attempt in range(1, allowed + 1):
-                    try:
-                        if self.run_context is not None:
-                            from types import SimpleNamespace
-                            from harness.run_context import TypedRequest
-                            from .transport import bind_session
-                            session_ref, request_headers = bind_session(self.run_context, headers)
-                            result = await self.run_context.executor().execute(
-                                TypedRequest(method, exchange.url, headers=request_headers,
-                                             body=content),
-                                capability=self.name, session_ref=session_ref)
-                            if not result.executed:
-                                # Nothing more can send once the run refuses (budget, scope).
-                                refused = result.outcome
-                                break
-                            if not result.ok:
-                                errors.append(f"attempt {attempt}: "
-                                              f"{getattr(result.artifact, 'transport_outcome', '') or result.error}")
-                                continue
-                            resp = SimpleNamespace(status_code=result.status,
-                                                   text=result.body, headers=result.headers)
-                        else:
-                            await global_throttle.acquire()
-                            resp = await client.request(method, exchange.url,
-                                                        headers=headers or None, content=content)
-                    except httpx.HTTPError as e:
-                        errors.append(f"attempt {attempt}: {e.__class__.__name__}")
+            for attempt in range(1, allowed + 1):
+                try:
+                    # Refactor item 4: only through the run (Validator's no-run guard).
+                    from types import SimpleNamespace
+                    from harness.run_context import TypedRequest
+                    from .transport import bind_session
+                    session_ref, request_headers = bind_session(self.run_context, headers)
+                    result = await self.run_context.executor().execute(
+                        TypedRequest(method, exchange.url, headers=request_headers,
+                                     body=content),
+                        capability=self.name, session_ref=session_ref)
+                    if not result.executed:
+                        # Nothing more can send once the run refuses (budget, scope).
+                        refused = result.outcome
+                        break
+                    if not result.ok:
+                        errors.append(f"attempt {attempt}: "
+                                      f"{getattr(result.artifact, 'transport_outcome', '') or result.error}")
                         continue
-                    completed += 1
-                    statuses[resp.status_code] = statuses.get(resp.status_code, 0) + 1
-                    if self._throttled(resp):
-                        return ValidationResult(
-                            self.name, "not_confirmed", "rate_limit", confidence=0.2, confirmed=False,
-                            summary=f"Rate limiting / lockout engaged after {completed} attempt(s) -- "
-                                    f"the endpoint IS limited.",
-                            evidence=f"Attempt {completed} returned a throttle signal "
-                                     f"(status/Retry-After/marker). Status distribution: {statuses}.")
-            finally:
-                if client is not None:
-                    await client.aclose()
+                    resp = SimpleNamespace(status_code=result.status,
+                                           text=result.body, headers=result.headers)
+                except httpx.HTTPError as e:
+                    errors.append(f"attempt {attempt}: {e.__class__.__name__}")
+                    continue
+                completed += 1
+                statuses[resp.status_code] = statuses.get(resp.status_code, 0) + 1
+                if self._throttled(resp):
+                    return ValidationResult(
+                        self.name, "not_confirmed", "rate_limit", confidence=0.2, confirmed=False,
+                        summary=f"Rate limiting / lockout engaged after {completed} attempt(s) -- "
+                                f"the endpoint IS limited.",
+                        evidence=f"Attempt {completed} returned a throttle signal "
+                                 f"(status/Retry-After/marker). Status distribution: {statuses}.")
         except Exception as e:
             return self._skip(f"burst failed: {e.__class__.__name__}")
 

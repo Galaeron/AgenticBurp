@@ -25,6 +25,10 @@ from harness.run_context import RunContext
 from harness.safety_gate import SafetyGate, SafetyGateConfig, gate_scope
 from harness.validators import file_upload_validator
 from harness.validators.file_upload_validator import FileUploadValidator
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1', 'localhost'])
 
 _HOST = "shop.invalid"
 _URL = f"http://{_HOST}/profile/avatar"
@@ -68,7 +72,7 @@ def _run(*, mutating: bool, max_requests: int = 50) -> RunContext:
 
 
 # unittest.TestCase is named explicitly so the static orphan-test guard collects these.
-class FileUploadRunGateTests(unittest.TestCase):
+class FileUploadRunGateTests(_RunCase, unittest.TestCase):
 
     def _validate(self, validator, *, ambient_gate, enter_run=None):
         """Validate in a fresh task context: only `ambient_gate` is ambient (the
@@ -139,10 +143,14 @@ class FileUploadRunGateTests(unittest.TestCase):
         self.assertFalse(result.confirmed)
 
 
-class FileUploadNoContextControlTests(unittest.TestCase):
-    """Unbound, the leg keeps the default-gate path it always had."""
+class FileUploadNoRunTests(_RunCase, unittest.TestCase):
+    """Refactor item 4: unbound and outside any run, the leg has no default-gate
+    path any more -- it skips with NO_RUN_SKIP, builds no client and sends nothing,
+    even when the default gate would allow the write."""
 
-    def _validate(self, gate):
+    def test_no_run_sends_nothing_even_when_the_default_gate_allows(self):
+        from harness import run_context
+        from harness.validators.base import NO_RUN_SKIP
         sent, built = [], []
         real = file_upload_validator.GatedAsyncClient
 
@@ -151,35 +159,35 @@ class FileUploadNoContextControlTests(unittest.TestCase):
             return real(*args, **kwargs)
 
         async def go():
-            with gate_scope(gate):
+            with gate_scope(_gate(mutating=True)):
                 return await FileUploadValidator(allowed_hosts=[_HOST], timeout=1.0).validate(
                     _finding(), _exchange())
 
-        with patch.object(httpx.AsyncClient, "request", _target(sent)), \
-             patch.object(file_upload_validator, "GatedAsyncClient", spy):
-            result = asyncio.run(go())
-        return result, sent, built
-
-    def test_default_gate_allowing_sends_through_the_default_gate_client(self):
-        gate = _gate(mutating=True)
-        result, sent, built = self._validate(gate)
-        self.assertIn(("POST", _URL), sent, result.summary)
-        self.assertEqual(len(built), 1)
-        args, kwargs = built[0]
-        self.assertIs(args[0], gate)
-        self.assertEqual(args[1], "file_upload")
-        self.assertEqual(kwargs, {"timeout": 1.0, "follow_redirects": True, "verify": False})
-
-    def test_default_gate_denying_skips_with_the_old_reason(self):
-        result, sent, built = self._validate(_gate(mutating=False))
-        self.assertEqual(sent, [])
-        self.assertEqual(built, [])
+        token = run_context._ambient_run.set(None)
+        try:
+            with patch.object(httpx.AsyncClient, "request", _target(sent)), \
+                 patch.object(file_upload_validator, "GatedAsyncClient", spy):
+                result = asyncio.run(go())
+        finally:
+            run_context._ambient_run.reset(token)
+        self.assertEqual((sent, built), ([], []))
         self.assertEqual(result.status, "skipped")
-        self.assertEqual(result.summary,
-                         "mutating file upload not authorized (set validators.allow_mutating_replay)")
+        self.assertTrue(result.summary.startswith(NO_RUN_SKIP), result.summary)
+
+    def test_control_inside_the_enclosing_run_the_upload_is_sent(self):
+        from harness.testing_fixtures.fake_run import run_for
+        sent = []
+        run = run_for(self, [_HOST])
+
+        async def go():
+            return await FileUploadValidator(allowed_hosts=[_HOST], timeout=1.0,
+                                              run_context=run).validate(_finding(), _exchange())
+        with patch.object(httpx.AsyncClient, "request", _target(sent)):
+            asyncio.run(go())
+        self.assertIn(("POST", _URL), sent)
 
 
-class FileUploadDriveBindingTests(unittest.TestCase):
+class FileUploadDriveBindingTests(_RunCase, unittest.TestCase):
     """The coverage drive builds its file_upload leg bound to the engagement's run."""
 
     def setUp(self):

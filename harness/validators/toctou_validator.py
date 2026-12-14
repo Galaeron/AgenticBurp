@@ -114,27 +114,19 @@ class ToctouValidator(Validator):
                                 confirmed=False, summary=why)
 
     async def _get_json(self, url, headers):
-        if self.run_context is not None:
-            from harness.run_context import TypedRequest
-            from .transport import bind_session
-            session_ref, request_headers = bind_session(self.run_context, headers)
-            result = await self.run_context.executor().execute(
-                TypedRequest("GET", url, headers=request_headers),
-                capability=self.name, session_ref=session_ref)
-            if not result.ok:
-                raise _NoResponse(_unanswered(result), refused=not result.executed)
-            try:
-                return result.status, json.loads(result.body or "")
-            except (ValueError, TypeError):
-                return result.status, None
-        await global_throttle.acquire()
-        async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=False,
-                                     verify=False) as client:
-            resp = await client.request("GET", url, headers=headers or None)
+        # Refactor item 4: only through the run (Validator's no-run guard).
+        from harness.run_context import TypedRequest
+        from .transport import bind_session
+        session_ref, request_headers = bind_session(self.run_context, headers)
+        result = await self.run_context.executor().execute(
+            TypedRequest("GET", url, headers=request_headers),
+            capability=self.name, session_ref=session_ref)
+        if not result.ok:
+            raise _NoResponse(_unanswered(result), refused=not result.executed)
         try:
-            return resp.status_code, json.loads(resp.text or "")
+            return result.status, json.loads(result.body or "")
         except (ValueError, TypeError):
-            return resp.status_code, None
+            return result.status, None
 
     def _escalation_candidates(self, baseline: dict, base_body: dict) -> dict:
         """Privileged fields to attempt to set via the racing write: the canonical
@@ -195,7 +187,7 @@ class ToctouValidator(Validator):
             content = urlencode(merged)
 
         # 2. authorise + fire the concurrent burst.
-        gate = self.run_context.gate if self.run_context is not None else get_default_gate()
+        gate = self.run_context.gate
         decision = gate.authorize_burst(
             validator_name=self.name, method=method, url=exchange.url,
             requested_burst_size=self.burst_size, body=content)
@@ -214,25 +206,20 @@ class ToctouValidator(Validator):
 
         async def fire_one(i):
             try:
-                if self.run_context is not None:
-                    from types import SimpleNamespace
-                    from harness.run_context import TypedRequest
-                    from .transport import bind_session
-                    session_ref, request_headers = bind_session(self.run_context, headers)
-                    result = await self.run_context.executor().execute(
-                        TypedRequest(method, exchange.url, headers=request_headers, body=content),
-                        capability=self.name, session_ref=session_ref)
-                    if not result.ok:
-                        (unanswered if result.executed else refusals).append(
-                            f"{method} #{i}: {_unanswered(result)}")
-                        return None
-                    return SimpleNamespace(status_code=result.status, text=result.body,
-                                           headers=result.headers)
-                await global_throttle.acquire()
-                async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=False,
-                                             verify=False) as client:
-                    return await client.request(method, exchange.url, headers=headers,
-                                                content=content.encode())
+                # Refactor item 4: only through the run (Validator's no-run guard).
+                from types import SimpleNamespace
+                from harness.run_context import TypedRequest
+                from .transport import bind_session
+                session_ref, request_headers = bind_session(self.run_context, headers)
+                result = await self.run_context.executor().execute(
+                    TypedRequest(method, exchange.url, headers=request_headers, body=content),
+                    capability=self.name, session_ref=session_ref)
+                if not result.ok:
+                    (unanswered if result.executed else refusals).append(
+                        f"{method} #{i}: {_unanswered(result)}")
+                    return None
+                return SimpleNamespace(status_code=result.status, text=result.body,
+                                       headers=result.headers)
             except Exception as e:
                 unanswered.append(f"{method} #{i}: {e.__class__.__name__}")
                 return None

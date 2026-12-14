@@ -150,7 +150,8 @@ class DomXssValidator(Validator):
         return [c.url for c in self._fragment_candidates(exchange, a, b)][: self.max_visits]
 
     def _candidates(self, exchange: HttpExchange, a: int, b: int, only: str | None,
-                    location: str, run_context) -> list[Candidate]:
+                    location: str, run_context,
+                    routes=route_candidates.UNRESOLVED) -> list[Candidate]:
         """Every URL this validation loads, bounded by max_visits.
 
         A per-parameter dispatch tests its one input: a parameter in the fragment
@@ -167,7 +168,7 @@ class DomXssValidator(Validator):
         dom = route_candidates.dom_payloads(a, b)
         if only is not None and location == route_candidates.FRAGMENT:
             groups = [self._fragment_candidates(exchange, a, b)]
-            groups += route_candidates.mapped_routes(exchange, dom, run_context)
+            groups += route_candidates.mapped_routes(exchange, dom, run_context, routes)
             return route_candidates.interleave(groups, self.max_visits)
         if only is not None:
             return route_candidates.per_parameter(exchange.url, location, only, dom)[: self.max_visits]
@@ -175,7 +176,7 @@ class DomXssValidator(Validator):
         groups += route_candidates.own_route(exchange.url, dom)
         if route_candidates.renders_script(exchange):
             groups += route_candidates.own_query(exchange.url, dom)
-        groups += route_candidates.mapped_routes(exchange, dom, run_context)
+        groups += route_candidates.mapped_routes(exchange, dom, run_context, routes)
         return route_candidates.interleave(groups, self.max_visits)
 
     @staticmethod
@@ -283,7 +284,9 @@ class DomXssValidator(Validator):
         # browser_xss_validator's identical comment.
         from harness.run_context import current_run_context
         rc = self.run_context or current_run_context()  # I03: enclosing run if unbound
-        candidates = self._candidates(exchange, a, b, only, location, rc)
+        # Item 17: the stored route map is read off the event loop, here.
+        routes = await route_candidates.resolve_routes(exchange, rc)
+        candidates = self._candidates(exchange, a, b, only, location, rc, routes)
         if not candidates:
             return ValidationResult(
                 validator=self.name, status="skipped", finding_class="dom_xss",

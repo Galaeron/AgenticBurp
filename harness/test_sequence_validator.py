@@ -12,11 +12,15 @@ from harness import global_throttle
 from harness import safety_gate
 from harness.models import Finding, HttpExchange
 from harness.validators.sequence_validator import SequenceValidator, _is_priv
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['target.test'])
 
 
 class _Resp:
     def __init__(self, status, text):
-        self.status_code, self.text = status, text
+        self.status_code, self.text, self.headers = status, text, {}
 
 
 def _fake_request(state):
@@ -44,7 +48,7 @@ _EXCHANGE = HttpExchange(
     response_status=200, response_headers={}, response_body='{"name":"alice"}')
 
 
-class SequenceValidatorTests(unittest.TestCase):
+class SequenceValidatorTests(_RunCase, unittest.TestCase):
     def setUp(self):
         global_throttle.configure(0)
         safety_gate.reset_default_gate()
@@ -100,7 +104,7 @@ class SequenceValidatorTests(unittest.TestCase):
         self.assertEqual(res.status, "skipped")
 
 
-class IsPrivTests(unittest.TestCase):
+class IsPrivTests(_RunCase, unittest.TestCase):
     def test_bool_field(self):
         self.assertTrue(_is_priv(True, True))
         self.assertTrue(_is_priv("true", True))

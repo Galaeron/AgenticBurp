@@ -33,6 +33,10 @@ from harness.test_proof_artifacts import _ProofCallerBase, _Target, _sent_text a
 from harness.testing_fixtures.sent_probe import CountingResponder, seed_gate_scope
 from harness.validators import command_injection_validator as cmdi
 from harness.validators.command_injection_validator import CommandInjectionValidator
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1', 't.test'])
 
 def _sent_text(proof, artifact_id) -> str:
     """What the exchange carried, url-decoded, with a query's `+` read as a space."""
@@ -135,6 +139,7 @@ class _UnverifiedCollab(_FakeCollab):
 
 class _Resp:
     status_code = 200
+    headers = {}
 
     def __init__(self, text="ok"):
         self.text = text
@@ -161,7 +166,7 @@ class _Wire:
         return _Resp("ok")
 
 
-class _GateAllowsMutating(unittest.TestCase):
+class _GateAllowsMutating(_RunCase, unittest.TestCase):
     HOST = "t.test"
 
     def setUp(self):
@@ -258,14 +263,14 @@ class BatchedWaitTests(_GateAllowsMutating):
 
 
 class _RefuseThirdOob(_Wire):
-    """Delivers two out-of-band payloads, then the gate refuses the third."""
+    """Delivers two out-of-band payloads, then the run refuses the third (the leg
+    sends through its run: a refusal there is the transport's, nothing sent)."""
 
     async def __call__(self, client, method, url, content=None, headers=None, **kw):
         resp = await super().__call__(client, method, url, content=content, headers=headers, **kw)
         if len(self.oob_payloads) == 3:
-            from harness import safety_gate
-            raise safety_gate.SafetyGateBlocked(safety_gate.AuthorizationDecision(
-                False, list(safety_gate.ActionRiskTier)[0], "budget exhausted"))
+            from harness.run_context import DestinationBlocked
+            raise DestinationBlocked("budget exhausted")
         return resp
 
 
@@ -468,7 +473,7 @@ class RealListenerTests(_GateAllowsMutating):
         self.assertGreaterEqual(elapsed, 3.0)
 
 
-class WaitForAnyTests(unittest.TestCase):
+class WaitForAnyTests(_RunCase, unittest.TestCase):
     def setUp(self):
         self.listener = collaborator.Collaborator()
         self.addCleanup(self.listener.stop)

@@ -8,9 +8,13 @@ from harness.testing_fixtures.leg_fault import bound_test_names, outcomes_with_l
 from harness.run_context import RunContext
 from harness.test_run_context import _Fixture
 from harness.validators.cors_validator import CorsValidator
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1'])
 
 
-class CorsTransportTests(unittest.TestCase):
+class CorsTransportTests(_RunCase, unittest.TestCase):
 
 
     def test_validate_skips_host_outside_allowed_scope(self):
@@ -62,7 +66,7 @@ class CorsTransportTests(unittest.TestCase):
 class CorsDecodedResponseTests(EvidenceCase):
     """Real HTTP -> TargetTransport -> CORS consumer, including failed sends."""
 
-    def _run(self, encoding, reflected=True, in_scope=True, conversion_error=False, standalone=False):
+    def _run(self, encoding, reflected=True, in_scope=True, conversion_error=False):
         import gzip
         import threading
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -101,7 +105,7 @@ class CorsDecodedResponseTests(EvidenceCase):
         url = f'http://127.0.0.1:{server.server_port}/cors'
         ctx = RunContext.create(allowed_hosts=["127.0.0.1"] if in_scope else ["denied.invalid"], max_requests=50,
                                 gate_config={"active_enabled": True})
-        validator = CorsValidator(run_context=None if standalone else ctx, allowed_hosts=["127.0.0.1"])
+        validator = CorsValidator(run_context=ctx, allowed_hosts=["127.0.0.1"])
         finding = Finding(vulnerability_class="cors", confidence=0.5, summary="s",
                           evidence="e", suggested_test="t", basis="assumed")
         events = []
@@ -190,20 +194,6 @@ class CorsDecodedResponseTests(EvidenceCase):
         result, events, received, _ = self._run("plain", conversion_error=True)
         self.assertEqual(result.status, "inconclusive")
         self.assertEqual(events, ["error"] * len(received))
-
-    def test_standalone_consumer_error_has_one_terminal_event(self):
-        result, events, received, _ = self._run("plain", conversion_error=True, standalone=True)
-        self.assertGreater(len(received), 0)
-        self.assertEqual(result.status, "inconclusive")
-        self.assertFalse(result.confirmed)
-        self.assertEqual(events, ["error"] * len(received))
-
-    def test_standalone_secure_control_has_one_terminal_event(self):
-        result, events, received, _ = self._run("plain", reflected=False, standalone=True)
-        self.assertGreater(len(received), 0)
-        self.assertEqual(result.status, "safe")
-        self.assertFalse(result.confirmed)
-        self.assertEqual(events, ["ok"] * len(received))
 
     # --- Fault injection: a bound aspect must notice a disconnected leg ---------
     def test_bound_aspects_fail_when_the_leg_is_disconnected(self):

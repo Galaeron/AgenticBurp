@@ -492,7 +492,7 @@ class StoredXssValidator(Validator):
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
             return self._skip(f"host {host!r} out of scope")
-        gate = self.run_context.gate if self.run_context is not None else get_default_gate()
+        gate = self.run_context.gate
         if not gate.config.allow_mutating_replay:
             return self._skip("stored-XSS plant is a mutating write; needs validators.allow_mutating_replay")
 

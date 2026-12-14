@@ -20,6 +20,10 @@ from harness import principals
 from harness import store
 from harness.principals import AuthzDecision, OwnershipFact, OwnershipLedger, Principal, Session
 from harness.role_crawl import RoleSession
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['t.local', 'shop.test'])
 
 # Principals for the matrix (tenant + declared permissions are operator facts).
 ALICE = Principal(id="alice", role="user", trust=1, tenant="A")
@@ -30,7 +34,7 @@ PRIV = Principal(id="ops", role="admin", trust=3, tenant="A",
 ANON = Principal.anonymous()
 
 
-class AuthorizationMatrixTests(unittest.TestCase):
+class AuthorizationMatrixTests(_RunCase, unittest.TestCase):
     def setUp(self):
         self.ledger = OwnershipLedger()
         # item:7 is Alice's private object in tenant A.
@@ -82,7 +86,7 @@ class AuthorizationMatrixTests(unittest.TestCase):
         self.assertEqual(len({a, b, other_run, other_target}), 4)
 
 
-class PrincipalAndSessionTests(unittest.TestCase):
+class PrincipalAndSessionTests(_RunCase, unittest.TestCase):
     def test_session_renew_keeps_principal_stable(self):
         s = Session(id="s1", principal_id="alice", headers={"Cookie": "old"}, generation=0)
         s2 = s.renew({"Cookie": "new"})
@@ -104,7 +108,7 @@ class PrincipalAndSessionTests(unittest.TestCase):
         self.assertEqual(Session.from_dict(s.to_dict()), s)
 
 
-class RoleSessionAdapterTests(unittest.TestCase):
+class RoleSessionAdapterTests(_RunCase, unittest.TestCase):
     def test_named_principal_id_stable_across_credential_renewal(self):
         a1 = RoleSession(role="user", name="alice", headers={"Cookie": "sess=1"})
         a2 = RoleSession(role="user", name="alice", headers={"Cookie": "sess=2"})  # refreshed cookie
@@ -134,7 +138,7 @@ class RoleSessionAdapterTests(unittest.TestCase):
         self.assertEqual(RoleSession(role="anonymous", headers={}).to_principal().trust, 0)
 
 
-class OwnershipStoreTests(unittest.TestCase):
+class OwnershipStoreTests(_RunCase, unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.mkdtemp()
         self._orig = store._DB_PATH
@@ -180,7 +184,7 @@ class OwnershipStoreTests(unittest.TestCase):
         self.assertEqual(meta["trust"], 3)
 
 
-class CrossIdentityOwnershipWiringTests(unittest.TestCase):
+class CrossIdentityOwnershipWiringTests(_RunCase, unittest.TestCase):
     """T02b production wiring: the cross-identity validator consults ownership
     before confirming, so authorized sharing / a public object is not reported as
     BOLA, a declared unentitled accessor confirms, and (WL-04) an undeclared
@@ -214,11 +218,14 @@ class CrossIdentityOwnershipWiringTests(unittest.TestCase):
         from harness.validators.cross_identity_validator import CrossIdentityValidator
         v = CrossIdentityValidator(allowed_hosts=["t.local"], ownership=ownership)
 
-        async def _fake_probe(url, headers):
+        async def _fake_probe(url, headers, session_ref=None):
             from harness import identity_compare
             return identity_compare.Probe(200, "SECRET owner data 1234567890")  # substantive 2xx
 
         v._probe = _fake_probe
+        # Refactor item 4: the leg reads its identities from its run's sessions.
+        from harness.testing_fixtures.fake_run import register_identities
+        register_identities(v.run_context, "http://t.local/api/items/7")
         return v
 
     def _run(self, v):
@@ -247,8 +254,8 @@ class CrossIdentityOwnershipWiringTests(unittest.TestCase):
     def test_authorized_sharing_is_not_confirmed(self):
         led = OwnershipLedger()
         led.record(OwnershipFact(object_ref=principals.object_reference(
-            "http://t.local/api/items/7"), owner_principal_id="alice",
-                                 shared_with=frozenset({"bob"})))
+            "http://t.local/api/items/7", run_id=self.enclosed_run.run_id),
+            owner_principal_id="alice", shared_with=frozenset({"bob"})))
         res = self._run(self._validator(ownership=led))
         self.assertEqual(res.status, "not_confirmed")
         self.assertFalse(res.confirmed)
@@ -257,8 +264,10 @@ class CrossIdentityOwnershipWiringTests(unittest.TestCase):
     def test_public_object_is_not_confirmed(self):
         led = OwnershipLedger()
         led.record(OwnershipFact(object_ref=principals.object_reference(
-            "http://t.local/api/items/7"), public=True))
-        self.assertFalse(self._run(self._validator(ownership=led)).confirmed)
+            "http://t.local/api/items/7", run_id=self.enclosed_run.run_id), public=True))
+        res = self._run(self._validator(ownership=led))
+        self.assertFalse(res.confirmed)
+        self.assertEqual(res.status, "not_confirmed")
 
     def test_unknown_ownership_is_a_lead_not_a_confirmation(self):
         # WL-04: a fact-less ledger is UNKNOWN -> neither a confirmation (a resource

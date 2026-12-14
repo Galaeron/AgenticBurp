@@ -378,8 +378,10 @@ def _case_outcome(case: LegCase, base_url: str) -> tuple[bool, str]:
 async def _validate_in_run(validator, case: LegCase, exchange):
     """Refactor item 4: an active leg sends only through a run. A leg with none of
     its own (bound, or an enclosing one) is validated inside a standalone run
-    scoped to the loopback fixture, under the self-test's scoped gate."""
-    if validator.run_context is not None:
+    scoped to the loopback fixture, under the self-test's scoped gate. A leg object
+    without a `run_context` attribute (not a Validator, e.g. a test double) is
+    treated as having none."""
+    if getattr(validator, "run_context", None) is not None:
         return await validator.validate(_finding(case.finding_class), exchange)
     from harness.run_context import standalone_context
     from harness.safety_gate import ambient_gate

@@ -16,6 +16,10 @@ from unittest.mock import patch
 from harness.models import AgentReport, Finding, HttpExchange
 from harness.orchestrator_confirm import ConfirmMixin
 from harness.validators.base import Validator, ValidationResult
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1'])
 
 
 def _exchange():
@@ -156,7 +160,7 @@ def _patch_persistence():
     )
 
 
-class TestOracleGateDisabledByDefault(unittest.TestCase):
+class TestOracleGateDisabledByDefault(_RunCase, unittest.TestCase):
     def test_disabled_sends_zero_extra_probes(self):
         """Negative control: with oracle.enabled unset (default false), the
         oracle must NEVER be invoked -- the validator sees exactly the ONE
@@ -187,7 +191,7 @@ class TestOracleGateDisabledByDefault(unittest.TestCase):
         self.assertEqual(report.findings[0].verification_state, "candidate")
 
 
-class TestOracleGateEnabled(unittest.TestCase):
+class TestOracleGateEnabled(_RunCase, unittest.TestCase):
     def test_enabled_and_reproduces_promotes_to_verified(self):
         validator = ConfirmingValidator()
         h = Harness(validator, config={"oracle": {"enabled": True, "n_required": 2}})
@@ -222,7 +226,7 @@ class TestOracleGateEnabled(unittest.TestCase):
         self.assertEqual(validator.calls, 1)
 
 
-class TestOracleGateNegativeControlTerminalStatuses(unittest.TestCase):
+class TestOracleGateNegativeControlTerminalStatuses(_RunCase, unittest.TestCase):
     """SC-1 (REVIEW.md A1), caller-level: a failed/inconclusive negative
     control must not produce VERIFIED. Drives the REAL _validate_findings ->
     _oracle_gate -> OracleRegistry -> Oracle.run_negative_control path (no

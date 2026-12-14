@@ -14,6 +14,10 @@ from harness.run_context import RunContext
 from harness.validators.path_traversal_validator import PathTraversalValidator
 from harness.validators.open_redirect_validator import OpenRedirectValidator, _SENTINEL_HOST
 from harness.testing_fixtures.sent_probe import CountingResponder
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['t.test'])
 
 
 def _f(vc):
@@ -28,7 +32,7 @@ class _Resp:
         self.headers = headers or {}
 
 
-class _GateActive(unittest.TestCase):
+class _GateActive(_RunCase, unittest.TestCase):
     def setUp(self):
         from harness import safety_gate
         safety_gate.reset_default_gate()
@@ -42,7 +46,7 @@ class _GateActive(unittest.TestCase):
         safety_gate.reset_default_gate()
 
 
-class CategoryTests(unittest.TestCase):
+class CategoryTests(_RunCase, unittest.TestCase):
     def test_path_traversal_now_canonicalizes(self):
         # The detection hole this leg closes: these labels used to map to nothing.
         for label in ("path traversal", "Directory Traversal", "LFI", "local file inclusion"):

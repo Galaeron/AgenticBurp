@@ -134,40 +134,23 @@ class SstiValidator(Validator):
             return self._skip("no parameter to inject a template expression into")
         method = (exchange.method or "GET").upper()
         headers = replay_headers(exchange)
-        session_ref = None
-        request_headers = headers
-        if self.run_context is not None:
-            from .transport import bind_session
-            session_ref, request_headers = bind_session(self.run_context, headers)
+        from .transport import bind_session
+        session_ref, request_headers = bind_session(self.run_context, headers)
         async def _send(send_method: str, send_url: str, *, send_body=None,
                         send_headers=None, redirects=0):
-            if self.run_context is not None:
-                from harness.run_context import TypedRequest
-                return await self.run_context.executor().execute(
-                    TypedRequest(send_method, send_url, headers=send_headers or {}, body=send_body),
-                    capability=self.name, session_ref=session_ref,
-                    case_ref=finding.finding_id or "", max_redirects=redirects)
-            await global_throttle.acquire()
-            async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context,
-                                        timeout=self.timeout, follow_redirects=False,
-                                        verify=False) as client:
-                resp = await client.request(send_method, send_url,
-                                            headers=send_headers or None,
-                                            content=send_body)
-            class _Outcome:
-                executed = True
-                ok = True
-                outcome = "ok"
-                body = resp.text
-                artifact_id = artifact_id_of(resp)
-            return _Outcome()
+            # Refactor item 4: only through the run (Validator's no-run guard).
+            from harness.run_context import TypedRequest
+            return await self.run_context.executor().execute(
+                TypedRequest(send_method, send_url, headers=send_headers or {}, body=send_body),
+                capability=self.name, session_ref=session_ref,
+                case_ref=finding.finding_id or "", max_redirects=redirects)
 
         # A stored template setting can be written at one endpoint and evaluated
         # only when a different page renders.  Establish a negative control before
         # changing state, then require the product to appear on the same page after
         # the write.  Credential binding and scope checks remain in RunContext.
         readbacks = []
-        if self.run_context is not None and method in ("POST", "PUT", "PATCH"):
+        if method in ("POST", "PUT", "PATCH"):
             origin = f"{urlsplit(exchange.url).scheme}://{urlsplit(exchange.url).netloc}"
             readbacks = [u for u in self.readback_urls
                          if u.startswith(origin + "/") and u != exchange.url][:_MAX_READBACKS]
@@ -291,7 +274,7 @@ class SstiValidator(Validator):
                     proof_control = proof_baseline = None
                     if restore:
                         proof_baseline = restores[-1] if restore[0] else None
-                    elif self.run_context is not None:
+                    else:
                         # Control: the nonce-wrapped expression without template
                         # syntax, named only when it was not evaluated. Baseline: the
                         # original request replayed, sent last. Outside a run they

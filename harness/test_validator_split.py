@@ -35,6 +35,10 @@ from harness.validators import (auth_sequence_support, auth_sequence_validator a
                                 sqlmap_report, sqlmap_signals, write_integrity_judges, write_integrity_plans,
                                 write_integrity_support, write_integrity_validator as wi)
 from harness.validators.base import Validator
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['shop.invalid'])
 
 HARNESS = Path(__file__).resolve().parent
 REPO = HARNESS.parent
@@ -133,7 +137,7 @@ def used_names() -> dict[str, set[str]]:
     return found
 
 
-class ExportSurfaceTests(unittest.TestCase):
+class ExportSurfaceTests(_RunCase, unittest.TestCase):
     def test_every_name_the_repo_uses_still_resolves_on_the_original_module(self):
         for modname, names in used_names().items():
             module = importlib.import_module(f"harness.validators.{modname}")
@@ -166,7 +170,7 @@ class ExportSurfaceTests(unittest.TestCase):
         self.assertIs(wi.MASS_ASSIGNMENT_CREATE, write_integrity_support.MASS_ASSIGNMENT_CREATE)
 
 
-class ClassStaysPutTests(unittest.TestCase):
+class ClassStaysPutTests(_RunCase, unittest.TestCase):
     def test_each_validator_class_lives_in_its_original_module_and_the_registry_uses_that_class(self):
         for modname, (cls, _siblings) in SPLITS.items():
             module = importlib.import_module(f"harness.validators.{modname}")
@@ -198,7 +202,7 @@ class ClassStaysPutTests(unittest.TestCase):
         self.assertEqual(asv.AuthSequenceValidator.name, "auth_sequence")
 
 
-class SiblingsReadNoPatchableNameTests(unittest.TestCase):
+class SiblingsReadNoPatchableNameTests(_RunCase, unittest.TestCase):
     """The only module-level names tests patch are read by code that stayed in the original module."""
 
     def test_no_sibling_reads_a_patched_name(self):
@@ -224,7 +228,7 @@ def _finding(cls: str) -> Finding:
                    suggested_test="verify", basis="derived")
 
 
-class PatchedNameReachTests(unittest.TestCase):
+class PatchedNameReachTests(_RunCase, unittest.TestCase):
     """A patch on the original module reaches the caller; the control patches where it would not."""
 
     def _confirm(self, output: str = "no injection points here"):
@@ -281,7 +285,7 @@ class PatchedNameReachTests(unittest.TestCase):
         self.assertEqual(calls, [], "a patch on safety_gate leaked into the validator's own binding")
 
 
-class SafetyMachineryStaysTests(unittest.TestCase):
+class SafetyMachineryStaysTests(_RunCase, unittest.TestCase):
     def test_no_sibling_holds_gate_scope_executor_launch_or_client_code(self):
         for _modname, (_cls, siblings) in SPLITS.items():
             for stem in siblings:
@@ -311,7 +315,7 @@ class SafetyMachineryStaysTests(unittest.TestCase):
         self.assertEqual(machinery_in("# gate.authorize( in a comment\ndef f(r: httpx.Response):\n    return r\n"), [])
 
 
-class MovedCodeLogsUnderTheOriginalLoggerTests(unittest.TestCase):
+class MovedCodeLogsUnderTheOriginalLoggerTests(_RunCase, unittest.TestCase):
     NAME = "harness.validators.write_integrity_validator"
 
     def test_siblings_log_under_the_original_module_logger(self):

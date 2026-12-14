@@ -16,6 +16,10 @@ import unittest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from harness import browser_driver
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['shop.test', 'localhost', '127.0.0.1'])
 
 
 def _fake_playwright():
@@ -51,7 +55,7 @@ def _fake_playwright():
     return (lambda: _CM()), chromium
 
 
-class CdpModeTest(unittest.TestCase):
+class CdpModeTest(_RunCase, unittest.TestCase):
     def _run_visit(self, cdp_endpoint):
         ap, chromium = _fake_playwright()
         # Inject a fake playwright.async_api so visit()'s lazy import resolves
@@ -83,7 +87,7 @@ class CdpModeTest(unittest.TestCase):
         self.assertEqual(obs.load_error, "", f"unexpected load error: {obs.load_error}")
 
 
-class FactoryTest(unittest.TestCase):
+class FactoryTest(_RunCase, unittest.TestCase):
     def test_default_driver_propagates_cdp_endpoint(self):
         with patch.object(browser_driver, "playwright_available", return_value=True):
             d = browser_driver.default_driver(cdp_endpoint="ws://c:3000")
@@ -101,7 +105,7 @@ class FactoryTest(unittest.TestCase):
         self.assertIn("container", reason.lower())
 
 
-class ValidatorThreadingTest(unittest.TestCase):
+class ValidatorThreadingTest(_RunCase, unittest.TestCase):
     def test_validator_threads_cdp_endpoint_to_driver(self):
         from harness.models import Finding, HttpExchange
         from harness.validators.browser_xss_validator import BrowserXssValidator
@@ -125,7 +129,7 @@ class ValidatorThreadingTest(unittest.TestCase):
         self.assertEqual(captured.get("cdp"), "ws://c:3000")
 
 
-class ExtraHeadersAndCookiesTests(unittest.TestCase):
+class ExtraHeadersAndCookiesTests(_RunCase, unittest.TestCase):
     """R25: splitting an identity's headers into Playwright's two channels."""
 
     def test_authorization_goes_to_extra_headers_cookie_to_cookies(self):

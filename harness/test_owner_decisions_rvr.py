@@ -32,12 +32,16 @@ from harness.test_default_history_caller import _exchange
 from harness.test_unsent_not_negative_rvl import _MfaApp, _text
 from harness.validators.auth_sequence_validator import AuthSequenceValidator
 from harness.validators.cors_validator import CorsValidator
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['shop.invalid'])
 
 
 # ------------------------------------------- R1 MFA step-up is not a denial
 # unittest.TestCase is named explicitly (already in _CallerBase's MRO) so the
 # static collection guard in test_no_orphan_test_files sees this as a test case.
-class MfaStepUpRedirectTests(_CallerBase, unittest.TestCase):
+class MfaStepUpRedirectTests(_CallerBase, _RunCase, unittest.TestCase):
     """The step-1-only session reaches the account page in every case below;
     only the answer to the same path with no session changes."""
 
@@ -119,7 +123,7 @@ def _cors_server(*, credentials, reflect=True, wildcard=False):
     return request, sent
 
 
-class CorsReflectionNoteTests(_CallerBase, unittest.TestCase):
+class CorsReflectionNoteTests(_CallerBase, _RunCase, unittest.TestCase):
     def _run(self, **policy):
         """Reports from the caller, plus the Origin Reflection probe's own record
         from the ValidationResult's raw output (a ValidationReport drops it)."""
@@ -181,7 +185,7 @@ class CorsReflectionNoteTests(_CallerBase, unittest.TestCase):
         self.assertNotIn(_LIMITED, _text(reports))
 
 
-class CorsNoteStorageExportTests(_CallerBase, unittest.TestCase):
+class CorsNoteStorageExportTests(_CallerBase, _RunCase, unittest.TestCase):
     """Where the note is persisted and exported. analyze() writes to the
     temporary store _CallerBase installs, and each reader below comes back out
     of SQLite.

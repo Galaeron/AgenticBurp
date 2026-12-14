@@ -245,7 +245,7 @@ class SqlmapValidator(Validator):
             # side effects; anything else requires the same explicit,
             # separate opt-in the rest of this harness's mutating-replay
             # techniques require.
-            gate = self.run_context.gate if self.run_context is not None else get_default_gate()
+            gate = self.run_context.gate
             gate_decision = gate.authorize(
                 validator_name=self.name, method=exchange.method, url=exchange.url,
                 body=exchange.request_body,
@@ -802,18 +802,16 @@ class SqlmapValidator(Validator):
         # case's mutating ceiling (SafetyGate._reserve_mutating, keyed by the case).
         # Without the whole minimum sequence's headroom nothing is sent; a refusal
         # part-way is a transport refusal below (the tool-reported lead stays).
-        case_key = ""
-        if self.run_context is not None:
-            from harness.run_context import current_case_ref
-            from harness.safety_gate import ActionRiskTier
-            case_key = finding.finding_id or current_case_ref()
-            gate = self.run_context.gate
-            if gate.classify(method) == ActionRiskTier.MUTATING:
-                if not case_key:
-                    return None
-                needed = _ERROR_PROBE_SENDS if technique == "error" else _UNION_PROBE_MIN_SENDS
-                if gate.mutating_headroom(case_key, _TECHNIQUE_PROBE_CAPABILITY)[0] < needed:
-                    return None
+        from harness.run_context import current_case_ref
+        from harness.safety_gate import ActionRiskTier
+        case_key = finding.finding_id or current_case_ref()
+        gate = self.run_context.gate
+        if gate.classify(method) == ActionRiskTier.MUTATING:
+            if not case_key:
+                return None
+            needed = _ERROR_PROBE_SENDS if technique == "error" else _UNION_PROBE_MIN_SENDS
+            if gate.mutating_headroom(case_key, _TECHNIQUE_PROBE_CAPABILITY)[0] < needed:
+                return None
 
         headers = {k: v for k, v in exchange.request_headers.items()
                    if k.lower() not in {"host", "content-length"}}
@@ -831,21 +829,17 @@ class SqlmapValidator(Validator):
                     probe_body = mutate(body, param, value)
                 if url is None or probe_body is None:
                     raise ValueError("the parameter could not be mutated")
-            if self.run_context is not None:
-                from harness.run_context import TypedRequest
-                from .transport import bind_session
-                session, request_headers = bind_session(self.run_context, headers)
-                answer = await self.run_context.executor().execute(
-                    TypedRequest(method, url, headers=request_headers, body=probe_body or None),
-                    capability=_TECHNIQUE_PROBE_CAPABILITY, session_ref=session,
-                    case_ref=case_key)
-                if not answer.ok:
-                    raise httpx.TransportError(answer.error or answer.outcome)
-                return answer.to_httpx_response(method, url)
-            from harness.safety_gate import GatedAsyncClient
-            async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context,
-                                        timeout=10, follow_redirects=False) as client:
-                return await client.request(method, url, headers=headers, content=probe_body or None)
+            # Refactor item 4: only through the run (Validator's no-run guard).
+            from harness.run_context import TypedRequest
+            from .transport import bind_session
+            session, request_headers = bind_session(self.run_context, headers)
+            answer = await self.run_context.executor().execute(
+                TypedRequest(method, url, headers=request_headers, body=probe_body or None),
+                capability=_TECHNIQUE_PROBE_CAPABILITY, session_ref=session,
+                case_ref=case_key)
+            if not answer.ok:
+                raise httpx.TransportError(answer.error or answer.outcome)
+            return answer.to_httpx_response(method, url)
 
         label = _point_label(point)
         try:
@@ -1026,49 +1020,39 @@ class SqlmapValidator(Validator):
             label = f"{location}:{param}"
             cmd_desc = [f"boolean-probe {exchange.method.upper()} {exchange.url} param={label}"]
             try:
-                if self.run_context is not None:
-                    from harness.run_context import TypedRequest
-                    from .transport import bind_session
+                # Refactor item 4: only through the run (Validator's no-run guard).
+                from harness.run_context import TypedRequest
+                from .transport import bind_session
 
-                    async def routed(url, probe_body):
-                        session_ref, request_headers = bind_session(self.run_context, headers)
-                        # CSRF/anti-forgery tokens are session-bound and often
-                        # single-use: the captured value is stale, so both probes
-                        # would fail identically and hide a real login injection.
-                        # Fetch a FRESH token in the SAME session (session_ref
-                        # keeps the cookie) and substitute it before sending.
-                        csrf = _csrf_field_name(probe_body or "", inferred_ct or content_type)
-                        if csrf and location == "body" and body_kind == "form":
-                            try:
-                                page = await self.run_context.executor().execute(
-                                    TypedRequest("GET", exchange.url, headers=request_headers),
-                                    capability="sqlmap_boolean_probe", session_ref=session_ref)
-                                tok = _extract_token(page.body or "", csrf) if page.ok else None
-                            except Exception:
-                                tok = None
-                            if tok:
-                                fresh = _mutate_form_param(probe_body, csrf, tok)
-                                if fresh is not None:
-                                    probe_body = fresh
-                        outcome = await self.run_context.executor().execute(
-                            TypedRequest(exchange.method.upper(), url,
-                                         headers=request_headers, body=probe_body or None),
-                            capability="sqlmap_boolean_probe", session_ref=session_ref)
-                        if not outcome.ok:
-                            raise httpx.TransportError(outcome.error or outcome.outcome)
-                        # RunContext exposes decoded text; the consumer view
-                        # drops wire framing so httpx does not decode it twice.
-                        return outcome.to_httpx_response(exchange.method.upper(), url)
-
-                else:
-                    from harness import global_throttle
-
-                    async def routed(url, probe_body):
-                        async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
-                            await global_throttle.acquire()
-                            return await client.request(
-                                exchange.method.upper(), url, headers=headers, content=probe_body,
-                            )
+                async def routed(url, probe_body):
+                    session_ref, request_headers = bind_session(self.run_context, headers)
+                    # CSRF/anti-forgery tokens are session-bound and often
+                    # single-use: the captured value is stale, so both probes
+                    # would fail identically and hide a real login injection.
+                    # Fetch a FRESH token in the SAME session (session_ref
+                    # keeps the cookie) and substitute it before sending.
+                    csrf = _csrf_field_name(probe_body or "", inferred_ct or content_type)
+                    if csrf and location == "body" and body_kind == "form":
+                        try:
+                            page = await self.run_context.executor().execute(
+                                TypedRequest("GET", exchange.url, headers=request_headers),
+                                capability="sqlmap_boolean_probe", session_ref=session_ref)
+                            tok = _extract_token(page.body or "", csrf) if page.ok else None
+                        except Exception:
+                            tok = None
+                        if tok:
+                            fresh = _mutate_form_param(probe_body, csrf, tok)
+                            if fresh is not None:
+                                probe_body = fresh
+                    outcome = await self.run_context.executor().execute(
+                        TypedRequest(exchange.method.upper(), url,
+                                     headers=request_headers, body=probe_body or None),
+                        capability="sqlmap_boolean_probe", session_ref=session_ref)
+                    if not outcome.ok:
+                        raise httpx.TransportError(outcome.error or outcome.outcome)
+                    # RunContext exposes decoded text; the consumer view
+                    # drops wire framing so httpx does not decode it twice.
+                    return outcome.to_httpx_response(exchange.method.upper(), url)
 
                 resp_a = await routed(target_a, body_a)
                 resp_b = await routed(target_b, body_b)
@@ -1099,15 +1083,13 @@ class SqlmapValidator(Validator):
             if not stable:
                 evidence += "; the repeated pair did not reproduce it (unstable endpoint)"
             elif _responses_differ(resp_a, resp_b) and not both_db_errors:
-                baseline = None
-                if self.run_context is not None:
-                    try:
-                        # The original value, replayed: the reference answer the
-                        # differential is audited against (Ticket 6 proof baseline).
-                        # Best effort: a proof send never changes the verdict.
-                        baseline = await routed(exchange.url, body)
-                    except Exception:
-                        baseline = None
+                try:
+                    # The original value, replayed: the reference answer the
+                    # differential is audited against (Ticket 6 proof baseline).
+                    # Best effort: a proof send never changes the verdict.
+                    baseline = await routed(exchange.url, body)
+                except Exception:
+                    baseline = None
                 return ValidationResult(
                     self.name, "confirmed", finding.vulnerability_class,
                     confidence=0.85, confirmed=True,

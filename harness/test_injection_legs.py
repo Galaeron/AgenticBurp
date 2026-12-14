@@ -13,6 +13,10 @@ from harness.validators.ssti_validator import SstiValidator, _PRODUCT, _EXPR
 from harness.validators.injection_targets import param_targets
 from harness.run_context import RunContext
 from harness.testing_fixtures.sent_probe import CountingResponder, seed_gate_scope
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['t.test'])
 
 
 def _f(vc):
@@ -28,14 +32,14 @@ class _FakeCollab:
 
 
 class _Resp:
-    def __init__(self, text): self.text = text; self.status_code = 200
+    def __init__(self, text): self.text = text; self.status_code = 200; self.headers = {}
 
 
 async def _noop_request(self, method, url, content=None, headers=None, **kw):
     return _Resp("ok")
 
 
-class _GateAllowsMutating(unittest.TestCase):
+class _GateAllowsMutating(_RunCase, unittest.TestCase):
     def setUp(self):
         # Seed the fixture host in scope: the gate fails closed on an empty active
         # scope (3c622c3), so without this every send below is refused before the
@@ -47,7 +51,7 @@ class _GateAllowsMutating(unittest.TestCase):
         safety_gate.reset_default_gate()
 
 
-class ParamTargetsTests(unittest.TestCase):
+class ParamTargetsTests(_RunCase, unittest.TestCase):
     def test_enumerates_query_then_body(self):
         ex = HttpExchange(url="http://t.test/run?cmd=ls&x=1", method="POST",
                           request_headers={"Content-Type": "application/json"},

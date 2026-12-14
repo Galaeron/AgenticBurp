@@ -47,6 +47,10 @@ from harness.validators.browser_xss_validator import BrowserXssValidator
 from harness.validators.dom_xss_validator import DomXssValidator
 from harness.validators.injection_targets import NAMED_PARAMETER_UNTESTED, case_target
 from harness.chain_stage_patch import chain_patch
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['shelf.test', '127.0.0.1'])
 
 ROLES = [RoleSession("anonymous", {})]
 REFLECTED, DOM = "WSTG-INJT-01", "WSTG-CLNT-01"
@@ -117,7 +121,7 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
 
-class _Server(unittest.TestCase):
+class _Server(_RunCase, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls._tmp = tempfile.mkdtemp(prefix="spa_route_segments_")
@@ -151,7 +155,7 @@ def _bundle_map(base="http://shelf.test") -> ClientRouteMap:
 # client_routes
 # --------------------------------------------------------------------------
 
-class SegmentRoutesTest(unittest.TestCase):
+class SegmentRoutesTest(_RunCase, unittest.TestCase):
     def test_the_segment_names_of_a_route_path(self):
         self.assertEqual(route_segments("/item/:id"), ["id"])
         self.assertEqual(route_segments("/a/:x/b/:y?"), ["x", "y"])
@@ -237,7 +241,7 @@ def _validate(validator_cls, url, *, driver=None, max_visits=4, **finding_kw):
     return asyncio.run(v.validate(_finding(cls, **finding_kw), ex))
 
 
-class SegmentCandidateTest(unittest.TestCase):
+class SegmentCandidateTest(_RunCase, unittest.TestCase):
     def test_a_segment_dispatch_replaces_the_segment_only(self):
         for validator_cls in (DomXssValidator, BrowserXssValidator):
             rec = _Recorder()

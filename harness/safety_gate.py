@@ -508,13 +508,27 @@ class GatedAsyncClient:
                 self._client.cookies.extract_cookies(response)
             return response
         if outcome.outcome == "error":
-            raise httpx.ConnectError(outcome.error or "transport error", request=request)
+            raise _transport_error(outcome, request)
         tier = ActionRiskTier.OUT_OF_SCOPE if outcome.outcome == "out_of_scope" else (
             ActionRiskTier.SAFE if method.upper() in ("GET", "HEAD", "OPTIONS", "TRACE")
             else ActionRiskTier.MUTATING)
         raise SafetyGateBlocked(AuthorizationDecision(
             False, tier, f"run transport refused the send: {outcome.outcome}"
                          + (f" ({outcome.error})" if outcome.error else "")))
+
+
+def _transport_error(outcome, request):
+    """The httpx error the run's transport recorded (its artifact's
+    "error:<ExceptionName>"), re-raised as that class so a caller can still tell
+    a beacon that never connected (ConnectError) from one whose response timed
+    out after delivery (ReadTimeout); ConnectError when the class is unknown."""
+    import httpx
+    recorded = getattr(getattr(outcome, "artifact", None), "transport_outcome", "") or ""
+    name = recorded.split(":", 1)[1] if recorded.startswith("error:") else ""
+    cls = getattr(httpx, name, None) if name else None
+    if not (isinstance(cls, type) and issubclass(cls, httpx.TransportError)):
+        cls = httpx.ConnectError
+    return cls(outcome.error or "transport error", request=request)
 
 
 _default_gate: SafetyGate | None = None

@@ -206,31 +206,21 @@ class HeaderInjectionValidator(Validator):
         probe_url = urlunparse(parsed._replace(query=flat_qs))
 
         try:
-            if self.run_context is not None:
-                from types import SimpleNamespace
-                from harness.run_context import TypedRequest
-                outcome = await self.run_context.executor().execute(
-                    TypedRequest("GET", probe_url, headers={"User-Agent": self.user_agent}),
-                    capability=self.get_name(), max_redirects=self.max_redirects)
-                if not outcome.ok:
-                    if outcome.outcome == "error":
-                        failure = (getattr(outcome.artifact, "transport_outcome", "")
-                                   .partition(":")[2] or outcome.error or "transport error")
-                        return self._unsent(param, "error", failure)
-                    return self._unsent(param, "blocked", f"refused ({outcome.outcome}"
-                                        + (f": {outcome.error})" if outcome.error else ")"))
-                response = SimpleNamespace(status_code=outcome.status,
-                                           headers=outcome.headers)
-            else:
-                async with httpx.AsyncClient(
-                    timeout=self.timeout, follow_redirects=False, max_redirects=self.max_redirects,
-                ) as client:
-                    from harness import global_throttle
-                    await global_throttle.acquire()
-                    response = await client.request(
-                        "GET", probe_url,  # only query params are tested; never replay the captured method
-                        headers={"User-Agent": self.user_agent},
-                    )
+            # Refactor item 4: only through the run (Validator's no-run guard).
+            from types import SimpleNamespace
+            from harness.run_context import TypedRequest
+            outcome = await self.run_context.executor().execute(
+                TypedRequest("GET", probe_url, headers={"User-Agent": self.user_agent}),
+                capability=self.get_name(), max_redirects=self.max_redirects)
+            if not outcome.ok:
+                if outcome.outcome == "error":
+                    failure = (getattr(outcome.artifact, "transport_outcome", "")
+                               .partition(":")[2] or outcome.error or "transport error")
+                    return self._unsent(param, "error", failure)
+                return self._unsent(param, "blocked", f"refused ({outcome.outcome}"
+                                    + (f": {outcome.error})" if outcome.error else ")"))
+            response = SimpleNamespace(status_code=outcome.status,
+                                       headers=outcome.headers)
         except Exception as e:
             log.debug(f"Header injection probe failed for param {param}: {e}")
             return self._unsent(param, "error", e.__class__.__name__)

@@ -21,6 +21,10 @@ from harness.validators.injection_targets import NAMED_PARAMETER_UNTESTED, teste
 from harness.validators.open_redirect_validator import OpenRedirectValidator
 from harness.validators.path_traversal_validator import PathTraversalValidator
 from harness.validators.ssrf_validator import SsrfValidator
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['t.test', 'shop.test'])
 
 
 def _finding(cls, name="", location="", only=False):
@@ -29,7 +33,7 @@ def _finding(cls, name="", location="", only=False):
                    parameter_location=location, parameter_only=only)
 
 
-class TestedInputsTests(unittest.TestCase):
+class TestedInputsTests(_RunCase, unittest.TestCase):
     def test_bound_single_target_is_reported_in_case_vocabulary(self):
         f = _finding("ssti", "note", "body_json", only=True)
         self.assertEqual(tested_inputs(f, [("body", "note")]), (("body_json", "note"),))
@@ -45,12 +49,12 @@ class _SafeDriver:
     def __init__(self):
         self.visited = []
 
-    async def visit(self, url, *, wait_ms=1500, headers=None):
+    async def visit(self, url, *, wait_ms=1500, headers=None, **_policy):
         self.visited.append(url)
         return ExecutionObservation(url=url)
 
 
-class BrowserXssParameterOnlyTests(unittest.TestCase):
+class BrowserXssParameterOnlyTests(_RunCase, unittest.TestCase):
     URL = "https://shop.test/search?q=hello&lang=en"
 
     def setUp(self):
@@ -104,7 +108,7 @@ class _FakeCollab:
         return False
 
 
-class SsrfParameterOnlyTests(unittest.TestCase):
+class SsrfParameterOnlyTests(_RunCase, unittest.TestCase):
     def setUp(self):
         # The SSRF sends are mutating POSTs: the gate must allow mutating replay.
         safety_gate.reset_default_gate()
@@ -153,7 +157,7 @@ class SsrfParameterOnlyTests(unittest.TestCase):
         self.assertEqual(bodies, [])
 
 
-class OpenRedirectParameterOnlyTests(unittest.TestCase):
+class OpenRedirectParameterOnlyTests(_RunCase, unittest.TestCase):
     def test_control_bound_input_the_request_lacks_is_untested(self):
         ex = HttpExchange(url="http://t.test/login?next=/home", method="GET", request_headers={},
                           request_body="", response_status=200, response_body="")
@@ -164,7 +168,7 @@ class OpenRedirectParameterOnlyTests(unittest.TestCase):
         self.assertEqual(res.tested_parameters, ())
 
 
-class PathTraversalParameterOnlyTests(unittest.TestCase):
+class PathTraversalParameterOnlyTests(_RunCase, unittest.TestCase):
     """One injection point per dispatch: a bound parameter whatever its shape,
     or (on the path location) the last path segment alone."""
     URL = "http://t.test/files/view?file=report.pdf&lang=en"
