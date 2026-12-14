@@ -1,8 +1,9 @@
 """A-F architecture ablation harness (W-22, wired by RB-7).
 
-The 36-agent design is currently an unproven assumption -- no specialist-vs-
-single-model evidence exists, and "lane discipline" once made precision WORSE.
-This harness runs the same held-out corpus, budgets, and credentials across
+It was built to test the many-specialist design (once 36 agents), which had no
+specialist-vs-single-model evidence; "lane discipline" once made precision WORSE.
+Its item-13 ablation trimmed the roster and made family calls the default. This
+harness runs the same held-out corpus, budgets, and credentials across
 architecture variants, repeats each run, and produces one comparison table
 (precision/recall/FP/tokens/wall-clock, plus TP/FN/confirmed-TP/FP/discovery
 coverage/time-to-first-finding) -- enough to decide which specialists survive.

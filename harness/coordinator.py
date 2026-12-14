@@ -25,7 +25,7 @@ log = logging.getLogger("harness.coordinator")
 # --- Fail-open telemetry (SESSION_4_PLAN.md T4.1) ----------------------------
 # The coordinator "fails open to all agents" when routing returns nothing or
 # errors -- safe for recall, but the most expensive path and, historically,
-# SILENT: a routing layer quietly firing all 36 agents on every exchange looked
+# SILENT: a routing layer quietly firing every agent on every exchange looked
 # identical to healthy operation. Count it loudly (process-wide) and publish it
 # to the activity feed so that state is observable, never silent.
 #

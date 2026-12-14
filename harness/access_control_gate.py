@@ -19,10 +19,9 @@ one rule -- it does not try to judge whether a 200 is a real IDOR (that stays
 the agent's/validator's job), it only caps the confidence of an
 access-control claim that the response itself contradicts.
 
-Deterministic, no LLM, no network. Runs after the agents and before the
-critique pass, so the LLM critique never spends budget re-litigating a finding
-the status code already refutes, and the capped confidence is what everything
-downstream (reporting gate, chaining, persistence) sees.
+Deterministic, no LLM, no network. Runs after the agents, so the capped
+confidence is what everything downstream (reporting gate, chaining,
+persistence) sees.
 """
 from __future__ import annotations
 from typing import TYPE_CHECKING
@@ -63,7 +62,7 @@ _ACCESS_CONTROL_MARKERS = (
 )
 
 # Confidence a denial-contradicted access-control finding is capped to. Low
-# enough to fall below the default reporting/critique gate (0.5) and the
+# enough to fall below the default reporting gate (0.5) and the
 # chaining thresholds, but non-zero: the observation ("agent suspected
 # access-control on a request that was denied") is retained for audit rather
 # than deleted, so a reviewer can still see what the agent reasoned.
@@ -84,8 +83,7 @@ def apply_access_control_response_gate(
     if the exchange's response status is a denial (401/403/405) and the
     finding's confidence currently exceeds the cap, lower it to
     `_CAPPED_CONFIDENCE` and annotate it (original_confidence / review_verdict
-    "downgraded" / review_note) exactly the way the critique pass annotates,
-    so the provenance of the change is visible downstream.
+    "downgraded" / review_note), so the provenance of the change is visible downstream.
 
     Returns the number of findings adjusted. Mutates findings in place.
     """

@@ -98,7 +98,7 @@ def parse_think_setting(value) -> bool | frozenset[str]:
     Unset, null, false or an empty list => False: every call sends
     `"think": False`, exactly as before this key existed. `true` => every call
     sends `"think": True`. A list of model_stage labels (e.g. `[iterative,
-    critique]`) => only calls made inside a `with model_stage(label)` block for
+    planner]`) => only calls made inside a `with model_stage(label)` block for
     one of those labels send `"think": True`, so a reasoning-stage arm can run
     with its trace while agents and routing stay fast. Strict on purpose, like
     privacy.external_lookups: a quoted "true"/"false" or any other type raises

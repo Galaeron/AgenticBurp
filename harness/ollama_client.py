@@ -123,7 +123,7 @@ class OllamaClient:
         # SEC-1: `ollama.allow_cloud_models` (default false). Every model call
         # goes through _chat, which refuses a cloud-suffixed model before any
         # request unless this is true, whichever slot (coordinator, routing,
-        # agent override, critique, writeups) or live /settings toggle chose it.
+        # agent override, writeups) or live /settings toggle chose it.
         self.allow_cloud_models = parse_allow_cloud_models(allow_cloud_models)
         self.model_cloud_refused_count = 0
         self._cloud_refusal_warned: set[str] = set()
@@ -141,7 +141,7 @@ class OllamaClient:
         # Optional run-level Ollama seed (options.seed), a reproducibility control
         # for the decisive run -- NOT a guarantee of identical output across
         # hardware or Ollama/model versions. Because every model call in the
-        # harness (agents, coordinator, critique, allocation) goes through one
+        # harness (agents, coordinator, allocation) goes through one
         # OllamaClient, setting it here is the single, un-forgettable choke point
         # that seeds EVERY call; a per-call `seed=` on chat_json/_metered still
         # overrides it when a specific call wants a different seed. Gated on
@@ -165,7 +165,7 @@ class OllamaClient:
         # Pure instrumentation (added for the P2-2 ablation cost axis): count
         # model calls and accumulate the real prompt/completion token usage this
         # client already reads off each response for logging. Every model call in
-        # the harness (agents, coordinator, critique) goes through one
+        # the harness (agents, coordinator) goes through one
         # OllamaClient, so these totals capture a whole run's model cost without
         # Run-owned accounting lives in the caller's EffortBudget. These client
         # lifetime counters are diagnostics; token sums are known lower bounds

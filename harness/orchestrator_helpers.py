@@ -22,7 +22,7 @@ log = logging.getLogger("harness.orchestrator")
 
 # Confidence an access-control finding is capped to when an ACTIVE cross-identity
 # probe deterministically rejected it (control held). Same value/rationale as
-# access_control_gate._CAPPED_CONFIDENCE: below the reporting/critique gate (0.5),
+# access_control_gate._CAPPED_CONFIDENCE: below the reporting gate (0.5),
 # non-zero so the observation is retained for audit.
 _CROSS_IDENTITY_REJECT_CAP = 0.15
 
@@ -90,18 +90,8 @@ Only use agent names from the provided list.
 """
 
 
-# NOTE: this module used to also define _CRITIQUE_SYSTEM_PROMPT,
-# _CRITIQUE_CONFIDENCE_THRESHOLD, and _MAX_FINDINGS_TO_CRITIQUE here,
-# backing an Orchestrator._critique() method -- removed as confirmed
-# dead code (grep for "self._critique(" across the whole harness/
-# directory returns zero call sites). The critique pass that actually
-# runs in the real analyze() flow is AnalysisPipeline._critique() in
-# analysis_pipeline.py, which has its own separate copy of this same
-# system prompt and thresholds. Found while fixing a live bug in the
-# critique prompt itself (see analysis_pipeline.py's _critique) --
-# editing THIS file's now-deleted copy would have had zero effect on
-# the real bug, exactly the kind of trap this note exists to prevent
-# for whoever touches critique logic next.
+# The adversarial critique pass (and the copy of its prompt this module once
+# held) was removed in refactor batch I2 (item 13).
 
 
 _REDISCOVERY_SYSTEM_PROMPT = """

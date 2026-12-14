@@ -130,8 +130,7 @@ async def review_captured_exchanges(orch, state, captured, *, max_reviews: int =
 
     `model_failed`, when given a set, gets the observation key of each capture whose
     analysis raised, had an agent report a `raw_error` (a model call that failed or
-    was cut short by the circuit breaker), or had a stage fail (a failed critique
-    ships its findings unreviewed). The capture stays in `seen`; a retry round
+    was cut short by the circuit breaker), or had a stage fail. The capture stays in `seen`; a retry round
     discards it from there to review it again.
 
     `should_stop()`, when given, is asked before each capture is taken; a reason it
@@ -285,8 +284,8 @@ async def _review_captured_exchanges(orch, state, captured, *, max_reviews, run_
                               getattr(ex, "url", "?"), e)
                     continue
                 in_flight = None
-                # A failed stage (today: the critique, which then ships its findings
-                # unreviewed) is a failed model call too, so a retry round reviews it again.
+                # A failed stage (none records one since the critique pass was removed)
+                # is a failed model call too, so a retry round reviews it again.
                 if model_failed is not None and (
                         any(getattr(r, "raw_error", None) for r in resp.agent_reports)
                         or any(getattr(o, "status", None) == "failed"

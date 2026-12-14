@@ -58,7 +58,7 @@ public class HarnessClient {
     //
     // Default raised 600 -> 1800s: at the default max_parallel_agents=1,
     // individual qwen3:8b calls of 80-100s on a consumer GPU mean a single
-    // exchange that dispatches ~8 agents plus a critique pass can run well
+    // exchange that dispatches ~8 agents (or their family calls) can run well
     // past 600s and time the client out mid-run (findings lost, server work
     // wasted). 1800s (30 min) covers a realistic serial curated dispatch;
     // raise concurrency.max_parallel_agents on capable hardware to cut this
