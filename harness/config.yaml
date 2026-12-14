@@ -544,7 +544,7 @@ engagement:
   # Example: {worklist: 4, recrawl: 1, capture_review: 2, chain_rounds: 2,
   # final_passes: 2}.
   phase_slices: {}
-  # Capture review beside the request-bound phases (harness/review_overlap.py). When
+  # Capture review beside the request-bound phases (ReviewOverlap, harness/run_queue.py). When
   # the capture_review slice ends with captures left and a model reviews them, the
   # review keeps going in the background while the chain rounds, second-order pass,
   # coverage drive and server-error pass send their requests (r9: the model sat idle
@@ -555,7 +555,7 @@ engagement:
   # inline, cut at its slice, as before.
   review_overlap: true
   # Capture review while the model sits idle before capture_review (IdleReview in
-  # harness/review_overlap.py). r9/r10: the worklist's model-driven probes were done by
+  # harness/run_queue.py). r9/r10: the worklist's model-driven probes were done by
   # about hour 3.7 of its 7.8 h slice; the rest was validator legs, and model calls
   # stayed flat while target requests grew by about 24k an hour. When > 0: once no
   # other model call has run for this many seconds during the worklist sweep and

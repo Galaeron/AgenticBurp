@@ -312,5 +312,84 @@ class OrderingTests(unittest.TestCase):
         self.assertEqual((report["stopped_by"], report["skipped"]), ("done", []))
 
 
+class D3QueueItemTests(unittest.TestCase):
+    """D3: held replays, the drive's stop time and the review jobs are queue state."""
+
+    def test_held_replay_items_carry_into_the_final_pass_and_a_reheld_cell_is_not_rerun(self):
+        # The final pass drains the held cells it carried; a cell held again goes back
+        # to the coverage phase, so the same drain does not replay it until the deadline.
+        clock = _Clock()
+        q = RunQueue(1000.0, clock=clock, reserves={"final_pass": 60.0})
+        for cell in ("a", "b"):
+            q.push(QueueItem("coverage", "held_replay", cell, payload={"replays": 2}))
+        ran = []
+
+        async def replay(item, waited):
+            ran.append(item.key)
+            clock.now += 1.0
+            if item.key == "a":   # still held: back on the coverage phase
+                q.push(QueueItem("coverage", "held_replay", "a", payload={"replays": 1}))
+        self.assertEqual(q.carry_over("coverage", "final_pass"), 2)
+        stopped = asyncio.run(q.drain({"held_replay": replay}, phases={"final_pass"}))
+        q.carry_over("final_pass", "coverage")
+        self.assertEqual((ran, stopped), (["a", "b"], {"final_pass": "done"}))
+        self.assertEqual([i.key for i in q.of_kind("held_replay")], ["a"])
+        self.assertEqual(q.find("held_replay", "a").payload, {"replays": 1})
+        q.discard("held_replay", "a")
+        self.assertIsNone(q.find("held_replay", "a"))
+        # control: re-held into the drained phase, the cell replays until the deadline
+        clock = _Clock()
+        q = RunQueue(1000.0, clock=clock, reserves={"final_pass": 60.0})
+        q.push(QueueItem("final_pass", "held_replay", "a"))
+        count = []
+
+        async def loop(item, waited):
+            count.append(1)
+            clock.now += 100.0
+            q.push(QueueItem("final_pass", "held_replay", "a"))
+        self.assertEqual(asyncio.run(q.drain({"held_replay": loop}))["final_pass"], "deadline")
+        self.assertGreater(len(count), 1)
+
+    def test_the_drive_stop_time_is_the_coverage_phase_stop(self):
+        clock = _Clock(100.0)
+        q = RunQueue(1000.0, clock=clock)
+        # The rollover case: clamped to the investigation deadline.
+        self.assertEqual(q.stop_phase_at("coverage", 1500.0), 1000.0)
+        self.assertEqual((q.stop_at("coverage"), q.reserves["coverage"]), (1000.0, 0.0))
+        self.assertEqual(q.stop_phase_at("coverage", 700.0), 700.0)
+        self.assertEqual(q.stop_at("coverage"), 700.0)
+        q.push(QueueItem("coverage", "leg", "l"))
+        clock.now = 700.0
+        self.assertIsNone(q.pop())
+        # control: no rollover keeps the drive's own end, past the deadline if it is.
+        self.assertEqual(q.stop_phase_at("coverage", 1500.0, clamp=False), 1500.0)
+        self.assertEqual(RunQueue(None).stop_phase_at("coverage", 5.0), 5.0)
+
+    def test_review_batches_are_queue_items_beside_other_phases(self):
+        from harness.run_queue import ReviewOverlap
+        q = RunQueue(1000.0)
+        q.push(QueueItem("coverage", "held_replay", "x"))
+        seen = []
+
+        async def review(captured, *, deadline, should_stop, outcome_out):
+            seen.append(list(captured))
+            outcome_out.update(reviewed=len(captured), produced=0)
+            await asyncio.sleep(0)
+
+        async def go():
+            job = ReviewOverlap(review, deadline=None, queue=q).start(["c1"])
+            self.assertEqual([i.kind for i in q.queued("capture_review")], ["review_batch"])
+            await job.hold(None)
+            job.extend(["c2"])
+            await asyncio.sleep(0.05)
+            await job.drain()
+            return job
+        job = asyncio.run(go())
+        self.assertEqual((seen, job.batches, job.reviewed), ([["c1"], ["c2"]], 2, 2))
+        self.assertEqual(q.queued("capture_review"), [])
+        self.assertEqual([i.key for i in q.queued()], ["x"])   # other phases' items untouched
+        self.assertEqual(q.outcomes["review_batch/1"]["reason"], "reviewed")
+
+
 if __name__ == "__main__":
     unittest.main()

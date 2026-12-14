@@ -21,20 +21,30 @@ requests. `RunQueue` holds that idea once:
   it up, so nothing is lost when a phase ends early or late.
 
 `RetryRounds` and `FinalPass` are the finish stage's jobs on the queue (they replace
-the old retry_rounds.py and final_pass.py). `drain_job()` runs each in priority
+the old retry_rounds.py and final_pass.py); `ReviewOverlap` and `IdleReview` are the
+model-bound capture review as queued items (they replace review_overlap.py), and the
+replays the endpoint share held are "held_replay" items carried into the final pass. `drain_job()` runs each in priority
 order up to each phase's stop time. Config keys are mapped in harness/config.yaml.
 """
 from __future__ import annotations
 
 import asyncio
+import contextvars
+import functools
+import logging
 import math
 import time
 from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
-__all__ = ["FINAL_STEPS", "PHASES", "FinalPass", "FinalPassConfig", "QueueItem",
-           "RETRYABLE_STOPS", "ReservedBudget", "RetryLedger", "RetryRounds", "RetryRoundsConfig", "RunQueue",
-           "drain_job", "finish_jobs", "is_settled", "reserve_requests", "round_budgets", "run_final_pass", "run_retry_rounds"]
+log = logging.getLogger(__name__)
+
+__all__ = ["FINAL_STEPS", "PHASES", "FinalPass", "FinalPassConfig", "IdleReview", "QueueItem",
+           "RETRYABLE_STOPS", "ReservedBudget", "RetryLedger", "RetryRounds", "RetryRoundsConfig",
+           "ReviewOverlap", "RunQueue", "drain_job", "finish_jobs", "is_settled",
+           "reaps_review_overlaps", "reserve_requests", "review_idle_seconds",
+           "review_overlap_enabled", "review_uses_model", "round_budgets", "run_final_pass",
+           "run_retry_rounds"]
 
 # The sliceable phases of the engagement, in run order (engagement.phase_slices).
 # `final_passes` is the time after the chain rounds: it is reserved, never gated.
@@ -122,12 +132,35 @@ class RunQueue:
     def __len__(self) -> int:
         return len(self._items)
 
+    def of_kind(self, kind: str) -> list[QueueItem]:
+        """Queued items of `kind` in any phase, in priority order."""
+        return [i for i in self.queued() if i.kind == kind]
+
+    def find(self, kind: str, key: str) -> QueueItem | None:
+        return next((i for i in self._items if i.kind == kind and i.key == key), None)
+
+    def discard(self, kind: str, key: str) -> None:
+        """Take the queued item `kind/key` off the queue (no outcome is recorded)."""
+        item = self.find(kind, key)
+        if item is not None:
+            self._items.remove(item)
+
     def stop_at(self, phase: str) -> float | None:
         """The clock value `phase` stops starting work at: the run deadline less the
         phase's reserve. None: no deadline."""
         if self.deadline is None:
             return None
         return self.deadline - self.reserves.get(phase, 0.0)
+
+    def stop_phase_at(self, phase: str, at: float, *, clamp: bool = True) -> float:
+        """Make `at` the stop time of `phase` (its reserve is the time after it to the
+        deadline). `clamp`: never past the deadline. Returns the stop time."""
+        if self.deadline is None:
+            return at
+        if clamp:
+            at = min(at, self.deadline)
+        self.reserves[phase] = self.deadline - at
+        return at
 
     def _requests_allowed(self, item: QueueItem) -> bool:
         if self.request_budget is None or not item.requests:
@@ -685,3 +718,439 @@ async def run_final_pass(cfg: FinalPassConfig, *, deadline: float | None, steps:
     if deadline is None:
         return _no_deadline(job.report)
     return await drain_job(RunQueue(deadline, clock=clock), job, cancelled=cancelled)
+
+
+# ------------------------------------------------------------------ model-bound review jobs
+# The capture review is the model-bound work of the run; the chain rounds, the coverage
+# drive and the server-error pass are request-bound and make no model call.
+#
+# r9 (20 h, one local model): each phase was awaited in turn, so once the capture-review
+# slice (`engagement.phase_slices`) ran out the model sat idle while the retry rounds
+# waited: hours 13-14 sent 24k and 30k requests and made no model call, with 279 of 484
+# captures unreviewed. `ReviewOverlap` keeps the review going as queued batches
+# ("capture_review" items) beside the request-bound phases: the engagement waits for it
+# as long as the slice allows (`hold`), then it goes on in the background until the
+# coverage request reserve or the retry rounds stop it (`drain`). Each chain round's
+# captures are a further batch (`extend`). ON by default (`engagement.review_overlap`),
+# and only used when a model reviews the captures and the slice would cut the review
+# short of its own deadline.
+#
+# r10 (one llama.cpp slot): the worklist's model-driven probes were done by hour 3.7 of a
+# 7.8 h slice and model calls stayed at 695 while target requests grew by 24k an hour.
+# `IdleReview` (`engagement.review_on_idle_seconds` > 0; OFF by default) is one
+# "idle_review" item whose `not_before` is the next time the model has sat idle that
+# long (harness/model_activity.py): the review starts beside the worklist and recrawl
+# rounds then, stops taking captures the moment anything else asks the model for work,
+# and is drained when the capture_review phase begins, which reviews what it left. A
+# pause is not reported as captures left unreviewed; capture_review_limit and
+# capture_review_seconds count its reviews and the phase's together; the content groups
+# it reviewed carry over to the phase.
+#
+# Both review with the same review_captured_exchanges call, seen set, journal hooks,
+# stats and error records as an inline review would. Their time bounds are hard: an
+# analysis still running when one passes is cancelled and its capture stays
+# unreviewed. `reaps_review_overlaps` cancels and awaits any review job an engagement
+# leaves running when it returns early, raises or is cancelled.
+
+DRAIN_REASON = "end of the request-bound phases"
+ENGAGEMENT_END = "engagement end"
+TIME_BUDGET = "capture review time budget"
+LIMIT = "capture review limit"
+NOTHING_LEFT = "nothing left to review"
+MODEL_BUSY = "model busy"
+REVIEW_PHASE = "capture review phase"
+
+# The review jobs started under the innermost reaps_review_overlaps call.
+_LIVE: contextvars.ContextVar[list | None] = contextvars.ContextVar(
+    "review_overlaps", default=None)
+
+
+def review_overlap_enabled(config: dict | None) -> bool:
+    return bool(((config or {}).get("engagement") or {}).get("review_overlap", True))
+
+
+def review_idle_seconds(config: dict | None) -> float:
+    """engagement.review_on_idle_seconds: how long the model must sit idle before the
+    capture review starts beside the request-bound phases before it; 0 (default) off."""
+    raw = ((config or {}).get("engagement") or {}).get("review_on_idle_seconds", 0)
+    try:
+        value = float(raw or 0)
+    except (TypeError, ValueError):
+        return 0.0
+    return value if value > 0 else 0.0
+
+
+def review_uses_model(orch) -> bool:
+    """True when analyze() has a model agent to call: only then is the review
+    model-bound, and worth running beside the request-bound phases."""
+    try:
+        return bool(orch.agent_manager.get_enabled_agents())
+    except Exception:
+        return False
+
+
+class _ReviewJob:
+    """A background review task on the run queue: its life cycle and reaping."""
+    PHASE = ""
+
+    def __init__(self, review, *, deadline: float | None, clock, queue: RunQueue | None):
+        self._review = review
+        self.deadline = deadline
+        self.clock = clock
+        self.queue = queue if queue is not None else RunQueue(clock=clock)
+        self._task: asyncio.Task | None = None
+        self._wake = asyncio.Event()
+        self._stop_reason: str | None = None
+        self.stopped_by: str | None = None
+        self.error: str | None = None
+        self.reviewed = 0
+        self.produced = 0
+
+    def _launch(self, name: str) -> None:
+        self._task = asyncio.create_task(self._run(), name=name)
+        live = _LIVE.get()
+        if live is not None:
+            live.append(self)
+
+    async def drain(self, reason: str = DRAIN_REASON) -> None:
+        """Stop taking captures; let the one in flight finish (never past the
+        deadline), then make sure the task is gone."""
+        task = self._task
+        if task is None:
+            return
+        if not task.done():
+            self._stop_reason = self._stop_reason or reason
+            self._wake.set()
+            timeout = None if self.deadline is None else max(0.0, self.deadline - self.clock())
+            await asyncio.wait({task}, timeout=timeout)
+            if not task.done():   # the worker's own timeout should have ended it
+                task.cancel()
+                await asyncio.wait({task})
+        self._retrieve(task)
+
+    async def aclose(self) -> None:
+        """Cancel and await: for an engagement that ends with the review running."""
+        task = self._task
+        if task is None:
+            return
+        if not task.done():
+            self._stop_reason = self._stop_reason or ENGAGEMENT_END
+            task.cancel()
+            await asyncio.wait({task})
+        self._retrieve(task)
+
+    def _retrieve(self, task) -> None:
+        for item in self.queue.queued(self.PHASE):   # what it did not reach is not run later
+            self.queue.retire(item, self.stopped_by or self._stop_reason or ENGAGEMENT_END)
+        if task.cancelled():
+            self.stopped_by = self.stopped_by or self._stop_reason or ENGAGEMENT_END
+            return
+        exc = task.exception()
+        if exc is not None:
+            self.error = f"{type(exc).__name__}: {exc}"
+
+    async def _call(self, captured, deadline, **bounds) -> None:
+        """One review call; a hard `deadline` cancels an analysis still running then
+        (the review puts that capture back as unreviewed)."""
+        if deadline is None:
+            await self._review(captured, deadline=None, **bounds)
+            return
+        loop = asyncio.get_running_loop()
+        async with asyncio.timeout_at(loop.time() + deadline - self.clock()):
+            await self._review(captured, deadline=deadline, **bounds)
+
+
+class ReviewOverlap(_ReviewJob):
+    """The capture review as queued batches ("capture_review" items), reviewed in
+    order beside the request-bound phases.
+
+    `review(captured, *, deadline, should_stop, outcome_out)` is one
+    review_captured_exchanges call over `captured` with everything else bound. A
+    batch cut by the review limit moves on to the next; one cut by the deadline or a
+    stop ends the review."""
+    PHASE = "capture_review"
+
+    def __init__(self, review, *, deadline: float | None, clock=time.monotonic,
+                 queue: RunQueue | None = None):
+        super().__init__(review, deadline=deadline, clock=clock, queue=queue)
+        self._idle = asyncio.Event()
+        self._pushed = 0
+        self.batches = 0
+        # True once hold() let the engagement go on with captures still to review.
+        self.background = False
+
+    def _push(self, captured) -> None:
+        self._pushed += 1
+        self.queue.push(QueueItem(self.PHASE, "review_batch", str(self._pushed), payload=captured))
+
+    def start(self, captured) -> "ReviewOverlap":
+        self._push(captured)
+        self._launch("capture-review-overlap")
+        return self
+
+    @property
+    def accepting(self) -> bool:
+        """Still reviewing (or waiting for captures): extend() will be reviewed."""
+        return self._task is not None and not self._task.done() and self._stop_reason is None
+
+    def extend(self, captured) -> bool:
+        if not self.accepting:
+            return False
+        self._push(captured)
+        self._idle.clear()
+        self._wake.set()
+        return True
+
+    async def hold(self, until: float | None) -> bool:
+        """Wait while the review runs, up to `until` (a clock value): the time the
+        review had to itself before. True when it has nothing left to review (or has
+        ended); False when `until` came first and it goes on in the background."""
+        if self._task is None:
+            return True
+        waiters = {self._task, asyncio.ensure_future(self._idle.wait())}
+        try:
+            timeout = None if until is None else max(0.0, until - self.clock())
+            await asyncio.wait(waiters, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for waiter in waiters - {self._task}:
+                waiter.cancel()
+            await asyncio.gather(*(waiters - {self._task}), return_exceptions=True)
+        done = self._task.done() or self._idle.is_set()
+        if not done:
+            self.background = True
+            log.info("capture review: slice ended with captures left -- review continues "
+                     "beside the request-bound phases")
+        return done
+
+    async def _wait_for_batch(self) -> bool:
+        """No batch queued: wait for one. False when the review ends instead."""
+        self._idle.set()
+        self._wake.clear()
+        remaining = None if self.deadline is None else self.deadline - self.clock()
+        if remaining is not None and remaining <= 0:
+            self.stopped_by = TIME_BUDGET
+            return False
+        try:
+            await asyncio.wait_for(self._wake.wait(), timeout=remaining)
+        except TimeoutError:
+            self.stopped_by = NOTHING_LEFT
+            return False
+        return True
+
+    async def _run(self) -> None:
+        while True:
+            if self._stop_reason is not None:
+                self.stopped_by = self.stopped_by or self._stop_reason
+                return
+            pending = self.queue.queued(self.PHASE)
+            if not pending:
+                if not await self._wait_for_batch():
+                    return
+                continue
+            self._idle.clear()
+            item = pending[0]
+            outcome: dict = {}
+            try:
+                await self._call(item.payload, self.deadline, should_stop=lambda: self._stop_reason,
+                                 outcome_out=outcome)
+            except TimeoutError:
+                self._count(outcome)
+                self.stopped_by = TIME_BUDGET
+                return
+            self._count(outcome)
+            self.batches += 1
+            stopped = outcome.get("stopped_by")
+            if stopped and stopped != LIMIT:
+                self.stopped_by = stopped
+                return
+            self.queue.retire(item, "reviewed")
+
+    def _count(self, outcome: dict) -> None:
+        self.reviewed += int(outcome.get("reviewed") or 0)
+        self.produced += int(outcome.get("produced") or 0)
+
+    def report(self) -> dict:
+        return {"background": self.background, "reviewed": self.reviewed,
+                "produced": self.produced, "batches": self.batches,
+                "stopped_by": self.stopped_by,
+                **({"error": self.error} if self.error else {})}
+
+
+class IdleReview(_ReviewJob):
+    """The capture review, taken up while the model sits idle before capture_review:
+    one "idle_review" item whose `not_before` is when the model will next have been
+    idle `idle_seconds`.
+
+    `review(captured, *, max_reviews, deadline, should_stop, outcome_out)` is one
+    review_captured_exchanges call over `captured` with everything else bound (shared
+    content groups, report_left=False). `captures()` returns the captures to review
+    now (the recrawl rounds extend it). `max_reviews` is the capture_review_limit and
+    `review_seconds` the capture_review_seconds (None: unbounded) this review shares
+    with the capture_review pass after it; `deadline` the investigation deadline."""
+    PHASE = "idle_review"
+
+    def __init__(self, review, captures, *, idle_seconds: float, max_reviews: int,
+                 deadline: float | None = None, review_seconds: float | None = None,
+                 activity=None, clock=time.monotonic, queue: RunQueue | None = None):
+        from harness import model_activity
+        super().__init__(review, deadline=deadline, clock=clock, queue=queue)
+        self._captures = captures
+        self.idle_seconds = float(idle_seconds)
+        self.max_reviews = int(max_reviews)
+        self.review_seconds = review_seconds
+        self.activity = activity if activity is not None else model_activity.ACTIVITY
+        self._owner = object()     # this review's model calls (a model_activity owner)
+        self._item: QueueItem | None = None
+        self._watch_from: float | None = None
+        self._exhausted_at: int | None = None   # the capture count when nothing was left
+        self.calls = 0
+        self.pauses = 0
+        self.busy_seconds = 0.0      # wall time spent inside review calls
+        self.first_review_at: float | None = None
+
+    def start(self) -> "IdleReview":
+        self._watch_from = self.clock()
+        self._item = self.queue.push(QueueItem(self.PHASE, "idle_review", "frontier"))
+        self._launch("capture-review-idle")
+        return self
+
+    async def drain(self, reason: str = REVIEW_PHASE) -> None:
+        await super().drain(reason)
+
+    def _retrieve(self, task) -> None:
+        self.activity.forget(self._owner)
+        super()._retrieve(task)
+
+    @property
+    def review_seconds_left(self) -> float | None:
+        if self.review_seconds is None:
+            return None
+        return max(0.0, self.review_seconds - self.busy_seconds)
+
+    def _idle_for(self) -> float:
+        return self.activity.idle_for(exclude=self._owner, since=self._watch_from)
+
+    def _should_stop(self) -> str | None:
+        """Asked before each capture: a drain, or anyone else using the model."""
+        if self._stop_reason is not None:
+            return self._stop_reason
+        if self._idle_for() < self.idle_seconds:
+            return MODEL_BUSY
+        return None
+
+    def _bound(self, now: float | None = None) -> tuple[float | None, str | None]:
+        """The deadline for a review call started at `now`, and the bound already spent."""
+        if self.reviewed >= self.max_reviews:
+            return None, LIMIT
+        now = self.clock() if now is None else now
+        deadline = self.deadline
+        left = self.review_seconds_left
+        if left is not None:
+            deadline = now + left if deadline is None else min(deadline, now + left)
+        if deadline is not None and deadline <= now:
+            return deadline, TIME_BUDGET
+        return deadline, None
+
+    async def _pause(self, seconds: float) -> None:
+        """Put the item's `not_before` `seconds` ahead (never past the deadline) and
+        sleep until then, or until drained."""
+        now = self.clock()
+        if self.deadline is not None:
+            seconds = min(seconds, self.deadline - now)
+        if seconds <= 0:
+            return
+        self._item.not_before = now + seconds
+        try:
+            await asyncio.wait_for(self._wake.wait(), timeout=seconds)
+        except TimeoutError:
+            pass
+
+    async def _run(self) -> None:
+        from harness import model_activity
+        with model_activity.owned_by(self._owner):
+            while True:
+                if self._stop_reason is not None:
+                    self.stopped_by = self._stop_reason
+                    return
+                _, spent = self._bound()
+                if spent:
+                    self.stopped_by = spent
+                    return
+                wait = self.idle_seconds - self._idle_for()
+                if wait > 0:   # the model is (or just was) working for someone else
+                    await self._pause(wait)
+                    continue
+                captured = list(self._captures() or [])
+                if self._exhausted_at is not None and len(captured) <= self._exhausted_at:
+                    # Nothing new since the frontier ran dry: look again later (a recrawl
+                    # round may add captures).
+                    await self._pause(max(self.idle_seconds, 1.0))
+                    continue
+                stopped = await self._review_once(captured)
+                if stopped is None:   # the frontier ran dry
+                    self._exhausted_at = len(captured)
+                elif stopped not in (MODEL_BUSY, LIMIT, TIME_BUDGET):
+                    self.stopped_by = stopped
+                    return
+                if self.stopped_by is not None:
+                    return
+                # MODEL_BUSY pauses inside _review_once; LIMIT/TIME_BUDGET: _bound() ends it.
+
+    async def _review_once(self, captured) -> str | None:
+        """One review call over `captured`. Returns its stop reason (None: the
+        frontier ran dry); sets stopped_by when a hard bound ended it."""
+        outcome: dict = {}
+        started = self.clock()
+        # The call's time bound, from the instant its busy time starts.
+        deadline, spent = self._bound(started)
+        if spent:
+            self.stopped_by = spent
+            return spent
+        if self.first_review_at is None:
+            self.first_review_at = started
+        try:
+            await self._call(captured, deadline, max_reviews=self.max_reviews - self.reviewed,
+                             should_stop=self._should_stop, outcome_out=outcome)
+        except TimeoutError:
+            self._count(outcome, started)
+            self.stopped_by = TIME_BUDGET
+            return TIME_BUDGET
+        self._count(outcome, started)
+        stopped = outcome.get("stopped_by")
+        if stopped == MODEL_BUSY:
+            self.pauses += 1
+            if not outcome.get("reviewed"):
+                await self._pause(self.idle_seconds)
+        return stopped
+
+    def _count(self, outcome: dict, started: float) -> None:
+        self.calls += 1
+        self.busy_seconds += max(0.0, self.clock() - started)
+        self.reviewed += int(outcome.get("reviewed") or 0)
+        self.produced += int(outcome.get("produced") or 0)
+
+    def report(self) -> dict:
+        return {"idle_seconds": self.idle_seconds, "reviewed": self.reviewed,
+                "produced": self.produced, "calls": self.calls, "pauses": self.pauses,
+                "busy_seconds": round(self.busy_seconds, 3),
+                "first_review_after_seconds": (
+                    None if self.first_review_at is None or self._watch_from is None
+                    else round(self.first_review_at - self._watch_from, 3)),
+                "stopped_by": self.stopped_by,
+                **({"error": self.error} if self.error else {})}
+
+
+def reaps_review_overlaps(fn):
+    """Decorate an async engagement so every review job started inside it is
+    cancelled and awaited when it returns, raises or is cancelled."""
+    @functools.wraps(fn)
+    async def wrapper(*args, **kwargs):
+        token = _LIVE.set([])
+        try:
+            return await fn(*args, **kwargs)
+        finally:
+            live = _LIVE.get() or []
+            _LIVE.reset(token)
+            for job in live:
+                await job.aclose()
+    return wrapper
