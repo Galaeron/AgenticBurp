@@ -213,7 +213,6 @@ class CoverageOut(_StageOutput):
     _coverage_rollover: Any = UNSET
     _coverage_trackers: Any = UNSET
     _drive_hooks: Any = UNSET
-    _held_cells: Any = UNSET
     _held_pass: Any = UNSET
     _prerequisite_blocks: Any = UNSET
     _requests_before_coverage: int | None = UNSET

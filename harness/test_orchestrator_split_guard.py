@@ -206,7 +206,7 @@ class DriverContractTests(unittest.TestCase):
         cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "ChainMixin")
         fn = next(n for n in cls.body if getattr(n, "name", "") == "investigate_engagement")
         self.assertEqual({ast.unparse(d) for d in fn.decorator_list},
-                         {"identity_headers.leased", "review_overlap.reaps_review_overlaps"})
+                         {"identity_headers.leased", "run_queue.reaps_review_overlaps"})
 
 
 class PatchTargetTests(unittest.TestCase):
