@@ -44,6 +44,7 @@ import re
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
+from harness import prompts
 from harness.principals import ANON, AuthzDecision, OwnershipFact
 
 log = logging.getLogger(__name__)
@@ -63,17 +64,7 @@ MAX_CANDIDATE_ROUTES = 50
 MAX_SAMPLES = 4
 MAX_AGENT_CALLS = 20
 
-ROUTE_CLASSIFIER_PROMPT = """You classify one HTTP route of a web application under test.
-You see the method, the route template ({id} marks an id segment) and the SHAPE of a JSON
-response (keys and value types, no values). Decide whether the route returns, to whoever
-calls it, an identifier of the CALLER'S OWN account or of an object the caller owns
-(e.g. "my profile", "my cart", "the order I just created").
-Answer JSON only:
-{"self_scoped": true|false, "kind": "account"|"own_object",
- "id_pointer": "<JSON pointer to that identifier, e.g. /data/id>",
- "collection": "<the path segment under which that object is addressed, e.g. users, baskets>"}
-Say self_scoped=false when unsure. Your answer is a hypothesis: the harness verifies it
-against the responses it observed before using it."""
+ROUTE_CLASSIFIER_PROMPT = prompts.section("self_ownership.md", "route_classifier")
 _EMAIL_KEYS = ("email", "umail", "mail")
 
 

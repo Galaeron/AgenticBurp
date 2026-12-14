@@ -111,14 +111,32 @@ class AgentFilesTests(unittest.TestCase):
 
     def test_no_template_placeholder_left_in_static_text(self):
         # Agent text and the shared rules are sent as-is; a {{...}} there would reach
-        # the model literally.
+        # the model literally. Only the sections their callers fill through
+        # prompts.render/render_section may hold placeholders.
+        templates = {("coordinator.md", "routing_user"), ("coordinator.md", "routing_cloud_user"),
+                     ("coordinator.md", "respin_user"), ("iterative_agent.md", "system")}
         for rel in PROMPT_FILES:
             rel = rel.removeprefix("harness/prompts/")
             if rel in ("user_prompt.md", "family_prompt.md"):
                 continue
             for name, text in prompts._sections(rel).items():
+                if (rel, name) in templates:
+                    continue
                 with self.subTest(file=rel, section=name):
                     self.assertEqual(prompts.placeholders(text), set())
+
+    def test_module_templates_name_exactly_what_their_callers_fill(self):
+        expected = {
+            ("coordinator.md", "routing_user"): {
+                "available_agents", "method", "url", "request_headers", "request_body",
+                "response_status", "response_headers", "response_block", "nonce"},
+            ("coordinator.md", "routing_cloud_user"): {"available_agents", "projection"},
+            ("coordinator.md", "respin_user"): {"available_agents", "already_tried", "projection"},
+            ("iterative_agent.md", "system"): {"specialty"},
+        }
+        for (rel, name), wanted in expected.items():
+            with self.subTest(file=rel, section=name):
+                self.assertEqual(prompts.placeholders(prompts.section(rel, name)), wanted)
 
     def test_control_golden_catches_a_one_byte_prompt_change(self):
         # The golden test must notice a change in a data file: alter one byte of one
