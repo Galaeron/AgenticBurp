@@ -325,6 +325,9 @@ finally: fixture.doCleanups()
         try:
             conn.execute("ALTER TABLE findings DROP COLUMN engagement_id")
             conn.execute("ALTER TABLE ledger_events DROP COLUMN engagement_id")
+            # A database from before these columns also predates versioned migrations
+            # (item 17): version 0, so the next connect re-runs the guarded adds.
+            conn.execute("DROP TABLE schema_version")
             conn.commit()
         finally:
             conn.close()

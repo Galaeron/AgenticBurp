@@ -171,6 +171,7 @@ def select_engagement_store(engagement_id: str) -> Path:
     Selecting never moves or deletes data: rows already in the legacy store stay
     there and load again once the legacy store is selected. The selected store's
     lock file stays open, so another process cannot close it meanwhile."""
+    _store.drain_deferred_writes()   # queued writes land in the store they were queued for
     legacy = _store.legacy_store_path()
     if engagement_id == "":
         _store._release_store_lock()
