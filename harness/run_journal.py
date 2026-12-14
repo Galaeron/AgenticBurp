@@ -109,7 +109,15 @@ class RunJournal:
         return _digest(self._withhold_credentials(json.dumps(record, sort_keys=True, default=str)))
 
     def put(self, unit: str, payload: dict) -> None:
-        """Write (or replace) one unit in a single short transaction."""
+        """Write (or replace) one unit in a single short transaction.
+
+        Item 19: announced on the one event stream (harness.events) with the unit key
+        only -- never the payload -- and written by this journal as the sink."""
+        from harness import events
+        events.emit("run_journal", "journal.unit", {"root_job_id": self.root_job_id, "unit": unit},
+                    sink=lambda _ev: self._put(unit, payload))
+
+    def _put(self, unit: str, payload: dict) -> None:
         text = self._withhold_credentials(json.dumps(payload, sort_keys=True, default=str))
         with closing(self._connect()) as conn, conn:
             conn.execute("INSERT OR REPLACE INTO run_units VALUES (?,?,?,?,?,?)",

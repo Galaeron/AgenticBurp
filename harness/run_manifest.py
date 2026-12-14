@@ -212,6 +212,17 @@ class RunManifest:
         self._persist(append_ledger=True)
 
     def _persist(self, *, append_ledger: bool) -> None:
+        # Item 19: the manifest stream goes through the one emitter (harness.events);
+        # the snapshot file and ledger.jsonl stay its sink, byte for byte.
+        from harness import events
+        events.emit("run_manifest", "manifest.snapshot",
+                    {"run_id": self.data.get("run_id"),
+                     "completion_status": self.data.get("completion_status"),
+                     "ledger": append_ledger},
+                    run_id=self.data.get("run_id") or "",
+                    sink=lambda _ev: self._write_snapshot(append_ledger=append_ledger))
+
+    def _write_snapshot(self, *, append_ledger: bool) -> None:
         self.output_dir.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".json.tmp")
         tmp.write_text(json.dumps(self.data, sort_keys=True, indent=2) + "\n", encoding="utf-8")
