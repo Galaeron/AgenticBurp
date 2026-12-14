@@ -33,8 +33,8 @@ from dataclasses import dataclass, field
 from typing import Any, Awaitable, Callable
 
 __all__ = ["FINAL_STEPS", "PHASES", "FinalPass", "FinalPassConfig", "QueueItem",
-           "RETRYABLE_STOPS", "RetryLedger", "RetryRounds", "RetryRoundsConfig", "RunQueue",
-           "drain_job", "finish_jobs", "is_settled", "round_budgets", "run_final_pass", "run_retry_rounds"]
+           "RETRYABLE_STOPS", "ReservedBudget", "RetryLedger", "RetryRounds", "RetryRoundsConfig", "RunQueue",
+           "drain_job", "finish_jobs", "is_settled", "reserve_requests", "round_budgets", "run_final_pass", "run_retry_rounds"]
 
 # The sliceable phases of the engagement, in run order (engagement.phase_slices).
 # `final_passes` is the time after the chain rounds: it is reserved, never gated.
@@ -136,10 +136,23 @@ class RunQueue:
         held = sum(n for p, n in self.request_reserves.items() if p != item.phase)
         return self.requests_spent + item.requests <= self.request_budget - held
 
+    def open_shares(self, cap_seconds: float | None) -> dict:
+        """Start a fresh fairness account (one per coverage drive) with `cap_seconds`
+        per share key (None: no cap). Returns the spent-seconds dict it keeps."""
+        self.share_cap_seconds = cap_seconds
+        self.share_spent = {}
+        return self.share_spent
+
+    def share_exhausted(self, share_key) -> bool:
+        """Whether `share_key` (an endpoint, check and maybe identity) used its share."""
+        return (share_key is not None and self.share_cap_seconds is not None
+                and self.share_spent.get(share_key, 0.0) >= self.share_cap_seconds)
+
+    def charge_share(self, share_key, seconds: float) -> None:
+        self.share_spent[share_key] = self.share_spent.get(share_key, 0.0) + seconds
+
     def _share_allowed(self, item: QueueItem) -> bool:
-        if item.share_key is None or self.share_cap_seconds is None:
-            return True
-        return self.share_spent.get(item.share_key, 0.0) < self.share_cap_seconds
+        return not self.share_exhausted(item.share_key)
 
     def runnable(self, item: QueueItem) -> bool:
         now = self.clock()
@@ -188,7 +201,7 @@ class RunQueue:
     def charge(self, item: QueueItem, *, seconds: float = 0.0, requests: int = 0) -> None:
         """Account what an item spent: its share bucket's time and the run's requests."""
         if item.share_key is not None:
-            self.share_spent[item.share_key] = self.share_spent.get(item.share_key, 0.0) + seconds
+            self.charge_share(item.share_key, seconds)
         self.requests_spent += max(0, int(requests))
 
     def release_requests(self, phase: str) -> int:
@@ -291,6 +304,78 @@ class RunQueue:
                 item.priority = priority
             moved += 1
         return moved
+
+
+# ------------------------------------------------------------------ request reserves at the send
+class ReservedBudget:
+    """The run's request ceiling with the queue's request reserves applied at every
+    send (diag 3: earlier stages spent the ceiling and the drive sent 0 of 32 legs).
+
+    It wraps the run's RequestBudget and becomes `run_context.budget`, which the
+    transport reads per send: while a phase's reserve is unreleased
+    (`RunQueue.request_reserves`), a reservation that would dip into it is denied
+    (and counted as denied); `RunQueue.release_requests(phase)` gives it back. With
+    nothing reserved it is a pass-through. Replaces RequestBudget.hold."""
+
+    def __init__(self, inner, queue: "RunQueue"):
+        import threading
+        self.inner, self.queue = inner, queue
+        self._denied = 0
+        self._lock = threading.Lock()
+
+    def _held(self) -> int:
+        return sum(self.queue.request_reserves.values())
+
+    def reserve(self, n: int = 1, label: str = "") -> bool:
+        with self._lock:
+            left = self.inner.remaining
+            if left is not None and n > left - self._held():
+                self._denied += n
+                return False
+            return (self.inner.reserve(n, label=label) if hasattr(self.inner, "by_label")
+                    else self.inner.reserve(n))
+
+    @property
+    def remaining(self):
+        left = self.inner.remaining
+        return None if left is None else max(0, left - self._held())
+
+    @property
+    def used(self):
+        return self.inner.used
+
+    @property
+    def by_label(self):
+        return self.inner.by_label
+
+    def state(self) -> dict:
+        out = dict(self.inner.state())
+        out["remaining"] = self.remaining
+        out["denied"] = out.get("denied", 0) + self._denied
+        out["exhausted"] = bool(out.get("exhausted")) or (
+            out.get("max_requests") is not None and out["denied"] > 0)
+        return out
+
+    def __getattr__(self, name):
+        return getattr(self.inner, name)
+
+
+def reserve_requests(queue: "RunQueue", run_context, phase: str, n: int):
+    """Hold `n` of the run's unspent requests for `phase` (clamped to what is left;
+    0 for an unbounded or absent budget) and route the run's sends through a
+    ReservedBudget. Returns (held, the budget to use)."""
+    budget = getattr(run_context, "budget", None)
+    if n <= 0 or budget is None or getattr(budget, "remaining", None) is None:
+        return 0, budget
+    held = min(int(n), int(budget.remaining))
+    queue.request_reserves[phase] = queue.request_reserves.get(phase, 0) + held
+    wrapped = budget if isinstance(budget, ReservedBudget) else ReservedBudget(budget, queue)
+    try:
+        run_context.budget = wrapped
+    except Exception:   # a stand-in run object that takes no budget: reserve nothing
+        queue.request_reserves.pop(phase, None)
+        return 0, budget
+    return held, wrapped
 
 
 # ------------------------------------------------------------------ retry rounds

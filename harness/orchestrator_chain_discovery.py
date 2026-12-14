@@ -51,6 +51,7 @@ class ChainDiscoveryMixin:
         disc.discovery_max_endpoints = max(0, int(disc.discovery_max_endpoints or 0))
         # Crawl loop (all off by default): per-principal crawls, route feedback with
         # re-crawl rounds, and per-phase time-slices of the deadline above.
+        from harness import run_queue
         from harness.run_queue import RunQueue
         from harness.route_feed import RecrawlConfig, RouteFeed, endpoint_route_keys
         # The run's one work queue (harness/run_queue.py): the phase slices here, the
@@ -64,9 +65,9 @@ class ChainDiscoveryMixin:
         disc._budget_left = _budget_left
         disc._recrawl_cfg = RecrawlConfig.from_config(self.config)
         disc._per_principal = bool((self.config.get("engagement") or {}).get("crawl_per_principal", False))
-        disc._run_budget = getattr(args.run_context or _run_context_mod.current_run_context(), "budget", None)
-        disc._coverage_hold = (disc._run_budget.hold(self.coverage_request_reserve)
-                             if self.coverage_request_reserve > 0 and hasattr(disc._run_budget, "hold") else 0)
+        disc._coverage_hold, disc._run_budget = run_queue.reserve_requests(
+            disc._queue, args.run_context or _run_context_mod.current_run_context(), "coverage",
+            self.coverage_request_reserve)
         # E9: observation only. Each `phases.begin(...)` below closes the previous
         # phase and opens the next; nothing is reordered or skipped by it.
         disc._instr = RunInstrumentation(self, args.run_context or _run_context_mod.current_run_context(),
@@ -193,7 +194,6 @@ class ChainDiscoveryMixin:
                 "summary_out": disc._review_summary}
         # engagement.retry_rounds / engagement.final_pass (off by default): the finish
         # stage's jobs on the run queue; their ledger records what every sweep settles.
-        from harness import run_queue
         (disc._retry_cfg, disc._retry_ledger, disc._retry_report, disc._final_cfg, disc._final_ledger,
          disc._final_report, disc._worklist_kwargs) = run_queue.finish_jobs(
             self.config, disc._investigation_deadline, disc._worklist_kwargs, disc._review_kwargs)

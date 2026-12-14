@@ -449,16 +449,19 @@ class StageReservationCaller(unittest.TestCase):
         self.assertFalse([e for e in result["errors"] if e.get("phase") == "chain_rounds"])
 
     def test_control_without_the_hold_earlier_stages_starve_coverage(self):
-        """Defect injection: the former budget had no hold; the reserve test sees it."""
+        """Defect injection: no request reserve on the run queue; the reserve test sees it."""
+        from harness import run_queue
         _, seen = self._investigate(
-            reserve=30, extra_patches=(patch.object(RequestBudget, "hold", return_value=0),))
+            reserve=30, extra_patches=(patch.object(run_queue, "reserve_requests",
+                                                    lambda q, run, phase, n: (0, run.budget)),))
         self.assertEqual(seen["used_by_worklist"], 100)
         self.assertEqual(seen["remaining_at_drive"], 0)
 
     def test_control_a_hold_never_released_leaves_coverage_nothing(self):
         """Defect injection: a reserve that is not released before the drive is lost."""
+        from harness import run_queue
         _, seen = self._investigate(
-            reserve=30, extra_patches=(patch.object(RequestBudget, "release_hold",
+            reserve=30, extra_patches=(patch.object(run_queue.RunQueue, "release_requests",
                                                     return_value=0),))
         self.assertEqual(seen["used_by_worklist"], 70)
         self.assertEqual(seen["remaining_at_drive"], 0)
