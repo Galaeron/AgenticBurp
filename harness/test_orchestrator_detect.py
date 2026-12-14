@@ -59,7 +59,7 @@ class _RoutingStubOllama:
             if self._fail_routing:
                 raise RuntimeError("simulated coordinator routing failure")
             return OllamaResult(
-                data={"dispatch": ["misconfig"], "reason": "plausible config surface"},
+                data={"dispatch": ["info_disclosure"], "reason": "plausible config surface"},
                 prompt_tokens=1, completion_tokens=1,
             )
         return OllamaResult(data={"findings": [], "components": []},

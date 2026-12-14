@@ -67,15 +67,14 @@ log = logging.getLogger("harness.agent_families")
 # own solo call (see `group_dispatched_agents`) -- it is never dropped.
 DEFAULT_FAMILIES: dict[str, list[str]] = {
     "injection": ["sqli", "nosql", "command_injection", "ssti", "xss", "xxe"],
-    "access_control": ["idor", "auth", "csrf", "oauth", "jwt", "race_condition"],
+    "access_control": ["idor", "csrf", "oauth", "jwt", "race_condition"],
     "server_side": ["ssrf", "deserialization", "http_request_smuggling",
                      "web_cache_poisoning", "open_redirect", "websocket"],
-    "config_headers": ["cors", "csp", "header_injection", "misconfig",
-                        "info_disclosure", "crypto"],
+    "config_headers": ["cors", "csp", "header_injection", "info_disclosure",
+                        "crypto"],
     "api_logic": ["api_security", "graphql", "business_logic",
-                  "business_logic_enhanced", "rate_limit", "ai_security"],
-    "recon_supply": ["recon", "subdomain_takeover", "supply_chain",
-                      "anomaly", "ai_llm", "file_upload"],
+                  "business_logic_enhanced", "ai_security"],
+    "recon_supply": ["recon", "subdomain_takeover", "ai_llm", "file_upload"],
 }
 
 

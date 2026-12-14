@@ -71,7 +71,7 @@ This is the core path. When the Burp extension sends an HTTP exchange to `POST /
 4. **Capture review** -- the model reviews the captured exchanges. Then chain rounds link findings and re-test with any leaked credential.
 5. **Coverage matrix** -- one row per endpoint and check (`coverage_tracker.py`). Optional legs fill in the cells nothing tested (`engagement.coverage_drive_legs`).
 6. **Server-error follow-up** (`server_errors.py`, `engagement.server_errors`) -- the transport records the 5xx answers to the run's own requests. It scans the first bodies on each route; it keeps only parameter names, never values. A stack trace or debug page becomes a confirmed `verbose_error_disclosure`. A database error answering suspect input becomes an `sql_injection` / `nosql_injection` lead, bound to the parameter when exactly one parameter carried suspect input. `max_lead_confirmations` leads go to that class's leg, using the route's captured template. The default is 0, because dispatching sends active traffic (`passive-only` forces it to 0). The result's `server_errors` key lists every route that answered 5xx and what each lead became.
-7. **Retry rounds** (`retry_rounds.py`, `engagement.retry_rounds`, off by default) -- when the run is time-boxed (`investigation_seconds`), the time left is spent instead of given back. Until `reserve_seconds` before the deadline, rounds re-sweep the nodes an earlier budget skipped, the probes that ended on a model error or ran out of steps, and the captures whose review failed (including a failed critique, whose findings would otherwise ship unreviewed). Each round grows the budgets. Afterwards the server-error pass runs again, and the coverage matrix is refreshed with what the rounds found. A late unconfirmed detection never overturns a leg's verdict; a late confirmation does outrank a leg's negative.
+7. **Retry rounds** (`retry_rounds.py`, `engagement.retry_rounds`, off by default) -- when the run is time-boxed (`investigation_seconds`), the time left is spent instead of given back. Until `reserve_seconds` before the deadline, rounds re-sweep the nodes an earlier budget skipped, the probes that ended on a model error or ran out of steps, and the captures whose review failed. Each round grows the budgets. Afterwards the server-error pass runs again, and the coverage matrix is refreshed with what the rounds found. A late unconfirmed detection never overturns a leg's verdict; a late confirmation does outrank a leg's negative.
 
 ### Evidence ledger
 
@@ -118,7 +118,7 @@ The harness and the Burp jar must be upgraded together: an older harness fails t
 
 ### Orchestrator (`harness/orchestrator.py`)
 
-Assembled from the mixins below. `__init__` constructs: `OllamaClient`, coordinator + critique LLM providers (local Ollama or optional remote), `Coordinator`, `AgentManager`, `AnalysisPipeline`, `FastPathSelector`, `ValidatorRegistry`, `EffortBudget`, GitHub Advisory + KEV + package registry clients, engagement policy, global throttle.
+Assembled from the mixins below. `__init__` constructs: `OllamaClient`, the coordinator LLM provider (local Ollama or optional remote), `Coordinator`, `AgentManager`, `AnalysisPipeline`, `FastPathSelector`, `ValidatorRegistry`, `EffortBudget`, GitHub Advisory + KEV + package registry clients, engagement policy, global throttle.
 
 | Mixin | Module | Key methods |
 |---|---|---|
@@ -131,18 +131,18 @@ Assembled from the mixins below. `__init__` constructs: `OllamaClient`, coordina
 
 The specialist agents are `BaseAgent` subclasses, each with a `name` attribute, discovered at runtime by `AgentPluginSystem` (file scan of the `agents/` directory). `BaseAgent` handles: prompt construction with exchange body truncation (preserves high-signal content like stack traces beyond the truncation point via regex), quarantine fencing (random-nonce boundaries to contain prompt injection from target responses), and structured finding extraction.
 
-The default routing mode dispatches each agent as an individual model call. An opt-in family routing mode (`coordinator.routing_mode: "families"`) groups them into the families below and issues one composed call per family:
+There are 31 specialist agents. The default routing mode (`coordinator.routing_mode: "families"`) groups the dispatched agents into the families below and issues one composed call per family; `"agents"` makes one model call per dispatched agent (kept as the ablation baseline):
 
 | Family | Members |
 |---|---|
 | injection | sqli, nosql, command_injection, ssti, xss, xxe |
-| access_control | idor, auth, csrf, oauth, jwt, race_condition |
+| access_control | idor, csrf, oauth, jwt, race_condition |
 | server_side | ssrf, deserialization, http_request_smuggling, web_cache_poisoning, open_redirect, websocket |
-| config_headers | cors, csp, header_injection, misconfig, info_disclosure, crypto |
-| api_logic | api_security, graphql, business_logic, business_logic_enhanced, rate_limit, ai_security |
-| recon_supply | recon, subdomain_takeover, supply_chain, anomaly, ai_llm, file_upload |
+| config_headers | cors, csp, header_injection, info_disclosure, crypto |
+| api_logic | api_security, graphql, business_logic, business_logic_enhanced, ai_security |
+| recon_supply | recon, subdomain_takeover, ai_llm, file_upload |
 
-Family routing ships OFF. Any agent not in a family falls back to a solo call.
+Any agent not in a family falls back to a solo call. The critique pass and the auth, misconfig, supply_chain, anomaly and rate_limit agents were removed on 2026-12-14 (item-13 ablation: no unique true positive); their vulnerability classes stay in the taxonomy, and the rate-limit, auth-sequence, verb-tamper and security-header checks still test them deterministically.
 
 ### Validators (`harness/validators/registry.py`)
 

@@ -139,11 +139,12 @@ _DEPRECATED_SECTIONS: dict[str, str] = {
     "critique": "the adversarial critique pass was removed (refactor batch I2: the "
                 "item-13 ablation measured it as no better, at +32% wall time)",
 }
-# Agents deleted in refactor batch I2 (no unique true positive in the item-13
-# ablation). An `agents.<name>` entry for one is ignored with a warning. Empty
-# until the agent modules themselves are deleted (I2 slice 2: auth, misconfig,
-# supply_chain, anomaly, rate_limit -- see the I2 HANDOFF).
-REMOVED_AGENTS: frozenset[str] = frozenset()
+# Agents deleted per the item-13 ablation (no unique true positive; removed in
+# refactor batch I3). An `agents.<name>` entry for one is ignored with a warning.
+# Their vulnerability CLASSES stay (categories, coverage, validators): only the
+# specialists are gone.
+REMOVED_AGENTS: frozenset[str] = frozenset(
+    {"auth", "misconfig", "supply_chain", "anomaly", "rate_limit"})
 # model_stage labels of removed passes, ignored with a warning in ollama.think.
 _REMOVED_STAGES: frozenset[str] = frozenset({"critique"})
 
@@ -160,8 +161,8 @@ def deprecation_warnings(cfg: dict) -> list[str]:
         removed = sorted(name for name in agents if name in REMOVED_AGENTS)
         if removed:
             out.append(f"agents.{{{', '.join(removed)}}}: deprecated and ignored -- these "
-                       "agents were removed in refactor batch I2 (no unique true positive in "
-                       "the item-13 ablation). Delete the entries from your local config.")
+                       "agents were removed (no unique true positive in "
+                       "the item-13 ablation, refactor batch I3). Delete the entries from your local config.")
     think = (cfg.get("ollama") or {}).get("think") if isinstance(cfg.get("ollama"), dict) else None
     if isinstance(think, (list, tuple)):
         stale = sorted({str(x).strip() for x in think} & _REMOVED_STAGES)

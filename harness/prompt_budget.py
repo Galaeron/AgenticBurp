@@ -222,7 +222,7 @@ possible finding findings report evidence confidence
 # "Express 4.17"): the shared CVE/components rule applies to such an exchange.
 _VERSION_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9_.+-]*[/@ ]v?\d+\.\d+")
 # Agents whose specialty is reporting components keep that rule regardless.
-_COMPONENT_AGENTS = frozenset({"supply_chain", "recon", "info_disclosure", "misconfig"})
+_COMPONENT_AGENTS = frozenset({"recon", "info_disclosure"})
 _RELEVANCE_BODY_CHARS = 20000
 
 # Shared-rule bullets that only apply to some agents/exchanges, by their opening

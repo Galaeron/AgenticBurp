@@ -140,7 +140,7 @@ prompt_budget:
 # calls, not independently per exchange. Separately constructed orchestrators
 # have separate managers; this is not a process-global/Ollama-wide ceiling.
 # Without a limit, a single exchange that
-# dispatches several agents (or the coordinator failing open to all 36 --
+# dispatches several agents (or the coordinator failing open to all 31 --
 # see orchestrator.py) fires every one of those inference requests
 # simultaneously. On a single consumer GPU this can exceed available
 # VRAM for concurrent KV-cache allocations: instead of running in
@@ -219,15 +219,14 @@ coordinator:
   # for comparison (the ablation's baseline variant uses it). Grouping via
   # harness/agent_families.py's DEFAULT_FAMILIES grouping:
   #   injection        -- sqli, nosql, command_injection, ssti, xss, xxe
-  #   access_control    -- idor, auth, csrf, oauth, jwt, race_condition
+  #   access_control    -- idor, csrf, oauth, jwt, race_condition
   #   server_side       -- ssrf, deserialization, http_request_smuggling,
   #                        web_cache_poisoning, open_redirect, websocket
-  #   config_headers    -- cors, csp, header_injection, misconfig,
-  #                        info_disclosure, crypto
+  #   config_headers    -- cors, csp, header_injection, info_disclosure,
+  #                        crypto
   #   api_logic         -- api_security, graphql, business_logic,
-  #                        business_logic_enhanced, rate_limit, ai_security
-  #   recon_supply      -- recon, subdomain_takeover, supply_chain, anomaly,
-  #                        ai_llm, file_upload
+  #                        business_logic_enhanced, ai_security
+  #   recon_supply      -- recon, subdomain_takeover, ai_llm, file_upload
   # A dispatched agent outside every family still runs its own solo call
   # (never dropped). NOT a safety flag (fewer model calls, no live traffic,
   # no wider scope) -- do not add to SafeDefaultGuardTests.SAFE_CHECKS.
@@ -743,18 +742,10 @@ agents:
     enabled: true
   ssrf:
     enabled: true
-  auth:
-    enabled: true
   # Added: rising per 2021-2025 bug bounty/CVE data (see README).
   business_logic:
     enabled: true
-  misconfig:
-    enabled: true
   ai_llm:
-    enabled: true
-  rate_limit:
-    enabled: true
-  supply_chain:
     enabled: true
 
 # Third-party lookups made by "passive" analysis (audit E19 / WL-11).
@@ -777,8 +768,8 @@ privacy:
   external_lookups: true
 
 # Deterministic lookup against GitHub's public Security Advisory
-# Database, used to resolve component candidates the supply_chain agent
-# extracts. This is the "known" half of "prefer a known-vulnerability
+# Database, used to resolve component candidates the specialist agents
+# extract. This is the "known" half of "prefer a known-vulnerability
 # match over having an LLM try to rediscover it": if a disclosed
 # advisory exists for a package name, this reports it directly with a
 # citable GHSA/CVE ID instead of relying on model recall (which can be

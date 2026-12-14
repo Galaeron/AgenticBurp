@@ -74,7 +74,7 @@ _PRIOR = "\n".join(f"- [xss] http://localhost/path{i}: reflected parameter q, fi
 # a record's original_chars and the prompt's "N more characters" marker refer to.
 _LARGE_PROMPT_BODY = len(security.redact_secrets_in_body(security.sanitized_exchange(_LARGE).response_body))
 # Agents named in the r3 evidence plus a spread of others; the 4096 test runs all.
-_NAMED = ("info_disclosure", "http_request_smuggling", "auth", "sqli", "idor", "cors")
+_NAMED = ("info_disclosure", "http_request_smuggling", "api_security", "sqli", "idor", "cors")
 
 # The marker each recorded part leaves in the prompt it was cut from.
 _PART_MARKERS = {
@@ -95,7 +95,7 @@ def _budget(num_ctx: int) -> prompt_budget.PromptBudget:
 
 
 def _agents(names=None) -> list[BaseAgent]:
-    """Instances of the agents that make a model call (AnomalyAgent overrides run)."""
+    """Instances of the agents that make a model call (an agent that overrides run is skipped)."""
     ps = get_plugin_system()
     out = []
     for name in (names or ps.list_agents()):

@@ -71,42 +71,6 @@
   "guide": "9dc0ed9f1bfe",
   "prompt": "e27fbf8eda2d"
  },
- "anomaly/specialty": {
-  "len": 1781,
-  "sha256": "f19b9b11d1760a761c6745a586e19ad4163db02fb55779eaa39ff6c31aff9f9b"
- },
- "anomaly/system": {
-  "len": 7116,
-  "sha256": "99b5bdc9be67c2e68839f441747776e24ecc879d35e60298e03cca899ea43221"
- },
- "anomaly/tactical_guide": {
-  "len": 616,
-  "sha256": "6e4e4e3ae660703732296035ccab00d40e97b261208845e2af438a24940c6391"
- },
- "anomaly/user/get_html": {
-  "len": 2080,
-  "sha256": "64e246ce833f186e97c9f56775259cc9e51a5035d1b62eb14a20941d0b9091e7"
- },
- "anomaly/user/get_html-noknowledge": {
-  "len": 1546,
-  "sha256": "d8ecc4c1bac4240ae0565bf16d16f644d32adb1ebd3f640f46cad787060fb1f6"
- },
- "anomaly/user/placeholder": {
-  "len": 2209,
-  "sha256": "7b502891f8272f3a92a1f1199b34b6ee5a46e6c9fb013048fd9ecf31196f0a74"
- },
- "anomaly/user/post_long": {
-  "len": 4375,
-  "sha256": "954537a70b150a54e41b5e9b5e7a9f225dfc7567b6bfecb990598e3a553d547c"
- },
- "anomaly/user/post_long+prior+fit": {
-  "len": 3931,
-  "sha256": "5acbb11706b0841d7eb0604f99782ab9753d1aa339d0a43b976acbbab7e80525"
- },
- "anomaly/versions": {
-  "guide": "6e4e4e3ae660",
-  "prompt": "99b5bdc9be67"
- },
  "api_security/specialty": {
   "len": 3733,
   "sha256": "3ebcb8f8c5378646a8da1476377ddc7a150a2d8c165998cdb7eafa9f9a169e0e"
@@ -142,42 +106,6 @@
  "api_security/versions": {
   "guide": "3833a8aff0ee",
   "prompt": "c071b73a38b8"
- },
- "auth/specialty": {
-  "len": 4253,
-  "sha256": "46d4d90a83f5e53c8538b22d31d71165b2435bd32267bce8d285864c50dfbe5a"
- },
- "auth/system": {
-  "len": 9624,
-  "sha256": "7fa48f3c9f26d29b6a8aae50a4ad9b8d63d311b0e36a29cb50618ffecb8ee041"
- },
- "auth/tactical_guide": {
-  "len": 652,
-  "sha256": "5a33e081156d29b2b3252c78ce5fa40e9122b88d2149cd1bf227006fe7d3b296"
- },
- "auth/user/get_html": {
-  "len": 2053,
-  "sha256": "ccbbee9c11348a7b29a8a4a01f4ee1a51e6902262663bc3522510883529357c2"
- },
- "auth/user/get_html-noknowledge": {
-  "len": 1546,
-  "sha256": "d8ecc4c1bac4240ae0565bf16d16f644d32adb1ebd3f640f46cad787060fb1f6"
- },
- "auth/user/placeholder": {
-  "len": 2182,
-  "sha256": "14e9228b4424c649a796c06581e7262f01bc25af5d74ebfe5cfc920af0f7876c"
- },
- "auth/user/post_long": {
-  "len": 4348,
-  "sha256": "e7cb1fc5d4a55fe22df52d0807a3375fd259c50a7328fb8866d32a6593c92214"
- },
- "auth/user/post_long+prior+fit": {
-  "len": 3904,
-  "sha256": "9b488933e4bd8f8ac45ad3231128252c882d8189fc140930a9815855bba0823d"
- },
- "auth/versions": {
-  "guide": "5a33e081156d",
-  "prompt": "7fa48f3c9f26"
  },
  "business_logic/specialty": {
   "len": 2137,
@@ -468,24 +396,24 @@
   "prompt": "7949b908506e"
  },
  "family/access_control/system": {
-  "len": 25976,
-  "sha256": "d4b24e43bfdf2cc3a19f80a66b07ddc4c262c88f009959010d31d89d6504b05a"
+  "len": 20977,
+  "sha256": "43ec5b3e09dbe5fff5ab3f88792f31c153e8406469a874e034711c7517bd2e3e"
  },
  "family/access_control/user/get_html": {
   "len": 3063,
-  "sha256": "a47aadfdc636bce9f5431b3b3938ce3b399f45f8991a74694f1376477e54f576"
+  "sha256": "649e8f26a4f1bfea457912747d083cf5e6bee7e42a8d8bdeef284baad27b783f"
  },
  "family/api_logic/system": {
-  "len": 25825,
-  "sha256": "0a392a6fc3473dded82e4775717c0a6b845076d725f55a632d81ee4563f92c12"
+  "len": 24358,
+  "sha256": "d70135a8bc179b0b44cbf49adc8c490e835a028af2ca2bf3fba0330dbc429783"
  },
  "family/api_logic/user/get_html": {
   "len": 3000,
   "sha256": "792e00cb427b070ed0dc0d0d2e262b6171a81a77f2adabeaead552a01b4ff4c0"
  },
  "family/config_headers/system": {
-  "len": 27967,
-  "sha256": "35ff696235e8ee2d154ee1d337cfe5bc256205eb3147b2323af79d2e2d95dac1"
+  "len": 24508,
+  "sha256": "612318c2b80f913a8901bfd07a14322f512eb9a8742a9f32377fef0697f2a399"
  },
  "family/config_headers/user/get_html": {
   "len": 3068,
@@ -500,12 +428,12 @@
   "sha256": "ab998d3ee1219593efdbaf990e4dccac93f6eddf07582b6b4e41c7c11d41e2f4"
  },
  "family/recon_supply/system": {
-  "len": 29211,
-  "sha256": "2bf1c55de3ccf3543a061c4d9756a61d1e534384557993ab4d5ed8b681b147bc"
+  "len": 22061,
+  "sha256": "146a5a130b9b784f872cab5178dc41d9756911a31d3d59e18724bb2abd23b726"
  },
  "family/recon_supply/user/get_html": {
-  "len": 3193,
-  "sha256": "a77f1556fc766e5d7958b8b3ff5746bb6e7f6c1d53e3668cff9b04735f862438"
+  "len": 3164,
+  "sha256": "3fb8022b86aab0e54fda89da972ee035355e79d4db71bf993c658cc45ba648f9"
  },
  "family/server_side/system": {
   "len": 30680,
@@ -767,42 +695,6 @@
   "guide": "cc7570ca0ebe",
   "prompt": "dd026d7de260"
  },
- "misconfig/specialty": {
-  "len": 2802,
-  "sha256": "7e427c4c9c55560f5cb0328658f052ce904bf9a128e4a629dd46fabbc61e3e0e"
- },
- "misconfig/system": {
-  "len": 8074,
-  "sha256": "af2d4e4b2d97255a37d9546dbfa2513663b0f96a3b910d4da964fd28215f92f5"
- },
- "misconfig/tactical_guide": {
-  "len": 553,
-  "sha256": "b7eea72a6066ecb5bcc866acd89d6340d65a86269874f7996edc8feb067858e6"
- },
- "misconfig/user/get_html": {
-  "len": 2041,
-  "sha256": "b06ae1d2d7320668aad06ce83fab39cf4fe2722657d278c2063a40ae87bde4f1"
- },
- "misconfig/user/get_html-noknowledge": {
-  "len": 1546,
-  "sha256": "d8ecc4c1bac4240ae0565bf16d16f644d32adb1ebd3f640f46cad787060fb1f6"
- },
- "misconfig/user/placeholder": {
-  "len": 2170,
-  "sha256": "fc82a20d8c13c61367fd33725cd53b7099a8532ea75e18e73cfc353d92c7e4b9"
- },
- "misconfig/user/post_long": {
-  "len": 4336,
-  "sha256": "7796d72049c25697ebc0bffad4915373c3e89939f67153eea402d663447c311b"
- },
- "misconfig/user/post_long+prior+fit": {
-  "len": 3892,
-  "sha256": "9cb8b1a955f2275736bf5cc9bc209c7a55ef0c8400fe7c0efba0b0df1fc032ba"
- },
- "misconfig/versions": {
-  "guide": "b7eea72a6066",
-  "prompt": "af2d4e4b2d97"
- },
  "nosql/specialty": {
   "len": 2213,
   "sha256": "7d5f3f2a1d574d5c5589ed264fa333ab87202956e76c7b1375af5df5a34c607c"
@@ -946,42 +838,6 @@
  "race_condition/versions": {
   "guide": "49b8a5075b27",
   "prompt": "62154a325ba4"
- },
- "rate_limit/specialty": {
-  "len": 804,
-  "sha256": "86b25d1874dcec9c1ba107631626395dbc908a19b0f6889f7a2e679e27cd2f85"
- },
- "rate_limit/system": {
-  "len": 6080,
-  "sha256": "592930e78322901dbe75c149288e4926283d4852dfa93a49c3722a11fc83984a"
- },
- "rate_limit/tactical_guide": {
-  "len": 557,
-  "sha256": "0bc10e42d3d0b3e0e56f1f65c359e21a83cd84123d1a4fdb4735253ad1e87f3a"
- },
- "rate_limit/user/get_html": {
-  "len": 2097,
-  "sha256": "5cafc201c7b4e2f5afc06da186da375e206af01f71a7c3f05ca2800468ffc258"
- },
- "rate_limit/user/get_html-noknowledge": {
-  "len": 1546,
-  "sha256": "d8ecc4c1bac4240ae0565bf16d16f644d32adb1ebd3f640f46cad787060fb1f6"
- },
- "rate_limit/user/placeholder": {
-  "len": 2226,
-  "sha256": "4f650630a66474626f81bcab271a652467bf129f379779e4e63964216e558d72"
- },
- "rate_limit/user/post_long": {
-  "len": 4392,
-  "sha256": "93a2de4c27bc63f2930a249913449f390dc7bf6030dd3f98829997a17da3d957"
- },
- "rate_limit/user/post_long+prior+fit": {
-  "len": 3948,
-  "sha256": "9967171a87e3eabf7b5407f3780c6496bdf45cc1d2ed4509a3ef7de156611a48"
- },
- "rate_limit/versions": {
-  "guide": "0bc10e42d3d0",
-  "prompt": "592930e78322"
  },
  "recon/specialty": {
   "len": 5611,
@@ -1162,42 +1018,6 @@
  "subdomain_takeover/versions": {
   "guide": "804592ec3816",
   "prompt": "a603192b9070"
- },
- "supply_chain/specialty": {
-  "len": 3905,
-  "sha256": "42275a76240007929fe292f100d10d9bdd02d54d9d92b12dac4d7f415877bc8f"
- },
- "supply_chain/system": {
-  "len": 9262,
-  "sha256": "27df51658be6cbe9d8142efcddb922082a3a6e124ad24e2091102e02569e11ea"
- },
- "supply_chain/tactical_guide": {
-  "len": 638,
-  "sha256": "d36d2cf679590706e07d861d88831a3a4dc78bf6bce2bd24ce8ff645b53e4655"
- },
- "supply_chain/user/get_html": {
-  "len": 2248,
-  "sha256": "4806593fa852ce63acb3f578e18564c48048d70c40d130e22b61bfdb45f085b8"
- },
- "supply_chain/user/get_html-noknowledge": {
-  "len": 1546,
-  "sha256": "d8ecc4c1bac4240ae0565bf16d16f644d32adb1ebd3f640f46cad787060fb1f6"
- },
- "supply_chain/user/placeholder": {
-  "len": 2377,
-  "sha256": "e238ac88f752a2a7bcdc4efcbbc317b88c6d8cbcce9021ff738febf1447a7810"
- },
- "supply_chain/user/post_long": {
-  "len": 4543,
-  "sha256": "74841e2f651eba7ec603d890348afa6fa84757030825a17de7fbd3b5f325bd46"
- },
- "supply_chain/user/post_long+prior+fit": {
-  "len": 4099,
-  "sha256": "865d11053745d69ff9c497b182ae9e375a5fc02d48677ded9cd92643352d94cb"
- },
- "supply_chain/versions": {
-  "guide": "d36d2cf67959",
-  "prompt": "27df51658be6"
  },
  "web_cache_poisoning/specialty": {
   "len": 3708,

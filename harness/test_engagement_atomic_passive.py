@@ -42,7 +42,7 @@ class ContextProvider(_InertStubOllama):
     async def chat_json_metered(self, model, system_prompt, user_prompt, temperature=0.1, seed=None):
         self.prompts.append(user_prompt)
         if "coordinator in a security-testing harness" in system_prompt:
-            return OllamaResult({"dispatch": ["misconfig"], "reason": "ordinary response metadata"}, 5, 5)
+            return OllamaResult({"dispatch": ["info_disclosure"], "reason": "ordinary response metadata"}, 5, 5)
         return OllamaResult({"findings": [{"vulnerability_class": "information_disclosure",
             "severity": "info", "confidence": 0.8, "summary": self.marker,
             "evidence": "ordinary captured metadata " + self.marker,
@@ -593,7 +593,7 @@ class PassiveAnalyzeSnapshotTests(unittest.IsolatedAsyncioTestCase):
             await self.orch.analyze(exchange, run_context=ctx, engagement_id="eng-A")
             self.assertGreater(len(provider.prompts), calls)
             calls = len(provider.prompts)
-            with patch.object(self.orch.agent_manager.agents["misconfig"], "_guide_version", return_value="guide-B"):
+            with patch.object(self.orch.agent_manager.agents["info_disclosure"], "_guide_version", return_value="guide-B"):
                 await self.orch.analyze(exchange, run_context=ctx, engagement_id="eng-A")
                 self.assertGreater(len(provider.prompts), calls)
             for changed in [exchange.model_copy(update={"analyst_note": "ordinary note-B"}),
@@ -713,7 +713,7 @@ class PassiveAnalyzeSnapshotTests(unittest.IsolatedAsyncioTestCase):
         provider = ContextProvider()
         self.orch = _build(provider)
         self.orch.config.setdefault("runs", {})["hypothesis_cache"] = {"enabled": True}
-        tags = ["misconfig", "external", "knowledge", "ordinary"]
+        tags = ["info_disclosure", "external", "knowledge", "ordinary"]
         for partition, marker in [("", "LEGACY_GLOBAL_PRIVATE_MARKER"),
                                   ("eng-A", "OWNED_BUT_UNATTRIBUTED_MARKER"),
                                   ("eng-B", "FOREIGN_PRIVATE_MARKER")]:
@@ -745,7 +745,7 @@ class PassiveAnalyzeSnapshotTests(unittest.IsolatedAsyncioTestCase):
     async def test_legacy_direct_passive_also_excludes_external_knowledge(self):
         provider = ContextProvider()
         self.orch = _build(provider)
-        store.save_knowledge_note(["ordinary", "external", "knowledge", "misconfig"],
+        store.save_knowledge_note(["ordinary", "external", "knowledge", "info_disclosure"],
                                   "ordinary external knowledge LEGACY_SECRET_MARKER")
         await self.orch.analyze(HttpExchange(url="http://run-summary.test/ordinary/external/knowledge",
                                             method="GET", response_status=200, response_body="ok"))

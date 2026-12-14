@@ -50,13 +50,11 @@ class DeprecatedConfigStartsTests(unittest.TestCase):
         text = "\n".join(loaded.warnings)
         self.assertEqual(sum(w.startswith("critique:") for w in loaded.warnings), 1)
         agent_warnings = [w for w in loaded.warnings if w.startswith("agents.{")]
-        if _REMOVED:  # I2 slice 2 fills REMOVED_AGENTS when it deletes the agents
-            self.assertEqual(len(agent_warnings), 1, text)
-            for name in set(_REMOVED) & set(_OLD_LOCAL["agents"]):
-                self.assertIn(name, agent_warnings[0])
-            self.assertNotIn("sqli", agent_warnings[0])
-        else:
-            self.assertEqual(agent_warnings, [])
+        self.assertEqual(_REMOVED, ["anomaly", "auth", "misconfig", "rate_limit", "supply_chain"])
+        self.assertEqual(len(agent_warnings), 1, text)
+        for name in set(_REMOVED) & set(_OLD_LOCAL["agents"]):
+            self.assertIn(name, agent_warnings[0])
+        self.assertNotIn("sqli", agent_warnings[0])
         self.assertIn("ollama.think lists removed model stage(s) ['critique']", text)
 
     def test_negative_control_an_unknown_section_is_still_an_error(self):
