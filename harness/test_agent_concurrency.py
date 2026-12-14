@@ -38,7 +38,8 @@ class ConcurrencyTrackingAgentManager:
 def make_manager(max_parallel_agents=None, num_agents=6):
     config = {
         "ollama": {"base_url": "http://localhost:11434"},
-        "coordinator": {"model": "llama3.1:8b"},
+        # Per-agent routing: one run_agent_async per agent is what is counted.
+        "coordinator": {"model": "llama3.1:8b", "routing_mode": "agents"},
         "agent_defaults": {"model": "gemma2:9b"},
         "agents": {},
     }
@@ -140,7 +141,7 @@ class TestOrchestratorConcurrencyCaller(unittest.TestCase):
         with open(Path(__file__).resolve().parent / "config.yaml", encoding="utf-8") as stream:
             config = yaml.safe_load(stream) or {}
         config.setdefault("concurrency", {})["max_parallel_agents"] = 2
-        config.setdefault("critique", {})["enabled"] = False
+        config.setdefault("coordinator", {})["routing_mode"] = "agents"  # counts per-agent calls
         config.setdefault("validators", {})["active_enabled"] = False
         config.setdefault("autonomous_discovery", {})["enabled"] = False
         config.setdefault("github_advisories", {})["enabled"] = False

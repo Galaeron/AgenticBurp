@@ -51,10 +51,13 @@ class ChainDiscoveryMixin:
         disc.discovery_max_endpoints = max(0, int(disc.discovery_max_endpoints or 0))
         # Crawl loop (all off by default): per-principal crawls, route feedback with
         # re-crawl rounds, and per-phase time-slices of the deadline above.
-        from harness.phase_schedule import PhaseSchedule
+        from harness import run_queue
+        from harness.run_queue import RunQueue
         from harness.route_feed import RecrawlConfig, RouteFeed, endpoint_route_keys
-        disc._schedule = PhaseSchedule.from_config(self.config, disc._investigation_deadline,
-                                                 clock=time.monotonic)
+        # The run's one work queue (harness/run_queue.py): the phase slices here, the
+        # retry rounds and the final pass in the finish stage.
+        disc._queue = RunQueue.from_config(self.config, disc._investigation_deadline,
+                                           clock=time.monotonic)
 
         def _budget_left(deadline):
             """R11-4: a phase's wall-time budget, for phase_timings (None: unbounded)."""
@@ -62,9 +65,9 @@ class ChainDiscoveryMixin:
         disc._budget_left = _budget_left
         disc._recrawl_cfg = RecrawlConfig.from_config(self.config)
         disc._per_principal = bool((self.config.get("engagement") or {}).get("crawl_per_principal", False))
-        disc._run_budget = getattr(args.run_context or _run_context_mod.current_run_context(), "budget", None)
-        disc._coverage_hold = (disc._run_budget.hold(self.coverage_request_reserve)
-                             if self.coverage_request_reserve > 0 and hasattr(disc._run_budget, "hold") else 0)
+        disc._coverage_hold, disc._run_budget = run_queue.reserve_requests(
+            disc._queue, args.run_context or _run_context_mod.current_run_context(), "coverage",
+            self.coverage_request_reserve)
         # E9: observation only. Each `phases.begin(...)` below closes the previous
         # phase and opens the next; nothing is reordered or skipped by it.
         disc._instr = RunInstrumentation(self, args.run_context or _run_context_mod.current_run_context(),
@@ -189,31 +192,11 @@ class ChainDiscoveryMixin:
                 "on_review": lambda key, payload: _journal_put(f"review:{key}", payload),
                 "journal_key": disc._journal.exchange_key,
                 "summary_out": disc._review_summary}
-        # engagement.retry_rounds (off by default): record what every sweep and review
-        # settles, so the time left after the coverage drive goes to the work they left.
-        from harness import retry_rounds
-        disc._retry_cfg = retry_rounds.RetryRoundsConfig.from_config(self.config)
-        disc._retry_ledger = None
-        disc._retry_report: dict = {"enabled": False}
-        if disc._retry_cfg.enabled and disc._investigation_deadline is None:
-            disc._retry_report = {"enabled": True, "rounds": [], "stopped_by": "no_deadline"}
-        elif disc._retry_cfg.enabled:
-            disc._retry_ledger = retry_rounds.RetryLedger()
-            disc._worklist_kwargs = disc._retry_ledger.wire(disc._worklist_kwargs)
-            disc._review_kwargs["model_failed"] = disc._retry_ledger.review_failed
-        # R11-4 engagement.final_pass (off by default): before finalise, the time left
-        # goes to the budget-skipped worklist nodes, the drive legs never attempted and
-        # the replays the per-endpoint share held (harness/final_pass.py). It needs the
-        # retry ledger's record of what each sweep settled; it shares the retry rounds'.
-        from harness import final_pass as _final_pass_mod
-        disc._final_cfg = _final_pass_mod.FinalPassConfig.from_config(self.config)
-        disc._final_ledger = disc._retry_ledger
-        disc._final_report: dict = {"enabled": False}
-        if disc._final_cfg.enabled and disc._investigation_deadline is None:
-            disc._final_report = {"enabled": True, "steps": [], "stopped_by": "no_deadline"}
-        elif disc._final_cfg.enabled and disc._final_ledger is None:
-            disc._final_ledger = retry_rounds.RetryLedger()
-            disc._worklist_kwargs = disc._final_ledger.wire(disc._worklist_kwargs)
+        # engagement.retry_rounds / engagement.final_pass (off by default): the finish
+        # stage's jobs on the run queue; their ledger records what every sweep settles.
+        (disc._retry_cfg, disc._retry_ledger, disc._retry_report, disc._final_cfg, disc._final_ledger,
+         disc._final_report, disc._worklist_kwargs) = run_queue.finish_jobs(
+            self.config, disc._investigation_deadline, disc._worklist_kwargs, disc._review_kwargs)
         # The shape-driven legs one sweep may attempt: by default no count bound when
         # the run is time-boxed (its deadline bounds them), else 24.
         disc._max_precondition_legs = worklist_investigator.resolve_precondition_legs(

@@ -523,8 +523,7 @@ class TestCacheOperations(unittest.TestCase):
         ex_hyp = HttpExchange(url="https://example.com/hyp", method="GET",
                               request_body="", response_status=200, response_body="ok")
         self.cache.put_hypothesis(ex_hyp, dispatch=[], reason="", reports=[],
-                                  stage_outcomes=[], findings_reviewed=0,
-                                  findings_rejected=0, model="test-model",
+                                  stage_outcomes=[], model="test-model",
                                   prompt_versions={}, config_fingerprint="fp")
 
         # Both tables populated; size() spans both; the hypothesis is retrievable.

@@ -188,7 +188,6 @@ class TestOrchestratorWiring(unittest.TestCase):
             cfg = yaml.safe_load(f) or {}
         cfg.setdefault("concurrency", {})["max_parallel_agents"] = 1
         cfg.setdefault("coordinator", {})["cloud_primary"] = False
-        cfg.setdefault("critique", {})["enabled"] = False
         validators = cfg.setdefault("validators", {})
         validators["active_enabled"] = False
         validators["allow_mutating_replay"] = False
@@ -205,11 +204,11 @@ class TestOrchestratorWiring(unittest.TestCase):
 
         class _StubOllama:
             async def chat_json(self, model, system_prompt, user_prompt, temperature=0.1):
-                return {"dispatch": ["misconfig"], "reason": "generic shape"}
+                return {"dispatch": ["info_disclosure"], "reason": "generic shape"}
 
             async def chat_json_metered(self, model, system_prompt, user_prompt, temperature=0.1):
                 return OllamaResult(
-                    data={"dispatch": ["misconfig"], "reason": "generic shape"},
+                    data={"dispatch": ["info_disclosure"], "reason": "generic shape"},
                     prompt_tokens=1, completion_tokens=1)
 
         orch = Orchestrator(cfg)
@@ -243,11 +242,11 @@ class TestOrchestratorWiring(unittest.TestCase):
             {}, self._bland_exchange("https://a.example.com/api/orders/42"))
         pattern_memory.record_pattern("idor", sig, path=self._pm_path)
 
-        # A DIFFERENT host, the same bland shape -- fast_path has no signal
-        # for it, and the stubbed coordinator would only pick "misconfig".
+        # A DIFFERENT host, the same bland shape. Routing picks api_security
+        # from the /api/ path (fast_path); pattern memory only ever adds.
         resp = self._asyncio.run(self.orch.analyze(
             self._bland_exchange("https://b.example.com/api/orders/999"), bypass_cache=True))
-        self.assertIn("misconfig", resp.dispatched_agents)  # the coordinator's own pick, untouched
+        self.assertIn("api_security", resp.dispatched_agents)  # routing's own pick, untouched
         self.assertIn("idor", resp.dispatched_agents)        # ADDED by pattern_memory
 
     def test_no_pattern_memory_entry_never_adds_anything(self):

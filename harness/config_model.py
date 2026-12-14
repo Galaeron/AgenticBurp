@@ -23,6 +23,11 @@ Open maps (keys chosen by the operator) are typed per value: `agents.<name>`,
 `engagement.phase_slices.<phase>`, `authz.*.<host>`, and validator sections that
 config.yaml does not ship (`validators.<name>`: `enabled`/`timeout` are typed,
 validator-specific keys are accepted until each validator declares its own).
+
+Removed features (refactor batch I2): a `critique:` section, an `agents.<name>`
+entry for a deleted agent, and a `critique` label in `ollama.think` still parse,
+so an existing config.local.yaml or run kit keeps starting. Each is ignored and
+named in one startup warning (LoadedConfig.warnings, logged by the server).
 """
 from __future__ import annotations
 
@@ -102,9 +107,9 @@ _OPTIONAL_KEYS: dict[str, Any] = {
     "transport.http2": StrictBool,
     "ollama.num_ctx": StrictInt,
     "ollama.seed": StrictInt,
-    "ollama.think": StrictBool | StrictStr,
+    # true/false or a list of model_stage labels (ollama_client_wire.parse_think_setting).
+    "ollama.think": StrictBool | list[StrictStr],
     "coordinator.provider": StrictStr,
-    "critique.provider": StrictStr,
     "engagement.driver_max_requests": StrictInt,
     "engagement.browser_bindings": list[_Mapping],
     "engagement.declared_workflows": list[Any],
@@ -126,6 +131,52 @@ _OPEN_SECTIONS: dict[str, Any] = {
 _EXTENSIBLE_SECTIONS: dict[str, Any] = {
     "validators": _ValidatorSection,
 }
+
+
+# Sections removed from config.yaml whose old keys are accepted, ignored and
+# warned about: section -> why it went.
+_DEPRECATED_SECTIONS: dict[str, str] = {
+    "critique": "the adversarial critique pass was removed (refactor batch I2: the "
+                "item-13 ablation measured it as no better, at +32% wall time)",
+}
+# Agents deleted per the item-13 ablation (no unique true positive; removed in
+# refactor batch I3). An `agents.<name>` entry for one is ignored with a warning.
+# Their vulnerability CLASSES stay (categories, coverage, validators): only the
+# specialists are gone.
+REMOVED_AGENTS: frozenset[str] = frozenset(
+    {"auth", "misconfig", "supply_chain", "anomaly", "rate_limit"})
+# model_stage labels of removed passes, ignored with a warning in ollama.think.
+_REMOVED_STAGES: frozenset[str] = frozenset({"critique"})
+
+
+def deprecation_warnings(cfg: dict) -> list[str]:
+    """One warning per removed feature that `cfg` still configures."""
+    out = []
+    for section, why in _DEPRECATED_SECTIONS.items():
+        if section in cfg:
+            out.append(f"{section}: deprecated and ignored -- {why}. "
+                       f"Delete the `{section}:` section from your local config.")
+    agents = cfg.get("agents")
+    if isinstance(agents, dict):
+        removed = sorted(name for name in agents if name in REMOVED_AGENTS)
+        if removed:
+            out.append(f"agents.{{{', '.join(removed)}}}: deprecated and ignored -- these "
+                       "agents were removed (no unique true positive in "
+                       "the item-13 ablation, refactor batch I3). Delete the entries from your local config.")
+    think = (cfg.get("ollama") or {}).get("think") if isinstance(cfg.get("ollama"), dict) else None
+    if isinstance(think, (list, tuple)):
+        stale = sorted({str(x).strip() for x in think} & _REMOVED_STAGES)
+        if stale:
+            out.append(f"ollama.think lists removed model stage(s) {stale}: ignored, no call "
+                       "runs under that label any more.")
+    return out
+
+
+def _without_deprecated(cfg: dict) -> dict:
+    """`cfg` minus the removed sections (a shallow copy; `cfg` is not changed)."""
+    if not any(section in cfg for section in _DEPRECATED_SECTIONS):
+        return cfg
+    return {k: v for k, v in cfg.items() if k not in _DEPRECATED_SECTIONS}
 
 
 def _leaf_type(path: str, value: Any) -> Any:
@@ -227,7 +278,7 @@ def parse_config(cfg: dict, *, config_path: Path | None = None) -> BaseModel:
     if not isinstance(cfg, dict):
         raise ConfigError([f"the config must be a mapping, got {type(cfg).__name__}"])
     try:
-        typed = config_model(config_path).model_validate(cfg)
+        typed = config_model(config_path).model_validate(_without_deprecated(cfg))
     except ValidationError as e:
         raise ConfigError(_problems(e)) from None
     from harness import config_schema
@@ -291,13 +342,16 @@ def load_config(config_path: Path | None = None,
             explicit = config_schema.flatten_explicit_keys(local)
             deep_merge(cfg, copy.deepcopy(local))
             used_local = local_path
+    deprecated = deprecation_warnings(cfg)
+    for section in _DEPRECATED_SECTIONS:
+        cfg.pop(section, None)  # ignored: no consumer reads a removed section
     try:
         typed = parse_config(cfg, config_path=config_path)
     except ConfigError as e:
         source = (f"config ({config_path.name} merged with {local_path.name})" if used_local
                   else f"config ({config_path.name})")
         raise ConfigError(e.problems, source=source) from None
-    warnings = tuple(config_schema.validate_config(cfg).warnings)
+    warnings = tuple(deprecated) + tuple(config_schema.validate_config(cfg).warnings)
     return LoadedConfig(data=cfg, typed=typed, explicit_keys=frozenset(explicit),
                         warnings=warnings, fingerprint=config_schema.config_fingerprint(cfg),
                         local_path=used_local)

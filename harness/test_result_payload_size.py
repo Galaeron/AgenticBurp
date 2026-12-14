@@ -224,7 +224,6 @@ _BIG_BODY = "<html>" + "inventory-row;" * 400 + "</html>"
 def _config() -> dict:
     cfg = yaml.safe_load((Path(__file__).resolve().parent / "config.yaml").read_text(encoding="utf-8")) or {}
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
-    cfg.setdefault("critique", {})["enabled"] = False
     cfg.setdefault("validators", {})["active_enabled"] = False
     cfg.setdefault("iterative_agent", {})["enabled"] = False
     eng = cfg.setdefault("engagement", {})

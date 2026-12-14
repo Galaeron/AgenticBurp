@@ -12,6 +12,7 @@ from harness.orchestrator_chain_stages import (
 )
 from harness.coverage_model import derive_input_cases_from_template
 from harness.models import HttpExchange
+from harness.run_queue import QueueItem
 from harness.orchestrator_chain_support import _CAPTURE_INPUT_LOCATIONS, _unbuilt
 from harness.orchestrator_helpers import coverage_confirmation_finding, log
 from harness.validators.injection_targets import REQUEST_LEVEL_INPUTS, case_target
@@ -38,20 +39,21 @@ class ChainCoverageMixin:
         if disc._coverage_hold:
             if wl._overlap is not None:   # the reserve is the drive's: the review stops here
                 await wl._overlap.drain("coverage request reserve")
-            disc._run_budget.release_hold()
+            disc._queue.release_requests("coverage")
         # R11-4 engagement.coverage_drive_rollover (off by default): the drive also gets
-        # the time the last sliced phase left unused (PhaseSchedule.rollover), up to
-        # the investigation deadline. r11's chain rounds used 0.4 s of a 3 h slice
+        # the time the last sliced phase left unused (RunQueue.rollover); the drive's end
+        # is the queue's stop time for the coverage phase, clamped to the investigation
+        # deadline when it took a rollover. r11's chain rounds used 0.4 s of a 3 h slice
         # while the drive stopped at its own 5 h with 283 legs not attempted. The
         # per-endpoint check share stays a share of coverage_drive_seconds.
         cov._coverage_rollover = 0.0
-        if (self.coverage_drive_seconds > 0
-                and (self.config.get("engagement") or {}).get("coverage_drive_rollover", False)):
-            cov._coverage_rollover = disc._schedule.rollover()
-        cov._coverage_deadline = (time.monotonic() + self.coverage_drive_seconds + cov._coverage_rollover
-                                 if self.coverage_drive_seconds > 0 else None)
-        if cov._coverage_rollover and disc._investigation_deadline is not None:
-            cov._coverage_deadline = min(cov._coverage_deadline, disc._investigation_deadline)
+        cov._coverage_deadline = None
+        if self.coverage_drive_seconds > 0:
+            if (self.config.get("engagement") or {}).get("coverage_drive_rollover", False):
+                cov._coverage_rollover = disc._queue.rollover()
+            cov._coverage_deadline = disc._queue.stop_phase_at(
+                "coverage", time.monotonic() + self.coverage_drive_seconds + cov._coverage_rollover,
+                clamp=bool(cov._coverage_rollover))
         disc._instr.phases.set_budget("coverage_drive", disc._budget_left(cov._coverage_deadline))
         cov.coverage: dict = {}
         # The driven tracker, kept so retry rounds' findings can be recorded into it
@@ -59,10 +61,11 @@ class ChainCoverageMixin:
         cov._coverage_trackers: list = []
         cov._prerequisite_blocks: dict = {}   # (endpoint, identity) -> grouped entry (E5b)
         # R11-4: what the final pass needs to go on with the drive -- its leg callable,
-        # its mode, the replays the per-endpoint share held, and the share ledger.
+        # its mode and the share ledger. The replays the per-endpoint share held are
+        # "held_replay" items on the run queue (one per cell); `_held_pass` is the one
+        # the final pass is replaying now.
         cov._drive_hooks: dict = {}
-        cov._held_cells: dict = {}            # cell key -> the held replays of that cell
-        cov._held_pass: dict = {"active": False, "stop_at": None}
+        cov._held_pass: dict = {"cell": None, "entry": None, "stop_at": None}
         try:
             from harness import coverage_tracker
             # E7: a caller's checkpoint wins; otherwise the journal's, when an earlier attempt
@@ -320,7 +323,8 @@ class ChainCoverageMixin:
                 _share = float(getattr(self, "coverage_endpoint_check_share", 0.0) or 0.0)
                 _endpoint_check_cap = (self.coverage_drive_seconds * _share
                                        if self.coverage_drive_seconds > 0 and _share > 0 else None)
-                _endpoint_check_spent: dict = {}
+                # The share is the run queue's fairness cap (RunQueue.share_cap_seconds).
+                _endpoint_check_spent = disc._queue.open_shares(_endpoint_check_cap)
                 _endpoint_check_capped: dict = {}
                 _PER_IDENTITY_SHARE = frozenset({"cross_identity", "idor_read"})
 
@@ -463,7 +467,7 @@ class ChainCoverageMixin:
                     # of the replays that ran, so the final pass sends only it.
                     cell_key = (identity, ep_key, check.id,
                                 case_key.coord_id() if case_key is not None else None)
-                    held_entry = cov._held_cells.get(cell_key) if cov._held_pass["active"] else None
+                    held_entry = cov._held_pass["entry"] if cov._held_pass["cell"] == cell_key else None
                     if held_entry is not None:
                         outcomes = list(held_entry["prior"])
                     held_nodes: set = set()
@@ -491,8 +495,7 @@ class ChainCoverageMixin:
                                 check.confirmation, "skipped", check.vulnerability_class,
                                 summary=f"no capture of this identity carries {case_key.label()}, "
                                         "so this leg cannot test it on its own; nothing was sent")))
-                        elif ((_endpoint_check_cap is not None
-                               and _endpoint_check_spent.get(share_key, 0.0) >= _endpoint_check_cap)
+                        elif (disc._queue.share_exhausted(share_key)
                               or (held_entry is not None
                                   and time.monotonic() >= cov._held_pass["stop_at"])):
                             # A started replay always finishes; only the next one waits.
@@ -515,19 +518,15 @@ class ChainCoverageMixin:
                                     identity, method, path, check, case_key, node,
                                     remainder_only=remainder_only))
                             finally:
-                                _endpoint_check_spent[share_key] = (
-                                    _endpoint_check_spent.get(share_key, 0.0)
-                                    + time.monotonic() - started)
+                                disc._queue.charge_share(share_key, time.monotonic() - started)
                     # R11-4: remember the held replays for the final pass (or forget
                     # them once it ran them all, or a capture of the cell confirmed).
+                    disc._queue.discard("held_replay", repr(cell_key))
                     if held_back and not any(r is not None and r.confirmed for r in outcomes):
-                        cov._held_cells[cell_key] = {
-                            "identity": identity, "method": method, "path": path, "check": check,
-                            "case_key": case_key, "remainder_only": remainder_only,
-                            "share_key": share_key, "prior": list(outcomes),
-                            "nodes": held_nodes, "replays": len(held_back)}
-                    else:
-                        cov._held_cells.pop(cell_key, None)
+                        disc._queue.push(QueueItem("coverage", "held_replay", repr(cell_key), share_key=share_key, payload={
+                            "cell": cell_key, "identity": identity, "method": method, "path": path,
+                            "check": check, "case_key": case_key, "remainder_only": remainder_only,
+                            "prior": list(outcomes), "nodes": held_nodes, "replays": len(held_back)}))
                     # A replay the time share held back leaves the cell open, unless
                     # another capture of it already confirmed (that proof was recorded).
                     if not any(r is not None and r.confirmed for r in outcomes):

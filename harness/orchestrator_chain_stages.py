@@ -104,7 +104,7 @@ class DiscoveryOut(_StageOutput):
     _errors: list = UNSET
     _instr: Any = UNSET                        # instrumentation.RunInstrumentation
     _exec_registry: Any = UNSET
-    _schedule: Any = UNSET                     # stage reservations of the run's request budget
+    _queue: Any = UNSET                        # the run's work queue (harness/run_queue.py)
     _run_budget: Any = UNSET
     _budget_left: Callable = UNSET
     _investigation_deadline: float | None = UNSET
@@ -213,7 +213,6 @@ class CoverageOut(_StageOutput):
     _coverage_rollover: Any = UNSET
     _coverage_trackers: Any = UNSET
     _drive_hooks: Any = UNSET
-    _held_cells: Any = UNSET
     _held_pass: Any = UNSET
     _prerequisite_blocks: Any = UNSET
     _requests_before_coverage: int | None = UNSET

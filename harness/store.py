@@ -1,13 +1,15 @@
 """harness.store: the SQLite state store, as a facade over its repository modules (ARC-9).
 
 Callers keep importing from here: every store name (functions, classes, constants, and the
-private helpers tests patch) is bound on this module. The code lives in nine repositories:
+private helpers tests patch) is bound on this module. The code lives in eleven repositories:
 
-    store_schema        connection, DDL and migrations (one init path, fixed order)
+    store_schema        connection, DDL and the event-loop guard
+    store_migrations    the numbered schema migrations and their runner (schema_version)
+    store_writer        the write-behind queue for evidence written from the event loop
     store_layout        OPS-5 engagement store selection; engagement/principal context
     store_findings      findings, fingerprints, suppressions, issue merges
     store_observations  I02-C exchange observations
-    store_plans         test plans, submissions, plane/plan dispatch, SC-12 work items
+    store_plans         test plans, submissions, plane/plan dispatch
     store_proofs        proof records and the content-addressed evidence blobs
     store_ledger        ledger_events plus the ARC-13 ledger_chain side table
     store_engagement    engagement snapshots, knowledge, coverage, identities, I16 declarations
@@ -26,6 +28,7 @@ import contextvars
 import os
 import sys
 import threading
+import types
 from pathlib import Path
 
 # ---------------------------------------------------------------------------
@@ -56,6 +59,19 @@ _CONNECT_STATS = {"connects": 0, "initialisations": 0, "skipped_initialisations"
                   "connect_ms": 0.0, "init_ms": 0.0, "max_connect_ms": 0.0}
 _SAVE_ENGAGEMENT_STATS = {"calls": 0, "bytes": 0, "ms": 0.0, "max_bytes": 0, "max_ms": 0.0}
 _ENGAGEMENT_WRITE = threading.local()   # bytes of the snapshot _write_engagement just stored
+# Item 17: a store connection opened on a thread that is running an asyncio event loop
+# blocks every coroutine of that loop for the length of the SQLite call. The guard in
+# store_schema._connect checks it: "" off (production), "raise" (tests), "record"
+# (append the call stack to _LOOP_GUARD_HITS, to survey a code path).
+_LOOP_GUARD = os.environ.get("HARNESS_STORE_LOOP_GUARD", "")
+_LOOP_GUARD_HITS: list = []
+# Item 17 write-behind (store_writer): the single store writer thread, created on first
+# use; the database a deferred write captured, set on the writer thread while it runs.
+_WRITE_BEHIND = None
+_WRITE_BEHIND_LOCK = threading.Lock()
+_DB_OVERRIDE = threading.local()
+_DEFERRED_WRITE_STATS = {"queued": 0, "failed": 0}
+_LOOP_WAITERS: dict = {}   # event loop -> {"pending", "active"}: see store_writer._hold_loop_open
 # ARC-13: blobs stored under the "flag" policy that the redactors would still change.
 _UNREDACTED_BLOB_FLAGS = 0
 
@@ -69,9 +85,18 @@ from harness.store_schema import (  # noqa: E402
     _DECLARATIONS_VERSION, _DECLARATIONS_SCHEMA, _FINDING_INPUTS_VERSION, _FINDING_INPUTS_SCHEMA,
     _PLAN_DISPATCH_VERSION, _PLAN_DISPATCH_SCHEMA, _PLANE_DISPATCH_VERSION, _PLANE_DISPATCH_SCHEMA,
     _LEDGER_SCHEMA, _LEDGER_CHAIN_VERSION, _LEDGER_CHAIN_SCHEMA, _EVIDENCE_BLOB_SCHEMA,
-    _PRINCIPAL_SCHEMA, _ISSUE_MERGE_SCHEMA, _WORK_ITEM_SCHEMA, _OBSERVATION_SCHEMA,
+    _PRINCIPAL_SCHEMA, _ISSUE_MERGE_SCHEMA, _OBSERVATION_SCHEMA,
     _CONNECT_MAX_ATTEMPTS, _CONNECT_RETRY_BASE_SLEEP, _db_identity, timing_snapshot, _connect,
-    _connect_counted, _initialise_connection, _PROOF_COLUMNS, _PROOF_SELECT, _open_read_only,
+    _connect_counted, _initialise_connection, StoreCallOnEventLoop, _check_loop_guard, _PROOF_COLUMNS, _PROOF_SELECT, _open_read_only,
+)
+from harness.store_writer import (  # noqa: E402
+    _WRITER_THREAD_NAME, on_event_loop, _db_path, _writer, _run_deferred, defer_write, _hold_loop_open,
+    _loop_waiter, drain_deferred_writes, write_or_defer,
+)
+from harness.store_migrations import (  # noqa: E402
+    StoreSchemaTooNew, _VERSION_TABLE, _run_script, _m1_baseline, _ENGAGEMENT_PARTS_SCHEMA,
+    _m2_engagement_parts, _m3_drop_work_items, _MIGRATIONS, LATEST_SCHEMA_VERSION, _CREATE_TABLE, _INLINE_TABLES,
+    expected_tables, schema_version, _refuse_newer, _missing_tables, migrate,
 )
 from harness.store_layout import (  # noqa: E402
     ENGAGEMENT_ENV_VAR, _ENGAGEMENTS_DIRNAME, _EXPORTS_DIRNAME, _ENGAGEMENT_DB_NAME,
@@ -106,13 +131,10 @@ from harness.store_plans import (  # noqa: E402
     _CONTENT_REFUSAL_MESSAGES, _submission_content_refusal, persist_validation_submission,
     _PLANE_DISPATCHABLE_STATUSES, PLANE_REFUSAL_REASONS, _nonce_digest, issue_plane_dispatch,
     persist_plane_submission, record_plan_dispatch, mark_plan_not_dispatchable, plan_dispatch_notes,
-    _WORK_ITEM_COLUMNS, _WORK_ITEM_BUDGET_STATUSES, _work_item_row_to_dict, _begin_immediate,
-    enqueue_work_item, get_work_item, list_work_items, reclaim_expired_leases, lease_next_work_item,
-    complete_work_item, fail_work_item, engagement_budget_reserved,
 )
 from harness.store_proofs import (  # noqa: E402
     persist_proof_record, _proof_row_to_dict, proofs_for_case, best_proof_for_case,
-    EVIDENCE_BLOB_UNREDACTED_POLICY, UnredactedEvidenceError, evidence_blob_redaction_status,
+    EVIDENCE_BLOB_UNREDACTED_POLICY, UnredactedEvidenceError, evidence_blob_redaction_status, _insert_evidence_blob,
     put_evidence_blob, iter_evidence_blobs, get_evidence_blob, evidence_blob_resolves,
     proofs_for_run,
 )
@@ -121,7 +143,8 @@ from harness.store_ledger import (  # noqa: E402
     ledger_events_for, ledger_events_for_many,
 )
 from harness.store_engagement import (  # noqa: E402
-    EngagementRevisionConflict, _read_engagement, _write_engagement, save_engagement,
+    EngagementRevisionConflict, _SPLIT_KEYS, _engagement_rows, _read_engagement_parts,
+    _write_engagement_parts, _read_engagement, _write_engagement, save_engagement,
     load_engagement, mutate_engagement, save_knowledge_note, list_knowledge_notes,
     is_chain_already_detected, mark_chain_detected, _NO_ACTIVE_VALIDATOR, set_coverage_override,
     clear_coverage_override, coverage_report, save_identity, list_identities, get_identity,
@@ -134,6 +157,22 @@ from harness.store_maintenance import (  # noqa: E402
     _ledger_blob_hashes, wipe_engagement, list_engagement_stores, close_engagement,
     engagement_retention_days, expired_engagement_stores, apply_engagement_retention,
 )
+
+
+
+class _StoreModule(types.ModuleType):
+    """Item 17: pointing the store at another database (`store._DB_PATH = path`,
+    patch.object, select_engagement_store) first waits for the writes queued
+    against the current one (store_writer), so none lands after the switch --
+    in a file a test is about to delete, or a store being closed."""
+
+    def __setattr__(self, name, value):
+        if name == "_DB_PATH" and "drain_deferred_writes" in self.__dict__:
+            self.drain_deferred_writes()
+        super().__setattr__(name, value)
+
+
+sys.modules[__name__].__class__ = _StoreModule
 
 # OPS-5: a store named in the environment is selected at import. If that fails, Python drops
 # this module from sys.modules but the repositories stay loaded, bound to it; forget them too,

@@ -55,7 +55,7 @@ class AgentManager:
         # config_schema._VALID_ROUTING_MODES; read here defensively (falls
         # back to "agents") so a config assembled ad hoc in a test/caller
         # that skips validate_config() still gets the safe default.
-        self.routing_mode = (config.get("coordinator", {}) or {}).get("routing_mode", "agents")
+        self.routing_mode = (config.get("coordinator", {}) or {}).get("routing_mode", "families")
 
         # Bound how many agents run concurrently against Ollama through THIS
         # AgentManager instance.  The application orchestrator owns one manager,
@@ -311,12 +311,11 @@ class AgentManager:
                                   max_body_chars: int = 6000, prior_context: str = "",
                                   effort_budget=None) -> list:
         """
-        Run multiple agents on an exchange. Dispatches to the per-agent path
-        (today's behavior, one model call per agent) unless
-        `coordinator.routing_mode == "families"`, in which case dispatched
+        Run multiple agents on an exchange. With `coordinator.routing_mode`
+        "families" (the default since refactor batch I2) dispatched
         agents that belong to a `harness.agent_families.DEFAULT_FAMILIES`
         family are collapsed into one composed model call per routed family
-        (AR-1). Either way, agent SELECTION (`agent_names`, produced by
+        (AR-1); "agents" runs one model call per agent. Either way, agent SELECTION (`agent_names`, produced by
         `_choose_agents`/dispatch upstream) is untouched -- only the number
         of model calls the dispatched set produces changes. Return shape
         (list of AgentReport) is identical in both modes.
@@ -340,7 +339,7 @@ class AgentManager:
     async def _run_multiple_agents_default(self, agent_names: list[str], exchange,
                                            max_body_chars: int = 6000,
                                            prior_context: str = "", effort_budget=None) -> list:
-        """Unchanged pre-AR-1 behavior: one model call per dispatched agent,
+        """routing_mode "agents": one model call per dispatched agent,
         bounded by `concurrency.max_parallel_agents` in config (see __init__)
         so a large dispatch doesn't fire every agent's inference request at
         once and exhaust GPU memory. The bound is manager-scoped and therefore

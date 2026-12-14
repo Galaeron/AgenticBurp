@@ -1,8 +1,8 @@
 """Multi-provider / BYO-LLM abstraction (P1.1).
 
-Ollama stays the default for everything. This lets the COORDINATOR and
-CRITIQUE roles optionally point at a stronger remote model per config,
-while the 36 specialist agents always stay on local Ollama (unchanged --
+Ollama stays the default for everything. This lets the COORDINATOR role
+optionally point at a stronger remote model per config, while the
+specialist agents always stay on local Ollama (unchanged --
 nothing here touches `agent_manager`/`base_agent`). There is no silent
 provider switch: a remote provider is only ever constructed when the
 config explicitly names it AND the matching API-key environment variable
@@ -12,8 +12,8 @@ a specific remote model and got local qwen3:8b without being told).
 
 `Provider.chat_json` is the one abstraction method, matching
 `OllamaClient.chat_json_metered`'s real signature and return type
-(`OllamaResult`) since that is what every existing caller (coordinator.py,
-critique's client) actually calls. `OllamaProvider` also answers to
+(`OllamaResult`) since that is what every existing caller (coordinator.py)
+actually calls. `OllamaProvider` also answers to
 `.chat_json_metered(...)` (an alias), so it is a drop-in replacement for
 `self.ollama` at every existing call site with ZERO call-site edits.
 """
@@ -32,7 +32,7 @@ log = logging.getLogger("harness.llm_provider")
 class Provider(Protocol):
     """One method: send a system/user prompt pair to a model, get JSON back
     plus real token usage. Every provider (local or remote) implements
-    exactly this, so a caller (coordinator.py, critique) never branches on
+    exactly this, so a caller (coordinator.py) never branches on
     which provider it holds."""
 
     async def chat_json(
@@ -69,7 +69,7 @@ class OllamaProvider:
             model, system_prompt, user_prompt, temperature=temperature, **options)
 
     # Back-compat alias: every existing caller (coordinator.py's three call
-    # sites, critique) calls `.chat_json_metered(...)` on what used to be a
+    # sites) calls `.chat_json_metered(...)` on what used to be a
     # bare OllamaClient. Aliasing means this class is a drop-in replacement
     # with no call-site edits required.
     chat_json_metered = chat_json
@@ -107,7 +107,7 @@ def provider_diagnostics(role_config: dict) -> dict:
 
 
 def build_provider(role_config: dict, *, ollama_client: OllamaClient) -> Provider:
-    """Build the Provider for one role (coordinator or critique) from its own
+    """Build the Provider for one role (the coordinator) from its own
     config block, e.g. `config.get("coordinator", {})`.
 
     - No `provider` key, or `provider: ollama` (the default): OllamaProvider

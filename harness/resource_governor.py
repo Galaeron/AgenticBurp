@@ -220,17 +220,15 @@ class AllocationPlan:
 def estimate_round_cost(
     ledger: "EffortLedger",
     avg_agents_per_round: float = 1.0,
-    critique_fraction: float = 0.4,
 ) -> int:
-    """Estimated token cost of ONE retry round (dispatch + its share of
-    critique), calibrated from the ledger's real observed averages when
-    available (falls back to effort.py's labeled priors otherwise). One round =
-    `avg_agents_per_round` agent dispatches plus a `critique_fraction` share of a
-    critique pass."""
+    """Estimated token cost of ONE retry round (its agent dispatches),
+    calibrated from the ledger's real observed averages when available (falls
+    back to effort.py's labeled priors otherwise). One round =
+    `avg_agents_per_round` agent dispatches. (It used to add a share of a
+    critique pass; batch I2 removed the critique.)"""
     from harness.effort import CallKind
     agent = ledger.average_tokens(CallKind.AGENT_DISPATCH)
-    critique = ledger.average_tokens(CallKind.CRITIQUE)
-    return int(avg_agents_per_round * agent + critique_fraction * critique)
+    return int(avg_agents_per_round * agent)
 
 
 def _full_cost(policy: VulnBudgetPolicy, round_cost: int) -> int:

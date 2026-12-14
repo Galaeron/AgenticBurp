@@ -2,7 +2,8 @@
 
 Seven modules had no production importer. Six of them (execution_planes, report_share,
 provider_trace, mcp_adapter, fix_verifier, rag_retriever) were deleted as dead code
-(refactor item 14, 2026-12-13); `work_queue` stays for a planned wiring. Each listed
+(refactor item 14, 2026-12-13); `work_queue` went with refactor item 6 (2026-12-14: the
+run scheduler is the in-memory harness/run_queue.py). Each listed
 module that is still not imported by production code must say so: an `EXPERIMENTAL = True` constant and an "EXPERIMENTAL" line in its
 docstring. Wiring one in later (then it has an importer) or deleting it are owner
 decisions; this test only makes sure the state is stated, not hidden.
@@ -18,9 +19,11 @@ import unittest
 
 import harness
 
-ARC10_MODULES = ("work_queue",)
+ARC10_MODULES: tuple = ()
 DELETED_MODULES = ("execution_planes", "report_share", "provider_trace",
-                   "mcp_adapter", "fix_verifier", "rag_retriever")
+                   "mcp_adapter", "fix_verifier", "rag_retriever", "work_queue")
+# A marked library module, for the controls (no such module is left on disk).
+_MARKED = '"""EXPERIMENTAL -- not enforced. No production code imports this module."""\nEXPERIMENTAL = True\n'
 
 _ROOT = os.path.dirname(os.path.abspath(harness.__file__))
 
@@ -140,16 +143,14 @@ class ExperimentalMarkerTests(unittest.TestCase):
     # ---- negative controls ----
     def test_control_an_unmarked_library_module_fails(self):
         """A module with no importer and no marker is reported (the pre-fix state)."""
-        with open(os.path.join(_ROOT, "work_queue.py"), encoding="utf-8") as f:
-            text = f.read()
+        text = _MARKED
         stripped = text.replace("EXPERIMENTAL = True", "").replace("EXPERIMENTAL", "")
         self.assertEqual(sorted(marker_problems("work_queue", source=stripped)),
                          ["the docstring has no EXPERIMENTAL header",
                           "there is no module-level EXPERIMENTAL = True"])
 
     def test_control_half_a_marker_fails(self):
-        with open(os.path.join(_ROOT, "work_queue.py"), encoding="utf-8") as f:
-            text = f.read()
+        text = _MARKED
         no_const = text.replace("EXPERIMENTAL = True", "")
         self.assertEqual(marker_problems("work_queue", source=no_const),
                          ["there is no module-level EXPERIMENTAL = True"])

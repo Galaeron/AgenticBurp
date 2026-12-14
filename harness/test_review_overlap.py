@@ -1,4 +1,4 @@
-"""The capture review runs beside the request-bound phases (harness/review_overlap.py).
+"""The capture review runs beside the request-bound phases (harness/run_queue.py).
 
 Caller level: a real Orchestrator.investigate_engagement against an owned loopback
 app, with the real review_captured_exchanges and analyze pipeline and only the model
@@ -44,8 +44,8 @@ from harness.engagement import EngagementState
 from harness.models import HttpExchange
 from harness.ollama_client import OllamaResult
 from harness.orchestrator import Orchestrator
-from harness import review_overlap
-from harness.review_overlap import ReviewOverlap
+from harness import run_queue
+from harness.run_queue import ReviewOverlap
 from harness.role_crawl import RoleSession
 from harness.run_context import RunContext
 from harness.run_journal import RunJournal
@@ -155,7 +155,6 @@ def _config(engagement: dict) -> dict:
     with open(_HARNESS / "config.yaml") as f:
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
-    cfg.setdefault("critique", {})["enabled"] = False
     for k in ("autonomous_discovery", "github_advisories", "kev_check",
               "package_registry_checks"):
         cfg.setdefault(k, {})["enabled"] = False
@@ -511,7 +510,7 @@ class ReviewOverlapDefaultTest(unittest.TestCase):
         self.assertEqual(_calls_during(facts["model_calls"], window), 0)
 
     def test_without_a_model_the_review_runs_inline(self):
-        with patch("harness.review_overlap.review_uses_model", return_value=False):
+        with patch("harness.run_queue.review_uses_model", return_value=False):
             result, _ = _Run(dict(SLICED)).run()
         self.assertIsNone(result["crawl_loop"]["review_overlap"])
 
@@ -581,16 +580,16 @@ class ReviewLoopCancelTests(unittest.TestCase):
 
 class ReviewOverlapUnitTests(unittest.TestCase):
     def test_the_switch_defaults_on_and_turns_off(self):
-        self.assertTrue(review_overlap.enabled({}))
-        self.assertTrue(review_overlap.enabled({"engagement": {}}))
-        self.assertFalse(review_overlap.enabled({"engagement": {"review_overlap": False}}))
+        self.assertTrue(run_queue.review_overlap_enabled({}))
+        self.assertTrue(run_queue.review_overlap_enabled({"engagement": {}}))
+        self.assertFalse(run_queue.review_overlap_enabled({"engagement": {"review_overlap": False}}))
 
     def test_only_a_review_with_a_model_agent_is_model_bound(self):
         def orch(agents):
             return SimpleNamespace(agent_manager=SimpleNamespace(get_enabled_agents=lambda: agents))
-        self.assertTrue(review_overlap.review_uses_model(orch(["sqli"])))
-        self.assertFalse(review_overlap.review_uses_model(orch([])))
-        self.assertFalse(review_overlap.review_uses_model(SimpleNamespace()))
+        self.assertTrue(run_queue.review_uses_model(orch(["sqli"])))
+        self.assertFalse(run_queue.review_uses_model(orch([])))
+        self.assertFalse(run_queue.review_uses_model(SimpleNamespace()))
 
     def _overlap(self, orch, seen, stats, deadline):
         async def review(captured, **bounds):

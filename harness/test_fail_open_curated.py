@@ -12,8 +12,8 @@ from harness.coordinator import Coordinator, _curated_fallback, fail_open_stats
 from harness.models import HttpExchange
 from harness.ollama_client import OllamaResult
 
-_AGENTS = ["sqli", "xss", "idor", "misconfig", "info_disclosure", "business_logic",
-           "auth", "recon", "supply_chain", "ssrf", "xxe", "jwt", "csrf", "crypto"]
+_AGENTS = ["sqli", "xss", "idor", "info_disclosure", "business_logic", "api_security",
+           "recon", "ssrf", "xxe", "jwt", "csrf", "crypto"]
 
 
 class _StubOllama:
@@ -44,7 +44,7 @@ class FailOpenModeTests(unittest.TestCase):
         agents, reason = asyncio.run(c.choose_agents(_ex(), list(_AGENTS)))
         self.assertLess(len(agents), len(_AGENTS), "curated fallback must be smaller than all")
         self.assertTrue(set(agents).issubset(set(_AGENTS)))
-        for core in ("idor", "misconfig", "business_logic"):
+        for core in ("idor", "info_disclosure", "business_logic", "api_security"):
             self.assertIn(core, agents, f"curated fallback dropped high-value core {core!r}")
 
     def test_curated_mode_on_coordinator_error(self):

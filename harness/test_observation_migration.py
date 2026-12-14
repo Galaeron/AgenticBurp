@@ -30,7 +30,12 @@ _NEW_OBJECTS = {"exchange_observations", "observation_attributions",
                 "idx_exchange_observations_scope", "idx_exchange_observations_endpoint",
                 "proof_identity", "engagement_declarations", "finding_inputs",
                 "plan_dispatch_notes", "proof_evidence_source", "plane_dispatches",
-                "ledger_chain", "idx_ledger_chain_seq"}
+                "ledger_chain", "idx_ledger_chain_seq",
+                # Item 17: the migration version table and the engagement snapshot parts
+                # (their own tests: test_store_migrations).
+                "schema_version", "engagement_parts"}
+# Item 17: migration 3 drops SC-12's unused work_items queue, which this fixture still has.
+_MIGRATED_AWAY = {"work_items", "idx_work_items_lease"}
 _NEW_MARKERS = sorted([repr(("observation-schema", "1")), repr(("proof-identity-schema", "1")),
                        repr(("engagement-declarations-schema", "1")), repr(("finding-inputs-schema", "1")),
                        repr(("plan-dispatch-schema", "1")), repr(("plane-dispatch-schema", "1")),
@@ -45,7 +50,7 @@ def _schema(conn: sqlite3.Connection) -> dict[str, str]:
 
 def _legacy_identity(conn: sqlite3.Connection) -> dict:
     """Legacy schema text, every legacy row and the fingerprint-version pragma."""
-    schema = {n: s for n, s in _schema(conn).items() if n not in _NEW_OBJECTS}
+    schema = {n: s for n, s in _schema(conn).items() if n not in _NEW_OBJECTS | _MIGRATED_AWAY}
     rows = {name: sorted(map(repr, conn.execute(f'SELECT * FROM "{name}"')))
             for name, sql in schema.items() if sql.lstrip().upper().startswith("CREATE TABLE")}
     return {"schema": schema, "rows": rows,
@@ -160,6 +165,8 @@ class ObservationMigrationTests(unittest.TestCase):
             conn.execute("DROP TABLE proof_evidence_source")
             conn.execute("DROP TABLE plane_dispatches")
             conn.execute("DROP TABLE ledger_chain")
+            conn.execute("DROP TABLE schema_version")
+            conn.execute("DROP TABLE engagement_parts")
             conn.execute("DELETE FROM state_metadata WHERE name IN ('observation-schema', 'proof-identity-schema', "
                          "'engagement-declarations-schema', 'finding-inputs-schema', 'plan-dispatch-schema', "
                          "'plane-dispatch-schema', 'ledger-chain-schema')")

@@ -39,22 +39,21 @@ STAGES = {  # method -> (module, own output variable, own output class)
 # The engagement modules under the size limit.
 SIZE_MODULES = sorted(
     [p.name for p in HARNESS.glob("orchestrator_chain*.py")]
-    + ["worklist_investigator.py", "engagement_builder.py", "work_queue.py"])
+    + ["worklist_investigator.py", "engagement_builder.py", "run_queue.py"])
 # 80 lines: the 90th percentile of these modules' functions is under 40 and the median 13;
 # above 80 sat only the pre-split stage bodies and a few drivers.
 MAX_LINES = 80
 # "module.py:qualname" -> current length. May only shrink; delete an entry once it fits.
 RATCHET = {
-    "orchestrator_chain_coverage.py:ChainCoverageMixin._engagement_stage_coverage": 591,
+    "orchestrator_chain_coverage.py:ChainCoverageMixin._engagement_stage_coverage": 589,
     "orchestrator_chain_legs.py:ChainLegsMixin._engagement_stage_legs": 480,
-    "orchestrator_chain_finish.py:ChainFinishMixin._engagement_stage_finish": 476,
     "worklist_investigator.py:investigate_worklist": 419,
     "orchestrator_chain_worklist.py:ChainWorklistMixin._engagement_stage_worklist": 376,
-    "orchestrator_chain_discovery.py:ChainDiscoveryMixin._engagement_stage_discovery": 299,
+    "orchestrator_chain_discovery.py:ChainDiscoveryMixin._engagement_stage_discovery": 282,
     "engagement_builder.py:build_engagement": 234,
     "orchestrator_chain_worklist.py:ChainWorklistMixin._engagement_stage_rounds": 215,
     "orchestrator_chain_legs.py:ChainLegsMixin._engagement_stage_legs._confirm": 179,
-    "orchestrator_chain_coverage.py:ChainCoverageMixin._engagement_stage_coverage._run_leg_core": 134,
+    "orchestrator_chain_coverage.py:ChainCoverageMixin._engagement_stage_coverage._run_leg_core": 129,
     "orchestrator_chain_coverage.py:ChainCoverageMixin._engagement_stage_coverage._run_captured_leg": 105,
     "orchestrator_chain.py:ChainMixin._auto_escalate": 94,
     "engagement_builder.py:feature_crawl_captures": 84,

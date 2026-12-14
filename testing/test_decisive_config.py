@@ -22,7 +22,6 @@ def _valid_cfg():
         "ollama": {"seed": 1337},
         "coordinator": {"temperature": 0, "seed": 1337},
         "agent_defaults": {"temperature": 0},
-        "critique": {"temperature": 0},
     }
 
 
@@ -76,7 +75,7 @@ class AssertDecisiveSettingsTests(unittest.TestCase):
         dc.assert_decisive_settings(cfg)
 
     def test_every_model_role_requires_zero_temperature(self):
-        for role in ("coordinator", "agent_defaults", "critique"):
+        for role in ("coordinator", "agent_defaults"):
             for temperature in (0.1, False, "0", None):
                 with self.subTest(role=role, temperature=temperature):
                     cfg = _valid_cfg()

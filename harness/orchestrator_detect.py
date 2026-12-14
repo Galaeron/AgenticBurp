@@ -342,7 +342,7 @@ class DetectMixin(DetectStepsMixin):
         # runs.hypothesis_cache.enabled (config.yaml default: false), so
         # with the flag off this whole feature is inert and behavior below
         # is unchanged. On a HIT, this reconstitutes dispatch/reason/reports/
-        # stage_outcomes/n_reviewed/n_rejected and falls through to the
+        # stage_outcomes and falls through to the
         # SAME tail every other path uses -- in particular _validate_findings
         # below still runs and mints FRESH proof/case identifiers for THIS
         # run; nothing proof-shaped is ever read from or written to this
@@ -374,8 +374,6 @@ class DetectMixin(DetectStepsMixin):
             reason = _hyp_hit.reason
             reports = _hyp_hit.reports
             stage_outcomes = _hyp_hit.stage_outcomes
-            n_reviewed = _hyp_hit.findings_reviewed
-            n_rejected = _hyp_hit.findings_rejected
         else:
             # Choose agents
             if force_agents:
@@ -428,10 +426,10 @@ class DetectMixin(DetectStepsMixin):
             # Get prior context (findings from same host)
             prior_context = prior_context_snapshot
 
-            # Run agents via analysis pipeline with early termination
-            # R08/PR-7: one typed StageOutcome per run_full_analysis call this
-            # exchange makes (first batch, and the early-termination remainder if
-            # it runs) -- feeds AnalysisResponse.stage_outcomes/.degraded below.
+            # Run agents via analysis pipeline with early termination.
+            # stage_outcomes (R08/PR-7) feeds AnalysisResponse.stage_outcomes/
+            # .degraded below; since the critique pass was removed (batch I2)
+            # it carries the agent skips recorded by the hardening reuse.
             stage_outcomes: list[StageOutcome] = []
             if len(dispatch) > 1:
                 # Run first batch (size from config, W-13 -- was a hardcoded 3).
@@ -440,10 +438,9 @@ class DetectMixin(DetectStepsMixin):
                 remaining = dispatch[first_batch_size:]
 
                 # Run first batch
-                reports, n_reviewed, n_rejected, critique_outcome = await self.analysis_pipeline.run_full_analysis(
+                reports = await self.analysis_pipeline.run_full_analysis(
                     exchange, first_batch, prior_context, self.max_body_chars
                 )
-                stage_outcomes.append(critique_outcome)
 
                 # Check for early termination
                 if remaining:
@@ -463,18 +460,14 @@ class DetectMixin(DetectStepsMixin):
                         )
                     else:
                         # Run remaining agents
-                        remaining_reports, rem_reviewed, rem_rejected, rem_outcome = await self.analysis_pipeline.run_full_analysis(
+                        remaining_reports = await self.analysis_pipeline.run_full_analysis(
                             exchange, remaining, prior_context, self.max_body_chars
                         )
                         reports.extend(remaining_reports)
-                        n_reviewed += rem_reviewed
-                        n_rejected += rem_rejected
-                        stage_outcomes.append(rem_outcome)
             else:
-                reports, n_reviewed, n_rejected, critique_outcome = await self.analysis_pipeline.run_full_analysis(
+                reports = await self.analysis_pipeline.run_full_analysis(
                     exchange, dispatch, prior_context, self.max_body_chars
                 )
-                stage_outcomes.append(critique_outcome)
 
             self._note_hardening_runs(run_context, _hardening_keys, reports)
             stage_outcomes.extend(_agent_skips)
@@ -509,7 +502,6 @@ class DetectMixin(DetectStepsMixin):
                     exchange,
                     dispatch=dispatch, reason=reason, reports=reports,
                     stage_outcomes=stage_outcomes,
-                    findings_reviewed=n_reviewed, findings_rejected=n_rejected,
                     model=self.coordinator_model, prompt_versions=_hyp_prompt_versions,
                     config_fingerprint=_hyp_config_fingerprint,
                     namespace=hypothesis_namespace,
@@ -632,8 +624,8 @@ class DetectMixin(DetectStepsMixin):
             attribution.relabel_confirmed_findings(_r.findings)
             attribution.annotate_shape_inconsistent(_r.findings, exchange)
 
-        # Known-vulnerability resolution happens AFTER critique and is
-        # never itself critiqued -- these findings come from an
+        # Known-vulnerability resolution happens AFTER the agents and is
+        # never model-reviewed -- these findings come from an
         # authoritative external source (GitHub's Advisory Database), not
         # LLM reasoning, so the adversarial-review step that exists to
         # catch bad LLM reasoning doesn't apply to them.
@@ -654,7 +646,7 @@ class DetectMixin(DetectStepsMixin):
 
         # Deterministic confidential-info response scan (A4) -- secrets/PII/
         # internal-infra leakage present in THIS response, with redacted
-        # evidence. Regex, no model, not critiqued (an AKIA key or a private-key
+        # evidence. Regex, no model (an AKIA key or a private-key
         # block is an exact match, not an LLM judgment); added as its own report
         # so it persists, chains, and surfaces like any other.
         from harness import confidential_info_detector
@@ -819,10 +811,6 @@ class DetectMixin(DetectStepsMixin):
             summary_parts.append(
                 f"{len(known_vuln_report.findings)} matched a known GitHub advisory."
             )
-        if n_reviewed:
-            summary_parts.append(
-                f"Critique pass reviewed {n_reviewed}; rejected {n_rejected}."
-            )
         if errors:
             summary_parts.append(f"{len(errors)} agent(s) failed: {'; '.join(errors)}")
 
@@ -895,8 +883,7 @@ class DetectMixin(DetectStepsMixin):
         # healthy clean one. Read-only -- never mutates the breaker.
         _circuit_open = current_ollama_breaker("ollama").is_open
         # R08/PR-7: `degraded` is the single OR of every known health signal a
-        # reader would otherwise have to check separately -- any stage (today:
-        # critique) that FAILED and shipped its input unreviewed, OR the shared
+        # reader would otherwise have to check separately -- any stage that FAILED and shipped its input unreviewed, OR the shared
         # circuit breaker being open (a breaker-starved run is degraded even if
         # no stage individually raised, since agent calls may have short-
         # circuited without reaching the model). Findings are never dropped for
@@ -914,8 +901,6 @@ class DetectMixin(DetectStepsMixin):
             agent_reports=reports,
             summary=" ".join(summary_parts),
             highest_confidence_finding=top,
-            findings_reviewed=n_reviewed,
-            findings_rejected=n_rejected,
             validation_reports=validation_reports,
             proof_records=proof_records,
             test_plans=test_plans,
@@ -932,7 +917,7 @@ class DetectMixin(DetectStepsMixin):
             # string -- is still caught, not just a bare local-coordinator fallback.
             coordinator_fallback=coordinator.is_fallback_reason(reason),
             agents_circuit_open=_circuit_open,
-            # R08/PR-7: typed per-stage health (currently critique) and the
+            # R08/PR-7: typed per-stage health (today: agent skips) and the
             # single degraded flag derived from it -- see StageOutcome/
             # AnalysisResponse.degraded in models.py for the full contract.
             stage_outcomes=stage_outcomes,

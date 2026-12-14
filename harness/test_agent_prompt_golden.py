@@ -114,7 +114,7 @@ class AgentPromptGoldenTest(unittest.TestCase):
         golden = json.loads(FIXTURE.read_text(encoding="utf-8"))
         names = {k.split("/")[0] for k in golden if not k.startswith("family/")}
         self.assertEqual(names, set(get_all_agent_classes()))
-        self.assertGreaterEqual(len(names), 36)
+        self.assertGreaterEqual(len(names), 31)  # 36 less the 5 removed 2026-12-14
 
 
 if __name__ == "__main__":

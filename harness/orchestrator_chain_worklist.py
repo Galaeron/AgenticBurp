@@ -18,7 +18,7 @@ from harness import run_context as _run_context_mod
 from harness import (
     global_throttle,
     objective_completion as _objective_completion_mod,
-    review_overlap,
+    run_queue,
     scope_discovery,
 )
 from harness.models import HttpExchange
@@ -186,7 +186,7 @@ class ChainWorklistMixin:
             if feed is None:
                 return
             disc._instr.phases.begin("recrawl")
-            deadline = disc._schedule.deadline_for("recrawl", disc._investigation_deadline)
+            deadline = disc._queue.deadline_for("recrawl", disc._investigation_deadline)
             disc._instr.phases.set_budget("recrawl", disc._budget_left(deadline))
             while (wl._recrawl_report["rounds"] < disc._recrawl_cfg.max_rounds
                    and feed.pending() >= disc._recrawl_cfg.min_new_routes):
@@ -216,12 +216,12 @@ class ChainWorklistMixin:
         # idle that long while the worklist and recrawl rounds send their requests, the
         # capture review starts beside them, over the same captures, seen set, limit and
         # time budget as the capture_review pass; that pass, which drains it first, then
-        # takes only what it left (harness/review_overlap.py, IdleReview).
+        # takes only what it left (harness/run_queue.py, IdleReview).
         wl._idle_review = None
         _review_groups: dict | None = None
         if (not _objective_outcomes and not args.stop_on_confirm
-                and review_overlap.idle_seconds(self.config) > 0
-                and review_overlap.review_uses_model(self)):
+                and run_queue.review_idle_seconds(self.config) > 0
+                and run_queue.review_uses_model(self)):
             _review_groups = {}
 
             async def _idle_review_call(captured, **bounds):
@@ -230,9 +230,9 @@ class ChainWorklistMixin:
                     seen=disc._reviewed_captures, errors=disc._errors, stats=disc._review_stats,
                     groups=_review_groups, report_left=False, **bounds, **disc._review_kwargs)
 
-            wl._idle_review = review_overlap.IdleReview(
+            wl._idle_review = run_queue.IdleReview(
                 _idle_review_call, lambda: legs._all_captured,
-                idle_seconds=review_overlap.idle_seconds(self.config),
+                idle_seconds=run_queue.review_idle_seconds(self.config), queue=disc._queue,
                 max_reviews=self.capture_review_limit, deadline=disc._investigation_deadline,
                 review_seconds=(self.capture_review_seconds
                                 if self.capture_review_seconds > 0 else None)).start()
@@ -251,7 +251,7 @@ class ChainWorklistMixin:
                     known={key for ep in disc.state.endpoints.values()
                            for key in endpoint_route_keys(ep)})
                 args.run_context.route_feed = _route_feed
-            _worklist_deadline = disc._schedule.deadline_for("worklist", disc._investigation_deadline)
+            _worklist_deadline = disc._queue.deadline_for("worklist", disc._investigation_deadline)
             disc._instr.phases.set_budget("worklist", disc._budget_left(_worklist_deadline))
             wl.outcomes, wl.all_findings = await _investigate(disc.state, args.roles, deadline=_worklist_deadline)
             disc._journal_phase("worklist")
@@ -346,18 +346,18 @@ class ChainWorklistMixin:
         _review_budget = wl._review_deadline
         # phase_slices: review gets its share of what is left, so the chain rounds
         # after it are not starved; an explicit capture_review_seconds still binds.
-        wl._review_deadline = disc._schedule.deadline_for("capture_review", wl._review_deadline)
+        wl._review_deadline = disc._queue.deadline_for("capture_review", wl._review_deadline)
         disc._instr.phases.set_budget("capture_review", disc._budget_left(wl._review_deadline))
         # engagement.review_overlap: when that share would stop a model-bound review
         # short of its own deadline, the review keeps going in the background while
         # the request-bound phases below send theirs, and is drained before the retry
-        # rounds (harness/review_overlap.py). Otherwise it runs inline as before.
+        # rounds (harness/run_queue.py, ReviewOverlap). Otherwise it runs inline as before.
         wl._overlap = None
         if not (args.stop_on_confirm and _early_confirmed):
             if (wl._review_deadline is not None
                     and (_review_budget is None or wl._review_deadline < _review_budget)
-                    and review_overlap.enabled(self.config)
-                    and review_overlap.review_uses_model(self)):
+                    and run_queue.review_overlap_enabled(self.config)
+                    and run_queue.review_uses_model(self)):
                 _main_batch = list(legs._all_captured)
 
                 async def _overlap_review(captured, **bounds):
@@ -371,8 +371,8 @@ class ChainWorklistMixin:
                         groups=_review_groups if main else None,
                         **bounds, **disc._review_kwargs)
 
-                wl._overlap = review_overlap.ReviewOverlap(
-                    _overlap_review, deadline=_review_budget).start(_main_batch)
+                wl._overlap = run_queue.ReviewOverlap(
+                    _overlap_review, deadline=_review_budget, queue=disc._queue).start(_main_batch)
                 await wl._overlap.hold(wl._review_deadline)
             else:
                 await review_captured_exchanges(
@@ -418,7 +418,7 @@ class ChainWorklistMixin:
         link = chain_linker.link_findings(disc.state, wl.all_findings, responses=wl._responses)
         rounds_out.chains = list(link["chain_findings"])
         creds, rounds_out.rounds, seen_ident = link["credential_caps"], 0, set()
-        _chain_deadline = disc._schedule.deadline_for("chain_rounds", disc._investigation_deadline)
+        _chain_deadline = disc._queue.deadline_for("chain_rounds", disc._investigation_deadline)
         disc._instr.phases.set_budget("chain_rounds", disc._budget_left(_chain_deadline))
         while creds and rounds_out.rounds < args.max_chain_rounds:
             if _chain_deadline is not None and time.monotonic() >= _chain_deadline:

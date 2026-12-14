@@ -159,7 +159,7 @@ class CapturedBearerSessionTests(_TempStore):
         reports = [AgentReport(agent="ssti", model="fake", findings=[finding])]
 
         async def pipeline(*args, **kwargs):
-            return reports, 0, 0, StageOutcome(name="critique", status="skipped", reason="fixture")
+            return reports
         sent = []
 
         async def fake_request(client, method, url, **kwargs):

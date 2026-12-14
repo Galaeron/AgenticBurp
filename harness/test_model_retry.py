@@ -610,54 +610,6 @@ class FailureRateThroughTheClientTests(RetryTestBase):
 
 
 # --------------------------------------------------------------------------
-# 3. Critique stage inherits the client retry (no second retry layer)
-# --------------------------------------------------------------------------
-class CritiqueUsesClientRetryTests(RetryTestBase):
-    REVIEWS = {"reviews": [{"index": 0, "verdict": "survived", "note": "n", "adjusted_confidence": 0.6}]}
-
-    async def _critique(self, wire, **client_kwargs):
-        from harness.effort import BudgetMode, EffortBudget
-        from harness.models import AgentReport, Finding, HttpExchange
-        from harness.test_remediation_inference_budget import manager_for, pipeline_for
-        client = self.client(wire, **client_kwargs)
-        pipeline = pipeline_for(manager_for(client), EffortBudget(BudgetMode.HARD), client)
-        pipeline.config.update({"critique": {"enabled": True}, "coordinator": {"model": "synthetic-model"}})
-        finding = Finding(vulnerability_class="cors", confidence=0.6, summary="ordinary header observation",
-                          evidence="header exists", suggested_test="analyst review", basis="observed")
-        report = AgentReport(agent="cors", model="synthetic-model", findings=[finding])
-        outcome, reviewed, rejected = await pipeline._critique(
-            HttpExchange(url="https://ordinary.invalid/status", method="GET"), [report])
-        return client, outcome, reviewed, finding
-
-    async def _check_one_500_does_not_ship_findings_unreviewed(self):
-        wire = Wire(500, self.REVIEWS)
-        client, outcome, reviewed, finding = await self._critique(wire)
-        self.assertEqual(outcome.status, "completed")
-        self.assertEqual(reviewed, 1)
-        self.assertEqual(finding.review_verdict, "survived")
-        self.assertEqual(wire.calls, 2, "one retry from the client; no second layer in the pipeline")
-        self.assertEqual((client.model_retry_count, client.model_retry_recovered_count), (1, 1))
-
-    async def test_critique_500_is_retried_once_and_the_findings_are_reviewed(self):
-        await self._check_one_500_does_not_ship_findings_unreviewed()
-
-    async def test_control_without_the_client_retry_the_critique_ships_unreviewed(self):
-        with patch.object(OllamaClient, "_may_retry", lambda self, done: False):
-            with self.assertRaises(AssertionError):
-                await self._check_one_500_does_not_ship_findings_unreviewed()
-        # ...and what that failure looks like at the pipeline (the measured symptom):
-        wire = Wire(500, self.REVIEWS)
-        _, outcome, reviewed, finding = await self._critique(wire, transient_retries=0)
-        self.assertEqual((outcome.status, reviewed, wire.calls), ("failed", 0, 1))
-        self.assertIsNone(getattr(finding, "review_verdict", None))
-
-    async def test_persistent_critique_failure_is_bounded_and_still_reported_failed(self):
-        wire = Wire(500)
-        client, outcome, reviewed, _ = await self._critique(wire)
-        self.assertEqual((outcome.status, reviewed, wire.calls), ("failed", 0, 3))
-
-
-# --------------------------------------------------------------------------
 # Config wiring: ollama.transient_retries reaches the clients
 # --------------------------------------------------------------------------
 class TransientRetriesConfigTests(unittest.TestCase):
@@ -697,7 +649,7 @@ class TransientRetriesConfigTests(unittest.TestCase):
             ollama = {"base_url": "http://fake-ollama:11434"}
             if value is not None:
                 ollama["transient_retries"] = value
-            pipeline = AnalysisPipeline(None, None, None, {"ollama": ollama, "critique": {"enabled": False}})
+            pipeline = AnalysisPipeline(None, None, None, {"ollama": ollama})
             self.assertEqual(pipeline.ollama_client.transient_retries, expected)
 
 

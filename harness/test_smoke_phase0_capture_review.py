@@ -91,7 +91,6 @@ def _test_config() -> dict:
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("concurrency", {})["max_parallel_agents"] = 1
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
-    cfg.setdefault("critique", {})["enabled"] = False
     cfg.setdefault("autonomous_discovery", {})["enabled"] = False
     cfg.setdefault("github_advisories", {})["enabled"] = False
     cfg.setdefault("kev_check", {})["enabled"] = False

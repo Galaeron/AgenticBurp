@@ -144,8 +144,8 @@ def snapshot(source: Path, destination: Path, *, expected_sha256: str | None = N
         temporary.unlink(missing_ok=True)
 
 
-_CONTEXT_OWNED_TABLES = ("findings", "ledger_events", "scoped_engagement_state", "knowledge_notes",
-                         "work_items", "exchange_observations", "observation_attributions")
+_CONTEXT_OWNED_TABLES = ("findings", "ledger_events", "scoped_engagement_state", "engagement_parts",
+                         "knowledge_notes", "exchange_observations", "observation_attributions")
 # ARC-13: ledger_chain has no engagement_id; a context owns the chain rows of its events.
 _LEDGER_CHAIN = "ledger_chain"
 _CONTEXT_CHAIN_ROWS = "event_id IN (SELECT event_id FROM ledger_events WHERE engagement_id=?)"

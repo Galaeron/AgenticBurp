@@ -28,7 +28,6 @@ def _config(allowed_hosts, active_enabled=False):
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("validators", {})["active_enabled"] = active_enabled
     cfg["validators"]["allow_mutating_replay"] = False
-    cfg.setdefault("critique", {})["enabled"] = False
     cfg.setdefault("autonomous_discovery", {})["enabled"] = False
     cfg.setdefault("server", {})["allowed_hosts"] = allowed_hosts
     return cfg

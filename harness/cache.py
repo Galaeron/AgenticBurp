@@ -100,7 +100,7 @@ class HypothesisCacheEntry:
     """FR-7 (F11): a run-INDEPENDENT cache entry for the *pre-proof* half of an
     analysis -- the model-inference-derived `reports` (list[AgentReport]) plus
     exactly the tail metadata Orchestrator.analyze() needs to finish the run
-    (dispatch/reason/stage_outcomes/findings_reviewed/findings_rejected).
+    (dispatch/reason/stage_outcomes).
 
     This is deliberately NOT an AnalysisResponse and never carries one. It is
     captured at the point in analyze() BEFORE `_validate_findings` runs --
@@ -121,8 +121,6 @@ class HypothesisCacheEntry:
     dispatch: list[str]
     reason: str
     stage_outcomes: list[StageOutcome]
-    findings_reviewed: int
-    findings_rejected: int
     created_at: float
     ttl_seconds: float
     model: str
@@ -504,7 +502,7 @@ class ExchangeCache:
     #
     # Sibling of get()/put() above, but keyed WITHOUT a run namespace and
     # storing only the pre-proof half of an analysis (reports/dispatch/
-    # reason/stage_outcomes/findings_reviewed/findings_rejected) instead of
+    # reason/stage_outcomes) instead of
     # a full AnalysisResponse. This is what lets two DIFFERENT runs (each
     # with their own cache_namespace) reuse the same model inference for
     # identical traffic, while proof/case/oracle identifiers are always
@@ -525,7 +523,7 @@ class ExchangeCache:
         """Look up a hypothesis-cache entry for this exchange. Returns None on
         a miss/expiry/staleness, exactly like get() above, but the returned
         entry (when present) carries `reports`/`dispatch`/`reason`/
-        `stage_outcomes`/`findings_reviewed`/`findings_rejected` only --
+        `stage_outcomes` only --
         never an AnalysisResponse, never a proof/case/oracle field."""
         if not self._enabled or bypass:
             with self._lock:
@@ -553,8 +551,6 @@ class ExchangeCache:
                         dispatch=list(payload["dispatch"]),
                         reason=payload["reason"],
                         stage_outcomes=[StageOutcome.model_validate(o) for o in payload["stage_outcomes"]],
-                        findings_reviewed=payload["findings_reviewed"],
-                        findings_rejected=payload["findings_rejected"],
                         created_at=row["created_at"],
                         ttl_seconds=row["ttl_seconds"],
                         model=row["model"],
@@ -614,8 +610,6 @@ class ExchangeCache:
         reason: str,
         reports: list[AgentReport],
         stage_outcomes: list[StageOutcome],
-        findings_reviewed: int,
-        findings_rejected: int,
         model: str,
         prompt_versions: dict[str, str],
         config_fingerprint: str,
@@ -643,8 +637,6 @@ class ExchangeCache:
             "dispatch": list(dispatch),
             "reason": reason,
             "stage_outcomes": [o.model_dump() for o in stage_outcomes],
-            "findings_reviewed": findings_reviewed,
-            "findings_rejected": findings_rejected,
         }
 
         with self._lock:

@@ -3,7 +3,7 @@
 Measured motivation (job 383f0ebff8e8): 225 captures, 70 reviewed in 3,607 s,
 alphabetical by path, so the authenticated API captures were never reached; 41 of
 69 analyses had a response byte-identical to an earlier one (32 of them the same
-SPA shell on different HTML routes); the csp/cors/misconfig/web_cache_poisoning
+SPA shell on different HTML routes); the csp/cors/web_cache_poisoning
 agents took 47% of the review model-seconds reporting host-wide header facts.
 
 Everything goes through the real callers: `review_captured_exchanges` (with a fake
@@ -329,7 +329,7 @@ class GroupingTests(unittest.IsolatedAsyncioTestCase):
 # --------------------------------------------------------------------------
 # 3. Hardening-agent reuse in the real Orchestrator.analyze dispatch
 # --------------------------------------------------------------------------
-_ROUTED = ["cors", "csp", "misconfig", "web_cache_poisoning", "xss"]
+_ROUTED = ["cors", "csp", "web_cache_poisoning", "xss"]
 _CORS_OPEN = {"Access-Control-Allow-Origin": "*"}
 
 
@@ -383,7 +383,7 @@ class HardeningReuseTests(unittest.IsolatedAsyncioTestCase):
             reports = [AgentReport(agent=name, model="m", findings=[],
                                    raw_error="boom" if name in self.fail_agents else None)
                        for name in dispatch]
-            return reports, 0, 0, StageOutcome(name="critique", status="disabled")
+            return reports
 
         for patcher in (patch.object(self.orch, "_choose_agents", AsyncMock(return_value=(list(_ROUTED), "test"))),
                         patch.object(self.orch.analysis_pipeline, "run_full_analysis", pipeline)):
@@ -417,9 +417,9 @@ class HardeningReuseTests(unittest.IsolatedAsyncioTestCase):
         second = self.skips(self.responses[1])
         self.assertIn("cors", second)
         self.assertIn("already analysed", second["cors"])
-        # misconfig and web_cache_poisoning read the path and body, which differ here.
+        # web_cache_poisoning reads the path and body, which differ here.
         self.assertEqual(self.responses[1].dispatched_agents,
-                         ["misconfig", "web_cache_poisoning", "xss"])
+                         ["web_cache_poisoning", "xss"])
 
     async def test_two_json_captures_with_identical_security_headers_run_cors_once(self):
         await self._check_cors_runs_once()
@@ -468,22 +468,21 @@ class HardeningReuseTests(unittest.IsolatedAsyncioTestCase):
         await self.analyse(json_cap("/rest/products", headers=_CORS_OPEN),
                            json_cap("/rest/admin/application-configuration",
                                     body='{"config": {"server": {"port": 3000}}}', headers=_CORS_OPEN))
-        self.assertEqual((self.ran("misconfig"), self.ran("web_cache_poisoning"), self.ran("cors")),
-                         (2, 2, 1), self.dispatches)
+        self.assertEqual((self.ran("web_cache_poisoning"), self.ran("cors")),
+                         (2, 1), self.dispatches)
 
     async def test_control_same_path_and_body_runs_the_content_agents_once(self):
         await self.analyse(json_cap("/rest/products", query="q=1", body="{}", headers=_CORS_OPEN),
                            json_cap("/rest/products", query="q=2", body="{}", headers=_CORS_OPEN))
-        self.assertEqual((self.ran("misconfig"), self.ran("web_cache_poisoning")), (1, 1),
-                         self.dispatches)
+        self.assertEqual(self.ran("web_cache_poisoning"), 1, self.dispatches)
 
-    async def test_control_header_only_key_skips_misconfig_on_another_path(self):
+    async def test_control_header_only_key_skips_the_content_agent_on_another_path(self):
         from harness import orchestrator_detect_steps
         with patch.object(orchestrator_detect_steps, "_CONTENT_HARDENING_AGENTS", frozenset()):
             await self.analyse(json_cap("/rest/products", headers=_CORS_OPEN),
                                json_cap("/rest/admin/application-configuration",
                                         body='{"config": 1}', headers=_CORS_OPEN))
-        self.assertEqual(self.ran("misconfig"), 1, self.dispatches)
+        self.assertEqual(self.ran("web_cache_poisoning"), 1, self.dispatches)
 
     async def test_non_hardening_agents_are_never_skipped(self):
         await self.analyse(json_cap("/api/a", headers=_CORS_OPEN), json_cap("/api/b", headers=_CORS_OPEN))
@@ -520,7 +519,8 @@ class HardeningReuseTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_skip_is_never_a_failure_or_a_degraded_response(self):
         await self.analyse(json_cap("/api/a", headers=_CORS_OPEN), json_cap("/api/b", headers=_CORS_OPEN))
         self.assertFalse(self.responses[1].degraded)
-        self.assertEqual(self.responses[1].stage_outcomes[0].name, "critique")
+        self.assertTrue(self.responses[1].stage_outcomes)
+        self.assertFalse(any(o.status == "failed" for o in self.responses[1].stage_outcomes))
 
 
 # --------------------------------------------------------------------------

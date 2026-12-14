@@ -54,14 +54,20 @@ class DurableJobCallerTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()['job_id']
 
+    # Deadline, not a step count: a job finishes through thread hops (off-loop store reads),
+    # so under a loaded test process it can take longer than half a second.
+    POLL_SECONDS = 15.0
+
     def poll(self, job_id, expected):
-        for _ in range(50):
+        deadline = time.monotonic() + self.POLL_SECONDS
+        while True:
             reply = self.client.get(f'/engagement/captured.example/investigate/{job_id}')
             self.assertEqual(reply.status_code, 200, reply.text)
             if reply.json()['status'] == expected:
                 return reply.json()
+            if time.monotonic() >= deadline:
+                self.fail(f'job did not reach {expected}: {reply.text}')
             time.sleep(0.01)
-        self.fail(f'job did not reach {expected}: {reply.text}')
 
     def test_export_retains_child_execution_without_parent_completion(self):
         from harness.coverage_model import CoverageMatrix, CaseKey, NO_PARAMETER_CASE, CellStatus
@@ -352,9 +358,8 @@ started_at=time.time(),manifest_path=sys.argv[2],result=None))
             await asyncio.Event().wait()
         self.server.orchestrator.investigate_engagement = waiting
         job_id = self.start()
-        for _ in range(50):
-            if store.all_host_findings('https://captured.example/'):
-                break
+        deadline = time.monotonic() + self.POLL_SECONDS
+        while not store.all_host_findings('https://captured.example/') and time.monotonic() < deadline:
             time.sleep(0.01)
         reply = self.client.post(f'/engagement/captured.example/investigate/{job_id}/cancel')
         self.assertEqual(reply.status_code, 200)

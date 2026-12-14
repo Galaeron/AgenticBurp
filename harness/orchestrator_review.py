@@ -135,7 +135,7 @@ async def review_captured_exchanges(orch, state, captured, *, max_reviews: int =
     discards it from there to review it again.
 
     `should_stop()`, when given, is asked before each capture is taken; a reason it
-    returns ends the review like a bound does (harness/review_overlap.py stops a
+    returns ends the review like a bound does (harness/run_queue.py ReviewOverlap stops a
     background review this way). A cancellation is a bound too: the capture being
     analyzed when it lands, and the captures grouped under it, are put back as
     unreviewed (out of `seen`, out of the counts), the leftovers are reported as
@@ -143,7 +143,7 @@ async def review_captured_exchanges(orch, state, captured, *, max_reviews: int =
     {stopped_by, reviewed, produced, remaining} for this call.
 
     `groups`, when given a dict, carries `group_identical` across calls that share it
-    (harness/review_overlap.py's IdleReview and the capture_review pass after it): each
+    (harness/run_queue.py IdleReview and the capture_review pass after it): each
     representative whose review finished is kept under its content key, and a later
     call groups an unseen capture with that content under it, as one call over all the
     captures would, instead of reviewing the same content again. `report_left=False`

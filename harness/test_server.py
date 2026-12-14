@@ -760,10 +760,15 @@ class InvestigateJobEndpointTests(unittest.TestCase):
         # DELETE call in this class keeps exercising its actual behavior
         # instead of tripping the new 401 gate. GET calls are unaffected
         # either way (see server.py's _csrf_defense_middleware docstring).
-        self.client = TestClient(server_module.app, base_url="http://localhost",
-                                 headers={"Authorization": f"Bearer {server_module._mutation_token()}"})
+        # Item 17: a job now awaits its store reads off the event loop, so it must
+        # outlive the request that started it, as it does under uvicorn: one pinned
+        # portal (event loop) per test instead of one per request.
+        self._client_cm = TestClient(server_module.app, base_url="http://localhost",
+                                     headers={"Authorization": f"Bearer {server_module._mutation_token()}"})
+        self.client = self._client_cm.__enter__()
 
     def tearDown(self):
+        self._client_cm.__exit__(None, None, None)
         store._DB_PATH = self._original_db_path
         self._tmpdir.cleanup()
 

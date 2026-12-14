@@ -58,7 +58,6 @@ class DefaultConfigTests(unittest.TestCase):
                                 ("coordinator", {"cloud_primary": True}),
                                 ("coordinator", {"cloud_reasoning": True}),
                                 ("agent_defaults", {"model": CLOUD}),
-                                ("critique", {"model": CLOUD}),
                                 ("surface_prioritization", {"model": CLOUD}),
                                 ("writeups", {"model": CLOUD})):
             with self.subTest(section=section, values=values):
@@ -76,10 +75,16 @@ class DefaultConfigTests(unittest.TestCase):
             model_egress.refuse_cloud_models(cfg, {"xss": CLOUD})
 
     def test_a_role_on_another_provider_is_not_an_ollama_slot(self):
-        cfg = _with(_default_config(), critique={"model": CLOUD, "provider": "anthropic"})
+        cfg = _with(_default_config(), coordinator={"model": CLOUD, "provider": "anthropic"})
         state = model_egress.refuse_cloud_models(cfg)
         self.assertFalse(state["refused"])
-        self.assertIn("critique", state["remote_providers"])
+        self.assertEqual(state["remote_providers"], ["coordinator"])
+
+    def test_a_removed_critique_section_is_no_slot(self):
+        # Batch I2 removed the critique pass: an old `critique.model` sends nothing.
+        cfg = _with(_default_config(), critique={"model": CLOUD})
+        state = model_egress.refuse_cloud_models(cfg)
+        self.assertEqual((state["cloud_slots"], state["refused"]), ([], False))
 
     def test_opt_in_accepts_and_records_egress(self):
         # NEGATIVE CONTROL for the refusals above: the same slot with the opt-in.
@@ -298,11 +303,11 @@ class ManifestTests(unittest.TestCase):
                                  model_versions={"agents": agents or []})
 
     def test_opt_in_run_records_egress(self):
-        cfg = _with(_default_config(), allow=True, critique={"model": CLOUD})
+        cfg = _with(_default_config(), allow=True, writeups={"model": CLOUD})
         egress = self._start(cfg, ["qwen3:8b"]).data["model_egress"]
         self.assertEqual((egress["egress"], egress["allow_cloud_models"], egress["refused"]),
                          (True, True, False))
-        self.assertEqual(egress["cloud_slots"], [{"slot": "critique.model", "model": CLOUD}])
+        self.assertEqual(egress["cloud_slots"], [{"slot": "writeups.model", "model": CLOUD}])
 
     def test_local_run_records_no_egress(self):
         # NEGATIVE CONTROL.

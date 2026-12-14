@@ -57,7 +57,7 @@ _HOST_SERVICE = {
 _SERVICES = sorted(_HOST_SERVICE.values())
 _EVENT_PREFIX = "external_lookup:"
 
-_SUPPLY_ANCHOR = "Supply chain and dependency risk"  # supply_chain_agent.specialty_prompt only
+_COMPONENT_ANCHOR = "Information disclosure vulnerabilities"  # info_disclosure specialty only
 
 # Both name and version are literally present in the exchange below, so they pass
 # `_verify_component_observation` and reach the lookups.
@@ -69,7 +69,7 @@ _COMPONENTS = [
 ]
 _CVE = {"werkzeug": "CVE-2099-0001", "express": "CVE-2099-0002"}
 
-# /health routes to misconfig + supply_chain by the deterministic fast path.
+# /health routes to recon + info_disclosure by the deterministic fast path.
 _EXCHANGE = HttpExchange(
     url="http://localhost/app/health",
     method="GET",
@@ -196,14 +196,14 @@ def _delta(before: dict, after: dict) -> dict[str, int]:
 
 
 class _StubOllama:
-    """The model boundary: names the two components for the supply_chain
+    """The model boundary: names the two components for the info_disclosure
     specialist, nothing for anyone else."""
 
     def __init__(self):
         self.component_answers = 0
 
     def _answer(self, system_prompt: str) -> dict:
-        if _SUPPLY_ANCHOR in system_prompt:
+        if _COMPONENT_ANCHOR in system_prompt:
             self.component_answers += 1
             return {"findings": [], "components": [dict(c) for c in _COMPONENTS]}
         return {"findings": [], "components": []}
@@ -223,7 +223,6 @@ def _config(external_lookups=True, *, snapshot_path=None, omit_privacy=False) ->
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("concurrency", {})["max_parallel_agents"] = 1
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
-    cfg.setdefault("critique", {})["enabled"] = False
     validators = cfg.setdefault("validators", {})
     validators["active_enabled"] = False
     validators["allow_mutating_replay"] = False
@@ -313,7 +312,7 @@ class _PrivacyTestBase(unittest.TestCase):
     def assert_components_reached_the_lookups_stage(self, out: _Outcome):
         """Non-vacuity: the exchange really did yield verified components, so
         absence of lookups is due to the flag and nothing else."""
-        self.assertIn("supply_chain", out.resp.dispatched_agents)
+        self.assertIn("info_disclosure", out.resp.dispatched_agents)
         self.assertGreater(out.stub.component_answers, 0)
 
 

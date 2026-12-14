@@ -1,4 +1,4 @@
-"""Fit specialist-agent and critique prompts to the model's context window.
+"""Fit specialist-agent prompts to the model's context window.
 
 Measured motivation (r3, job 0574e29a0799, gemma4:latest at `ollama.num_ctx` 4096):
 capture review sent 2,391 prompts whose system part was 6-10.6k characters and
@@ -9,7 +9,7 @@ prompt that only just fits leaves no room for the answer.
 
 `from_config` derives a budget from the configured context: `ollama.num_ctx` when
 set, else `prompt_budget.model_context_tokens`, minus `prompt_budget.answer_tokens`
-for the answer. TOK-4: agents and the critique use `for_run`, a DiscoveredBudget
+for the answer. TOK-4: agents use `for_run`, a DiscoveredBudget
 resolved before each prompt against the window the model's server reports
 (llama-server GET /props n_ctx, Ollama GET /api/ps, POST /api/show for a cloud
 model). A smaller reported window overrides the configured one; with neither, the
@@ -186,7 +186,7 @@ class DiscoveredBudget:
 
 
 def for_run(config: dict | None) -> DiscoveredBudget:
-    """The budget spec agents and the critique resolve before each prompt."""
+    """The budget spec agents resolve before each prompt."""
     config = config or {}
     return DiscoveredBudget(answer_tokens=_answer_tokens(config.get("prompt_budget") or {}),
                             fallback_tokens=unknown_context_tokens(config),
@@ -222,7 +222,7 @@ possible finding findings report evidence confidence
 # "Express 4.17"): the shared CVE/components rule applies to such an exchange.
 _VERSION_RE = re.compile(r"\b[A-Za-z][A-Za-z0-9_.+-]*[/@ ]v?\d+\.\d+")
 # Agents whose specialty is reporting components keep that rule regardless.
-_COMPONENT_AGENTS = frozenset({"supply_chain", "recon", "info_disclosure", "misconfig"})
+_COMPONENT_AGENTS = frozenset({"recon", "info_disclosure"})
 _RELEVANCE_BODY_CHARS = 20000
 
 # Shared-rule bullets that only apply to some agents/exchanges, by their opening
@@ -274,7 +274,10 @@ def relevant_rules(rules: str, agent: "BaseAgent", exchange: "HttpExchange") -> 
     bullets = re.split(r"\n(?=- )", body)
     kept, dropped = [], []
     for bullet in bullets:
-        if bullet.startswith(_RULE_COMPONENTS) and agent.name not in _COMPONENT_AGENTS \
+        # A family call (agent_families) names its members: the components rule
+        # stays when any member reports components.
+        members = getattr(agent, "member_names", (agent.name,))
+        if bullet.startswith(_RULE_COMPONENTS) and _COMPONENT_AGENTS.isdisjoint(members) \
                 and not _shows_version(exchange):
             dropped.append("components_cve")
         elif bullet.startswith(_RULE_PARAMETER) and (
@@ -489,36 +492,3 @@ def fit_agent_prompts(agent: "BaseAgent", exchange: "HttpExchange", body_chars: 
     else:
         fits()
     return done()
-
-
-# --- critique prompt -------------------------------------------------------
-
-def fit_critique_prompt(system_prompt: str, render, evidence_lengths: list[int],
-                        budget: PromptBudget) -> tuple[str, dict | None]:
-    """The critique user prompt within `budget`.
-
-    `render(cap)` builds the user prompt with each finding's evidence cut to `cap`
-    characters (None = uncut) and marked when cut. The largest cap that fits is
-    used; None record when the uncut prompt fits."""
-    user = render(None)
-    original = _sent_tokens(system_prompt, user)
-    if original <= budget.prompt_tokens:
-        return user, None
-    longest = max(evidence_lengths or [0])
-
-    def fits_at(cap: int) -> bool:
-        return _sent_tokens(system_prompt, render(cap)) <= budget.prompt_tokens
-    lo = 0
-    if fits_at(0):
-        lo = _largest_fitting(0, max(0, longest - 1), fits_at)
-    user = render(lo)
-    total = _sent_tokens(system_prompt, user)
-    record = budget.record(original)
-    record.update(fitted_tokens=total, fits=total <= budget.prompt_tokens, elided=[{
-        "part": "finding_evidence", "kept_chars": lo,
-        "findings": sum(1 for n in evidence_lengths if n > lo)}])
-    if not record["fits"]:
-        log.warning("critique prompt is still %d estimated tokens over the %d-token budget "
-                    "after fitting; sending it anyway", total - budget.prompt_tokens,
-                    budget.prompt_tokens)
-    return user, record

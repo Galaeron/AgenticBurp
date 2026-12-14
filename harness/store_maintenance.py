@@ -33,6 +33,7 @@ def purge_evidence_blobs_older_than(max_age_seconds: float, *, now: float | None
     """Delete evidence blobs whose created_at is older than `max_age_seconds`
     before `now` (defaults to time.time()). Returns the number of rows deleted.
     A max_age_seconds <= 0 is a no-op returning 0 (retention disabled)."""
+    _store.drain_deferred_writes()
     if max_age_seconds <= 0:
         return 0
     cutoff = (now if now is not None else time.time()) - max_age_seconds
@@ -81,7 +82,8 @@ def apply_retention_from_config(cfg: dict, *, now: float | None = None) -> int:
 #     coverage_overrides     -- host
 #     sessions               -- host
 #     issue_merges           -- host
-#     engagement_state       -- host
+#     engagement_state       -- host (also scoped_engagement_state and its
+#                                engagement_parts, item 17)
 #     finding_suppressions   -- fingerprint (structurally host-scoped: `host`
 #                                is the first component hashed into
 #                                finding_fingerprint(), so two different
@@ -205,6 +207,7 @@ def wipe_engagement(host: str) -> dict:
     the end), so a shared evidence blob can never be dropped mid-wipe while
     another host still references it -- see the blob-guard comment above.
     """
+    _store.drain_deferred_writes()
     conn = _store._connect()
     try:
         # (a) The target host's identity sets, read from `findings` -- the
@@ -390,6 +393,8 @@ def wipe_engagement(host: str) -> dict:
         counts["engagement_state"] = cur.rowcount
         cur = conn.execute("DELETE FROM scoped_engagement_state WHERE host = ?", (host,))
         counts["scoped_engagement_state"] = cur.rowcount
+        cur = conn.execute("DELETE FROM engagement_parts WHERE host = ?", (host,))
+        counts["engagement_parts"] = cur.rowcount
         # I16: the operator's saved declarations for this host (any port when the
         # caller names the bare host, one port when it names host:port).
         cur = conn.execute(
@@ -460,6 +465,7 @@ def close_engagement(engagement_id: str, *, export_root: Path | str | None = Non
     new directory under `export_root` (default: engagement_exports/ beside the
     legacy store) and is complete before anything is removed. Removal deletes
     files and rows; it is not secure erasure (the disk must be encrypted)."""
+    _store.drain_deferred_writes()
     from harness import data_maintenance
     engagement_id = _store._named_engagement_id(engagement_id)
     if _store.active_engagement() == engagement_id:

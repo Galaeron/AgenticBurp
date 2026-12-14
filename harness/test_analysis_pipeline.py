@@ -1,12 +1,6 @@
 """
-Tests for AnalysisPipeline, focused on the injected-ollama_client fix.
-
-Before this fix, AnalysisPipeline._critique() constructed a brand-new
-OllamaClient() inline on every call -- meaning its circuit breaker was
-always freshly-CLOSED and could never accumulate failures the way the
-main dispatch path's long-lived client's breaker does. This file exists
-so that regression is caught by the test suite, not rediscovered by a
-future audit.
+Tests for AnalysisPipeline: the injected ollama_client, no critique pass
+(removed in refactor batch I2), and no duplicate known-vulnerability lookup.
 """
 import unittest
 from unittest.mock import AsyncMock, MagicMock
@@ -58,102 +52,39 @@ class InjectedOllamaClientTests(unittest.TestCase):
         self.assertIsNotNone(pipeline.ollama_client)
 
 
-class CritiqueUsesInjectedClientTests(unittest.IsolatedAsyncioTestCase):
-    async def test_critique_calls_chat_json_metered_on_the_injected_client(self):
-        """
-        The actual regression test: _critique() must call
-        chat_json_metered on the client that was injected at
-        construction time, not build a new OllamaClient inline.
-        """
-        fake_client = MagicMock()
-        fake_result = MagicMock()
-        fake_result.data = {"reviews": []}
-        fake_client.chat_json_metered = AsyncMock(return_value=fake_result)
+class NoCritiquePassTests(unittest.IsolatedAsyncioTestCase):
+    """Refactor batch I2 removed the adversarial critique pass. A high-confidence
+    finding -- exactly what the critique used to send back to the model -- now
+    leaves run_full_analysis with no further model call, its confidence and
+    review fields untouched."""
 
-        pipeline = _make_pipeline(ollama_client=fake_client)
-        pipeline.config = {
-            "critique": {"enabled": True, "confidence_threshold": 0.5, "max_findings": 12},
-            "coordinator": {"model": "test-model"},
-        }
+    async def test_high_confidence_finding_gets_no_model_review(self):
+        client = MagicMock()
+        client.chat_json_metered = AsyncMock()
+        pipeline = _make_pipeline(ollama_client=client)
+        finding = _make_finding(confidence=0.95)
+        pipeline.agent_manager.run_multiple_agents = AsyncMock(return_value=[_make_report(finding)])
+        exchange = HttpExchange(url="https://example.com/x?id=1", method="GET")
 
-        exchange = HttpExchange(url="https://example.com/x", method="GET")
-        finding = _make_finding(confidence=0.9)
-        reports = [_make_report(finding)]
+        reports = await pipeline.run_full_analysis(exchange, ["sqli"], "", 6000)
 
-        await pipeline._critique(exchange, reports)
+        client.chat_json_metered.assert_not_called()
+        self.assertEqual(reports[0].findings, [finding])
+        self.assertEqual(finding.confidence, 0.95)
+        self.assertIsNone(finding.review_verdict)
+        self.assertFalse(hasattr(pipeline, "_critique"))
 
-        fake_client.chat_json_metered.assert_awaited_once()
-
-    async def test_critique_does_not_construct_a_second_ollama_client(self):
-        """
-        Guards against a regression that keeps the injected client around
-        but still builds a second, throwaway one somewhere in _critique
-        (which would silently reintroduce the unshared-breaker bug even
-        though the constructor-level fix looks complete).
-        """
-        import harness.analysis_pipeline as ap_module
-
-        fake_client = MagicMock()
-        fake_result = MagicMock()
-        fake_result.data = {"reviews": []}
-        fake_client.chat_json_metered = AsyncMock(return_value=fake_result)
-
-        pipeline = _make_pipeline(ollama_client=fake_client)
-        pipeline.config = {
-            "critique": {"enabled": True, "confidence_threshold": 0.5, "max_findings": 12},
-            "coordinator": {"model": "test-model"},
-        }
-
-        exchange = HttpExchange(url="https://example.com/x", method="GET")
-        reports = [_make_report(_make_finding(confidence=0.9))]
-
-        with unittest.mock.patch("harness.ollama_client.OllamaClient") as mock_cls:
-            await pipeline._critique(exchange, reports)
-            mock_cls.assert_not_called()
-
-
-class CritiquePromptStripsBackticksTests(unittest.IsolatedAsyncioTestCase):
-    """
-    Regression test for a real bug found during this project's first
-    real (non-substituted) Ollama run against Juice Shop:
-    AnalysisPipeline._critique() -- the ONE that actually runs in the
-    real analyze() flow (orchestrator.py used to have its own dead
-    duplicate; removed, see its own note) -- embedded finding summary/
-    evidence text VERBATIM into the critique prompt. A model wrote a
-    completely ordinary finding summary using Markdown code-formatting
-    ("the `/api/Users/1` endpoint...", "`Access-Control-Allow-Origin:
-    *`"), which tripped prompt_validator.py's backtick-command-
-    substitution pattern (deliberately broad by design), failing
-    critique validation and shipping those findings unreviewed. Same
-    fix and reasoning as store.prior_findings_summary(): this text is
-    the harness's own model output, not raw exchange data.
-    """
-
-    async def test_backtick_in_finding_summary_does_not_reach_the_critique_prompt(self):
-        fake_client = MagicMock()
-        fake_result = MagicMock()
-        fake_result.data = {"reviews": []}
-        fake_client.chat_json_metered = AsyncMock(return_value=fake_result)
-
-        pipeline = _make_pipeline(ollama_client=fake_client)
-        pipeline.config = {
-            "critique": {"enabled": True, "confidence_threshold": 0.5, "max_findings": 12},
-            "coordinator": {"model": "test-model"},
-        }
-
-        exchange = HttpExchange(url="https://example.com/api/Users/1", method="GET")
-        finding = Finding(
-            vulnerability_class="cors", confidence=0.9,
-            summary="The `/api/Users/1` endpoint reflects `Access-Control-Allow-Origin: *`.",
-            evidence="e", suggested_test="t", basis="derived",
-        )
-        reports = [_make_report(finding)]
-
-        await pipeline._critique(exchange, reports)
-
-        sent_prompt = fake_client.chat_json_metered.call_args.kwargs["user_prompt"]
-        self.assertNotIn("`", sent_prompt)
-        self.assertIn("/api/Users/1", sent_prompt)
+    async def test_old_critique_config_is_ignored(self):
+        """A config that still carries `critique.enabled: true` changes nothing."""
+        client = MagicMock()
+        client.chat_json_metered = AsyncMock()
+        pipeline = _make_pipeline(ollama_client=client)
+        pipeline.config["critique"] = {"enabled": True, "confidence_threshold": 0.1}
+        pipeline.agent_manager.run_multiple_agents = AsyncMock(
+            return_value=[_make_report(_make_finding(0.95))])
+        await pipeline.run_full_analysis(
+            HttpExchange(url="https://example.com/x", method="GET"), ["sqli"], "", 6000)
+        client.chat_json_metered.assert_not_called()
 
 
 class NoDuplicateKnownVulnerabilityResolutionTests(unittest.IsolatedAsyncioTestCase):
@@ -185,7 +116,6 @@ class NoDuplicateKnownVulnerabilityResolutionTests(unittest.IsolatedAsyncioTestC
         now, exactly once, over the complete final list."""
         fake_client = MagicMock()
         pipeline = _make_pipeline(ollama_client=fake_client)
-        pipeline.config = {"critique": {"enabled": False}}
 
         component = ComponentCandidate(ecosystem="pypi", name="Werkzeug", version="3.1.7", source="Server header")
         report_with_component = AgentReport(agent="misconfig", model="m", components=[component])
@@ -195,7 +125,7 @@ class NoDuplicateKnownVulnerabilityResolutionTests(unittest.IsolatedAsyncioTestC
             url="https://example.com/x", method="GET",
             response_headers={"Server": "Werkzeug/3.1.7"},
         )
-        reports, _, _, _ = await pipeline.run_full_analysis(exchange, ["misconfig"], "", 6000)
+        reports = await pipeline.run_full_analysis(exchange, ["misconfig"], "", 6000)
 
         self.assertEqual([r.agent for r in reports], ["misconfig"])
         self.assertNotIn("known_vuln_lookup", [r.agent for r in reports])

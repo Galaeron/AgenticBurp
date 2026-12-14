@@ -341,13 +341,22 @@ class StoreInitTests(unittest.TestCase):
                 conn.close()
 
     def _check_save_engagement_records_bytes_and_ms(self):
+        # Item 17: the bytes are what the save wrote -- each stored part's key and JSON.
+        # The first save writes every part; saving it again unchanged writes only the
+        # revision part.
         before = store.timing_snapshot()["save_engagement"]
         saved = store.save_engagement("instr.example", {"endpoints": {"GET /a": {"n": 1}}})
         after = store.timing_snapshot()["save_engagement"]
+        every_part = sum(len(part) + len(item) + len(value)
+                         for (part, item), (_, _, value) in store._engagement_rows(saved).items())
         self.assertEqual(after["calls"] - before["calls"], 1)
-        self.assertEqual(after["bytes"] - before["bytes"], len(json.dumps(saved)))
+        self.assertEqual(after["bytes"] - before["bytes"], every_part)
         self.assertGreater(after["ms"], before["ms"])
-        self.assertGreaterEqual(after["max_bytes"], len(json.dumps(saved)))
+        self.assertGreaterEqual(after["max_bytes"], every_part)
+        store.save_engagement("instr.example", saved)
+        again = store.timing_snapshot()["save_engagement"]
+        self.assertEqual(again["bytes"] - after["bytes"],
+                         len("_snapshot_revision") + len(json.dumps(saved["_snapshot_revision"] + 1)))
 
     def test_save_engagement_records_bytes_and_ms_per_call(self):
         self._check_save_engagement_records_bytes_and_ms()
