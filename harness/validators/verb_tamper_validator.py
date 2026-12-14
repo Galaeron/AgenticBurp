@@ -108,25 +108,19 @@ class VerbTamperValidator(Validator):
         self.route_inventory = route_inventory
 
     async def _request(self, method: str, url: str, headers: dict, *, cleanup: bool = False):
-        if self.run_context is not None:
-            from harness.run_context import TypedRequest
-            from .transport import bind_session
-            session_ref, request_headers = bind_session(self.run_context, headers)
-            return await self.run_context.executor().execute(
-                TypedRequest(method, url, headers=request_headers),
-                capability=self.name, session_ref=session_ref,
-                **({"allow_cancelled_cleanup": True} if cleanup else {}))
-        await global_throttle.acquire()
-        async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
-                                    follow_redirects=False, verify=False) as client:
-            return await client.request(method, url, headers=headers or None)
+        # Refactor item 4: only through the run (Validator's no-run guard).
+        from harness.run_context import TypedRequest
+        from .transport import bind_session
+        session_ref, request_headers = bind_session(self.run_context, headers)
+        return await self.run_context.executor().execute(
+            TypedRequest(method, url, headers=request_headers),
+            capability=self.name, session_ref=session_ref,
+            **({"allow_cancelled_cleanup": True} if cleanup else {}))
 
     def _response_parts(self, response):
-        if self.run_context is not None:
-            if not response.executed or response.outcome == "error":
-                return None, ""
-            return response.status, response.body or ""
-        return response.status_code, response.text or ""
+        if not response.executed or response.outcome == "error":
+            return None, ""
+        return response.status, response.body or ""
 
     def _headers_of(self, response) -> dict:
         if response is None:
@@ -182,10 +176,7 @@ class VerbTamperValidator(Validator):
                 check = await self._request("GET", item, headers, cleanup=True)
         except Exception as e:
             made["undo_error"] = f"{e.__class__.__name__}: {e}"[:200]
-        if self.run_context is None and check is not None:
-            check = SimpleNamespace(ok=True, status=check.status_code, body=check.text or "")
-        made["undo_status"] = (getattr(undo, "status", None) if self.run_context is not None
-                               else getattr(undo, "status_code", None))
+        made["undo_status"] = getattr(undo, "status", None)
         return _absent(check)
 
     async def _handle_create(self, finding: Finding, made: dict, header: str, resp,
@@ -299,7 +290,7 @@ class VerbTamperValidator(Validator):
             except Exception as e:
                 errors.append(f"{label}: {e.__class__.__name__}")
                 return None, "", None
-            if self.run_context is not None and not resp.ok:
+            if not resp.ok:
                 if not resp.executed:
                     refused.append(f"{label}: refused by the run ({resp.outcome})")
                     stopped = resp.outcome in ("budget_exhausted", "cancelled")
@@ -348,8 +339,7 @@ class VerbTamperValidator(Validator):
 
         undoable = bool(override_headers) and self._delete_route_known(_item_url(url, "1"))
         for idx, override_header in enumerate(override_headers):
-            remaining = (self.run_context.budget.remaining
-                         if undoable and self.run_context is not None else None)
+            remaining = self.run_context.budget.remaining if undoable else None
             if remaining is not None and remaining < 3:
                 # A create here would be deleted and read back: never send a POST
                 # whose cleanup the run could not pay for.

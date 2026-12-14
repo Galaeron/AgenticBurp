@@ -5,9 +5,20 @@ from __future__ import annotations
 
 import contextlib
 import contextvars
+import re
 from dataclasses import dataclass, field
 
 import httpx
+
+
+# A ", " that starts another cookie ("name=") -- never the one inside an Expires
+# date ("Wed, 21 Oct 2026 07:28:00 GMT"), which a digit follows.
+_NEXT_COOKIE = re.compile(r",\s*(?=[^\s;,=]+=)")
+
+
+def split_set_cookie(value: str) -> list[str]:
+    """The Set-Cookie lines a ", "-joined header value holds."""
+    return [part.strip() for part in _NEXT_COOKIE.split(value or "") if part.strip()]
 
 
 # ---------------------------------------------------------------------------
@@ -59,8 +70,15 @@ class ExecutionOutcome:
         headers that describe the wire bytes dropped, so httpx does not decode
         or length-check it a second time. Evidence keeps the original headers."""
         import httpx
-        headers = {k: v for k, v in (self.headers or {}).items()
-                   if k.lower() not in self._FRAMING_HEADERS}
+        headers = []
+        for k, v in (self.headers or {}).items():
+            if k.lower() in self._FRAMING_HEADERS:
+                continue
+            # The outcome's header dict joins repeated headers with ", "; Set-Cookie
+            # lines are split back so a consumer (a client's cookie jar, a session
+            # check) sees each cookie, not one cookie with the rest as attributes.
+            values = split_set_cookie(v) if k.lower() == "set-cookie" else [v]
+            headers.extend((k, value) for value in values)
         return httpx.Response(self.status or 0, headers=headers,
                               content=(self.body or "").encode("utf-8"),
                               request=httpx.Request(method, url),

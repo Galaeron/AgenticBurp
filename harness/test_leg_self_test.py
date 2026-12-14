@@ -25,6 +25,10 @@ from harness.confirmation_gate import apply_confirmation_suppression, leg_tier
 from harness.leg_self_test import LegCase, run_self_test
 from harness.models import AgentReport, Finding
 from harness.validators.base import ValidationResult
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1'])
 
 
 def _finding(vc, severity="high", confidence=0.85):
@@ -51,7 +55,7 @@ class _AlwaysNotConfirmedValidator:
                                 confidence=0.0, confirmed=False, summary="broken leg: never confirms")
 
 
-class LegSelfTestFixtureTest(unittest.TestCase):
+class LegSelfTestFixtureTest(_RunCase, unittest.TestCase):
     """Runs the real self-test against the real loopback fixture."""
 
     def test_healthy_leg_confirms_true_and_refutes_false_stays_live(self):
@@ -105,7 +109,7 @@ class LegSelfTestFixtureTest(unittest.TestCase):
                          "not raise and not silently keep the static table")
 
 
-class LegSelfTestDefectInjectionTest(unittest.TestCase):
+class LegSelfTestDefectInjectionTest(_RunCase, unittest.TestCase):
     """Runs one healthy leg (open_redirect) alongside one deliberately BROKEN
     stand-in for ssti's own vulnerable-endpoint pair, proving the broken
     leg's class is excluded while the healthy one's is not."""
@@ -143,7 +147,7 @@ class LegSelfTestDefectInjectionTest(unittest.TestCase):
         self.assertLessEqual(broken_finding.confidence, 0.5)
 
 
-class GetRunDerivedLiveMarkersTest(unittest.TestCase):
+class GetRunDerivedLiveMarkersTest(_RunCase, unittest.TestCase):
     """Exercises the ConfirmMixin caching/fail-safe wrapper without spinning
     up a full Orchestrator -- the mixin only reads self.config and caches on
     self, both of which a bare object supports."""
@@ -235,7 +239,7 @@ def _noop_exchange(base_url):
     return None
 
 
-class ExecutedNegativeControlRequiredTest(unittest.TestCase):
+class ExecutedNegativeControlRequiredTest(_RunCase, unittest.TestCase):
     """P0-7 core: a leg must NOT qualify unless the negative control
     genuinely EXECUTED and was refuted (status == "not_confirmed" and not
     confirmed). A positive probe that confirms is not enough on its own --
@@ -291,7 +295,7 @@ class ExecutedNegativeControlRequiredTest(unittest.TestCase):
                          "a genuinely executed positive-confirm/negative-refute pair must still qualify")
 
 
-class ThrottleIsolationTest(unittest.TestCase):
+class ThrottleIsolationTest(_RunCase, unittest.TestCase):
     """P0-7: the self-test's fixture-only rate policy must not clobber a
     concurrent production run's throttle -- neither during self-test
     execution nor after its cleanup."""

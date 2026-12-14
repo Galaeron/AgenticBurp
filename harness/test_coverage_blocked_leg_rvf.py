@@ -20,6 +20,10 @@ from harness import cache, store
 from harness.models import Finding
 from harness.orchestrator import Orchestrator
 from harness.test_default_history_caller import _config, _exchange
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['shop.invalid'])
 
 ORIGIN = "http://shop.invalid"
 
@@ -36,7 +40,7 @@ def _brief(report):
 
 
 # ------------------------------------------------------------------ R11
-class CoverageBlockedLegTests(unittest.TestCase):
+class CoverageBlockedLegTests(_RunCase, unittest.TestCase):
     """R11: only an executed negative satisfies tested coverage."""
 
     def _state(self):
@@ -69,8 +73,13 @@ class CoverageBlockedLegTests(unittest.TestCase):
         ex = _exchange(ORIGIN + "/search", {"Content-Type": "application/x-www-form-urlencoded"})
         ex.method, ex.request_body = "POST", "q=test"
 
+        # The leg's run is the engagement's: its gate is the configured one.
+        from harness.safety_gate import get_default_gate
+        from harness.testing_fixtures.fake_run import run_for
+        run = run_for(self, ["shop.invalid"], gate=get_default_gate())
+
         async def make():
-            return await SqlmapValidator(allowed_hosts=["shop.invalid"]).validate(
+            return await SqlmapValidator(allowed_hosts=["shop.invalid"], run_context=run).validate(
                 _finding("sqli"), ex)
         return make
 
@@ -142,7 +151,7 @@ class CoverageBlockedLegTests(unittest.TestCase):
                          "tested -- the guard test is vacuous: " + str(_brief(report)))
 
 
-class CoverageBlockedEngagementTests(unittest.TestCase):
+class CoverageBlockedEngagementTests(_RunCase, unittest.TestCase):
     """R11 through the production caller: investigate_engagement drives the legs."""
 
     @classmethod
@@ -189,7 +198,7 @@ class CoverageBlockedEngagementTests(unittest.TestCase):
 
 
 
-class CoverageSharedAuthLegEngagementTests(unittest.TestCase):
+class CoverageSharedAuthLegEngagementTests(_RunCase, unittest.TestCase):
     """WG-2 (3) through the production caller: investigate_engagement's real
     ``_run_leg_core`` hands a shared ``auth`` row its ``leg_class``, so a driven
     IDNT-04 / ATHN-11 cell on a login endpoint reaches auth_sequence's real

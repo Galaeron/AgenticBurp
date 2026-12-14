@@ -23,6 +23,10 @@ from harness.models import AgentReport, Finding, HttpExchange
 from harness.run_context import RunContext
 from harness.validators.registry import ValidatorRegistry
 from harness.chain_stage_patch import chain_patch
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1'])
 
 _EMAIL = {"Bearer a": "alice@example.test", "Bearer b": "bob@example.test"}
 _ALLOWED_ACCOUNT_FIELDS = {"email", "password", "name"}
@@ -159,7 +163,7 @@ class _Store(BaseHTTPRequestHandler):
 _RESTORE_ROUTES = ["DELETE /api/items/{id}", "DELETE /api/notes/{id}", "DELETE /api/accounts/{id}"]
 
 
-class _Fixture(unittest.IsolatedAsyncioTestCase):
+class _Fixture(_RunCase, unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _Store)
         self.server.data, self.server.next_id = _seed(), 100
@@ -487,7 +491,7 @@ class CapabilityTests(_Fixture):
         self.assertEqual(denied["status"], "policy_denied")
 
 
-class ChainRoutingTests(unittest.TestCase):
+class ChainRoutingTests(_RunCase, unittest.TestCase):
     def ex(self, method, path, body):
         return HttpExchange(url="http://127.0.0.1:1" + path, method=method,
                             request_body=json.dumps(body))

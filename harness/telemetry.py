@@ -25,9 +25,10 @@ are unaffected. Passing an explicit run_id gets true per-invocation isolation.
 """
 from __future__ import annotations
 
-import contextvars
 import threading
 from collections import Counter
+
+from harness import events as event_stream
 
 _LOCK = threading.Lock()
 _swallowed: dict[str, Counter] = {}   # run_id ("" = unscoped) -> {"site:ExcType": count, "__total__": count}
@@ -36,8 +37,9 @@ _events: dict[str, Counter] = {}      # run_id ("" = unscoped) -> {category: cou
 _TOTAL = "__total__"
 
 # The invocation currently bound in THIS asyncio Task / thread of execution.
-# Never shared across concurrently-running Tasks -- see module docstring.
-_current_run: contextvars.ContextVar[str] = contextvars.ContextVar("telemetry_run_id", default="")
+# Never shared across concurrently-running Tasks -- see module docstring. Item 19:
+# it is the one run binding every event stream shares (harness.events).
+_current_run = event_stream._current_run
 
 
 def bind_current_run(run_id: str | None) -> None:
@@ -50,11 +52,11 @@ def bind_current_run(run_id: str | None) -> None:
     asyncio.gather) both end up scoped correctly without needing a matching
     "unbind" on every exit path.
     """
-    _current_run.set(run_id or "")
+    event_stream.bind_run(run_id)
 
 
 def current_run_id() -> str:
-    return _current_run.get()
+    return event_stream.current_run_id()
 
 
 def record_swallowed_exception(site: str, exc: BaseException | None = None) -> None:
@@ -63,11 +65,7 @@ def record_swallowed_exception(site: str, exc: BaseException | None = None) -> N
     handler it lives in."""
     try:
         key = f"{site}:{type(exc).__name__}" if exc is not None else str(site)
-        run_id = _current_run.get()
-        with _LOCK:
-            bucket = _swallowed.setdefault(run_id, Counter())
-            bucket[key] += 1
-            bucket[_TOTAL] += 1
+        event_stream.emit(str(site), "telemetry.swallowed", {"key": key})
     except Exception:
         pass
 
@@ -76,11 +74,23 @@ def record_event(category: str, n: int = 1) -> None:
     """Count a diagnostic event (e.g. a scope denial, a route fallback), in the
     currently-bound run's bucket."""
     try:
-        run_id = _current_run.get()
-        with _LOCK:
-            _events.setdefault(run_id, Counter())[category] += n
+        event_stream.emit("telemetry", "telemetry.event", {"category": category, "n": n})
     except Exception:
         pass
+
+
+def _sink(event: "event_stream.Event") -> None:
+    """The telemetry counters: the sink for every `telemetry.*` event (item 19)."""
+    with _LOCK:
+        if event.kind == "telemetry.swallowed":
+            bucket = _swallowed.setdefault(event.run_id, Counter())
+            bucket[event.payload["key"]] += 1
+            bucket[_TOTAL] += 1
+        elif event.kind == "telemetry.event":
+            _events.setdefault(event.run_id, Counter())[event.payload["category"]] += event.payload.get("n", 1)
+
+
+event_stream.register_sink("telemetry", _sink)
 
 
 def swallowed_exceptions(run_id: str | None = None) -> dict:

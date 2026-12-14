@@ -174,7 +174,8 @@ class BrowserXssValidator(Validator):
         return [c.url for c in self._query_candidates(exchange, a, b, only)][: self.max_visits]
 
     def _candidates(self, exchange: HttpExchange, a: int, b: int, only: str | None,
-                    location: str, run_context) -> list[Candidate]:
+                    location: str, run_context,
+                    routes=route_candidates.UNRESOLVED) -> list[Candidate]:
         """Every URL this validation loads, bounded by max_visits.
 
         A per-parameter dispatch tests its one input: a query parameter as before,
@@ -190,7 +191,7 @@ class BrowserXssValidator(Validator):
             return route_candidates.per_parameter(exchange.url, location, only, dom)[: self.max_visits]
         groups = [self._query_candidates(exchange, a, b)]
         groups += route_candidates.own_route(exchange.url, dom)
-        groups += route_candidates.mapped_routes(exchange, dom, run_context)
+        groups += route_candidates.mapped_routes(exchange, dom, run_context, routes)
         return route_candidates.interleave(groups, self.max_visits)
 
     @staticmethod
@@ -290,7 +291,9 @@ class BrowserXssValidator(Validator):
         # I03: fall back to the enclosing run when this instance was not bound.
         from harness.run_context import current_run_context
         rc = self.run_context or current_run_context()
-        candidates = self._candidates(exchange, a, b, only, location, rc)
+        # Item 17: the stored route map is read off the event loop, here.
+        routes = await route_candidates.resolve_routes(exchange, rc)
+        candidates = self._candidates(exchange, a, b, only, location, rc, routes)
         if not candidates:
             return ValidationResult(
                 validator=self.name, status="skipped", finding_class="xss",

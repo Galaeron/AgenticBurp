@@ -9,6 +9,10 @@ from harness import browser_driver
 from harness.browser_driver import ExecutionObservation
 from harness.models import Finding, HttpExchange
 from harness.validators.browser_xss_validator import BrowserXssValidator
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['shop.test', '127.0.0.1'])
 
 _NONCE = re.compile(r"HARNESSXSS[0-9a-f]+")
 # RV-L L7: a payload that runs logs the product a*b; that product, never the
@@ -31,7 +35,7 @@ class _VulnDriver:
         self.sink = sink
         self.visited = []
 
-    async def visit(self, url, *, wait_ms=1500, headers=None):
+    async def visit(self, url, *, wait_ms=1500, headers=None, **_policy):
         self.visited.append(url)
         obs = ExecutionObservation(url=url)
         if self.sink == "console":
@@ -47,7 +51,7 @@ class _DialogProductDriver:
     def __init__(self):
         self.visited = []
 
-    async def visit(self, url, *, wait_ms=1500, headers=None):
+    async def visit(self, url, *, wait_ms=1500, headers=None, **_policy):
         self.visited.append(url)
         return ExecutionObservation(url=url, dialogs=[
             f"alert:{int(a) * int(b)}" for a, b in _ALERTED.findall(unquote_plus(url))])
@@ -58,13 +62,13 @@ class _SafeDriver:
     def __init__(self):
         self.visited = []
 
-    async def visit(self, url, *, wait_ms=1500, headers=None):
+    async def visit(self, url, *, wait_ms=1500, headers=None, **_policy):
         self.visited.append(url)
         return ExecutionObservation(url=url)
 
 
 class _BrokenDriver:
-    async def visit(self, url, *, wait_ms=1500, headers=None):
+    async def visit(self, url, *, wait_ms=1500, headers=None, **_policy):
         return ExecutionObservation(url=url, load_error="Timeout")
 
 
@@ -78,7 +82,7 @@ def _exchange(url="https://shop.test/search?q=hello&lang=en"):
                         response_status=200, response_headers={}, response_body="")
 
 
-class BrowserXssValidatorTests(unittest.TestCase):
+class BrowserXssValidatorTests(_RunCase, unittest.TestCase):
     def setUp(self):
         global_throttle.configure(0)
 
@@ -96,7 +100,7 @@ class BrowserXssValidatorTests(unittest.TestCase):
         # R25: the browser must be driven AS the captured identity, not anonymously.
         class _RecDriver:
             def __init__(self): self.seen = []
-            async def visit(self, url, *, wait_ms=1500, headers=None):
+            async def visit(self, url, *, wait_ms=1500, headers=None, **_policy):
                 self.seen.append(headers)
                 return ExecutionObservation(url=url)
         drv = _RecDriver()
@@ -143,7 +147,7 @@ class BrowserXssValidatorTests(unittest.TestCase):
     def test_nonce_prevents_false_positive(self):
         # A page that echoes a DIFFERENT nonce-shaped string must not confirm.
         class _WrongNonce:
-            async def visit(self, url, *, wait_ms=1500, headers=None):
+            async def visit(self, url, *, wait_ms=1500, headers=None, **_policy):
                 return ExecutionObservation(url=url, console=["HARNESSXSSdeadbeefdeadbeef"])
         r = self._validate(_WrongNonce())
         self.assertEqual(r.status, "not_confirmed")
@@ -210,7 +214,7 @@ class _PolicyAwareDriver:
         return obs
 
 
-class BrowserXssRunContextWiringTests(unittest.TestCase):
+class BrowserXssRunContextWiringTests(_RunCase, unittest.TestCase):
     """R7: a bound RunContext's scope/gate/budget/cancel must reach the
     browser driver's own request interception (SC-7), so a redirect or
     subresource the payload triggers mid-visit is policed too -- not just the
@@ -233,15 +237,27 @@ class BrowserXssRunContextWiringTests(unittest.TestCase):
         self.assertIs(call["budget"], rc.budget)
         self.assertIs(call["cancel"], rc.cancel)
 
-    def test_no_run_context_calls_driver_without_policy_kwargs(self):
-        """NEGATIVE CONTROL: with no RunContext bound, the call must carry NO
-        new kwargs at all -- a driver that doesn't accept them (every
-        pre-existing fake driver, and any pre-R7 real caller) must keep
-        working unchanged."""
-        driver = _VulnDriver("console")  # legacy signature: no scope/gate/budget/cancel
+    def test_no_run_never_drives_the_browser(self):
+        """Refactor item 4: with no run (none bound, none enclosing) the leg skips
+        and never drives the browser. Negative control: the same leg inside the
+        test's enclosing run drives it and forwards that run's policy."""
+        from harness.validators.base import NO_RUN_SKIP
+        from harness import run_context as _rc
+        token = _rc._ambient_run.set(None)
+        try:
+            driver = _PolicyAwareDriver()
+            v = BrowserXssValidator(allowed_hosts=["shop.test"], driver=driver)
+            r = asyncio.run(v.validate(_finding(), _exchange()))
+        finally:
+            _rc._ambient_run.reset(token)
+        self.assertEqual(r.status, "skipped")
+        self.assertTrue(r.summary.startswith(NO_RUN_SKIP))
+        self.assertEqual(driver.calls, [])
+        driver = _PolicyAwareDriver()
         v = BrowserXssValidator(allowed_hosts=["shop.test"], driver=driver)
         r = asyncio.run(v.validate(_finding(), _exchange()))
         self.assertEqual(r.status, "confirmed")
+        self.assertIs(driver.calls[0]["scope"], self.enclosed_run.scope)
 
     def test_budget_exhaustion_denies_visit_and_is_not_confirmed(self):
         """R7 (denial/exhaustion actually honored, not merely passed through):
@@ -279,7 +295,7 @@ class _BudgetEnforcingDriver:
         return obs
 
 
-class BrowserDriverAvailabilityTests(unittest.TestCase):
+class BrowserDriverAvailabilityTests(_RunCase, unittest.TestCase):
     def test_available_reports_reason(self):
         ok, reason = browser_driver.available()
         self.assertIsInstance(ok, bool)

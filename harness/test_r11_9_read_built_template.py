@@ -25,6 +25,10 @@ from harness.validators.nosql_validator import operator_targets
 from harness.validators.sqlmap import SqlmapValidator
 from harness.validators.stored_xss_validator import StoredXssValidator
 from harness import worklist_investigator
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1'])
 
 _BASE = "http://127.0.0.1:9"
 _ITEM = "/api/Products/7"
@@ -60,7 +64,7 @@ def _seed(state, method="PUT", path="/api/Products/{id}"):
     return node, worklist_investigator._seed_exchange(_BASE, node, dict(_AUTH), "1")
 
 
-class ReadBuiltTemplateTest(unittest.TestCase):
+class ReadBuiltTemplateTest(_RunCase, unittest.TestCase):
     def test_guessed_write_with_observed_read_gets_a_read_built_template(self):
         for order in ((_get(), _write()), (_write(), _get())):
             state = _state(*order)
@@ -129,7 +133,7 @@ class ReadBuiltTemplateTest(unittest.TestCase):
                     self.assertFalse(template_body_is_read_built(ep.template), label)
 
 
-class GuessedBodyIsNotParametersTest(unittest.TestCase):
+class GuessedBodyIsNotParametersTest(_RunCase, unittest.TestCase):
     def test_guessed_body_offers_no_body_target(self):
         ex = _write()
         self.assertTrue(guessed_body(ex))

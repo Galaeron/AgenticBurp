@@ -380,34 +380,17 @@ class CorsValidator(Validator):
         headers["User-Agent"] = self.user_agent
 
         try:
-            if self.run_context is not None:
-                from harness.run_context import TypedRequest
-                outcome = await self.run_context.executor().execute(
-                    TypedRequest(method, url, headers=headers),
-                    capability=self.get_name(),
-                    max_redirects=self.max_redirects if follow_redirects else 0)
-                if not outcome.ok:
-                    _note_probe("error" if outcome.outcome == "error" else "blocked")
-                    return None
-                response = outcome.to_httpx_response(method, url)
-                _note_policy(headers, outcome.headers or {})
-                _note_probe("ok")
-                return response
-            from harness import global_throttle
-            await global_throttle.acquire()
-            # No run_context (e.g. the header-audit or a standalone path): route
-            # through the SafetyGate rather than a raw client, so this validator
-            # can never send an ungated request when active mode is on. CORS
-            # probes are GET/OPTIONS only (see _test_preflight_bypass), so the
-            # gate admits them without allow_mutating_replay.
-            async with GatedAsyncClient(
-                get_default_gate(), self.get_name(), run_context=self.run_context,
-                timeout=self.timeout,
-                follow_redirects=follow_redirects,
-                max_redirects=self.max_redirects,
-            ) as client:
-                response = await client.request(method, url, headers=headers)
-            _note_policy(headers, response.headers)
+            # Refactor item 4: only through the run (Validator's no-run guard).
+            from harness.run_context import TypedRequest
+            outcome = await self.run_context.executor().execute(
+                TypedRequest(method, url, headers=headers),
+                capability=self.get_name(),
+                max_redirects=self.max_redirects if follow_redirects else 0)
+            if not outcome.ok:
+                _note_probe("error" if outcome.outcome == "error" else "blocked")
+                return None
+            response = outcome.to_httpx_response(method, url)
+            _note_policy(headers, outcome.headers or {})
             _note_probe("ok")
             return response
         except SafetyGateBlocked as e:

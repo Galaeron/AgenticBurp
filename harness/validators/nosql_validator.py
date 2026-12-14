@@ -577,8 +577,6 @@ class NosqlValidator(Validator):
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         if not self.applies(finding, exchange):
             return self._result("skipped", "finding class is not NoSQL injection")
-        if self.run_context is None:
-            return self._result("skipped", "run-scoped session transport is required")
         if not _login_boundary(exchange):
             return await self._operator_differential(finding, exchange)
         user_name, pass_name = _credential_names(exchange.request_body or "")

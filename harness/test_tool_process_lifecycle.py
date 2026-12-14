@@ -33,6 +33,10 @@ from harness import store, tool_runner
 from harness.models import Finding, HttpExchange
 from harness.run_context import CancelToken, RunContext
 from harness.validators.sqlmap import SqlmapValidator
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['x', 'shop.test', 'localhost'])
 
 _FAKE_SQLMAP = "i05c-fake-sqlmap"
 _REAL_POPEN = subprocess.Popen
@@ -113,7 +117,7 @@ def _kill_pid(pid: int) -> None:
             pass
 
 
-class _ToolFixture(unittest.TestCase):
+class _ToolFixture(_RunCase, unittest.TestCase):
     """Temp dir, worker script, Popen swap, and exact-PID cleanup."""
 
     worker_env: dict = {}

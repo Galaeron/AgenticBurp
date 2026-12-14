@@ -31,6 +31,10 @@ from harness.test_engagement_transport_callers import _EngagementCallerBase, _co
 from harness.test_execution_registry import _Counting, _ex, _finding_of, _Target
 from harness.validators.base import ValidationResult, Validator
 from harness.validators.sqlmap import SqlmapValidator
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1'])
 
 
 def _drive_config(*, mutating):
@@ -80,7 +84,7 @@ class PerParameterCaseTests(_EngagementCallerBase, unittest.TestCase):
         self.assertEqual([c[c.index("-p") + 1] for c in scans if "-p" in c], ["q"])
 
 
-class FullScanCoverPredicateTests(unittest.TestCase):
+class FullScanCoverPredicateTests(_RunCase, unittest.TestCase):
     """full_scan_covers names only an input a full scan reaches as `-p` would."""
 
     def _finding(self, loc, name, only=True):
@@ -126,7 +130,7 @@ class FullScanCoverPredicateTests(unittest.TestCase):
         self.assertTrue(result.confirmed)
 
 
-class ClassFreeKeyTests(unittest.TestCase):
+class ClassFreeKeyTests(_RunCase, unittest.TestCase):
     """Findings filing one shape under different classes share one scan."""
 
     CLASSES = ("sqli", "sql_injection", "insecure_direct_object_reference")
@@ -181,7 +185,7 @@ class _Sending(Validator):
                                 transient_stop=self.transient)
 
 
-class AnsweredRetryTests(unittest.TestCase):
+class AnsweredRetryTests(_RunCase, unittest.TestCase):
 
     def _three_cases(self, sends, **kw):
         target = _Target()

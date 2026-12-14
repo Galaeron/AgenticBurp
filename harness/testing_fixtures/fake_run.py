@@ -114,6 +114,23 @@ def _unpublish(run: RunContext) -> None:
         run._run_pushed, run._run_restore = False, None
 
 
+def register_identities(run: RunContext, url: str) -> None:
+    """Register the configured identities for `url`'s host (identity_headers) as
+    sessions of `run`, plus an anonymous one, as the engagement does before a
+    cross-identity leg runs (orchestrator_detect_steps)."""
+    from harness import identity_headers
+    from harness.run_context import ScopePolicy
+    origin = ScopePolicy.origin_of(url)
+    for ident in identity_headers.identities_for_host(urlsplit(url).hostname or ""):
+        name = ident.get("name") or "identity"
+        if run.sessions.get(f"identity:{name}") is None:
+            run.sessions.register(f"identity:{name}", name, dict(ident.get("headers") or {}),
+                                  allowed_origins=[origin], role=ident.get("role", "user"),
+                                  name=name)
+    if run.sessions.get("anonymous") is None:
+        run.sessions.register("anonymous", "anonymous", allowed_origins=[origin])
+
+
 def enclosed_case(allowed_hosts: Iterable[str] = ("127.0.0.1", "localhost"), **kwargs):
     """A TestCase mixin: every test runs with a fresh run enclosing it, as an
     engagement encloses its legs (current_run_context), so an unbound leg the test
@@ -137,9 +154,16 @@ def enclosed_case(allowed_hosts: Iterable[str] = ("127.0.0.1", "localhost"), **k
             run = self.enclosed_run = make_run(self.enclosed_hosts, **kwargs)
             previous = run_context._ambient_run.get()
             run_context._ambient_run.set(run)
+            # IsolatedAsyncioTestCase runs setUp, the test and tearDown in a
+            # context it copied at construction: make the run current there too.
+            async_ctx = getattr(self, "_asyncioTestContext", None)
+            async_token = async_ctx.run(run_context._ambient_run.set, run) \
+                if async_ctx is not None else None
             try:
                 return super().run(result)
             finally:
+                if async_token is not None:
+                    async_ctx.run(run_context._ambient_run.reset, async_token)
                 run_context._ambient_run.set(previous)
                 self.enclosed_run = None
                 _close(run)

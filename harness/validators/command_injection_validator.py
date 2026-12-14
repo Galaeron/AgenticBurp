@@ -114,11 +114,8 @@ class CommandInjectionValidator(Validator):
         collab = self.collab() if self.oob_callbacks_enabled else None
         method = (exchange.method or "GET").upper()
         headers = replay_headers(exchange)
-        session_ref = None
-        request_headers = headers
-        if self.run_context is not None:
-            from .transport import bind_session
-            session_ref, request_headers = bind_session(self.run_context, headers)
+        from .transport import bind_session
+        session_ref, request_headers = bind_session(self.run_context, headers)
 
         # Every send that got no response, as ("blocked" | "error", description):
         # a check that never reached the target is not a negative (RV-L rule).
@@ -132,35 +129,22 @@ class CommandInjectionValidator(Validator):
             so the out-of-band wait still runs) or "failed" (a standalone one)."""
             nonlocal sends
             sends += 1
-            if self.run_context is not None:
-                from harness.run_context import TypedRequest
-                outcome = await self.run_context.executor().execute(
-                    TypedRequest(method, url, headers=request_headers, body=body or None),
-                    capability=self.name, session_ref=session_ref,
-                    case_ref=finding.finding_id or "", max_redirects=0)
-                if not outcome.executed:
-                    unsent.append(("blocked", f"{label}: refused ({outcome.outcome}"
-                                   + (f": {outcome.error})" if outcome.error else ")")))
-                    return "refused", ""
-                if outcome.outcome == "error":
-                    failure = (getattr(outcome.artifact, "transport_outcome", "")
-                               .partition(":")[2] or outcome.error or "transport error")
-                    unsent.append(("error", f"{label}: {failure}"))
-                    return "error", ""
-                return SentAnswer(("ok", outcome.body or ""), outcome.artifact_id)
-            try:
-                await global_throttle.acquire()
-                async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
-                                            follow_redirects=False, verify=False) as client:
-                    resp = await client.request(method, url, headers=headers or None,
-                                                content=body or None)
-            except SafetyGateBlocked as e:
-                unsent.append(("blocked", f"{label}: refused ({e.decision.reason})"))
+            # Refactor item 4: only through the run (Validator's no-run guard).
+            from harness.run_context import TypedRequest
+            outcome = await self.run_context.executor().execute(
+                TypedRequest(method, url, headers=request_headers, body=body or None),
+                capability=self.name, session_ref=session_ref,
+                case_ref=finding.finding_id or "", max_redirects=0)
+            if not outcome.executed:
+                unsent.append(("blocked", f"{label}: refused ({outcome.outcome}"
+                               + (f": {outcome.error})" if outcome.error else ")")))
                 return "refused", ""
-            except httpx.HTTPError as e:
-                unsent.append(("error", f"{label}: {e.__class__.__name__}"))
-                return "failed", ""
-            return SentAnswer(("ok", resp.text), artifact_id_of(resp))
+            if outcome.outcome == "error":
+                failure = (getattr(outcome.artifact, "transport_outcome", "")
+                           .partition(":")[2] or outcome.error or "transport error")
+                unsent.append(("error", f"{label}: {failure}"))
+                return "error", ""
+            return SentAnswer(("ok", outcome.body or ""), outcome.artifact_id)
 
         async def proof_exchanges(loc: str, param: str, attack, marker_a: str, marker_b: str,
                                   control=None) -> dict:

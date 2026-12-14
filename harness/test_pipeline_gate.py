@@ -29,6 +29,10 @@ from harness.orchestrator import Orchestrator
 from harness.role_crawl import RoleSession
 from harness.ollama_client import OllamaResult
 from harness.testing_fixtures.discovery_pipeline import DiscoveryPipelineFixture
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1', 'localhost'])
 
 
 class _SilentModel:
@@ -183,10 +187,19 @@ class _PipelineRun:
             ]
             if self.defect is not None:
                 stack.append(self.defect())
+            async def investigate():
+                # As the server's engagement job (refactor item 4: legs send only
+                # through a run): the run's own context and gate.
+                from harness.orchestrator_helpers import per_run_gate_config
+                from harness.run_context import RunContext
+                async with RunContext.create(
+                        allowed_hosts=allowed, config=cfg,
+                        gate_config=per_run_gate_config(cfg, orch.validator_registry)) as ctx:
+                    return await orch.investigate_engagement(
+                        fx.base, ROLES, max_nodes=8, step_budget=4, max_chain_rounds=0,
+                        discovery_max_probes=self.probes, run_context=ctx)
             with _nest(stack):
-                result = asyncio.run(orch.investigate_engagement(
-                    fx.base, ROLES, max_nodes=8, step_budget=4,
-                    max_chain_rounds=0, discovery_max_probes=self.probes))
+                result = asyncio.run(investigate())
             yield result, fx
         finally:
             fx.close()
@@ -524,14 +537,28 @@ class RealPipelineGateDefectInjectionTest(unittest.TestCase):
 
 
 def _get_only_crawl(orig_crawl):
-    """Wrap crawl_roles so the returned endpoints keep only GET -- simulating the
-    method-dropping discovery regression."""
+    """Wrap crawl_roles so everything it returns keeps only GET -- simulating the
+    method-dropping discovery regression.
+
+    The crawl reports a method in three places: the access-matrix rows
+    (`endpoints`), the per-identity probes it sent (`identity_probes`, folded in as
+    replayable requests) and its substantive 2xx captures (`captured`, folded in as
+    templates). Inside a run (refactor item 4) the latter two carry the probe's
+    method too, so a method-losing crawl loses it in all three; neutering only the
+    matrix rows would leave POST on the surface through the other two."""
+    def _is_get(method) -> bool:
+        return (method or "GET").upper() == "GET"
+
     async def _wrapped(*args, **kwargs):
         result = await orig_crawl(*args, **kwargs)
         for ep in getattr(result, "endpoints", []) or []:
-            if (getattr(ep, "method", "GET") or "GET").upper() != "GET":
+            if not _is_get(getattr(ep, "method", "GET")):
                 # neuter non-GET endpoints the way a method-losing crawl would
                 ep.method = "GET"
+        for item in list(getattr(result, "identity_probes", None) or []) + \
+                list(getattr(result, "captured", None) or []):
+            if isinstance(item, dict) and not _is_get(item.get("method")):
+                item["method"] = "GET"
         return result
     return _wrapped
 

@@ -23,6 +23,10 @@ from urllib.parse import urlsplit
 from harness import global_throttle, safety_gate
 from harness.models import Finding, HttpExchange
 from harness.validators.file_upload_validator import FileUploadValidator, declared_policy_in
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1'])
 
 _SCRIPTS = {
     "/app.js": ('var u=new FileUploader({url:host+"/docs/upload",'
@@ -78,7 +82,7 @@ class _App(BaseHTTPRequestHandler):
         pass
 
 
-class OracleGapUploadTests(unittest.TestCase):
+class OracleGapUploadTests(_RunCase, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         global_throttle.configure(0)

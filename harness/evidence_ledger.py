@@ -600,14 +600,23 @@ def emit(event_type, finding_ref: str, summary: str, *, data: dict | None = None
     payload = dict(data or {})
     if _PERSISTENCE_FAILURES:
         payload["ledger_persistence_degraded"] = True
-    ev = led.record(event_type, finding_ref, summary, data=payload,
-                    provenance=provenance or Provenance.capture(), case_ref=case_ref)
-    # Item 17: emit is synchronous but is called from inside coroutines. There the
-    # durable write is queued on the store writer thread (in order, with this
-    # context's engagement binding) instead of blocking the event loop.
-    from harness import store
-    store.write_or_defer(_persist_event, ev, led, finding_ref)
-    return ev
+
+    def sink(_event) -> LedgerEvent:
+        ev = led.record(event_type, finding_ref, summary, data=payload,
+                        provenance=provenance or Provenance.capture(), case_ref=case_ref)
+        # Item 17: emit is synchronous but is called from inside coroutines. There the
+        # durable write is queued on the store writer thread (in order, with this
+        # context's engagement binding) instead of blocking the event loop.
+        from harness import store
+        store.write_or_defer(_persist_event, ev, led, finding_ref)
+        return ev
+
+    # Item 19: the evidence stream goes through the one emitter (harness.events);
+    # the ledger and its chained store table stay the sink, unchanged.
+    from harness import events
+    return events.emit("evidence_ledger", f"evidence.{getattr(event_type, 'value', event_type)}",
+                       {"finding_ref": finding_ref, "case_ref": case_ref, "summary": summary,
+                        "data": payload}, sink=sink)
 
 
 def _persist_event(ev: "LedgerEvent", led: "EvidenceLedger", finding_ref: str) -> None:

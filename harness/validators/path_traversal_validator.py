@@ -224,11 +224,8 @@ class PathTraversalValidator(Validator):
             return self._skip("no file/path-shaped parameter or path segment to inject a traversal into")
         method = (exchange.method or "GET").upper()
         headers = replay_headers(exchange)
-        session_ref = None
-        request_headers = headers
-        if self.run_context is not None:
-            from .transport import bind_session
-            session_ref, request_headers = bind_session(self.run_context, headers)
+        from .transport import bind_session
+        session_ref, request_headers = bind_session(self.run_context, headers)
         # Probes that got no response (RV-P P7). A payload the scope lock or the
         # session's origin check cannot send (e.g. a backslash path segment) is
         # refused on its own and the rest still run; a refusal that ends the
@@ -279,39 +276,29 @@ class PathTraversalValidator(Validator):
             url, body = self._mutated(exchange, loc, param, prefix + target)
             label = f"{'path segment' if loc == _PATHSEG else param} <- {prefix + target}"
             try:
-                if self.run_context is not None:
-                    from harness.run_context import TypedRequest
-                    outcome = await self.run_context.executor().execute(
-                        TypedRequest(method, url, headers=request_headers,
-                                     body=body or None),
-                        capability=self.name, session_ref=session_ref,
-                        case_ref=finding.finding_id or "", max_redirects=0)
-                    if not outcome.executed:
-                        ceiling_cut = (outcome.outcome == "blocked"
-                                       and self._ceiling_spent(finding, method))
-                        if outcome.outcome in ("out_of_scope", "blocked") and not ceiling_cut:
-                            unsendable.append(f"{label}: {outcome.outcome}")
-                            continue
-                        why = getattr(outcome, "error", "") or ""
-                        refused = (f"path-traversal replay declined: {outcome.outcome}"
-                                   + (f" ({why})" if why else ""))
-                        break
-                    if not outcome.ok:
-                        art = getattr(outcome, "artifact", None)
-                        errors.append(f"{label}: "
-                                      f"{getattr(art, 'transport_outcome', '') or outcome.error}")
+                # Refactor item 4: only through the run (Validator's no-run guard).
+                from harness.run_context import TypedRequest
+                outcome = await self.run_context.executor().execute(
+                    TypedRequest(method, url, headers=request_headers,
+                                 body=body or None),
+                    capability=self.name, session_ref=session_ref,
+                    case_ref=finding.finding_id or "", max_redirects=0)
+                if not outcome.executed:
+                    ceiling_cut = (outcome.outcome == "blocked"
+                                   and self._ceiling_spent(finding, method))
+                    if outcome.outcome in ("out_of_scope", "blocked") and not ceiling_cut:
+                        unsendable.append(f"{label}: {outcome.outcome}")
                         continue
-                    text = outcome.body or ""
-                else:
-                    await global_throttle.acquire()
-                    async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context,
-                                                timeout=self.timeout,
-                                                follow_redirects=False,
-                                                verify=False) as client:
-                        resp = await client.request(
-                            method, url, headers=headers or None,
-                            content=body or None)
-                    text = resp.text
+                    why = getattr(outcome, "error", "") or ""
+                    refused = (f"path-traversal replay declined: {outcome.outcome}"
+                               + (f" ({why})" if why else ""))
+                    break
+                if not outcome.ok:
+                    art = getattr(outcome, "artifact", None)
+                    errors.append(f"{label}: "
+                                  f"{getattr(art, 'transport_outcome', '') or outcome.error}")
+                    continue
+                text = outcome.body or ""
             except SafetyGateBlocked as blocked:
                 # One probe URL the gate refuses must not abort the whole leg
                 # and be mislabelled a mutating-replay denial. A traversal

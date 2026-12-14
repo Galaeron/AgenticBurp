@@ -193,6 +193,19 @@ def observed_result_of(result, limit: int = 500) -> str:
     return base[:max(0, limit - len(tail))] + tail
 
 
+NO_RUN_SKIP = "skipped: no run"
+
+
+def no_run_result(validator, finding) -> ValidationResult:
+    """The result of an active leg asked to validate with no run: nothing sent."""
+    return ValidationResult(
+        validator=getattr(validator, "name", "") or type(validator).__name__,
+        status="skipped", finding_class=getattr(finding, "vulnerability_class", "") or "",
+        summary=f"{NO_RUN_SKIP}: an active leg sends only through a run's transport "
+                "(bind one with the validator factory or enter a RunContext)",
+        control_outcome="not_run")
+
+
 def _enclosing_run():
     """The entered RunContext enclosing this call, if any (I05)."""
     from harness.run_context import current_run_context
@@ -251,6 +264,26 @@ class Validator(ABC):
     @run_context.setter
     def run_context(self, value) -> None:
         self._bound_run = value
+
+    def __init_subclass__(cls, **kwargs):
+        """Refactor item 4: an active leg sends only through its run's transport.
+        Each subclass's own validate() is wrapped so that an active validator with
+        no run (none bound, none entered) returns NO_RUN_SKIP and sends nothing --
+        there is no plain-client path to fall back to."""
+        super().__init_subclass__(**kwargs)
+        validate = cls.__dict__.get("validate")
+        if validate is None or getattr(validate, "_requires_run", False) \
+                or getattr(validate, "__isabstractmethod__", False):
+            return
+        import functools
+
+        @functools.wraps(validate)
+        async def validate_under_run(self, finding, exchange, *args, **kw):
+            if getattr(self, "active", False) and self.run_context is None:
+                return no_run_result(self, finding)
+            return await validate(self, finding, exchange, *args, **kw)
+        validate_under_run._requires_run = True
+        cls.validate = validate_under_run
 
     def plan(self, finding: Finding, exchange: HttpExchange) -> TestPlan | None:
         """Return a declarative plan when this capability can be executed by Burp."""

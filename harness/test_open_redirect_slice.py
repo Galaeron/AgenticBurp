@@ -14,7 +14,7 @@ one hand-built mass-assignment fixture. Each aspect is a separate labelled artif
                             on the patched fixture.
 
 Reproducible + hermetic: loopback only, seeded attacker host, bounded timeouts, explicit
-assertions, no model. Outcomes are recorded by the runner (EvidenceCase). Throttle and
+assertions, no model. Outcomes are recorded by the runner (_RunCase, EvidenceCase). Throttle and
 gate are saved and restored via addCleanup (survives failures).
 """
 from __future__ import annotations
@@ -32,6 +32,10 @@ from harness.coverage_evidence_case import EvidenceCase, evidence_for
 from harness.models import Finding, HttpExchange
 from harness.testing_fixtures.open_redirect import OpenRedirectFixture
 from harness.validators.open_redirect_validator import OpenRedirectValidator
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1', 'localhost'])
 
 HOST = "127.0.0.1"
 HTTP_TIMEOUT = 5.0
@@ -39,7 +43,7 @@ VALIDATE_TIMEOUT = 15.0
 _INVARIANT = "an externally-supplied redirect target must not send the user off-origin"
 
 
-class OpenRedirectSliceTest(EvidenceCase):
+class OpenRedirectSliceTest(_RunCase, EvidenceCase):
     def setUp(self):
         st = global_throttle.throttle.stats()
         prev_rate = st["rate_per_second"] if st["enabled"] else 0.0

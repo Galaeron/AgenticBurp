@@ -13,6 +13,10 @@ from harness import identity_compare
 from harness import principals
 from harness.validators.cross_identity_validator import CrossIdentityValidator
 from harness.models import Finding, HttpExchange
+from harness.testing_fixtures.fake_run import enclosed_case, register_identities
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['h', 'localhost'])
 
 
 def _finding(cls="insecure_direct_object_reference"):
@@ -31,12 +35,20 @@ class _StubbedValidator(CrossIdentityValidator):
         super().__init__(**kw)
         self._responder = responder
 
-    async def _probe(self, url, headers):
+    async def _probe(self, url, headers, session_ref=None):
         status, body = self._responder(headers)
         return identity_compare.Probe(status, body)
 
+    async def validate(self, finding, exchange):
+        # Refactor item 4: the leg reads its identities from its run's sessions.
+        # Register the configured ones there as the engagement does
+        # (orchestrator_detect_steps: one session per identity, plus anonymous).
+        register_identities(self.run_context, exchange.url)
+        return await super().validate(finding, exchange)
 
-class CrossIdentityValidatorTest(unittest.TestCase):
+
+
+class CrossIdentityValidatorTest(_RunCase, unittest.TestCase):
     def setUp(self):
         identity_headers.clear()
 
@@ -244,8 +256,10 @@ class CrossIdentityValidatorTest(unittest.TestCase):
         r = asyncio.run(v.validate(_finding(), ex))
         self.assertEqual(r.status, "confirmed")
         self.assertIn("bob", r.summary)
-        # alice's own credential was NEVER replayed (self-comparison excluded)
-        self.assertNotIn("Bearer alice", probed)
+        # alice is never tested as an accessor (self-comparison excluded): in a
+        # run her credential is sent once, AFTER bob's crossing, as that crossing's
+        # baseline -- the source principal's own read replayed (Ticket 6 proof).
+        self.assertEqual(probed, [None, "Bearer bob", "Bearer alice"])
 
     def test_only_source_principal_configured_skips(self):
         """R10 NEGATIVE CONTROL: if the ONLY configured identity is the source

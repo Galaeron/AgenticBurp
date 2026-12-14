@@ -345,29 +345,21 @@ class CsrfValidator(Validator):
         stripped_body = _CSRF_TOKEN_NAMES.sub("REMOVED", body) if body else ""
 
         try:
-            if self.run_context is not None:
-                from harness.run_context import TypedRequest
-                from .transport import bind_session
-                session_ref, request_headers = bind_session(self.run_context, strip_headers)
-                outcome = await self.run_context.executor().execute(
-                    TypedRequest(method, exchange.url, headers=request_headers,
-                                 body=stripped_body or None),
-                    capability=self.name, session_ref=session_ref)
-                if not outcome.executed:
-                    return self._guided(self._skip(f"CSRF replay declined: {outcome.outcome}"),
-                                        exchange, headers_lower)
-                if outcome.outcome == "error":
-                    return ValidationResult(self.name, "error", "csrf",
-                                            summary=f"HTTP error during replay: {outcome.error}")
-                status_code = outcome.status or 0
-            else:
-                await global_throttle.acquire()
-                async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
-                                            follow_redirects=False, verify=False) as client:
-                    resp = await client.request(method, exchange.url,
-                                                headers=strip_headers or None,
-                                                content=stripped_body or None)
-                status_code = resp.status_code
+            # Refactor item 4: only through the run (Validator's no-run guard).
+            from harness.run_context import TypedRequest
+            from .transport import bind_session
+            session_ref, request_headers = bind_session(self.run_context, strip_headers)
+            outcome = await self.run_context.executor().execute(
+                TypedRequest(method, exchange.url, headers=request_headers,
+                             body=stripped_body or None),
+                capability=self.name, session_ref=session_ref)
+            if not outcome.executed:
+                return self._guided(self._skip(f"CSRF replay declined: {outcome.outcome}"),
+                                    exchange, headers_lower)
+            if outcome.outcome == "error":
+                return ValidationResult(self.name, "error", "csrf",
+                                        summary=f"HTTP error during replay: {outcome.error}")
+            status_code = outcome.status or 0
         except SafetyGateBlocked:
             return self._guided(self._skip(
                 "mutating CSRF replay not authorized (set validators.allow_mutating_replay)"),

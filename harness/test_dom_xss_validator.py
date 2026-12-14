@@ -12,6 +12,10 @@ from harness import global_throttle
 from harness.browser_driver import ExecutionObservation
 from harness.models import Finding, HttpExchange
 from harness.validators.dom_xss_validator import DomXssValidator
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['shop.test', '127.0.0.1'])
 
 # RV-L L7: a payload that runs logs the product a*b; that product, never the
 # payload text, is what a computing double puts in the console.
@@ -29,7 +33,7 @@ class _DomSinkDriver:
     def __init__(self):
         self.visited = []
 
-    async def visit(self, url, *, wait_ms=1200, headers=None):
+    async def visit(self, url, *, wait_ms=1200, headers=None, **_policy):
         self.visited.append(url)
         obs = ExecutionObservation(url=url)
         obs.console.extend(_executed(urlsplit(url).fragment))
@@ -43,7 +47,7 @@ class _ServerReflectionOnlyDriver:
     def __init__(self):
         self.visited = []
 
-    async def visit(self, url, *, wait_ms=1200, headers=None):
+    async def visit(self, url, *, wait_ms=1200, headers=None, **_policy):
         self.visited.append(url)
         obs = ExecutionObservation(url=url)
         obs.console.extend(_executed(urlsplit(url).query))  # only query, never fragment
@@ -51,7 +55,7 @@ class _ServerReflectionOnlyDriver:
 
 
 class _BrokenDriver:
-    async def visit(self, url, *, wait_ms=1200, headers=None):
+    async def visit(self, url, *, wait_ms=1200, headers=None, **_policy):
         return ExecutionObservation(url=url, load_error="Timeout")
 
 
@@ -65,7 +69,7 @@ def _exchange(url="https://shop.test/page?ref=1"):
                         response_status=200, response_headers={}, response_body="")
 
 
-class DomXssValidatorTests(unittest.TestCase):
+class DomXssValidatorTests(_RunCase, unittest.TestCase):
     def setUp(self):
         global_throttle.configure(0)
 
@@ -127,7 +131,7 @@ class _PolicyAwareDomDriver:
         return obs
 
 
-class DomXssRunContextWiringTests(unittest.TestCase):
+class DomXssRunContextWiringTests(_RunCase, unittest.TestCase):
     """R7: see the identical test in test_browser_xss_validator.py -- a bound
     RunContext's scope/gate/budget/cancel must reach the driver's own request
     interception, not just the top-level navigation."""
@@ -149,13 +153,27 @@ class DomXssRunContextWiringTests(unittest.TestCase):
         self.assertIs(call["budget"], rc.budget)
         self.assertIs(call["cancel"], rc.cancel)
 
-    def test_no_run_context_calls_driver_without_policy_kwargs(self):
-        """NEGATIVE CONTROL: no RunContext bound -> no new kwargs at all, so a
-        driver with the legacy signature (_DomSinkDriver, no scope/gate/
-        budget/cancel) keeps working unchanged."""
-        v = DomXssValidator(allowed_hosts=["shop.test"], driver=_DomSinkDriver())
+    def test_no_run_never_drives_the_browser(self):
+        """Refactor item 4: with no run (none bound, none enclosing) the leg skips
+        and never drives the browser. Negative control: the same leg inside the
+        test's enclosing run drives it and forwards that run's policy."""
+        from harness.validators.base import NO_RUN_SKIP
+        from harness import run_context as _rc
+        token = _rc._ambient_run.set(None)
+        try:
+            driver = _PolicyAwareDomDriver()
+            v = DomXssValidator(allowed_hosts=["shop.test"], driver=driver)
+            r = asyncio.run(v.validate(_finding(), _exchange()))
+        finally:
+            _rc._ambient_run.reset(token)
+        self.assertEqual(r.status, "skipped")
+        self.assertTrue(r.summary.startswith(NO_RUN_SKIP))
+        self.assertEqual(driver.calls, [])
+        driver = _PolicyAwareDomDriver()
+        v = DomXssValidator(allowed_hosts=["shop.test"], driver=driver)
         r = asyncio.run(v.validate(_finding(), _exchange()))
         self.assertEqual(r.status, "confirmed")
+        self.assertIs(driver.calls[0]["scope"], self.enclosed_run.scope)
 
     def test_budget_exhaustion_denies_visit_and_is_not_confirmed(self):
         """R7 (denial/exhaustion actually honored, not merely passed through):
@@ -190,7 +208,7 @@ class _BudgetEnforcingDomDriver:
         return obs
 
 
-class RegistryTests(unittest.TestCase):
+class RegistryTests(_RunCase, unittest.TestCase):
     def test_dom_xss_registered_and_active(self):
         from harness.validators.registry import ValidatorRegistry
         reg = ValidatorRegistry({"validators": {"active_enabled": True}})
