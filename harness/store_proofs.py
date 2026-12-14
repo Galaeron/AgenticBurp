@@ -172,19 +172,27 @@ def put_evidence_blob(data: bytes, *, unredacted: str | None = None) -> str:
             "evidence blob stored with %d unredacted field(s) (%s); the caller must redact "
             "before put_evidence_blob", len(findings), kinds)
     digest = hashlib.sha256(data).hexdigest()
+    # Item 17: called from the event loop (the run context records each send's blobs
+    # from inside a coroutine), the INSERT is queued on the store writer thread. The
+    # digest is known now; every blob reader drains the queue first.
+    _store.write_or_defer(_store._insert_evidence_blob, digest, bytes(data), time.time())
+    return digest
+
+
+def _insert_evidence_blob(digest: str, data: bytes, created_at: float) -> None:
     conn = _store._connect()
     try:
         conn.execute(
             "INSERT OR IGNORE INTO evidence_blobs (sha256, data, created_at) VALUES (?, ?, ?)",
-            (digest, sqlite3.Binary(bytes(data)), time.time()))
+            (digest, sqlite3.Binary(data), created_at))
         conn.commit()
     finally:
         conn.close()
-    return digest
 
 
 def iter_evidence_blobs(db_path=None):
     """`(sha256, bytes)` for every stored blob, read-only, for the ledger verifier."""
+    _store.drain_deferred_writes()
     conn = _store._open_read_only(db_path)
     try:
         for digest, data in conn.execute("SELECT sha256, data FROM evidence_blobs ORDER BY sha256"):
@@ -209,6 +217,7 @@ def get_evidence_blob(h: str, *, conn: "sqlite3.Connection | None" = None) -> by
     the caller's responsibility."""
     if not h:
         return None
+    _store.drain_deferred_writes()
     owns_conn = conn is None
     c = conn if conn is not None else _store._connect()
     try:

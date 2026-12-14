@@ -95,6 +95,7 @@ def iter_ledger_chain_rows(db_path=None):
     store written before ARC-13: an event without a chain row (or a store without
     ledger_chain, or a column an older build never added) reads as the legacy
     defaults, so it verifies as "unchained legacy"."""
+    _store.drain_deferred_writes()
     conn = _store._open_read_only(db_path)
     try:
         present = {row[1] for row in conn.execute("PRAGMA table_info(ledger_events)")}
@@ -122,6 +123,7 @@ def ledger_events_for(finding_ref: str, *, engagement_id: str | None = None,
     """All persisted ledger events for one finding, oldest first, as plain
     dicts shaped like LedgerEvent.to_dict() (ready for
     harness.evidence_ledger.ledger_from_store to replay)."""
+    _store.drain_deferred_writes()
     conn = _store._connect()
     try:
         ownership = " AND engagement_id = ?" if engagement_id is not None else ""
@@ -161,6 +163,7 @@ def ledger_events_for_many(finding_refs: "list[str]", *, engagement_id: str | No
     `finding_refs` are dropped before querying; an empty/all-falsy
     `finding_refs` short-circuits to `{}` WITHOUT opening a connection at
     all, since there is nothing to fetch."""
+    _store.drain_deferred_writes()
     refs = [r for r in dict.fromkeys(finding_refs) if r]
     if not refs:
         return {}

@@ -137,7 +137,7 @@ class SQLiteLifetimeTests(unittest.TestCase):
         with patch.object(store, '_DB_PATH', self.path), \
                 patch.object(store, '_connect', side_effect=failing_begin):
             with self.assertRaises(sqlite3.OperationalError):
-                store.reclaim_expired_leases(engagement_id='synthetic-empty')
+                store.mutate_engagement('synthetic.invalid', lambda state: state)
         self.assert_closed()
 
     def test_store_borrowed_blob_connection_remains_owned_by_caller(self):

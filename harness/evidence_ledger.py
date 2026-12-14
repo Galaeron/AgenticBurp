@@ -602,8 +602,19 @@ def emit(event_type, finding_ref: str, summary: str, *, data: dict | None = None
         payload["ledger_persistence_degraded"] = True
     ev = led.record(event_type, finding_ref, summary, data=payload,
                     provenance=provenance or Provenance.capture(), case_ref=case_ref)
+    # Item 17: emit is synchronous but is called from inside coroutines. There the
+    # durable write is queued on the store writer thread (in order, with this
+    # context's engagement binding) instead of blocking the event loop.
+    from harness import store
+    store.write_or_defer(_persist_event, ev, led, finding_ref)
+    return ev
+
+
+def _persist_event(ev: "LedgerEvent", led: "EvidenceLedger", finding_ref: str) -> None:
+    """Persist one recorded event; on failure count it and record a durable marker."""
+    global _PERSISTENCE_FAILURES
+    from harness import store
     try:
-        from harness import store
         store.persist_ledger_event(ev.to_dict())
     except Exception as e:  # never change a passive verdict on a storage failure
         _PERSISTENCE_FAILURES += 1
@@ -620,7 +631,6 @@ def emit(event_type, finding_ref: str, summary: str, *, data: dict | None = None
             store.persist_ledger_event(marker.to_dict())
         except Exception:
             pass
-    return ev
 
 
 def _ledger_from_rows(finding_ref: str, rows: "list[dict]") -> EvidenceLedger:

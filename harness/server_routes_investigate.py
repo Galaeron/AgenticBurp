@@ -337,8 +337,9 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                 from harness.assessment_health import headline_counts
                 from harness.issues import count_units
                 attempts = job["attempt_run_ids"]
-                rows = srv._attempt_findings(req.base_url, attempts)
-                proven, accounting = srv._attempt_accounting(attempts, [*rows, *job["result"].get("findings", [])])
+                rows = await asyncio.to_thread(srv._attempt_findings, req.base_url, attempts)
+                proven, accounting = await asyncio.to_thread(
+                    srv._attempt_accounting, attempts, [*rows, *job["result"].get("findings", [])])
                 job["result"]["attempt_run_ids"] = list(attempts)
                 job["result"]["confirmed_issues"] = len(proven)
                 job["result"]["confirmed_issue_refs"] = proven
@@ -362,6 +363,8 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                 job['result'] = {'partial': True, 'run_id': run_context.run_id,
                                  'attempt_run_ids': list(attempts),
                                  'request_count': run_context.budget.used,
+                                 # Synchronous on purpose (item 17): an await here could be
+                                 # cancelled again and lose the partial result. Terminal path.
                                  'findings': srv._attempt_findings(req.base_url, attempts)}
                 # r9's last attempt was cancelled and reported no count at all. The
                 # accounting is best effort here: it must never hide the cancel.

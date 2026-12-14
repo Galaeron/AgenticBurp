@@ -341,6 +341,8 @@ class DeclarationsStoreMigrationTests(unittest.TestCase):  # P8
                 DELETE FROM state_metadata WHERE name = 'plane-dispatch-schema';
                 DROP TABLE ledger_chain;
                 DELETE FROM state_metadata WHERE name = 'ledger-chain-schema';
+                DROP TABLE schema_version;
+                DROP TABLE engagement_parts;
             """)
             after = _legacy_identity(conn)
         finally:

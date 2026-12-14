@@ -1,0 +1,2004 @@
+{
+ "host": "localhost:8888",
+ "endpoints": {
+  "GET /.env": {
+   "method": "GET",
+   "path": "/.env",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Information disclosure via configuration files",
+     "severity": "critical",
+     "confidence": 1.0,
+     "confirmed": false
+    },
+    {
+     "vulnerability_class": "exposed-sensitive-data",
+     "severity": "critical",
+     "confidence": 1.0,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "exposed-sensitive-data",
+       "severity": "critical",
+       "confidence": 1.0,
+       "confirmed": false
+      }
+     ]
+    },
+    {
+     "vulnerability_class": "exposure_of_sensitive_data",
+     "severity": "high",
+     "confidence": 1.0,
+     "confirmed": false
+    },
+    {
+     "vulnerability_class": "Exposure of sensitive configuration data",
+     "severity": "critical",
+     "confidence": 0.85,
+     "confirmed": false
+    },
+    {
+     "vulnerability_class": "Information disclosure",
+     "severity": "critical",
+     "confidence": 1.0,
+     "confirmed": false
+    }
+   ],
+   "template": null,
+   "score": 0.6,
+   "reasons": [
+    "unconfirmed Information disclosure via configuration files @ 1.00"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health": {
+   "method": "GET",
+   "path": "/health",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      },
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      },
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    }
+   ],
+   "template": null,
+   "score": 0.075,
+   "reasons": [
+    "unconfirmed Security misconfiguration @ 0.50"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/about": {
+   "method": "GET",
+   "path": "/health/about",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      },
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      },
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    }
+   ],
+   "template": null,
+   "score": 0.075,
+   "reasons": [
+    "unconfirmed Security misconfiguration @ 0.50"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/about/{id}": {
+   "method": "GET",
+   "path": "/health/about/{id}",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.4,
+       "confirmed": false
+      },
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    }
+   ],
+   "template": null,
+   "score": 0.075,
+   "reasons": [
+    "unconfirmed Security misconfiguration @ 0.50"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/account": {
+   "method": "GET",
+   "path": "/health/account",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "no_authentication_required",
+     "severity": "critical",
+     "confidence": 1.0,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "no_authentication_required",
+       "severity": "critical",
+       "confidence": 0.6,
+       "confirmed": false
+      },
+      {
+       "vulnerability_class": "no_authentication_required",
+       "severity": "high",
+       "confidence": 0.65,
+       "confirmed": false
+      }
+     ]
+    },
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      },
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    }
+   ],
+   "template": null,
+   "score": 0.6,
+   "reasons": [
+    "unconfirmed no_authentication_required @ 1.00"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/account/{id}": {
+   "method": "GET",
+   "path": "/health/account/{id}",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "broken_authentication",
+     "severity": "high",
+     "confidence": 0.65,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "broken_authentication",
+       "severity": "high",
+       "confidence": 0.65,
+       "confirmed": false
+      }
+     ]
+    },
+    {
+     "vulnerability_class": "Insecure Direct Object Reference",
+     "severity": "low",
+     "confidence": 0.3,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Insecure Direct Object Reference",
+       "severity": "low",
+       "confidence": 0.3,
+       "confirmed": false
+      },
+      {
+       "vulnerability_class": "Insecure Direct Object Reference",
+       "severity": "low",
+       "confidence": 0.3,
+       "confirmed": false
+      }
+     ]
+    },
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      },
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    }
+   ],
+   "template": null,
+   "score": 0.2925,
+   "reasons": [
+    "unconfirmed broken_authentication @ 0.65"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/accounts": {
+   "method": "GET",
+   "path": "/health/accounts",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "broken_authentication",
+     "severity": "high",
+     "confidence": 0.65,
+     "confirmed": false
+    },
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      },
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    },
+    {
+     "vulnerability_class": "no_authentication_required",
+     "severity": "high",
+     "confidence": 0.65,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "no_authentication_required",
+       "severity": "high",
+       "confidence": 0.65,
+       "confirmed": false
+      }
+     ]
+    }
+   ],
+   "template": null,
+   "score": 0.2925,
+   "reasons": [
+    "unconfirmed broken_authentication @ 0.65"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/accounts/{id}": {
+   "method": "GET",
+   "path": "/health/accounts/{id}",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "broken_access_control",
+     "severity": "low",
+     "confidence": 0.35,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "broken_access_control",
+       "severity": "low",
+       "confidence": 0.35,
+       "confirmed": false
+      }
+     ]
+    },
+    {
+     "vulnerability_class": "Insecure Direct Object Reference",
+     "severity": "low",
+     "confidence": 0.3,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Insecure Direct Object Reference",
+       "severity": "low",
+       "confidence": 0.3,
+       "confirmed": false
+      }
+     ]
+    },
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      },
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    },
+    {
+     "vulnerability_class": "broken_authentication",
+     "severity": "medium",
+     "confidence": 0.5,
+     "confirmed": false
+    }
+   ],
+   "template": null,
+   "score": 0.15,
+   "reasons": [
+    "unconfirmed broken_authentication @ 0.50"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/activity": {
+   "method": "GET",
+   "path": "/health/activity",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      },
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    }
+   ],
+   "template": null,
+   "score": 0.075,
+   "reasons": [
+    "unconfirmed Security misconfiguration @ 0.50"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/activity/{id}": {
+   "method": "GET",
+   "path": "/health/activity/{id}",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    }
+   ],
+   "template": null,
+   "score": 0.075,
+   "reasons": [
+    "unconfirmed Security misconfiguration @ 0.50"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/admin": {
+   "method": "GET",
+   "path": "/health/admin",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "broken_access_control",
+     "severity": "low",
+     "confidence": 0.15,
+     "confirmed": false
+    },
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      },
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    },
+    {
+     "vulnerability_class": "broken_authentication",
+     "severity": "low",
+     "confidence": 0.15,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "broken_authentication",
+       "severity": "low",
+       "confidence": 0.15,
+       "confirmed": false
+      }
+     ]
+    }
+   ],
+   "template": null,
+   "score": 0.075,
+   "reasons": [
+    "unconfirmed Security misconfiguration @ 0.50"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/admin/{id}": {
+   "method": "GET",
+   "path": "/health/admin/{id}",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "broken_access_control",
+     "severity": "low",
+     "confidence": 0.35,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "broken_access_control",
+       "severity": "low",
+       "confidence": 0.35,
+       "confirmed": false
+      }
+     ]
+    },
+    {
+     "vulnerability_class": "Insecure Direct Object Reference",
+     "severity": "low",
+     "confidence": 0.3,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Insecure Direct Object Reference",
+       "severity": "low",
+       "confidence": 0.3,
+       "confirmed": false
+      }
+     ]
+    },
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      },
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    }
+   ],
+   "template": null,
+   "score": 0.075,
+   "reasons": [
+    "unconfirmed Security misconfiguration @ 0.50"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/analytics": {
+   "method": "GET",
+   "path": "/health/analytics",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    },
+    {
+     "vulnerability_class": "broken_authentication",
+     "severity": "medium",
+     "confidence": 0.5,
+     "confirmed": false
+    }
+   ],
+   "template": null,
+   "score": 0.15,
+   "reasons": [
+    "unconfirmed broken_authentication @ 0.50"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/analytics/{id}": {
+   "method": "GET",
+   "path": "/health/analytics/{id}",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    },
+    {
+     "vulnerability_class": "broken_authentication",
+     "severity": "medium",
+     "confidence": 0.55,
+     "confirmed": false
+    }
+   ],
+   "template": null,
+   "score": 0.165,
+   "reasons": [
+    "unconfirmed broken_authentication @ 0.55"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/api-key": {
+   "method": "GET",
+   "path": "/health/api-key",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      },
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    },
+    {
+     "vulnerability_class": "no_authentication_required",
+     "severity": "high",
+     "confidence": 0.65,
+     "confirmed": false
+    }
+   ],
+   "template": null,
+   "score": 0.2925,
+   "reasons": [
+    "unconfirmed no_authentication_required @ 0.65"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/api-key/{id}": {
+   "method": "GET",
+   "path": "/health/api-key/{id}",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      },
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    },
+    {
+     "vulnerability_class": "broken_authentication",
+     "severity": "medium",
+     "confidence": 0.5,
+     "confirmed": false
+    }
+   ],
+   "template": null,
+   "score": 0.15,
+   "reasons": [
+    "unconfirmed broken_authentication @ 0.50"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/api-keys": {
+   "method": "GET",
+   "path": "/health/api-keys",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      },
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    },
+    {
+     "vulnerability_class": "no_authentication_required",
+     "severity": "high",
+     "confidence": 0.6,
+     "confirmed": false
+    }
+   ],
+   "template": null,
+   "score": 0.27,
+   "reasons": [
+    "unconfirmed no_authentication_required @ 0.60"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/api-keys/{id}": {
+   "method": "GET",
+   "path": "/health/api-keys/{id}",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      },
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    },
+    {
+     "vulnerability_class": "broken_access_control",
+     "severity": "low",
+     "confidence": 0.35,
+     "confirmed": false
+    }
+   ],
+   "template": null,
+   "score": 0.075,
+   "reasons": [
+    "unconfirmed Security misconfiguration @ 0.50"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/approve": {
+   "method": "GET",
+   "path": "/health/approve",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      },
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    },
+    {
+     "vulnerability_class": "no_authentication_required",
+     "severity": "high",
+     "confidence": 0.95,
+     "confirmed": false
+    }
+   ],
+   "template": null,
+   "score": 0.4275,
+   "reasons": [
+    "unconfirmed no_authentication_required @ 0.95"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/approve/{id}": {
+   "method": "GET",
+   "path": "/health/approve/{id}",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      },
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    }
+   ],
+   "template": null,
+   "score": 0.075,
+   "reasons": [
+    "unconfirmed Security misconfiguration @ 0.50"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/articles": {
+   "method": "GET",
+   "path": "/health/articles",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    },
+    {
+     "vulnerability_class": "broken_authentication",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false
+    }
+   ],
+   "template": null,
+   "score": 0.075,
+   "reasons": [
+    "unconfirmed Security misconfiguration @ 0.50"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/articles/{id}": {
+   "method": "GET",
+   "path": "/health/articles/{id}",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      },
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    }
+   ],
+   "template": null,
+   "score": 0.075,
+   "reasons": [
+    "unconfirmed Security misconfiguration @ 0.50"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/assign": {
+   "method": "GET",
+   "path": "/health/assign",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    }
+   ],
+   "template": null,
+   "score": 0.075,
+   "reasons": [
+    "unconfirmed Security misconfiguration @ 0.50"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/assign/{id}": {
+   "method": "GET",
+   "path": "/health/assign/{id}",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    }
+   ],
+   "template": null,
+   "score": 0.075,
+   "reasons": [
+    "unconfirmed Security misconfiguration @ 0.50"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/attachments": {
+   "method": "GET",
+   "path": "/health/attachments",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      },
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    },
+    {
+     "vulnerability_class": "no_authentication_required",
+     "severity": "high",
+     "confidence": 0.65,
+     "confirmed": false
+    }
+   ],
+   "template": null,
+   "score": 0.2925,
+   "reasons": [
+    "unconfirmed no_authentication_required @ 0.65"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/attachments/{id}": {
+   "method": "GET",
+   "path": "/health/attachments/{id}",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    },
+    {
+     "vulnerability_class": "broken_authentication",
+     "severity": "medium",
+     "confidence": 0.5,
+     "confirmed": false
+    }
+   ],
+   "template": null,
+   "score": 0.15,
+   "reasons": [
+    "unconfirmed broken_authentication @ 0.50"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/audit": {
+   "method": "GET",
+   "path": "/health/audit",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      },
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    },
+    {
+     "vulnerability_class": "broken_authentication",
+     "severity": "medium",
+     "confidence": 0.5,
+     "confirmed": false
+    }
+   ],
+   "template": null,
+   "score": 0.15,
+   "reasons": [
+    "unconfirmed broken_authentication @ 0.50"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/audit/{id}": {
+   "method": "GET",
+   "path": "/health/audit/{id}",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      },
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    }
+   ],
+   "template": null,
+   "score": 0.075,
+   "reasons": [
+    "unconfirmed Security misconfiguration @ 0.50"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/avatar": {
+   "method": "GET",
+   "path": "/health/avatar",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      },
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    }
+   ],
+   "template": null,
+   "score": 0.075,
+   "reasons": [
+    "unconfirmed Security misconfiguration @ 0.50"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/avatar/{id}": {
+   "method": "GET",
+   "path": "/health/avatar/{id}",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      },
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    },
+    {
+     "vulnerability_class": "broken_authentication",
+     "severity": "medium",
+     "confidence": 0.5,
+     "confirmed": false
+    }
+   ],
+   "template": null,
+   "score": 0.15,
+   "reasons": [
+    "unconfirmed broken_authentication @ 0.50"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/backup": {
+   "method": "GET",
+   "path": "/health/backup",
+   "status": "validated",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      },
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    },
+    {
+     "vulnerability_class": "Endpoint Discovery",
+     "severity": "low",
+     "confidence": 0.95,
+     "confirmed": true,
+     "_superseded": [
+      {
+       "vulnerability_class": "Endpoint Discovery",
+       "severity": "low",
+       "confidence": 0.95,
+       "confirmed": true
+      },
+      {
+       "vulnerability_class": "Endpoint Discovery",
+       "severity": "low",
+       "confidence": 0.95,
+       "confirmed": true
+      }
+     ]
+    },
+    {
+     "vulnerability_class": "Technology Fingerprinting",
+     "severity": "info",
+     "confidence": 0.95,
+     "confirmed": true,
+     "_superseded": [
+      {
+       "vulnerability_class": "Technology Fingerprinting",
+       "severity": "low",
+       "confidence": 0.95,
+       "confirmed": true
+      }
+     ]
+    },
+    {
+     "vulnerability_class": "no_authentication_required",
+     "severity": "high",
+     "confidence": 0.85,
+     "confirmed": false
+    }
+   ],
+   "template": null,
+   "score": 0.075,
+   "reasons": [
+    "confirmed Endpoint Discovery (sev low)",
+    "already validated (deprioritized)"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/backup/{id}": {
+   "method": "GET",
+   "path": "/health/backup/{id}",
+   "status": "validated",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      },
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    },
+    {
+     "vulnerability_class": "Endpoint Discovery",
+     "severity": "low",
+     "confidence": 0.95,
+     "confirmed": true,
+     "_superseded": [
+      {
+       "vulnerability_class": "Endpoint Discovery",
+       "severity": "low",
+       "confidence": 0.95,
+       "confirmed": true
+      },
+      {
+       "vulnerability_class": "Endpoint Discovery",
+       "severity": "low",
+       "confidence": 0.95,
+       "confirmed": true
+      }
+     ]
+    },
+    {
+     "vulnerability_class": "Technology Fingerprinting",
+     "severity": "low",
+     "confidence": 0.95,
+     "confirmed": true,
+     "_superseded": [
+      {
+       "vulnerability_class": "Technology Fingerprinting",
+       "severity": "info",
+       "confidence": 0.95,
+       "confirmed": true
+      }
+     ]
+    },
+    {
+     "vulnerability_class": "broken_authentication",
+     "severity": "medium",
+     "confidence": 0.5,
+     "confirmed": false
+    }
+   ],
+   "template": null,
+   "score": 0.075,
+   "reasons": [
+    "confirmed Endpoint Discovery (sev low)",
+    "already validated (deprioritized)"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/billing": {
+   "method": "GET",
+   "path": "/health/billing",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    }
+   ],
+   "template": null,
+   "score": 0.075,
+   "reasons": [
+    "unconfirmed Security misconfiguration @ 0.50"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/billing/{id}": {
+   "method": "GET",
+   "path": "/health/billing/{id}",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    }
+   ],
+   "template": null,
+   "score": 0.075,
+   "reasons": [
+    "unconfirmed Security misconfiguration @ 0.50"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/callback": {
+   "method": "GET",
+   "path": "/health/callback",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    }
+   ],
+   "template": null,
+   "score": 0.075,
+   "reasons": [
+    "unconfirmed Security misconfiguration @ 0.50"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/callback/{id}": {
+   "method": "GET",
+   "path": "/health/callback/{id}",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    }
+   ],
+   "template": null,
+   "score": 0.075,
+   "reasons": [
+    "unconfirmed Security misconfiguration @ 0.50"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/categories": {
+   "method": "GET",
+   "path": "/health/categories",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    }
+   ],
+   "template": null,
+   "score": 0.075,
+   "reasons": [
+    "unconfirmed Security misconfiguration @ 0.50"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/categories/{id}": {
+   "method": "GET",
+   "path": "/health/categories/{id}",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    }
+   ],
+   "template": null,
+   "score": 0.075,
+   "reasons": [
+    "unconfirmed Security misconfiguration @ 0.50"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/change-email": {
+   "method": "GET",
+   "path": "/health/change-email",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.4,
+       "confirmed": false
+      }
+     ]
+    }
+   ],
+   "template": null,
+   "score": 0.075,
+   "reasons": [
+    "unconfirmed Security misconfiguration @ 0.50"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  },
+  "GET /health/change-email/{id}": {
+   "method": "GET",
+   "path": "/health/change-email/{id}",
+   "status": "analyzed",
+   "path_tier": null,
+   "llm_priority": null,
+   "llm_score": null,
+   "access": {},
+   "reachable_roles": [],
+   "object_scoped": false,
+   "findings": [
+    {
+     "vulnerability_class": "Security misconfiguration",
+     "severity": "low",
+     "confidence": 0.5,
+     "confirmed": false,
+     "_superseded": [
+      {
+       "vulnerability_class": "Security misconfiguration",
+       "severity": "low",
+       "confidence": 0.5,
+       "confirmed": false
+      }
+     ]
+    }
+   ],
+   "template": null,
+   "score": 0.075,
+   "reasons": [
+    "unconfirmed Security misconfiguration @ 0.50"
+   ],
+   "dead_endpoint": false,
+   "malformed_or_encoded": false,
+   "business_score": null,
+   "business_reasons": []
+  }
+ },
+ "identities": [],
+ "task_graph": {
+  "tasks": {
+   "review:/health/credits": {
+    "id": "review:/health/credits",
+    "kind": "review",
+    "target": "/health/credits",
+    "reason": "needs human business-logic review -- endpoint shape suggests a business-logic flow (value/quantity/workflow). Automated agents don't reliably detect intent-level flaws (price/quantity tampering, workflow bypass, race conditions).",
+    "status": "blocked",
+    "depends_on": [],
+    "needs": "human judgment (business logic)",
+    "optional": false,
+    "source": "http://localhost:8888/health/credits",
+    "meta": {},
+    "attack_technique": "",
+    "attack_technique_name": "",
+    "evidence_ref": "http://localhost:8888/health/credits",
+    "value": 1.0
+   },
+   "review:/health/credits/{id}": {
+    "id": "review:/health/credits/{id}",
+    "kind": "review",
+    "target": "/health/credits/{id}",
+    "reason": "needs human business-logic review -- endpoint shape suggests a business-logic flow (value/quantity/workflow). Automated agents don't reliably detect intent-level flaws (price/quantity tampering, workflow bypass, race conditions).",
+    "status": "blocked",
+    "depends_on": [],
+    "needs": "human judgment (business logic)",
+    "optional": false,
+    "source": "http://localhost:8888/health/credits/1",
+    "meta": {},
+    "attack_technique": "",
+    "attack_technique_name": "",
+    "evidence_ref": "http://localhost:8888/health/credits/1",
+    "value": 1.0
+   },
+   "review:/health/invoices": {
+    "id": "review:/health/invoices",
+    "kind": "review",
+    "target": "/health/invoices",
+    "reason": "needs human business-logic review -- endpoint shape suggests a business-logic flow (value/quantity/workflow). Automated agents don't reliably detect intent-level flaws (price/quantity tampering, workflow bypass, race conditions).",
+    "status": "blocked",
+    "depends_on": [],
+    "needs": "human judgment (business logic)",
+    "optional": false,
+    "source": "http://localhost:8888/health/invoices",
+    "meta": {},
+    "attack_technique": "",
+    "attack_technique_name": "",
+    "evidence_ref": "http://localhost:8888/health/invoices",
+    "value": 1.0
+   },
+   "review:/health/invoices/{id}": {
+    "id": "review:/health/invoices/{id}",
+    "kind": "review",
+    "target": "/health/invoices/{id}",
+    "reason": "needs human business-logic review -- endpoint shape suggests a business-logic flow (value/quantity/workflow). Automated agents don't reliably detect intent-level flaws (price/quantity tampering, workflow bypass, race conditions).",
+    "status": "blocked",
+    "depends_on": [],
+    "needs": "human judgment (business logic)",
+    "optional": false,
+    "source": "http://localhost:8888/health/invoices/1",
+    "meta": {},
+    "attack_technique": "",
+    "attack_technique_name": "",
+    "evidence_ref": "http://localhost:8888/health/invoices/1",
+    "value": 1.0
+   }
+  }
+ }
+}
