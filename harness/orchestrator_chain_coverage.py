@@ -38,7 +38,7 @@ class ChainCoverageMixin:
         if disc._coverage_hold:
             if wl._overlap is not None:   # the reserve is the drive's: the review stops here
                 await wl._overlap.drain("coverage request reserve")
-            disc._run_budget.release_hold()
+            disc._queue.release_requests("coverage")
         # R11-4 engagement.coverage_drive_rollover (off by default): the drive also gets
         # the time the last sliced phase left unused (RunQueue.rollover), up to
         # the investigation deadline. r11's chain rounds used 0.4 s of a 3 h slice
@@ -320,7 +320,8 @@ class ChainCoverageMixin:
                 _share = float(getattr(self, "coverage_endpoint_check_share", 0.0) or 0.0)
                 _endpoint_check_cap = (self.coverage_drive_seconds * _share
                                        if self.coverage_drive_seconds > 0 and _share > 0 else None)
-                _endpoint_check_spent: dict = {}
+                # The share is the run queue's fairness cap (RunQueue.share_cap_seconds).
+                _endpoint_check_spent = disc._queue.open_shares(_endpoint_check_cap)
                 _endpoint_check_capped: dict = {}
                 _PER_IDENTITY_SHARE = frozenset({"cross_identity", "idor_read"})
 
@@ -491,8 +492,7 @@ class ChainCoverageMixin:
                                 check.confirmation, "skipped", check.vulnerability_class,
                                 summary=f"no capture of this identity carries {case_key.label()}, "
                                         "so this leg cannot test it on its own; nothing was sent")))
-                        elif ((_endpoint_check_cap is not None
-                               and _endpoint_check_spent.get(share_key, 0.0) >= _endpoint_check_cap)
+                        elif (disc._queue.share_exhausted(share_key)
                               or (held_entry is not None
                                   and time.monotonic() >= cov._held_pass["stop_at"])):
                             # A started replay always finishes; only the next one waits.
@@ -515,9 +515,7 @@ class ChainCoverageMixin:
                                     identity, method, path, check, case_key, node,
                                     remainder_only=remainder_only))
                             finally:
-                                _endpoint_check_spent[share_key] = (
-                                    _endpoint_check_spent.get(share_key, 0.0)
-                                    + time.monotonic() - started)
+                                disc._queue.charge_share(share_key, time.monotonic() - started)
                     # R11-4: remember the held replays for the final pass (or forget
                     # them once it ran them all, or a capture of the cell confirmed).
                     if held_back and not any(r is not None and r.confirmed for r in outcomes):

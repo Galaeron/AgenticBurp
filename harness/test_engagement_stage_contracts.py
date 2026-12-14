@@ -45,7 +45,7 @@ SIZE_MODULES = sorted(
 MAX_LINES = 80
 # "module.py:qualname" -> current length. May only shrink; delete an entry once it fits.
 RATCHET = {
-    "orchestrator_chain_coverage.py:ChainCoverageMixin._engagement_stage_coverage": 591,
+    "orchestrator_chain_coverage.py:ChainCoverageMixin._engagement_stage_coverage": 589,
     "orchestrator_chain_legs.py:ChainLegsMixin._engagement_stage_legs": 480,
     "orchestrator_chain_finish.py:ChainFinishMixin._engagement_stage_finish": 476,
     "worklist_investigator.py:investigate_worklist": 419,
@@ -54,7 +54,7 @@ RATCHET = {
     "engagement_builder.py:build_engagement": 234,
     "orchestrator_chain_worklist.py:ChainWorklistMixin._engagement_stage_rounds": 215,
     "orchestrator_chain_legs.py:ChainLegsMixin._engagement_stage_legs._confirm": 179,
-    "orchestrator_chain_coverage.py:ChainCoverageMixin._engagement_stage_coverage._run_leg_core": 134,
+    "orchestrator_chain_coverage.py:ChainCoverageMixin._engagement_stage_coverage._run_leg_core": 131,
     "orchestrator_chain_coverage.py:ChainCoverageMixin._engagement_stage_coverage._run_captured_leg": 105,
     "orchestrator_chain.py:ChainMixin._auto_escalate": 94,
     "engagement_builder.py:feature_crawl_captures": 84,

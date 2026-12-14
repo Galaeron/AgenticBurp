@@ -210,6 +210,43 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(q.head().key, "c1")
 
 
+class ReservedBudgetTests(unittest.TestCase):
+    """coverage_request_reserve at the send: the transport reads run_context.budget."""
+
+    def _run(self, reserve):
+        from types import SimpleNamespace
+        from harness.run_context import RequestBudget
+        from harness.run_queue import reserve_requests
+        run = SimpleNamespace(budget=RequestBudget(100))
+        q = RunQueue()
+        held, budget = reserve_requests(q, run, "coverage", reserve)
+        earlier = 0
+        while run.budget.reserve(1, label="worklist"):
+            earlier += 1
+        state = run.budget.state()
+        q.release_requests("coverage")
+        drive = 0
+        while run.budget.reserve(1, label="coverage"):
+            drive += 1
+        return held, earlier, drive, state
+
+    def test_the_reserve_is_withheld_from_earlier_sends_and_released_for_the_drive(self):
+        held, earlier, drive, state = self._run(30)
+        self.assertEqual((held, earlier, drive), (30, 70, 30))
+        self.assertEqual((state["remaining"], state["denied"] > 0), (0, True))
+
+    def test_control_no_reserve_lets_earlier_sends_take_the_ceiling(self):
+        held, earlier, drive, _ = self._run(0)
+        self.assertEqual((held, earlier, drive), (0, 100, 0))
+
+    def test_unbounded_budget_reserves_nothing(self):
+        from types import SimpleNamespace
+        from harness.run_context import RequestBudget
+        from harness.run_queue import reserve_requests
+        run = SimpleNamespace(budget=RequestBudget(None))
+        self.assertEqual(reserve_requests(RunQueue(), run, "coverage", 30)[0], 0)
+
+
 class OrderingTests(unittest.TestCase):
     def test_priority_then_fifo(self):
         q = RunQueue(clock=_Clock())
