@@ -8,6 +8,7 @@ import shutil
 import json
 import logging
 import logging.handlers
+from harness.events_audit_chain import ChainedAuditFileHandler
 from harness.audit_logger import (
     AuditLogger,
     AuditEvent,
@@ -138,10 +139,14 @@ class TestAuditLogger(unittest.TestCase):
         """I11: close() detaches and closes the file handler; a replacement
         logger with the same name closes the handlers it replaces."""
         handler = next(h for h in self.logger._logger.handlers
-                       if isinstance(h, logging.handlers.RotatingFileHandler))
+                       if isinstance(h, ChainedAuditFileHandler))
         replacement = AuditLogger(name="test", log_file=self.log_file,
                                   enable_console=False, enable_file=True)
-        self.assertIsNone(handler.stream, "a replaced audit file handler was left open")
+        self.assertNotIn(handler, replacement._logger.handlers,
+                         "a replaced audit file handler was left attached")
+        # Item 19: the chained file opens per write, so nothing holds it open:
+        # the file can be renamed (what rotation does) while a logger exists.
+        os.replace(self.log_file, self.log_file + ".moved")
         replacement.close()
         self.assertEqual(replacement._logger.handlers, [])
     
@@ -455,7 +460,7 @@ class TestAuditLoggerUnwritableStorage(unittest.TestCase):
 
         self.assertFalse(logger.enable_file)
         self.assertFalse(any(
-            isinstance(h, logging.handlers.RotatingFileHandler) for h in logger._logger.handlers
+            isinstance(h, ChainedAuditFileHandler) for h in logger._logger.handlers
         ))
         # Construction must not have raised, and logging afterwards is still safe.
         logger.log(event_type=AuditEventType.LLM_PROMPT, level=AuditLogLevel.INFO)
@@ -473,7 +478,7 @@ class TestAuditLoggerUnwritableStorage(unittest.TestCase):
 
         self.assertFalse(logger.enable_file)
         self.assertFalse(any(
-            isinstance(h, logging.handlers.RotatingFileHandler) for h in logger._logger.handlers
+            isinstance(h, ChainedAuditFileHandler) for h in logger._logger.handlers
         ))
         logger.log(event_type=AuditEventType.LLM_PROMPT, level=AuditLogLevel.INFO)
 
@@ -500,7 +505,7 @@ class TestAuditLoggerUnwritableStorage(unittest.TestCase):
 
         self.assertTrue(logger.enable_file)
         self.assertTrue(any(
-            isinstance(h, logging.handlers.RotatingFileHandler) for h in logger._logger.handlers
+            isinstance(h, ChainedAuditFileHandler) for h in logger._logger.handlers
         ))
 
         event_id = logger.log(event_type=AuditEventType.LLM_PROMPT, level=AuditLogLevel.INFO)
