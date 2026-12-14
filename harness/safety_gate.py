@@ -420,6 +420,9 @@ class GatedAsyncClient:
     httpx.AsyncClient directly and never needs this wrapper.
     """
 
+    # The per-client cookie jar of sends through a run (see _request_through_run).
+    keeps_cookies = True
+
     def __init__(self, gate: SafetyGate, validator_name: str, *, run_context=None,
                  **httpx_kwargs):
         import httpx
@@ -496,7 +499,14 @@ class GatedAsyncClient:
         if outcome.ok:
             # The run's exchange artifact id lets a validator name this send as a
             # proof's baseline/attack/control (validators.base.artifact_id_of).
-            return outcome.to_httpx_response(method, str(request.url))
+            response = outcome.to_httpx_response(method, str(request.url))
+            if self.keeps_cookies:
+                # Refactor item 4: a plain httpx client keeps the cookies its answers
+                # set; so does this one through the run, or a login / session-fixation
+                # / logout flow loses its session between steps. build_request (above)
+                # sends them back from the same jar unless the caller set a Cookie.
+                self._client.cookies.extract_cookies(response)
+            return response
         if outcome.outcome == "error":
             raise httpx.ConnectError(outcome.error or "transport error", request=request)
         tier = ActionRiskTier.OUT_OF_SCOPE if outcome.outcome == "out_of_scope" else (
