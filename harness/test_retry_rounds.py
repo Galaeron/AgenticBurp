@@ -354,7 +354,7 @@ class ReviewModelFailedTests(unittest.IsolatedAsyncioTestCase):
         for status, expected in (("failed", 1), ("completed", 0)):
             orch = SimpleNamespace(analyze=AsyncMock(return_value=SimpleNamespace(
                 agent_reports=[AgentReport(agent="a", model="m", findings=[])],
-                stage_outcomes=[StageOutcome(name="critique", status=status)])))
+                stage_outcomes=[StageOutcome(name="agent_dispatch", status=status)])))
             failed = set()
             await review_captured_exchanges(orch, SimpleNamespace(record_template=lambda *a: None),
                                             self._captured(), seen=set(), model_failed=failed)

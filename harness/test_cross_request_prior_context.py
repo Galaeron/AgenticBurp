@@ -71,7 +71,11 @@ class _RecordingModel:
 
 
 def _build(model) -> Orchestrator:
-    orch = Orchestrator(_test_config())
+    cfg = _test_config()
+    # Per-agent routing: the stub answers each specialist's own prompt and the
+    # checks read per-agent report names (families are the shipped default).
+    cfg.setdefault("coordinator", {})["routing_mode"] = "agents"
+    orch = Orchestrator(cfg)
     orch.ollama = model
     for agent in orch.agent_manager.agents.values():
         agent.ollama = model

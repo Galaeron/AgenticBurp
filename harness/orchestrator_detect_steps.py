@@ -25,13 +25,13 @@ from harness.orchestrator_helpers import (
 # review model-seconds on job 383f0ebff8e8, the same facts re-reported under several
 # spellings). `_apply_hardening_reuse` runs each at most once per run for one
 # (host, identity kind, content family, security-header fingerprint).
-_HARDENING_AGENTS = ("csp", "cors", "misconfig", "web_cache_poisoning")
+_HARDENING_AGENTS = ("csp", "cors", "web_cache_poisoning")
 
 
-# These two also read the path and the body (an exposed admin or debug route, a
+# This one also reads the path and the body (an exposed admin or debug route, a
 # stack trace, a served config file, reflected unkeyed input), so their reuse key
 # adds the path, the status and the body hash: only header facts are host-wide.
-_CONTENT_HARDENING_AGENTS = frozenset({"misconfig", "web_cache_poisoning"})
+_CONTENT_HARDENING_AGENTS = frozenset({"web_cache_poisoning"})
 
 
 class DetectStepsMixin:
@@ -220,12 +220,7 @@ class DetectStepsMixin:
                 break
 
             log.info("Adaptive re-spin round %d dispatching %s (%s)", _round + 1, new_agents, reason)
-            # _rev/_rej/_outcome (critique counts + typed stage outcome, R08/PR-7)
-            # are discarded here exactly as they already were pre-PR-7 -- adaptive
-            # re-spin's own critique counts were never folded into the top-level
-            # n_reviewed/n_rejected either. Unchanged, out of scope: this is an
-            # opt-in path (adaptive_respin.enabled + cloud_primary), off by default.
-            round_reports, _rev, _rej, _outcome = await self.analysis_pipeline.run_full_analysis(
+            round_reports = await self.analysis_pipeline.run_full_analysis(
                 exchange, new_agents, prior_context, self.max_body_chars
             )
             extra_reports.extend(round_reports)

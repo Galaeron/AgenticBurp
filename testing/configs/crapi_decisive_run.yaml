@@ -41,7 +41,7 @@ ollama:
   # Fixed run seed -- a reproducibility CONTROL, not a guarantee of identical
   # output across hardware or Ollama/model versions. This is the value that
   # actually reaches options.seed for EVERY model call (coordinator, agents,
-  # critique, allocation) because they share one OllamaClient. Any fixed integer
+  # allocation) because they share one OllamaClient. Any fixed integer
   # works; 1337 is this template's pinned value. (A seed of 0 is also valid and
   # is honoured -- the plumbing gates on `is not None`, not truthiness.)
   seed: 1337
@@ -56,5 +56,3 @@ agent_defaults:
   # shared OllamaClient above, so no per-agent seed is needed here.
   temperature: 0
 
-critique:
-  temperature: 0

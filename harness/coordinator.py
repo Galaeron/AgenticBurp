@@ -134,10 +134,9 @@ def _record_fail_open(mode: str, reason: str, n_agents: int) -> None:
 # signature to pattern-match for access control / misconfig / business logic, so
 # a shape-based selector alone would drop them. The curated fail-open always
 # includes whichever of these are available, then adds fast_path's shape-matched
-# picks, so a routing failure fires a curated set rather than all ~36 agents.
+# picks, so a routing failure fires a curated set rather than all ~31 agents.
 _CORE_FALLBACK_AGENTS = (
-    "idor", "misconfig", "info_disclosure", "business_logic", "auth",
-    "recon", "supply_chain",
+    "idor", "info_disclosure", "business_logic", "api_security", "recon",
 )
 
 
@@ -163,7 +162,7 @@ def _curated_fallback(exchange, available_agents: list[str]) -> list[str]:
 
 def reasoning_model(config: dict) -> str:
     """The model for REASONING-heavy work -- the iterative agent's investigation
-    and the adversarial critique pass -- selected by the cloud-coordinator seam
+    -- selected by the cloud-coordinator seam
     (Phase 4).
 
     Returns the cloud model ONLY when `coordinator.cloud_reasoning` is enabled AND

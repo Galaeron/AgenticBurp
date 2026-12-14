@@ -210,18 +210,16 @@ def run_costs(instrumentation: dict | None, wall_seconds) -> dict:
 
 
 def ollama_models(orchestrator) -> list[str]:
-    """The models an engagement sends to Ollama: the coordinator, reasoning and
-    critique models (a role a config moves to another provider is left out) and
-    every agent's model."""
+    """The models an engagement sends to Ollama: the coordinator and reasoning
+    models (a role a config moves to another provider is left out) and every
+    agent's model."""
     config = getattr(orchestrator, "config", None) or {}
     coord = config.get("coordinator") or {}
-    critique = config.get("critique") or {}
     models = set()
     if coord.get("provider", "ollama") == "ollama":
-        models.add(getattr(orchestrator, "coordinator_model", None) or coord.get("model"))
-    if critique.get("provider", "ollama") == "ollama":
         from harness.coordinator import reasoning_model
-        models.update((reasoning_model(config), critique.get("model")))
+        models.add(getattr(orchestrator, "coordinator_model", None) or coord.get("model"))
+        models.add(reasoning_model(config))
     agents = getattr(getattr(orchestrator, "agent_manager", None), "agents", None) or {}
     models.update(getattr(agent, "model", None) for agent in agents.values())
     return sorted(m for m in models if isinstance(m, str) and m.strip())

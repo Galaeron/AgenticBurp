@@ -131,7 +131,7 @@ class ReportMixin:
         }
 
     def set_coordinator_model(self, model: str) -> dict:
-        """Point the coordinator (routing, critique, allocation ranking) at a
+        """Point the coordinator (routing, allocation ranking) at a
         different model -- the tester's 'orchestrator/governor model' dropdown.
         Takes effect on the next call; does not re-validate the tag exists (a
         bad tag surfaces as an OllamaModelNotFoundError on use, not here)."""
@@ -144,7 +144,7 @@ class ReportMixin:
         return {"coordinator_model": self.coordinator_model}
 
     def reasoning_model(self) -> str:
-        """Model for reasoning-heavy work (iterative agent + critique) -- the cloud
+        """Model for reasoning-heavy work (the iterative agent) -- the cloud
         model when the cloud-coordinator seam is toggled on, else local. See
         coordinator.reasoning_model. Reads self.config live so /settings takes
         effect without a restart."""
@@ -152,7 +152,7 @@ class ReportMixin:
 
     def set_cloud_reasoning(self, enabled: bool) -> dict:
         """Toggle the cloud-coordinator seam (Phase 4). When ON, the iterative
-        agent and critique run on coordinator.cloud_model -- which means REAL
+        agent runs on coordinator.cloud_model -- which means REAL
         exchange content leaves the host, so this is default-off and flipped
         knowingly. In-memory (mutates self.config, shared with the analysis
         pipeline); not persisted -- gone on restart, like the validator toggles."""

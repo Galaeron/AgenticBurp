@@ -88,8 +88,7 @@ class CorsCallerTests(_CallerBase):
         f = _finding("cors")
 
         async def pipeline(*args, **kwargs):
-            return ([AgentReport(agent="cors", model="fake", findings=[f])], 0, 0,
-                    StageOutcome(name="critique", status="skipped", reason="fixture"))
+            return [AgentReport(agent="cors", model="fake", findings=[f])]
         sent = []
 
         async def fake_request(client, method, url, **kwargs):

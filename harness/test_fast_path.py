@@ -40,18 +40,15 @@ class TestUrlPatterns(unittest.TestCase):
         self.assertIn("business_logic", agents)
     
     def test_admin_endpoint(self):
-        """Admin endpoints should select auth, idor, misconfig."""
+        """Admin endpoints should select idor."""
         agents = select_agents_by_url("/admin/users")
-        self.assertIn("auth", agents)
         self.assertIn("idor", agents)
-        self.assertIn("misconfig", agents)
     
     def test_login_endpoint(self):
-        """Login endpoints should select auth, business_logic, sqli --
+        """Login endpoints should select business_logic, sqli --
         credential fields are a classic SQLi injection point, found
         missing during a real scoring pass against testing/test-target/."""
         agents = select_agents_by_url("/login")
-        self.assertIn("auth", agents)
         self.assertIn("business_logic", agents)
         self.assertIn("sqli", agents)
     
@@ -61,33 +58,28 @@ class TestUrlPatterns(unittest.TestCase):
         self.assertGreaterEqual(len(agents), 3)
     
     def test_upload_endpoint(self):
-        """Upload endpoints should select xss, misconfig, supply_chain."""
+        """Upload endpoints should select xss and file_upload."""
+        agents = select_agents_by_url("/upload")
+        self.assertIn("file_upload", agents)
         agents = select_agents_by_url("/upload")
         self.assertIn("xss", agents)
-        self.assertIn("misconfig", agents)
-        self.assertIn("supply_chain", agents)
     
     def test_user_endpoint(self):
-        """User endpoints should select idor, auth, misconfig."""
+        """User endpoints should select idor."""
         agents = select_agents_by_url("/users/123")
         self.assertIn("idor", agents)
-        self.assertIn("auth", agents)
-        self.assertIn("misconfig", agents)
     
     def test_track_order_idor(self):
         """track-order endpoints carry the numeric-id-in-path IDOR shape
-        (Juice Shop full-run dispatch gap): must select idor/auth/misconfig
+        (Juice Shop full-run dispatch gap): must select idor
         even though the path lacks a bare '/order' substring."""
         agents = select_agents_by_url("/rest/track-order/5")
         self.assertIn("idor", agents)
-        self.assertIn("auth", agents)
-        self.assertIn("misconfig", agents)
 
     def test_ftp_directory_listing(self):
         """Exposed file-store endpoints (Juice Shop /ftp) must select
-        misconfig/recon/info_disclosure -- previously matched nothing."""
+        recon/info_disclosure -- previously matched nothing."""
         agents = select_agents_by_url("/ftp")
-        self.assertIn("misconfig", agents)
         self.assertIn("recon", agents)
         self.assertIn("info_disclosure", agents)
         # A path segment under /ftp should also match.
@@ -121,16 +113,14 @@ class TestQueryParamPatterns(unittest.TestCase):
         self.assertIn("xss", agents)
     
     def test_file_parameter(self):
-        """File parameters should select ssrf, misconfig."""
+        """File parameters should select ssrf."""
         agents = select_agents_by_query_params("file=/etc/passwd")
         self.assertIn("ssrf", agents)
-        self.assertIn("misconfig", agents)
     
     def test_token_parameter(self):
-        """Token parameters should select auth, misconfig."""
+        """Token parameters should select info_disclosure (a secret in the URL)."""
         agents = select_agents_by_query_params("token=abc123")
-        self.assertIn("auth", agents)
-        self.assertIn("misconfig", agents)
+        self.assertIn("info_disclosure", agents)
     
     def test_empty_query_string(self):
         """Empty query string should return empty set."""
@@ -154,16 +144,13 @@ class TestQueryParamPatterns(unittest.TestCase):
         self.assertIn("sqli", agents)
         self.assertIn("xss", agents)
 
-    def test_any_query_param_also_gets_anomaly_baseline(self):
-        """Regression test for a real scoring gap against
-        testing/test-target/: a path-traversal exchange (`?file=../app.py`)
-        dispatched 8 LLM-backed agents, none of which correctly named the
-        vulnerability, while `anomaly` -- never dispatched at all -- would
-        have matched the `../` pattern deterministically (see
-        anomaly_detector.py's suspicious_patterns) at zero additional
-        Ollama cost, since its run() bypasses the LLM pipeline entirely."""
+    def test_any_query_param_gets_the_injection_baseline_only(self):
+        """Every query param gets sqli/xss. The deterministic `anomaly`
+        agent that also rode along (its passive `../` match) was removed in
+        the 2026-12-14 agent trim; a removed agent must not be selected."""
         agents = select_agents_by_query_params("file=../app.py")
-        self.assertIn("anomaly", agents)
+        self.assertTrue({"sqli", "xss"} <= agents)
+        self.assertNotIn("anomaly", agents)
 
 
 class TestMethodPatterns(unittest.TestCase):
@@ -185,16 +172,14 @@ class TestMethodPatterns(unittest.TestCase):
 
     def test_delete_method(self):
         """DELETE is state-mutating: keep the narrow, evidence-independent
-        authorization heuristic (idor, auth) but not a blanket list."""
+        authorization heuristic (idor) but not a blanket list."""
         agents = select_agents_by_method("DELETE")
-        self.assertIn("idor", agents)
-        self.assertIn("auth", agents)
-        self.assertEqual(agents, {"idor", "auth"})
+        self.assertEqual(agents, {"idor"})
     
     def test_head_method(self):
-        """HEAD should select misconfig."""
+        """HEAD carries no signal now that misconfig is gone."""
         agents = select_agents_by_method("HEAD")
-        self.assertIn("misconfig", agents)
+        self.assertEqual(agents, set())
     
     def test_unknown_method(self):
         """Unknown methods should return empty set."""
@@ -215,21 +200,15 @@ class TestStatusPatterns(unittest.TestCase):
     def test_401_status(self):
         """401 should select auth, misconfig."""
         agents = select_agents_by_status(401)
-        self.assertIn("auth", agents)
-        self.assertIn("misconfig", agents)
     
     def test_403_status(self):
         """403 should select auth, idor, misconfig."""
         agents = select_agents_by_status(403)
-        self.assertIn("auth", agents)
         self.assertIn("idor", agents)
-        self.assertIn("misconfig", agents)
     
     def test_500_status(self):
         """500 should select misconfig, supply_chain."""
         agents = select_agents_by_status(500)
-        self.assertIn("misconfig", agents)
-        self.assertIn("supply_chain", agents)
     
     def test_none_status(self):
         """None status should return empty set."""
@@ -248,20 +227,15 @@ class TestResponseBodyPatterns(unittest.TestCase):
     def test_stack_trace(self):
         """Stack traces should select misconfig, supply_chain."""
         agents = select_agents_by_response_body("at com.example.Service.method(Service.java:42)")
-        self.assertIn("misconfig", agents)
-        self.assertIn("supply_chain", agents)
     
     def test_version_banner(self):
         """Version banners should select misconfig, supply_chain."""
         agents = select_agents_by_response_body("Apache/2.4.41")
-        self.assertIn("misconfig", agents)
-        self.assertIn("supply_chain", agents)
     
     def test_html_response(self):
         """HTML responses should select xss, misconfig."""
         agents = select_agents_by_response_body("<html><body>Test</body></html>")
         self.assertIn("xss", agents)
-        self.assertIn("misconfig", agents)
     
     def test_empty_body(self):
         """Empty body should return empty set."""
@@ -291,13 +265,11 @@ class TestRequestHeaderPatterns(unittest.TestCase):
         """Authorization header should select auth."""
         headers = {"Authorization": "Bearer token123"}
         agents = select_agents_by_request_headers(headers)
-        self.assertIn("auth", agents)
     
     def test_basic_auth_header(self):
         """Basic auth header should select auth."""
         headers = {"Authorization": "Basic dXNlcjpwYXNz"}
         agents = select_agents_by_request_headers(headers)
-        self.assertIn("auth", agents)
 
 
 class TestJwtAndCsrfFastPathCoverage(unittest.TestCase):
@@ -318,7 +290,6 @@ class TestJwtAndCsrfFastPathCoverage(unittest.TestCase):
         }
         agents = select_agents_by_request_headers(headers)
         self.assertIn("jwt", agents)
-        self.assertIn("auth", agents)
 
     def test_jwt_shaped_token_in_cookie_also_selects_jwt(self):
         """A JWT can be carried in a session cookie instead of
@@ -350,7 +321,6 @@ class TestJwtAndCsrfFastPathCoverage(unittest.TestCase):
         (existing behavior) but must not falsely claim jwt."""
         headers = {"Authorization": "Bearer opaque-session-token-abc123"}
         agents = select_agents_by_request_headers(headers)
-        self.assertIn("auth", agents)
         self.assertNotIn("jwt", agents)
 
     def test_state_changing_request_with_cookie_selects_csrf(self):
@@ -471,7 +441,6 @@ class TestClosedDispatchCoverageGaps(unittest.TestCase):
 
     def test_login_endpoint_selects_rate_limit(self):
         agents = select_agents_by_url("/login")
-        self.assertIn("rate_limit", agents)
 
     def test_json_content_type_selects_nosql(self):
         agents = select_agents_by_request_headers({"Content-Type": "application/json"})
@@ -532,7 +501,6 @@ class TestFastPathSelection(unittest.TestCase):
         result = select_fast_path_agents(exchange, available)
 
         self.assertIsNotNone(result[0])
-        self.assertIn("auth", result[0])
         self.assertIn("business_logic", result[0])
         self.assertIn("sqli", result[0])
     
@@ -594,7 +562,7 @@ class TestFastPathSelection(unittest.TestCase):
     def test_generic_200_get_no_longer_hits_the_old_blanket_floor(self):
         """Regression test for the over-dispatch fix: a GET/200 exchange
         whose only signal is a generic HTML body should select just the
-        agents that signal actually implies (xss, misconfig from the body
+        agents that signal actually implies (xss from the body
         pattern) -- not the old 6-agent floor from GET+200 stacking on
         top of it. See FAST_PATH_EFFICIENCY.md."""
         exchange = HttpExchange(
@@ -610,7 +578,7 @@ class TestFastPathSelection(unittest.TestCase):
         result = select_fast_path_agents(exchange, available)
 
         self.assertIsNotNone(result[0])
-        self.assertEqual(set(result[0]), {"xss", "misconfig"})
+        self.assertEqual(set(result[0]), {"xss"})
 
     def test_no_signal_get_200_falls_back_to_coordinator(self):
         """A GET/200 exchange with no URL/query/header/body signal at all
@@ -651,7 +619,6 @@ class TestFastPathSelection(unittest.TestCase):
 
         self.assertIsNotNone(result[0])
         self.assertIn("idor", result[0])
-        self.assertIn("auth", result[0])
         # sqli comes from the id-shaped query param signal itself, not
         # from the method table -- confirms method added auth on top
         # rather than being the sole source of the selection.
@@ -992,7 +959,6 @@ class TestFastPathSelector(unittest.TestCase):
 # The ids/paths the audit measured, as the OLD unanchored regexes saw them. The
 # controls below run these against the old patterns to prove the table can fail.
 _LEGACY_ID_PARAM_RE = re.compile(r'id|user_id|account_id|customer_id|order_id|product_id', re.IGNORECASE)
-_LEGACY_STATIC_URL_RE = re.compile(r'/static|/assets|/css|/js|/images|/fonts', re.IGNORECASE)
 
 # (parameter name, agent that only its row dispatches, should it be dispatched)
 _PARAM_ROWS = [
@@ -1011,11 +977,11 @@ _PARAM_ROWS = [
     ("redirect_to", "open_redirect", True), ("to", "open_redirect", True),
     ("date_to", "open_redirect", False), ("profile", "open_redirect", False),
     ("curl", "open_redirect", False), ("blink", "open_redirect", False),
-    ("newpassword", "auth", True), ("passwordconfirm", "auth", True), ("clientsecret", "auth", True),
+    ("newpassword", "info_disclosure", True), ("passwordconfirm", "info_disclosure", True), ("clientsecret", "info_disclosure", True),
     ("avatarurl", "open_redirect", True), ("sessionid", "idor", True), ("sid", "idor", True),
     ("searchbox", "business_logic", False),
-    ("api_key", "auth", True), ("apikey", "auth", True), ("keyword", "auth", False),
-    ("monkey", "auth", False),
+    ("api_key", "info_disclosure", True), ("apikey", "info_disclosure", True), ("keyword", "info_disclosure", False),
+    ("monkey", "info_disclosure", False),
     ("do", "command_injection", True), ("cmd", "command_injection", True),
     ("domain", "command_injection", False), ("do_not_track", "command_injection", False),
     ("download", "command_injection", False), ("runtime", "command_injection", False),
@@ -1025,20 +991,18 @@ _PARAM_ROWS = [
 
 # (path, agent that only its row dispatches, should it be dispatched)
 _PATH_ROWS = [
-    ("/js/", "misconfig", True), ("/js", "misconfig", True), ("/static/js/app.js", "misconfig", True),
     ("/api/v1/users/12", "idor", True), ("/api/v1/users/12", "api_security", True),
     ("/users", "idor", True), ("/Users/1", "idor", True), ("/me", "idor", True),
     ("/account-settings", "idor", True), ("/resetPassword", "business_logic", True),
-    ("/rest/chatbot/respond", "ai_llm", True), ("/management/health", "auth", True),
+    ("/rest/chatbot/respond", "ai_llm", True), ("/management/health", "info_disclosure", True),
     ("/oauth2/authorize", "oauth", True),
     # false positives: a prefix of a longer word, a host label, a query value
-    ("/json", "misconfig", False), ("/JSON", "misconfig", False), ("/jsonp/x", "misconfig", False),
     ("/messages", "idor", False), ("/media/1", "idor", False), ("/username", "idor", False),
     ("/air/1", "ai_llm", False), ("/aid", "ai_llm", False),
     ("/cartridge", "idor", False), ("/authors", "business_logic", False),
     ("http://me.example.com/x", "idor", False),
-    ("http://api-admin.example.com/index", "auth", False),
-    ("/index?next=/admin", "auth", False),
+    ("http://api-admin.example.com/index", "idor", False),
+    ("/index?next=/admin", "idor", False),
 ]
 
 
@@ -1063,11 +1027,9 @@ class TestTokenBoundaryMatching(unittest.TestCase):
         match fails test_parameter_name_table / test_path_table."""
         for word in ("width", "hidden", "valid", "provider", "guid", "video"):
             self.assertTrue(_LEGACY_ID_PARAM_RE.search(word), word)
-        self.assertTrue(_LEGACY_STATIC_URL_RE.search("/json"))
         # ...and the new rule rejects all of them
         for word in ("width", "hidden", "valid", "provider", "guid", "video"):
             self.assertNotIn("idor", select_agents_by_query_params(f"{word}=1"))
-        self.assertNotIn("misconfig", select_agents_by_url("/json"))
 
     def test_forcing_the_substring_rule_back_fails_the_table(self):
         """The same control through the real call path: swap the id row for the

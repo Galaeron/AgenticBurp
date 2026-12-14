@@ -22,7 +22,6 @@ class BudgetMode(str, Enum):
 class CallKind(str, Enum):
     ROUTING = "routing"
     AGENT_DISPATCH = "agent_dispatch"
-    CRITIQUE = "critique"
     VALIDATION_RETRY = "validation_retry"
     ESCALATION = "escalation"
     PAYLOAD_LLM_FALLBACK = "payload_llm_fallback"
@@ -32,13 +31,12 @@ class CallKind(str, Enum):
 # Rough priors, used ONLY until at least one real call of a given kind has
 # been recorded (see EffortLedger.average_tokens). Derived from this
 # project's own actual prompt shapes (base_agent._COMMON_RULES + a
-# specialty prompt for AGENT_DISPATCH; the routing/critique system prompts
-# in orchestrator.py) plus a typical captured-exchange body size -- not
+# specialty prompt for AGENT_DISPATCH; the routing system prompt
+# in coordinator.py) plus a typical captured-exchange body size -- not
 # measured, and explicitly labeled as not measured everywhere they're used.
 _DEFAULT_TOKEN_ESTIMATE: dict[CallKind, int] = {
     CallKind.ROUTING: 900,
     CallKind.AGENT_DISPATCH: 1600,
-    CallKind.CRITIQUE: 1400,
     CallKind.VALIDATION_RETRY: 1200,
     CallKind.ESCALATION: 1800,
     CallKind.PAYLOAD_LLM_FALLBACK: 1000,
@@ -379,7 +377,6 @@ def estimate_for_urls(
     ledger: EffortLedger,
     *,
     avg_agents_per_dispatch: float = 3.0,
-    critique_fraction: float = 0.4,
     retry_rounds_high_risk: int = 3,
     retry_rounds_low_risk: int = 1,
     high_risk_threshold: float = 0.6,
@@ -405,7 +402,6 @@ def estimate_for_urls(
     """
     routing_cost = ledger.average_tokens(CallKind.ROUTING)
     agent_cost = ledger.average_tokens(CallKind.AGENT_DISPATCH)
-    critique_cost = ledger.average_tokens(CallKind.CRITIQUE)
     retry_cost = ledger.average_tokens(CallKind.VALIDATION_RETRY)
     escalation_cost = ledger.average_tokens(CallKind.ESCALATION)
 
@@ -415,11 +411,10 @@ def estimate_for_urls(
 
     routing_total = len(urls) * routing_cost
     agent_total = len(urls) * avg_agents_per_dispatch * agent_cost
-    critique_total = len(urls) * avg_agents_per_dispatch * critique_fraction * critique_cost
     retry_total = n_high * retry_rounds_high_risk * retry_cost + n_rest * retry_rounds_low_risk * retry_cost
     escalation_total = round(n_high * escalation_rate_among_high_risk) * escalation_cost
 
-    grand_total = routing_total + agent_total + critique_total + retry_total + escalation_total
+    grand_total = routing_total + agent_total + retry_total + escalation_total
 
     return {
         "urls_total": len(urls),
@@ -431,13 +426,11 @@ def estimate_for_urls(
         "breakdown": {
             "routing": int(routing_total),
             "agent_dispatch": int(agent_total),
-            "critique": int(critique_total),
             "validation_retries": int(retry_total),
             "escalation": int(escalation_total),
         },
         "assumptions": {
             "avg_agents_per_dispatch": avg_agents_per_dispatch,
-            "critique_fraction": critique_fraction,
             "retry_rounds_high_risk": retry_rounds_high_risk,
             "retry_rounds_low_risk": retry_rounds_low_risk,
             "high_risk_threshold": high_risk_threshold,

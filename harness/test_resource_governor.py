@@ -134,9 +134,9 @@ class AllocationTests(unittest.TestCase):
     def test_estimate_round_cost_uses_ledger(self):
         ledger = EffortLedger()
         ledger.record(CallKind.AGENT_DISPATCH, "m", 1000, 1000)  # 2000 observed
-        ledger.record(CallKind.CRITIQUE, "m", 500, 500)          # 1000 observed
-        cost = rg.estimate_round_cost(ledger, avg_agents_per_round=2.0, critique_fraction=0.5)
-        self.assertEqual(cost, int(2 * 2000 + 0.5 * 1000))
+        ledger.record(CallKind.ESCALATION, "m", 500, 500)  # other kinds do not count
+        cost = rg.estimate_round_cost(ledger, avg_agents_per_round=2.0)
+        self.assertEqual(cost, int(2 * 2000))
 
 
 if __name__ == "__main__":

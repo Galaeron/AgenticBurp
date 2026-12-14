@@ -75,7 +75,6 @@ class TelemetryWiringTests(unittest.TestCase):
         with open(_HARNESS / "config.yaml") as f:
             cfg = yaml.safe_load(f) or {}
         cfg.setdefault("validators", {})["active_enabled"] = False
-        cfg.setdefault("critique", {})["enabled"] = False
         cfg.setdefault("autonomous_discovery", {})["enabled"] = False
         cfg.setdefault("server", {})["allowed_hosts"] = ["target.test"]
         return cfg
@@ -174,11 +173,12 @@ class TelemetryInvocationBindingTests(unittest.TestCase):
         import yaml
         cfg = yaml.safe_load((_HARNESS / "config.yaml").read_text(encoding="utf-8")) or {}
         cfg.setdefault("validators", {})["active_enabled"] = False
-        cfg.setdefault("critique", {})["enabled"] = False
         cfg.setdefault("autonomous_discovery", {})["enabled"] = False
         cfg.setdefault("iterative_agent", {})["enabled"] = False
         cfg.setdefault("engagement", {})["auto_escalate"] = False
         cfg.setdefault("server", {})["allowed_hosts"] = ["one.test", "two.test"]
+        # run_agent_async is the per-agent seam patched below: pin per-agent routing.
+        cfg.setdefault("coordinator", {})["routing_mode"] = "agents"
 
         import shutil
         import harness.cache as cache

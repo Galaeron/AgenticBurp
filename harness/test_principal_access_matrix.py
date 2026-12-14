@@ -493,7 +493,6 @@ def _config() -> dict:
     with open(_HARNESS / "config.yaml") as f:
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
-    cfg.setdefault("critique", {})["enabled"] = False
     v = cfg.setdefault("validators", {})
     v["active_enabled"] = True
     v["allow_mutating_replay"] = False

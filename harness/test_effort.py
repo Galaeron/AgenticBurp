@@ -24,10 +24,10 @@ class EffortLedgerTests(unittest.TestCase):
         ledger = EffortLedger()
         ledger.record(CallKind.ROUTING, "m", 100, 50)
         ledger.record(CallKind.ROUTING, "m", 100, 50)
-        ledger.record(CallKind.CRITIQUE, "m", 300, 100)
+        ledger.record(CallKind.ESCALATION, "m", 300, 100)
         b = ledger.breakdown()
         self.assertEqual(b["routing"], 300)
-        self.assertEqual(b["critique"], 400)
+        self.assertEqual(b["escalation"], 400)
 
 
 class EffortBudgetTests(unittest.TestCase):

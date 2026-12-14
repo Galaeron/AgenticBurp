@@ -139,7 +139,7 @@ class _CoordinatorSection(BaseModel):
     cloud_reasoning: bool = False
     cloud_model: str | None = None
     fail_open_mode: str = "all"
-    routing_mode: str = "agents"
+    routing_mode: str = "families"
 
 
 class ConfigModel(BaseModel):
