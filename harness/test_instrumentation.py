@@ -577,9 +577,16 @@ class _InvestigateBase(unittest.TestCase):
         requests_seen: list[tuple[str, str]] = []
         inner = smoke._responder(True)
 
-        async def recording_get(url, headers=None, **kw):
-            requests_seen.append(("GET", str(url)))
-            return await inner(url, headers=headers, **kw)
+        # The run's transport sends through AsyncClient.request (refactor item 4), so the
+        # stub records and answers there; smoke._responder is a bound request stub.
+        # Only the target is stubbed; the model client's own (MockTransport) calls pass through.
+        real_request = httpx.AsyncClient.request
+
+        async def recording_request(self, method, url, headers=None, **kw):
+            if not str(url).startswith(smoke.BASE_URL + "/"):
+                return await real_request(self, method, url, headers=headers, **kw)
+            requests_seen.append((str(method or "GET").upper(), str(url)))
+            return await inner(self, method, url, headers=headers, **kw)
 
         async def discovery(base_url, roles, **kw):
             # One real model call, labelled by BaseAgent.run, inside the discovery phase.
@@ -588,17 +595,22 @@ class _InvestigateBase(unittest.TestCase):
                     HttpExchange(url=base_url + "/seed", method="GET"), 1000)
             return smoke._canned_engagement(base_url, roles, **kw)
 
+        def investigate(ctx):
+            return orch.investigate_engagement(
+                smoke.BASE_URL, smoke.ROLES, max_nodes=4, step_budget=4, max_chain_rounds=0,
+                run_context=ctx)
+
         async def drive():
+            if run_context is None:
+                # As the server's engagement job: legs send only through a run (refactor item 4).
+                return await smoke._in_run(orch, investigate)
             try:
-                return await orch.investigate_engagement(
-                    smoke.BASE_URL, smoke.ROLES, max_nodes=4, step_budget=4, max_chain_rounds=0,
-                    run_context=run_context)
+                return await investigate(run_context)
             finally:
-                if run_context is not None:
-                    await run_context.aclose()
+                await run_context.aclose()
 
         patches = [patch("harness.engagement_builder.build_engagement", side_effect=discovery),
-                   patch("httpx.AsyncClient.get", new_callable=AsyncMock, side_effect=recording_get)]
+                   patch("httpx.AsyncClient.request", new=recording_request)]
         if not instrumented:
             patches.append(patch("harness.instrumentation.RunInstrumentation", _NoInstrumentation))
         with contextlib.ExitStack() as stack:
