@@ -40,14 +40,14 @@ class ChainCoverageMixin:
                 await wl._overlap.drain("coverage request reserve")
             disc._run_budget.release_hold()
         # R11-4 engagement.coverage_drive_rollover (off by default): the drive also gets
-        # the time the last sliced phase left unused (PhaseSchedule.rollover), up to
+        # the time the last sliced phase left unused (RunQueue.rollover), up to
         # the investigation deadline. r11's chain rounds used 0.4 s of a 3 h slice
         # while the drive stopped at its own 5 h with 283 legs not attempted. The
         # per-endpoint check share stays a share of coverage_drive_seconds.
         cov._coverage_rollover = 0.0
         if (self.coverage_drive_seconds > 0
                 and (self.config.get("engagement") or {}).get("coverage_drive_rollover", False)):
-            cov._coverage_rollover = disc._schedule.rollover()
+            cov._coverage_rollover = disc._queue.rollover()
         cov._coverage_deadline = (time.monotonic() + self.coverage_drive_seconds + cov._coverage_rollover
                                  if self.coverage_drive_seconds > 0 else None)
         if cov._coverage_rollover and disc._investigation_deadline is not None:

@@ -1,5 +1,5 @@
 """Retry rounds -- a time-boxed engagement keeps working, with growing budgets, until
-its deadline (harness/retry_rounds.py).
+its deadline (harness/run_queue.py, RetryRounds).
 
 The loop is driven with a fake clock and fake sweep/review callables; the worklist's
 `legs_done` set and capture review's `model_failed` set are driven for real; and
@@ -19,12 +19,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from harness import (cache, config_schema, coverage_tracker, engagement_builder,
-                     evidence_ledger, retry_rounds, safety_gate, store, worklist_investigator)
+                     evidence_ledger, run_queue as retry_rounds, safety_gate, store, worklist_investigator)
 from harness.circuit_breaker import CircuitBreaker, CircuitBreakerConfig, CircuitState
 from harness.models import AgentReport, HttpExchange
 from harness.orchestrator import Orchestrator
 from harness.orchestrator_review import review_captured_exchanges
-from harness.retry_rounds import RetryLedger, RetryRoundsConfig, is_settled, round_budgets
+from harness.run_queue import RetryLedger, RetryRoundsConfig, is_settled, round_budgets
 from harness.role_crawl import RoleSession
 from harness.run_context import RunContext
 from harness.test_deterministic_first import BASE, _config

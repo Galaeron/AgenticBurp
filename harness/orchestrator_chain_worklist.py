@@ -186,7 +186,7 @@ class ChainWorklistMixin:
             if feed is None:
                 return
             disc._instr.phases.begin("recrawl")
-            deadline = disc._schedule.deadline_for("recrawl", disc._investigation_deadline)
+            deadline = disc._queue.deadline_for("recrawl", disc._investigation_deadline)
             disc._instr.phases.set_budget("recrawl", disc._budget_left(deadline))
             while (wl._recrawl_report["rounds"] < disc._recrawl_cfg.max_rounds
                    and feed.pending() >= disc._recrawl_cfg.min_new_routes):
@@ -251,7 +251,7 @@ class ChainWorklistMixin:
                     known={key for ep in disc.state.endpoints.values()
                            for key in endpoint_route_keys(ep)})
                 args.run_context.route_feed = _route_feed
-            _worklist_deadline = disc._schedule.deadline_for("worklist", disc._investigation_deadline)
+            _worklist_deadline = disc._queue.deadline_for("worklist", disc._investigation_deadline)
             disc._instr.phases.set_budget("worklist", disc._budget_left(_worklist_deadline))
             wl.outcomes, wl.all_findings = await _investigate(disc.state, args.roles, deadline=_worklist_deadline)
             disc._journal_phase("worklist")
@@ -346,7 +346,7 @@ class ChainWorklistMixin:
         _review_budget = wl._review_deadline
         # phase_slices: review gets its share of what is left, so the chain rounds
         # after it are not starved; an explicit capture_review_seconds still binds.
-        wl._review_deadline = disc._schedule.deadline_for("capture_review", wl._review_deadline)
+        wl._review_deadline = disc._queue.deadline_for("capture_review", wl._review_deadline)
         disc._instr.phases.set_budget("capture_review", disc._budget_left(wl._review_deadline))
         # engagement.review_overlap: when that share would stop a model-bound review
         # short of its own deadline, the review keeps going in the background while
@@ -418,7 +418,7 @@ class ChainWorklistMixin:
         link = chain_linker.link_findings(disc.state, wl.all_findings, responses=wl._responses)
         rounds_out.chains = list(link["chain_findings"])
         creds, rounds_out.rounds, seen_ident = link["credential_caps"], 0, set()
-        _chain_deadline = disc._schedule.deadline_for("chain_rounds", disc._investigation_deadline)
+        _chain_deadline = disc._queue.deadline_for("chain_rounds", disc._investigation_deadline)
         disc._instr.phases.set_budget("chain_rounds", disc._budget_left(_chain_deadline))
         while creds and rounds_out.rounds < args.max_chain_rounds:
             if _chain_deadline is not None and time.monotonic() >= _chain_deadline:

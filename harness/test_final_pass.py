@@ -1,6 +1,6 @@
 """Unused phase time goes to the work the budgets set aside (R11-4).
 
-The pieces (harness/final_pass.py, PhaseSchedule.rollover, the phase recorder's
+The pieces (harness/run_queue.py FinalPass, RunQueue.rollover, the phase recorder's
 budget fields, the coverage tracker's drive_remaining) are driven with a fake clock;
 investigate_engagement is driven with its phases stubbed, as in test_retry_rounds,
 and with orchestrator_chain's clock replaced by a fake one. Every behaviour has a
@@ -19,12 +19,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from harness import (cache, run_handoff, config_schema, coverage_tracker, engagement_builder,
-                     evidence_ledger, instrumentation, retry_rounds, safety_gate,
+                     evidence_ledger, instrumentation, run_queue as retry_rounds, safety_gate,
                      sqlmap_targeting, store, worklist_investigator)
-from harness.final_pass import STEPS, FinalPassConfig, run_final_pass
+from harness.run_queue import FINAL_STEPS as STEPS, FinalPassConfig, run_final_pass
 from harness.orchestrator import Orchestrator
 from harness.orchestrator_chain import ChainMixin
-from harness.phase_schedule import PhaseSchedule
+from harness.run_queue import RunQueue
 from harness.role_crawl import RoleSession
 from harness.run_context import RunContext
 from harness.run_manifest import RunManifest
@@ -129,11 +129,11 @@ class RunFinalPassTests(unittest.TestCase):
         self.assertEqual((calls, report["stopped_by"]), ([], "no_deadline"))
 
 
-# ------------------------------------------------------------------ PhaseSchedule
+# ------------------------------------------------------------------ RunQueue phase slices
 class RolloverTests(unittest.TestCase):
     def test_phase_a_ending_at_half_its_slice_gives_phase_b_the_rest(self):
         clock = _Clock(0.0)
-        sched = PhaseSchedule(100.0, {"worklist": 1, "recrawl": 1}, clock=clock)
+        sched = RunQueue(100.0, phase_shares={"worklist": 1, "recrawl": 1}, clock=clock)
         self.assertEqual(sched.deadline_for("worklist"), 50.0)
         clock.now = 25.0                        # A used half of its 50 s
         self.assertEqual(sched.deadline_for("recrawl"), 100.0)
@@ -141,7 +141,7 @@ class RolloverTests(unittest.TestCase):
 
     def test_rollover_is_what_the_last_sliced_phase_left(self):
         clock = _Clock(0.0)
-        sched = PhaseSchedule(100.0, {"chain_rounds": 1, "final_passes": 1}, clock=clock)
+        sched = RunQueue(100.0, phase_shares={"chain_rounds": 1, "final_passes": 1}, clock=clock)
         self.assertEqual(sched.rollover(), 0.0)             # nothing granted yet
         sched.deadline_for("chain_rounds")                  # granted up to 50
         clock.now = 10.0
@@ -151,8 +151,8 @@ class RolloverTests(unittest.TestCase):
 
     def test_control_inactive_schedule_has_no_rollover(self):
         clock = _Clock(0.0)
-        self.assertEqual(PhaseSchedule(None, {"chain_rounds": 1}, clock=clock).rollover(), 0.0)
-        sched = PhaseSchedule(100.0, {}, clock=clock)
+        self.assertEqual(RunQueue(None, phase_shares={"chain_rounds": 1}, clock=clock).rollover(), 0.0)
+        sched = RunQueue(100.0, phase_shares={}, clock=clock)
         sched.deadline_for("chain_rounds", 80.0)
         self.assertEqual(sched.rollover(), 0.0)
 

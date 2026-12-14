@@ -517,7 +517,23 @@ engagement:
   # coverage_drive_legs; passive-only forces it off. false: the cell stays
   # missing_principal.
   coverage_identity_substitution: true
-  # Phase time-slices of investigation_seconds (harness/phase_schedule.py). A map of
+  # Run queue (harness/run_queue.py, review item 6): one prioritized queue for the run.
+  # The scheduling keys below are its parameters:
+  #   investigation_seconds      -> RunQueue deadline (the one run-wide deadline)
+  #   phase_slices               -> RunQueue phase_shares (deadline_for / rollover)
+  #   retry_rounds.*             -> the retry_rounds phase: growth = budget growth per
+  #                                 attempt, max_rounds = max_attempts, reserve_seconds =
+  #                                 the phase's time reserve, breaker_wait_seconds = cap
+  #                                 on the model-breaker backoff, max_idle_rounds = idle
+  #                                 attempts before the item is retired
+  #   final_pass.*               -> the final_pass phase: its items (worklist_nodes,
+  #                                 drive_legs, held_replays) and its time reserve
+  #   coverage_request_reserve   -> request reserve held for the coverage drive
+  #   coverage_endpoint_check_share -> per-(endpoint, check) time-share cap
+  #   coverage_drive_rollover    -> the drive takes RunQueue.rollover()
+  #   capture_review_seconds/limit, review_overlap, review_on_idle_seconds,
+  #   coverage_drive_seconds     -> phase caps applied beside the queue's deadline
+  # Phase time-slices of investigation_seconds (harness/run_queue.py). A map of
   # phase -> share for worklist, recrawl, capture_review and chain_rounds: each phase
   # gets its share of the time LEFT when it begins (time a phase leaves unused rolls
   # forward), so no phase holds the rest of the run. An explicit cap such as
@@ -579,7 +595,7 @@ engagement:
   # drops routes by name, not by value (r3 lost 64 of 214 operations at 150).
   # A request's discovery_max_endpoints overrides it.
   discovery_max_endpoints: 0
-  # Retry rounds (harness/retry_rounds.py). When on, with investigation_seconds set,
+  # Retry rounds (harness/run_queue.py, RetryRounds). When on, with investigation_seconds set,
   # the time left after the coverage drive is not given back: until reserve_seconds
   # before the deadline, rounds sweep the worklist and review captures again, round r
   # with max_nodes, step_budget (capped at max_step_budget), max_precondition_legs
@@ -597,7 +613,7 @@ engagement:
     max_step_budget: 1024
     breaker_wait_seconds: 120
     max_idle_rounds: 3
-  # Final pass (harness/final_pass.py, R11-4). When on, with investigation_seconds set:
+  # Final pass (harness/run_queue.py FinalPass, R11-4). When on, with investigation_seconds set:
   # after the retry rounds, while the clock is before the deadline less reserve_seconds
   # (kept for finalise), one pass in priority order over the worklist nodes a budget
   # skipped, the coverage-drive legs queued and never attempted, and the captured
