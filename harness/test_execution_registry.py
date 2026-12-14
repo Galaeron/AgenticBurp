@@ -30,6 +30,10 @@ from harness.run_context import RequestBudget, RunContext
 from harness.test_confirmation_soundness_rve import _CallerBase, _finding
 from harness.test_engagement_transport_callers import _EngagementCallerBase, _config
 from harness.validators.base import ValidationResult, Validator
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1', 'fixture.invalid', 'shop.test', 'localhost'])
 
 _ALICE = {"Authorization": "Bearer alice-token"}
 _BOB = {"Authorization": "Bearer bob-token"}
@@ -80,7 +84,7 @@ def _run(registry, validator, exchange, case_ref, finding_class="sqli"):
                         call=lambda: validator.validate(finding, exchange))
 
 
-class ExecutionKeyTests(unittest.TestCase):
+class ExecutionKeyTests(_RunCase, unittest.TestCase):
     def key(self, name, url, headers=None, method="GET", body="", cls="sqli"):
         return execution_key(name, _ex(url, method, headers, body), cls)
 
@@ -179,7 +183,7 @@ class ExecutionKeyTests(unittest.TestCase):
             self.assertEqual(self.key(name, url, alice), self.key(name, url, dict(alice)), name)
 
 
-class ExecutionRegistryTests(unittest.TestCase):
+class ExecutionRegistryTests(_RunCase, unittest.TestCase):
     def test_a_second_case_with_the_same_shape_is_covered_not_run(self):
         registry, validator = ExecutionRegistry(), _Counting()
 
@@ -660,7 +664,7 @@ def _node_for(roles, *exchanges):
     return state
 
 
-class WorklistDuplicateTests(unittest.TestCase):
+class WorklistDuplicateTests(_RunCase, unittest.TestCase):
     ROLES = [RoleSession("anonymous", {}), RoleSession("alice", _ALICE, name="alice")]
     BASE = "http://127.0.0.1:9"
 
@@ -800,7 +804,7 @@ def _previous_fair_cells(items, unauthenticated=frozenset()):
                 queues.remove(queue)
 
 
-class DriveOrderTests(unittest.TestCase):
+class DriveOrderTests(_RunCase, unittest.TestCase):
     """The coverage drive rotates identities, signed-in principals first, instead
     of draining the first identity before another is reached."""
 
@@ -861,7 +865,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class CoveredCellTests(unittest.IsolatedAsyncioTestCase):
+class CoveredCellTests(_RunCase, unittest.IsolatedAsyncioTestCase):
     """A covered copy reaching the coverage drive (P3) never makes a cell
     CONFIRMED or CONTROLLED_NEGATIVE: its artifacts belong to another case."""
 
@@ -898,7 +902,7 @@ class CoveredCellTests(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual(report[status], 1, report["by_status"])
 
 
-class IncompleteRecoveryCallerTests(unittest.TestCase):
+class IncompleteRecoveryCallerTests(_RunCase, unittest.TestCase):
     def _scenario(self, *, failing_requests, budget, calls):
         from harness.validators.cors_validator import CorsValidator
         target = _Target(cors=True, failed_requests=failing_requests)
@@ -964,7 +968,7 @@ class IncompleteRecoveryCallerTests(unittest.TestCase):
         self.assertEqual(registry.stats()["inflight_joins"], 1)
 
 
-class TypedIncompleteReuseTests(unittest.TestCase):
+class TypedIncompleteReuseTests(_RunCase, unittest.TestCase):
     def test_explicit_legacy_incompleteness_is_not_reused_but_held_control_is(self):
         registry, validator = ExecutionRegistry(), _Counting(status="not_confirmed", confirmed=False)
         calls = 0
@@ -1002,7 +1006,7 @@ class TypedIncompleteReuseTests(unittest.TestCase):
         self.assertTrue(result["pending"] or result["skipped"])
 
 
-class ConditionalReuseCallerTests(unittest.TestCase):
+class ConditionalReuseCallerTests(_RunCase, unittest.TestCase):
     """Batch 04: reuse is conditional on the inputs that decide the verdict and
     linked to the original attempt. Every case dispatches through the production
     `_ConfirmationCache` against a real registry; CORS cases use the real

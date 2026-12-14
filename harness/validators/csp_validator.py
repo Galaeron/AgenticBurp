@@ -7,10 +7,9 @@ across requests) and parses the actual CSP directive list and framing
 headers. Inside a run the fresh GET replays the captured request's identity
 (cookie, authorization, ...) under the run's registered session, so an
 authenticated route is judged on the response its own caller received, not on
-an anonymous 401 or error page. Standalone (no run) it sends only User-Agent,
-Accept and Accept-Language from the captured request, so no credential of any
-name, and follows no redirect. A fetch that ends on another route (a login
-page, a foreign host) is inconclusive, never a verdict on the route.
+an anonymous 401 or error page; with no run it sends nothing (refactor item 4).
+A fetch that ends on another route (a login page, a foreign host) is
+inconclusive, never a verdict on the route.
 
 Checks performed:
 1. CSP presence and directive analysis (unsafe-inline, unsafe-eval,
@@ -31,7 +30,6 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
-import httpx
 
 from harness import security
 
@@ -57,12 +55,6 @@ _NOT_REPLAYED = frozenset({
     "accept-encoding", "range", "if-range", "if-match", "if-none-match",
     "if-modified-since", "if-unmodified-since",
 })
-
-# The only captured request headers a standalone fresh GET sends (no run, so no
-# session registry decides where a credential may go). An allowlist, so a
-# credential header under any name (X-Functions-Key, X-JWT-Assertion, ...) is
-# dropped with every other header.
-_STANDALONE_HEADERS = frozenset({"user-agent", "accept", "accept-language"})
 
 _FRAMING_CLAIM = re.compile(r"clickjack|framing|frame ancestors|x frame options|ui redress")
 _CSP_CLAIM = re.compile(r"\bcsp\b|content security policy")
@@ -370,39 +362,25 @@ class CspValidator(Validator):
         fetch could not be made (denied, errored, redirect limit): the caller
         then falls back to the captured response headers."""
         try:
-            from harness.run_context import TypedRequest, current_run_context
+            from harness.run_context import TypedRequest
             replay = self._replay_headers(exchange)
-            run = self.run_context or current_run_context()  # I03: enclosing run if unbound
-            if run is not None:
-                # Authorization / Cookie / Proxy-Authorization only travel under a
-                # session registered for them (and this origin); otherwise the
-                # executor refuses the send and the captured headers are used.
-                # Every other captured header goes to this URL only: the executor
-                # sends none of them on a redirect hop.
-                session_ref, request_headers = run.sessions.bind_headers(replay)
-                outcome = await run.executor().execute(
-                    TypedRequest("GET", exchange.url, headers=request_headers),
-                    capability=self.get_name(), session_ref=session_ref,
-                    max_redirects=self.max_redirects)
-                if not outcome.ok or outcome.status is None:
-                    return None
-                fetched = FetchedHeaders(outcome.headers)
-                fetched.status, fetched.final_url = outcome.status, outcome.final_url
-                return fetched
-            # Standalone: no session registry decides where a credential may go, so
-            # only the _STANDALONE_HEADERS allowlist is sent (no credential of any
-            # name), and a redirect is reported rather than followed (the next hop
-            # is unchecked scope and would answer for the route).
-            allowed = {k: v for k, v in replay.items() if k.lower() in _STANDALONE_HEADERS}
-            async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=False) as client:
-                from harness import global_throttle
-                await global_throttle.acquire()
-                response = await client.get(exchange.url, headers=allowed)
-                location = response.headers.get("location")
-                target = response.url.join(location) if response.is_redirect and location else response.url
-                fetched = FetchedHeaders(response.headers)
-                fetched.status, fetched.final_url = response.status_code, str(target)
-                return fetched
+            # Refactor item 4: only through the run (Validator's no-run guard).
+            run = self.run_context
+            # Authorization / Cookie / Proxy-Authorization only travel under a
+            # session registered for them (and this origin); otherwise the
+            # executor refuses the send and the captured headers are used.
+            # Every other captured header goes to this URL only: the executor
+            # sends none of them on a redirect hop.
+            session_ref, request_headers = run.sessions.bind_headers(replay)
+            outcome = await run.executor().execute(
+                TypedRequest("GET", exchange.url, headers=request_headers),
+                capability=self.get_name(), session_ref=session_ref,
+                max_redirects=self.max_redirects)
+            if not outcome.ok or outcome.status is None:
+                return None
+            fetched = FetchedHeaders(outcome.headers)
+            fetched.status, fetched.final_url = outcome.status, outcome.final_url
+            return fetched
         except Exception as e:
             log.debug(f"Fresh fetch failed: {e}")
             return None

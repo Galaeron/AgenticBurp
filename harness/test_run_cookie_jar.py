@@ -7,11 +7,12 @@ sent back on the next step. Negative control: with the jar off the next step
 arrives without the session and is denied. The jar is per client: a second
 client of the same run starts with none.
 
-The run's own shared target client is made to keep no cookies here
-(_jarless_run_clients): as built today it stores every Set-Cookie it sees and
-sends it on every later send of the run, whichever leg made it -- a run-wide
-leak that is run_context's to close (refactor A3 HANDOFF), and that would
-otherwise hide what this client's jar does.
+Refactor A4 (RunCookieLeakTest): the run's own target clients keep no cookies.
+They carry every leg's sends, so a Set-Cookie leg 1 received used to go out on
+leg 2's sends too, whatever identity leg 2 sent as. Negative control: the old
+storing jar leaks the login's cookie into leg 2. A response's repeated
+Set-Cookie headers (joined with ", " in the run's outcome) reach a client's jar
+as separate cookies; control: unsplit, the second cookie is lost.
 """
 from __future__ import annotations
 
@@ -40,7 +41,9 @@ class _SessionApp:
                 cookie = self.headers.get("Cookie") or ""
                 seen.append(cookie)
                 if self.path == "/login":
-                    status, extra, body = 200, [("Set-Cookie", "sid=s-123; Path=/; HttpOnly")], b"in"
+                    status, extra, body = 200, [
+                        ("Set-Cookie", "sid=s-123; Path=/; HttpOnly"),
+                        ("Set-Cookie", "csrf=t-9; Path=/; Expires=Wed, 21 Oct 2037 07:28:00 GMT")], b"in"
                 elif self.path == "/me":
                     ok = "sid=s-123" in cookie
                     status, extra, body = (200, [], b"you") if ok else (401, [], b"who")
@@ -65,28 +68,10 @@ class _SessionApp:
         self.server.server_close()
 
 
-class _NoJar(httpx.Cookies):
-    def extract_cookies(self, response):
-        return None
-
-
-def _jarless_run_clients(test):
-    real = run_context._target_client
-
-    def build(**kwargs):
-        client = real(**kwargs)
-        client._cookies = _NoJar()
-        return client
-    patcher = mock.patch.object(run_context, "_target_client", build)
-    patcher.start()
-    test.addCleanup(patcher.stop)
-
-
 class RunCookieJarTest(unittest.TestCase):
     def setUp(self):
         self.app = _SessionApp()
         self.addCleanup(self.app.close)
-        _jarless_run_clients(self)
 
     def _flow(self) -> tuple[int, int, int]:
         """(login status, /me status, run budget used) for login-then-read."""
@@ -108,6 +93,13 @@ class RunCookieJarTest(unittest.TestCase):
         self.assertEqual((login, me), (200, 200))
         self.assertEqual(used, 2, "the steps did not go through the run's transport")
         self.assertIn("sid=s-123", self.app.cookies_seen[-1])
+        self.assertIn("csrf=t-9", self.app.cookies_seen[-1])
+
+    def test_control_joined_set_cookie_headers_unsplit_lose_a_cookie(self):
+        from harness import run_context_requests
+        with mock.patch.object(run_context_requests, "split_set_cookie", lambda value: [value]):
+            self._flow()
+        self.assertNotIn("csrf=t-9", self.app.cookies_seen[-1])
 
     def test_negative_control_without_the_jar_the_session_is_lost(self):
         with mock.patch.object(GatedAsyncClient, "keeps_cookies", False):
@@ -141,6 +133,54 @@ class RunCookieJarTest(unittest.TestCase):
                 await run.aclose()
         self.assertEqual(asyncio.run(go()), 401)
         self.assertEqual(self.app.cookies_seen[-1], "sid=planted")
+
+
+class RunCookieLeakTest(unittest.TestCase):
+    """Leg 1 logs in (Set-Cookie); leg 2, another leg of the same run sending as
+    another identity or as no one, must not send leg 1's cookie."""
+
+    def setUp(self):
+        self.app = _SessionApp()
+        self.addCleanup(self.app.close)
+
+    def _two_legs(self) -> list[str]:
+        """The Cookie header of each of leg 2's sends (anonymous, then as bob)."""
+        from harness.run_context import TypedRequest
+        run = make_run(["127.0.0.1"], max_requests=20)
+        run.sessions.register("bob", "bob", {"Authorization": "Bearer bob"},
+                              allowed_origins=[self.app.base], role="user", name="bob")
+
+        async def go():
+            try:
+                # Leg 1: a plain executor send (no GatedAsyncClient jar of its own).
+                login = await run.executor().execute(
+                    TypedRequest("GET", f"{self.app.base}/login"), capability="leg_one")
+                self.assertEqual(login.status, 200)
+                before = len(self.app.cookies_seen)
+                await run.executor().execute(TypedRequest("GET", f"{self.app.base}/me"),
+                                             capability="leg_two")
+                await run.executor().execute(TypedRequest("GET", f"{self.app.base}/me"),
+                                             capability="leg_two", session_ref="bob")
+                return self.app.cookies_seen[before:]
+            finally:
+                await run.aclose()
+        return asyncio.run(go())
+
+    def test_leg_two_does_not_send_leg_ones_cookie(self):
+        sent = self._two_legs()
+        self.assertEqual(len(sent), 2)
+        self.assertEqual([c for c in sent if "sid=" in c or "csrf=" in c], [], sent)
+
+    def test_negative_control_a_storing_run_jar_leaks_the_cookie(self):
+        real = run_context._target_client
+
+        def storing(**kwargs):
+            client = real(**kwargs)
+            client._cookies = httpx.Cookies()   # the jar the run's clients had before A4
+            return client
+        with mock.patch.object(run_context, "_target_client", storing):
+            sent = self._two_legs()
+        self.assertIn("sid=s-123", sent[0], "control is vacuous: the old jar did not leak")
 
 
 if __name__ == "__main__":

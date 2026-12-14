@@ -21,6 +21,10 @@ from harness.validators.jwt_forge_validator import (JwtForgeValidator, _JWT_RE, 
 from harness.validators.ssrf_validator import SsrfValidator
 from harness.validators.xxe_validator import XxeValidator
 from harness.testing_fixtures.sent_probe import CountingResponder
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['t.test'])
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -37,7 +41,7 @@ def _real_token():
     return f"{hdr}.{pl}.c2lnbmF0dXJl"
 
 
-class CollaboratorTests(unittest.TestCase):
+class CollaboratorTests(_RunCase, unittest.TestCase):
     def test_records_a_callback_hit(self):
         c = collaborator.Collaborator()
         try:
@@ -138,7 +142,7 @@ def _alg_of(auth):
         return None, parts[2]
 
 
-class JwtForgeTests(unittest.TestCase):
+class JwtForgeTests(_RunCase, unittest.TestCase):
     def _exchange(self):
         return HttpExchange(url="http://t.test/api/mine", method="GET",
                             request_headers={"Authorization": f"Bearer {_real_token()}"},
@@ -220,11 +224,12 @@ class _FakeCollab:
 async def _noop_request(self, method, url, headers=None, content=None):
     class _R:
         status_code = 200
+        headers = {}
         text = "ok"
     return _R()
 
 
-class _GateAllowsMutating(unittest.TestCase):
+class _GateAllowsMutating(_RunCase, unittest.TestCase):
     """The ssrf/xxe sends are mutating POSTs -> the safety gate must be armed to
     allow a mutating replay, else it (correctly) blocks them."""
     def setUp(self):
@@ -302,7 +307,7 @@ class SsrfTests(_GateAllowsMutating):
         # unconfirmed candidate. Before R17 this fixture expected "confirmed".
         async def fetching_app(self, method, url, headers=None, content=None):
             blob = (url or "") + " " + (content or "")
-            class _R: pass
+            class _R: headers = {}
             r = _R()
             r.status_code = 200
             if "%3A1%2F" in blob or ":1/" in blob or "127.0.0.1:1" in blob:
@@ -325,7 +330,7 @@ class SsrfTests(_GateAllowsMutating):
         # After stripping the echoed URL/host the two responses are identical, so
         # no fetch-outcome differential exists -> not confirmed.
         async def echo_app(self, method, url, headers=None, content=None):
-            class _R: pass
+            class _R: headers = {}
             r = _R()
             r.status_code = 200
             r.text = f"No stock information for URL {url} body {content}"
@@ -398,7 +403,7 @@ class XxeTests(_GateAllowsMutating):
         # The app resolves the entity and reflects the file -> the passwd
         # signature appears in the response. No OOB callback needed.
         async def reading_app(self, method, url, headers=None, content=None):
-            class _R: pass
+            class _R: headers = {}
             r = _R()
             r.status_code = 200
             if content and "file:///etc/passwd" in content and "&xxe;" in content:

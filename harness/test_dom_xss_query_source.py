@@ -43,6 +43,10 @@ from harness.validators.injection_targets import (NAMED_PARAMETER_UNTESTED, PER_
                                                   REQUEST_LEVEL_INPUTS, case_target)
 from harness.coverage_model import CaseKey
 from harness.chain_stage_patch import chain_patch
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1'])
 
 ROLES = [RoleSession("anonymous", {})]
 REFLECTED, DOM = "WSTG-INJT-01", "WSTG-CLNT-01"
@@ -93,7 +97,7 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
 
-class _QueryServer(unittest.TestCase):
+class _QueryServer(_RunCase, unittest.TestCase):
     """The query fixture on loopback, with a store and cache of its own."""
     @classmethod
     def setUpClass(cls):
@@ -152,7 +156,7 @@ def _term(url):
     return dict(parse_qsl(urlsplit(url).query, keep_blank_values=True)).get("term")
 
 
-class QueryDispatchTargetTest(unittest.TestCase):
+class QueryDispatchTargetTest(_RunCase, unittest.TestCase):
     def test_dom_xss_tests_a_query_case_alone_and_keeps_a_fragment_remainder(self):
         self.assertIn("query", PER_PARAMETER_LOCATIONS["dom_xss"])
         self.assertEqual(case_target("dom_xss", CaseKey("query", "term", 0, "", "term")),

@@ -148,22 +148,14 @@ class ReconValidator(Validator):
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
             "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         )
-        self.client: httpx.AsyncClient | None = None
         self.visited_urls: set[str] = set()
         self.discovered_urls: set[str] = set()
-    
+
     async def __aenter__(self):
-        if self.run_context is None:
-            self.client = httpx.AsyncClient(
-                timeout=self.timeout,
-                follow_redirects=False,
-                max_redirects=self.max_redirects,
-            )
         return self
-    
+
     async def __aexit__(self, *args):
-        if self.client:
-            await self.client.aclose()
+        return None
     
     def get_name(self) -> str:
         return self.name
@@ -599,27 +591,16 @@ class ReconValidator(Validator):
             failures.attempted += 1
         
         try:
-            if self.run_context is not None:
-                from harness.run_context import TypedRequest
-                outcome = await self.run_context.executor().execute(
-                    TypedRequest(method, url, headers=headers),
-                    capability=self.get_name(), max_redirects=self.max_redirects)
-                if not outcome.ok:
-                    if failures is not None:
-                        failures.outcome(SendFailures.label(method, url), outcome)
-                    return None
-                return outcome.to_httpx_response(method, url)
-            if not self.client:
-                self.client = httpx.AsyncClient(
-                    timeout=self.timeout,
-                    follow_redirects=False,
-                    max_redirects=self.max_redirects,
-                )
-            
-            from harness import global_throttle
-            await global_throttle.acquire()
-            response = await self.client.request(method, url, headers=headers)
-            return response
+            # Refactor item 4: only through the run (Validator's no-run guard).
+            from harness.run_context import TypedRequest
+            outcome = await self.run_context.executor().execute(
+                TypedRequest(method, url, headers=headers),
+                capability=self.get_name(), max_redirects=self.max_redirects)
+            if not outcome.ok:
+                if failures is not None:
+                    failures.outcome(SendFailures.label(method, url), outcome)
+                return None
+            return outcome.to_httpx_response(method, url)
         except Exception as e:
             if failures is not None:
                 failures.exception(SendFailures.label(method, url), e)

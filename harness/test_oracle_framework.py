@@ -15,6 +15,10 @@ from harness.oracle_framework import (
     Oracle, OracleRegistry, ProofCapsule, derive_verification_state, stamp_finding,
     STATE_VERIFIED, STATE_CANDIDATE,
 )
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1'])
 
 
 def _finding(cls="ssrf"):
@@ -59,7 +63,7 @@ def run(coro):
     return asyncio.run(coro)
 
 
-class TestReproduction(unittest.TestCase):
+class TestReproduction(_RunCase, unittest.TestCase):
     def test_n_of_n_all_confirmed_reproduces(self):
         v = ScriptedValidator([_confirmed(), _confirmed(), _confirmed()])
         oracle = Oracle(v, n_required=3, require_negative_control=False)
@@ -80,7 +84,7 @@ class TestReproduction(unittest.TestCase):
             Oracle(ScriptedValidator([]), n_required=0)
 
 
-class TestCleanNegative(unittest.TestCase):
+class TestCleanNegative(_RunCase, unittest.TestCase):
     def test_executed_not_confirmed_is_clean_negative(self):
         v = ScriptedValidator([_clean(), _clean()])
         oracle = Oracle(v, n_required=2, require_negative_control=False)
@@ -105,7 +109,7 @@ class TestCleanNegative(unittest.TestCase):
         self.assertFalse(cap.reproduction_clean_negative)
 
 
-class TestSelfControlling(unittest.TestCase):
+class TestSelfControlling(_RunCase, unittest.TestCase):
     def test_self_controlling_verified_on_reproduction_alone(self):
         v = ScriptedValidator([_confirmed(), _confirmed()])
         oracle = Oracle(v, n_required=2, require_negative_control=False)
@@ -123,7 +127,7 @@ class TestSelfControlling(unittest.TestCase):
         self.assertIn("did not reproduce", cap.reason)
 
 
-class TestNegativeControl(unittest.TestCase):
+class TestNegativeControl(_RunCase, unittest.TestCase):
     def _builder(self):
         # Rewrites the URL to a benign marker the ScriptedValidator recognises.
         def build(exchange):
@@ -200,7 +204,7 @@ class TestNegativeControl(unittest.TestCase):
         self._assert_inconclusive_control("blocked")
 
 
-class TestProofCapsule(unittest.TestCase):
+class TestProofCapsule(_RunCase, unittest.TestCase):
     def test_capsule_id_stable_over_decisive_facts(self):
         a = ProofCapsule("v", "ssrf", 3, 3, True, True, True, True, "r")
         b = ProofCapsule("v", "ssrf", 3, 3, True, True, True, True, "different reason")
@@ -217,7 +221,7 @@ class TestProofCapsule(unittest.TestCase):
         self.assertIn("capsule_id", d)
 
 
-class TestStateDerivation(unittest.TestCase):
+class TestStateDerivation(_RunCase, unittest.TestCase):
     def test_verified_state_requires_oracle_flag(self):
         f = _finding()
         self.assertEqual(derive_verification_state(f), STATE_CANDIDATE)
@@ -257,7 +261,7 @@ class FakeRegistry:
         return list(self._validators)
 
 
-class TestOracleRegistry(unittest.TestCase):
+class TestOracleRegistry(_RunCase, unittest.TestCase):
     def test_oracle_for_picks_validator_and_builder(self):
         v = ScriptedValidator([_confirmed(), _confirmed()])
         v.name = "ssrf"  # self-controlling in the default set
@@ -303,7 +307,7 @@ class PassiveValidator(Validator):
         return self._result
 
 
-class TestOracleForPassiveOnly(unittest.TestCase):
+class TestOracleForPassiveOnly(_RunCase, unittest.TestCase):
     """safe_passive_default / passive_only gate: zero live sends for passive validators."""
 
     def test_passive_only_returns_oracle_for_passive_validator(self):

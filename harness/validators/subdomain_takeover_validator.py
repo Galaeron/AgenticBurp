@@ -224,24 +224,16 @@ class SubdomainTakeoverValidator(Validator):
         url = self._fingerprint_url(host)
         outcome = None
         try:
-            if self.run_context is not None:
-                from types import SimpleNamespace
-                from harness.run_context import TypedRequest
-                outcome = await self.run_context.executor().execute(
-                    TypedRequest("GET", url, headers={"User-Agent": self.user_agent}),
-                    capability=self.get_name(), max_redirects=self.max_redirects)
-                if not outcome.ok:
-                    raise httpx.TransportError(outcome.error or outcome.outcome)
-                response = SimpleNamespace(status_code=outcome.status,
-                                           text=outcome.body, headers=outcome.headers)
-            else:
-                async with httpx.AsyncClient(
-                    timeout=self.timeout, follow_redirects=True,
-                    max_redirects=self.max_redirects,
-                ) as client:
-                    from harness import global_throttle
-                    await global_throttle.acquire()
-                    response = await client.get(url, headers={"User-Agent": self.user_agent})
+            # Refactor item 4: only through the run (Validator's no-run guard).
+            from types import SimpleNamespace
+            from harness.run_context import TypedRequest
+            outcome = await self.run_context.executor().execute(
+                TypedRequest("GET", url, headers={"User-Agent": self.user_agent}),
+                capability=self.get_name(), max_redirects=self.max_redirects)
+            if not outcome.ok:
+                raise httpx.TransportError(outcome.error or outcome.outcome)
+            response = SimpleNamespace(status_code=outcome.status,
+                                       text=outcome.body, headers=outcome.headers)
         except Exception as e:
             log.debug(f"Fingerprint fetch failed for {host}: {e}")
             return TakeoverTestResult(

@@ -41,7 +41,7 @@ import httpx
 from harness import global_throttle, upload_files
 from harness.control_outcome import CONTROL_HELD
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .base import Validator, ValidationResult
 from .injection_targets import replay_headers
 
@@ -269,8 +269,8 @@ class FileUploadValidator(Validator):
         # sends nothing at all (not even the read-only source-form fetch).
         # Bound to a run, the RUN's gate decides: an ambient or process-default gate
         # that allows mutating replay must not override a run that does not.
-        run = self.run_context
-        gate = run.gate if run is not None else get_default_gate()
+        run = self.run_context   # never None: Validator's no-run guard answered already
+        gate = run.gate
         if not gate.config.allow_mutating_replay:
             return self._skip("mutating file upload not authorized (set validators.allow_mutating_replay)")
 
@@ -288,15 +288,11 @@ class FileUploadValidator(Validator):
 
         try:
             await global_throttle.acquire()
-            if run is not None:
-                # Every send through the bound run's executor (its gate, scope,
-                # budget, cancellation and change log), as verb_tamper's _request.
-                client_cm = GatedAsyncClient(run.gate, self.name, run_context=run,
-                                             timeout=self.timeout, follow_redirects=True,
-                                             verify=False)
-            else:
-                client_cm = GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
-                                             follow_redirects=True, verify=False)
+            # Every send through the run's executor (its gate, scope, budget,
+            # cancellation and change log), as verb_tamper's _request.
+            client_cm = GatedAsyncClient(run.gate, self.name, run_context=run,
+                                         timeout=self.timeout, follow_redirects=True,
+                                         verify=False)
             async with client_cm as client:
                 # Multipart uploads are commonly CSRF-token-bound and use a specific
                 # file-field name (e.g. `avatar`) alongside hidden fields (csrf,

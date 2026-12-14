@@ -26,6 +26,10 @@ from harness.orchestrator import Orchestrator
 from harness.role_crawl import RoleSession
 from harness.validators.jwt_forge_validator import _b64url_encode, _b64url_decode
 import json
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['localhost'])
 
 
 def _jwt(payload: dict) -> str:
@@ -58,10 +62,11 @@ def _auth_of(headers) -> str:
 
 
 def _responder(vulnerable: bool):
-    """Stub for httpx.AsyncClient.get. A patched class method is called WITHOUT
-    self, so the signature is (url, headers=..., **kw)."""
-    async def _get(url, headers=None, **kw):
-        req = httpx.Request("GET", str(url))
+    """Stub for httpx.AsyncClient.request (refactor item 4: the run's transport
+    sends through ``request``, and ``get`` delegates to it). Installed with
+    ``new=`` so it is bound: the signature is (self, method, url, headers=..., **kw)."""
+    async def _request(self, method, url, headers=None, **kw):
+        req = httpx.Request(method or "GET", str(url))
         if JWT_PATH not in str(url):
             return httpx.Response(404, content=b"", request=req)
         auth = _auth_of(headers)
@@ -76,7 +81,7 @@ def _responder(vulnerable: bool):
         if ORIGINAL_TOKEN in auth:
             return httpx.Response(200, content=b'{"tickets":["mine"]}', request=req)
         return httpx.Response(401, content=b"forbidden", request=req)
-    return _get
+    return _request
 
 
 def _test_config() -> dict:
@@ -87,9 +92,9 @@ def _test_config() -> dict:
     validators = cfg.setdefault("validators", {})
     validators["active_enabled"] = True          # the legs send live (here: stubbed) requests
     validators["allow_mutating_replay"] = False
-    # This fixture supplies only a JWT response oracle (AsyncClient.get).
+    # This fixture supplies only a JWT response oracle (AsyncClient.request).
     # Other coverage families have their own caller tests; leaving them enabled
-    # would send unmocked requests through AsyncClient.request to localhost.
+    # would only add 404 noise from the stub (and slow the test down).
     for name in ("csp", "cors", "header_injection", "http_request_smuggling", "race_condition"):
         validators.setdefault(name, {})["enabled"] = False
     cfg.setdefault("autonomous_discovery", {})["enabled"] = False
@@ -111,6 +116,17 @@ def _canned_engagement(base_url, roles, **kw):
         state.ingest_identity(f"rolecrawl:{r.role}", r.role, source="seed")
     rc = SimpleNamespace(auth_bypass_candidates=[], idor_candidates=[], idor_findings=[])
     return state, rc
+
+
+async def _in_run(orch, investigate):
+    """As the server's engagement job (refactor item 4: legs send only through a
+    run): investigate inside the run's own context and gate."""
+    from harness.orchestrator_helpers import per_run_gate_config
+    from harness.run_context import RunContext
+    async with RunContext.create(
+            allowed_hosts=["localhost"], config=orch.config,
+            gate_config=per_run_gate_config(orch.config, orch.validator_registry)) as ctx:
+        return await investigate(ctx)
 
 
 class InvestigateProactiveJwtSmokeTest(unittest.TestCase):
@@ -140,9 +156,10 @@ class InvestigateProactiveJwtSmokeTest(unittest.TestCase):
         orch.run_active_probe = AsyncMock(return_value={
             "iterative_result": {"stop_reason": "gave_up", "findings": []}, "integration": {}})
         with patch("harness.engagement_builder.build_engagement", side_effect=_canned_engagement), \
-             patch("httpx.AsyncClient.get", new_callable=AsyncMock, side_effect=_responder(vulnerable)):
-            return asyncio.run(orch.investigate_engagement(
-                BASE_URL, ROLES, max_nodes=max_nodes, step_budget=4, max_chain_rounds=0))
+             patch("httpx.AsyncClient.request", new=_responder(vulnerable)):
+            return asyncio.run(_in_run(orch, lambda ctx: orch.investigate_engagement(
+                BASE_URL, ROLES, max_nodes=max_nodes, step_budget=4, max_chain_rounds=0,
+                run_context=ctx)))
 
     def _worklist_confirmed_jwt(self, result):
         """Confirmed jwt findings attached to endpoints in state (the finding
@@ -314,8 +331,7 @@ class InvestigateProactiveJwtSmokeTest(unittest.TestCase):
         with patch("harness.engagement_builder.build_engagement", side_effect=_canned_engagement), \
              patch("harness.engagement_builder.execute_declared_workflows",
                    new_callable=AsyncMock, return_value=[fake]) as execute, \
-             patch("httpx.AsyncClient.get", new_callable=AsyncMock,
-                   side_effect=_responder(False)):
+             patch("httpx.AsyncClient.request", new=_responder(False)):
             async def _drive():
                 # Open, use, and close the RunContext's httpx clients on ONE event
                 # loop. Closing them on a second asyncio.run() loop raises
@@ -331,7 +347,7 @@ class InvestigateProactiveJwtSmokeTest(unittest.TestCase):
         self.assertIs(execute.await_args.args[1], ctx)
 
 
-class CoverageProofCoordinatesTest(unittest.TestCase):
+class CoverageProofCoordinatesTest(_RunCase, unittest.TestCase):
     """T05/R26: the coverage-driven proof carries the CONCRETE parameter case
     coordinates, so a per-parameter coverage confirmation is a per-parameter T01
     proof (not an endpoint-wide one). Focused unit test of Orchestrator._coverage_proof."""

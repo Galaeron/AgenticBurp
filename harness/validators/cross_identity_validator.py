@@ -516,37 +516,18 @@ class CrossIdentityValidator(Validator):
     async def _probe(self, url: str, headers: dict,
                      session_ref: str | None = None) -> identity_compare.Probe:
         """Live GET. A method seam so unit tests can replace it with a canned
-        responder and never touch the network. When a RunContext is configured (T03)
-        the send goes through its Executor -- one policy path (scope + gate + budget,
+        responder and never touch the network. The send goes through the run's
+        Executor -- one policy path (scope + gate + budget,
         redirects re-checked per hop); a policy-declined send is reported as
         'not reached' (status 0, an ``_UnsentProbe``), never a crash."""
-        if self.run_context is not None:
-            from harness.run_context import TypedRequest
-            out = await self.run_context.executor().execute(
-                TypedRequest("GET", url, headers=dict(headers or {})),
-                capability=self.name, session_ref=session_ref)
-            if out.outcome == "error":
-                raise RuntimeError(out.error or "probe transport error")
-            if not out.executed:   # out_of_scope / blocked / budget / cancelled -> not reached
-                return _UnsentProbe(0, "", outcome=out.outcome or "not sent")
-            return identity_compare.Probe(out.status or 0, out.body or "", artifact_id=out.artifact_id)
-        # ARC-7: no raw client. Without a run the probe sends through a standalone one
-        # (transport_for): scope, budget and the connect-time pin apply, and an empty
-        # scope admits no host.
-        from harness import global_throttle
-        from harness.run_context import transport_for
-        await global_throttle.acquire()
-        _tt, _owned = transport_for(None, allowed_hosts=sorted(self.allowed_hosts),
-                                    active_mode=True, timeout=self.timeout)
-        try:
-            out = await _tt.send_creds("GET", url, capability=self.name,
-                                       headers=headers or None, max_redirects=0)
-        finally:
-            if _owned is not None:
-                await _owned.aclose()
+        # Refactor item 4: only through the run (Validator's no-run guard).
+        from harness.run_context import TypedRequest
+        out = await self.run_context.executor().execute(
+            TypedRequest("GET", url, headers=dict(headers or {})),
+            capability=self.name, session_ref=session_ref)
         if out.outcome == "error":
             raise RuntimeError(out.error or "probe transport error")
-        if not out.executed:
+        if not out.executed:   # out_of_scope / blocked / budget / cancelled -> not reached
             return _UnsentProbe(0, "", outcome=out.outcome or "not sent")
         return identity_compare.Probe(out.status or 0, out.body or "", artifact_id=out.artifact_id)
 

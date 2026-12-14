@@ -354,34 +354,30 @@ class JwtForgeValidator(Validator):
         """(status, body), or (None, why) when the probe got no response: the
         refusal outcome or the transport exception class (RV-P P9)."""
         try:
-            if self.run_context is not None:
-                from harness.run_context import ScopePolicy, TypedRequest
-                credential_headers = {k: v for k, v in headers.items()
-                                      if k.lower() in ("authorization", "cookie", "proxy-authorization")}
-                session_ref = "jwt-forge:" + hashlib.sha256(
-                    repr(sorted(credential_headers.items())).encode()).hexdigest()[:16]
-                # A forged token is this check's own credential, never one of the
-                # run's identities (r9: cross_identity replayed every later IDOR
-                # check as each forged token: about 7k sends, every one answered 401).
-                self.run_context.sessions.register(
-                    session_ref, session_ref, credential_headers,
-                    allowed_origins=[ScopePolicy.origin_of(url)], role="negative-control",
-                    ephemeral=True)
-                request_headers = {k: v for k, v in headers.items()
-                                   if k.lower() not in ("authorization", "cookie", "proxy-authorization")}
-                outcome = await self.run_context.executor().execute(
-                    TypedRequest("GET", url, headers=request_headers),
-                    capability=self.name, session_ref=session_ref)
-                if not outcome.executed:
-                    return None, f"refused by the run ({outcome.outcome})"
-                if not outcome.ok:
-                    art = getattr(outcome, "artifact", None)
-                    return None, getattr(art, "transport_outcome", "") or outcome.error
-                return SentAnswer((outcome.status, outcome.body or ""), outcome.artifact_id)
-            await global_throttle.acquire()
-            async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=False, verify=False) as client:
-                r = await client.get(url, headers=headers or None)
-            return r.status_code, (r.text or "")
+            # Refactor item 4: only through the run (Validator's no-run guard).
+            from harness.run_context import ScopePolicy, TypedRequest
+            credential_headers = {k: v for k, v in headers.items()
+                                  if k.lower() in ("authorization", "cookie", "proxy-authorization")}
+            session_ref = "jwt-forge:" + hashlib.sha256(
+                repr(sorted(credential_headers.items())).encode()).hexdigest()[:16]
+            # A forged token is this check's own credential, never one of the
+            # run's identities (r9: cross_identity replayed every later IDOR
+            # check as each forged token: about 7k sends, every one answered 401).
+            self.run_context.sessions.register(
+                session_ref, session_ref, credential_headers,
+                allowed_origins=[ScopePolicy.origin_of(url)], role="negative-control",
+                ephemeral=True)
+            request_headers = {k: v for k, v in headers.items()
+                               if k.lower() not in ("authorization", "cookie", "proxy-authorization")}
+            outcome = await self.run_context.executor().execute(
+                TypedRequest("GET", url, headers=request_headers),
+                capability=self.name, session_ref=session_ref)
+            if not outcome.executed:
+                return None, f"refused by the run ({outcome.outcome})"
+            if not outcome.ok:
+                art = getattr(outcome, "artifact", None)
+                return None, getattr(art, "transport_outcome", "") or outcome.error
+            return SentAnswer((outcome.status, outcome.body or ""), outcome.artifact_id)
         except httpx.HTTPError as e:
             return None, e.__class__.__name__
 

@@ -31,6 +31,10 @@ from harness import global_throttle, safety_gate
 from harness.models import Finding, HttpExchange
 from harness.oracle_framework import OracleRegistry
 from harness.validators.ssrf_validator import SsrfValidator
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1'])
 
 _FIXTURE = (Path(__file__).resolve().parent.parent
             / "testing" / "leg-verification" / "vuln_fixture.py")
@@ -60,7 +64,7 @@ class FakeSsrfOnlyRegistry:
         return [self._validator]
 
 
-class OobOracleTest(unittest.TestCase):
+class OobOracleTest(_RunCase, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         import logging

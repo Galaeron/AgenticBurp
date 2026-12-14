@@ -24,6 +24,10 @@ from harness.validators.sqlmap import (
     _inferred_content_type_for_body,
     _looks_like_auth_request,
 )
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['x.test', 'localhost', '127.0.0.1', 'lab.test'])
 
 
 def _login_exchange(body='{"email":"bob@bob.com","password":"bobbob"}', url="http://localhost:3000/rest/user/login"):
@@ -41,7 +45,7 @@ def _finding(vulnerability_class="sqli"):
     )
 
 
-class JsonParamHelpersTests(unittest.TestCase):
+class JsonParamHelpersTests(_RunCase, unittest.TestCase):
     def test_top_level_params_lists_string_and_numeric_fields(self):
         params = _json_top_level_params('{"email":"a@b.com","age":30,"active":true}')
         self.assertIn("email", params)
@@ -59,7 +63,7 @@ class JsonParamHelpersTests(unittest.TestCase):
         self.assertEqual(_json_top_level_params('[1,2,3]'), [])
 
 
-class FormParamHelpersTests(unittest.TestCase):
+class FormParamHelpersTests(_RunCase, unittest.TestCase):
     def test_top_level_params(self):
         self.assertEqual(_form_top_level_params("id=1&sort=name"), ["id", "sort"])
 
@@ -70,7 +74,7 @@ class FormParamHelpersTests(unittest.TestCase):
         self.assertNotIn("name", result)
 
 
-class QueryParamHelpersTests(unittest.TestCase):
+class QueryParamHelpersTests(_RunCase, unittest.TestCase):
     def test_top_level_params(self):
         self.assertEqual(_query_top_level_params("https://x.test/search?q=widget&page=1"), ["q", "page"])
 
@@ -84,7 +88,7 @@ class QueryParamHelpersTests(unittest.TestCase):
         self.assertIsNone(_mutate_query_param("https://x.test/search?q=widget", "not_present", "x"))
 
 
-class ResponsesDifferTests(unittest.TestCase):
+class ResponsesDifferTests(_RunCase, unittest.TestCase):
     def test_status_code_difference_is_always_a_differential(self):
         a = httpx.Response(200, request=httpx.Request("GET", "https://x.test"))
         b = httpx.Response(401, request=httpx.Request("GET", "https://x.test"))
@@ -106,7 +110,7 @@ class ResponsesDifferTests(unittest.TestCase):
         self.assertFalse(_responses_differ(a, b))
 
 
-class DbErrorMarkerTests(unittest.TestCase):
+class DbErrorMarkerTests(_RunCase, unittest.TestCase):
     def test_sqlite_error_text_detected(self):
         self.assertTrue(_text_has_db_error_markers(
             "Error: SQLITE_ERROR: SELECTs to the left and right of UNION do not have the same number of result columns"
@@ -116,7 +120,7 @@ class DbErrorMarkerTests(unittest.TestCase):
         self.assertFalse(_text_has_db_error_markers('{"status":"success","data":[]}'))
 
 
-class InferredContentTypeTests(unittest.TestCase):
+class InferredContentTypeTests(_RunCase, unittest.TestCase):
     def test_json_body_without_content_type(self):
         self.assertEqual(_inferred_content_type_for_body('{"a":1}', ""), "application/json")
         self.assertEqual(_inferred_content_type_for_body('  [1,2]', ""), "application/json")
@@ -134,7 +138,7 @@ class InferredContentTypeTests(unittest.TestCase):
         self.assertIsNone(_inferred_content_type_for_body("", ""))
 
 
-class BooleanProbeFallbackTests(unittest.IsolatedAsyncioTestCase):
+class BooleanProbeFallbackTests(_RunCase, unittest.IsolatedAsyncioTestCase):
     def _validator(self):
         return SqlmapValidator(binary="sqlmap")
 
@@ -406,7 +410,7 @@ class BooleanProbeFallbackTests(unittest.IsolatedAsyncioTestCase):
         self.assertLessEqual(mock_req.call_count, v._MAX_PROBE_PARAMS * 2)
 
 
-class SqlmapValidatorFallsBackWhenBinaryMissingTests(unittest.IsolatedAsyncioTestCase):
+class SqlmapValidatorFallsBackWhenBinaryMissingTests(_RunCase, unittest.IsolatedAsyncioTestCase):
     """End-to-end through validate() itself, not just the helper -- proves
     the FileNotFoundError path (sqlmap not installed, the exact real
     condition found live this session) actually reaches the fallback
@@ -476,7 +480,7 @@ class SqlmapValidatorFallsBackWhenBinaryMissingTests(unittest.IsolatedAsyncioTes
         sqlmap_run.assert_not_called()
 
 
-class AuthRequestDetectionTests(unittest.TestCase):
+class AuthRequestDetectionTests(_RunCase, unittest.TestCase):
     def test_credential_body_field_is_auth(self):
         self.assertTrue(_looks_like_auth_request(_login_exchange()))
 
@@ -508,7 +512,7 @@ class _FakeProc:
         self.stderr = stderr
 
 
-class SqlmapAuthLoginTuningTests(unittest.IsolatedAsyncioTestCase):
+class SqlmapAuthLoginTuningTests(_RunCase, unittest.IsolatedAsyncioTestCase):
     """HANDOVER_6 §3/§6.3: a valid-cred (2xx) login capture defeats sqlmap because
     its injection payloads flip the response to 401 and sqlmap skips non-2xx as
     'not testable'. Two fixes: tell sqlmap to ignore the auth-rejection codes, and
@@ -612,7 +616,7 @@ class _SqliteLogin:
         return httpx.Response(status, json=body, request=httpx.Request(method, url))
 
 
-class SqlmapLoginDiscriminationTests(unittest.IsolatedAsyncioTestCase):
+class SqlmapLoginDiscriminationTests(_RunCase, unittest.IsolatedAsyncioTestCase):
     """live-v8 (job f2a78499593e) missed the injectable login that v7 confirmed. sqlmap
     judged its boolean tests by page content, and a login answer carries a fresh token,
     so the page was 'not stable' and the 200<->401 flip went unread (v7's audit run got
@@ -664,8 +668,9 @@ class SqlmapLoginDiscriminationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.status, "confirmed")
         self.assertTrue(result.confirmed)
         self.assertIn("body:email", result.summary)
-        # The BM-2 repeat sends the pair again in reverse order.
-        self.assertEqual([status for _, status in login.answers], [200, 401, 401, 200])
+        # The BM-2 repeat sends the pair again in reverse order; then the run
+        # replays the original value as the proof baseline (Ticket 6).
+        self.assertEqual([status for _, status in login.answers], [200, 401, 401, 200, 200])
 
     async def test_control_a_parameterized_login_with_the_same_accounts_is_not_confirmed(self):
         login = _SqliteLogin(self._ACCOUNTS, parameterized=True)
@@ -679,7 +684,7 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class ContainerEgressRoutingTests(unittest.IsolatedAsyncioTestCase):
+class ContainerEgressRoutingTests(_RunCase, unittest.IsolatedAsyncioTestCase):
     """PR-11/R02: the containerised sqlmap path routes through tool_runner.run
     (force-clean wrapper) with an enforced per-run egress policy, NOT a bare
     docker_cmd + subprocess.run. Docker is fully mocked -- no real container."""
@@ -716,7 +721,7 @@ class ContainerEgressRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(result.confirmed)
 
 
-class SqlmapVerdictEvidenceTests(unittest.IsolatedAsyncioTestCase):
+class SqlmapVerdictEvidenceTests(_RunCase, unittest.IsolatedAsyncioTestCase):
     """The ledger keeps only evidence[:1000], and sqlmap's own verdict comes last in
     a ~7k log (the 8h juice-shop run lost every one of them). The verdict lines now
     lead the evidence and ride on the result as its limitation. Docker is mocked."""
@@ -773,7 +778,7 @@ class SqlmapVerdictEvidenceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(result.limitation, "")
         self.assertNotIn("sqlmap verdict:", result.evidence)
 
-class SqlmapNonzeroExitTests(unittest.IsolatedAsyncioTestCase):
+class SqlmapNonzeroExitTests(_RunCase, unittest.IsolatedAsyncioTestCase):
     """EFF-1: a sqlmap that exits nonzero without its own tested-parameter verdict
     (a crash, a bad option, a tool error) compared nothing, so it is inconclusive,
     never a negative. sqlmap's normal negative also exits 1 but carries the verdict;

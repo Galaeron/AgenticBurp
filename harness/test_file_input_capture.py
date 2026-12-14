@@ -45,6 +45,10 @@ import yaml
 from harness import cache, engagement_builder, store, upload_files
 from harness.role_crawl import RoleSession
 from harness.spa_navigation import UPLOAD_CAPABILITY, crawl_views, view_key
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['desk.test', 'target.test', '127.0.0.1'])
 
 _HARNESS = Path(__file__).resolve().parent
 LOW = RoleSession("user", {"Authorization": "Bearer low-token"}, name="low-user")
@@ -54,7 +58,7 @@ LOW = RoleSession("user", {"Authorization": "Bearer low-token"}, name="low-user"
 # upload_files
 # --------------------------------------------------------------------------
 
-class BenignFileTest(unittest.TestCase):
+class BenignFileTest(_RunCase, unittest.TestCase):
     def test_the_file_type_follows_accept(self):
         cases = {"": "txt", "image/*": "png", "image/png,image/gif": "png",
                  ".gif": "gif", ".PDF": "pdf", "application/pdf": "pdf", ".csv": "csv",
@@ -129,7 +133,7 @@ class _FakeUploads:
         return None, "no upload request observed"
 
 
-class CrawlViewsUploadsTest(unittest.TestCase):
+class CrawlViewsUploadsTest(_RunCase, unittest.TestCase):
     _START = "http://desk.test/#/"
     _LINKS = {"/#/": ["#/a", "#/b"]}
 
@@ -276,7 +280,7 @@ def _attached() -> list:
 
 
 @unittest.skipUnless(_chromium_available(), "Chromium (playwright) not available")
-class BuildEngagementFileInputsTest(unittest.TestCase):
+class BuildEngagementFileInputsTest(_RunCase, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls._tmp = tempfile.mkdtemp(prefix="file_inputs_")
@@ -400,7 +404,7 @@ def _captured_upload(field="picture", extra=(("caption", "hello"),)):
                         capture_source="file_upload_capture")
 
 
-class FileUploadValidatorCapturedFieldTest(unittest.TestCase):
+class FileUploadValidatorCapturedFieldTest(_RunCase, unittest.TestCase):
     """No source page renders a form, so the validator uses the captured upload's
     own file-field and text-field names instead of a bare `file` part."""
 
@@ -437,19 +441,16 @@ class FileUploadValidatorCapturedFieldTest(unittest.TestCase):
             stored[f"/uploads/{fname}"] = marker
             return httpx.Response(200, json={"url": f"/uploads/{fname}"})
 
-        real_cls = fu_mod.GatedAsyncClient
-
-        def factory(gate, name, **kw):
-            kw.pop("verify", None)
-            kw["transport"] = httpx.MockTransport(handler)
-            return real_cls(gate, name, **kw)
-
+        # Refactor item 4: the leg sends through its run, whose transport is
+        # `handler` and whose gate is the configured default gate.
+        from harness.safety_gate import get_default_gate
+        from harness.testing_fixtures.fake_run import bind_run
         finding = Finding(vulnerability_class="file_upload", severity="medium", confidence=0.7,
                           summary="t", evidence="t", suggested_test="t", basis="derived")
-        with patch.object(fu_mod, "GatedAsyncClient", factory), \
-                patch("harness.global_throttle.acquire", new_callable=AsyncMock):
-            return asyncio.run(fu_mod.FileUploadValidator(allowed_hosts=["target.test"])
-                               .validate(finding, exchange))
+        validator = fu_mod.FileUploadValidator(allowed_hosts=["target.test"])
+        bind_run(self, validator, ["target.test"], handler=handler, gate=get_default_gate())
+        with patch("harness.global_throttle.acquire", new_callable=AsyncMock):
+            return asyncio.run(validator.validate(finding, exchange))
 
     def test_the_captured_field_names_are_used(self):
         r = self._validate(_captured_upload())

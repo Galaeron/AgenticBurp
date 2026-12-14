@@ -12,6 +12,10 @@ from harness.validators.rate_limit_validator import RateLimitValidator
 from harness.validators.reset_token_validator import ResetTokenValidator, analyze_tokens, _max_entropy_bits
 from harness.run_context import RunContext, ScopePolicy
 from harness.test_run_context import _Fixture
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['target.test'])
 
 
 def _finding(vc):
@@ -35,7 +39,7 @@ def _resp(status=200, text="", headers=None):
 
 # --- reset-token predictability oracle (pure) --------------------------------
 
-class AnalyzeTokensTests(unittest.TestCase):
+class AnalyzeTokensTests(_RunCase, unittest.TestCase):
     def test_constant_token_is_predictable(self):
         ok, why = analyze_tokens(["abcd1234abcd1234abcd", "abcd1234abcd1234abcd"])
         self.assertTrue(ok)
@@ -80,7 +84,7 @@ class AnalyzeTokensTests(unittest.TestCase):
 
 # --- reset-token validator ----------------------------------------------------
 
-class ResetTokenValidatorTests(unittest.TestCase):
+class ResetTokenValidatorTests(_RunCase, unittest.TestCase):
     def setUp(self):
         reset_default_gate()
         get_default_gate({"active_enabled": True, "allow_mutating_replay": True})
@@ -146,7 +150,7 @@ class ResetTokenValidatorTests(unittest.TestCase):
 
 # --- rate-limit validator ------------------------------------------------------
 
-class RateLimitValidatorTests(unittest.TestCase):
+class RateLimitValidatorTests(_RunCase, unittest.TestCase):
     def tearDown(self):
         reset_default_gate()
 
@@ -194,55 +198,49 @@ class RateLimitValidatorTests(unittest.TestCase):
         self.assertEqual(r.status, "skipped")
         self.assertIn("below 2", r.summary)
 
-    @patch("harness.validators.rate_limit_validator.httpx.AsyncClient")
+    def _bound(self, answer, **kw):
+        """A RateLimitValidator bound to a run whose gate is the configured default
+        gate (its max_burst_size) and whose transport answers answer(n) -> (status, text)."""
+        import httpx
+        from harness.testing_fixtures.fake_run import bind_run
+        v = RateLimitValidator(allowed_hosts=["target.test"], min_attempts=5, **kw)
+        sent = []
+
+        def handler(request):
+            sent.append(request.method)
+            status, text = answer(len(sent))
+            return httpx.Response(status, text=text)
+        bind_run(self, v, ["target.test"], handler=handler, gate=get_default_gate())
+        return v, sent
+
     @patch("harness.global_throttle.acquire", new_callable=AsyncMock)
-    def test_reduced_burst_is_observation_not_confirmed(self, _t, mock_cls):
+    def test_reduced_burst_is_observation_not_confirmed(self, _t):
         # RETIRED (review 2026-09-09): a small un-throttled burst is an observation,
         # never a confirmed rate-limit bypass.
         self._gate(3)  # ceiling 3 < min_attempts 5, but >= 2
-        v = RateLimitValidator(allowed_hosts=["target.test"], min_attempts=5)
-        client = AsyncMock()
-        client.request = AsyncMock(return_value=_resp(200, "ok"))
-        client.__aenter__ = AsyncMock(return_value=client)
-        client.__aexit__ = AsyncMock()
-        mock_cls.return_value = client
+        v, sent = self._bound(lambda n: (200, "ok"))
         r = asyncio.run(v.validate(_finding("rate_limit"), _ex()))
         self.assertEqual(r.status, "not_confirmed")
         self.assertFalse(r.confirmed)
         self.assertIn("observation", r.summary.lower())
+        self.assertLessEqual(len(sent), 3)
 
-    @patch("harness.validators.rate_limit_validator.httpx.AsyncClient")
     @patch("harness.global_throttle.acquire", new_callable=AsyncMock)
-    def test_full_burst_no_throttle_is_observation_not_confirmed(self, _t, mock_cls):
+    def test_full_burst_no_throttle_is_observation_not_confirmed(self, _t):
         # RETIRED (review 2026-09-09): replaying a VALID request N times without a
         # 429 is an observation, not a confirmed lockout/rate-limit bypass.
         self._gate(20)
-        v = RateLimitValidator(allowed_hosts=["target.test"], min_attempts=5)
-        client = AsyncMock()
-        client.request = AsyncMock(return_value=_resp(200, "ok"))
-        client.__aenter__ = AsyncMock(return_value=client)
-        client.__aexit__ = AsyncMock()
-        mock_cls.return_value = client
+        v, sent = self._bound(lambda n: (200, "ok"))
         r = asyncio.run(v.validate(_finding("rate_limit"), _ex()))
         self.assertEqual(r.status, "not_confirmed")
         self.assertFalse(r.confirmed)
         self.assertIn("observation", r.summary.lower())
+        self.assertTrue(sent)
 
-    @patch("harness.validators.rate_limit_validator.httpx.AsyncClient")
     @patch("harness.global_throttle.acquire", new_callable=AsyncMock)
-    def test_not_confirmed_when_429(self, _t, mock_cls):
+    def test_not_confirmed_when_429(self, _t):
         self._gate(20)
-        v = RateLimitValidator(allowed_hosts=["target.test"], min_attempts=5)
-        calls = {"n": 0}
-
-        async def _req(*a, **k):
-            calls["n"] += 1
-            return _resp(200, "ok") if calls["n"] < 3 else _resp(429, "Too Many Requests")
-        client = AsyncMock()
-        client.request = _req
-        client.__aenter__ = AsyncMock(return_value=client)
-        client.__aexit__ = AsyncMock()
-        mock_cls.return_value = client
+        v, sent = self._bound(lambda n: (200, "ok") if n < 3 else (429, "Too Many Requests"))
         r = asyncio.run(v.validate(_finding("rate_limit"), _ex()))
         self.assertEqual(r.status, "not_confirmed")
         self.assertFalse(r.confirmed)
@@ -260,7 +258,7 @@ class RateLimitValidatorTests(unittest.TestCase):
 
 # --- registry integration ------------------------------------------------------
 
-class RegistryTests(unittest.TestCase):
+class RegistryTests(_RunCase, unittest.TestCase):
     def test_new_legs_registered_and_active(self):
         from harness.validators.registry import ValidatorRegistry
         reg = ValidatorRegistry({"validators": {"active_enabled": True}})
@@ -272,7 +270,7 @@ class RegistryTests(unittest.TestCase):
 
 # --- auth_sequence multi-check routing ------------------------------------------
 
-class AuthSequenceRoutingTests(unittest.TestCase):
+class AuthSequenceRoutingTests(_RunCase, unittest.TestCase):
     def test_generic_broken_auth_on_login_runs_enum(self):
         from harness.validators.auth_sequence_validator import AuthSequenceValidator
         v = AuthSequenceValidator(allowed_hosts=["target.test"])

@@ -25,6 +25,10 @@ from harness import scope_lock
 from harness.safety_gate import (SafetyGate, SafetyGateConfig, ActionRiskTier,
                                  GatedAsyncClient, SafetyGateBlocked, gate_scope)
 from harness.validators.registry import ValidatorRegistry
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1'])
 
 IN_SCOPE = "127.0.0.1"
 OFF_SCOPE = "evil.example.com"
@@ -61,7 +65,7 @@ def _offscope_exchange():
     )
 
 
-class TestScopeLockHelper(unittest.TestCase):
+class TestScopeLockHelper(_RunCase, unittest.TestCase):
     def test_unset_scope_allows_all(self):
         self.assertTrue(scope_lock.host_in_scope("http://anything/", []))
         self.assertTrue(scope_lock.host_in_scope("http://anything/", None))
@@ -77,7 +81,7 @@ class TestScopeLockHelper(unittest.TestCase):
         self.assertTrue(scope_lock.host_in_scope("http://EVIL.com/x", ["evil.com"]))
 
 
-class TestGateScopeLock(unittest.TestCase):
+class TestGateScopeLock(_RunCase, unittest.TestCase):
     def test_gate_refuses_offscope_even_for_safe_get(self):
         gate = SafetyGate(SafetyGateConfig(allowed_hosts=frozenset({"127.0.0.1"})))
         d = gate.authorize(validator_name="t", method="GET", url="http://evil.example.com/x")
@@ -105,7 +109,7 @@ class TestGateScopeLock(unittest.TestCase):
         asyncio.run(go())
 
 
-class TestSqlmapScopeRegression(unittest.TestCase):
+class TestSqlmapScopeRegression(_RunCase, unittest.TestCase):
     """The known gap this item fixed: sqlmap had no scope check at all."""
     def test_sqlmap_skips_offscope(self):
         from harness.validators.sqlmap import SqlmapValidator
@@ -118,7 +122,7 @@ class TestSqlmapScopeRegression(unittest.TestCase):
         self.assertIn("out of scope", res.summary)
 
 
-class TestActiveValidatorAudit(unittest.TestCase):
+class TestActiveValidatorAudit(_RunCase, unittest.TestCase):
     """Every active validator, run against an off-scope exchange, must not send."""
 
     def _patched_transport(self):

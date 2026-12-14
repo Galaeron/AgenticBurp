@@ -286,26 +286,16 @@ class OAuthValidator(Validator):
 
         outcome = None
         try:
-            if self.run_context is not None:
-                from types import SimpleNamespace
-                from harness.run_context import TypedRequest
-                outcome = await self.run_context.executor().execute(
-                    TypedRequest("GET", probe_url, headers={"User-Agent": self.user_agent}),
-                    capability=self.get_name(), max_redirects=self.max_redirects)
-                if not outcome.ok:
-                    raise httpx.TransportError(outcome.error or outcome.outcome)
-                response = SimpleNamespace(status_code=outcome.status,
-                                           headers=httpx.Headers(outcome.headers))
-            else:
-                async with httpx.AsyncClient(
-                    timeout=self.timeout, follow_redirects=False, max_redirects=self.max_redirects,
-                ) as client:
-                    from harness import global_throttle
-                    await global_throttle.acquire()
-                    response = await client.request(
-                        "GET", probe_url,  # authorize endpoints are GET by spec; never replay the captured method
-                        headers={"User-Agent": self.user_agent},
-                    )
+            # Refactor item 4: only through the run (Validator's no-run guard).
+            from types import SimpleNamespace
+            from harness.run_context import TypedRequest
+            outcome = await self.run_context.executor().execute(
+                TypedRequest("GET", probe_url, headers={"User-Agent": self.user_agent}),
+                capability=self.get_name(), max_redirects=self.max_redirects)
+            if not outcome.ok:
+                raise httpx.TransportError(outcome.error or outcome.outcome)
+            response = SimpleNamespace(status_code=outcome.status,
+                                       headers=httpx.Headers(outcome.headers))
         except Exception as e:
             log.debug(f"redirect_uri probe failed: {e}")
             return OAuthTestResult("Redirect URI Validation", True, "low",

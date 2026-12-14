@@ -20,6 +20,10 @@ from harness import global_throttle, safety_gate
 from harness.models import Finding, HttpExchange
 from harness.orchestrator_helpers import _has_client_trust_shape
 from harness.validators.client_trust_validator import ClientTrustValidator, has_trust_shape, trust_fields
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1'])
 
 
 def _b64(obj) -> str:
@@ -120,7 +124,7 @@ class _Store(BaseHTTPRequestHandler):
         return self.reply(404, {"error": "not found"})
 
 
-class _Fixture(unittest.TestCase):
+class _Fixture(_RunCase, unittest.TestCase):
     def setUp(self):
         global_throttle.configure(0)
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _Store)
@@ -221,7 +225,7 @@ class RoleUpdateTests(_Fixture):
         self.assertEqual(self.server.profiles[7]["role"], "member")
 
 
-class TargetingTests(unittest.TestCase):
+class TargetingTests(_RunCase, unittest.TestCase):
     def ex(self, method, body):
         return HttpExchange(url="http://127.0.0.1:1/api/x", method=method, request_body=body)
 

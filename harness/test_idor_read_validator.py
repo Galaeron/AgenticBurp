@@ -13,6 +13,10 @@ from harness.models import Finding, HttpExchange
 from harness.validators.idor_read_validator import (
     IdorReadValidator, _locate_id, _foreign_ids, _with_id,
 )
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['t.test'])
 
 
 def _f():
@@ -20,7 +24,7 @@ def _f():
                    suggested_test="t", basis="derived")
 
 
-class _Gate(unittest.TestCase):
+class _Gate(_RunCase, unittest.TestCase):
     def setUp(self):
         safety_gate.reset_default_gate()
         safety_gate.get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
@@ -30,7 +34,7 @@ class _Gate(unittest.TestCase):
         safety_gate.reset_default_gate()
 
 
-class HelperTests(unittest.TestCase):
+class HelperTests(_RunCase, unittest.TestCase):
     def test_locate_query_id(self):
         ex = HttpExchange(url="http://t.test/my-account?id=wiener", method="GET",
                           request_headers={}, response_status=200)
@@ -65,7 +69,7 @@ class ReadDifferentialTests(_Gate):
         # wiener's to read, so it stays a candidate naming a second identity.
         async def app(self, method, url, headers=None, content=None):
             idv = parse_qs(urlsplit(url).query).get("id", [""])[0]
-            class _R: pass
+            class _R: headers = {}
             r = _R(); r.status_code = 200
             if "Cookie" not in (headers or {}):
                 r.status_code = 302; r.text = ""; r.headers = {"location": "/login"}
@@ -90,7 +94,7 @@ class ReadDifferentialTests(_Gate):
         # RV-D2 V2: still one principal, so a candidate, not a confirmation.
         async def app(self, method, url, headers=None, content=None):
             seg = urlsplit(url).path.rsplit("/", 1)[-1]
-            class _R: pass
+            class _R: headers = {}
             r = _R(); r.status_code = 200
             if "Cookie" not in (headers or {}):
                 r.status_code = 401; r.text = "Please log in"
@@ -111,7 +115,7 @@ class ReadDifferentialTests(_Gate):
     def test_same_page_for_every_id_is_not_confirmed(self):
         # No real object behind the id: identical page for own, foreign, absent.
         async def app(self, method, url, headers=None, content=None):
-            class _R: pass
+            class _R: headers = {}
             r = _R(); r.status_code = 200
             r.text = "Welcome to the dashboard " + "z" * 80
             return r
@@ -123,7 +127,7 @@ class ReadDifferentialTests(_Gate):
     def test_foreign_id_denied_is_not_confirmed(self):
         async def app(self, method, url, headers=None, content=None):
             idv = parse_qs(urlsplit(url).query).get("id", [""])[0]
-            class _R: pass
+            class _R: headers = {}
             r = _R()
             if idv == "wiener":
                 r.status_code = 200; r.text = "Your account wiener " + "a" * 60

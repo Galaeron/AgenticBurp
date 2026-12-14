@@ -48,6 +48,10 @@ from harness.validators.browser_xss_validator import BrowserXssValidator
 from harness.validators.dom_xss_validator import DomXssValidator
 from harness.validators.injection_targets import NAMED_PARAMETER_UNTESTED, case_target
 from harness.chain_stage_patch import chain_patch
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1'])
 
 _HARNESS = Path(__file__).resolve().parent
 ROLES = [RoleSession("anonymous", {})]
@@ -197,7 +201,7 @@ def _keys(routes) -> dict:
     return {r.endpoint_key: r for r in routes.routes()}
 
 
-class _Server(unittest.TestCase):
+class _Server(_RunCase, unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls._tmp = tempfile.mkdtemp(prefix="spa_route_xss_")
@@ -511,7 +515,7 @@ class RealBrowserRouteXssTest(_Server):
 
     def test_the_old_fragment_candidates_miss_the_route_and_still_find_a_raw_hash_sink(self):
         v = DomXssValidator(allowed_hosts=["127.0.0.1"], wait_ms=500)
-        v._candidates = lambda ex, a, b, only, loc, rc: v._fragment_candidates(ex, a, b)
+        v._candidates = lambda ex, a, b, only, loc, rc, routes=None: v._fragment_candidates(ex, a, b)
         r = asyncio.run(v.validate(_finding(), HttpExchange(url=f"{self.base}/#/find?term=lamp", method="GET")))
         self.assertEqual(r.status, "not_confirmed", "raw fragments reached the route parameter")
         r = self._run(DomXssValidator, f"{self.base}/legacy")

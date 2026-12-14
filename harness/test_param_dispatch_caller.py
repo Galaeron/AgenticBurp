@@ -45,6 +45,10 @@ from harness.models import HttpExchange
 from harness.orchestrator import Orchestrator
 from harness.role_crawl import RoleSession
 from harness.chain_stage_patch import chain_patch
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1'])
 
 _HARNESS = Path(__file__).resolve().parent
 _JINJA_MUL = re.compile(r"\{\{(\d+)\*(\d+)\}\}")
@@ -109,6 +113,9 @@ def _config() -> dict:
     validators = cfg.setdefault("validators", {})
     validators["active_enabled"] = True
     validators["allow_mutating_replay"] = True   # the fixture's form endpoint is a POST
+    # Inside the run each case counts its mutating sends (R16): SSTI's probe pair on
+    # the POST form needs more than the default one per case.
+    validators["max_mutating_requests_per_finding"] = 20   # the hard ceiling
     for name in _OTHER_LEGS:
         validators.setdefault(name, {})["enabled"] = False
     for name in ("autonomous_discovery", "github_advisories", "kev_check", "package_registry_checks"):
@@ -141,7 +148,7 @@ class _LoopbackDrive(unittest.TestCase):
         shutil.rmtree(cls._tmp, ignore_errors=True)
 
     def _run(self, path, body, case_budget=8, engagement_cfg=None, disable=(), validators_cfg=None,
-             live_context=False):
+             live_context=True):
         base = self.base
 
         def canned(base_url, roles, **kw):
@@ -553,7 +560,7 @@ class PathTraversalPerPointCallerTest(_LoopbackDrive):
         self.assertEqual(matrix.get(*key(TRAVERSAL)).status, CellStatus.NOT_DETECTED)
 
 
-class SqlmapParameterOnlyTest(unittest.TestCase):
+class SqlmapParameterOnlyTest(_RunCase, unittest.TestCase):
     """sqlmap's per-parameter dispatch: `-p <name>` and probes on that input only.
     The sqlmap process itself is replaced by a canned result (it runs only from
     the Docker image); the boolean preflight sends real requests."""

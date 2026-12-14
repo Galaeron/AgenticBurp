@@ -18,9 +18,13 @@ from harness.models import AgentReport, Finding
 from harness.orchestrator import Orchestrator
 from harness.test_default_history_caller import _config, _exchange, _RecordingModel
 from harness.validators.recon_validator import ReconValidator
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['shop.invalid'])
 
 
-class _StateBase(unittest.TestCase):
+class _StateBase(_RunCase, unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.mkdtemp(prefix="rvi_")
         self._saved = (store._DB_PATH, cache._cache)

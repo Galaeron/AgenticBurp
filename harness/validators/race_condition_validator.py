@@ -485,7 +485,7 @@ class RaceConditionValidator(Validator):
                        if k.lower() not in ("content-length", "host")}
             headers.setdefault("User-Agent", self.user_agent)
 
-            gate = self.run_context.gate if self.run_context is not None else get_default_gate()
+            gate = self.run_context.gate
             gate_decision = gate.authorize_burst(
                 validator_name=self.get_name(), method=exchange.method, url=exchange.url,
                 requested_burst_size=self.burst_size, body=exchange.request_body,
@@ -501,9 +501,7 @@ class RaceConditionValidator(Validator):
             # Read the named object back before the burst; when a reader exists, one
             # copy of the authorized allowance is kept for the sequential repeat
             # (the control), so the leg never sends more than the gate allowed.
-            readback = None
-            if self.run_context is not None:
-                readback = await self._open_readback(exchange, headers)
+            readback = await self._open_readback(exchange, headers)
             burst_copies = effective_burst_size
             if readback is not None and effective_burst_size >= 3:
                 burst_copies = effective_burst_size - 1
@@ -522,55 +520,36 @@ class RaceConditionValidator(Validator):
             # genuinely in flight together. effective_burst_size, not
             # self.burst_size: the gate may have clamped it down to the
             # operator's or the hard ceiling.
-            body_bytes = exchange.request_body.encode() if exchange.request_body else None
-            if self.run_context is not None:
-                from types import SimpleNamespace
-                from harness.run_context import TypedRequest
-                from .transport import bind_session
-                executor = self.run_context.executor()
+            # Refactor item 4: only through the run (Validator's no-run guard).
+            from types import SimpleNamespace
+            from harness.run_context import TypedRequest
+            from .transport import bind_session
+            executor = self.run_context.executor()
 
-                def prepare_one():
-                    failures.attempted += 1
-                    try:
-                        session_ref, request_headers = bind_session(self.run_context, headers)
-                        typed = TypedRequest(exchange.method, exchange.url,
-                                             headers=request_headers,
-                                             body=exchange.request_body or None)
-                    except Exception as e:
-                        failures.exception(label, e)
-                        log.debug(f"Burst request preparation failed: {e}")
+            def prepare_one():
+                failures.attempted += 1
+                try:
+                    session_ref, request_headers = bind_session(self.run_context, headers)
+                    typed = TypedRequest(exchange.method, exchange.url,
+                                         headers=request_headers,
+                                         body=exchange.request_body or None)
+                except Exception as e:
+                    failures.exception(label, e)
+                    log.debug(f"Burst request preparation failed: {e}")
+                    return None
+
+                async def send():
+                    result = await executor.execute(
+                        typed, capability=self.get_name(), session_ref=session_ref)
+                    if not result.ok:
+                        failures.outcome(label, result)
                         return None
+                    return SimpleNamespace(status_code=result.status, text=result.body,
+                                           headers=result.headers)
+                return send
 
-                    async def send():
-                        result = await executor.execute(
-                            typed, capability=self.get_name(), session_ref=session_ref)
-                        if not result.ok:
-                            failures.outcome(label, result)
-                            return None
-                        return SimpleNamespace(status_code=result.status, text=result.body,
-                                               headers=result.headers)
-                    return send
-
-                sends = [prepare_one() for _ in range(burst_copies)]
-                raw_responses, dispatch = await self._fire_together(sends, on_error=send_failed)
-            else:
-                # One shared client sized for the whole burst instead of a
-                # fresh client (and connection pool) per copy.
-                limit = max(1, effective_burst_size)
-                async with httpx.AsyncClient(
-                    timeout=self.timeout, follow_redirects=False, max_redirects=self.max_redirects,
-                    limits=httpx.Limits(max_connections=limit, max_keepalive_connections=limit),
-                ) as client:
-                    def prepare_fallback():
-                        failures.attempted += 1
-
-                        async def send():
-                            return await client.request(
-                                exchange.method, exchange.url,
-                                headers=headers, content=body_bytes)
-                        return send
-                    sends = [prepare_fallback() for _ in range(burst_copies)]
-                    raw_responses, dispatch = await self._fire_together(sends, on_error=send_failed)
+            sends = [prepare_one() for _ in range(burst_copies)]
+            raw_responses, dispatch = await self._fire_together(sends, on_error=send_failed)
             responses = [r for r in raw_responses if r is not None]
             dispatch_note = self._dispatch_note(dispatch)
 

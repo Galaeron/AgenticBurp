@@ -74,20 +74,12 @@ class HttpRequestSmugglingValidator(Validator):
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
             "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         )
-        self.client: httpx.AsyncClient | None = None
-    
+
     async def __aenter__(self):
-        if self.run_context is None:
-            self.client = httpx.AsyncClient(
-                timeout=self.timeout,
-                follow_redirects=False,
-                max_redirects=self.max_redirects,
-            )
         return self
-    
+
     async def __aexit__(self, *args):
-        if self.client:
-            await self.client.aclose()
+        return None
     
     def get_name(self) -> str:
         return self.name
@@ -223,14 +215,6 @@ class HttpRequestSmugglingValidator(Validator):
     async def _perform_hrs_tests(self, base_url: str, exchange: HttpExchange, failures=None) -> list[SmugglingTestResult]:
         """Perform all HRS test types."""
         tests = []
-        
-        # Ensure client is initialized
-        if self.run_context is None and not self.client:
-            self.client = httpx.AsyncClient(
-                timeout=self.timeout,
-                follow_redirects=False,
-                max_redirects=self.max_redirects,
-            )
         
         # Test CL.TE
         tests.append(await self._test_cl_te(base_url, exchange, failures))
@@ -563,33 +547,19 @@ class HttpRequestSmugglingValidator(Validator):
         headers['User-Agent'] = self.user_agent
         
         try:
-            if self.run_context is not None:
-                from harness.run_context import TypedRequest
-                # ARC-6: the probe writes CL/TE/Connection on purpose; the
-                # transport drops them for every caller that has not opted in.
-                outcome = await self.run_context.executor().execute(
-                    TypedRequest(method, url, headers=headers, body=body or None),
-                    capability=self.get_name(), max_redirects=self.max_redirects,
-                    allow_framing_headers=True)
-                if not outcome.ok:
-                    if failures is not None:
-                        failures.outcome(SendFailures.label(method, url), outcome)
-                    return None
-                return outcome.to_httpx_response(method, url)
-            if not self.client:
-                self.client = httpx.AsyncClient(
-                    timeout=self.timeout,
-                    follow_redirects=False,
-                    max_redirects=self.max_redirects,
-                )
-            
-            response = await self.client.request(
-                method,
-                url,
-                headers=headers,
-                content=body,
-            )
-            return response
+            from harness.run_context import TypedRequest
+            # Refactor item 4: only through the run (Validator's no-run guard).
+            # ARC-6: the probe writes CL/TE/Connection on purpose; the
+            # transport drops them for every caller that has not opted in.
+            outcome = await self.run_context.executor().execute(
+                TypedRequest(method, url, headers=headers, body=body or None),
+                capability=self.get_name(), max_redirects=self.max_redirects,
+                allow_framing_headers=True)
+            if not outcome.ok:
+                if failures is not None:
+                    failures.outcome(SendFailures.label(method, url), outcome)
+                return None
+            return outcome.to_httpx_response(method, url)
         except Exception as e:
             if failures is not None:
                 failures.exception(SendFailures.label(method, url), e)

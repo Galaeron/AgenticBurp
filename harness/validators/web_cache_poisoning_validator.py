@@ -203,30 +203,22 @@ class WebCachePoisoningValidator(Validator):
         headers.setdefault("User-Agent", self.user_agent)
         record = attempts.append if attempts is not None else (lambda _entry: None)
         try:
-            if self.run_context is not None:
-                from harness.run_context import TypedRequest
-                outcome = await self.run_context.executor().execute(
-                    TypedRequest(method, url, headers=headers),
-                    capability=self.get_name(), max_redirects=self.max_redirects)
-                if not outcome.ok:
-                    if outcome.outcome == "error":
-                        failure = (getattr(outcome.artifact, "transport_outcome", "")
-                                   .partition(":")[2] or outcome.error or "transport error")
-                        record(("error", f"{label}: {failure}"))
-                    else:
-                        record(("blocked", f"{label}: refused ({outcome.outcome}"
-                                + (f": {outcome.error})" if outcome.error else ")")))
-                    return None
-                record(("ok", label))
-                return outcome.to_httpx_response(method, url)
-            async with httpx.AsyncClient(
-                timeout=self.timeout, follow_redirects=False, max_redirects=self.max_redirects,
-            ) as client:
-                from harness import global_throttle
-                await global_throttle.acquire()
-                resp = await client.request(method, url, headers=headers)
+            # Refactor item 4: only through the run (Validator's no-run guard).
+            from harness.run_context import TypedRequest
+            outcome = await self.run_context.executor().execute(
+                TypedRequest(method, url, headers=headers),
+                capability=self.get_name(), max_redirects=self.max_redirects)
+            if not outcome.ok:
+                if outcome.outcome == "error":
+                    failure = (getattr(outcome.artifact, "transport_outcome", "")
+                               .partition(":")[2] or outcome.error or "transport error")
+                    record(("error", f"{label}: {failure}"))
+                else:
+                    record(("blocked", f"{label}: refused ({outcome.outcome}"
+                            + (f": {outcome.error})" if outcome.error else ")")))
+                return None
             record(("ok", label))
-            return resp
+            return outcome.to_httpx_response(method, url)
         except Exception as e:
             log.debug(f"Request failed: {e}")
             record(("error", f"{label}: {e.__class__.__name__}"))

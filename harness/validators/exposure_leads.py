@@ -594,8 +594,6 @@ class _GetLeg(Validator):
                                 confirmed=confirmed, summary=summary, **kwargs)
 
     def _precheck(self, finding, exchange) -> ValidationResult | None:
-        if self.run_context is None:
-            return self._result(finding, "skipped", f"{self.name}: no run context to send under")
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
             return self._result(finding, "skipped",
                                 f"host {urlsplit(exchange.url).hostname!r} out of scope")
