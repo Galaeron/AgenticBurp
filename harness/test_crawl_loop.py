@@ -739,6 +739,21 @@ class SessionFreshnessTransportTests(unittest.TestCase):
         self.assertEqual([e["kind"] for e in ctx.health.events()], ["session_stale"])
         self.assertEqual([e["kind"] for e in ctx.freshness().events], ["session_stale"])
 
+    def test_one_stream_event_fills_both_session_views(self):
+        """Item 19: the freshness log and the transport health events used to be two
+        separate writes; now one session.<kind> event feeds both, with the same data."""
+        from harness import events
+        seen = []
+        self.addCleanup(events.tap(seen.append))
+        ctx, _ = self._run(_FRESHNESS)
+        stream = [e for e in seen if e.kind.startswith("session.")]
+        self.assertEqual([e.kind for e in stream], ["session.session_stale"])
+        health, fresh = ctx.health.events()[0], ctx.freshness().events[0]
+        for key, value in fresh.items():
+            self.assertEqual(health[key], value, key)
+        self.assertIn("message", health)
+        self.assertEqual(stream[0].payload["denials"], fresh["denials"])
+
     def test_control_feature_off_keeps_sending_and_logs_nothing(self):
         ctx, outs = self._run({})
         self.assertEqual([o.status for o in outs], [200, 200, 401, 401, 401, 401])

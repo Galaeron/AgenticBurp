@@ -140,3 +140,72 @@ class AuditMovedTest(_Tapped):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PhaseEventsMergedTest(_Tapped):
+    """The phase boundary used to be written twice (the handoff hook and the activity
+    note); now one phase.<event> event feeds both."""
+
+    def test_one_event_per_boundary_feeds_hook_and_feed(self):
+        from harness.instrumentation import PhaseRecorder
+        hooked = []
+        rec = PhaseRecorder(on_event=lambda *a: hooked.append(a))
+        before = activity_feed.snapshot(1)["latest_seq"]
+        with rec.phase("discovery"):
+            pass
+        rec.skip("final", "deadline gone")
+        self.assertEqual(hooked, [("begin", "discovery"), ("end", "discovery"),
+                                  ("skip", "final", "deadline gone")])
+        notes = [e for e in activity_feed.since(before)["events"] if e["kind"] == "note"]
+        self.assertEqual([n["detail"]["phase"] for n in notes], ["discovery"])
+        self.assertEqual([k for k in self.kinds() if k.startswith("phase.")],
+                         ["phase.begin", "phase.end", "phase.skip"])
+        self.assertEqual(rec.timings()[0]["phase"], "discovery")
+
+    def test_control_announce_off_still_calls_the_hook(self):
+        from harness.instrumentation import PhaseRecorder
+        hooked = []
+        rec = PhaseRecorder(on_event=lambda *a: hooked.append(a), announce=False)
+        before = activity_feed.snapshot(1)["latest_seq"]
+        with rec.phase("p"):
+            pass
+        self.assertEqual(hooked, [("begin", "p"), ("end", "p")])
+        self.assertEqual(activity_feed.since(before)["events"], [])
+
+
+class StoreWritersMovedTest(_Tapped):
+    def setUp(self):
+        super().setUp()
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def test_run_manifest_files_unchanged_and_on_the_stream(self):
+        import json
+        from pathlib import Path
+        from harness.run_manifest import RunManifest
+        run = RunManifest.start(run_id="r-ev", target_identifier="t", config={"api_key": "x"},
+                                output_dir=self.dir)
+        ledger = [json.loads(l) for l in run.ledger_path.read_text().splitlines()]
+        self.assertEqual(ledger, [json.loads(Path(run.path).read_text())])
+        ev = [e for e in self.seen if e.kind == "manifest.snapshot"]
+        self.assertEqual((len(ev), ev[0].run_id), (1, "r-ev"))
+
+    def test_run_journal_put_round_trips_and_the_stream_gets_no_payload(self):
+        from harness.run_journal import RunJournal
+        journal = RunJournal(os.path.join(self.dir, "j.sqlite"), "root", "ctx")
+        journal.put("review:1", {"findings": ["secret-ish"]})
+        self.assertEqual(journal.get("review:1"), {"findings": ["secret-ish"]})
+        ev = [e for e in self.seen if e.kind == "journal.unit"][-1]
+        self.assertEqual(ev.payload, {"root_job_id": "root", "unit": "review:1"})
+
+    def test_job_status_create_update_and_on_the_stream(self):
+        import time
+        from harness.job_status import JobStatusStore
+        store = JobStatusStore(os.path.join(self.dir, "jobs.sqlite"), "owner")
+        job = {"job_id": "j1", "status": "running", "started_at": time.time(), "host": "h"}
+        saved, created = store.create(dict(job))
+        self.assertTrue(created)
+        store.update({**job, "status": "done", "finished_at": time.time()})
+        self.assertEqual(store.get("j1")["status"], "done")
+        self.assertEqual([(e.kind, e.payload["status"]) for e in self.seen if e.kind.startswith("job.")],
+                         [("job.create", "running"), ("job.update", "done")])

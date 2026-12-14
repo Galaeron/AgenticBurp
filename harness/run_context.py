@@ -721,24 +721,36 @@ class TargetTransport:
             if ok:
                 self.ctx.sessions.replace_headers(session.session_id, fresh)
             monitor.reset_window(session)
-            monitor.record("session_refresh", session, ok=ok, attempt=session._refreshes, **evidence)
-            self.ctx.health.record_event(
-                "session_refresh",
+            self._session_event(
+                monitor, "session_refresh", session,
                 f"session {session.name} looked stale ({evidence['denials']} denials on "
                 f"{evidence['denied_routes']} route(s) it was served before); refresh "
                 + ("succeeded" if ok else "failed"),
-                session=session.name, session_id=session.session_id, ok=ok,
-                attempt=session._refreshes, **evidence)
+                ok=ok, attempt=session._refreshes, **evidence)
             if ok or session._refreshes < limit:
                 return
         session.health = "stale"
-        monitor.record("session_stale", session, **evidence)
-        self.ctx.health.record_event(
-            "session_stale",
+        self._session_event(
+            monitor, "session_stale", session,
             f"session {session.name} is stale: {evidence['denials']} denials on "
             f"{evidence['denied_routes']} route(s) it was served before, and no refresh "
             "restored it; its sends are refused so denials are not read as access control",
-            session=session.name, session_id=session.session_id, **evidence)
+            **evidence)
+
+    def _session_event(self, monitor, kind: str, session: ManagedSession, message: str,
+                       **detail) -> None:
+        """Item 19: one `session.<kind>` event on the one stream (harness.events)
+        instead of two separate writes; its sink fills both readers' views, the
+        freshness log (report session_events) and the transport health events."""
+        from harness import events
+
+        def sink(_ev):
+            monitor.record(kind, session, **detail)
+            self.ctx.health.record_event(kind, message, session=session.name,
+                                         session_id=session.session_id, **detail)
+        events.emit("run_context", f"session.{kind}",
+                    {"session": session.name, "session_id": session.session_id, **detail},
+                    sink=sink)
 
     def _probe_for(self, session: ManagedSession, url: str) -> "HealthProbe | None":
         """The session's registered probe, else the one `transport.session_probe.path`

@@ -87,7 +87,6 @@ class PhaseRecorder:
             aborted = True
             raise
         finally:
-            self._notify("abort" if aborted else "end", name)
             ended = self._clock()
             elapsed = max(0.0, ended - started)
             budget = self._budgets.pop(entry, None)
@@ -104,21 +103,36 @@ class PhaseRecorder:
             if aborted:
                 record["interrupted"] = True
             self._records.append((entry, record))
-            if self._announce:
-                try:
-                    from harness import activity_feed
-                    activity_feed.publish("note", f"phase {name} finished in {elapsed:.1f}s",
-                                          phase=name, elapsed_s=round(elapsed, 3))
-                except Exception:   # the feed is observability; it never sinks the run
-                    log.debug("phase announcement failed", exc_info=True)
+            self._notify("abort" if aborted else "end", name, elapsed=elapsed)
 
-    def _notify(self, event: str, name: str, *extra) -> None:
-        if self._on_event is None:
-            return
+    def _notify(self, event: str, name: str, *extra, elapsed: float | None = None) -> None:
+        """Item 19: one `phase.<event>` event per boundary on the one stream
+        (harness.events). Its sink feeds the two readers that used to be written
+        separately: the on_event hook (the run handoff) and, for a finished phase,
+        the activity feed's "phase X finished" note."""
+        payload = {"phase": name, "extra": list(extra)}
+        if elapsed is not None:
+            payload["elapsed_s"] = round(elapsed, 3)
         try:
-            self._on_event(event, name, *extra)
+            from harness import events
+            events.emit("instrumentation", f"phase.{event}", payload,
+                        sink=lambda _ev: self._deliver(event, name, extra, elapsed))
         except Exception:   # bookkeeping never sinks the run
-            log.debug("phase event hook failed", exc_info=True)
+            log.debug("phase event failed", exc_info=True)
+
+    def _deliver(self, event: str, name: str, extra: tuple, elapsed: float | None) -> None:
+        if self._on_event is not None:
+            try:
+                self._on_event(event, name, *extra)
+            except Exception:   # bookkeeping never sinks the run
+                log.debug("phase event hook failed", exc_info=True)
+        if self._announce and elapsed is not None:
+            try:
+                from harness import activity_feed
+                activity_feed.publish("note", f"phase {name} finished in {elapsed:.1f}s",
+                                      phase=name, elapsed_s=round(elapsed, 3))
+            except Exception:   # the feed is observability; it never sinks the run
+                log.debug("phase announcement failed", exc_info=True)
 
     def begin(self, name: str, budget_s: float | None = None) -> None:
         """End the open phase (if any) and start `name`."""
