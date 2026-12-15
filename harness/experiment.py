@@ -41,7 +41,7 @@ from dataclasses import asdict, dataclass, field, replace
 
 from harness import task_graph
 from harness.application_semantic_model import endpoint_key
-from harness.evidence import ProofRecord, TestCaseRef, Verdict
+from harness.evidence import ProofRecord, TestCaseRef, Verdict, confirm_finding
 from harness.principals import ANON, AuthzDecision, OwnershipFact, Principal, object_reference
 from harness.workflow_engine import (
     Extractor, ExtractorKind, StepStatus, Workflow, WorkflowResult, WorkflowStep,
@@ -1366,12 +1366,12 @@ def project_proofs(state, run_context):
         inferred = INFERRED_LIMITATION in str(proof.get('limitation') or '')
         finding = dict(vulnerability_class=('dom_xss' if proof['validator'] == BROWSER_HASH else 'stored_xss' if proof['validator'] == BROWSER_STORED else 'idor'), severity='high',
             confidence=0.8 if inferred else 1.0,
-            confirmed=True, confirmed_by_leg=proof['validator'], validator=proof['validator'],
-            case_id=case['case_id'], proof_id=proof['proof_id'], url=url,
+            validator=proof['validator'], url=url,
             summary=(f"{proof['observed_result']} -- assumption: {INFERRED_LIMITATION}; "
                      f"confirm the object is private before relying on this"
                      if inferred else proof['observed_result']),
             basis='assumed' if inferred else 'derived')
+        confirm_finding(finding, {'proof_id': proof['proof_id'], 'case_id': case['case_id']}, leg=proof['validator'])
         if inferred:
             finding['confirmation_assumption'] = str(proof.get('limitation') or '').split('; cleanup:')[0]
         findings.append(finding)

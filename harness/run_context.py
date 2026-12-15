@@ -206,7 +206,6 @@ class RequestBudget:
     def __init__(self, max_requests: int | None = None):
         self._max = max_requests
         self._used = 0
-        self._held = 0
         self._denied = 0
         self._by_label: dict[str, int] = {}
         self._lock = threading.Lock()
@@ -216,28 +215,13 @@ class RequestBudget:
         capability), so the count can be attributed afterwards; callers that do
         not know theirs leave it blank and are counted as "unlabelled"."""
         with self._lock:
-            if self._max is not None and self._used + n > self._max - self._held:
+            if self._max is not None and self._used + n > self._max:
                 self._denied += n
                 return False
             self._used += n
             key = label or "unlabelled"
             self._by_label[key] = self._by_label.get(key, 0) + n
             return True
-
-    def hold(self, n: int) -> int:
-        """Withhold up to `n` unspent requests from every reservation until
-        `release_hold`, so a later stage keeps a share of the ceiling. Returns
-        the amount actually held (0 for an unbounded budget)."""
-        with self._lock:
-            if self._max is None or n <= 0:
-                return 0
-            self._held = min(self._held + n, self._max - self._used)
-            return self._held
-
-    def release_hold(self) -> int:
-        with self._lock:
-            released, self._held = self._held, 0
-            return released
 
     @property
     def used(self) -> int:
@@ -251,7 +235,7 @@ class RequestBudget:
 
     @property
     def remaining(self) -> int | None:
-        return None if self._max is None else max(0, self._max - self._used - self._held)
+        return None if self._max is None else max(0, self._max - self._used)
 
     def state(self) -> dict:
         """ARC-3: the ceiling's outcome for the run manifest. `exhausted` once a
@@ -297,15 +281,6 @@ class TargetTransport:
 
     def __init__(self, ctx: "RunContext"):
         self.ctx = ctx
-        self._sent_count = contextvars.ContextVar("transport_observed_sends", default=0)
-
-    @property
-    def sent_count(self):
-        return self._sent_count.get()
-
-    @sent_count.setter
-    def sent_count(self, value):
-        self._sent_count.set(value)
 
     async def send(self, method: str, url: str, *, capability: str,
                    session_ref: str | None = None, headers: dict | None = None,
@@ -616,7 +591,6 @@ class TargetTransport:
                                         artifact=self._artifact(url, f"error:{type(e).__name__}", session_ref, case_ref=case_ref, finding_ref=finding_ref))
 
             elapsed_ms = (time.perf_counter() - started) * 1000.0
-            self.sent_count += 1
             for counter in _ambient_send_counters.get():
                 counter[0] += 1
             ctx.health.route_observed(route_key, resp.status_code,
@@ -1132,6 +1106,10 @@ class RunContext:
         # stay exactly as they were -- no eager global side effect at construction
         # time that a test forgetting to call aclose() could leak into another.
         self.publish()
+        # The provenance snapshot (git subprocesses) once at run start, off the loop,
+        # instead of on the run's first analysis.
+        from harness import evidence_ledger
+        await asyncio.to_thread(evidence_ledger.take_run_snapshot)
 
         # AR-2 (LOOP half): install this run's OWN Ollama circuit breaker and
         # fail-open counters as ambient, alongside the gate above, so model-

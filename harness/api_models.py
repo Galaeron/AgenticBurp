@@ -110,6 +110,16 @@ class ValidationResultAck(_Reply):
     note: str = ""
 
 
+class ObservationVerdict(ValidationResultAck):
+    """POST /test-plans/{plan_id}/observations: the verdict the harness judged
+    from the plane's observation and recorded (item 12)."""
+    status: str
+    confidence: float = 0.0
+    confirmed: bool = False
+    summary: str = ""
+    evidence: str = ""
+
+
 class StoredTestPlan(_Reply):
     """GET /test-plans/{plan_id}: the stored plan row (store.get_test_plan),
     keyed `plan_id` (a TestPlan's `id`), with its current status."""

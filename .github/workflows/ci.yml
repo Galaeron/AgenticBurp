@@ -1,14 +1,25 @@
 name: CI
 
 on:
+  # A branch with an open PR is judged by its pull_request run; a push run on the
+  # same commit would repeat the whole suite (two ~75-minute runs per push). Push
+  # runs stay for main and release tags, which dependency-audit-blocking needs.
   push:
+    branches: [main]
+    tags: ["v*"]
   pull_request:
   workflow_dispatch:
   schedule:
-    # 07:00 UTC. The full suite + Java build now run on EVERY push/PR (Rule 2:
-    # judge every commit by the full suite on a clean checkout), so this schedule
-    # exists only for the EXTRA nightly tiers below (precision, scored).
+    # 07:00 UTC. The full suite + Java build run on every PR commit and every push
+    # to main (Rule 2: judge every commit by the full suite on a clean checkout), so
+    # this schedule exists only for the EXTRA nightly tiers below (precision, scored).
     - cron: "0 7 * * *"
+
+# A newer commit on the same PR replaces the run still judging an older one: the
+# newer commit contains it and gets its own full run. main and tags never cancel.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 # Bind coverage evidence to the commit so a stale artifact from another run can never
 # satisfy the gate; the writer (tests) and the gate reconcile the same run id.

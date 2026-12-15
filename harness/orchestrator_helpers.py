@@ -14,6 +14,7 @@ import logging
 import re
 from urllib.parse import urlsplit
 
+from harness import evidence
 from harness.models import ComponentCandidate, Finding, HttpExchange
 
 
@@ -392,9 +393,9 @@ def coverage_confirmation_finding(res, check, url: str, identity: str) -> dict |
     matrix-confirmed vulnerability invisible to the analyst's confirmed findings."""
     if res is None or not getattr(res, "confirmed", False):
         return None
-    return {
+    leg = getattr(res, "validator", None) or check.confirmation
+    finding = {
         "vulnerability_class": getattr(res, "finding_class", None) or check.vulnerability_class,
-        "confirmed": True,
         "confidence": getattr(res, "confidence", None) or 0.9,
         "severity": getattr(res, "severity", "") or "high",
         "summary": (getattr(res, "summary", "") or
@@ -408,12 +409,14 @@ def coverage_confirmation_finding(res, check, url: str, identity: str) -> dict |
         # carried this leg name under confirmation_method, a key the graph
         # path never wrote, so a single provenance reader had to know which
         # path produced a given finding.
-        "confirmed_by_leg": getattr(res, "validator", None) or check.confirmation,
         "header_fingerprint": getattr(res, "header_fingerprint", "") or "",   # E2: issue grouping
         "url": url,
         "identity": identity,
         "basis": "derived",
     }
+    # Step 4: confirmed_by_leg, the SAME field the graph-driven path stamps.
+    evidence.confirm_finding(finding, leg=leg)
+    return finding
 
 
 def _accepts_xml(exchange: HttpExchange) -> bool:

@@ -34,6 +34,7 @@ from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 
+from harness import evidence
 from harness import crawler
 from harness import engagement as _engagement
 from harness import global_throttle
@@ -426,7 +427,7 @@ class CrossRoleOutcome:
 
 def _cross_role_finding(method: str, url: str, owner_role: str, requester_role: str,
                         status: int | None) -> Finding:
-    return Finding(
+    finding = Finding(
         vulnerability_class="idor",
         confidence=0.9,
         summary=(f"{method} {url} -- role '{requester_role}' was served role '{owner_role}'s' "
@@ -440,9 +441,11 @@ def _cross_role_finding(method: str, url: str, owner_role: str, requester_role: 
         basis="derived",
         severity="high",
         owasp_category="A01:2021-Broken Access Control",
-        confirmed=True,  # this IS the active confirmation -- sent and observed the leak
         validation_hints=[f"cross_role_probe:{method}:{url}"],
     )
+    # This IS the active confirmation -- sent and observed the leak.
+    evidence.confirm_finding(finding, leg="cross_role_probe")
+    return finding
 
 
 def _cross_role_addresses(roles: list[RoleSession]) -> dict:

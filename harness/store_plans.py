@@ -252,6 +252,9 @@ _PLANE_DISPATCHABLE_STATUSES = frozenset({"proposed", "not_dispatchable", "error
 PLANE_REFUSAL_REASONS = frozenset({
     "unknown_plan", "wrong_execution_plane", "plan_terminal", "not_dispatched",
     "dispatch_nonce_required", "dispatch_nonce_mismatch", "duplicate_submission",
+    # Item 12: POST /test-plans/{id}/observations carries no observation (or another
+    # capability's) for the plan; refused before the nonce is checked.
+    "observation_mismatch",
     *_CONTENT_REFUSAL_MESSAGES,
 })
 

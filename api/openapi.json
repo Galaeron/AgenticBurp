@@ -552,6 +552,104 @@
         "title": "CrawlRequest",
         "type": "object"
       },
+      "CryptoTransportObservation": {
+        "description": "crypto_transport_validation: the captured exchange's transport posture.\nNo TLS handshake is made by the plane; that check stays local.",
+        "properties": {
+          "request_carries_credentials": {
+            "default": false,
+            "title": "Request Carries Credentials",
+            "type": "boolean"
+          },
+          "scheme": {
+            "default": "",
+            "maxLength": 16,
+            "title": "Scheme",
+            "type": "string"
+          },
+          "set_cookies": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Set Cookies",
+            "type": "array"
+          },
+          "strict_transport_security": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strict Transport Security"
+          }
+        },
+        "title": "CryptoTransportObservation",
+        "type": "object"
+      },
+      "CspClickjackingObservation": {
+        "description": "csp_clickjacking_validation: the captured response's framing headers.\nA header the response did not carry is null.",
+        "properties": {
+          "content_security_policy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Security Policy"
+          },
+          "content_security_policy_report_only": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Security Policy Report Only"
+          },
+          "content_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Type"
+          },
+          "response_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Status"
+          },
+          "x_frame_options": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "X Frame Options"
+          }
+        },
+        "title": "CspClickjackingObservation",
+        "type": "object"
+      },
       "DeclarationsRequest": {
         "properties": {
           "base_url": {
@@ -973,6 +1071,52 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HeaderInjectionObservation": {
+        "description": "header_injection_validation: one CRLF probe that appended\n\"%0d%0a<marker_header>: <marker_value>\" to `parameter`.",
+        "properties": {
+          "baseline_has_marker": {
+            "default": false,
+            "title": "Baseline Has Marker",
+            "type": "boolean"
+          },
+          "marker_header": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Marker Header",
+            "type": "string"
+          },
+          "marker_value": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Marker Value",
+            "type": "string"
+          },
+          "parameter": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Parameter",
+            "type": "string"
+          },
+          "response_marker_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Marker Value"
+          },
+          "response_received": {
+            "default": false,
+            "title": "Response Received",
+            "type": "boolean"
+          }
+        },
+        "title": "HeaderInjectionObservation",
+        "type": "object"
+      },
       "HttpExchange": {
         "description": "One captured request/response pair, as sent by the Burp extension.",
         "properties": {
@@ -1140,6 +1284,36 @@
           "role"
         ],
         "title": "IdentityInfo",
+        "type": "object"
+      },
+      "InfoDisclosureObservation": {
+        "description": "info_disclosure_scan: the captured response. Headers with one name are\njoined by a newline, as in HttpExchange.",
+        "properties": {
+          "response_body": {
+            "default": "",
+            "title": "Response Body",
+            "type": "string"
+          },
+          "response_headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Response Headers",
+            "type": "object"
+          },
+          "response_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Status"
+          }
+        },
+        "title": "InfoDisclosureObservation",
         "type": "object"
       },
       "InvestigateRequest": {
@@ -1522,6 +1696,71 @@
         "title": "ObservationAttributionCorrection",
         "type": "object"
       },
+      "ObservationVerdict": {
+        "additionalProperties": true,
+        "description": "POST /test-plans/{plan_id}/observations: the verdict the harness judged\nfrom the plane's observation and recorded (item 12).",
+        "properties": {
+          "accepted": {
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "confidence": {
+            "default": 0.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "confirmed": {
+            "default": false,
+            "title": "Confirmed",
+            "type": "boolean"
+          },
+          "evidence": {
+            "default": "",
+            "title": "Evidence",
+            "type": "string"
+          },
+          "handover_required": {
+            "default": false,
+            "title": "Handover Required",
+            "type": "boolean"
+          },
+          "next_plan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TestPlan"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note": {
+            "default": "",
+            "title": "Note",
+            "type": "string"
+          },
+          "plan_id": {
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "default": "",
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "accepted",
+          "plan_id",
+          "status"
+        ],
+        "title": "ObservationVerdict",
+        "type": "object"
+      },
       "PlanAllocationRequest": {
         "properties": {
           "avg_agents_per_round": {
@@ -1606,6 +1845,81 @@
           "policy"
         ],
         "title": "PlaneDispatch",
+        "type": "object"
+      },
+      "PlaneObservationSubmission": {
+        "description": "POST /test-plans/{plan_id}/observations: what one Burp-plane run of the\nplan observed. `dispatch_nonce`, `executor` and `source_exchange_hash` are\nchecked exactly as for /validation-results (ARC-4).",
+        "properties": {
+          "crypto_transport": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CryptoTransportObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "csp_clickjacking": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CspClickjackingObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dispatch_nonce": {
+            "default": "",
+            "maxLength": 128,
+            "title": "Dispatch Nonce",
+            "type": "string"
+          },
+          "executor": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Executor",
+            "type": "string"
+          },
+          "header_injection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HeaderInjectionObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "info_disclosure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InfoDisclosureObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "source_exchange_hash": {
+            "default": "",
+            "maxLength": 128,
+            "title": "Source Exchange Hash",
+            "type": "string"
+          },
+          "web_cache_poisoning": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WebCachePoisoningObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "PlaneObservationSubmission",
         "type": "object"
       },
       "PlanePolicy": {
@@ -2837,6 +3151,51 @@
           "plan_id"
         ],
         "title": "ValidationResultAck",
+        "type": "object"
+      },
+      "WebCachePoisoningObservation": {
+        "description": "web_cache_poisoning_detection: an X-Forwarded-Host probe carrying `marker`,\nthen a clean follow-up. Reflection is in the body or the Location header.",
+        "properties": {
+          "followup_age": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Followup Age"
+          },
+          "followup_cache_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Followup Cache Status"
+          },
+          "followup_reflected": {
+            "default": false,
+            "title": "Followup Reflected",
+            "type": "boolean"
+          },
+          "marker": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Marker",
+            "type": "string"
+          },
+          "probe_reflected": {
+            "default": false,
+            "title": "Probe Reflected",
+            "type": "boolean"
+          }
+        },
+        "title": "WebCachePoisoningObservation",
         "type": "object"
       },
       "_CoordinatorToggles": {
@@ -6701,6 +7060,72 @@
           }
         },
         "summary": "Dispatch Test Plan"
+      }
+    },
+    "/test-plans/{plan_id}/observations": {
+      "post": {
+        "description": "Item 12: the Burp plane posts what it observed; the harness judges it\nwith its own validator's judge, records the verdict under the dispatch\nnonce (as /validation-results does) and returns it.",
+        "operationId": "plan_observations_test_plans__plan_id__observations_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "title": "Plan Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaneObservationSubmission"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservationVerdict"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Plan Observations"
       }
     },
     "/tools": {

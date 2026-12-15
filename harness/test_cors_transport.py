@@ -112,15 +112,15 @@ class CorsDecodedResponseTests(EvidenceCase):
         policies = []
         original_probe = cors._note_probe
 
-        def observe_probe(outcome):
+        def observe_probe(notes, outcome):
             events.append(outcome)
-            original_probe(outcome)
+            original_probe(notes, outcome)
 
         original_policy = cors._note_policy
 
-        def observe_policy(sent, received):
+        def observe_policy(notes, sent, received):
             policies.append(dict(received))
-            original_policy(sent, received)
+            original_policy(notes, sent, received)
 
         async def scenario():
             try:

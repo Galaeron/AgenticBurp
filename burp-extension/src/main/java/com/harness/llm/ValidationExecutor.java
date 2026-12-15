@@ -12,8 +12,6 @@ import burp.api.montoya.http.message.params.HttpParameterType;
 import burp.api.montoya.http.message.requests.HttpRequest;
 import com.harness.llm.logic.CommandInjectionTimingLogic;
 import com.harness.llm.logic.CorsMisconfigLogic;
-import com.harness.llm.logic.CryptoTransportLogic;
-import com.harness.llm.logic.CspClickjackingLogic;
 import com.harness.llm.logic.CsrfLogic;
 import com.harness.llm.logic.DeserializationFormatLogic;
 import com.harness.llm.logic.NoSqlInjectionLogic;
@@ -21,15 +19,12 @@ import com.harness.llm.logic.OAuthFlowLogic;
 import com.harness.llm.logic.RequestSmugglingLogic;
 import com.harness.llm.logic.SqlInjectionLogic;
 import com.harness.llm.logic.SubdomainTakeoverLogic;
-import com.harness.llm.logic.WebCachePoisoningLogic;
 import com.harness.llm.logic.WebsocketCswshLogic;
 import com.harness.llm.logic.ExchangeFingerprint;
 import com.harness.llm.logic.FileUploadLogic;
-import com.harness.llm.logic.HeaderInjectionLogic;
 import com.harness.llm.logic.IdentityCandidateResolver;
 import com.harness.llm.logic.IdentityCompareLogic;
 import com.harness.llm.logic.IdentityLabelResolver;
-import com.harness.llm.logic.InfoDisclosureLogic;
 import com.harness.llm.logic.JwtForgeryLogic;
 import com.harness.llm.logic.MassAssignmentLogic;
 import com.harness.llm.logic.OpenRedirectLogic;
@@ -45,6 +40,13 @@ import com.harness.llm.logic.XssPayloadLogic;
 import com.harness.llm.logic.XxeCollaboratorLogic;
 import com.harness.llm.model.AnalysisModels.TestPlan;
 import com.harness.llm.model.AnalysisModels.ValidationSubmission;
+import com.harness.llm.model.AnalysisModels.CryptoTransportObservation;
+import com.harness.llm.model.AnalysisModels.CspClickjackingObservation;
+import com.harness.llm.model.AnalysisModels.HeaderInjectionObservation;
+import com.harness.llm.model.AnalysisModels.WebCachePoisoningObservation;
+import com.harness.llm.model.AnalysisModels.InfoDisclosureObservation;
+import com.harness.llm.model.AnalysisModels.ObservationSubmission;
+import com.harness.llm.model.AnalysisModels.ObservationVerdict;
 
 import javax.swing.*;
 import java.net.URI;
@@ -842,31 +844,47 @@ public final class ValidationExecutor {
     private void statusFor(TestPlan p,HttpRequestResponse s,String st,double conf,boolean confirmed,String summary,String evidence){ Outcome o=new Outcome(); o.status=st; o.detail=summary; outcomes.put(p.id,o); submit(p,s,st,conf,confirmed,summary,evidence); }
 
     // ---------------------------------------------------------------
-    // csp_clickjacking_validation -- passive, no new request. Classifies
-    // the response Burp already captured; see CspClickjackingLogic.
+    // csp_clickjacking_validation -- passive, no new request. Posts the
+    // captured response's framing headers; the harness judges them (item 12).
     // ---------------------------------------------------------------
     private void cspClickjacking(TestPlan plan, HttpRequestResponse source) {
         var resp = source.response();
-        if (resp == null) {
-            statusFor(plan, source, "inconclusive", 0, false, "No response was captured for this exchange.", "");
-            return;
+        CspClickjackingObservation o = new CspClickjackingObservation();
+        if (resp != null) {
+            o.response_status = (int) resp.statusCode();
+            o.content_type = resp.headerValue("Content-Type");
+            o.content_security_policy = resp.headerValue("Content-Security-Policy");
+            o.content_security_policy_report_only = resp.headerValue("Content-Security-Policy-Report-Only");
+            o.x_frame_options = resp.headerValue("X-Frame-Options");
         }
-        String contentType = resp.headerValue("Content-Type");
-        String xfo = resp.headerValue("X-Frame-Options");
-        String csp = resp.headerValue("Content-Security-Policy");
-        CspClickjackingLogic.Evidence ev = CspClickjackingLogic.evaluate(contentType, xfo, csp);
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.csp_clickjacking = o;
+        observe(plan, source, obs);
     }
 
     // ---------------------------------------------------------------
-    // info_disclosure_scan -- passive, no new request. Classifies the
-    // response body Burp already captured; see InfoDisclosureLogic.
+    // info_disclosure_scan -- passive, no new request. Posts the captured
+    // response; the harness scans and judges it (item 12).
     // ---------------------------------------------------------------
+    private static final int MAX_OBSERVED_BODY = 2_000_000;
+
     private void infoDisclosureScan(TestPlan plan, HttpRequestResponse source) {
         var resp = source.response();
-        String body = resp == null ? null : resp.bodyToString();
-        InfoDisclosureLogic.Evidence ev = InfoDisclosureLogic.evaluate(body);
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        InfoDisclosureObservation o = new InfoDisclosureObservation();
+        o.response_headers = new java.util.LinkedHashMap<>();
+        o.response_body = "";
+        if (resp != null) {
+            o.response_status = (int) resp.statusCode();
+            for (HttpHeader h : resp.headers()) {
+                if (h.name() == null) continue;
+                o.response_headers.merge(h.name(), h.value() == null ? "" : h.value(), (a, b) -> a + "\n" + b);
+            }
+            String body = resp.bodyToString();
+            if (body != null) o.response_body = body.length() > MAX_OBSERVED_BODY ? body.substring(0, MAX_OBSERVED_BODY) : body;
+        }
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.info_disclosure = o;
+        observe(plan, source, obs);
     }
 
     // ---------------------------------------------------------------
@@ -931,8 +949,8 @@ public final class ValidationExecutor {
     // TARGET SERVER's own decode-then-reflect code to be what
     // reintroduces the raw newline unsanitized) plus a harness-chosen
     // marker header to the same URL/redirect-shaped parameter
-    // open_redirect_validation targets -- see HeaderInjectionLogic's
-    // class doc for why that heuristic is reused rather than duplicated.
+    // open_redirect_validation targets (SsrfCallbackLogic's heuristic, reused).
+    // The harness judges the observation (item 12).
     // ---------------------------------------------------------------
     private static final String HEADER_INJECTION_MARKER_NAME = "X-Harness-Crlf-Test";
     private static final String HEADER_INJECTION_MARKER_VALUE = "injected-12345";
@@ -949,18 +967,19 @@ public final class ValidationExecutor {
                     "No URL/redirect-shaped parameter was available on this request for header_injection_validation to target.", "");
             return;
         }
-        boolean baselineHasMarker = source.response() != null && source.response().headerValue(HEADER_INJECTION_MARKER_NAME) != null;
-        String payloadValue = HeaderInjectionLogic.buildPayload(target.value(), HEADER_INJECTION_MARKER_NAME, HEADER_INJECTION_MARKER_VALUE);
+        HeaderInjectionObservation o = new HeaderInjectionObservation();
+        o.parameter = target.name();
+        o.marker_header = HEADER_INJECTION_MARKER_NAME;
+        o.marker_value = HEADER_INJECTION_MARKER_VALUE;
+        o.baseline_has_marker = source.response() != null && source.response().headerValue(HEADER_INJECTION_MARKER_NAME) != null;
+        String payloadValue = target.value() + "%0d%0a" + HEADER_INJECTION_MARKER_NAME + ": " + HEADER_INJECTION_MARKER_VALUE;
         var rr = send(plan, req.withParameter(HttpParameter.parameter(target.name(), payloadValue, target.type())));
         var resp = rr.response();
-        if (resp == null) {
-            statusFor(plan, source, "inconclusive", 0, false, "No response was received for the header injection probe request.", "");
-            return;
-        }
-        String mutatedMarkerValue = resp.headerValue(HEADER_INJECTION_MARKER_NAME);
-        HeaderInjectionLogic.Evidence ev = HeaderInjectionLogic.evaluate(
-                target.name(), HEADER_INJECTION_MARKER_NAME, HEADER_INJECTION_MARKER_VALUE, baselineHasMarker, mutatedMarkerValue);
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        o.response_received = resp != null;
+        o.response_marker_value = resp == null ? null : resp.headerValue(HEADER_INJECTION_MARKER_NAME);
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.header_injection = o;
+        observe(plan, source, obs);
     }
 
     // ---------------------------------------------------------------
@@ -1116,25 +1135,27 @@ public final class ValidationExecutor {
         return (rr == null || rr.response() == null) ? null : rr.response().bodyToString();
     }
 
-    // crypto_transport_validation -- passive; classifies the captured exchange's
-    // transport posture (TLS, HSTS, cookie Secure flag). See CryptoTransportLogic.
+    // crypto_transport_validation -- passive. Posts the captured exchange's
+    // transport posture (scheme, HSTS, Set-Cookie values, whether the request
+    // carried credentials); the harness judges it (item 12).
     private void cryptoTransport(TestPlan plan, HttpRequestResponse source) {
         HttpRequest req = source.request();
         var resp = source.response();
-        if (resp == null) {
-            statusFor(plan, source, "inconclusive", 0, false, "No response was captured for this exchange.", "");
-            return;
-        }
+        CryptoTransportObservation o = new CryptoTransportObservation();
         String url = req.url();
-        boolean isHttps = url != null && url.toLowerCase(Locale.ROOT).startsWith("https:");
-        String hsts = resp.headerValue("Strict-Transport-Security");
-        List<String> setCookies = new ArrayList<>();
-        for (HttpHeader h : resp.headers()) {
-            if (h.name() != null && h.name().equalsIgnoreCase("Set-Cookie")) setCookies.add(h.value());
+        int colon = url == null ? -1 : url.indexOf(':');
+        o.scheme = colon > 0 ? url.substring(0, colon).toLowerCase(Locale.ROOT) : "";
+        o.set_cookies = new ArrayList<>();
+        if (resp != null) {
+            o.strict_transport_security = resp.headerValue("Strict-Transport-Security");
+            for (HttpHeader h : resp.headers()) {
+                if (h.name() != null && h.name().equalsIgnoreCase("Set-Cookie") && h.value() != null) o.set_cookies.add(h.value());
+            }
         }
-        boolean carriesAuth = reqHeader(req, "Authorization") != null || reqHeader(req, "Cookie") != null;
-        CryptoTransportLogic.Evidence ev = CryptoTransportLogic.evaluate(isHttps, hsts, setCookies, carriesAuth);
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        o.request_carries_credentials = reqHeader(req, "Authorization") != null || reqHeader(req, "Cookie") != null;
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.crypto_transport = o;
+        observe(plan, source, obs);
     }
 
     // http_request_smuggling_detection -- one NON-destructive framing-hygiene
@@ -1249,14 +1270,23 @@ public final class ValidationExecutor {
     }
 
     // web_cache_poisoning_detection -- send an unkeyed-header (X-Forwarded-Host)
-    // probe, then a CLEAN follow-up, and check whether the attacker marker was
-    // cached and served back. See WebCachePoisoningLogic.
+    // probe, then a CLEAN follow-up, and post whether the marker was reflected
+    // in each and the follow-up's cache headers; the harness judges (item 12).
     private static final String CACHE_POISON_HOST = "harness-cache-probe.example";
+
+    private static boolean reflectsMarker(HttpRequestResponse rr) {
+        var resp = rr == null ? null : rr.response();
+        if (resp == null) return false;
+        String body = resp.bodyToString();
+        if (body != null && body.contains(CACHE_POISON_HOST)) return true;
+        String loc = resp.headerValue("Location");
+        return loc != null && loc.contains(CACHE_POISON_HOST);
+    }
 
     private void webCachePoisoning(TestPlan plan, HttpRequestResponse source) {
         HttpRequest req = source.request();
         // 1) poison attempt with an unkeyed header.
-        send(plan, req.withUpdatedHeader("X-Forwarded-Host", CACHE_POISON_HOST));
+        var probe = send(plan, req.withUpdatedHeader("X-Forwarded-Host", CACHE_POISON_HOST));
         // 2) clean follow-up (does NOT carry the header) -- did the marker persist?
         var rr = send(plan, req);
         var resp = rr.response();
@@ -1264,18 +1294,18 @@ public final class ValidationExecutor {
             statusFor(plan, source, "inconclusive", 0, false, "No response was received for the cache-poisoning follow-up.", "");
             return;
         }
-        String body = resp.bodyToString();
-        boolean reflects = body != null && body.contains(CACHE_POISON_HOST);
-        if (!reflects) {
-            String loc = resp.headerValue("Location");
-            reflects = loc != null && loc.contains(CACHE_POISON_HOST);
-        }
+        WebCachePoisoningObservation o = new WebCachePoisoningObservation();
+        o.marker = CACHE_POISON_HOST;
+        o.probe_reflected = reflectsMarker(probe);
+        o.followup_reflected = reflectsMarker(rr);
         String cacheStatus = resp.headerValue("X-Cache");
         if (cacheStatus == null) cacheStatus = resp.headerValue("CF-Cache-Status");
-        String age = resp.headerValue("Age");
-        WebCachePoisoningLogic.Evidence ev = WebCachePoisoningLogic.evaluate(
-                CACHE_POISON_HOST, reflects, false, cacheStatus, age);
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        if (cacheStatus == null) cacheStatus = resp.headerValue("X-Cache-Status");
+        o.followup_cache_status = cacheStatus;
+        o.followup_age = resp.headerValue("Age");
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.web_cache_poisoning = o;
+        observe(plan, source, obs);
     }
 
     // websocket_cswsh_validation -- replay a WebSocket handshake with a foreign
@@ -1894,6 +1924,32 @@ public final class ValidationExecutor {
 
         FileUploadLogic.Evidence ev = FileUploadLogic.evaluate(uploadStatus, extractedUrl, fetchStatus, fetchedContainsEicar);
         statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+    }
+
+    /**
+     * Item 12: post what an arm observed; the harness judges it and records the
+     * verdict under this run's dispatch nonce. The panel shows the harness's
+     * verdict, never one made here. A send the live policy refused leaves no
+     * observation to judge: the refusal is submitted as "error" instead.
+     */
+    private void observe(TestPlan p, HttpRequestResponse source, ObservationSubmission obs) {
+        HarnessClient.PlaneDispatch dispatch = dispatches.get(p.id);
+        if (dispatch != null && dispatch.policy.refusal() != null) { submit(p, source, "error", 0, false, "", ""); return; }
+        submitted.add(p.id);
+        obs.executor = "burp:" + p.capability;
+        obs.source_exchange_hash = exchangeFingerprint(source);
+        obs.dispatch_nonce = dispatch == null ? null : dispatch.nonce;
+        Outcome o = new Outcome();
+        try {
+            ObservationVerdict v = client.submitObservation(p.id, obs);
+            o.status = v.status;
+            o.detail = v.summary == null ? "" : v.summary;
+        } catch (HarnessClient.HarnessException e) {
+            api.logging().logToError("Observation submission failed: " + e.getMessage());
+            o.status = "error";
+            o.detail = "The harness did not judge this observation (NOT PERSISTED: " + e.getMessage() + ")";
+        }
+        outcomes.put(p.id, o);
     }
 
     private void submit(TestPlan p,HttpRequestResponse source,String status,double confidence,boolean confirmed,String summary,String evidence){

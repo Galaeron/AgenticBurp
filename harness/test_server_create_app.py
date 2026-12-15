@@ -98,6 +98,7 @@ ROUTE_TABLE_BEFORE_CREATE_APP = sorted([
     ('POST', '/sessions', 'server_routes_data', 'create_session'),
     ('POST', '/settings', 'server_routes_admin', 'update_settings'),
     ('POST', '/test-plans/{plan_id}/dispatch', 'server_routes_ingest', 'dispatch_test_plan'),
+    ('POST', '/test-plans/{plan_id}/observations', 'server_routes_ingest', 'plan_observations'),
     ('POST', '/tools/recommend', 'server_routes_ingest', 'tools_recommend'),
     ('POST', '/validation-results', 'server_routes_ingest', 'validation_result'),
     ('PUT', '/engagement/{host}/access-matrix', 'server_routes_engagement', 'engagement_access_matrix_answer'),

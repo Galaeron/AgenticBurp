@@ -1,0 +1,359 @@
+"""Item 12 (batch F2): POST /test-plans/{id}/observations -- the Burp plane posts
+what it observed, Python judges it with its validator's own judge.
+
+Each migrated capability has: the ported Java-only rule (a unit test on the
+pure judge, with a control), and the route path (dispatch -> observation ->
+recorded verdict, with a negative control)."""
+from __future__ import annotations
+
+import sqlite3
+import unittest
+from contextlib import closing
+from types import SimpleNamespace
+
+from harness import store
+from harness.models import HttpExchange, TestPlan
+
+URL = "https://plane-observe.invalid/account"
+
+
+def _plan(plan_id: str, capability: str, finding_class: str) -> TestPlan:
+    return TestPlan(id=plan_id, capability=capability, finding_class=finding_class, category=None,
+                    source_exchange_url=URL, execution_plane="burp", source_exchange_hash="hash-obs")
+
+
+def _runs(plan_id: str):
+    with closing(sqlite3.connect(store._DB_PATH)) as conn:
+        return conn.execute("SELECT status, confirmed FROM validation_runs WHERE plan_id = ?",
+                            (plan_id,)).fetchall()
+
+
+class FramingJudgeTests(unittest.TestCase):
+    """CspClickjackingLogic's parsing rules (code review 02 R32), now Python's."""
+
+    def judge(self, csp=None, xfo=None):
+        from harness.validators.csp_validator import judge_framing
+        return judge_framing(csp, xfo)
+
+    def test_any_origin_sources_are_not_protection(self):
+        for csp in ("frame-ancestors *", "frame-ancestors https:", "frame-ancestors https://*",
+                    "frame-ancestors data:"):
+            with self.subTest(csp=csp):
+                self.assertTrue(self.judge(csp).vulnerable)
+
+    def test_a_directive_name_inside_another_value_is_not_a_directive(self):
+        self.assertTrue(self.judge("report-uri /frame-ancestors/report").vulnerable)
+
+    def test_controls_restrictive_sources_protect(self):
+        for csp in ("frame-ancestors 'self'", "frame-ancestors 'none'", "frame-ancestors",
+                    "frame-ancestors https://app.example", "frame-ancestors *, frame-ancestors 'self'"):
+            with self.subTest(csp=csp):
+                self.assertFalse(self.judge(csp).vulnerable)
+
+    def test_x_frame_options(self):
+        self.assertFalse(self.judge(None, " DENY ").vulnerable)
+        self.assertTrue(self.judge(None, "ALLOW-FROM https://a.example").vulnerable)
+        self.assertTrue(self.judge(None, None).vulnerable)
+        # An any-origin frame-ancestors overrides a valid X-Frame-Options.
+        self.assertTrue(self.judge("frame-ancestors *", "DENY").vulnerable)
+
+    def test_the_local_validator_uses_the_same_judge(self):
+        # Caller level: CspValidator's verdict path (no send) on a scheme-only
+        # frame-ancestors, which the validator read as protection before item 12.
+        from harness.validators.csp_validator import CspValidator, FetchedHeaders
+        def verdict(csp):
+            fetched = FetchedHeaders({"Content-Type": "text/html",
+                                      "Content-Security-Policy": csp})
+            fetched.status, fetched.final_url = 200, URL
+            return CspValidator().judge_headers("Clickjacking", HttpExchange(url=URL, method="GET"),
+                                                fetched, "burp").status
+        self.assertEqual(verdict("frame-ancestors https:"), "confirmed")
+        self.assertEqual(verdict("frame-ancestors 'self'"), "not_confirmed")  # control
+
+
+class InfoDisclosurePatternTests(unittest.TestCase):
+    """InfoDisclosureLogic's patterns the Python scan lacked, ported."""
+
+    def names(self, body):
+        from harness.validators.verbose_error_validator import scan_exchange
+        return {name for name, _, _ in scan_exchange(SimpleNamespace(
+            response_body=body, response_headers={}, response_status=500))}
+
+    def test_ported_patterns_match(self):
+        cases = {
+            "dotnet_system_frame": "   at System.Data.SqlClient.SqlConnection.OnError(SqlException ex)",
+            "php_error": "Warning: include(): failed in C:\\inetpub\\site\\index.php on line 12",
+            "node_error": "    at handler (/srv/app/dist/server.ts:41:7)",
+            "ruby_stacktrace": "app/models/user.rb:12:in `find_by_token'",
+            "sql_error_detail": "You have an error in your SQL syntax; check the manual",
+        }
+        for name, body in cases.items():
+            with self.subTest(name=name):
+                self.assertIn(name, self.names(body))
+
+    def test_control_ordinary_content_matches_nothing(self):
+        self.assertEqual(self.names("<p>Welcome back. Your order at 10:42 shipped.</p>"), set())
+
+    def test_the_local_validator_reports_a_ported_pattern(self):
+        # Caller level: VerboseErrorValidator.validate on an exchange that only a
+        # ported (Java-only) pattern recognises; the control body stays negative.
+        import asyncio
+        from harness.models import Finding
+        from harness.validators.verbose_error_validator import VerboseErrorValidator
+        finding = Finding(vulnerability_class="Verbose Error", confidence=0.5, severity="low",
+                          summary="stack trace", evidence="", suggested_test="", basis="derived")
+        def status(body):
+            exchange = HttpExchange(url=URL, method="GET", response_status=500, response_body=body)
+            return asyncio.run(VerboseErrorValidator().validate(finding, exchange)).status
+        self.assertEqual(status("app/models/user.rb:12:in `find_by_token'"), "confirmed")
+        self.assertEqual(status("Something went wrong."), "not_confirmed")
+
+
+class TransportCheckTests(unittest.TestCase):
+    """CryptoTransportLogic's rules the Python checks lacked, ported."""
+
+    def test_each_cookie_is_checked_on_its_own(self):
+        from harness.validators.crypto_validator import check_cookies
+        hardened = "a=1; Secure; HttpOnly; SameSite=Lax"
+        self.assertTrue(check_cookies([hardened, "b=2; HttpOnly; SameSite=Lax"]).vulnerable)
+        self.assertFalse(check_cookies([hardened, hardened.replace("a=1", "c=3")]).vulnerable)  # control
+
+    def test_a_blank_hsts_is_no_policy(self):
+        from harness.validators.crypto_validator import check_hsts
+        self.assertTrue(check_hsts("https", "  ").vulnerable)
+        self.assertFalse(check_hsts("https", "max-age=31536000").vulnerable)  # control
+
+    def test_cleartext_credentials_raise_severity(self):
+        from harness.validators.crypto_validator import check_cleartext
+        self.assertEqual(check_cleartext("http", True).severity, "high")
+        self.assertEqual(check_cleartext("http", False).severity, "medium")
+
+    def test_the_local_validator_reads_each_joined_cookie(self):
+        # Caller level: the capture joins two Set-Cookie headers with a newline;
+        # before item 12 the hardened first cookie hid the second's missing Secure.
+        import asyncio
+        from harness.models import Finding
+        from harness.validators.crypto_validator import CryptoValidator
+        finding = Finding(vulnerability_class="Weak Crypto", confidence=0.5, severity="low",
+                          summary="", evidence="", suggested_test="", basis="derived")
+        def verdict(cookies):
+            exchange = HttpExchange(url="http://plane-observe.invalid/", method="GET", response_status=200,
+                                    response_headers={"Set-Cookie": cookies})
+            async def go():  # plain HTTP: no TLS socket; the no-run guard needs a run
+                from harness.run_context import RunContext
+                async with RunContext.create(allowed_hosts=["plane-observe.invalid"]):
+                    return await CryptoValidator(allowed_hosts=["plane-observe.invalid"]).validate(
+                        finding, exchange)
+            return asyncio.run(go()).summary
+        hardened = "a=1; Secure; HttpOnly; SameSite=Lax"
+        self.assertIn("Cookie Attributes", verdict(hardened + "\nb=2; HttpOnly; SameSite=Lax"))
+        self.assertNotIn("Cookie Attributes", verdict(hardened + "\n" + hardened.replace("a=1", "c=3")))
+
+
+class CachePoisoningJudgeTests(unittest.TestCase):
+    """WebCachePoisoningLogic's rules the Python judge lacked, ported."""
+
+    def test_a_cache_hit_indicator_makes_persistence_critical(self):
+        from harness.validators.web_cache_poisoning_validator import judge_unkeyed_header, looks_cached
+        self.assertTrue(looks_cached("HIT", None))
+        self.assertTrue(looks_cached(None, "12"))
+        self.assertFalse(looks_cached("MISS", "0"))
+        self.assertFalse(looks_cached(None, "soon"))
+        self.assertEqual(judge_unkeyed_header("m", True, True, "HIT", None).severity, "critical")
+        self.assertEqual(judge_unkeyed_header("m", True, True, "MISS", None).severity, "high")
+
+    def test_persistence_counts_without_probe_reflection(self):
+        from harness.validators.web_cache_poisoning_validator import judge_unkeyed_header
+        self.assertTrue(judge_unkeyed_header("m", False, True).vulnerable)
+        self.assertFalse(judge_unkeyed_header("m", False, False).vulnerable)  # control
+        self.assertTrue(judge_unkeyed_header("m", True, False).vulnerable)   # reflected only
+
+
+class HeaderInjectionJudgeTests(unittest.TestCase):
+    """HeaderInjectionLogic's rules the Python judge lacked, ported."""
+
+    def judge(self, baseline=False, value=None):
+        from harness.validators.header_injection_validator import judge_header_probe
+        return judge_header_probe("next", "X-Probe", "injected", baseline, value)
+
+    def test_a_baseline_marker_proves_nothing(self):
+        result = self.judge(baseline=True, value="injected")
+        self.assertFalse(result.vulnerable)
+        self.assertFalse(result.checked)
+
+    def test_the_injected_value_is_compared_trimmed(self):
+        self.assertTrue(self.judge(value=" injected ").vulnerable)
+        self.assertFalse(self.judge(value="injected-other").vulnerable)  # control
+        self.assertFalse(self.judge(value=None).vulnerable)               # control
+
+
+class ObservationRouteTests(unittest.TestCase):
+    def setUp(self):
+        from harness.test_pairing_contract import PairingCallerTests
+        fixture = PairingCallerTests("test_health_is_liveness_and_pairing_requires_credential")
+        fixture.setUp()
+        self.addCleanup(fixture.doCleanups)
+        self.server = fixture.server
+        self.client = fixture.client
+        self.client.headers.update(fixture.auth)
+        self.server.orchestrator.validator_registry = SimpleNamespace(active_enabled=False)
+        self.server.orchestrator.config = {"runs": {}}
+
+    def _dispatch(self, plan_id: str) -> str:
+        reply = self.client.post(f"/test-plans/{plan_id}/dispatch", json={"source_exchange_hash": "hash-obs"})
+        self.assertEqual(reply.status_code, 200, reply.text)
+        return reply.json()["dispatch_nonce"]
+
+    def _observe(self, plan_id: str, capability: str, nonce: str, **observation):
+        body = {"dispatch_nonce": nonce, "executor": f"burp:{capability}",
+                "source_exchange_hash": "hash-obs", **observation}
+        return self.client.post(f"/test-plans/{plan_id}/observations", json=body)
+
+    def _run(self, plan_id, capability, finding_class, **observation):
+        store.persist_retry_plan(_plan(plan_id, capability, finding_class))
+        return self._observe(plan_id, capability, self._dispatch(plan_id), **observation)
+
+    # -- csp_clickjacking_validation ------------------------------------------
+    CSP = "csp_clickjacking_validation"
+
+    def _csp(self, plan_id, csp=None, status=200, content_type="text/html; charset=utf-8", xfo=None):
+        return self._run(plan_id, self.CSP, "Clickjacking", csp_clickjacking={
+            "response_status": status, "content_type": content_type,
+            "content_security_policy": csp, "x_frame_options": xfo})
+
+    def test_csp_exposure_is_recorded_as_supported_evidence(self):
+        reply = self._csp("csp-1", csp="frame-ancestors https:")
+        self.assertEqual(reply.status_code, 200, reply.text)
+        body = reply.json()
+        self.assertEqual((body["status"], body["confirmed"], body["accepted"]), ("supported", False, True))
+        self.assertIn("frame-ancestors", body["summary"])
+        self.assertEqual(_runs("csp-1"), [("supported", 0)])
+        self.assertEqual(store.get_test_plan("csp-1")["status"], "supported")
+
+    def test_csp_restrictive_framing_is_rejected(self):
+        body = self._csp("csp-2", csp="frame-ancestors 'self'").json()
+        self.assertEqual((body["status"], body["confirmed"]), ("rejected", False))
+        self.assertEqual(_runs("csp-2"), [("rejected", 0)])
+
+    def test_csp_non_document_is_not_applicable(self):
+        self.assertEqual(self._csp("csp-3", content_type="application/json").json()["status"], "invalid")
+        self.assertEqual(self._csp("csp-4", status=None).json()["status"], "inconclusive")
+
+    # -- info_disclosure_scan ---------------------------------------------------
+    INFO = "info_disclosure_scan"
+
+    def _info(self, plan_id, body, finding_class="Verbose Error"):
+        return self._run(plan_id, self.INFO, finding_class, info_disclosure={
+            "response_status": 500, "response_headers": {"Content-Type": "text/html"},
+            "response_body": body})
+
+    def test_a_stack_trace_is_recorded_as_supported_evidence(self):
+        body = self._info("info-1", "Traceback (most recent call last):\n  boom").json()
+        self.assertEqual((body["status"], body["confirmed"]), ("supported", False))
+        self.assertIn("python_traceback", body["evidence"])
+        self.assertEqual(_runs("info-1"), [("supported", 0)])
+
+    def test_no_trace_on_an_error_claim_is_rejected(self):
+        self.assertEqual(self._info("info-2", "<p>Something went wrong.</p>").json()["status"], "rejected")
+
+    def test_no_trace_on_a_data_exposure_claim_is_inconclusive(self):
+        # Python's rule: a stack-trace scan cannot refute a claim about served data.
+        reply = self._info("info-3", "<p>ok</p>", finding_class="Information Disclosure")
+        self.assertEqual(reply.json()["status"], "inconclusive")
+
+    def test_another_capabilitys_observation_is_refused(self):
+        reply = self._run("info-4", self.INFO, "Verbose Error",
+                          csp_clickjacking={"response_status": 200, "content_type": "text/html"})
+        self.assertEqual((reply.status_code, reply.json()["detail"]["reason"]), (422, "observation_mismatch"))
+
+    # -- crypto_transport_validation ---------------------------------------------
+    CRYPTO = "crypto_transport_validation"
+
+    def _crypto(self, plan_id, **obs):
+        return self._run(plan_id, self.CRYPTO, "Weak Crypto", crypto_transport=obs)
+
+    def test_cleartext_credentials_are_recorded_as_supported_evidence(self):
+        body = self._crypto("crypto-1", scheme="http", request_carries_credentials=True).json()
+        self.assertEqual((body["status"], body["confirmed"]), ("supported", False))
+        self.assertIn("credentials", body["summary"])
+        self.assertEqual(_runs("crypto-1"), [("supported", 0)])
+
+    def test_hardened_https_is_rejected(self):
+        body = self._crypto("crypto-2", scheme="https", strict_transport_security="max-age=31536000",
+                            set_cookies=["s=1; Secure; HttpOnly; SameSite=Strict"]).json()
+        self.assertEqual(body["status"], "rejected")
+        body = self._crypto("crypto-3", scheme="https", strict_transport_security="max-age=31536000",
+                            set_cookies=["s=1; HttpOnly; SameSite=Strict"]).json()
+        self.assertEqual(body["status"], "supported")  # control: one gap is enough
+
+    # -- web_cache_poisoning_detection --------------------------------------------
+    CACHE = "web_cache_poisoning_detection"
+
+    def _cache(self, plan_id, **obs):
+        return self._run(plan_id, self.CACHE, "Web Cache Poisoning",
+                         web_cache_poisoning={"marker": "harness-cache-probe.example", **obs})
+
+    def test_a_persisted_marker_is_a_supported_candidate(self):
+        body = self._cache("cache-1", probe_reflected=True, followup_reflected=True,
+                           followup_cache_status="HIT").json()
+        self.assertEqual((body["status"], body["confirmed"]), ("supported", False))
+        self.assertIn("cache-served", body["summary"])
+        self.assertEqual(_runs("cache-1"), [("supported", 0)])
+
+    def test_no_reflection_is_rejected(self):
+        self.assertEqual(self._cache("cache-2").json()["status"], "rejected")
+
+    def test_no_marker_is_inconclusive(self):
+        reply = self._run("cache-3", self.CACHE, "Web Cache Poisoning", web_cache_poisoning={"marker": ""})
+        self.assertEqual(reply.json()["status"], "inconclusive")
+
+    # -- header_injection_validation ---------------------------------------------
+    HDR = "header_injection_validation"
+
+    def _hdr(self, plan_id, **obs):
+        return self._run(plan_id, self.HDR, "Header Injection", header_injection={
+            "parameter": "next", "marker_header": "X-Harness-Crlf-Test", "marker_value": "injected-12345",
+            "response_received": True, **obs})
+
+    def test_an_injected_header_is_recorded_as_supported_evidence(self):
+        body = self._hdr("hdr-1", response_marker_value="injected-12345").json()
+        self.assertEqual((body["status"], body["confirmed"]), ("supported", False))
+        self.assertEqual(_runs("hdr-1"), [("supported", 0)])
+
+    def test_no_injected_header_is_rejected(self):
+        self.assertEqual(self._hdr("hdr-2").json()["status"], "rejected")
+
+    def test_a_baseline_marker_is_invalid_and_no_response_inconclusive(self):
+        self.assertEqual(self._hdr("hdr-3", baseline_has_marker=True,
+                                   response_marker_value="injected-12345").json()["status"], "invalid")
+        self.assertEqual(self._hdr("hdr-4", response_received=False).json()["status"], "inconclusive")
+
+    def test_a_replayed_observation_is_refused(self):
+        store.persist_retry_plan(_plan("csp-5", self.CSP, "Clickjacking"))
+        nonce = self._dispatch("csp-5")
+        obs = {"csp_clickjacking": {"response_status": 200, "content_type": "text/html"}}
+        self.assertEqual(self._observe("csp-5", self.CSP, nonce, **obs).status_code, 200)
+        reply = self._observe("csp-5", self.CSP, nonce, **obs)
+        self.assertEqual((reply.status_code, reply.json()["detail"]["reason"]), (409, "duplicate_submission"))
+        self.assertEqual(len(_runs("csp-5")), 1)
+
+    def test_a_mismatched_observation_consumes_nothing(self):
+        store.persist_retry_plan(_plan("csp-6", self.CSP, "Clickjacking"))
+        nonce = self._dispatch("csp-6")
+        reply = self._observe("csp-6", self.CSP, nonce)  # no observation at all
+        self.assertEqual((reply.status_code, reply.json()["detail"]["reason"]), (422, "observation_mismatch"))
+        reply = self._observe("csp-6", self.CSP, "not-the-nonce-" + "x" * 30,
+                              csp_clickjacking={"response_status": 200, "content_type": "text/html"})
+        self.assertEqual(reply.json()["detail"]["reason"], "dispatch_nonce_mismatch")
+        self.assertEqual(_runs("csp-6"), [])
+        reply = self._observe("csp-6", self.CSP, nonce,
+                              csp_clickjacking={"response_status": 200, "content_type": "text/html"})
+        self.assertEqual(reply.status_code, 200, reply.text)
+
+    def test_an_unknown_plan_is_a_404(self):
+        reply = self._observe("no-such-plan", self.CSP, "x" * 32, csp_clickjacking={})
+        self.assertEqual((reply.status_code, reply.json()["detail"]["reason"]), (404, "unknown_plan"))
+
+
+if __name__ == "__main__":
+    unittest.main()

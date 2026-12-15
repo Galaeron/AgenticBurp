@@ -289,15 +289,14 @@ class Coordinator:
                 response_headers=str(redacted_resp_headers), response_block=response_block, nonce=nonce)
             from harness.passive_inference import metered_passive_call
             from harness.effort import CallKind
-            from harness.ollama_client import model_stage
-            with model_stage("routing"):
-                result = await metered_passive_call(self.ollama, effort_budget, kind=CallKind.ROUTING,
-                    model=self.model,
-                    system_prompt=self._ROUTING_SYSTEM_PROMPT,
-                    user_prompt=user_prompt,
-                    temperature=self.temperature,
-                    seed=self.seed,
-                )
+            from harness.ollama_client import staged
+            result = await metered_passive_call(staged(self.ollama, "routing"), effort_budget, kind=CallKind.ROUTING,
+                model=self.model,
+                system_prompt=self._ROUTING_SYSTEM_PROMPT,
+                user_prompt=user_prompt,
+                temperature=self.temperature,
+                seed=self.seed,
+            )
             
             data = result.data
             dispatch = [a for a in data.get("dispatch", []) if a in available_agents]
@@ -352,15 +351,14 @@ class Coordinator:
         try:
             from harness.passive_inference import metered_passive_call
             from harness.effort import CallKind
-            from harness.ollama_client import model_stage
-            with model_stage("routing"):
-                result = await metered_passive_call(self.ollama, effort_budget, kind=CallKind.ROUTING,
-                    model=self.cloud_model,
-                    system_prompt=self._ROUTING_SYSTEM_PROMPT,
-                    user_prompt=user_prompt,
-                    temperature=self.temperature,
-                    seed=self.seed,
-                )
+            from harness.ollama_client import staged
+            result = await metered_passive_call(staged(self.ollama, "routing"), effort_budget, kind=CallKind.ROUTING,
+                model=self.cloud_model,
+                system_prompt=self._ROUTING_SYSTEM_PROMPT,
+                user_prompt=user_prompt,
+                temperature=self.temperature,
+                seed=self.seed,
+            )
 
             data = result.data
             dispatch = [a for a in data.get("dispatch", []) if a in available_agents]
@@ -414,15 +412,14 @@ class Coordinator:
             projection=json.dumps(projection.to_prompt_dict(), indent=2))
 
         try:
-            from harness.ollama_client import model_stage
-            with model_stage("respin"):
-                result = await self.ollama.chat_json_metered(
-                    model=self.cloud_model,
-                    system_prompt=self._RESPIN_SYSTEM_PROMPT,
-                    user_prompt=user_prompt,
-                    temperature=self.temperature,
-                    seed=self.seed,
-                )
+            from harness.ollama_client import staged
+            result = await staged(self.ollama, "respin").chat_json_metered(
+                model=self.cloud_model,
+                system_prompt=self._RESPIN_SYSTEM_PROMPT,
+                user_prompt=user_prompt,
+                temperature=self.temperature,
+                seed=self.seed,
+            )
             data = result.data
             new_agents = [
                 a for a in data.get("dispatch", [])

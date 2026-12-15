@@ -29,7 +29,6 @@ order up to each phase's stop time. Config keys are mapped in harness/config.yam
 from __future__ import annotations
 
 import asyncio
-import contextvars
 import functools
 import logging
 import math
@@ -88,9 +87,12 @@ class RunQueue:
                  phase_shares: dict | None = None, reserves: dict | None = None,
                  request_budget: int | None = None, request_reserves: dict | None = None,
                  share_cap_seconds: float | None = None, growth: float = 1.0,
-                 backoff_seconds: float = 0.0):
+                 backoff_seconds: float = 0.0, review_jobs: list | None = None):
         self.deadline = deadline
         self.clock = clock
+        # The review jobs started on this queue; the engagement that owns the queue
+        # passes its own list here and reaps it (reaps_review_overlaps).
+        self.review_jobs: list = review_jobs if review_jobs is not None else []
         self.reserves = {p: max(0.0, float(s)) for p, s in (reserves or {}).items()}
         self.request_budget = request_budget
         self.request_reserves = {p: max(0, int(n)) for p, n in (request_reserves or {}).items()}
@@ -348,7 +350,7 @@ class ReservedBudget:
     transport reads per send: while a phase's reserve is unreleased
     (`RunQueue.request_reserves`), a reservation that would dip into it is denied
     (and counted as denied); `RunQueue.release_requests(phase)` gives it back. With
-    nothing reserved it is a pass-through. Replaces RequestBudget.hold."""
+    nothing reserved it is a pass-through. Replaced the old RequestBudget.hold (deleted)."""
 
     def __init__(self, inner, queue: "RunQueue"):
         import threading
@@ -760,11 +762,6 @@ NOTHING_LEFT = "nothing left to review"
 MODEL_BUSY = "model busy"
 REVIEW_PHASE = "capture review phase"
 
-# The review jobs started under the innermost reaps_review_overlaps call.
-_LIVE: contextvars.ContextVar[list | None] = contextvars.ContextVar(
-    "review_overlaps", default=None)
-
-
 def review_overlap_enabled(config: dict | None) -> bool:
     return bool(((config or {}).get("engagement") or {}).get("review_overlap", True))
 
@@ -808,9 +805,7 @@ class _ReviewJob:
 
     def _launch(self, name: str) -> None:
         self._task = asyncio.create_task(self._run(), name=name)
-        live = _LIVE.get()
-        if live is not None:
-            live.append(self)
+        self.queue.review_jobs.append(self)
 
     async def drain(self, reason: str = DRAIN_REASON) -> None:
         """Stop taking captures; let the one in flight finish (never past the
@@ -1141,16 +1136,18 @@ class IdleReview(_ReviewJob):
 
 
 def reaps_review_overlaps(fn):
-    """Decorate an async engagement so every review job started inside it is
-    cancelled and awaited when it returns, raises or is cancelled."""
+    """Decorate an async engagement taking `review_jobs=`: it is given a fresh list,
+    which it hands to its RunQueue (`queue.review_jobs`), so every review job started
+    on that queue is cancelled and awaited when the engagement returns, raises or is
+    cancelled. A list the caller passes is reaped the same way."""
     @functools.wraps(fn)
     async def wrapper(*args, **kwargs):
-        token = _LIVE.set([])
+        if kwargs.get("review_jobs") is None:
+            kwargs["review_jobs"] = []
+        jobs = kwargs["review_jobs"]
         try:
             return await fn(*args, **kwargs)
         finally:
-            live = _LIVE.get() or []
-            _LIVE.reset(token)
-            for job in live:
+            for job in list(jobs):
                 await job.aclose()
     return wrapper

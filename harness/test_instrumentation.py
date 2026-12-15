@@ -46,7 +46,7 @@ from harness.agents.base_agent import BaseAgent
 from harness.testing_fixtures.fake_model import FakeModel
 from harness.testing_fixtures.fake_transport import FakeTarget
 from harness.models import HttpExchange
-from harness.ollama_client import OllamaClient, model_stage
+from harness.ollama_client import OllamaClient, staged
 from harness.orchestrator import Orchestrator
 
 class _Agent(BaseAgent):
@@ -84,11 +84,9 @@ class _ModelBase(unittest.IsolatedAsyncioTestCase):
 class ModelStageTests(_ModelBase):
     async def _check_stage_sums(self):
         client = self.wire()
-        with model_stage("critique"):
-            await client.chat_json("m", "sys", "user one")
-            await client.chat_json("m", "sys", "user two")
-        with model_stage("xss"):
-            await client.chat_json("m", "sys", "user three")
+        await staged(client, "critique").chat_json("m", "sys", "user one")
+        await staged(client, "critique").chat_json("m", "sys", "user two")
+        await staged(client, "xss").chat_json("m", "sys", "user three")
         stages = client.metrics_snapshot()["stages"]
         self.assertEqual(set(stages), {"critique", "xss"})
         critique, xss = stages["critique"], stages["xss"]
@@ -106,7 +104,7 @@ class ModelStageTests(_ModelBase):
 
     async def test_control_without_stage_bookkeeping_the_sums_fail(self):
         # Patch the new accounting out: every call lands in a throwaway row.
-        with patch.object(OllamaClient, "_stage_row", lambda self: {
+        with patch.object(OllamaClient, "_stage_row", lambda self, label="unlabelled": {
                 **dict.fromkeys(oc._STAGE_COUNT_FIELDS, 0), **dict.fromkeys(oc._STAGE_MS_FIELDS, 0.0),
                 **dict.fromkeys(oc._STAGE_MAX_FIELDS, 0)}):
             with self.assertRaises(AssertionError):
@@ -120,9 +118,8 @@ class ModelStageTests(_ModelBase):
 
     async def test_label_does_not_leak_out_of_the_block(self):
         client = self.wire()
-        with model_stage("planner"):
-            pass
-        await client.chat_json("m", "sys", "user")
+        staged(client, "planner")                 # a labelled view of the client...
+        await client.chat_json("m", "sys", "user")  # ...does not label the client itself
         self.assertEqual(set(client.metrics_snapshot()["stages"]), {"unlabelled"})
 
     async def test_failed_and_retried_calls_are_counted_per_stage(self):
@@ -135,10 +132,9 @@ class ModelStageTests(_ModelBase):
             return httpx.Response(step, text="synthetic")
 
         client = self.wire(wire)
-        with model_stage("critique"):
-            await client.chat_json("m", "sys", "user")             # 500 then ok: one retry
-            with self.assertRaises(oc.OllamaModelNotFoundError):
-                await client.chat_json("m", "sys", "user")          # 404: a failed call
+        await staged(client, "critique").chat_json("m", "sys", "user")             # 500 then ok: one retry
+        with self.assertRaises(oc.OllamaModelNotFoundError):
+            await staged(client, "critique").chat_json("m", "sys", "user")          # 404: a failed call
         row = client.metrics_snapshot()["stages"]["critique"]
         self.assertEqual((row["calls"], row["completed"], row["failed"], row["retried"]), (2, 1, 1, 1))
 
@@ -151,8 +147,7 @@ class ModelStageTests(_ModelBase):
 
         client = self.wire(wire)
         await client.chat_json("m", "sys", "same prompt")
-        with model_stage("critique"):
-            await client.chat_json("m", "sys", "same prompt")
+        await staged(client, "critique").chat_json("m", "sys", "same prompt")
         self.assertEqual(len(bodies), 2)
         self.assertEqual(bodies[0], bodies[1])
 
@@ -169,19 +164,16 @@ class ModelStageTests(_ModelBase):
         await self._check_base_agent_names_its_stage()
 
     async def test_control_base_agent_without_the_label_lands_in_unlabelled(self):
-        with patch("harness.agents.base_agent.model_stage", lambda label: contextlib.nullcontext()):
+        with patch("harness.agents.base_agent.staged", lambda client, label: client):
             with self.assertRaises(AssertionError):
                 await self._check_base_agent_names_its_stage()
 
     async def test_snapshot_delta_reports_only_the_run_share(self):
         client = self.wire()
-        with model_stage("critique"):
-            await client.chat_json("m", "sys", "earlier run")
+        await staged(client, "critique").chat_json("m", "sys", "earlier run")
         before = client.metrics_snapshot()
-        with model_stage("critique"):
-            await client.chat_json("m", "sys", "this run")
-        with model_stage("xss"):
-            await client.chat_json("m", "sys", "this run")
+        await staged(client, "critique").chat_json("m", "sys", "this run")
+        await staged(client, "xss").chat_json("m", "sys", "this run")
         delta = instrumentation.numeric_delta(before, client.metrics_snapshot())
         self.assertEqual(delta["stages"]["critique"]["calls"], 1)
         self.assertEqual(delta["stages"]["xss"]["calls"], 1)

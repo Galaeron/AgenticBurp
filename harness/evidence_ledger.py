@@ -73,6 +73,15 @@ def _code_version() -> str:
     return "unknown"
 
 
+def take_run_snapshot() -> None:
+    """Take the provenance snapshot (git revision + source identity, git
+    subprocesses: 0.3-0.8 s) now. Called once at run start (RunContext.__aenter__,
+    on a worker thread) so the run's first analysis no longer pays for it. Both
+    halves are process-cached, so later runs return at once."""
+    _code_version()
+    process_source_snapshot()
+
+
 @dataclass(frozen=True)
 class Provenance:
     code_version: str = ""
