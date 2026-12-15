@@ -94,9 +94,23 @@ class PassiveBudgetCallerTests(unittest.IsolatedAsyncioTestCase):
         provider = FakeProvider(wait=True)
         manager = manager_for(provider)
         budget = EffortBudget(BudgetMode.HARD, total_tokens=1600)
+        # Each agent reads its notes in a worker thread before it asks for budget,
+        # so wait for the second estimate rather than assume it has arrived.
+        admissions, second_estimate = [], asyncio.Event()
+        real_reserve = budget.reserve
+
+        def recording_reserve(estimated_tokens):
+            allowed = real_reserve(estimated_tokens)
+            admissions.append(allowed[0])
+            if len(admissions) == 2:
+                second_estimate.set()
+            return allowed
+
+        budget.reserve = recording_reserve
         task = asyncio.create_task(self.call_pipeline(manager, budget, provider))
         await provider.started.wait()
-        await asyncio.sleep(0)
+        await asyncio.wait_for(second_estimate.wait(), 10)
+        self.assertEqual(admissions, [True, False], "the second estimate arrived while the first held 1600")
         self.assertEqual(provider.calls, 1)
         self.assertEqual(budget._reserved, 1600)
         provider.finish.set()
