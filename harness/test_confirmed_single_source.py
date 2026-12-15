@@ -36,36 +36,38 @@ class RuleTests(unittest.TestCase):
 
 
 class ValidationResultTests(unittest.TestCase):
-    """D1: ValidationResult carried `status` and `confirmed` as two free fields."""
+    """D1: ValidationResult carried `status` and `confirmed` as two free fields.
+    Slice 4: the flag is no longer a constructor argument at all."""
 
-    def test_confirmed_status_without_the_flag_reads_confirmed(self):
+    def test_confirmed_status_reads_confirmed(self):
         # Before: confirmed defaulted to False, so status "confirmed" alone was a
         # result the coverage cell read as CONFIRMED and the orchestrator as not.
         self.assertTrue(_result("confirmed").confirmed)
         self.assertFalse(_result("not_confirmed").confirmed)
 
-    def test_a_contradicting_flag_is_refused(self):
-        with self.assertRaises(ValueError):
+    def test_the_flag_is_not_a_constructor_argument(self):
+        with self.assertRaises(TypeError):
             _result("not_confirmed", confirmed=True)
-        with self.assertRaises(ValueError):
-            _result("confirmed", confirmed=False)
-        with self.assertRaises(ValueError):
-            ValidationResult("v", "skipped", "x", 0.0, True)  # positional flag
+        with self.assertRaises(TypeError):
+            _result("confirmed", confirmed=True)
+        # The fifth positional argument is the summary now.
+        self.assertEqual(ValidationResult("v", "skipped", "x", 0.0, "why").summary, "why")
 
     def test_the_flag_is_read_only_and_follows_status(self):
-        res = _result("confirmed", confirmed=True)
+        res = _result("confirmed")
         with self.assertRaises(AttributeError):
             res.confirmed = False
         res.confirmed = True  # agreeing write: a no-op
-        demoted = replace(res, status="skipped", confirmed=False)
+        demoted = replace(res, status="skipped")
         self.assertEqual((demoted.status, demoted.confirmed), ("skipped", False))
-        with self.assertRaises(ValueError):
-            replace(res, status="skipped")  # the copied flag would contradict the new status
+        self.assertTrue(replace(demoted, status="confirmed").confirmed)
+        with self.assertRaises(TypeError):
+            replace(res, confirmed=False)  # init=False: never set through replace either
         res.status = "skipped"  # assigning the status re-derives the flag
         self.assertFalse(res.confirmed)
 
     def test_unconfirmed_copy_keeps_no_confirmed_status(self):
-        res = _result("confirmed", confirmed=True)
+        res = _result("confirmed")
         copy = res.unconfirmed_copy()
         self.assertEqual((copy.status, copy.confirmed), ("inconclusive", False))
         self.assertEqual((res.status, res.confirmed), ("confirmed", True), "original untouched")
@@ -80,7 +82,7 @@ class CoveredCopyTests(unittest.TestCase):
 
     def test_covered_copy_of_a_confirmed_result_is_not_confirmed_anywhere(self):
         from harness.execution_registry import ExecutionRegistry, _Stored
-        stored = _Stored(result=_result("confirmed", confirmed=True), case_ref="case-a",
+        stored = _Stored(result=_result("confirmed"), case_ref="case-a",
                          sent_count=3)
         copy = ExecutionRegistry._covered_copy(stored, "case-b")
         self.assertFalse(copy.confirmed)

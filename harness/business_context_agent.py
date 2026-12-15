@@ -188,7 +188,7 @@ def _template_param_names(template: dict | None) -> set[str]:
                 names.update(str(k) for k in data.keys())
             elif isinstance(data, list) and data and isinstance(data[0], dict):
                 names.update(str(k) for k in data[0].keys())
-        except Exception:
+        except ValueError:
             pass
     else:
         # x-www-form-urlencoded or similar: names only.

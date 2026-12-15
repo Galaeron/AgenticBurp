@@ -23,10 +23,10 @@ def _finding_obj(vuln_class="xss"):
                    summary="test", evidence="test", suggested_test="test", basis="derived")
 
 
-def _result(validator_name="test_v", status="confirmed", confirmed=True, confidence=0.9):
+def _result(validator_name="test_v", status="confirmed", confidence=0.9):
     return ValidationResult(
         validator=validator_name, status=status, finding_class="test",
-        confidence=confidence, confirmed=confirmed, summary="cached test result")
+        confidence=confidence, summary="cached test result")
 
 
 class CachedValidateTests(unittest.TestCase):
@@ -172,7 +172,7 @@ class CachedValidateTests(unittest.TestCase):
         validator = MagicMock()
         validator.name = "path_v"
         validator.validate = AsyncMock(
-            return_value=_result("path_v", status="not_confirmed", confirmed=False, confidence=0.0))
+            return_value=_result("path_v", status="not_confirmed", confidence=0.0))
         ex = _exchange()
         f = _finding_obj("path_traversal")
 

@@ -214,7 +214,7 @@ class ReconValidator(Validator):
         if not kinds:
             return ValidationResult(
                 validator=self.name, status="skipped",
-                finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                finding_class=finding.vulnerability_class, confidence=0.0,
                 summary=f"not supported: reconnaissance cannot confirm {finding.vulnerability_class}")
         try:
             # Initialize
@@ -225,7 +225,6 @@ class ReconValidator(Validator):
                     status="error",
                     finding_class=finding.vulnerability_class,
                     confidence=0.0,
-                    confirmed=False,
                     summary=f"Could not determine base URL from {exchange.url}",
                     evidence="",
                     raw_output="",
@@ -275,13 +274,12 @@ class ReconValidator(Validator):
                 status=status,
                 finding_class=finding.vulnerability_class,
                 confidence=confidence,
-                confirmed=confirmed,
                 summary=" | ".join(summary_parts),
                 evidence=evidence,
                 raw_output=self._build_raw_output(recon_result),
             )
             
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"Recon validation error: {e}")
             import traceback
             return ValidationResult(
@@ -289,7 +287,6 @@ class ReconValidator(Validator):
                 status="error",
                 finding_class=finding.vulnerability_class,
                 confidence=0.0,
-                confirmed=False,
                 summary=f"Recon validation failed: {e}",
                 evidence="",
                 raw_output=traceback.format_exc(),
@@ -563,7 +560,7 @@ class ReconValidator(Validator):
                         continue
                     await self._crawl(base_url, link, depth + 1, max_depth, result)
             
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             log.debug(f"Error crawling {url}: {e}")
     
     def _may_follow(self, link: str) -> bool:
@@ -601,7 +598,7 @@ class ReconValidator(Validator):
                     failures.outcome(SendFailures.label(method, url), outcome)
                 return None
             return outcome.to_httpx_response(method, url)
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             if failures is not None:
                 failures.exception(SendFailures.label(method, url), e)
             log.debug(f"Request to {url} failed: {e}")

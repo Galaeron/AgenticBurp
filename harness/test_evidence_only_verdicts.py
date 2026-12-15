@@ -168,7 +168,7 @@ class _ConfirmingSqlmap(SqlmapValidator):
     async def validate(self, finding, exchange):
         return ValidationResult(
             validator=self.name, status="confirmed", finding_class=finding.vulnerability_class,
-            confidence=0.95, confirmed=True, summary="boolean differential",
+            confidence=0.95, summary="boolean differential",
             evidence="true/false responses differed")
 
 
@@ -306,7 +306,7 @@ class ObservedPersistenceTests(_Caller):
             async def forced(self, finding, exchange):
                 return ValidationResult(
                     validator=self.name, status="confirmed",
-                    finding_class=finding.vulnerability_class, confidence=0.9, confirmed=True,
+                    finding_class=finding.vulnerability_class, confidence=0.9,
                     summary="forced confirmation", evidence="forced")
 
             confirming = copy.copy(validator)

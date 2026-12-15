@@ -156,7 +156,7 @@ class OAuthValidator(Validator):
             if not checked:
                 return ValidationResult(
                     validator=self.get_name(), status="skipped",
-                    finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                    finding_class=finding.vulnerability_class, confidence=0.0,
                     summary="This exchange doesn't look like an OAuth/OIDC authorization or token "
                             "request (no recognizable OAuth query parameters) -- nothing to check",
                     evidence="", raw_output=self._build_raw_output(tests),
@@ -182,16 +182,15 @@ class OAuthValidator(Validator):
                 status="confirmed" if vulnerable else "not_confirmed",
                 finding_class=finding.vulnerability_class,
                 confidence=0.75 if vulnerable else 0.2,
-                confirmed=vulnerable,
                 summary=" ".join(summary_parts),
                 evidence=self._build_evidence(checked),
                 raw_output=self._build_raw_output(tests),
             )
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"OAuth validation error: {e}")
             return ValidationResult(
                 validator=self.get_name(), status="error",
-                finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                finding_class=finding.vulnerability_class, confidence=0.0,
                 summary=f"OAuth validation failed: {e}", evidence="", raw_output=str(e),
             )
 
@@ -296,7 +295,7 @@ class OAuthValidator(Validator):
                 raise httpx.TransportError(outcome.error or outcome.outcome)
             response = SimpleNamespace(status_code=outcome.status,
                                        headers=httpx.Headers(outcome.headers))
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             log.debug(f"redirect_uri probe failed: {e}")
             return OAuthTestResult("Redirect URI Validation", True, "low",
                                     "Could not send redirect_uri probe", "", checked=True, vulnerable=False,

@@ -260,7 +260,7 @@ class StoredXssValidator(Validator):
         failed = "; ".join(why for _, why in unsent[:4])
         return ValidationResult(
             self.name, "blocked" if refused and not answered else "inconclusive", "xss",
-            confidence=0.0, confirmed=False,
+            confidence=0.0,
             summary=f"Stored-XSS check incomplete: {len(unsent)} of {len(attempts)} send(s) got no "
                     f"response ({failed}); not a negative result",
             evidence=(f"Planted script-executable payloads via {method} {write_path}{via}; no "
@@ -476,7 +476,7 @@ class StoredXssValidator(Validator):
                 if any(kind != "ok" for kind, _ in attempts):
                     return self._incomplete(attempts, method, action_path, via)
                 return ValidationResult(
-                    self.name, "not_confirmed", "xss", confidence=0.0, confirmed=False,
+                    self.name, "not_confirmed", "xss", confidence=0.0,
                     summary="No stored XSS: planted payloads were not reflected unescaped in an HTML render",
                     evidence=(f"Submitted a fresh CSRF-bound form at {action_path} and re-read the "
                               f"rendered page; the payload never returned unescaped in a text/html response."))
@@ -571,7 +571,7 @@ class StoredXssValidator(Validator):
             return self._incomplete(attempts, method, write_path)
         if not chosen and rejected:
             return ValidationResult(
-                self.name, "inconclusive", "xss", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "xss", confidence=0.0,
                 summary=f"Stored-XSS check incomplete: the server rejected every plant "
                         f"({len(rejected)}); nothing was stored, so this is not a negative result",
                 evidence=(f"Planted script-executable payloads via {method} {write_path}, in "
@@ -583,7 +583,7 @@ class StoredXssValidator(Validator):
             return self._view_unproven(method, write_path, view, note)
         labels = sorted({_view_label(v) for v, _ in viewed})
         return ValidationResult(
-            self.name, "not_confirmed", "xss", confidence=0.0, confirmed=False,
+            self.name, "not_confirmed", "xss", confidence=0.0,
             summary="No stored XSS: planted payloads were not reflected unescaped in an HTML render"
                     + (", nor run by the client views that read the JSON API" if viewed else ""),
             evidence=f"Planted script-executable payloads via {method} and re-read {len(render_urls)} "
@@ -603,7 +603,7 @@ class StoredXssValidator(Validator):
             routes = stored_routes(api_url)
         try:
             views = routes.views_for_api("GET", api_url) if routes is not None else []
-        except Exception:
+        except Exception:  # boundary: no client views: API-only check
             return []
         return [v for v in views
                 if not self.allowed_hosts or scope_lock.host_in_scope(v, self.allowed_hosts)]
@@ -636,7 +636,7 @@ class StoredXssValidator(Validator):
         shown = " (shown by a dialog only)" if note.endswith(_DIALOG_ONLY) else ""
         api_path = urlsplit(api_url).path
         return ValidationResult(
-            self.name, "confirmed", "xss", confidence=0.95, confirmed=True,
+            self.name, "confirmed", "xss", confidence=0.95,
             summary=f"Stored XSS confirmed{shown}: a payload written via {method} {write_path} "
                     f"executed when the client view {_view_label(view)} rendered it from "
                     f"{api_path}.",
@@ -648,7 +648,7 @@ class StoredXssValidator(Validator):
                        note: str) -> ValidationResult:
         where = f"the client view {_view_label(view)}" if view else "a client view"
         return ValidationResult(
-            self.name, "inconclusive", "xss", confidence=0.4, confirmed=False,
+            self.name, "inconclusive", "xss", confidence=0.4,
             summary=f"Stored XSS candidate, not confirmed: a payload written via {method} {write_path} "
                     f"comes back in a JSON response that {where} reads, but execution was not "
                     f"observed.",
@@ -659,7 +659,7 @@ class StoredXssValidator(Validator):
                   via: str = "") -> ValidationResult:
         shown = " (shown by a dialog only)" if note.endswith(_DIALOG_ONLY) else ""
         return ValidationResult(
-            self.name, "confirmed", "xss", confidence=0.95, confirmed=True,
+            self.name, "confirmed", "xss", confidence=0.95,
             summary=f"Stored XSS confirmed{shown}: a payload written via {method} {write_path} "
                     f"executed when {urlsplit(rurl).path} was rendered on an independent read.",
             evidence=(f"Planted {payload!r}{via}; an independent GET of {rurl} returned it intact "
@@ -669,7 +669,7 @@ class StoredXssValidator(Validator):
     def _unproven(self, method: str, write_path: str, payload: str, rurl: str, note: str,
                   via: str = "") -> ValidationResult:
         return ValidationResult(
-            self.name, "inconclusive", "xss", confidence=0.5, confirmed=False,
+            self.name, "inconclusive", "xss", confidence=0.5,
             summary=f"Stored XSS candidate, not confirmed: a payload written via {method} {write_path} "
                     f"comes back unescaped in the HTML of {urlsplit(rurl).path}, but execution was not "
                     f"observed.",
@@ -702,7 +702,7 @@ class StoredXssValidator(Validator):
             if headers:
                 visit_kw["headers"] = headers
             obs = await driver.visit(url, wait_ms=wait_ms, **visit_kw)
-        except Exception as e:
+        except Exception as e:  # boundary: returns 'execution unproven' with the error type
             return None, f"The browser check of {url} failed ({type(e).__name__}); execution unproven."
         if getattr(obs, "load_error", None):
             return None, f"The browser could not load {url} ({obs.load_error}); execution unproven."

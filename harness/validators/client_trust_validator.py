@@ -587,7 +587,7 @@ class ClientTrustValidator(Validator):
                                         self._headers(exchange), _encode(tampered, kind))
                 if resp.status_code >= 400 and refresh_failures:
                     return ValidationResult(
-                        self.name, "inconclusive", "business_logic", confidence=0.0, confirmed=False,
+                        self.name, "inconclusive", "business_logic", confidence=0.0,
                         summary=f"Client-trust check incomplete: the in-session CSRF token could not be "
                                 f"refreshed ({'; '.join(refresh_failures[:3])}), so the rejected write "
                                 f"(HTTP {resp.status_code}) may be the stale token; not a negative result",
@@ -596,7 +596,7 @@ class ClientTrustValidator(Validator):
                                  f"never answered.")
                 if resp.status_code >= 400:
                     return ValidationResult(
-                        self.name, "not_confirmed", "business_logic", confidence=0.0, confirmed=False,
+                        self.name, "not_confirmed", "business_logic", confidence=0.0,
                         summary=f"Tampered {vkey} write rejected (HTTP {resp.status_code}).",
                         evidence=f"POST {exchange.url} with {vkey}={sentinel} → {resp.status_code}.")
 
@@ -618,7 +618,7 @@ class ClientTrustValidator(Validator):
                         continue
         except SafetyGateBlocked as e:
             return ValidationResult(
-                self.name, "blocked", "business_logic", confidence=0.0, confirmed=False,
+                self.name, "blocked", "business_logic", confidence=0.0,
                 summary=f"Client-trust check incomplete: the tampered write was refused by the "
                         f"safety gate ({e.decision.reason}); not a negative result",
                 evidence=f"No tampered {vkey} write reached {exchange.url}.")
@@ -628,7 +628,7 @@ class ClientTrustValidator(Validator):
         for body in pages:
             if wanted[0] in body:  # the $DDD.CC rendering of the sentinel
                 return ValidationResult(
-                    self.name, "confirmed", "business_logic", confidence=0.9, confirmed=True,
+                    self.name, "confirmed", "business_logic", confidence=0.9,
                     summary=(f"Excessive trust in client-side controls confirmed: the server accepted a "
                              f"client-supplied {vkey} and reflected it back on an independent read."),
                     evidence=(f"The captured request set {vkey}={original}; replaying it with "
@@ -639,14 +639,14 @@ class ClientTrustValidator(Validator):
         if refused or errors:
             why = "; ".join(([f"refused by the safety gate ({refused})"] if refused else []) + errors[:3])
             return ValidationResult(
-                self.name, "inconclusive", "business_logic", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "business_logic", confidence=0.0,
                 summary=f"Client-trust check incomplete: {len(targets) - answered} of {len(targets)} "
                         f"read-back(s) got no response ({why}); not a negative result",
                 evidence=f"The write with {vkey}={sentinel} was accepted (HTTP {resp.status_code}); "
                          f"{answered} answered read-back(s) did not show ${wanted[0]}, but a page "
                          f"that never answered cannot show it.")
         return ValidationResult(
-            self.name, "not_confirmed", "business_logic", confidence=0.0, confirmed=False,
+            self.name, "not_confirmed", "business_logic", confidence=0.0,
             summary=f"Server did not reflect the tampered {vkey}; it appears to own the value.",
             evidence=f"Set {vkey}={sentinel} but ${wanted[0]} was not shown on re-read -- the server "
                      f"likely re-derives its own authoritative amount.")
@@ -889,7 +889,7 @@ class ClientTrustValidator(Validator):
 
         def result(status, summary, confidence=0.0, extra="", attack=None):
             return ValidationResult(
-                self.name, status, fc, confidence=confidence, confirmed=status == "confirmed",
+                self.name, status, fc, confidence=confidence,
                 summary=summary + cleanup, evidence=evidence + (" " + extra if extra else "")
             ).with_artifacts(attack=attack.resp if attack is not None else None, **artifacts)
 
@@ -986,6 +986,6 @@ class ClientTrustValidator(Validator):
                     return out
         except SafetyGateBlocked as e:
             failures.append(f"GET {exchange.url}: refused ({e.decision.reason})")
-        except Exception as e:
+        except Exception as e:  # boundary: error recorded in failures
             failures.append(f"GET {exchange.url}: {e.__class__.__name__}")
         return fields

@@ -135,7 +135,7 @@ class CryptoValidator(Validator):
         if not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
             return ValidationResult(
                 validator=self.get_name(), status="skipped",
-                finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                finding_class=finding.vulnerability_class, confidence=0.0,
                 summary=scope_lock.out_of_scope_reason(exchange.url, self.allowed_hosts),
                 evidence="", raw_output="")
         tests: list[CryptoTestResult] = []
@@ -178,16 +178,15 @@ class CryptoValidator(Validator):
                 status="confirmed" if vulnerable else "not_confirmed",
                 finding_class=finding.vulnerability_class,
                 confidence=0.9 if vulnerable else 0.2,
-                confirmed=vulnerable,
                 summary=" ".join(summary_parts),
                 evidence=self._build_evidence(checked),
                 raw_output=self._build_raw_output(tests),
             )
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"Crypto validation error: {e}")
             return ValidationResult(
                 validator=self.get_name(), status="error",
-                finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                finding_class=finding.vulnerability_class, confidence=0.0,
                 summary=f"Crypto validation failed: {e}", evidence="", raw_output=str(e),
             )
 
@@ -208,7 +207,7 @@ class CryptoValidator(Validator):
                 f"Certificate verification failed: {e}",
                 str(e), vulnerable=True,
             )
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             log.debug(f"TLS check failed for {hostname}:{port}: {e}")
             return CryptoTestResult("TLS Configuration", True, "low",
                                      f"Could not establish TLS connection to verify: {e}", "", checked=False,

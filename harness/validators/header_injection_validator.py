@@ -121,7 +121,7 @@ class HeaderInjectionValidator(Validator):
             if "smtp" in finding.vulnerability_class.lower() or "email" in finding.vulnerability_class.lower():
                 return ValidationResult(
                     validator=self.get_name(), status="skipped",
-                    finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                    finding_class=finding.vulnerability_class, confidence=0.0,
                     summary="This validator can only test HTTP response header injection via a live "
                             "request/response cycle -- it has no visibility into an email-sending backend "
                             "to confirm SMTP header injection. Manual confirmation needed (send the probe "
@@ -133,7 +133,7 @@ class HeaderInjectionValidator(Validator):
             if not candidates:
                 return ValidationResult(
                     validator=self.get_name(), status="skipped",
-                    finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                    finding_class=finding.vulnerability_class, confidence=0.0,
                     summary="No query parameters in this exchange to probe for header injection",
                     evidence="", raw_output="[]",
                 )
@@ -152,7 +152,7 @@ class HeaderInjectionValidator(Validator):
                 return ValidationResult(
                     validator=self.get_name(),
                     status="blocked" if refused and not answered else "inconclusive",
-                    finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                    finding_class=finding.vulnerability_class, confidence=0.0,
                     summary=f"Header-injection check incomplete: {len(unsent)} of {len(tests)} "
                             f"probe(s) got no response ({why}); not a negative result",
                     evidence=f"{answered} answered probe(s) showed no injected header, but a probe "
@@ -172,16 +172,15 @@ class HeaderInjectionValidator(Validator):
                 status="confirmed" if vulnerable else "not_confirmed",
                 finding_class=finding.vulnerability_class,
                 confidence=0.9 if vulnerable else 0.2,
-                confirmed=vulnerable,
                 summary=" ".join(summary_parts),
                 evidence=self._build_evidence(tests),
                 raw_output=self._build_raw_output(tests),
             )
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"Header injection validation error: {e}")
             return ValidationResult(
                 validator=self.get_name(), status="error",
-                finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                finding_class=finding.vulnerability_class, confidence=0.0,
                 summary=f"Header injection validation failed: {e}", evidence="", raw_output=str(e),
             )
 
@@ -221,7 +220,7 @@ class HeaderInjectionValidator(Validator):
                                     + (f": {outcome.error})" if outcome.error else ")"))
             response = SimpleNamespace(status_code=outcome.status,
                                        headers=outcome.headers)
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.debug(f"Header injection probe failed for param {param}: {e}")
             return self._unsent(param, "error", e.__class__.__name__)
 

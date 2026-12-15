@@ -35,14 +35,14 @@ _JWT_VALIDATE = "harness.validators.jwt_forge_validator.JwtForgeValidator.valida
 
 def _observation(validator, cls):
     """An informational result: a security.txt was published. Not a vulnerability."""
-    return ValidationResult(validator, "confirmed", cls, confidence=0.9, confirmed=True,
+    return ValidationResult(validator, "confirmed", cls, confidence=0.9,
                             severity="info", observation=True,
                             mechanism_classes=("security_txt",),
                             summary="Observation (not a vulnerability): a security.txt is published")
 
 
 def _confirmed(validator, cls):
-    return ValidationResult(validator, "confirmed", cls, confidence=0.9, confirmed=True,
+    return ValidationResult(validator, "confirmed", cls, confidence=0.9,
                             summary="stub: a forged token was accepted")
 
 

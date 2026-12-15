@@ -63,7 +63,7 @@ def _b64_decodes_to_pickle(value: str) -> bool:
         return False
     try:
         raw = base64.b64decode(v + "===", validate=False)
-    except Exception:
+    except (ValueError, TypeError):
         return False
     return _looks_like_pickle(raw)
 
@@ -225,7 +225,7 @@ class DeserializationOobValidator(Validator):
                 if await collab.wait_for_hit(token, timeout=self.timeout):
                     kind = "os.system(curl)" if shell else "urllib fetch"
                     return ValidationResult(
-                        self.name, "confirmed", "deserialization", confidence=0.95, confirmed=True,
+                        self.name, "confirmed", "deserialization", confidence=0.95,
                         summary=f"Insecure deserialization RCE confirmed: a pickle placed in the {loc} "
                                 f"value {name!r} was deserialised and executed on the server.",
                         evidence=f"Replaced the base64-pickle {loc} {name!r} with a benign beacon "
@@ -241,7 +241,7 @@ class DeserializationOobValidator(Validator):
                       f"waited on without a hit." if timed_out else "")
             return ValidationResult(
                 self.name, "blocked" if refused and not answered else "inconclusive", "deserialization",
-                confidence=0.0, confirmed=False,
+                confidence=0.0,
                 summary=f"Deserialization check incomplete: {unanswered} of {sends} beacon send(s) got "
                         f"no response ({why}); not a negative result",
                 evidence=f"Overwrote {len(sinks)} pickle-shaped sink(s) with a benign beacon payload; "
@@ -251,7 +251,7 @@ class DeserializationOobValidator(Validator):
         if unavailable is not None:
             return unavailable
         return ValidationResult(
-            self.name, "not_confirmed", "deserialization", confidence=0.0, confirmed=False,
+            self.name, "not_confirmed", "deserialization", confidence=0.0,
             summary="No out-of-band callback -- the pickle value does not appear to be deserialised unsafely",
             evidence=f"Overwrote {len(sinks)} pickle-shaped sink(s) with a benign beacon payload; "
                      f"no collaborator hit within the window.")

@@ -282,11 +282,11 @@ class NosqlValidator(Validator):
         self.timeout = timeout
         self.run_context = run_context
 
-    def _result(self, status: str, summary: str, *, confirmed: bool = False,
+    def _result(self, status: str, summary: str, *,
                 confidence: float = 0.0, evidence: str = "") -> ValidationResult:
         return ValidationResult(
             validator=self.name, status=status, finding_class="nosql",
-            confidence=confidence, confirmed=confirmed, summary=summary,
+            confidence=confidence, summary=summary,
             evidence=evidence)
 
     async def _attempt(self, exchange: HttpExchange, user_name: str,
@@ -366,7 +366,7 @@ class NosqlValidator(Validator):
             # per-finding write ceiling cannot pay for one verdict (fail closed).
             try:
                 left, used, ceiling = ctx.gate.mutating_headroom(finding_id, self.name)
-            except Exception:
+            except Exception:  # boundary: fails closed: unknown headroom sends nothing
                 left, used, ceiling = 0, 0, 0
             if left < _SENDS_PER_VERDICT:
                 return self._result(
@@ -430,7 +430,7 @@ class NosqlValidator(Validator):
                     f"({len(ne.body or '')} bytes) twice, while {shown} and the plain string "
                     f"t both answered HTTP {eq.status} ({len(eq.body or '')} bytes)."
                     + widened,
-                    confirmed=True, confidence=0.9,
+                    confidence=0.9,
                     evidence=f"Operator differential on the captured request: a non-matching "
                              f"{control_op} and the literal value agree, $ne differs, and both "
                              f"repeat." + widened)
@@ -461,7 +461,7 @@ class NosqlValidator(Validator):
                     f"the captured value matched {baseline_count} and the plain string t "
                     f"{miss_count} (the backend rejected the equality operators, HTTP "
                     f"{eq.status}).",
-                    confirmed=True, confidence=0.85,
+                    confidence=0.85,
                     evidence="Widened match set on the captured request: an operator value "
                              "matched more objects than the captured value, a plain miss "
                              "matched fewer, and the operator answer repeats.")
@@ -559,7 +559,7 @@ class NosqlValidator(Validator):
                       f"'{neutral_or}' / '{neutral_and}' answered like the captured id "
                       f"(HTTP {base.status}, {len(base.body or '')} bytes).")
             result = self._result(
-                "confirmed", detail, confirmed=True, confidence=0.9 if distinct else 0.8,
+                "confirmed", detail, confidence=0.9 if distinct else 0.8,
                 evidence="Boolean differential on an id-like path segment: equal-length "
                          "true/false JavaScript suffixes split into a wider and an empty "
                          "answer, both repeat, and the neutral suffixes keep the captured "
@@ -605,6 +605,6 @@ class NosqlValidator(Validator):
             return self._result(
                 "confirmed",
                 "MongoDB operator-shaped credentials bypassed authentication and an independent account page read back the administrator identity.",
-                confirmed=True, confidence=0.95,
+                confidence=0.95,
                 evidence="Non-matching regex control stayed unauthenticated; ^admin.*$ plus a password inequality reached an authenticated administrator page.")
         return self._result("not_confirmed", "operator-shaped login did not reach an administrator account page")

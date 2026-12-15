@@ -206,7 +206,7 @@ def extract_value(extractor: Extractor, *, body: str, headers: dict,
         parser = _HiddenParser()
         try:
             parser.feed(body or "")
-        except Exception:
+        except Exception:  # boundary: HTMLParser on hostile markup; no form found
             return None
         return parser.values.get(extractor.expression)
     return None

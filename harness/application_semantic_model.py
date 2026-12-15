@@ -41,7 +41,7 @@ def _normalizer():
     try:
         from harness.engagement import normalize_path
         return normalize_path
-    except Exception:  # pragma: no cover - engagement is always importable in the harness
+    except Exception:  # boundary: import fallback; same normalisation  # pragma: no cover
         def _n(p: str) -> str:
             return (p or "/").split("?", 1)[0].split("#", 1)[0] or "/"
         return _n

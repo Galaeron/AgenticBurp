@@ -98,7 +98,7 @@ class PasswordChangeSessionValidator(Validator):
     def _result(self, status, summary, evidence="", *, confidence=0.0, raw=None, limitation=""):
         return ValidationResult(
             self.name, status, FINDING_CLASS, confidence=confidence,
-            confirmed=status == "confirmed", summary=summary, evidence=evidence,
+            summary=summary, evidence=evidence,
             raw_output=json.dumps(raw) if raw is not None else "", limitation=limitation,
             mechanism_classes=(FINDING_CLASS,) if status == "confirmed" else ())
 

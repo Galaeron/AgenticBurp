@@ -139,7 +139,7 @@ class WebsocketValidator(Validator):
         if not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
             return ValidationResult(
                 validator=self.get_name(), status="skipped",
-                finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                finding_class=finding.vulnerability_class, confidence=0.0,
                 summary=scope_lock.out_of_scope_reason(exchange.url, self.allowed_hosts),
                 evidence="", raw_output="[]")
         try:
@@ -147,7 +147,7 @@ class WebsocketValidator(Validator):
             if ws_url is None:
                 return ValidationResult(
                     validator=self.get_name(), status="skipped",
-                    finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                    finding_class=finding.vulnerability_class, confidence=0.0,
                     summary="This exchange's URL scheme isn't http(s)/ws(s) -- nothing to probe",
                     evidence="", raw_output="[]",
                 )
@@ -164,16 +164,15 @@ class WebsocketValidator(Validator):
                 status="confirmed" if result.vulnerable else ("not_confirmed" if result.checked else "error"),
                 finding_class=finding.vulnerability_class,
                 confidence=0.85 if result.vulnerable else (0.2 if result.checked else 0.0),
-                confirmed=result.vulnerable,
                 summary=summary,
                 evidence=result.evidence,
                 raw_output=self._build_raw_output(tests),
             )
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"WebSocket validation error: {e}")
             return ValidationResult(
                 validator=self.get_name(), status="error",
-                finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                finding_class=finding.vulnerability_class, confidence=0.0,
                 summary=f"WebSocket validation failed: {e}", evidence="", raw_output=str(e),
             )
 
@@ -225,7 +224,7 @@ class WebsocketValidator(Validator):
             sock.sendall(raw_request)
             response = sock.recv(4096).decode(errors="replace")
             sock.close()
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             log.debug(f"WebSocket handshake attempt failed for {ws_url}: {e}")
             return WebsocketTestResult(
                 "CSWSH Handshake Probe", True, "low",

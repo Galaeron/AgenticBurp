@@ -61,7 +61,7 @@ class _JudgingMixin:
         try:
             from harness import run_handoff
             run_handoff.mark_restore(self.run_context, [artifact], ok=bool(made.restored), detail=detail)
-        except Exception:
+        except Exception:  # boundary: logged at debug
             log.debug("write_integrity: mark_restore failed", exc_info=True)
 
     @staticmethod
@@ -313,7 +313,7 @@ class _JudgingMixin:
                     getattr(self.run_context, "config", None) or {}, url,
                     engagement_paths=getattr(self.run_context, "protected_paths", None) or None,
                 ).match(method, url)
-            except Exception:
+            except Exception:  # boundary: logged at debug
                 log.debug("write_integrity: protected routes failed", exc_info=True)
                 hit = None
             if hit is not None:

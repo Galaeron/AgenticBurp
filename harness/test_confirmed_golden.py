@@ -160,7 +160,7 @@ def _record_engagement() -> dict:
     validations = []
     for validator, status, confirmed, control, source in _RESULTS:
         res = ValidationResult(validator, status, "sql injection", confidence=0.5,
-                               confirmed=confirmed, control_outcome=control,
+                               control_outcome=control,
                                evidence_source=source)
         report_json = ValidationReport(validator=res.validator, status=res.status,
                                        finding_class=res.finding_class,

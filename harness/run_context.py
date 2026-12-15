@@ -70,6 +70,7 @@ from harness.run_context_requests import (  # noqa: E402
 from harness.run_context_destination import (  # noqa: E402
     DestinationBlocked, _default_resolver, _is_ip_literal, special_purpose_reason, AddressPins,
     _PinnedBackend, _pinned_backend, _cookieless_jar, _target_client, _address_pins_from_config,
+    _CancelSafeBackend, _CancelSafeStream, _CancelSafeTransport,
 )
 
 # Redirect status codes and the ones that rewrite the method to GET.

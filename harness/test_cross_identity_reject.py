@@ -77,7 +77,7 @@ class _CrossIdentityNotConfirmedValidator:
         return ValidationResult(
             validator="cross_identity", status="not_confirmed",
             finding_class=finding.vulnerability_class,
-            confidence=0.0, confirmed=False,
+            confidence=0.0,
             summary="Every configured other identity and the anon baseline were denied",
             evidence="cross-identity probe: 403 for bob, carol, anon",
             control_outcome="control_held")
@@ -102,7 +102,7 @@ class _CrossIdentityBflaReachedUnprovenValidator:
         return ValidationResult(
             validator="cross_identity", status="not_confirmed",
             finding_class=finding.vulnerability_class,
-            confidence=0.4, confirmed=False,
+            confidence=0.4,
             summary="OBSERVATION (not confirmed): non-privileged identity reached the "
                     "admin-namespaced function, but this leg could not establish it "
                     "returned the same privileged data an admin sees.",
@@ -128,7 +128,7 @@ class _CrossIdentityOwnershipAuthorizedValidator:
         return ValidationResult(
             validator="cross_identity", status="not_confirmed",
             finding_class=finding.vulnerability_class,
-            confidence=0.3, confirmed=False,
+            confidence=0.3,
             summary="OBSERVATION (not confirmed): 1 authorized principal(s) reached the "
                     "resource with explicit ownership/share/public permission; all "
                     "configured principals were still evaluated.",
@@ -151,7 +151,7 @@ class _UnrelatedNonDowngradingValidator:
         return ValidationResult(
             validator="some_other_validator", status="not_confirmed",
             finding_class=finding.vulnerability_class,
-            confidence=0.0, confirmed=False,
+            confidence=0.0,
             summary="Inconclusive", evidence="")
 
 

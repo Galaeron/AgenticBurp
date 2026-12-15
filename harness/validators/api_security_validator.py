@@ -602,7 +602,7 @@ class ApiSecurityValidator(Validator):
         if "versioning" in fc or "inventory" in fc:
             return ValidationResult(
                 validator=self.get_name(), status="skipped",
-                finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                finding_class=finding.vulnerability_class, confidence=0.0,
                 summary="Whether an endpoint looks deprecated or internal is judgment -- not "
                         "mechanically confirmable by resending a request. Needs manual review.",
                 evidence="", raw_output="[]",
@@ -629,7 +629,7 @@ class ApiSecurityValidator(Validator):
             if not tests:
                 return ValidationResult(
                     validator=self.get_name(), status="skipped",
-                    finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                    finding_class=finding.vulnerability_class, confidence=0.0,
                     summary="Neither mass-assignment (needs a JSON POST/PUT/PATCH body) nor "
                             "unbounded-limit (needs a limit/count/page_size-style parameter) "
                             "checks applied to this exchange",
@@ -678,16 +678,15 @@ class ApiSecurityValidator(Validator):
                 status=status,
                 finding_class=finding.vulnerability_class,
                 confidence=confidence,
-                confirmed=vulnerable,
                 summary=" ".join(summary_parts),
                 evidence=self._build_evidence(tests),
                 raw_output=self._build_raw_output(tests),
             )
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"API security validation error: {e}")
             return ValidationResult(
                 validator=self.get_name(), status="error",
-                finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                finding_class=finding.vulnerability_class, confidence=0.0,
                 summary=f"API security validation failed: {e}", evidence="", raw_output=str(e),
             )
 
@@ -709,7 +708,6 @@ class ApiSecurityValidator(Validator):
             proves = ("excessive data exposure", "info_disclosure") + (
                 ("idor",) if other_account else ())
             return ValidationResult(self.get_name(), status, finding.vulnerability_class,
-                                    confirmed=status == "confirmed",
                                     confidence=0.9 if status == "confirmed" else 0.0,
                                     summary=summary, evidence=evidence, limitation=limitation,
                                     mechanism_classes=proves if status == "confirmed" else ())
@@ -854,7 +852,7 @@ class ApiSecurityValidator(Validator):
             found = access_matrix.expectation_for(
                 None, urlparse(exchange.url).netloc, getattr(caller, "role", "") or "",
                 shape[0], shape[1], principal_id=str(caller.id))
-        except Exception:
+        except Exception:  # boundary: logged at debug
             log.debug("access-matrix lookup failed", exc_info=True)
             return None
         return found if found and found.get("answer") == "allowed" else None
@@ -980,14 +978,14 @@ class ApiSecurityValidator(Validator):
         except SafetyGateBlocked as e:
             return _incomplete("Mass Assignment Probe", "blocked",
                                f"Write not sent: refused by the safety gate ({e.decision.reason})")
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.debug(f"Mass assignment probe failed: {e}")
             return _incomplete("Mass Assignment Probe", "error",
                                f"Write got no response: {type(e).__name__}: {e}")
 
         try:
             resp_json = response.json()
-        except Exception:
+        except Exception:  # boundary: non-JSON write response: no field comparison
             resp_json = None
 
         field, value = _MASS_ASSIGNMENT_PROBE_FIELD, jsonlib.dumps(submitted)
@@ -1081,14 +1079,14 @@ class ApiSecurityValidator(Validator):
             got = await client.request("GET", url, headers=headers)
         except SafetyGateBlocked as e:
             return None, f"(GET blocked by safety gate: {e.decision.reason})", False
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             log.debug(f"Mass assignment state read failed: {e}")
             return None, f"(GET {url} failed: {type(e).__name__}: {e})", False
         if not 200 <= got.status_code < 300:
             return None, f"(GET {url} -> status {got.status_code})", True
         try:
             return got.json(), "", True
-        except Exception:
+        except Exception:  # boundary: returns a 'no JSON' note; incomplete, not negative
             return None, f"(GET {url} returned no JSON)", True
 
     async def _probe_unbounded_limit(self, exchange: HttpExchange) -> ApiSecurityTestResult | None:
@@ -1125,13 +1123,13 @@ class ApiSecurityValidator(Validator):
                             headers={"User-Agent": self.user_agent})
                     except SafetyGateBlocked as e:
                         small_note = f"refused by the safety gate ({e.decision.reason})"
-                    except Exception as e:
+                    except Exception as e:  # boundary: the note is reported with the probe
                         small_note = f"{type(e).__name__}: {e}"
         except SafetyGateBlocked as e:
             return _incomplete("Unbounded Limit Probe", "blocked",
                                f"{limit_param}={_HUGE_LIMIT} not sent: refused by the safety gate "
                                f"({e.decision.reason})")
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.debug(f"Unbounded limit probe failed: {e}")
             return _incomplete("Unbounded Limit Probe", "error",
                                f"{limit_param}={_HUGE_LIMIT} got no response: {type(e).__name__}: {e}")

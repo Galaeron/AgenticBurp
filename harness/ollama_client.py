@@ -15,6 +15,7 @@ from harness import circuit_breaker
 from harness import rate_limiter
 from harness import audit_logger
 from harness import model_activity
+from harness import cancel_guard
 
 # ARC-9: parts of this module live in sibling modules; every name stays importable
 # from here. The siblings read this module's names at call time (patches reach them).
@@ -899,8 +900,11 @@ class OllamaClient:
         everything else raises exactly what it always did and is never retried."""
         from harness.security import safe_error_summary
         try:
-            async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-                resp = await client.post(url, json=payload)
+            # A cancel anyio swallowed during the call (harness/cancel_guard.py) is
+            # raised here, not lost or retried as a transport fault.
+            with cancel_guard.keep_cancel():
+                async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+                    resp = await client.post(url, json=payload)
         except httpx.ConnectError as e:
             self.audit_logger.log_llm_error(
                 model=model,

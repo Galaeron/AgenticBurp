@@ -341,7 +341,7 @@ class FileUploadValidator(Validator):
         # and a stored copy may sit behind a fetch-back that never answered.
         if resp.status_code >= 400 and source_failures:
             return ValidationResult(
-                self.name, "inconclusive", "file_upload", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "file_upload", confidence=0.0,
                 summary=f"File-upload check incomplete: the in-session upload form could not be read "
                         f"({'; '.join(source_failures[:3])}), so the rejection (HTTP "
                         f"{resp.status_code}) may be a missing token or field; not a negative result",
@@ -349,7 +349,7 @@ class FileUploadValidator(Validator):
                          f"source page's fresh form fields.")
         if resp.status_code >= 400:
             return ValidationResult(
-                self.name, "not_confirmed", "file_upload", confidence=0.0, confirmed=False,
+                self.name, "not_confirmed", "file_upload", confidence=0.0,
                 summary=f"Upload rejected with status {resp.status_code}.",
                 evidence=f"POST {url} with {filename} (text/html) → {resp.status_code}.")
 
@@ -380,7 +380,7 @@ class FileUploadValidator(Validator):
                     u = _abs(resp_json[key])
                     if u:
                         candidates.append(u)
-        except Exception:
+        except Exception:  # boundary: non-JSON upload response: no URL to follow
             pass
         # Heuristic serving paths: many apps store an upload under a predictable
         # collection (e.g. /files/avatars/<name>) without echoing its URL in the
@@ -414,7 +414,7 @@ class FileUploadValidator(Validator):
         if retrieve is None and (refused or errors):
             why = "; ".join(([f"refused by the safety gate ({refused})"] if refused else []) + errors[:3])
             return ValidationResult(
-                self.name, "inconclusive", "file_upload", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "file_upload", confidence=0.0,
                 summary=f"File-upload check incomplete: {len(ordered) - answered} of {len(ordered)} "
                         f"fetch-back(s) got no response ({why}); not a negative result",
                 evidence=f"Upload succeeded ({resp.status_code}); {answered} answered candidate "
@@ -428,7 +428,7 @@ class FileUploadValidator(Validator):
                 if lead is not None:
                     return lead
             return ValidationResult(
-                self.name, "not_confirmed", "file_upload", confidence=0.3, confirmed=False,
+                self.name, "not_confirmed", "file_upload", confidence=0.3,
                 summary="File accepted but the stored copy was not retrievable with our marker.",
                 evidence=f"Upload succeeded ({resp.status_code}) but none of {len(ordered)} candidate "
                          f"serving URL(s) returned the uploaded marker.")
@@ -446,7 +446,7 @@ class FileUploadValidator(Validator):
                               or ctl.startswith("image/svg")) and "attachment" not in disposition)
             if served_active:
                 return ValidationResult(
-                    self.name, "confirmed", "file_upload", confidence=0.90, confirmed=True,
+                    self.name, "confirmed", "file_upload", confidence=0.90,
                     summary=f"File upload bypass confirmed: .html file stored and served as an active "
                             f"context (content-type: {content_type}).",
                     evidence=f"Uploaded {filename} (text/html) -> stored at {upload_url}. Retrieved and "
@@ -455,7 +455,7 @@ class FileUploadValidator(Validator):
             # the defence (an inert content type or an attachment disposition) was
             # observed on that very copy.
             return ValidationResult(
-                self.name, "not_confirmed", "file_upload", confidence=0.4, confirmed=False,
+                self.name, "not_confirmed", "file_upload", confidence=0.4,
                 control_outcome=CONTROL_HELD,
                 summary=f"OBSERVATION (not confirmed): the .html upload was stored and served, but as "
                         f"content-type {content_type!r}"
@@ -464,7 +464,7 @@ class FileUploadValidator(Validator):
                 evidence=f"Uploaded {filename}; retrieved at {upload_url} served as {content_type!r}.")
 
         return ValidationResult(
-            self.name, "not_confirmed", "file_upload", confidence=0.1, confirmed=False,
+            self.name, "not_confirmed", "file_upload", confidence=0.1,
             summary="Uploaded file retrievable but marker not found — file may have been sanitized.",
             evidence=f"Retrieved {upload_url} but the injected marker was absent.")
 
@@ -576,7 +576,6 @@ class FileUploadValidator(Validator):
                 elif not _accepted(control):
                     return ValidationResult(
                         self.name, "inconclusive", "file_upload", confidence=0.0,
-                        confirmed=False,
                         summary=f"File-upload check incomplete: the .html upload was accepted "
                                 f"(HTTP {resp.status_code}) but a conforming control file "
                                 f"{cname} ({cmime}) was rejected (HTTP {control.status_code}), "
@@ -611,7 +610,7 @@ class FileUploadValidator(Validator):
         controls = ("; ".join(held) + ". ") if held else ""
         extra = ("; ".join(notes) + ". ") if notes else ""
         result = ValidationResult(
-            self.name, "not_confirmed", "file_upload", confidence=0.5, confirmed=False,
+            self.name, "not_confirmed", "file_upload", confidence=0.5,
             summary=f"Lead, not confirmed (owner rule: confirmation needs the stored copy served "
                     f"back): {detail}, a policy the app itself declares ({where}).",
             evidence=f"Declared policy: types {', '.join(tokens) or 'any'}"

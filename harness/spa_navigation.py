@@ -166,7 +166,7 @@ def _budget_spent(budget: Any) -> bool:
     remaining = getattr(budget, "remaining", None)
     try:
         value = remaining() if callable(remaining) else remaining
-    except Exception:
+    except Exception:  # boundary: budget unknown: other crawl bounds still apply
         return False
     return value is not None and value <= 0
 

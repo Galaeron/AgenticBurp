@@ -31,12 +31,12 @@ def _exchange(url="http://127.0.0.1/x?url=http://evil"):
 
 
 def _confirmed(cls="ssrf"):
-    return ValidationResult("fake", "confirmed", cls, confidence=0.95, confirmed=True,
+    return ValidationResult("fake", "confirmed", cls, confidence=0.95,
                             summary="hit", evidence="callback")
 
 
 def _clean(cls="ssrf"):
-    return ValidationResult("fake", "not_confirmed", cls, confidence=0.0, confirmed=False,
+    return ValidationResult("fake", "not_confirmed", cls, confidence=0.0,
                             summary="no hit")
 
 
@@ -93,7 +93,7 @@ class TestCleanNegative(_RunCase, unittest.TestCase):
         self.assertTrue(cap.reproduction_clean_negative)
 
     def test_skipped_probe_is_not_clean_negative(self):
-        skipped = ValidationResult("fake", "skipped", "ssrf", confirmed=False, summary="out of scope")
+        skipped = ValidationResult("fake", "skipped", "ssrf", summary="out of scope")
         v = ScriptedValidator([skipped])
         oracle = Oracle(v, n_required=2, require_negative_control=False)
         cap = run(oracle.run(_finding(), _exchange()))
@@ -102,7 +102,7 @@ class TestCleanNegative(_RunCase, unittest.TestCase):
         self.assertIn("INCONCLUSIVE", cap.reason)
 
     def test_error_probe_is_not_clean_negative(self):
-        err = ValidationResult("fake", "error", "ssrf", confirmed=False, summary="boom")
+        err = ValidationResult("fake", "error", "ssrf", summary="boom")
         v = ScriptedValidator([err])
         oracle = Oracle(v, n_required=2, require_negative_control=False)
         cap = run(oracle.run(_finding(), _exchange()))
@@ -181,7 +181,7 @@ class TestNegativeControl(_RunCase, unittest.TestCase):
     def _assert_inconclusive_control(self, status):
         # A control probe that did not execute to a not_confirmed verdict (skipped/
         # error/blocked) must be INCONCLUSIVE, never a clean negative -- SC-1.
-        benign_result = ValidationResult("fake", status, "ssrf", confirmed=False,
+        benign_result = ValidationResult("fake", status, "ssrf",
                                          summary=f"control {status}")
         v = ScriptedValidator([_confirmed(), _confirmed(), _confirmed()],
                               benign_marker="BENIGN", benign_result=benign_result)

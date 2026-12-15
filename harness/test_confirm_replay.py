@@ -54,14 +54,14 @@ class _ScriptedValidator:
 def _confirmed(name, finding_class="ssrf"):
     return ValidationResult(
         validator=name, status="confirmed", finding_class=finding_class,
-        confidence=0.9, confirmed=True, summary="confirmed on this attempt",
+        confidence=0.9, summary="confirmed on this attempt",
         evidence="observed callback")
 
 
 def _not_confirmed(name, finding_class="ssrf"):
     return ValidationResult(
         validator=name, status="not_confirmed", finding_class=finding_class,
-        confidence=0.2, confirmed=False, summary="did not reproduce",
+        confidence=0.2, summary="did not reproduce",
         evidence="")
 
 

@@ -107,7 +107,7 @@ class ConfirmMixin:
         report: dict = {}
         try:
             markers = await asyncio.to_thread(leg_self_test.run_self_test, report_out=report)
-        except Exception:
+        except Exception:  # boundary: logged
             log.warning(
                 "leg self-test crashed this run -- every confirmable class "
                 "falls back to provisional (fail-safe)", exc_info=True)
@@ -428,7 +428,7 @@ class ConfirmMixin:
             if ok:
                 return pr.proof_id, case.case_id
             log.warning("failed to persist coverage proof for %s: %s", result.validator, reason)
-        except Exception as e:  # proof bookkeeping must never break coverage
+        except Exception as e:  # boundary: proof bookkeeping must never break coverage
             # Surfaced at WARNING, not debug: a confirmed finding whose proof
             # record silently fails to persist is exactly the "confirmation
             # without a proof record" integrity gap the project already tracks,
@@ -473,7 +473,7 @@ class ConfirmMixin:
                 provenance=evidence_ledger.Provenance.capture(
                     config=getattr(self, "config", {})),
                 case_ref=case.case_id)
-        except Exception:
+        except Exception:  # boundary: evidence-ledger bookkeeping; never changes the verdict
             pass
         pr = evidence.ProofRecord.from_validation_result(
             case=case, validator=validator_name, validator_version=validator_version,
@@ -539,7 +539,6 @@ class ConfirmMixin:
             status="not_confirmed",
             finding_class=first.finding_class,
             confidence=first.confidence,
-            confirmed=False,
             summary=summary,
             evidence=first.evidence,
             raw_output=first.raw_output,
@@ -558,7 +557,7 @@ class ConfirmMixin:
             seen = set()
             try:
                 run_context._r11_split_offs = seen
-            except Exception:
+            except Exception:  # boundary: stand-in run object without the slot
                 pass
         held = {(f.confirmed_by_leg, issue_class(f.vulnerability_class))
                 for r in reports for f in r.findings if f.confirmed}
@@ -754,7 +753,7 @@ class ConfirmMixin:
                             provenance=evidence_ledger.Provenance.capture(
                                 config=getattr(self, "config", {})),
                             case_ref=case.case_id)
-                    except Exception:
+                    except Exception:  # boundary: evidence-ledger bookkeeping; never changes the verdict
                         pass
                 for validator in validators:
                     # Applicability must survive validators' plan/validate rechecks.
@@ -824,7 +823,7 @@ class ConfirmMixin:
                     else:
                         log.warning("failed to persist validator error proof: %s", reason)
                         summary = f"proof persistence failed: {reason}"
-                except Exception as e:  # proof bookkeeping must never break analysis
+                except Exception as e:  # boundary: proof bookkeeping must never break analysis
                     log.warning("proof bookkeeping failed for errored validator: %s", e)
                     summary = f"proof persistence failed: {e}"
                 # R06: return the failed attempt on the same path that records it,
@@ -864,7 +863,7 @@ class ConfirmMixin:
                 # relying on this catch after the fact.
                 if result.confirmed and not _fallback_result_binds(result, routed):
                     result = replace(
-                        result, confirmed=False, status="skipped",
+                        result, status="skipped",
                         finding_class=finding.vulnerability_class,
                         summary=(
                             f"{result.validator} confirmed {result.finding_class!r} via the "
@@ -886,7 +885,7 @@ class ConfirmMixin:
                 proved_class = mechanism_class_of(validator, result)
                 split_offs.append((result, validator, finding, proved_class))
                 result = replace(
-                    result, confirmed=False, status="skipped", confidence=0.0,
+                    result, status="skipped", confidence=0.0,
                     finding_class=finding.vulnerability_class,
                     summary=(f"{result.validator} proved {proved_class!r}, not this finding's "
                              f"class {finding.vulnerability_class!r}; filed as its own "
@@ -992,7 +991,7 @@ class ConfirmMixin:
                         summary=f"proof persistence failed: {reason}", evidence=result.evidence,
                         url=getattr(exchange, "url", ""), method=getattr(exchange, "method", ""),
                         parameter=getattr(finding, "parameter_name", ""))
-            except Exception as e:
+            except Exception as e:  # boundary: error outcome recorded
                 log.warning("proof bookkeeping failed for %s: %s", result.validator, e)
                 output[-1] = ValidationReport(
                     validator=result.validator, status="error",

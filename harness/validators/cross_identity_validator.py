@@ -564,7 +564,7 @@ class CrossIdentityValidator(Validator):
             return None
         try:
             probe = await self._probe_identity(url, ident)
-        except Exception:
+        except Exception:  # boundary: no baseline: not a denial (R10)
             return None
         if _not_reached(probe) or identity_compare.similarity(
                 probe.body, against.body) < identity_compare.MATCH_THRESHOLD:
@@ -578,7 +578,7 @@ class CrossIdentityValidator(Validator):
         """The access-control check was refused or never sent (R10). Not a negative:
         no control_outcome, so it is never read as a held control."""
         return ValidationResult(validator=self.name, status="blocked", finding_class=fc,
-                                confidence=0.0, confirmed=False, summary=why, evidence=evidence)
+                                confidence=0.0, summary=why, evidence=evidence)
 
     def _ownership_decision(self, principal, url: str):
         """WL-04 ownership gate: what the declared/observed ownership of the object
@@ -644,7 +644,7 @@ class CrossIdentityValidator(Validator):
             f"accessor is not entitled.")
         return ValidationResult(
             validator=self.name, status="supported", finding_class=fc,
-            confidence=0.55, confirmed=False,
+            confidence=0.55,
             summary=f"LEAD (not confirmed): cross-identity read by {ident.get('name')} matched the "
                     f"source principal's response at {exchange.url} with anonymous denied, but "
                     f"ownership of the {kind} was not declared -- authorized sharing (e.g. a "
@@ -699,7 +699,7 @@ class CrossIdentityValidator(Validator):
             if _PRIVILEGED_ROLE.search(ident.get("role", "") or ""):
                 try:
                     admin_probe = await self._probe_identity(exchange.url, ident)
-                except Exception:
+                except Exception:  # boundary: no baseline: not a denial (R10)
                     admin_probe = None
                 if admin_probe is not None and _not_reached(admin_probe):
                     admin_probe = None   # refused/unsent: no baseline, not a denial (R10)
@@ -722,7 +722,7 @@ class CrossIdentityValidator(Validator):
                 continue  # an admin reaching an admin function is expected, not a bypass
             try:
                 attempt = await self._probe_identity(exchange.url, ident)
-            except Exception as e:
+            except Exception as e:  # boundary: an errored probe is counted as UNKNOWN, not a denial
                 errored += 1       # an errored probe is an UNKNOWN, not a denial
                 last_error = e
                 continue
@@ -750,7 +750,7 @@ class CrossIdentityValidator(Validator):
                     if decision == _pr.AuthzDecision.UNAUTHORIZED:
                         return ValidationResult(
                             validator=self.name, status="confirmed", finding_class=fc,
-                            confidence=0.85, confirmed=True,
+                            confidence=0.85,
                             summary=f"Broken function-level authorization: non-privileged identity "
                                     f"{ident['name']!r} (role {ident.get('role','?')!r}) obtained the same "
                                     f"privileged response an admin sees at {exchange.url} while anonymous was denied.",
@@ -773,7 +773,7 @@ class CrossIdentityValidator(Validator):
         if authorized:
             return ValidationResult(
                 validator=self.name, status="not_confirmed", finding_class=fc,
-                confidence=0.3, confirmed=False,
+                confidence=0.3,
                 summary=f"OBSERVATION (not confirmed): {authorized} principal(s) declared entitled "
                         f"to {exchange.url} reached it; authorized access to the function, not a "
                         f"bypass. All {considered} configured non-privileged principals were evaluated.",
@@ -796,7 +796,7 @@ class CrossIdentityValidator(Validator):
                                   "Supply a lower-privilege identity's session to test BFLA")
         if reached_unproven is not None:
             return ValidationResult(
-                validator=self.name, status="not_confirmed", finding_class=fc, confidence=0.4, confirmed=False,
+                validator=self.name, status="not_confirmed", finding_class=fc, confidence=0.4,
                 summary=f"OBSERVATION (not confirmed): non-privileged identity {reached_unproven['name']!r} "
                         f"reached the admin-namespaced function {exchange.url}, but this leg could not "
                         f"establish it returned the same PRIVILEGED data an admin sees "
@@ -814,7 +814,7 @@ class CrossIdentityValidator(Validator):
             # turning a network/scope failure into a confident clean bill of
             # health against a real BFLA lead. Report inconclusive, never held.
             return ValidationResult(
-                validator=self.name, status="not_confirmed", finding_class=fc, confidence=0.0, confirmed=False,
+                validator=self.name, status="not_confirmed", finding_class=fc, confidence=0.0,
                 summary=f"Function-level authorization test INCONCLUSIVE: {rejects} non-privileged "
                         f"identity/identities were denied, but {errored + unsent} probe(s) "
                         f"({self._incomplete_detail(errored, unsent, unsent_why)}) could not be "
@@ -826,7 +826,7 @@ class CrossIdentityValidator(Validator):
                 control_outcome="inconclusive")
         if rejects == considered:
             return ValidationResult(
-                validator=self.name, status="not_confirmed", finding_class=fc, confidence=0.8, confirmed=False,
+                validator=self.name, status="not_confirmed", finding_class=fc, confidence=0.8,
                 summary="Function-level authorization holds: every non-privileged identity was denied "
                         "this admin-namespaced function (and anonymous too).",
                 evidence=f"{considered} non-privileged identity/identities tested against {exchange.url}; "
@@ -1047,7 +1047,7 @@ class CrossIdentityValidator(Validator):
             after = await send("GET", owner)
         except asyncio.CancelledError:
             cancelled = True
-        except Exception as exc:  # a timeout can follow a committed write
+        except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
             failure = f"probe raised {type(exc).__name__}: {exc}"
         finally:
             # MANDATORY undo check, as the owner, even after an exception or run
@@ -1061,7 +1061,7 @@ class CrossIdentityValidator(Validator):
                 except asyncio.CancelledError:
                     cancelled = True
                     undo, restored, restore_sent = await task
-            except Exception as exc:
+            except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
                 restore_sent = True   # unknown: report it as a failed restore
                 failure += f"; restore raised {type(exc).__name__}: {exc}"
         if restore_sent:
@@ -1126,7 +1126,7 @@ class CrossIdentityValidator(Validator):
         denied = self._ownership_decision(_principal_for(other), exchange.url) == AuthzDecision.UNAUTHORIZED
         return ValidationResult(
             self.name, "confirmed" if denied else "supported", fc,
-            confirmed=denied, confidence=0.9 if denied else 0.4,
+            confidence=0.9 if denied else 0.4,
             summary=(f"Broken object-level write authorization: {_principal_for(other).id!r} "
                      f"{method} persisted on an object declared to another principal; original restored"
                      if denied else
@@ -1152,7 +1152,7 @@ class CrossIdentityValidator(Validator):
         try:
             from harness import run_handoff
             run_handoff.mark_restore(self.run_context, [artifact], ok=restore_ok, detail=detail)
-        except Exception:
+        except Exception:  # boundary: logged at debug
             log.debug("cross_identity: mark_restore failed", exc_info=True)
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
@@ -1207,7 +1207,7 @@ class CrossIdentityValidator(Validator):
                 return self._skip(fc, "run has no explicit anonymous session")
             anon = (await self._probe(exchange.url, {}, anon_ref)
                     if anon_ref is not None else await self._probe(exchange.url, {}))
-        except Exception as e:  # network/scope error -- degrade, never crash the pipeline
+        except Exception as e:  # boundary: network/scope error -- degrade, never crash the pipeline
             return ValidationResult(validator=self.name, status="error", finding_class=fc,
                                     summary=f"anonymous baseline probe failed: {e}")
         if _not_reached(anon):
@@ -1239,7 +1239,7 @@ class CrossIdentityValidator(Validator):
         for ident in idents_distinct[:self.max_identities]:
             try:
                 attempt = await self._probe_identity(exchange.url, ident)
-            except Exception as e:
+            except Exception as e:  # boundary: an errored probe is counted as UNKNOWN, not a denial
                 errored += 1       # an errored probe is an UNKNOWN, not a denial
                 last_error = e
                 continue
@@ -1273,7 +1273,7 @@ class CrossIdentityValidator(Validator):
                         exchange.url, _source_identity(idents, source_sig), attempt)
                     return ValidationResult(
                         validator=self.name, status="confirmed", finding_class=fc,
-                        confidence=ev.confidence, confirmed=True,
+                        confidence=ev.confidence,
                         summary=f"Cross-identity ({ident['name']}): {ev.summary}",
                         evidence=f"{self._ownership_kind(exchange)} ownership of {self._object_ref(exchange.url)!r} does not "
                                  f"entitle {accessor.id!r} to it. {self._ownership_provenance(exchange)}. {ev.detail}"
@@ -1289,7 +1289,7 @@ class CrossIdentityValidator(Validator):
                         source_read = await self._matching_replay(exchange.url, source_ident, attempt)
                         return ValidationResult(
                             validator=self.name, status="confirmed", finding_class=fc,
-                            confidence=ev.confidence, confirmed=True,
+                            confidence=ev.confidence,
                             summary=f"Cross-identity ({source.id}): the captured read by "
                                     f"{source.id!r} returned the protected object that the entitled "
                                     f"principal {accessor.id!r} sees, while anonymous was denied.",
@@ -1322,7 +1322,7 @@ class CrossIdentityValidator(Validator):
         if authorized:
             return ValidationResult(
                 validator=self.name, status="not_confirmed", finding_class=fc,
-                confidence=0.3, confirmed=False,
+                confidence=0.3,
                 summary=f"OBSERVATION (not confirmed): {authorized} authorized principal(s) reached "
                         f"{exchange.url} with explicit ownership/share/public permission; "
                         f"all {considered} configured principals were still evaluated.",
@@ -1338,7 +1338,7 @@ class CrossIdentityValidator(Validator):
             # turning a network/scope failure into a confident clean bill of
             # health against a real IDOR/BOLA lead. Report inconclusive, never held.
             return ValidationResult(
-                validator=self.name, status="not_confirmed", finding_class=fc, confidence=0.0, confirmed=False,
+                validator=self.name, status="not_confirmed", finding_class=fc, confidence=0.0,
                 summary=f"Cross-identity access-control test INCONCLUSIVE: {rejects} identity/identities "
                         f"were denied, but {errored + unsent} probe(s) "
                         f"({self._incomplete_detail(errored, unsent, unsent_why)}) could not be "
@@ -1351,7 +1351,7 @@ class CrossIdentityValidator(Validator):
                 control_outcome="inconclusive")
         if rejects == considered:
             return ValidationResult(
-                validator=self.name, status="not_confirmed", finding_class=fc, confidence=0.8, confirmed=False,
+                validator=self.name, status="not_confirmed", finding_class=fc, confidence=0.8,
                 summary="Access correctly restricted: every configured other identity, and the anonymous "
                         "baseline, were denied this resource -- the single-exchange access-control hypothesis "
                         "is contradicted by an active cross-identity test.",

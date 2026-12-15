@@ -148,7 +148,7 @@ class WebCachePoisoningValidator(Validator):
                 return ValidationResult(
                     validator=self.get_name(),
                     status="blocked" if refused and not answered else "inconclusive",
-                    finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                    finding_class=finding.vulnerability_class, confidence=0.0,
                     summary=f"Web cache poisoning check incomplete: {len(unsent)} of {len(attempts)} "
                             f"send(s) got no response ({failed}); not a negative result",
                     evidence=f"{answered} answered probe(s) showed no unkeyed-input primitive, but a "
@@ -177,19 +177,17 @@ class WebCachePoisoningValidator(Validator):
                 status="not_confirmed",
                 finding_class=finding.vulnerability_class,
                 confidence=0.4 if vulnerable_tests else 0.1,
-                confirmed=False,
                 summary=" ".join(summary_parts),
                 evidence=self._build_evidence(tests),
                 raw_output=self._build_raw_output(tests),
             )
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"Web cache poisoning validation error: {e}")
             return ValidationResult(
                 validator=self.get_name(),
                 status="error",
                 finding_class=finding.vulnerability_class,
                 confidence=0.0,
-                confirmed=False,
                 summary=f"Web cache poisoning validation failed: {e}",
                 evidence="",
                 raw_output=str(e),
@@ -219,7 +217,7 @@ class WebCachePoisoningValidator(Validator):
                 return None
             record(("ok", label))
             return outcome.to_httpx_response(method, url)
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.debug(f"Request failed: {e}")
             record(("error", f"{label}: {e.__class__.__name__}"))
             return None

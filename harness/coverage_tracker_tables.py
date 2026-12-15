@@ -231,7 +231,7 @@ def _principal_of(r) -> str:
             got = pid()
             if got:
                 return str(got)
-        except Exception:
+        except Exception:  # boundary: principal lookup for display only
             pass
     return getattr(r, "role", None) or (r if isinstance(r, str) else str(r))
 

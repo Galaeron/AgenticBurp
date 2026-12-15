@@ -605,7 +605,7 @@ class SqlmapValidator(Validator):
                 return ValidationResult(self.name, "error", finding.vulnerability_class,
                                         summary=f"sqlmap timed out after {self.timeout_seconds}s",
                                         evidence=partial, raw_output=partial, command=cmd)
-            except Exception as exc:
+            except Exception as exc:  # boundary: error outcome recorded
                 from harness import tool_runner
                 if isinstance(exc, tool_runner.ToolCleanupFailed):
                     raise   # never report a clean result while sqlmap may still run
@@ -682,7 +682,7 @@ class SqlmapValidator(Validator):
                 # injectable") and stays not_confirmed below.
                 return ValidationResult(
                     self.name, "inconclusive", finding.vulnerability_class,
-                    confidence=0.0, confirmed=False,
+                    confidence=0.0,
                     summary=f"sqlmap exited {proc.returncode} without its parameter verdict "
                             "-- not a negative result",
                     evidence=verdict_evidence, raw_output=output, command=cmd,
@@ -697,7 +697,6 @@ class SqlmapValidator(Validator):
             return ValidationResult(
                 self.name, "not_confirmed", finding.vulnerability_class,
                 confidence=0.2 if proc.returncode == 0 else 0.0,
-                confirmed=False,
                 summary="sqlmap did not establish SQL injection for the captured request"
                         + (f" ({verdict_lines(output)[-1]})" if verdict else ""),
                 evidence=verdict_evidence, raw_output=output, command=cmd,
@@ -722,7 +721,7 @@ class SqlmapValidator(Validator):
         points = parse_injection_points(output)
         result = ValidationResult(
             self.name, "confirmed", finding.vulnerability_class,
-            confidence=0.98, confirmed=True,
+            confidence=0.98,
             summary="sqlmap independently reported the target as injectable",
             evidence=_points_evidence(points, output), raw_output=output, command=cmd,
             injection_points=tuple(points),
@@ -901,7 +900,7 @@ class SqlmapValidator(Validator):
         except (httpx.HTTPError, ValueError, TypeError):
             return None
         return ValidationResult(
-            self.name, "confirmed", finding.vulnerability_class, confirmed=True, confidence=0.9,
+            self.name, "confirmed", finding.vulnerability_class, confidence=0.9,
             summary=evidence, evidence=evidence,
             command=[f"{technique}-probe {method} {exchange.url} param={label}"],
         ).with_artifacts(baseline=baseline, attack=attack, controls=[control])
@@ -1038,7 +1037,7 @@ class SqlmapValidator(Validator):
                                 TypedRequest("GET", exchange.url, headers=request_headers),
                                 capability="sqlmap_boolean_probe", session_ref=session_ref)
                             tok = _extract_token(page.body or "", csrf) if page.ok else None
-                        except Exception:
+                        except Exception:  # boundary: no CSRF token: sqlmap runs without it
                             tok = None
                         if tok:
                             fresh = _mutate_form_param(probe_body, csrf, tok)
@@ -1088,11 +1087,11 @@ class SqlmapValidator(Validator):
                     # differential is audited against (Ticket 6 proof baseline).
                     # Best effort: a proof send never changes the verdict.
                     baseline = await routed(exchange.url, body)
-                except Exception:
+                except Exception:  # boundary: no baseline: the differential cannot confirm
                     baseline = None
                 return ValidationResult(
                     self.name, "confirmed", finding.vulnerability_class,
-                    confidence=0.85, confirmed=True,
+                    confidence=0.85,
                     summary=f"Boolean-differential probe confirmed SQL injection via the "
                             f"{label} parameter: flipping the injected predicate's truth "
                             f"value (same syntax, true vs. false) changed the response.",
@@ -1122,13 +1121,13 @@ class SqlmapValidator(Validator):
         if error_anomalies:
             return ValidationResult(
                 self.name, "inconclusive", finding.vulnerability_class,
-                confidence=0.3, confirmed=False,
+                confidence=0.3,
                 summary="SQL injection candidate: payloads produced database errors without a "
                         "independent truth-value differential; independent controlled evidence is required",
                 evidence="; ".join(error_anomalies), command=cmd_desc)
         return ValidationResult(
             self.name, "not_confirmed", finding.vulnerability_class,
-            confidence=0.1, confirmed=False,
+            confidence=0.1,
             summary="Boolean-differential probe did not establish SQL injection "
                     f"(no truth-value-dependent response difference observed across "
                     f"{len(attempts)} parameter(s) tested)",

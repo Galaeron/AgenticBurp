@@ -166,7 +166,7 @@ class BusinessFlowValidator(Validator):
         else:
             fc, kind = case_or_fc, _claimed_kind(case_or_fc) or ""
         res = ValidationResult(self.name, status, fc, summary=summary,
-                               confirmed=status == "confirmed", **kw)
+                               **kw)
         if kind:
             res.mechanism_classes = (kind,)
         if status not in ("confirmed", "not_confirmed"):
@@ -264,7 +264,7 @@ class BusinessFlowValidator(Validator):
         try:
             run_handoff.mark_restore(self.run_context, ids, ok=False,
                                      detail="business_flow LEFT IN PLACE: " + " | ".join(case.left))
-        except Exception:
+        except Exception:  # boundary: logged at debug
             log.debug("business_flow: mark_restore failed", exc_info=True)
 
     def _restored(self, outcomes, detail: str) -> None:
@@ -272,7 +272,7 @@ class BusinessFlowValidator(Validator):
         try:
             run_handoff.mark_restore(self.run_context, [getattr(o, "artifact_id", "") for o in outcomes],
                                      ok=True, detail=detail)
-        except Exception:
+        except Exception:  # boundary: logged at debug
             log.debug("business_flow: mark_restore failed", exc_info=True)
 
     # -- the run's captured flow ----------------------------------------------------------

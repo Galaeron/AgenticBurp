@@ -68,7 +68,7 @@ def _code_version() -> str:
                              capture_output=True, text=True, timeout=5, cwd=here)
         if out.returncode == 0 and out.stdout.strip():
             return out.stdout.strip()
-    except Exception:
+    except Exception:  # boundary: provenance: git revision unknown
         pass
     return "unknown"
 
@@ -91,7 +91,7 @@ class Provenance:
             try:
                 from harness import config_schema
                 fp = config_schema.config_fingerprint(config)
-            except Exception:
+            except Exception:  # boundary: provenance: config fingerprint unknown
                 fp = ""
         return cls(code_version=_code_version(), config_fingerprint=fp,
                    model=model, prompt_version=prompt_version,
@@ -752,7 +752,7 @@ def reconstruct_persisted_many(finding_refs: "list[str]", *, engagement_id: str 
     # (correct, just not batched) rather than losing resolvability entirely.
     try:
         shared_conn = store._connect()
-    except Exception:
+    except Exception:  # boundary: falls back to a connection per lookup
         shared_conn = None
 
     def _memoized_resolver(h: str) -> bool:

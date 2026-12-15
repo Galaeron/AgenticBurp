@@ -73,7 +73,7 @@ class _Counting(Validator):
         if self.budget is not None:
             self.budget.reserve(self.sends)
         return ValidationResult(self.name, self.status, "sqli", confidence=0.9,
-                                confirmed=self.confirmed, summary="injectable",
+                                summary="injectable",
                                 evidence="evidence").with_artifacts(
             baseline="art-b", attack="art-a", controls=["art-c"])
 

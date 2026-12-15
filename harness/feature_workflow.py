@@ -335,7 +335,7 @@ def extract_links(html: str, base_url: str) -> list[str]:
     p = _FormParser(base_url)
     try:
         p.feed(html or "")
-    except Exception:
+    except Exception:  # boundary: HTMLParser on hostile markup; mining keeps what it parsed
         pass
     return p.links
 

@@ -191,7 +191,7 @@ class PathTraversalValidator(Validator):
             if gate.classify(method) != ActionRiskTier.MUTATING:
                 return False
             return gate.mutating_headroom(finding_id, self.name)[0] == 0
-        except Exception:
+        except Exception:  # boundary: fails closed: unknown risk tier counts as mutating
             return True
 
     def _write_allowance(self, finding: Finding, method: str) -> int | None:
@@ -207,7 +207,7 @@ class PathTraversalValidator(Validator):
             if gate.classify(method) != ActionRiskTier.MUTATING:
                 return None
             return gate.mutating_headroom(finding_id, self.name)[0]
-        except Exception:
+        except Exception:  # boundary: fails closed: unknown risk tier, no write sent
             return None
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
@@ -322,7 +322,7 @@ class PathTraversalValidator(Validator):
             elif found:
                 where = "path segment" if loc == _PATHSEG else f"{loc} parameter {param!r}"
                 return ValidationResult(
-                    self.name, "confirmed", "path_traversal", confidence=0.95, confirmed=True,
+                    self.name, "confirmed", "path_traversal", confidence=0.95,
                     summary=f"Path traversal confirmed: the {where} read an arbitrary file "
                             f"outside the intended directory.",
                     evidence=f"Injected `{prefix + target}` into the {where}; the response contained "
@@ -336,7 +336,7 @@ class PathTraversalValidator(Validator):
             unanswered = planned - answered - len(unsendable)
             why = "; ".join(([refused] if refused else []) + errors[:3])
             return ValidationResult(
-                self.name, "inconclusive", "path_traversal", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "path_traversal", confidence=0.0,
                 summary=f"Path-traversal check incomplete: {unanswered} of {planned} probe(s) got no "
                         f"response ({why}); not a negative result",
                 evidence=f"{answered} answered probe(s) returned no system-file contents, but a "
@@ -348,14 +348,14 @@ class PathTraversalValidator(Validator):
                         f"baseline already shows, which is not a read the payload caused.")
         if limited and stepped < planned:
             return ValidationResult(
-                self.name, "inconclusive", "path_traversal", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "path_traversal", confidence=0.0,
                 summary=f"Path-traversal check partial: this finding's mutating-request ceiling "
                         f"(R16) left room for {stepped} of {planned} probe(s); not a negative result",
                 evidence=f"{answered} answered probe(s) across {points}, the strongest encodings "
                          f"first, returned no system-file contents.{skipped}",
                 tested_parameters=tested)
         return ValidationResult(
-            self.name, "not_confirmed", "path_traversal", confidence=0.0, confirmed=False,
+            self.name, "not_confirmed", "path_traversal", confidence=0.0,
             summary="No system-file contents returned -- traversal appears blocked or not a file read",
             evidence=f"Tried {len(targets)} injection point(s) ({points}) across {len(_PREFIXES)} traversal "
                      f"encodings; neither /etc/passwd nor win.ini contents appeared.{skipped}"

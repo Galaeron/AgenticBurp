@@ -104,7 +104,7 @@ class CoverageBlockedLegTests(_RunCase, unittest.TestCase):
         from harness.validators.base import ValidationResult
 
         async def make():
-            return ValidationResult("sqlmap", "confirmed", "sqli", confirmed=True)
+            return ValidationResult("sqlmap", "confirmed", "sqli")
         report, _ = self._drive(make)
         self.assertEqual((report["tested"], report["confirmed"]), (1, 1), _brief(report))
 
@@ -252,7 +252,7 @@ class CoverageSharedAuthLegEngagementTests(_RunCase, unittest.TestCase):
             async def _stub(self_, exchange, **_kw):
                 reached.append(name)
                 return ValidationResult("auth_sequence", "not_confirmed", fc, confidence=0.0,
-                                        confirmed=False, summary=f"stub {name} check ran")
+                                        summary=f"stub {name} check ran")
             return _stub
 
         real_pending = CoverageTracker.pending_leg_cells

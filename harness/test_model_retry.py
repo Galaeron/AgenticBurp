@@ -17,6 +17,7 @@ IN-PROCESS and asserts the same check now FAILS.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import unittest
 from pathlib import Path
@@ -27,6 +28,7 @@ import httpx
 import yaml
 
 from harness import active_verification
+from harness import cancel_guard
 from harness import circuit_breaker as cb
 from harness import ollama_client as oc
 from harness import store
@@ -442,8 +444,17 @@ class TransientRetryTests(RetryTestBase):
     async def test_a_cancel_racing_the_failure_blocks_the_retry(self):
         await self._check_pending_cancellation_blocks_the_retry()
 
-    async def test_control_retry_gate_that_ignores_cancellation_is_caught(self):
+    async def test_the_cancel_guard_alone_also_blocks_the_retry(self):
+        # A second line (batch X): the cancel that lands during the call is raised
+        # when the call returns, so even a retry gate that ignored it retries nothing.
         with patch.object(oc, "_cancellation_requested", lambda: False):
+            await self._check_pending_cancellation_blocks_the_retry()
+
+    async def test_control_retry_gate_that_ignores_cancellation_is_caught(self):
+        # cancel_guard (batch X) would also raise this cancel at the end of the call;
+        # switch it off so the control checks the retry gate alone.
+        with patch.object(oc, "_cancellation_requested", lambda: False), \
+                patch.object(cancel_guard, "keep_cancel", contextlib.nullcontext):
             with self.assertRaises(AssertionError):
                 await self._check_pending_cancellation_blocks_the_retry()
 

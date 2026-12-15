@@ -115,7 +115,7 @@ def analyze_tokens(tokens: list[str], *, known_values: list[str] | None = None
                 return True, f"a token embeds a known value {k!r} -- derived, not random"
             try:
                 dec = base64.b64decode(t + "===", validate=False).decode("utf-8", "ignore")
-            except Exception:
+            except (ValueError, TypeError):
                 dec = ""
             if k and k in dec and len(k) >= 3:
                 return True, f"a token base64-decodes to a known value ({k!r}) -- derived, not random"
@@ -217,7 +217,7 @@ class ResetTokenValidator(Validator):
                         tokens.append(tok)
         except SafetyGateBlocked as e:
             return self._skip(f"mutating reset replay not authorized: {e.decision.reason}")
-        except Exception as e:
+        except Exception as e:  # boundary: reported as skipped with the error type, not a negative
             return self._skip(f"reset sampling failed: {e.__class__.__name__}")
 
         if len(tokens) < 2:
@@ -235,7 +235,7 @@ class ResetTokenValidator(Validator):
             # another account -- plus lifetime / single-use / rate-limit context; only
             # then may this emit confirmed=True (and re-add to the gate's LIVE set).
             return ValidationResult(
-                self.name, "not_confirmed", "reset_token", confidence=0.35, confirmed=False,
+                self.name, "not_confirmed", "reset_token", confidence=0.35,
                 summary=f"OBSERVATION (not confirmed): a reset-token predictability pattern was seen "
                         f"-- {reason}. NOT a confirmed weakness: needs a holdout prediction (forge the "
                         f"next token and show it is accepted for another account) to confirm.",
@@ -244,14 +244,14 @@ class ResetTokenValidator(Validator):
         if refused or errors:
             why = "; ".join(([f"refused by the safety gate ({refused})"] if refused else []) + errors[:3])
             return ValidationResult(
-                self.name, "inconclusive", "reset_token", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "reset_token", confidence=0.0,
                 summary=f"Reset-token check incomplete: {self.samples - answered} of {self.samples} "
                         f"sample request(s) got no response ({why}); not a negative result",
                 evidence=f"Sampled {len(tokens)} tokens from {answered} answered request(s); "
                          f"{reason}. A token that was never drawn may be the one that breaks the "
                          f"pattern tests.")
         return ValidationResult(
-            self.name, "not_confirmed", "reset_token", confidence=0.1, confirmed=False,
+            self.name, "not_confirmed", "reset_token", confidence=0.1,
             summary=f"No deterministic reset-token weakness observed: {reason}.",
             evidence=f"Sampled {len(tokens)} tokens; none of the predictability tests "
                      f"(constant / sequential / timestamp / below-floor / known-value-derived) matched.")

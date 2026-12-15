@@ -124,7 +124,6 @@ class VerboseErrorValidator(Validator):
                 status="skipped",
                 finding_class=finding.vulnerability_class,
                 confidence=0.0,
-                confirmed=False,
                 summary=("no_applicable_leg: the verbose-error detector tests stack traces "
                          "and debug output only; this disclosure claim is about the data "
                          "the response serves and was not tested"),
@@ -137,7 +136,6 @@ class VerboseErrorValidator(Validator):
                 status="not_confirmed",
                 finding_class=finding.vulnerability_class,
                 confidence=0.1,
-                confirmed=False,
                 summary="No verbose error patterns detected in response",
                 evidence="",
                 raw_output="",
@@ -156,7 +154,6 @@ class VerboseErrorValidator(Validator):
             status="confirmed",
             finding_class=finding.vulnerability_class,
             confidence=0.95,
-            confirmed=True,
             summary=f"Verbose error/debug info confirmed: {len(matches)} pattern(s) matched",
             evidence=" | ".join(evidence_parts),
             raw_output="\n".join(evidence_parts),

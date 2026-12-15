@@ -100,7 +100,7 @@ class _ConfirmationCache:
         if case_ref is None:
             try:
                 case_ref = self._case_for(getattr(finding_obj, "vulnerability_class", ""), exchange)
-            except Exception:
+            except Exception:  # boundary: case ref bookkeeping; the proof is unbound, the verdict unchanged
                 case_ref = ""
         async def run_it():
             # Answered run-transport sends of this dispatch (batch 02). Kept apart
@@ -143,7 +143,7 @@ class _ConfirmationCache:
             label = getattr(finding_obj, "vulnerability_class", "") or ""
             # A copy, as PASS1's gate makes: the cached original stays as it ran.
             result = dataclasses.replace(
-                result, confirmed=False, status="skipped", confidence=0.0,
+                result, status="skipped", confidence=0.0,
                 summary=(f"{result.validator} proved {proved!r}, not this finding's class "
                          f"{label!r}; not bound to it ({result.summary})"))
         return result
@@ -183,7 +183,7 @@ def _harvest_object_ids(captured, own_ids) -> list[str]:
             url = (ex.url if ex is not None else (cap.get("url") if isinstance(cap, dict) else "")) or ""
             body = (ex.response_body if ex is not None
                     else (cap.get("response_body") if isinstance(cap, dict) else "")) or ""
-        except Exception:
+        except Exception:  # boundary: malformed capture contributes no object ids
             continue
         for k, val in parse_qsl(urlsplit(url).query, keep_blank_values=True):
             if k.lower() in _ID_QUERY_KEYS:

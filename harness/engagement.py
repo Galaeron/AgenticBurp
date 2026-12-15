@@ -33,13 +33,8 @@ import json
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
+from harness.categories import canonicalize as _canon
 from harness.telemetry import record_error
-
-try:
-    from harness.categories import canonicalize as _canon
-except ImportError:  # pragma: no cover - categories is always present in the harness
-    def _canon(x):  # type: ignore
-        return (x or "").lower().strip() or None
 
 _SEV_W = {"critical": 1.0, "high": 0.75, "medium": 0.5, "low": 0.25, "info": 0.1}
 # Presentation assets: nothing in them takes input (is_parameterless_static).
@@ -941,7 +936,7 @@ def needs_human_review(finding_class: str, url: str) -> dict | None:
     try:
         from harness.confirmation_gate import leg_tier
         tier = leg_tier(finding_class)
-    except Exception:  # pragma: no cover - confirmation_gate always importable
+    except Exception:  # boundary: fails closed: unknown tier = no leg  # pragma: no cover
         tier = "none"
     if tier != "none":
         return None  # a leg exists (live or provisional) -> confirmation path owns it

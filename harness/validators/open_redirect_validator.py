@@ -194,7 +194,7 @@ class OpenRedirectValidator(Validator):
         if observations is not None:
             try:
                 add((param, v) for v in observations.redirect_targets(exchange.url, param))
-            except Exception:
+            except Exception:  # boundary: observed targets are optional extra payloads
                 pass
         context = getattr(run, "experiment_context", None)
         captured = (context.get("captured") if isinstance(context, dict) else None) or ()
@@ -279,7 +279,7 @@ class OpenRedirectValidator(Validator):
                 location = ""
                 try:
                     location = resp.headers.get("location", "") or resp.headers.get("Location", "")
-                except Exception:
+                except AttributeError:
                     location = ""
                 if not location:
                     continue
@@ -302,7 +302,7 @@ class OpenRedirectValidator(Validator):
                               f"matches the allowed URL as text, not the parsed host."
                               if shape else "")
                     return ValidationResult(
-                        self.name, "confirmed", "open_redirect", confidence=0.9, confirmed=True,
+                        self.name, "confirmed", "open_redirect", confidence=0.9,
                         summary=f"Open redirect confirmed: the {loc} parameter {param!r} controls the "
                                 f"Location the server redirects to.",
                         evidence=f"Set {param!r} to `{payload}`; the server responded with HTTP "
@@ -317,7 +317,7 @@ class OpenRedirectValidator(Validator):
                                  f"Location: {location}, but {why}.")
         if candidate:
             return ValidationResult(
-                self.name, "inconclusive", "open_redirect", confidence=0.3, confirmed=False,
+                self.name, "inconclusive", "open_redirect", confidence=0.3,
                 summary="Open-redirect candidate (unconfirmed): the parameter reaches the Location "
                         "header, but no redirect to an off-origin host was observed",
                 evidence=candidate + " A browser would not leave the site, so this is not proof of "
@@ -328,14 +328,14 @@ class OpenRedirectValidator(Validator):
             why = "; ".join(([f"refused by the safety gate ({refused})"] if refused else []) + errors[:3])
             return ValidationResult(
                 self.name, "blocked" if refused and not answered else "inconclusive", "open_redirect",
-                confidence=0.0, confirmed=False,
+                confidence=0.0,
                 summary=f"Open-redirect check incomplete: {unanswered} of {sends} send(s) got no "
                         f"response ({why}); not a negative result",
                 evidence=f"Tried {len(targets)} redirect-shaped parameter(s); {answered} answered "
                          f"send(s) carried no Location pointing at the sentinel host, but a send that "
                          f"never reached the target cannot show one.")
         return ValidationResult(
-            self.name, "not_confirmed", "open_redirect", confidence=0.0, confirmed=False,
+            self.name, "not_confirmed", "open_redirect", confidence=0.0,
             summary="No off-origin redirect observed -- the redirect target is not attacker-controlled",
             evidence=f"Tried {len(targets)} parameter(s) "
                      f"({', '.join(repr(p) for _l, p in targets)}); no Location pointed at the sentinel host."

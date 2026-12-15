@@ -54,7 +54,7 @@ def _ex(path: str, method: str = "GET", status=200, body: str = "", req_body: st
 
 def _skip(name: str) -> ValidationResult:
     return ValidationResult(validator=name, status="skipped", finding_class="x",
-                            confidence=0.0, confirmed=False, summary="test stub",
+                            confidence=0.0, summary="test stub",
                             evidence="", raw_output="")
 
 

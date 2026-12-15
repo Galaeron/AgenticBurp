@@ -116,7 +116,7 @@ class SstiValidator(Validator):
             # answer refuses the plant (fail closed).
             try:
                 left, used, ceiling = run.gate.mutating_headroom(finding_id, self.name)
-            except Exception:
+            except Exception:  # boundary: fails closed: refuses with the reason
                 return ("the safety gate's mutating-send accounting cannot be read, so the "
                         "restore cannot be guaranteed")
             if left < 2:
@@ -226,7 +226,7 @@ class SstiValidator(Validator):
                     if unaffordable:
                         return _finish(ValidationResult(
                             self.name, "inconclusive" if answered else "blocked", "ssti",
-                            confidence=0.0, confirmed=False,
+                            confidence=0.0,
                             summary=f"Stored SSTI check NOT completed: {unaffordable}, so the plant "
                                     f"would be written without a guaranteed restore and was refused. "
                                     f"This is not a negative result.",
@@ -246,7 +246,7 @@ class SstiValidator(Validator):
                         # Refused after answered sends (e.g. the mutating ceiling):
                         # the payloads not yet sent are untested, so no negative.
                         return _finish(ValidationResult(
-                            self.name, "inconclusive", "ssti", confidence=0.0, confirmed=False,
+                            self.name, "inconclusive", "ssti", confidence=0.0,
                             summary=f"SSTI check incomplete: {declined}; not a negative result",
                             evidence=f"{answered} answered send(s) showed no evaluated product "
                                      f"before the rest were refused."))
@@ -292,7 +292,7 @@ class SstiValidator(Validator):
                                 not proof_control.ok or evaluated in (proof_control.body or "")):
                             proof_control = None
                     return _finish(ValidationResult(
-                        self.name, "confirmed", "ssti", confidence=0.95, confirmed=True,
+                        self.name, "confirmed", "ssti", confidence=0.95,
                         summary=f"SSTI confirmed: a template expression in the {loc} parameter {param!r} "
                                 f"was evaluated server-side.",
                         evidence=f"Injected `{payload}`; the response contained the evaluated product "
@@ -315,7 +315,6 @@ class SstiValidator(Validator):
                                             f"{f' ({restore[1]})' if restore else ''}.")
                             return _finish(ValidationResult(
                                 self.name, "confirmed", "ssti", confidence=0.95,
-                                confirmed=True,
                                 summary=(f"Stored SSTI confirmed: the {loc} parameter {param!r} "
                                          "was evaluated on a separate rendered page."),
                                 evidence=(f"Baseline `{read_url}` lacked `{_PRODUCT}`; after saving "
@@ -328,13 +327,13 @@ class SstiValidator(Validator):
                 await _restore_original()
         if failed:
             return _finish(ValidationResult(
-                self.name, "inconclusive", "ssti", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "ssti", confidence=0.0,
                 summary=f"SSTI check incomplete: {len(failed)} of {sends} send(s) got no response "
                         f"({'; '.join(dict.fromkeys(failed[:3]))}); not a negative result",
                 evidence=f"{answered} answered send(s) showed no evaluated product, but a send that "
                          f"never reached the target cannot show one."))
         return _finish(ValidationResult(
-            self.name, "not_confirmed", "ssti", confidence=0.0, confirmed=False,
+            self.name, "not_confirmed", "ssti", confidence=0.0,
             summary="No template expression was evaluated -- parameters are reflected literally, if at all",
             evidence=f"Tried {len(targets)} parameter(s) across {len(_SYNTAXES)} engine syntaxes; "
                      f"the arithmetic product never appeared between the nonce boundaries."

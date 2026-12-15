@@ -513,7 +513,7 @@ class _ExecutedSqlmapLeg(Validator):
     finding_classes = {"sqli"}
 
     async def validate(self, finding, exchange):
-        return ValidationResult("sqlmap", "confirmed", "sqli", confidence=0.95, confirmed=True,
+        return ValidationResult("sqlmap", "confirmed", "sqli", confidence=0.95,
                                 summary="sqlmap confirmed injection in id (fixture)",
                                 evidence="Parameter: id (GET) is injectable (fixture)")
 

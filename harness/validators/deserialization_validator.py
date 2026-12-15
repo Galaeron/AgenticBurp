@@ -114,7 +114,7 @@ class DeserializationValidator(Validator):
             if not candidates:
                 return ValidationResult(
                     validator=self.get_name(), status="skipped",
-                    finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                    finding_class=finding.vulnerability_class, confidence=0.0,
                     summary="No cookie, header, or body values in this exchange to fingerprint",
                     evidence="", raw_output="[]",
                 )
@@ -150,17 +150,16 @@ class DeserializationValidator(Validator):
                 validator=self.get_name(),
                 status="not_confirmed",
                 finding_class=finding.vulnerability_class,
-                confidence=0.2 if observed else 0.05,  # observation only -- never a confirmation
-                confirmed=False,
+                confidence=0.2 if observed else 0.05,
                 summary=summary,
                 evidence="; ".join(f"{s}: {f}" for s, f in matches) if matches else "",
                 raw_output=str(matches),
             )
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"Deserialization validation error: {e}")
             return ValidationResult(
                 validator=self.get_name(), status="error",
-                finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                finding_class=finding.vulnerability_class, confidence=0.0,
                 summary=f"Deserialization validation failed: {e}", evidence="", raw_output=str(e),
             )
 
@@ -194,7 +193,7 @@ class DeserializationValidator(Validator):
                 decoded = base64.b64decode(value.strip()[:16] + "====", validate=False)
                 if decoded.startswith(_JAVA_MAGIC):
                     return "java"
-            except Exception:
+            except (ValueError, TypeError):
                 pass
 
         # Raw (non-base64) bytes case -- only reachable if the body/value

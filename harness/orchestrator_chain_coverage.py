@@ -212,7 +212,7 @@ class ChainCoverageMixin:
                     try:
                         leg_case = self._coverage_case(identity=identity, check=check, exchange=ex,
                                                        case_key=case_key, run_context=args.run_context)
-                    except Exception:
+                    except (TypeError, ValueError):
                         leg_case = None
                     leg_finding = legs._as_finding({"vulnerability_class": capability["finding_class"]},
                                                  capability["finding_class"])

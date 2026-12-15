@@ -306,7 +306,7 @@ class DomXssValidator(Validator):
                 # R25: drive the browser AS the captured identity, not anonymously.
                 obs = await driver.visit(url, wait_ms=self.wait_ms,
                                          headers=exchange.request_headers, **visit_kw)
-            except Exception as e:
+            except Exception as e:  # boundary: error recorded in the result's errors
                 errors.append(f"{url[:120]}: {e.__class__.__name__}")
                 continue
             if getattr(obs, "load_error", None):
@@ -338,7 +338,7 @@ class DomXssValidator(Validator):
                 summary, evidence = self._executed(c, how, expected, a, b)
                 return ValidationResult(
                     validator=self.name, status="confirmed", finding_class="dom_xss",
-                    confidence=0.95, confirmed=True, summary=summary, evidence=evidence,
+                    confidence=0.95, summary=summary, evidence=evidence,
                     raw_output=obs.all_text()[:800], tested_parameters=tested)
             note, detail = _unmatched_signal(obs)
             if note and signal is None:
@@ -350,7 +350,7 @@ class DomXssValidator(Validator):
             url, note, detail = signal
             return ValidationResult(
                 validator=self.name, status="inconclusive", finding_class="dom_xss",
-                confidence=0.0, confirmed=False,
+                confidence=0.0,
                 summary=f"DOM-based XSS candidate, not confirmed: {note}",
                 evidence=(f"Tried {n} {what}; neither the console nor a dialog showed the computed "
                           f"product {expected} from a client-side source. Loading {url[:300]}: "
@@ -359,7 +359,7 @@ class DomXssValidator(Validator):
         status = "not_confirmed" if not errors or len(errors) < n else "error"
         return ValidationResult(
             validator=self.name, status=status, finding_class="dom_xss",
-            confidence=0.0, confirmed=False,
+            confidence=0.0,
             summary="No DOM-based script execution observed in a headless browser",
             evidence=(f"Tried {n} {what}; neither the console nor a dialog showed the computed "
                       f"product {expected}."

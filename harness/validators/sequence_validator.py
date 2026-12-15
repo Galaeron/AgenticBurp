@@ -188,7 +188,7 @@ class SequenceValidator(Validator):
         # EFF-1: control_outcome stays "" (unknown) unless the caller observed the
         # defence hold against a reference read (see validate_from_read).
         return ValidationResult(self.name, "not_confirmed", "mass_assignment",
-                                confidence=0.0, confirmed=False, summary=why,
+                                confidence=0.0, summary=why,
                                 control_outcome=control_outcome)
 
     async def _get_json(self, client, url, headers):
@@ -297,7 +297,7 @@ class SequenceValidator(Validator):
 
         if flipped:
             return ValidationResult(
-                self.name, "confirmed", "mass_assignment", confidence=0.9, confirmed=True,
+                self.name, "confirmed", "mass_assignment", confidence=0.9,
                 summary=f"Mass-assignment / privilege escalation confirmed: field(s) {flipped} "
                         f"became privileged after a write and PERSISTED across an independent re-read.",
                 evidence=f"Baseline GET showed {flipped} not privileged; after a {method} with those "
@@ -408,7 +408,7 @@ class SequenceValidator(Validator):
                     failure = f"write not authorized: {e.decision.reason}"
                 except asyncio.CancelledError:
                     cancelled = True
-                except Exception as e:
+                except Exception as e:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
                     failure = f"write raised {type(e).__name__}"
                 finally:
                     if attempted:
@@ -419,7 +419,7 @@ class SequenceValidator(Validator):
                             except asyncio.CancelledError:
                                 cancelled = True
                                 await task
-                        except Exception as e:
+                        except Exception as e:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
                             failure += f"; restore raised {type(e).__name__}"
         except httpx.HTTPError as e:
             if not attempted:
@@ -443,7 +443,7 @@ class SequenceValidator(Validator):
             run_handoff.mark_restore(current_run_context(), ids, ok=restore_ok,
                                      detail=f"sequence restore {'verified' if restore_ok else 'NOT verified'} "
                                             f"on {path}")
-        except Exception:
+        except Exception:  # boundary: handoff bookkeeping; never decides a result
             pass
         if not restore_ok:
             message = (f"RESTORE FAILED: sequence could not write {path} back to its snapshot and "
@@ -452,7 +452,7 @@ class SequenceValidator(Validator):
             if cancelled:
                 raise asyncio.CancelledError(message)
             return ValidationResult(self.name, "error", "mass_assignment", confidence=0.0,
-                                    confirmed=False, summary=message, evidence=evidence)
+                                    summary=message, evidence=evidence)
         if cancelled:
             raise asyncio.CancelledError
         if wrote is None:
@@ -462,7 +462,7 @@ class SequenceValidator(Validator):
                          if _is_priv(stored.get(f), v) and not _is_priv(original.get(f), v))
         if flipped and 200 <= wrote.status_code < 300:
             return ValidationResult(
-                self.name, "confirmed", "mass_assignment", confidence=0.9, confirmed=True,
+                self.name, "confirmed", "mass_assignment", confidence=0.9,
                 summary=f"Mass-assignment / privilege escalation confirmed: field(s) {flipped} of "
                         f"{path} became privileged after a {method} built from the object's own "
                         f"read, and persisted across an independent re-read. Snapshot restored "

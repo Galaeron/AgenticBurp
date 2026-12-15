@@ -137,7 +137,6 @@ class HttpRequestSmugglingValidator(Validator):
                     status="error",
                     finding_class=finding.vulnerability_class,
                     confidence=0.0,
-                    confirmed=False,
                     summary=f"Could not determine base URL from {exchange.url}",
                     evidence="",
                     raw_output="",
@@ -186,13 +185,12 @@ class HttpRequestSmugglingValidator(Validator):
                 status="not_confirmed",
                 finding_class=finding.vulnerability_class,
                 confidence=0.4 if vulnerable else 0.1,
-                confirmed=False,
                 summary=" | ".join(summary_parts),
                 evidence=self._build_evidence(tests),
                 raw_output=self._build_raw_output(tests),
             )
             
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"HRS validation error: {e}")
             import traceback
             return ValidationResult(
@@ -200,7 +198,6 @@ class HttpRequestSmugglingValidator(Validator):
                 status="error",
                 finding_class=finding.vulnerability_class,
                 confidence=0.0,
-                confirmed=False,
                 summary=f"HRS validation failed: {e}",
                 evidence="",
                 raw_output=traceback.format_exc(),
@@ -317,8 +314,10 @@ class HttpRequestSmugglingValidator(Validator):
                 confidence=0.1,
             )
             
-        except Exception as e:
+        except Exception as e:  # boundary: the error makes the verdict incomplete, never "no anomaly"
             log.debug(f"CL.TE test error: {e}")
+            if failures is not None:
+                failures.exception("CL.TE test", e)
             return SmugglingTestResult(
                 test_type="cl_te",
                 vulnerable=False,
@@ -426,8 +425,10 @@ class HttpRequestSmugglingValidator(Validator):
                 confidence=0.1,
             )
             
-        except Exception as e:
+        except Exception as e:  # boundary: the error makes the verdict incomplete, never "no anomaly"
             log.debug(f"TE.CL test error: {e}")
+            if failures is not None:
+                failures.exception("TE.CL test", e)
             return SmugglingTestResult(
                 test_type="te_cl",
                 vulnerable=False,
@@ -521,8 +522,10 @@ class HttpRequestSmugglingValidator(Validator):
                 confidence=0.1,
             )
             
-        except Exception as e:
+        except Exception as e:  # boundary: the error makes the verdict incomplete, never "no anomaly"
             log.debug(f"TE.TE test error: {e}")
+            if failures is not None:
+                failures.exception("TE.TE test", e)
             return SmugglingTestResult(
                 test_type="te_te",
                 vulnerable=False,
@@ -560,7 +563,7 @@ class HttpRequestSmugglingValidator(Validator):
                     failures.outcome(SendFailures.label(method, url), outcome)
                 return None
             return outcome.to_httpx_response(method, url)
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             if failures is not None:
                 failures.exception(SendFailures.label(method, url), e)
             log.debug(f"Request to {url} failed: {e}")

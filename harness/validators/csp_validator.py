@@ -246,12 +246,12 @@ class CspValidator(Validator):
                 fetched.final_url = exchange.url
             for c in supported:
                 results[c] = self._verdict(c, kinds[c], exchange, fetched, source)
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"CSP validation error: {e}")
             for c in supported:
                 results.setdefault(c, ValidationResult(
                     validator=self.get_name(), status="error",
-                    finding_class=c, confidence=0.0, confirmed=False,
+                    finding_class=c, confidence=0.0,
                     summary=f"CSP validation failed: {e}", evidence="", raw_output=str(e)))
         return {c: results[c] for c in classes}
 
@@ -312,7 +312,6 @@ class CspValidator(Validator):
             status="confirmed" if vulnerable else "not_confirmed",
             finding_class=finding_class,
             confidence=0.85 if vulnerable else 0.2,
-            confirmed=vulnerable,
             summary=" ".join(summary_parts),
             evidence=f"{observed} | {self._build_evidence(checked)}",
             raw_output=self._build_raw_output(tests),
@@ -326,7 +325,7 @@ class CspValidator(Validator):
                  summary: str) -> ValidationResult:
         return ValidationResult(
             validator=self.get_name(), status="skipped",
-            finding_class=finding_class, confidence=0.0, confirmed=False,
+            finding_class=finding_class, confidence=0.0,
             summary=summary, evidence=observed, raw_output=self._build_raw_output(tests))
 
     def _observed(self, url: str, fetched: FetchedHeaders, content_type: str,
@@ -381,7 +380,7 @@ class CspValidator(Validator):
             fetched = FetchedHeaders(outcome.headers)
             fetched.status, fetched.final_url = outcome.status, outcome.final_url
             return fetched
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             log.debug(f"Fresh fetch failed: {e}")
             return None
 

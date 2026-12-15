@@ -617,7 +617,7 @@ class _SendingValidator(Validator):
         sent = [await self.run_context.executor().execute(
             TypedRequest("GET", f"{self.origin}/{role}"), capability=self.name)
             for role in ("baseline", "attack", "control")]
-        return ValidationResult(self.name, "confirmed", "xss", confidence=0.9, confirmed=True,
+        return ValidationResult(self.name, "confirmed", "xss", confidence=0.9,
                                 summary="sent").with_artifacts(
             baseline=sent[0], attack=sent[1], controls=[sent[2]])
 
@@ -834,7 +834,7 @@ class _Interleaved(Validator):
         baseline = await self._send(cls, "baseline")
         attack = await self._send(cls, "attack")
         control = await self._send(cls, "control")
-        return ValidationResult(self.name, "confirmed", cls, confidence=0.9, confirmed=True,
+        return ValidationResult(self.name, "confirmed", cls, confidence=0.9,
                                 summary=cls).with_artifacts(
             baseline=baseline, attack=attack, controls=[control])
 

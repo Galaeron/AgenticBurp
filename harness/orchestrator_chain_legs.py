@@ -31,6 +31,13 @@ from harness.orchestrator_review import universal_header_audit
 # `transport_for(run_context, ...)` then reads as "use this run's transport, or a
 # standalone one when it is None".
 from harness.run_context import transport_for
+from harness.telemetry import record_error as _record_error
+
+
+def _leg_failed(error: Exception, exchange) -> None:
+    """A confirmation leg raised: count and log it for this run. The finding stays
+    unconfirmed and no verdict changes."""
+    _record_error("chain_leg", error, detail=exchange.url)
 
 
 # The engagement legs a declared label routes to (validators/routing.py), by factory
@@ -142,7 +149,7 @@ class ChainLegsMixin:
         if not (args.stop_on_confirm and args.objective_class):
             try:
                 await universal_header_audit(self, disc.state, legs._all_captured, run_context=args.run_context)
-            except Exception as e:
+            except Exception as e:  # boundary: error recorded in the result's errors
                 log.warning("investigate_engagement: universal header audit failed: %s", e)
                 disc._errors.append({"phase": "universal_header_audit", "error": f"{type(e).__name__}: {e}"})
                 from harness import telemetry
@@ -174,7 +181,7 @@ class ChainLegsMixin:
                     executed = await engagement_builder.execute_declared_workflows(
                         declarations, args.run_context)
                     legs.workflow_results = [r.to_dict() for r in executed]
-                except Exception as e:
+                except Exception as e:  # boundary: error recorded in the result's errors
                     disc._errors.append({"phase": "declared_workflows",
                                        "error": f"{type(e).__name__}: {e}"})
         for r in args.roles:
@@ -285,7 +292,7 @@ class ChainLegsMixin:
                     parameter_location=location, parameter_name=name)
                 await asyncio.to_thread(store.bind_confirmation_proof, exchange, proven,
                                         validator_name, **binding)
-            except Exception as e:  # bookkeeping never sinks the graph loop
+            except Exception as e:  # boundary: bookkeeping never sinks the graph loop
                 log.debug("r5: binding %s proof to stored findings failed on %s: %s",
                           validator_name, exchange.url, e)
         legs._bind_stored = _bind_stored
@@ -360,7 +367,7 @@ class ChainLegsMixin:
                     else:
                         log.debug("RB-4: engagement-path proof persistence failed for "
                                  "%s leg on %s: %s", validator_name, exchange.url, reason)
-                except Exception as e:
+                except Exception as e:  # boundary: logged at debug
                     log.debug("RB-4: engagement-path proof bookkeeping failed for "
                              "%s leg on %s: %s", leg, exchange.url, e)
 
@@ -463,7 +470,7 @@ class ChainLegsMixin:
                                 validator="missing_auth_probe",
                                 status="confirmed" if proof.confirmed else "inconclusive",
                                 finding_class="missing_authentication",
-                                confidence=proof.confidence, confirmed=bool(proof.confirmed),
+                                confidence=proof.confidence,
                                 summary=proof.summary + why, evidence=proof.evidence + why),
                             "missing-auth", 0.85, exchange)
                         if proof.confirmed and declared is not None:
@@ -477,16 +484,16 @@ class ChainLegsMixin:
                             if _hint and _hint not in _previous:
                                 finding["suggested_test"] = (
                                     f"{_hint}\n\n{_previous}" if _previous else _hint)
-                except Exception:
-                    return
+                except Exception as _leg_error:  # boundary: the leg error is recorded; the finding stays unconfirmed
+                    return _leg_failed(_leg_error, exchange)
             elif _leg == WRITE_INTEGRITY:
                 # Before access control: "cross_identity_write" and friends are
                 # creates this leg reads back and deletes, not object reads.
                 try:
                     await _apply(finding, await legs._cached_validate(val._wi, _as_finding(finding, "write_integrity"), exchange, routed_class="write_integrity"),
                            "write-integrity", 0.9, exchange)
-                except Exception:
-                    return
+                except Exception as _leg_error:  # boundary: the leg error is recorded; the finding stays unconfirmed
+                    return _leg_failed(_leg_error, exchange)
             elif _leg == ACCESS_CONTROL:
                 _gap = _access_control_shape_gap(exchange, val._xval)
                 if _gap:
@@ -510,8 +517,8 @@ class ChainLegsMixin:
                         if not out.ok:
                             return
                         exchange.response_status, exchange.response_body = out.status, (out.body or "")
-                    except Exception:
-                        return
+                    except Exception as _leg_error:  # boundary: the leg error is recorded; the finding stays unconfirmed
+                        return _leg_failed(_leg_error, exchange)
                     finally:
                         if _owned is not None:
                             await _owned.aclose()
@@ -524,8 +531,8 @@ class ChainLegsMixin:
                     # and keeps only any manual-verification guidance it carries.
                     if not finding.get("confirmed"):
                         await _apply(finding, await legs._cached_validate(val._idor_read, _as_finding(finding, "idor"), exchange, routed_class="idor"), "idor-read", 0.75, exchange)
-                except Exception:
-                    return
+                except Exception as _leg_error:  # boundary: the leg error is recorded; the finding stays unconfirmed
+                    return _leg_failed(_leg_error, exchange)
             elif _leg == "auth_sequence":
                 # Only an ACCOUNT enumeration is this leg's ("Broken Object/Resource
                 # Enumeration" is not), and only on a captured credential write.
@@ -536,8 +543,8 @@ class ChainLegsMixin:
                 try:
                     await _apply(finding, await legs._cached_validate(val._auth, _as_finding(finding, low or "broken_authentication"), exchange, routed_class=low or "broken_authentication"),
                            "auth-sequence", 0.85, exchange)
-                except Exception:
-                    return
+                except Exception as _leg_error:  # boundary: the leg error is recorded; the finding stays unconfirmed
+                    return _leg_failed(_leg_error, exchange)
             elif _leg != NO_LEG:
                 attr, routed, leg_label, floor = ENGAGEMENT_LEGS[_leg]
                 try:
@@ -549,8 +556,8 @@ class ChainLegsMixin:
                     if (_leg == "browser_xss" and not finding.get("confirmed")
                             and _method in ("POST", "PUT", "PATCH")):
                         await _apply(finding, await legs._cached_validate(val._sxss, _as_finding(finding, "xss"), exchange, routed_class="xss"), "stored-xss", 0.9, exchange)
-                except Exception:
-                    return
+                except Exception as _leg_error:  # boundary: the leg error is recorded; the finding stays unconfirmed
+                    return _leg_failed(_leg_error, exchange)
             else:
                 # r5: "Information Disclosure", "Exposed ... Data" on a non-admin
                 # read: no engagement leg tests the class. Say so; never a negative.
