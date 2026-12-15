@@ -235,13 +235,10 @@ def _isolated_store():
 def _test_config(runner, *, quarantine_leads=True, **overrides):
     cfg = runner.build_eval_config(fail_open_mode="curated", quarantine_leads=quarantine_leads, **overrides)
     # Determinism / offline-safety knobs beyond RB-8's own three injected
-    # measurement knobs -- same reasoning as test_pipeline_gate.py's
-    # _gate_config(): no critique pass (a second, differently-shaped
-    # chat_json call the canned stub doesn't model), no cloud coordinator,
-    # no network-touching advisory/registry/KEV lookups. validators.active_
-    # enabled stays at config.yaml's committed default (False) unless the
-    # caller explicitly asked for cross_identity_reject.
-    cfg["critique"]["enabled"] = False
+    # measurement knobs, as in test_pipeline_gate.py's _gate_config(): no
+    # cloud coordinator, no network-touching advisory/registry/KEV lookups.
+    # validators.active_enabled stays at config.yaml's committed default
+    # (False) unless the caller explicitly asked for cross_identity_reject.
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
     for k in ("autonomous_discovery", "github_advisories", "kev_check", "package_registry_checks"):
         cfg.setdefault(k, {})["enabled"] = False
