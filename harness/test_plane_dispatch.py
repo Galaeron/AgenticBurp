@@ -219,6 +219,11 @@ class PlaneDispatchRouteTests(unittest.TestCase):
         seen["binding_mismatch"] += (self._submit(nonce=nonce, source_exchange_hash="hash-other"),)
         seen["executor_mismatch"] = (self._submit(nonce=nonce, executor="burp:sql_injection_validation"),)
         seen["confirmed_status_invalid"] = (self._submit(nonce=nonce, status="supported", confirmed=True),)
+        # Item 12: plane-plan-1's capability posts no observation (it is not migrated).
+        seen["observation_mismatch"] = (self.client.post(
+            "/test-plans/plane-plan-1/observations",
+            json={"dispatch_nonce": nonce, "executor": "burp:reflection_context_validation",
+                  "source_exchange_hash": "hash-plane", "csp_clickjacking": {"response_status": 200}}),)
         store.persist_retry_plan(_plan("csp-plan", capability="csp_clickjacking_validation"))
         seen["capability_cannot_confirm"] = (self._submit(
             plan_id="csp-plan", nonce=self._nonce("csp-plan"), status="confirmed",
@@ -232,7 +237,7 @@ class PlaneDispatchRouteTests(unittest.TestCase):
         "unknown_plan": 404, "not_dispatched": 409, "dispatch_nonce_mismatch": 409,
         "duplicate_submission": 409, "plan_terminal": 409, "dispatch_nonce_required": 422,
         "wrong_execution_plane": 422, "binding_mismatch": 422, "executor_mismatch": 422,
-        "capability_cannot_confirm": 422, "confirmed_status_invalid": 422,
+        "capability_cannot_confirm": 422, "confirmed_status_invalid": 422, "observation_mismatch": 422,
     }
 
     def _check_refusal_statuses(self, seen):

@@ -63,6 +63,9 @@ class ApiContractDriftTest {
         SCHEMA_OF.put(AnalysisModels.ActivityEvent.class, "ActivityEvent");
         SCHEMA_OF.put(AnalysisModels.ActivitySnapshot.class, "ActivitySnapshot");
         SCHEMA_OF.put(AnalysisModels.ToolRec.class, "ToolRecommendation");
+        SCHEMA_OF.put(AnalysisModels.ObservationSubmission.class, "PlaneObservationSubmission");
+        SCHEMA_OF.put(AnalysisModels.CspClickjackingObservation.class, "CspClickjackingObservation");
+        SCHEMA_OF.put(AnalysisModels.ObservationVerdict.class, "ObservationVerdict");
     }
 
     /** The classes the extension serializes and sends to the server. */
@@ -70,7 +73,8 @@ class ApiContractDriftTest {
             AnalysisModels.HttpExchange.class, AnalysisModels.AnalysisRequest.class,
             AnalysisModels.ValidationSubmission.class, AnalysisModels.UrlEstimateItem.class,
             AnalysisModels.EstimateRequest.class, AnalysisModels.PrioritizeRequestItem.class,
-            AnalysisModels.PrioritizeRequest.class, AnalysisModels.SelectModelRequest.class);
+            AnalysisModels.PrioritizeRequest.class, AnalysisModels.SelectModelRequest.class,
+            AnalysisModels.ObservationSubmission.class, AnalysisModels.CspClickjackingObservation.class);
 
     /** Wire classes with no schema: ErrorBody reads the {"error": ...} body of a 500. */
     static final Set<Class<?>> NOT_IN_CONTRACT = Set.of(AnalysisModels.ErrorBody.class);

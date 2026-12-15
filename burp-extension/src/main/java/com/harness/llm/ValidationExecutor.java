@@ -13,7 +13,6 @@ import burp.api.montoya.http.message.requests.HttpRequest;
 import com.harness.llm.logic.CommandInjectionTimingLogic;
 import com.harness.llm.logic.CorsMisconfigLogic;
 import com.harness.llm.logic.CryptoTransportLogic;
-import com.harness.llm.logic.CspClickjackingLogic;
 import com.harness.llm.logic.CsrfLogic;
 import com.harness.llm.logic.DeserializationFormatLogic;
 import com.harness.llm.logic.NoSqlInjectionLogic;
@@ -45,6 +44,9 @@ import com.harness.llm.logic.XssPayloadLogic;
 import com.harness.llm.logic.XxeCollaboratorLogic;
 import com.harness.llm.model.AnalysisModels.TestPlan;
 import com.harness.llm.model.AnalysisModels.ValidationSubmission;
+import com.harness.llm.model.AnalysisModels.CspClickjackingObservation;
+import com.harness.llm.model.AnalysisModels.ObservationSubmission;
+import com.harness.llm.model.AnalysisModels.ObservationVerdict;
 
 import javax.swing.*;
 import java.net.URI;
@@ -842,20 +844,22 @@ public final class ValidationExecutor {
     private void statusFor(TestPlan p,HttpRequestResponse s,String st,double conf,boolean confirmed,String summary,String evidence){ Outcome o=new Outcome(); o.status=st; o.detail=summary; outcomes.put(p.id,o); submit(p,s,st,conf,confirmed,summary,evidence); }
 
     // ---------------------------------------------------------------
-    // csp_clickjacking_validation -- passive, no new request. Classifies
-    // the response Burp already captured; see CspClickjackingLogic.
+    // csp_clickjacking_validation -- passive, no new request. Posts the
+    // captured response's framing headers; the harness judges them (item 12).
     // ---------------------------------------------------------------
     private void cspClickjacking(TestPlan plan, HttpRequestResponse source) {
         var resp = source.response();
-        if (resp == null) {
-            statusFor(plan, source, "inconclusive", 0, false, "No response was captured for this exchange.", "");
-            return;
+        CspClickjackingObservation o = new CspClickjackingObservation();
+        if (resp != null) {
+            o.response_status = (int) resp.statusCode();
+            o.content_type = resp.headerValue("Content-Type");
+            o.content_security_policy = resp.headerValue("Content-Security-Policy");
+            o.content_security_policy_report_only = resp.headerValue("Content-Security-Policy-Report-Only");
+            o.x_frame_options = resp.headerValue("X-Frame-Options");
         }
-        String contentType = resp.headerValue("Content-Type");
-        String xfo = resp.headerValue("X-Frame-Options");
-        String csp = resp.headerValue("Content-Security-Policy");
-        CspClickjackingLogic.Evidence ev = CspClickjackingLogic.evaluate(contentType, xfo, csp);
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.csp_clickjacking = o;
+        observe(plan, source, obs);
     }
 
     // ---------------------------------------------------------------
@@ -1894,6 +1898,32 @@ public final class ValidationExecutor {
 
         FileUploadLogic.Evidence ev = FileUploadLogic.evaluate(uploadStatus, extractedUrl, fetchStatus, fetchedContainsEicar);
         statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+    }
+
+    /**
+     * Item 12: post what an arm observed; the harness judges it and records the
+     * verdict under this run's dispatch nonce. The panel shows the harness's
+     * verdict, never one made here. A send the live policy refused leaves no
+     * observation to judge: the refusal is submitted as "error" instead.
+     */
+    private void observe(TestPlan p, HttpRequestResponse source, ObservationSubmission obs) {
+        HarnessClient.PlaneDispatch dispatch = dispatches.get(p.id);
+        if (dispatch != null && dispatch.policy.refusal() != null) { submit(p, source, "error", 0, false, "", ""); return; }
+        submitted.add(p.id);
+        obs.executor = "burp:" + p.capability;
+        obs.source_exchange_hash = exchangeFingerprint(source);
+        obs.dispatch_nonce = dispatch == null ? null : dispatch.nonce;
+        Outcome o = new Outcome();
+        try {
+            ObservationVerdict v = client.submitObservation(p.id, obs);
+            o.status = v.status;
+            o.detail = v.summary == null ? "" : v.summary;
+        } catch (HarnessClient.HarnessException e) {
+            api.logging().logToError("Observation submission failed: " + e.getMessage());
+            o.status = "error";
+            o.detail = "The harness did not judge this observation (NOT PERSISTED: " + e.getMessage() + ")";
+        }
+        outcomes.put(p.id, o);
     }
 
     private void submit(TestPlan p,HttpRequestResponse source,String status,double confidence,boolean confirmed,String summary,String evidence){

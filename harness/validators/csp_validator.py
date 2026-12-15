@@ -141,6 +141,79 @@ def _parse_csp(csp: str) -> dict[str, list[str]]:
     return directives
 
 
+_SCHEME_ONLY_SOURCE = re.compile(r"^[a-z][a-z0-9+.-]*:$")
+_HOST_SOURCE = re.compile(r"^(?:[a-z][a-z0-9+.-]*://)?([^/:]*)(?::[0-9*]+)?(?:/.*)?$")
+
+
+def frame_ancestors_source_lists(csp: str | None) -> list[list[str]]:
+    """The source list of each policy's frame-ancestors directive, one entry per
+    comma-separated policy that has one (the first occurrence in a policy wins,
+    as in browsers). Sources are lower-cased. A "frame-ancestors" substring in
+    another directive's value (report-uri /frame-ancestors/report) is not a
+    directive. Ported from the Burp plane's CspClickjackingLogic (item 12)."""
+    lists: list[list[str]] = []
+    for policy in (csp or "").split(","):
+        for directive in policy.split(";"):
+            tokens = directive.strip().lower().split()
+            if tokens and tokens[0] == "frame-ancestors":
+                lists.append(tokens[1:])
+                break
+    return lists
+
+
+def admits_any_origin(sources: list[str]) -> bool:
+    """True if a frame-ancestors source list lets any origin frame the page:
+    '*', a scheme-only source (https:, data: ...) or a host source whose host is
+    '*'. An empty list or 'none' blocks framing; 'self' and named hosts restrict
+    it."""
+    for source in sources:
+        if source.startswith("'"):
+            continue  # 'self', 'none' and other keywords
+        if source == "*" or _SCHEME_ONLY_SOURCE.match(source):
+            return True
+        host = _HOST_SOURCE.match(source)
+        if host and host.group(1) == "*":
+            return True
+    return False
+
+
+def judge_framing(csp: str | None, x_frame_options: str | None) -> CspTestResult:
+    """The framing-protection verdict on one response's headers (pure). Every
+    enforced policy applies, so one restrictive frame-ancestors is protection;
+    a frame-ancestors that admits any origin is not, and browsers that enforce
+    frame-ancestors then ignore X-Frame-Options."""
+    lists = frame_ancestors_source_lists(csp)
+    for sources in lists:
+        if not admits_any_origin(sources):
+            return CspTestResult("Framing Protection", True, "low",
+                                 f"frame-ancestors restricts framing: {sources or ['(empty: none)']}",
+                                 "", vulnerable=False)
+    if lists:
+        return CspTestResult(
+            "Framing Protection", False, "medium",
+            f"frame-ancestors admits any origin: {lists[0]}"
+            + (f" (X-Frame-Options {x_frame_options!r} is ignored where frame-ancestors is enforced)"
+               if x_frame_options else ""),
+            f"frame-ancestors: {lists[0]}", vulnerable=True,
+        )
+    xfo = (x_frame_options or "").strip()
+    if x_frame_options is not None:
+        if xfo.upper() not in ("DENY", "SAMEORIGIN"):
+            return CspTestResult(
+                "Framing Protection", False, "medium",
+                f"X-Frame-Options has a non-standard value: {x_frame_options}",
+                f"X-Frame-Options: {x_frame_options}", vulnerable=True,
+            )
+        return CspTestResult("Framing Protection", True, "low",
+                             f"X-Frame-Options: {xfo}", "", vulnerable=False)
+    return CspTestResult(
+        "Framing Protection", False, "medium",
+        "No frame-ancestors CSP directive and no X-Frame-Options header -- "
+        "this page can be framed by any site (clickjacking exposure)",
+        "Both frame-ancestors and X-Frame-Options absent", vulnerable=True,
+    )
+
+
 class CspValidator(Validator):
     """Validator for CSP weaknesses and clickjacking exposure."""
 
@@ -254,6 +327,15 @@ class CspValidator(Validator):
                     finding_class=c, confidence=0.0,
                     summary=f"CSP validation failed: {e}", evidence="", raw_output=str(e)))
         return {c: results[c] for c in classes}
+
+    def judge_headers(self, finding_class: str, exchange: HttpExchange, fetched: FetchedHeaders,
+                      source: str) -> ValidationResult:
+        """The verdict on response headers another plane observed (item 12: the
+        Burp plane posts them, this judges). Sends nothing. A class that names
+        no CSP or framing claim is judged as a framing claim: the plane runs
+        this procedure only for csp_clickjacking_validation."""
+        return self._verdict(finding_class, _claim_kinds(finding_class) or {"framing"},
+                             exchange, fetched, source)
 
     def _verdict(self, finding_class: str, kinds: set[str], exchange: HttpExchange,
                  fetched: FetchedHeaders, source: str) -> ValidationResult:
@@ -434,38 +516,8 @@ class CspValidator(Validator):
                               f"CSP: {csp[:200]}", vulnerable=False)
 
     def _check_framing(self, headers_lower: dict) -> CspTestResult:
-        csp = headers_lower.get("content-security-policy", "")
-        directives = _parse_csp(csp) if csp else {}
-        has_frame_ancestors = "frame-ancestors" in directives
-        xfo = headers_lower.get("x-frame-options", "")
-
-        if has_frame_ancestors:
-            fa = directives["frame-ancestors"]
-            if "*" in fa:
-                return CspTestResult(
-                    "Framing Protection", False, "medium",
-                    f"frame-ancestors allows any origin: {fa}",
-                    f"frame-ancestors: {fa}", vulnerable=True,
-                )
-            return CspTestResult("Framing Protection", True, "low",
-                                  f"frame-ancestors restricts framing: {fa}", "", vulnerable=False)
-
-        if xfo:
-            if xfo.upper() not in ("DENY", "SAMEORIGIN"):
-                return CspTestResult(
-                    "Framing Protection", False, "medium",
-                    f"X-Frame-Options has a non-standard value: {xfo}",
-                    f"X-Frame-Options: {xfo}", vulnerable=True,
-                )
-            return CspTestResult("Framing Protection", True, "low",
-                                  f"X-Frame-Options: {xfo}", "", vulnerable=False)
-
-        return CspTestResult(
-            "Framing Protection", False, "medium",
-            "No frame-ancestors CSP directive and no X-Frame-Options header -- "
-            "this page can be framed by any site (clickjacking exposure)",
-            "Both frame-ancestors and X-Frame-Options absent", vulnerable=True,
-        )
+        return judge_framing(headers_lower.get("content-security-policy"),
+                             headers_lower.get("x-frame-options"))
 
     def _build_evidence(self, tests: list[CspTestResult]) -> str:
         vulnerable = [t for t in tests if t.vulnerable]

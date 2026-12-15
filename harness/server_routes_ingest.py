@@ -18,11 +18,12 @@ from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel as _BaseModel
 
-from harness.api_models import (EstimateResponse, PlaneDispatch, StoredTestPlan, ToolRecommendations,
-                                 ValidationResultAck, documented)
+from harness.api_models import (EstimateResponse, ObservationVerdict, PlaneDispatch, StoredTestPlan,
+                                 ToolRecommendations, ValidationResultAck, documented)
 from harness import active_verification, security, store
 from harness.models import (AnalysisRequest, AnalysisResponse, EstimateRequest, HttpExchange, PlanDispatchRequest, PlaneValidationSubmission, PrioritizeRequest, PrioritizeResponse, PrioritizeResultItem)
 from harness.ollama_client import OllamaCloudModelRefusedError
+from harness.plane_observations import PlaneObservationSubmission
 
 log = logging.getLogger("harness.server")
 
@@ -131,6 +132,36 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         # It cannot change a plan's target or turn a model assertion into a
         # confirmation; the server accepts the result as evidence for the plan,
         # once, under the nonce POST /test-plans/{plan_id}/dispatch issued (ARC-4).
+        return await _accept_plane_result(submission)
+
+    @router.post("/test-plans/{plan_id}/observations", responses=documented(ObservationVerdict))
+    async def plan_observations(plan_id: str, submission: PlaneObservationSubmission,
+                                authorization: str | None = Header(default=None)):
+        """Item 12: the Burp plane posts what it observed; the harness judges it
+        with its own validator's judge, records the verdict under the dispatch
+        nonce (as /validation-results does) and returns it."""
+        srv._require_auth(authorization)
+        from harness import plane_observations
+        from harness.evidence_ledger import EventType
+        plan = await asyncio.to_thread(store.get_test_plan, plan_id)
+        if plan is None:
+            raise srv._plane_refusal("unknown_plan")
+        verdict = plane_observations.judge(plan, submission)
+        if verdict is None:
+            await _plane_ledger(EventType.AUTHORIZATION_DECISION, plan_id,
+                                "Burp observation refused: observation_mismatch",
+                                {"stage": "observation", "decision": "refused",
+                                 "reason": "observation_mismatch"})
+            raise srv._plane_refusal("observation_mismatch")
+        response = await _accept_plane_result(
+            plane_observations.as_plane_submission(plan_id, submission, verdict))
+        return {**response, "status": verdict.status, "confidence": verdict.confidence,
+                "confirmed": verdict.confirmed, "summary": verdict.summary,
+                "evidence": verdict.evidence}
+
+    async def _accept_plane_result(submission: PlaneValidationSubmission) -> dict:
+        """Record one Burp-plane result under its dispatch nonce, or raise its
+        refusal; then decide whether a retryable capability gets another attempt."""
         from harness.evidence_ledger import EventType
         accepted, reason = await asyncio.to_thread(store.persist_plane_submission, submission)
         if not accepted:

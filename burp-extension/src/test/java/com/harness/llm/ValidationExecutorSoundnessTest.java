@@ -341,6 +341,9 @@ final class ValidationExecutorSoundnessTest {
     }
 
     // ---------------------------------------------------------------- R32
+    // Item 12: the framing verdict (R32's parsing rules included) is the harness's
+    // now (harness/validators/csp_validator.py judge_framing, tested in
+    // harness/test_plane_observations.py). The arm posts the headers unchanged.
     private static Run csp(String policy) throws Exception {
         Map<String, String> h = headers("Content-Type", "text/html", "Content-Security-Policy", policy);
         return execute("csp_clickjacking_validation", request("GET", "/page", "", Map.of()), new Reply(200, "<html></html>", h),
@@ -348,21 +351,18 @@ final class ValidationExecutorSoundnessTest {
     }
 
     @Test
-    @DisplayName("R32: frame-ancestors * is not reported as restrictive framing protection")
-    void cspWildcardFrameAncestorsIsNotProtection() throws Exception {
-        assertNotEquals("rejected", csp("frame-ancestors *").status());
-    }
-
-    @Test
-    @DisplayName("R32: a directive name inside a report URL is not a framing restriction")
-    void cspReportUriPathIsNotProtection() throws Exception {
-        assertNotEquals("rejected", csp("report-uri /frame-ancestors/report").status());
-    }
-
-    @Test
-    @DisplayName("R32 control: same-origin frame-ancestors still counts as protection")
-    void cspSameOriginFrameAncestorsControl() throws Exception {
-        assertEquals("rejected", csp("frame-ancestors 'self'").status());
+    @DisplayName("R32 / item 12: the CSP arm posts the framing headers as observed and judges nothing")
+    void cspArmPostsTheHeadersItObserved() throws Exception {
+        Run run = csp("report-uri /frame-ancestors/report");
+        assertNull(run.submission(), "no Java verdict is submitted");
+        var o = run.observation().csp_clickjacking;
+        assertEquals(Integer.valueOf(200), o.response_status);
+        assertEquals("text/html", o.content_type);
+        assertEquals("report-uri /frame-ancestors/report", o.content_security_policy);
+        assertNull(o.x_frame_options);
+        assertEquals("burp:csp_clickjacking_validation", run.observation().executor);
+        assertEquals(FakeMontoya.NONCE, run.observation().dispatch_nonce);
+        assertEquals(FakeMontoya.FAKE_VERDICT, run.status(), "the panel shows the harness's verdict");
     }
 
     private static String describe(Run run) {

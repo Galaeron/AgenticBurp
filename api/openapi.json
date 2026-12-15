@@ -552,6 +552,68 @@
         "title": "CrawlRequest",
         "type": "object"
       },
+      "CspClickjackingObservation": {
+        "description": "csp_clickjacking_validation: the captured response's framing headers.\nA header the response did not carry is null.",
+        "properties": {
+          "content_security_policy": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Security Policy"
+          },
+          "content_security_policy_report_only": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Security Policy Report Only"
+          },
+          "content_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Type"
+          },
+          "response_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Status"
+          },
+          "x_frame_options": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "X Frame Options"
+          }
+        },
+        "title": "CspClickjackingObservation",
+        "type": "object"
+      },
       "DeclarationsRequest": {
         "properties": {
           "base_url": {
@@ -1522,6 +1584,71 @@
         "title": "ObservationAttributionCorrection",
         "type": "object"
       },
+      "ObservationVerdict": {
+        "additionalProperties": true,
+        "description": "POST /test-plans/{plan_id}/observations: the verdict the harness judged\nfrom the plane's observation and recorded (item 12).",
+        "properties": {
+          "accepted": {
+            "title": "Accepted",
+            "type": "boolean"
+          },
+          "confidence": {
+            "default": 0.0,
+            "title": "Confidence",
+            "type": "number"
+          },
+          "confirmed": {
+            "default": false,
+            "title": "Confirmed",
+            "type": "boolean"
+          },
+          "evidence": {
+            "default": "",
+            "title": "Evidence",
+            "type": "string"
+          },
+          "handover_required": {
+            "default": false,
+            "title": "Handover Required",
+            "type": "boolean"
+          },
+          "next_plan": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TestPlan"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "note": {
+            "default": "",
+            "title": "Note",
+            "type": "string"
+          },
+          "plan_id": {
+            "title": "Plan Id",
+            "type": "string"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          },
+          "summary": {
+            "default": "",
+            "title": "Summary",
+            "type": "string"
+          }
+        },
+        "required": [
+          "accepted",
+          "plan_id",
+          "status"
+        ],
+        "title": "ObservationVerdict",
+        "type": "object"
+      },
       "PlanAllocationRequest": {
         "properties": {
           "avg_agents_per_round": {
@@ -1606,6 +1733,41 @@
           "policy"
         ],
         "title": "PlaneDispatch",
+        "type": "object"
+      },
+      "PlaneObservationSubmission": {
+        "description": "POST /test-plans/{plan_id}/observations: what one Burp-plane run of the\nplan observed. `dispatch_nonce`, `executor` and `source_exchange_hash` are\nchecked exactly as for /validation-results (ARC-4).",
+        "properties": {
+          "csp_clickjacking": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CspClickjackingObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "dispatch_nonce": {
+            "default": "",
+            "maxLength": 128,
+            "title": "Dispatch Nonce",
+            "type": "string"
+          },
+          "executor": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Executor",
+            "type": "string"
+          },
+          "source_exchange_hash": {
+            "default": "",
+            "maxLength": 128,
+            "title": "Source Exchange Hash",
+            "type": "string"
+          }
+        },
+        "title": "PlaneObservationSubmission",
         "type": "object"
       },
       "PlanePolicy": {
@@ -6596,6 +6758,72 @@
           }
         },
         "summary": "Dispatch Test Plan"
+      }
+    },
+    "/test-plans/{plan_id}/observations": {
+      "post": {
+        "description": "Item 12: the Burp plane posts what it observed; the harness judges it\nwith its own validator's judge, records the verdict under the dispatch\nnonce (as /validation-results does) and returns it.",
+        "operationId": "plan_observations_test_plans__plan_id__observations_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "plan_id",
+            "required": true,
+            "schema": {
+              "title": "Plan Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaneObservationSubmission"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservationVerdict"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Plan Observations"
       }
     },
     "/tools": {

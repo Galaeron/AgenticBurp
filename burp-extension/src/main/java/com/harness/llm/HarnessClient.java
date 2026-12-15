@@ -376,6 +376,32 @@ public class HarnessClient {
     }
 
     /**
+     * Item 12: POST /test-plans/{plan_id}/observations. Posts what this plane
+     * observed for a dispatched plan; the harness judges it, records the
+     * verdict under the dispatch nonce and returns it. Refusals are the same
+     * codes as for a result.
+     */
+    public com.harness.llm.model.AnalysisModels.ObservationVerdict submitObservation(
+            String planId, com.harness.llm.model.AnalysisModels.ObservationSubmission observation)
+            throws HarnessException {
+        if (planId == null || planId.isBlank()) throw failed("invalid_request", "No plan id for the observation.");
+        String path = "/test-plans/" + URLEncoder.encode(planId, StandardCharsets.UTF_8).replace("+", "%20") + "/observations";
+        HttpRequest req = newRequestBuilder(path, Duration.ofSeconds(timeoutSeconds))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(gson.toJson(observation)))
+                .build();
+        HttpResponse<String> resp = sendBounded(req);
+        requireAuthenticatedResponse(resp);
+        if (resp.statusCode() != 200) throw planeFailure(resp, "observation");
+        var verdict = gson.fromJson(responseObject(resp.body()),
+                com.harness.llm.model.AnalysisModels.ObservationVerdict.class);
+        if (verdict == null || verdict.status == null) {
+            throw failed("malformed", "Harness reply to the observation carried no verdict.");
+        }
+        return verdict;
+    }
+
+    /**
      * ARC-12: the refusal codes the harness returns from the plan dispatch and
      * result routes, with what each means to the analyst. Only a listed code
      * is surfaced; any other body is withheld like every upstream detail.
@@ -391,7 +417,8 @@ public class HarnessClient {
             java.util.Map.entry("binding_mismatch", "the source request does not match the plan"),
             java.util.Map.entry("executor_mismatch", "the executor does not match the plan's capability"),
             java.util.Map.entry("capability_cannot_confirm", "this capability may record evidence but not a confirmation"),
-            java.util.Map.entry("confirmed_status_invalid", "a confirmed result must have status confirmed"));
+            java.util.Map.entry("confirmed_status_invalid", "a confirmed result must have status confirmed"),
+            java.util.Map.entry("observation_mismatch", "the observation does not fit the plan's capability"));
 
     /** The failure for a non-200 reply from a plane route: its refusal code when the body names a known one. */
     static HarnessException planeFailure(HttpResponse<String> resp, String what) {

@@ -99,6 +99,40 @@ public class AnalysisModels {
         public String dispatch_nonce;
     }
 
+    /**
+     * Item 12: POST /test-plans/{plan_id}/observations. Exactly one observation
+     * field is set: the one for the plan's capability. The harness judges it.
+     */
+    public static class ObservationSubmission {
+        public String source_exchange_hash;
+        public String executor;
+        public String dispatch_nonce;
+        public CspClickjackingObservation csp_clickjacking;
+    }
+
+    /** csp_clickjacking_validation: the captured response's framing headers (null = absent). */
+    public static class CspClickjackingObservation {
+        public Integer response_status;
+        public String content_type;
+        public String content_security_policy;
+        public String content_security_policy_report_only;
+        public String x_frame_options;
+    }
+
+    /** The harness's verdict on an observation, as recorded. */
+    public static class ObservationVerdict {
+        public boolean accepted;
+        public String plan_id;
+        public String status;
+        public double confidence;
+        public boolean confirmed;
+        public String summary;
+        public String evidence;
+        public TestPlan next_plan; // nullable
+        public boolean handover_required;
+        public String note;
+    }
+
     public static class AnalysisResponse {
         public String coordinator_model;
         public List<String> dispatched_agents;

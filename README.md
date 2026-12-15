@@ -99,20 +99,24 @@ FastAPI on `127.0.0.1:8787`. At startup: loads and validates config, constructs 
 | `GET /findings/{ref}/evidence` | Evidence ledger reconstruction + reproduction recipe |
 | `POST /test-plans/{id}/dispatch` | Issue the single-use nonce and the live policy for one Burp-plane run (below) |
 | `POST /validation-results` | Accept a Burp-side validation submission, once, under that nonce (below) |
+| `POST /test-plans/{id}/observations` | Judge what a Burp-plane run observed, record the verdict under that nonce and return it (below) |
 
 **Burp-plane dispatch.** The Burp extension runs a test plan with its own HTTP stack, so the harness
 decides what it may send. `POST /test-plans/{id}/dispatch` (token required) returns
 `{plan_id, dispatch_nonce, policy: {active_enabled, allow_mutating_replay}, request_budget}`: the live
 values of the two flags and the run request ceiling (`runs.max_requests`). The plane sends mutating
 requests only when both flags are on, and stops at the budget. `POST /validation-results` accepts a
-result only under the plan's current, unconsumed nonce, for a plan that holds no verdict. A refusal
-consumes nothing and answers `{"detail": {"reason": <code>, "message": ...}}`:
+result only under the plan's current, unconsumed nonce, for a plan that holds no verdict.
+`POST /test-plans/{id}/observations` takes the same nonce, executor and binding with one typed
+observation for the plan's capability (e.g. `csp_clickjacking`); the harness judges it with its own
+validator's judge and returns the recorded `{status, confidence, confirmed, summary, evidence}`. Burp makes
+no verdict for those capabilities (review item 12). A refusal consumes nothing and answers `{"detail": {"reason": <code>, "message": ...}}`:
 
 | Status | Reason codes |
 |---|---|
 | 404 | `unknown_plan` |
 | 409 | `not_dispatched`, `dispatch_nonce_mismatch`, `duplicate_submission`, `plan_terminal` |
-| 422 | `dispatch_nonce_required`, `wrong_execution_plane`, `binding_mismatch`, `executor_mismatch`, `capability_cannot_confirm`, `confirmed_status_invalid` |
+| 422 | `dispatch_nonce_required`, `wrong_execution_plane`, `binding_mismatch`, `executor_mismatch`, `capability_cannot_confirm`, `confirmed_status_invalid`, `observation_mismatch` |
 
 The harness and the Burp jar must be upgraded together: an older harness fails the dispatch with a version hint.
 
