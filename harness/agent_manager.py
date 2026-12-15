@@ -9,6 +9,7 @@ The AgentManager uses the plugin system to discover and load agents dynamically.
 from __future__ import annotations
 import asyncio
 import logging
+import weakref
 from typing import TYPE_CHECKING, Type
 
 if TYPE_CHECKING:
@@ -71,12 +72,33 @@ class AgentManager:
         # None or 0 means unbounded (the old behavior), for anyone who
         # knows their hardware can genuinely handle it.
         max_parallel = config.get("concurrency", {}).get("max_parallel_agents")
+        self._max_parallel = max_parallel if max_parallel and max_parallel > 0 else 0
         self._agent_semaphore = (
-            asyncio.Semaphore(max_parallel) if max_parallel and max_parallel > 0 else None
+            asyncio.Semaphore(max_parallel) if self._max_parallel else None
         )
+        # (event loop weakref, semaphore) the bound was last used under: see _loop_semaphore.
+        self._semaphore_binding: tuple[weakref.ref, asyncio.Semaphore] | None = None
 
         # Initialize agents
         self._initialize_agents()
+
+    def _loop_semaphore(self) -> asyncio.Semaphore | None:
+        """The max_parallel_agents bound for the running event loop.
+
+        An asyncio.Semaphore binds to the first loop it makes a coroutine wait
+        on and then fails on any other. The manager outlives event loops (the
+        API test client and asyncio.run callers start one per call), so a new
+        loop gets a fresh semaphore with the configured limit. Within one loop
+        every dispatch shares one semaphore, so the bound is manager-wide there."""
+        sem = self._agent_semaphore
+        if sem is None:
+            return None
+        loop = asyncio.get_running_loop()
+        binding = self._semaphore_binding
+        if binding is not None and binding[1] is sem and binding[0]() is not loop:
+            sem = self._agent_semaphore = asyncio.Semaphore(self._max_parallel or 1)
+        self._semaphore_binding = (weakref.ref(loop), sem)
+        return sem
     
     def _get_plugin_system(self):
         """Get the plugin system instance."""
@@ -353,8 +375,9 @@ class AgentManager:
             args = (name, exchange, max_body_chars, prior_context)
             if effort_budget is not None:
                 args += (effort_budget,)
-            if self._agent_semaphore is not None:
-                async with self._agent_semaphore:
+            semaphore = self._loop_semaphore()
+            if semaphore is not None:
+                async with semaphore:
                     return await self.run_agent_async(*args)
             return await self.run_agent_async(*args)
 
@@ -394,7 +417,7 @@ class AgentManager:
         members costs zero calls. One `FamilyRunner.run` call per routed
         family; any dispatched agent that isn't in any family still runs its
         own single call via the default per-agent path (fallback -- never
-        silently dropped). Bounded by the same `_agent_semaphore` as the
+        silently dropped). Bounded by the same `_loop_semaphore()` as the
         default path, one permit per model call (family or solo), so overall
         concurrent-inference pressure is governed identically."""
         from harness.agent_families import group_dispatched_agents, FamilyRunner
@@ -411,8 +434,9 @@ class AgentManager:
 
         async def _run_family_bounded(family_name: str, members: list[str]):
             runner = FamilyRunner(family_name, [self.agents[m] for m in members])
-            if self._agent_semaphore is not None:
-                async with self._agent_semaphore:
+            semaphore = self._loop_semaphore()
+            if semaphore is not None:
+                async with semaphore:
                     return await runner.run(exchange, max_body_chars, prior_context, effort_budget)
             return await runner.run(exchange, max_body_chars, prior_context, effort_budget)
 
@@ -420,8 +444,9 @@ class AgentManager:
             args = (name, exchange, max_body_chars, prior_context)
             if effort_budget is not None:
                 args += (effort_budget,)
-            if self._agent_semaphore is not None:
-                async with self._agent_semaphore:
+            semaphore = self._loop_semaphore()
+            if semaphore is not None:
+                async with semaphore:
                     return await self.run_agent_async(*args)
             return await self.run_agent_async(*args)
 

@@ -109,6 +109,56 @@ class TestAgentConcurrencyLimit(unittest.TestCase):
         self.assertIsNotNone(manager._agent_semaphore)
         self.assertIsInstance(manager._agent_semaphore, asyncio.Semaphore)
 
+    def _contended_runs(self, manager, runs=2):
+        """`runs` separate asyncio.run calls on one manager, each dispatching six
+        agents that hold their slot across an await, so four of them wait on the
+        bound. Returns the agent names reported by each run."""
+        names = list(manager.agents.keys())[:6]
+
+        async def held_slot(name, exchange, max_body_chars, prior_context):
+            await asyncio.sleep(0.01)
+            return AgentReport(agent=name, model="test", findings=[])
+
+        manager.run_agent_async = held_slot
+        return names, [{r.agent for r in asyncio.run(manager.run_multiple_agents(names, exchange=None))}
+                       for _ in range(runs)]
+
+    def test_bound_survives_a_second_event_loop(self):
+        """The manager outlives event loops (the API test client and asyncio.run
+        callers start one per call). A semaphore bound to the first loop made
+        every waiting agent on the second fail with "bound to a different event
+        loop", so the second dispatch lost four of its six reports."""
+        names, runs = self._contended_runs(make_manager(max_parallel_agents=2))
+        self.assertEqual(runs, [set(names), set(names)])
+
+    def test_control_one_shared_semaphore_loses_agents_on_the_second_loop(self):
+        """Negative control: pin the semaphore to the first loop (the old
+        behaviour) and the second run drops every agent that had to wait."""
+        manager = make_manager(max_parallel_agents=2)
+        shared = manager._agent_semaphore
+        manager._loop_semaphore = lambda: shared
+        names, runs = self._contended_runs(manager)
+        self.assertEqual(runs[0], set(names))
+        self.assertLess(len(runs[1]), len(names))
+
+    def test_bound_still_holds_on_the_second_loop(self):
+        manager = make_manager(max_parallel_agents=2)
+        peaks = []
+        for _ in range(2):
+            state = {"now": 0, "peak": 0}
+
+            async def tracked(name, exchange, max_body_chars, prior_context, state=state):
+                state["now"] += 1
+                state["peak"] = max(state["peak"], state["now"])
+                await asyncio.sleep(0.02)
+                state["now"] -= 1
+                return AgentReport(agent=name, model="test", findings=[])
+
+            manager.run_agent_async = tracked
+            asyncio.run(manager.run_multiple_agents(list(manager.agents.keys())[:6], exchange=None))
+            peaks.append(state["peak"])
+        self.assertEqual(peaks, [2, 2])
+
 
 class TestOrchestratorConcurrencyCaller(unittest.TestCase):
     """W-13: prove the manager-scoped bound through the production caller.
