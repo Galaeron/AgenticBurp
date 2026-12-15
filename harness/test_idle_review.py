@@ -140,11 +140,15 @@ class _Run:
     any machine). Returns (result, facts)."""
 
     def __init__(self, engagement: dict, steps, *, cancel_after: float | None = None,
+                 cancel_on_first_analysis: float | None = None,
                  until_reviewed: int | None = None):
         self.engagement = engagement
         self.steps = steps
         self.model = _Model(MODEL_SECONDS)
         self.cancel_after = cancel_after
+        # Cancel once the run's first analysis is recorded (the review is running
+        # beside the sweep), waiting at most this many seconds for it.
+        self.cancel_on_first_analysis = cancel_on_first_analysis
         self.until_reviewed = until_reviewed
 
     def run(self):
@@ -181,12 +185,14 @@ class _Run:
                                gate_config={"active_enabled": True})
         facts: dict = {"sweep": None, "analyzed": [], "leftover_tasks": None, "sweeps": 0}
         real_analyze = orch.analyze
+        first_analysis = asyncio.Event()
 
         async def analyze(ex, *args, **kwargs):
             background = model_activity.current_owner() is not None
             started = time.monotonic()
             resp = await real_analyze(ex, *args, **kwargs)
             facts["analyzed"].append((ex.url, started, time.monotonic(), background))
+            first_analysis.set()
             return resp
 
         orch.analyze = analyze
@@ -237,7 +243,15 @@ class _Run:
             return []
 
         async def cancel_later():
-            await asyncio.sleep(self.cancel_after)
+            if self.cancel_on_first_analysis is not None:
+                try:
+                    await asyncio.wait_for(first_analysis.wait(),
+                                           timeout=self.cancel_on_first_analysis)
+                except TimeoutError:
+                    facts["no_analysis_by_deadline"] = True
+                facts["sweep_done_at_cancel"] = facts["sweep"] is not None
+            else:
+                await asyncio.sleep(self.cancel_after)
             facts["cancelled_at"] = time.monotonic()
             facts["engagement"].cancel()
 
@@ -248,7 +262,8 @@ class _Run:
                         app.base, [RoleSession("anonymous", {})], max_nodes=1,
                         max_chain_rounds=0, discovery_max_probes=1, run_context=rc))
                     canceller = (asyncio.create_task(cancel_later())
-                                 if self.cancel_after is not None else None)
+                                 if self.cancel_after is not None
+                                 or self.cancel_on_first_analysis is not None else None)
                     try:
                         return await facts["engagement"]
                     except asyncio.CancelledError:
@@ -429,8 +444,14 @@ class IdleReviewBoundsCallerTest(unittest.TestCase):
         self.assertEqual(len(errors(on)), 1)
 
     def test_an_engagement_cancelled_mid_sweep_leaves_no_review_running(self):
-        result, facts = _Run(dict(IDLE), [("model", 2), ("send", 3.0)],
-                             cancel_after=1.2).run()
+        # The cancel lands once the idle review has finished its first analysis, while
+        # the sweep is still sending (its window outlasts any first analysis; the
+        # cancel ends it). Not a fixed delay: the first analysis pays a one-time
+        # provenance snapshot whose time varies (batch X).
+        result, facts = _Run(dict(IDLE), [("model", 2), ("send", LONG_WINDOW)],
+                             cancel_on_first_analysis=10.0).run()
+        self.assertNotIn("no_analysis_by_deadline", facts, "the idle review analyzed a capture")
+        self.assertFalse(facts["sweep_done_at_cancel"], "the cancel landed mid-sweep")
         self.assertIsNone(result)
         self.assertEqual(facts["leftover_tasks"], [])
         cancelled_at = facts["cancelled_at"]
