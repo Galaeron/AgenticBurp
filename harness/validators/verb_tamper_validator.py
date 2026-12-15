@@ -107,13 +107,14 @@ class VerbTamperValidator(Validator):
         self.restore_routes = tuple(restore_routes or ())
         self.route_inventory = route_inventory
 
-    async def _request(self, method: str, url: str, headers: dict, *, cleanup: bool = False):
+    async def _request(self, method: str, url: str, headers: dict, *, cleanup: bool = False,
+                       restore_ref: str = ""):
         # Refactor item 4: only through the run (Validator's no-run guard).
         from harness.run_context import TypedRequest
         from .transport import bind_session
         session_ref, request_headers = bind_session(self.run_context, headers)
         return await self.run_context.executor().execute(
-            TypedRequest(method, url, headers=request_headers),
+            TypedRequest(method, url, headers=request_headers, restore_ref=restore_ref),
             capability=self.name, session_ref=session_ref,
             **({"allow_cancelled_cleanup": True} if cleanup else {}))
 
@@ -165,15 +166,13 @@ class VerbTamperValidator(Validator):
 
     async def _undo(self, finding: Finding, made: dict, headers: dict) -> bool:
         """DELETE the created item and read it back. True when the read shows it gone."""
-        from harness import run_handoff
         from .write_integrity_validator import _absent
         item = made["item"]
         ref = f"{getattr(finding, 'finding_id', '') or self.name}:verb_tamper_restore"
         undo = check = None
         try:
-            with run_handoff.restore_scope(ref):
-                undo = await self._request("DELETE", item, headers, cleanup=True)
-                check = await self._request("GET", item, headers, cleanup=True)
+            undo = await self._request("DELETE", item, headers, cleanup=True, restore_ref=ref)
+            check = await self._request("GET", item, headers, cleanup=True)
         except Exception as e:  # boundary: undo error recorded on the made entry
             made["undo_error"] = f"{e.__class__.__name__}: {e}"[:200]
         made["undo_status"] = getattr(undo, "status", None)

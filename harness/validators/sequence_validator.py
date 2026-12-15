@@ -390,11 +390,10 @@ class SequenceValidator(Validator):
 
                 async def restore():
                     nonlocal restored, check_doc
-                    from harness import run_handoff
-                    with run_handoff.restore_scope(f"sequence_restore:{path}"):
-                        await global_throttle.acquire()
-                        restored = await client.request(method, url, headers=headers,
-                                                        content=json.dumps(restore_body))
+                    await global_throttle.acquire()
+                    restored = await client.request(method, url, headers=headers,
+                                                    content=json.dumps(restore_body),
+                                                    restore_ref=f"sequence_restore:{path}")
                     _, check_doc = await self._read(client, url, read_headers)
 
                 try:

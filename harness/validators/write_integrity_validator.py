@@ -33,7 +33,7 @@ Every case follows one order:
      never the attack's;
   4. the attack write, then a read-back of what the server stored;
   5. restore in ``finally`` (shielded from cancellation, inside
-     run_handoff.restore_scope): DELETE each created object and verify it is gone,
+     each restore write carrying TypedRequest.restore_ref): DELETE each created object and verify it is gone,
      or write the snapshot value back and verify the object matches it; the
      outcome is recorded on the run's change log (run_handoff.mark_restore) and in
      the evidence (restore=..., restore_succeeded=...). A failed restore is a loud
@@ -434,12 +434,12 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
     # -- the create engine ---------------------------------------------------------
 
     async def _send(self, case: _Case, verb: str, url: str, body=None, *, ident="actor",
-                    cleanup: bool = False, raw: str | None = None):
+                    cleanup: bool = False, raw: str | None = None, restore_ref: str = ""):
         from harness.run_context import TypedRequest
         who = case.actor if ident == "actor" else ident
         text = raw if raw is not None else json.dumps(body) if body is not None else None
         return await self.run_context.executor().execute(
-            TypedRequest(verb, url, headers=dict(case.headers), body=text),
+            TypedRequest(verb, url, headers=dict(case.headers), body=text, restore_ref=restore_ref),
             capability=self.name, session_ref=(who or {}).get("session_ref"),
             case_ref=case.case_ref, allow_cancelled_cleanup=cleanup)
 
@@ -482,7 +482,6 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
             # exception without a trace in the listing is taken as not created.
             made.restored = False if _ok2xx(sent) else None
             return
-        from harness import run_handoff
         made.restored = False
         order = self._readers(case)
         if first is not None:
@@ -492,9 +491,9 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
         for who in order:
             if first is not None and _pid(who) in denied:
                 continue
-            with run_handoff.restore_scope(f"{case.case_ref}:write_integrity_restore"):
-                made.undo = await self._send(case, "DELETE", made.item, ident=who, cleanup=True)
-                made.check = await self._send(case, "GET", made.item, ident=who, cleanup=True)
+            made.undo = await self._send(case, "DELETE", made.item, ident=who, cleanup=True,
+                                         restore_ref=f"{case.case_ref}:write_integrity_restore")
+            made.check = await self._send(case, "GET", made.item, ident=who, cleanup=True)
             if _absent(made.check):
                 made.restored = True
                 return
@@ -697,9 +696,8 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
 
         async def restore():
             nonlocal undo, check
-            from harness import run_handoff
-            with run_handoff.restore_scope(f"{case.case_ref}:write_integrity_restore"):
-                undo = await self._send(case, method, url, restore_body, cleanup=True)
+            undo = await self._send(case, method, url, restore_body, cleanup=True,
+                                    restore_ref=f"{case.case_ref}:write_integrity_restore")
             check = await self._send(case, "GET", url, cleanup=True)
 
         try:
@@ -847,9 +845,8 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
 
         async def restore():
             nonlocal undo, check, restorer
-            from harness import run_handoff
-            with run_handoff.restore_scope(f"{case.case_ref}:write_integrity_restore"):
-                undo = await self._send(case, method, url, restore_body, cleanup=True)
+            undo = await self._send(case, method, url, restore_body, cleanup=True,
+                                    restore_ref=f"{case.case_ref}:write_integrity_restore")
             check = await self._send(case, "GET", url, cleanup=True)
             restorer = _pid(case.actor)
             if restored() or other is None or not _ok2xx(attack):
@@ -857,8 +854,8 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
             # The forged author may own the object now: write it back as that identity.
             if run.gate.mutating_headroom(case.case_ref, self.name)[0] < 1:
                 return
-            with run_handoff.restore_scope(f"{case.case_ref}:write_integrity_restore"):
-                undo = await self._send(case, method, url, restore_body, ident=other, cleanup=True)
+            undo = await self._send(case, method, url, restore_body, ident=other, cleanup=True,
+                                    restore_ref=f"{case.case_ref}:write_integrity_restore")
             check = await self._send(case, "GET", url, ident=other, cleanup=True)
             restorer = _pid(other)
 
@@ -1067,12 +1064,11 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
             nonlocal undo, check, restorer
             if not may_have_changed():
                 return
-            from harness import run_handoff
             for who in [reader] + [w for w, a, _ in attempts if _ok2xx(a)]:
                 if run.gate.mutating_headroom(case.case_ref, self.name)[0] < 1:
                     return
-                with run_handoff.restore_scope(f"{case.case_ref}:write_integrity_restore"):
-                    undo = await self._send(case, method, url, restore_body, ident=who, cleanup=True)
+                undo = await self._send(case, method, url, restore_body, ident=who, cleanup=True,
+                                        restore_ref=f"{case.case_ref}:write_integrity_restore")
                 check = await self._send(case, "GET", url, ident=reader, cleanup=True)
                 restorer = "anonymous" if who is None else _pid(who)
                 if changed(check) is False:

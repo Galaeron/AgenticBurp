@@ -31,6 +31,9 @@ class TypedRequest:
     url: str
     headers: dict = field(default_factory=dict)
     body: str | None = None
+    # Non-empty when this send IS a cleanup step: the change log records it as a
+    # restore_send with this reference (the cleanup it belongs to).
+    restore_ref: str = ""
 
 
 @dataclass

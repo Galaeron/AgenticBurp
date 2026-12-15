@@ -287,21 +287,23 @@ class TargetTransport:
                    body: str | None = None, case_ref: str = "",
                    max_redirects: int = 5,
                    allow_cancelled_cleanup: bool = False,
-                   allow_framing_headers: bool = False) -> "ExecutionOutcome":
+                   allow_framing_headers: bool = False,
+                   restore_ref: str = "") -> "ExecutionOutcome":
         """Convenience wrapper over execute() for a single (method, url) send, so a
         raw `httpx` call site can migrate to the transport in one line. Pass
         max_redirects=0 to match a raw client's follow_redirects=False.
         `allow_framing_headers` is execute()'s per-call opt-in (ARC-6)."""
         return await self.execute(
             TypedRequest(method=(method or "GET").upper(), url=url,
-                         headers=dict(headers or {}), body=body),
+                         headers=dict(headers or {}), body=body, restore_ref=restore_ref),
             capability=capability, session_ref=session_ref, case_ref=case_ref,
             max_redirects=max_redirects, allow_cancelled_cleanup=allow_cancelled_cleanup,
             allow_framing_headers=allow_framing_headers)
 
     async def send_creds(self, method: str, url: str, *, capability: str,
                          headers: dict | None = None, body: str | None = None,
-                         case_ref: str = "", max_redirects: int = 0) -> "ExecutionOutcome":
+                         case_ref: str = "", max_redirects: int = 0,
+                         restore_ref: str = "") -> "ExecutionOutcome":
         """Send while forwarding any credential headers (Authorization/Cookie/...).
 
         The transport fails closed on a credential-bearing send with no session
@@ -327,7 +329,7 @@ class TargetTransport:
             hdrs = non_cred
         return await self.send(method, url, capability=capability, session_ref=session_ref,
                                headers=hdrs, body=body, case_ref=case_ref,
-                               max_redirects=max_redirects)
+                               max_redirects=max_redirects, restore_ref=restore_ref)
 
     def _artifact(self, url: str, outcome: str, session_ref: str | None,
                   status: int | None = None, case_ref: str = "", *,

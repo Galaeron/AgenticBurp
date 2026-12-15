@@ -235,7 +235,7 @@ class BusinessFlowValidator(Validator):
     # -- sending ------------------------------------------------------------------------
 
     async def _send(self, case: _Case, method: str, url: str, body: str | None = None,
-                    headers: dict | None = None, *, cleanup: bool = False):
+                    headers: dict | None = None, *, cleanup: bool = False, restore_ref: str = ""):
         from harness.run_context import TypedRequest
         method = (method or "GET").upper()
         if method == "DELETE":
@@ -244,7 +244,7 @@ class BusinessFlowValidator(Validator):
         if method == "GET":
             hdrs = {k: v for k, v in hdrs.items() if k.lower() != "content-type"}
         outcome = await self.run_context.executor().execute(
-            TypedRequest(method, url, headers=hdrs, body=body),
+            TypedRequest(method, url, headers=hdrs, body=body, restore_ref=restore_ref),
             capability=self.name, session_ref=case.actor.session_id, case_ref=case.case_ref,
             allow_cancelled_cleanup=cleanup)
         if method != "GET" and getattr(outcome, "executed", False):
@@ -949,10 +949,9 @@ class BusinessFlowValidator(Validator):
             return
         undo_code = prior if loc[0] == "path" else (prior or "")
         method, url, body = self._apply(case, loc, undo_code)
-        from harness import run_handoff
-        with run_handoff.restore_scope(f"{case.case_ref}:business_flow_coupon"):
-            undo = await self._send(case, method, url, body, cleanup=True)
-            check = await self._snapshot(case, case.reads)
+        undo = await self._send(case, method, url, body, cleanup=True,
+                                restore_ref=f"{case.case_ref}:business_flow_coupon")
+        check = await self._snapshot(case, case.reads)
         still = [u for u, s in check.items() if s is not None and (
             any(str(v) == str(code) for v in s.codes.values())
             or any(v > ((base.get(u).discounts.get(p, 0)) if base.get(u) else 0) for p, v in s.discounts.items()))]
@@ -1103,7 +1102,6 @@ class BusinessFlowValidator(Validator):
             case.left.append(f"2FA LEFT DISABLED on {who}: the ceiling left no write for the re-enable")
             return ""
         method, url, body, hdrs = enable
-        from harness import run_handoff
         from harness.security import is_identity_credential_header
         headers = {k: v for k, v in hdrs.items()
                    if not is_identity_credential_header(k) and k.lower() not in {"host", "content-length"}}
@@ -1126,9 +1124,9 @@ class BusinessFlowValidator(Validator):
                 fresh = False
                 case.notes.append("the declared TOTP secret is not valid base32, so no fresh code "
                                   "was computed")
-        with run_handoff.restore_scope(f"{case.case_ref}:business_flow_mfa"):
-            outcome = await self._send(case, method, url, body, headers, cleanup=True)
-            now, _u = await self._mfa_status(case)
+        outcome = await self._send(case, method, url, body, headers, cleanup=True,
+                                   restore_ref=f"{case.case_ref}:business_flow_mfa")
+        now, _u = await self._mfa_status(case)
         how = ("replaying the run's captured enable request with a fresh one-time code from the "
                "identity's declared TOTP secret" if fresh else "replaying the run's captured enable request")
         if now is True:

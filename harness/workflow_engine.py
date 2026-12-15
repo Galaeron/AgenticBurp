@@ -279,7 +279,7 @@ async def execute_workflow(workflow: Workflow, run_context, *, initial_values=No
     already_passed = {sid for sid, status in statuses.items() if status == StepStatus.PASSED}
     executor = run_context.executor()
 
-    async def run_step(step: WorkflowStep, *, is_cleanup=False) -> StepResult:
+    async def run_step(step: WorkflowStep, *, is_cleanup=False, restore_ref="") -> StepResult:
         if run_context.cancel.cancelled and not is_cleanup:
             return StepResult(step.id, StepStatus.CANCELLED, "run cancelled")
         failed_prereqs = [p for p in step.prerequisites
@@ -304,7 +304,7 @@ async def execute_workflow(workflow: Workflow, run_context, *, initial_values=No
         executed = False
         while True:
             outcome = await executor.execute(
-                TypedRequest(step.method, url, body=body or None,
+                TypedRequest(step.method, url, body=body or None, restore_ref=restore_ref,
                              **({"headers": {"Content-Type": step.content_type}}
                                 if step.content_type else {})),
                 capability=capability, session_ref=step.session_ref,
@@ -371,8 +371,7 @@ async def execute_workflow(workflow: Workflow, run_context, *, initial_values=No
         from harness import run_handoff
         for cleanup_id in reversed(result.cleanup_registered):
             cleanup = by_id[cleanup_id]
-            with run_handoff.restore_scope(f"{workflow.id}:{cleanup.id}"):
-                sr = await run_step(cleanup, is_cleanup=True)
+            sr = await run_step(cleanup, is_cleanup=True, restore_ref=f"{workflow.id}:{cleanup.id}")
             result.steps.append(sr)
             statuses[cleanup.id] = sr.status
             if sr.status == StepStatus.CLEANED:
