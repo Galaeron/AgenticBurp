@@ -51,13 +51,13 @@ class Event:
     run_id: str
     source: str
     kind: str
-    payload: dict = field(default_factory=dict)
+    payload: dict[str, Any] = field(default_factory=dict)
 
     @property
     def family(self) -> str:
         return family_of(self.kind)
 
-    def to_dict(self) -> dict:
+    def to_dict(self) -> dict[str, Any]:
         return {"time": self.time, "run_id": self.run_id, "source": self.source,
                 "kind": self.kind, "payload": self.payload}
 
@@ -103,7 +103,7 @@ def _redacted(event: Event) -> Event:
     return Event(event.time, event.run_id, event.source, event.kind, payload)
 
 
-def emit(source: str, kind: str, payload: dict | None = None, *, run_id: str | None = None,
+def emit(source: str, kind: str, payload: dict[str, Any] | None = None, *, run_id: str | None = None,
          sink: Callable[[Event], Any] | None = None) -> Any:
     """Build one Event and send it to `sink`, or else to the sink registered for its family.
 
