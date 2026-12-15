@@ -149,7 +149,7 @@ def _resolved_blob_hash(executions: list, field: str, *, resolver=None) -> str |
     if resolver is None:
         try:
             from harness import store
-        except Exception:
+        except ImportError:
             return None
         resolver = store.evidence_blob_resolves
     for e in executions:
@@ -158,7 +158,7 @@ def _resolved_blob_hash(executions: list, field: str, *, resolver=None) -> str |
             try:
                 if resolver(h):
                     return h
-            except Exception:
+            except Exception:  # boundary: store error = unresolved blob, so evidence counts as incomplete (fails closed)
                 pass
     return None
 
@@ -186,7 +186,7 @@ def _resolvable_execution(executions: list, *, resolver=None) -> "LedgerEvent | 
     if resolver is None:
         try:
             from harness import store
-        except Exception:
+        except ImportError:
             return None
         resolver = store.evidence_blob_resolves
     for e in executions:
@@ -197,7 +197,7 @@ def _resolvable_execution(executions: list, *, resolver=None) -> "LedgerEvent | 
         try:
             if resolver(req_h) and resolver(resp_h):
                 return e
-        except Exception:
+        except Exception:  # boundary: store error = unresolved blob, so evidence counts as incomplete (fails closed)
             pass
     return None
 
@@ -216,11 +216,11 @@ def _blob_resolves(h) -> bool:
         return False
     try:
         from harness import store
-    except Exception:
+    except ImportError:
         return False
     try:
         return bool(store.evidence_blob_resolves(h))
-    except Exception:
+    except Exception:  # boundary: store error = unresolved blob, so evidence counts as incomplete (fails closed)
         return False
 
 
@@ -625,7 +625,7 @@ def _persist_event(ev: "LedgerEvent", led: "EvidenceLedger", finding_ref: str) -
     from harness import store
     try:
         store.persist_ledger_event(ev.to_dict())
-    except Exception as e:  # never change a passive verdict on a storage failure
+    except Exception as e:  # boundary: never change a passive verdict on a storage failure
         _PERSISTENCE_FAILURES += 1
         _log.warning("evidence persistence failed (%s); durable evidence incomplete", type(e).__name__)
         led._persistence_degraded = True
@@ -638,7 +638,7 @@ def _persist_event(ev: "LedgerEvent", led: "EvidenceLedger", finding_ref: str) -
                             data={"failure_type": type(e).__name__}, provenance=ev.provenance)
         try:
             store.persist_ledger_event(marker.to_dict())
-        except Exception:
+        except Exception:  # boundary: best-effort marker after a recorded persistence failure
             pass
 
 
@@ -668,7 +668,7 @@ def _ledger_from_rows(finding_ref: str, rows: "list[dict]") -> EvidenceLedger:
             led.append(event)
         except AppendOnlyViolation:
             pass  # duplicate row (e.g. re-persisted); the first copy already holds
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             _log.debug("skipping malformed persisted ledger event for %s: %s", finding_ref, e)
     return led
 
@@ -687,7 +687,7 @@ def ledger_from_store(finding_ref: str, *, engagement_id: str | None = None,
         if captured_principal is not None:
             ownership["captured_principal"] = captured_principal
         rows = store.ledger_events_for(finding_ref, **ownership)
-    except Exception as e:
+    except Exception as e:  # boundary: logged at debug
         _log.debug("failed to load persisted ledger events for %s: %s", finding_ref, e)
         return EvidenceLedger(max_events=0)
     return _ledger_from_rows(finding_ref, rows)
@@ -729,14 +729,14 @@ def reconstruct_persisted_many(finding_refs: "list[str]", *, engagement_id: str 
         return {}
     try:
         from harness import store
-    except Exception:
+    except ImportError:
         return {}
     try:
         ownership = {"engagement_id": engagement_id} if engagement_id is not None else {}
         if captured_principal is not None:
             ownership["captured_principal"] = captured_principal
         events_by_ref = store.ledger_events_for_many(refs, **ownership)
-    except Exception as e:
+    except Exception as e:  # boundary: logged at debug
         _log.debug("failed to batch-load persisted ledger events for %d ref(s): %s", len(refs), e)
         return {}
 
@@ -760,7 +760,7 @@ def reconstruct_persisted_many(finding_refs: "list[str]", *, engagement_id: str 
         if cached is None:
             try:
                 cached = bool(store.evidence_blob_resolves(h, conn=shared_conn))
-            except Exception:
+            except Exception:  # boundary: store error = unresolved blob, so evidence counts as incomplete (fails closed)
                 cached = False
             blob_cache[h] = cached
         return cached

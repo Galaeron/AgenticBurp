@@ -667,9 +667,11 @@ class ConfirmationCacheProofTests(_ProofCallerBase):
                           other.control_artifact_ids), ("", "", ()))
         self.assertEqual(_named(first), named)
         self.assertEqual(len(first.control_artifact_ids), 1)
-        # E4: the copy keeps the status and confidence but is not a confirmation (the
-        # proof belongs to case-a) and says which case covered it.
-        self.assertEqual((other.status, other.confidence), (first.status, first.confidence))
+        # E4: the copy keeps the confidence but is not a confirmation (the proof
+        # belongs to case-a) and says which case covered it; batch H: its confirmed
+        # status reads inconclusive with the flag.
+        self.assertEqual((first.status, other.status, other.confidence),
+                         ("confirmed", "inconclusive", first.confidence))
         self.assertTrue(first.confirmed)
         self.assertFalse(other.confirmed)
         self.assertTrue(other.summary.startswith("covered by case-a "), other.summary)

@@ -332,7 +332,7 @@ class OllamaClient:
                 resp = await client.get(f"{self.base_url}/api/ps")
             resp.raise_for_status()
             data = resp.json()
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             log.debug("context window lookup (GET /api/ps) failed: %s", e)
             return
         rows = data.get("models") if isinstance(data, dict) else None
@@ -354,7 +354,7 @@ class OllamaClient:
                 resp = await client.get(f"{self.base_url}/props")
             resp.raise_for_status()
             data = resp.json()
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             log.debug("context window lookup (GET /props) failed: %s", e)
             return
         settings = data.get("default_generation_settings") if isinstance(data, dict) else None
@@ -370,7 +370,7 @@ class OllamaClient:
                 resp = await client.post(f"{self.base_url}/api/show", json={"model": model})
             resp.raise_for_status()
             data = resp.json()
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             log.debug("context window lookup (POST /api/show) failed: %s", e)
             return
         info = data.get("model_info") if isinstance(data, dict) else None
@@ -434,7 +434,7 @@ class OllamaClient:
             if window:
                 return {"window": window, "source": "api_ps", "model_max": None}
             return {"window": None, "source": None, "model_max": await show()}
-        except Exception as e:  # discovery is advisory: the budget falls back
+        except Exception as e:  # boundary: discovery is advisory: the budget falls back
             log.debug("context window discovery failed: %s", type(e).__name__)
             return {"window": None, "source": None, "model_max": None}
 

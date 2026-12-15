@@ -156,18 +156,85 @@ class IdentityCompareTests(unittest.TestCase):
                              verdict)
 
 
-class ToolReportedLifecycleTests(unittest.TestCase):
-    """D6 (open, next slice): a tool-reported confirmation (sqlmap's unreproduced
-    injection) reads CONFIRMED in the findings API lifecycle_state and the
-    report's Lifecycle line, while the report's headline, the issue export and
-    SARIF call it not reproduced / unverified. See the H HANDOFF."""
+class ConfirmFindingTests(unittest.TestCase):
+    """Slice 2: one writer sets a finding's confirmed flag with its proof."""
 
-    @unittest.expectedFailure
+    def _finding(self):
+        from harness.models import Finding
+        return Finding(vulnerability_class="sql injection", confidence=0.4, summary="s",
+                       evidence="e", suggested_test="t", basis="derived")
+
+    def test_confirming_proof_sets_the_flag_leg_and_case_together(self):
+        from harness.confirmation_gate import confirm_finding
+        from harness.evidence import ProofRecord, TestCaseRef
+        case = TestCaseRef.make(run_id="r", request_template_id="/a", check_id="sqli")
+        proof = ProofRecord.from_validation_result(case=case, validator="sqlmap",
+                                                   status="confirmed", confirmed=True)
+        for target in (self._finding(), {"vulnerability_class": "sql injection"}):
+            confirm_finding(target, proof, leg="sqlmap")
+            get = target.get if isinstance(target, dict) else lambda k: getattr(target, k)
+            self.assertEqual((get("confirmed"), get("confirmed_by_leg"), get("proof_id"),
+                              get("case_id")), (True, "sqlmap", proof.proof_id, case.case_id))
+
+    def test_control_a_non_confirming_proof_is_refused(self):
+        from harness.confirmation_gate import confirm_finding
+        from harness.evidence import ProofRecord, TestCaseRef
+        case = TestCaseRef.make(run_id="r", request_template_id="/a", check_id="sqli")
+        proof = ProofRecord.from_validation_result(case=case, validator="sqlmap",
+                                                   status="skipped", confirmed=False)
+        finding = self._finding()
+        with self.assertRaises(ValueError):
+            confirm_finding(finding, proof, leg="sqlmap")
+        self.assertFalse(finding.confirmed)
+        self.assertEqual(finding.proof_id, "")
+
+
+class CellStatusTests(unittest.TestCase):
+    """Slice 3: one status word -> cell status map for legs, cases and events."""
+
+    def test_leg_and_case_paths_read_the_one_map(self):
+        from harness import coverage_tracker_tables as tables
+        from harness.coverage_model_cells import RESULT_CELL_STATUS
+        self.assertIs(tables._LEG_STATUS, RESULT_CELL_STATUS)
+        self.assertIs(tables._CASE_STATUS, RESULT_CELL_STATUS)
+
+    def test_a_confirming_status_is_a_confirmed_cell_in_every_table(self):
+        from harness.coverage_model import CellStatus
+        from harness.coverage_model_cells import EVENT_CELL_STATUS, cell_status_of
+        for status in ("confirmed", " Confirmed "):
+            self.assertEqual(cell_status_of(status), CellStatus.CONFIRMED)
+            self.assertEqual(cell_status_of(status, EVENT_CELL_STATUS, None), CellStatus.CONFIRMED)
+        self.assertEqual(cell_status_of("safe"), CellStatus.NOT_DETECTED)
+        self.assertEqual(cell_status_of("supported"), CellStatus.INCONCLUSIVE)
+        # Events keep their own subset: a blocked event is not recorded.
+        self.assertIsNone(cell_status_of("blocked", EVENT_CELL_STATUS, None))
+        self.assertEqual(cell_status_of("detected", EVENT_CELL_STATUS, None), CellStatus.DETECTED)
+
+
+class ToolReportedLifecycleTests(unittest.TestCase):
+    """D6: a tool-reported confirmation (sqlmap's unreproduced injection) read
+    CONFIRMED in the findings API lifecycle_state and the report's Lifecycle line,
+    while the report's headline, the issue export and SARIF called it not
+    reproduced / unverified. It is now SUSPECTED everywhere."""
+
+    _ROW = {"vulnerability_class": "sql injection", "confirmed": True,
+            "review_verdict": "validator-confirmed", "evidence_source": "tool_reported"}
+
     def test_tool_reported_row_is_not_lifecycle_confirmed(self):
-        from harness.confirmation_gate import STATE_CONFIRMED, lifecycle_counts
-        row = {"vulnerability_class": "sql injection", "confirmed": True,
-               "review_verdict": "validator-confirmed", "evidence_source": "tool_reported"}
-        self.assertEqual(lifecycle_counts([row])[STATE_CONFIRMED], 0)
+        from harness.confirmation_gate import (STATE_CONFIRMED, STATE_SUSPECTED,
+                                               finding_lifecycle_state, lifecycle_counts,
+                                               lifecycle_state)
+        self.assertEqual(lifecycle_counts([self._ROW])[STATE_CONFIRMED], 0)
+        self.assertEqual(finding_lifecycle_state(self._ROW), STATE_SUSPECTED)
+        self.assertEqual(lifecycle_state(True, "validator-confirmed", "tool_reported"),
+                         STATE_SUSPECTED)
+
+    def test_control_the_harness_own_proof_stays_confirmed(self):
+        from harness.confirmation_gate import STATE_CONFIRMED, finding_lifecycle_state
+        own = {**self._ROW, "evidence_source": ""}
+        self.assertEqual(finding_lifecycle_state(own), STATE_CONFIRMED)
+        self.assertEqual(finding_lifecycle_state({k: v for k, v in own.items()
+                                                  if k != "evidence_source"}), STATE_CONFIRMED)
 
 
 if __name__ == "__main__":

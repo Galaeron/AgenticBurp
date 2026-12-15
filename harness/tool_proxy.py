@@ -152,7 +152,7 @@ class ToolProxy:
                 return                  # accepted as close() began: never read or forward
             try:
                 status, headers, body = await self._serve(reader)
-            except Exception as exc:   # never let one bad request take the proxy down
+            except Exception as exc:  # boundary: never let one bad request take the proxy down
                 log.debug("tool proxy request failed: %s", type(exc).__name__)
                 status, headers, body = 502, {}, b"harness tool proxy: request failed"
             head = [f"HTTP/1.1 {status} {_REASONS.get(status, 'Response')}"]
@@ -168,7 +168,7 @@ class ToolProxy:
             writer.close()
             try:
                 await writer.wait_closed()
-            except Exception:
+            except Exception:  # boundary: cleanup
                 pass
             self._writers.discard(writer)
             self._handlers.discard(task)

@@ -515,7 +515,7 @@ class ConfirmMixin:
         unchanged. If it disagrees, a downgraded ValidationResult (confirmed
         False, status "not_confirmed") is returned instead -- this is NOT a
         new downgrade mechanism, it simply means the finding never gets
-        `finding.confirmed = True` set at the call site (~line 488), so
+        the confirm_finding call at the call site, so
         confirmation_gate routes it through the existing provisional/unproven
         path exactly as it would any other not-confirmed active leg.
         """
@@ -613,12 +613,10 @@ class ConfirmMixin:
                 report.findings.pop()
                 continue
             proofs.append(proof_dict)
-            new.confirmed = True
+            confirmation_gate.confirm_finding(new, {**(proof_dict or {}), "case_id": case.case_id},
+                                              leg=proved.validator)
             new.review_verdict = "validator-confirmed"
             new.review_note = proved.summary
-            new.proof_id = proof_dict["proof_id"]
-            new.case_id = case.case_id
-            new.confirmed_by_leg = proved.validator
             new.header_fingerprint = getattr(proved, "header_fingerprint", "") or ""
             held.add((proved.validator, issue_class(proved_class)))
             output.append(ValidationReport(
@@ -956,7 +954,12 @@ class ConfirmMixin:
                 if ok:
                     proofs.append(proof_dict)
                     if result.confirmed:
-                        finding.confirmed = True
+                        # Batch H: confirmed, proof_id, case_id and confirmed_by_leg
+                        # (Step 4: the STRUCTURED leg name, not regex-parsed evidence)
+                        # are set together by the one writer.
+                        confirmation_gate.confirm_finding(
+                            finding, {**(proof_dict or {}), "case_id": case.case_id},
+                            leg=result.validator)
                         finding.confidence = max(finding.confidence, result.confidence)
                         # An earlier review verdict is an annotation (kept in
                         # review_note), never a demotion of a finding a
@@ -967,17 +970,11 @@ class ConfirmMixin:
                             finding.review_verdict = "validator-confirmed"
                         finding.review_note = (finding.review_note or "") + (
                             " " if finding.review_note else "") + result.summary
-                        finding.proof_id = proof_dict["proof_id"]
-                        finding.case_id = case.case_id
                         # Shape-precondition placeholders start with empty evidence.
                         # Preserve any agent evidence; otherwise retain the
                         # confirming validator's observation on the finding.
                         if not finding.evidence:
                             finding.evidence = result.evidence or finding.evidence
-                        # Step 4 (2026-09-17 coverage-recovery plan): the STRUCTURED
-                        # leg name, set at the exact same moment as proof_id/case_id
-                        # -- not recovered later by regex-parsing evidence text.
-                        finding.confirmed_by_leg = result.validator
                         # E2: the header policy a csp/cors confirmation rests on (issue grouping).
                         finding.header_fingerprint = (getattr(result, "header_fingerprint", "")
                                                       or finding.header_fingerprint)

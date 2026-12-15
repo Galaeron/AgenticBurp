@@ -225,7 +225,7 @@ def run_sync(target_url: str, *, image: str = DEFAULT_IMAGE,
         raise   # a container that may still run is not an ordinary ffuf error
     except subprocess.TimeoutExpired as e:
         return _timed_out_result(e, timeout)
-    except Exception as e:
+    except Exception as e:  # boundary: error returned in FfufResult.error
         return FfufResult(error=f"ffuf container failed: {e}")
 
     result = FfufResult(raw_stdout=stdout, raw_stderr=stderr, returncode=rc)

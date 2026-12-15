@@ -158,7 +158,7 @@ def put_evidence_blob(data: bytes, *, unredacted: str | None = None) -> str:
     from harness.evidence_redaction import redaction_findings
     try:
         findings = redaction_findings(data)
-    except Exception:       # e.g. RecursionError on a hostile body: unverifiable, not unstorable
+    except Exception:  # boundary: records check-failed: unverifiable, not clean
         findings = [("check-failed", "")]
     if findings:
         kinds = ", ".join(sorted({kind for kind, _ in findings}))

@@ -191,7 +191,7 @@ class RouteFeed:
         try:
             if not self.in_scope(url):
                 return self._refuse("out_of_scope")
-        except Exception:
+        except Exception:  # boundary: fails closed: refused as out_of_scope
             return self._refuse("out_of_scope")
         if probe_path(url):
             return self._refuse("probe_path")

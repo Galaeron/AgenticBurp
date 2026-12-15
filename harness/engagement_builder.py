@@ -88,7 +88,7 @@ def _collect_spa_routes(routes, crawl) -> None:
         for probe in getattr(crawl, "probes", None) or []:
             routes.add_probe(probe.get("url") or "", probe.get("names") or [],
                              probe.get("calls") or [])
-    except Exception as exc:  # discovery bookkeeping never sinks the build
+    except Exception as exc:  # boundary: discovery bookkeeping never sinks the build
         log.warning("build_engagement: client route collection failed: %s", exc)
 
 
@@ -115,7 +115,7 @@ def _mine_capture_routes(routes, exchange) -> None:
             routes.mine_script(body)
         elif "javascript" in ctype or "ecmascript" in ctype:
             routes.mine_script(body)
-    except Exception as exc:
+    except Exception as exc:  # boundary: logged
         log.warning("build_engagement: client route mining failed: %s", exc)
 
 
@@ -134,7 +134,7 @@ async def _add_form_templates(state, result, base_url, form_config, run_context,
                                           "reason": "owning RunContext required"})
             else:
                 await form_capture.submit_baselines(capture, run_context)
-    except Exception as exc:  # template mining never sinks the build
+    except Exception as exc:  # boundary: template mining never sinks the build
         log.warning("build_engagement: form templates failed: %s", type(exc).__name__)
         return
     for ex in capture.templates:
@@ -242,7 +242,7 @@ async def build_engagement(
                     supplied.extend(observation.exchanges[:200 - len(supplied)])
                     if observation.load_error:
                         seed_errors.append("browser capture incomplete: " + observation.load_error)
-                except Exception as exc:
+                except Exception as exc:  # boundary: error recorded in the result's errors
                     seed_errors.append("browser capture failed: " + type(exc).__name__)
     origin = ScopePolicy.origin_of(base_url)
     scope = ScopePolicy(allowed_hosts=allowed_hosts or [])
@@ -499,7 +499,7 @@ async def feature_crawl_captures(
                 allowed_hosts=allowed_hosts, submit_forms=submit_forms,
                 seed_paths=seed_paths,
                 max_steps=max_steps, max_depth=max_depth, max_captured=max_captured)
-        except Exception as e:  # a role's feature crawl must not sink the build
+        except Exception as e:  # boundary: a role's feature crawl must not sink the build
             if errors is not None:
                 errors.append({"phase": "feature_crawl", "error": f"{r.role}: {type(e).__name__}"})
             log.debug("feature_crawl_captures: role %r failed: %s", r.role, e)

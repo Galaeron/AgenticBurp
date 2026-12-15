@@ -494,7 +494,7 @@ def report_repro_lines(finding_id: str, suggested_test: str = "") -> list[str]:
     if finding_id:
         try:
             steps = evidence_ledger.reproduction_recipe_persisted(finding_id).get("steps") or []
-        except Exception:
+        except Exception:  # boundary: report enrichment; the lead stays a lead
             steps = []
     steps = [s for s in steps if s.get("request")]
     lines = []

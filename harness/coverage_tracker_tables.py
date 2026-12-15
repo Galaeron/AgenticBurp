@@ -12,6 +12,7 @@ import uuid
 from collections import deque
 
 from harness.coverage_model import CHECKS_BY_ID, CellStatus, Check
+from harness.coverage_model_cells import RESULT_CELL_STATUS
 
 
 _WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -185,25 +186,10 @@ def resume_context_key(config):
 # coverage. A leg that was blocked (budget, safety gate, scope), skipped, or gave no
 # verdict is untested. A status nobody mapped fails conservatively to INCONCLUSIVE,
 # never to an optimistic negative -- the same rule drive_coverage_cases applies (R06).
-_LEG_STATUS = {
-    "confirmed": CellStatus.CONFIRMED,
-    "not_confirmed": CellStatus.NOT_DETECTED,
-    "safe": CellStatus.NOT_DETECTED,
-    "controlled_negative": CellStatus.CONTROLLED_NEGATIVE,
-    "blocked": CellStatus.BLOCKED,
-    "inconclusive": CellStatus.INCONCLUSIVE,
-    "skipped": CellStatus.SKIPPED,
-    "error": CellStatus.ERROR,
-}
+_LEG_STATUS = RESULT_CELL_STATUS  # batch H: one map (coverage_model_cells)
 _LEG_STATUS_UNKNOWN = CellStatus.INCONCLUSIVE
-# The case driver's mapping: it keeps a validator's controlled_negative distinct.
-# A validator's "safe" is its executed negative here too, as in _LEG_STATUS (r3:
-# 208 CORS cases that sent their probes and passed stayed inconclusive without it).
-_CASE_STATUS = {"confirmed": CellStatus.CONFIRMED, "not_confirmed": CellStatus.NOT_DETECTED,
-                "safe": CellStatus.NOT_DETECTED,
-                "controlled_negative": CellStatus.CONTROLLED_NEGATIVE,
-                "blocked": CellStatus.BLOCKED, "inconclusive": CellStatus.INCONCLUSIVE,
-                "skipped": CellStatus.SKIPPED, "error": CellStatus.ERROR}
+# The case driver's mapping: the same one map (it keeps controlled_negative distinct).
+_CASE_STATUS = RESULT_CELL_STATUS
 # Cell statuses that mean the leg actually dispatched its comparison (an errored
 # attempt was dispatched; a blocked/skipped/no-verdict one was not).
 _LEG_EXECUTED = frozenset({CellStatus.CONFIRMED, CellStatus.NOT_DETECTED,

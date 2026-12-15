@@ -190,9 +190,10 @@ class HarnessServer:
         try:
             from harness import lock_preflight
             return lock_preflight.log_report(lock_preflight.check_lock(), log).to_dict()
-        except Exception as e:
-            log.warning("dependency lock check skipped (%s)", e)
-            return {"lock_found": False, "ok": True, "error": str(e)}
+        except Exception as e:  # boundary: advisory startup check; a failed check is unknown, never ok
+            log.warning("dependency lock check skipped (%s: %s)", type(e).__name__, e)
+            return {"lock_found": False, "checked": False, "ok": None,
+                    "error": f"{type(e).__name__}: {e}"}
 
     # --- config and admission -------------------------------------------------
 
@@ -292,7 +293,7 @@ class HarnessServer:
                 apply_fn(st)
                 return st.to_dict()
             return store.mutate_engagement(host, mutate, engagement_id=engagement_id)
-        except Exception as e:
+        except Exception as e:  # boundary: logged
             log.warning("engagement update failed for %s: %s", host, e)
 
     # --- investigation jobs (R18, P1-8) ---------------------------------------
@@ -312,7 +313,7 @@ class HarnessServer:
         try:
             self._job_store().update(job)
             job['persistence_error'] = None
-        except Exception as exc:
+        except Exception as exc:  # boundary: error recorded on the result
             job['persistence_error'] = 'durable job status unavailable; polling after restart may be incomplete'
             job['delivery_error'] = 'complete result could not be durably stored'
             log.warning('job status persistence failed (%s)', type(exc).__name__)

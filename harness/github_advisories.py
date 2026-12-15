@@ -184,7 +184,7 @@ class GitHubAdvisoryClient:
                     if resp.status_code not in (429, 500, 502, 503, 504) or attempt == 2:
                         break
                     await asyncio.sleep(0.25 * (2 ** attempt))
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             return LookupResult(component=component, status="error", detail=f"GitHub lookup failed: {e}")
 
         if resp is None:
@@ -201,7 +201,7 @@ class GitHubAdvisoryClient:
 
         try:
             data = resp.json()
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             return LookupResult(component=component, status="error",
                                  detail=f"could not parse GitHub API response: {e}")
 

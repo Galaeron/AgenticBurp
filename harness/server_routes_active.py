@@ -283,7 +283,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
             try:
                 registered = await __import__("asyncio").to_thread(_register_role_identities, roles)
                 out["registered_identities"] = registered
-            except Exception as e:
+            except Exception as e:  # boundary: error recorded on the result
                 # Identity registration is a convenience layered on top of the crawl;
                 # a store hiccup must never sink the (already-completed) crawl result.
                 log.warning("crawl-roles: identity registration failed: %s", e)
@@ -399,7 +399,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
             )
         except ProbeScopeRefused as e:
             raise HTTPException(status_code=403, detail=str(e)) from None
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error("Unhandled error during active probe: %s", security.safe_error_summary(e))
             return JSONResponse(status_code=500, content={"error": security.safe_error_summary(e)})
 

@@ -25,11 +25,13 @@ are unaffected. Passing an explicit run_id gets true per-invocation isolation.
 """
 from __future__ import annotations
 
+import logging
 import threading
 from collections import Counter
 
 from harness import events as event_stream
 
+_log = logging.getLogger("harness.telemetry")
 _LOCK = threading.Lock()
 _swallowed: dict[str, Counter] = {}   # run_id ("" = unscoped) -> {"site:ExcType": count, "__total__": count}
 _events: dict[str, Counter] = {}      # run_id ("" = unscoped) -> {category: count}
@@ -66,8 +68,21 @@ def record_swallowed_exception(site: str, exc: BaseException | None = None) -> N
     try:
         key = f"{site}:{type(exc).__name__}" if exc is not None else str(site)
         event_stream.emit(str(site), "telemetry.swallowed", {"key": key})
-    except Exception:
+    except Exception:  # boundary: optional telemetry; never decides a result
         pass
+
+
+def record_error(site: str, exc: BaseException, *, detail: str = "",
+                 logger: logging.Logger | None = None, level: int = logging.WARNING) -> None:
+    """The handler side of docs/ERROR_POLICY.md: a handler that keeps going after
+    an error logs it with its type and counts it in the run's telemetry, so
+    "nothing found" and "this check errored" stay distinguishable. Never raises."""
+    try:
+        (logger or _log).log(level, "%s failed%s: %s: %s", site,
+                             f" ({detail})" if detail else "", type(exc).__name__, exc)
+    except Exception:  # boundary: logging inside an error handler must not raise
+        pass
+    record_swallowed_exception(site, exc)
 
 
 def record_event(category: str, n: int = 1) -> None:
@@ -75,7 +90,7 @@ def record_event(category: str, n: int = 1) -> None:
     currently-bound run's bucket."""
     try:
         event_stream.emit("telemetry", "telemetry.event", {"category": category, "n": n})
-    except Exception:
+    except Exception:  # boundary: optional telemetry; never decides a result
         pass
 
 
@@ -146,7 +161,7 @@ def snapshot(run_id: str | None = None) -> dict:
     try:
         from harness import coordinator
         fail_open = coordinator.fail_open_stats()
-    except Exception:
+    except Exception:  # boundary: optional telemetry; never decides a result
         pass
     result = {
         "swallowed_exceptions": {

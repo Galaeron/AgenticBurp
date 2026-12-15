@@ -71,7 +71,7 @@ def finding_fingerprint(host: str, method: str, url: str, vulnerability_class: s
 def host_of(url: str) -> str:
     try:
         return urlparse(url).netloc or url
-    except Exception:
+    except Exception:  # boundary: display host only
         return url
 
 
@@ -199,7 +199,7 @@ def bind_confirmation_proof(exchange: HttpExchange, finding: Finding, agent_name
     def _accepts(cls: str) -> bool:
         try:
             return bool(accepts_class(cls))
-        except Exception:
+        except Exception:  # boundary: fails closed: the proof binds no rows of that class
             return False
 
     check = _check(finding.vulnerability_class)
@@ -429,10 +429,10 @@ def all_host_findings(url: str, include_suppressed: bool = False, *, engagement_
          # W-7: explicit CONFIRMED/SUSPECTED/LEAD state so the findings API, the
          # report and the Burp tab can show status at a glance rather than a raw
          # confidence number.
-         "lifecycle_state": confirmation_gate.lifecycle_state(bool(confirmed), rv),
+         "lifecycle_state": confirmation_gate.lifecycle_state(bool(confirmed), rv, evidence_source),
          # EFF-5: why a LEAD is LEAD (refuted / untested / rejected / environment),
          # "" otherwise -- a refuted finding and an untested one are not the same.
-         "lead_reason": confirmation_gate.lead_reason(bool(confirmed), rv),
+         "lead_reason": confirmation_gate.lead_reason(bool(confirmed), rv, evidence_source),
          "parameter_location": ploc or "", "parameter_name": pname or "",
          # Finding dedup: False only for a row written before finding_inputs existed
          # (no side row, no proof record) -- issues.issue_key then keeps

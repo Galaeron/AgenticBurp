@@ -383,28 +383,28 @@ async def _js_issued_exchange(request, note: str) -> dict | None:
         return None
     try:
         body = request.post_data or ""
-    except Exception:
+    except Exception:  # boundary: Playwright accessor on a gone request/page; the field stays empty
         body = ""
     resp_status = None
     resp_headers: dict = {}
     resp_body = ""
     try:
         response = await request.response()
-    except Exception:
+    except Exception:  # boundary: Playwright accessor on a gone request/page; the field stays empty
         response = None
     if response is not None:
         try:
             resp_status = response.status
             resp_headers = dict(response.headers)
-        except Exception:
+        except Exception:  # boundary: Playwright accessor on a gone request/page; the field stays empty
             pass
         try:
             resp_body = await response.text()
-        except Exception:
+        except Exception:  # boundary: Playwright accessor on a gone request/page; the field stays empty
             resp_body = ""
     try:
         req_headers = dict(request.headers)
-    except Exception:
+    except Exception:  # boundary: Playwright accessor on a gone request/page; the field stays empty
         req_headers = {}
     return HttpExchange(
         url=request.url, method=request.method,
@@ -450,7 +450,7 @@ def _extra_headers_and_cookies(headers: dict | None, url: str):
 async def _quietly(awaitable) -> None:
     try:
         await awaitable
-    except Exception:
+    except Exception:  # boundary: cleanup
         pass
 
 
@@ -470,7 +470,7 @@ async def _close_context(context) -> None:
     if callable(unroute_all):
         try:
             await asyncio.wait_for(unroute_all(behavior="wait"), _ROUTE_DRAIN_SECONDS)
-        except Exception:
+        except Exception:  # boundary: cleanup
             await _quietly(unroute_all(behavior="ignoreErrors"))
     await _quietly(context.close())
 
@@ -479,7 +479,7 @@ def playwright_available() -> bool:
     try:
         import playwright.async_api  # noqa: F401
         return True
-    except Exception:
+    except ImportError:
         return False
 
 
@@ -567,7 +567,7 @@ class PlaywrightDriver:
             allowed_hosts=frozenset({ScopePolicy.host_of(url)}))
         try:
             from playwright.async_api import async_playwright
-        except Exception as e:  # pragma: no cover - guarded by available()
+        except Exception as e:  # boundary: guarded by available()  # pragma: no cover
             obs.load_error = f"playwright import failed: {e}"
             return obs
         # R25: load the page AS the supplied identity (auth headers + cookies),
@@ -611,7 +611,7 @@ class PlaywrightDriver:
                         obs.dialogs.append(f"{dialog.type}:{dialog.message}")
                         try:
                             await dialog.dismiss()
-                        except Exception:
+                        except Exception:  # boundary: cleanup
                             pass
 
                     page.on("dialog", lambda d: __import__("asyncio").create_task(_on_dialog(d)))
@@ -642,9 +642,9 @@ class PlaywrightDriver:
                     # container browser out from under other sessions).
                     try:
                         await browser.close()
-                    except Exception:
+                    except Exception:  # boundary: cleanup
                         pass
-        except Exception as e:
+        except Exception as e:  # boundary: error recorded on the result
             obs.load_error = f"{e.__class__.__name__}: {e}"
         finally:
             await router.aclose()
@@ -689,7 +689,7 @@ class PlaywrightDriver:
             allowed_hosts=frozenset({ScopePolicy.host_of(url)}))
         try:
             from playwright.async_api import async_playwright
-        except Exception as e:  # pragma: no cover - guarded by available()
+        except Exception as e:  # boundary: guarded by available()  # pragma: no cover
             obs.load_error = f"playwright import failed: {e}"
             return obs
         # The same identity router as visit(): one boundary for both (I05-D).
@@ -735,9 +735,9 @@ class PlaywrightDriver:
                         await _close_context(context)
                     try:
                         await browser.close()
-                    except Exception:
+                    except Exception:  # boundary: cleanup
                         pass
-        except Exception as e:
+        except Exception as e:  # boundary: error recorded on the result
             obs.load_error = f"{e.__class__.__name__}: {e}"
         finally:
             await router.aclose()
@@ -782,7 +782,7 @@ class PlaywrightDriver:
             return result
         try:
             from playwright.async_api import async_playwright
-        except Exception as e:  # pragma: no cover - guarded by available()
+        except Exception as e:  # boundary: guarded by available()  # pragma: no cover
             result = SpaCrawlResult(start_url=url)
             result.errors.append(f"playwright import failed: {e}")
             return result
@@ -910,7 +910,7 @@ class PlaywrightDriver:
                     if context is not None:
                         await _close_context(context)
                     await _quietly(browser.close())
-        except Exception as e:
+        except Exception as e:  # boundary: error recorded in the result's errors
             result = SpaCrawlResult(start_url=url)
             result.errors.append(describe_error(e))
             return result
@@ -971,7 +971,7 @@ class PlaywrightDriver:
                              readback_url=readback_url)
         try:
             from playwright.async_api import async_playwright
-        except Exception as e:  # pragma: no cover - guarded by available()
+        except Exception as e:  # boundary: guarded by available()  # pragma: no cover
             obs.load_error = f"playwright import failed: {e}"
             return obs
 
@@ -1006,7 +1006,7 @@ class PlaywrightDriver:
                         cookie["sameSite"] = same_site
                     try:
                         await context.add_cookies([cookie])
-                    except Exception as e:
+                    except Exception as e:  # boundary: error recorded on the result
                         obs.load_error = f"failed to seed victim cookie: {e}"
                         return obs
 
@@ -1016,14 +1016,14 @@ class PlaywrightDriver:
                         try:
                             if resp.url in (plan.victim_url, plan.readback_url):
                                 responses[resp.url] = resp.status
-                        except Exception:
+                        except Exception:  # boundary: Playwright listener; must not raise into the browser
                             pass
 
                     async def _handle_route(route, request):
                         if is_cancelled(cancel):
                             try:
                                 await route.abort()
-                            except Exception:
+                            except Exception:  # boundary: cleanup
                                 pass
                             return
                         decision = evaluate_cross_site_submit_request(
@@ -1034,7 +1034,7 @@ class PlaywrightDriver:
                             try:
                                 await route.fulfill(status=200, content_type="text/html",
                                                     body=attacker_html)
-                            except Exception:
+                            except Exception:  # boundary: cleanup
                                 pass
                             return
                         if not decision.allow:
@@ -1042,7 +1042,7 @@ class PlaywrightDriver:
                                      request.method, request.url, decision.reason)
                             try:
                                 await route.abort()
-                            except Exception:
+                            except Exception:  # boundary: cleanup
                                 pass
                             return
                         # Allowed to the real network -- continue UNCHANGED.
@@ -1052,7 +1052,7 @@ class PlaywrightDriver:
                         # exists to observe, never to control.
                         try:
                             await route.continue_()
-                        except Exception:
+                        except Exception:  # boundary: cleanup
                             pass
 
                     await context.route("**/*", _handle_route)
@@ -1068,7 +1068,7 @@ class PlaywrightDriver:
                                     wait_until="commit")
                     try:
                         await page.wait_for_url(victim_url, timeout=self.launch_timeout_ms)
-                    except Exception as e:
+                    except Exception as e:  # boundary: error recorded on the result
                         obs.load_error = f"cross-site submission did not reach the victim: {e}"
                         return obs
                     await page.wait_for_load_state("load")
@@ -1081,23 +1081,24 @@ class PlaywrightDriver:
                     try:
                         readback_resp = await page.goto(
                             readback_url, timeout=self.launch_timeout_ms, wait_until="load")
-                    except Exception as e:
+                    except Exception as e:  # boundary: error recorded on the result
                         obs.load_error = f"independent readback navigation failed: {e}"
                         return obs
                     if readback_resp is not None:
                         obs.readback_status = readback_resp.status
                         try:
                             obs.readback_body = await readback_resp.text()
-                        except Exception:
+                        except Exception as e:  # boundary: an unreadable readback is an error, not "no state change"
                             obs.readback_body = ""
+                            obs.load_error = f"independent readback body unreadable: {type(e).__name__}"
                 finally:
                     if context is not None:
                         await _close_context(context)
                     try:
                         await browser.close()
-                    except Exception:
+                    except Exception:  # boundary: cleanup
                         pass
-        except Exception as e:
+        except Exception as e:  # boundary: error recorded on the result
             obs.load_error = f"{e.__class__.__name__}: {e}"
         return obs
 
@@ -1136,7 +1137,7 @@ async def execute_browser_step(step, url, run_context, case_ref, *, observe_mark
     try:
         request_blob=store.put_evidence_blob(request)
         response_blob=store.put_evidence_blob(response)
-    except Exception as exc:
+    except Exception as exc:  # boundary: error recorded on the result
         request_blob=response_blob=""
         complete=False
         outcome="incomplete"

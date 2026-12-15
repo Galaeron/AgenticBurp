@@ -160,7 +160,7 @@ class DiscoveredBudget:
         if probe is not None:
             try:
                 info = await probe(model)
-            except Exception as e:  # discovery is advisory: fall back, never send unfitted
+            except Exception as e:  # boundary: discovery is advisory: fall back, never send unfitted
                 log.debug("context window discovery failed: %s", type(e).__name__)
         info = info if isinstance(info, dict) else {}
         window = _positive_int(info.get("window"))

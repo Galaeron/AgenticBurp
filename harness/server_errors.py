@@ -142,7 +142,7 @@ class ServerErrorLedger:
         scanned; nothing else is read. Never raises into the send path."""
         try:
             self._observe(method, url, status, capability, body_fn, request_body, content_type)
-        except Exception:   # the ledger is a report layer -- never fail a send
+        except Exception:  # boundary: passive observation; never fail the send
             pass
 
     def _observe(self, method, url, status, capability, body_fn, request_body, content_type):

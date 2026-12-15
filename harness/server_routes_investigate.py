@@ -41,7 +41,7 @@ def _cancelled_instrumentation(run_context, job_id: str) -> dict:
     try:
         instr.phases.abort()
         return instr.result_blocks()
-    except Exception as exc:
+    except Exception as exc:  # boundary: error recorded on the result
         log.warning("cancelled job %s: instrumentation snapshot failed (%s)", job_id, type(exc).__name__)
         return {"instrumentation_error": type(exc).__name__}
 
@@ -236,7 +236,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                 run_context.run_journal = RunJournal(
                     srv._run_journal_path(), journal_root or job_id, journal_key, roles=roles)
                 await asyncio.to_thread(run_context.run_journal.prune)
-            except Exception as exc:
+            except Exception as exc:  # boundary: logged
                 run_context.run_journal = None
                 log.warning('run journal unavailable (%s); this job is not journaled', type(exc).__name__)
         output_dir = Path(runs_cfg.get('output_dir') or srv.harness_dir / 'run-output')
@@ -296,7 +296,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                 # ARC-3: the run's request-ceiling outcome (stop_reason budget_exhausted).
                 manifest.finish(status, result=security.sanitize_data(result), error=error,
                                 request_ceiling=run_context.budget.state())
-            except Exception as exc:
+            except Exception as exc:  # boundary: error recorded on the result
                 # Artifact persistence loss is not an unhandled async task failure.
                 # Keep cancellation visible, but never advertise a completed durable
                 # record when its terminal manifest could not be written.
@@ -374,7 +374,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                         confirmed_issues=len(proven), confirmed_issue_refs=proven,
                         issue_accounting=accounting, confirmed_issues_unit='proof_bound_cases',
                         **headline_counts(accounting))
-                except Exception as exc:
+                except Exception as exc:  # boundary: error recorded on the result
                     job['result']['accounting_error'] = type(exc).__name__
                     log.warning("cancelled job %s: issue accounting failed (%s)", job_id, type(exc).__name__)
                 # R11-4b: the same instrumentation block (phase_timings, sqlmap_targeting,
@@ -383,7 +383,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                 job['result'].update(_cancelled_instrumentation(run_context, job_id))
                 _finish_manifest("cancelled", result=job['result'])
                 raise
-            except Exception as e:  # a failed job must report, never crash the server
+            except Exception as e:  # boundary: a failed job must report, never crash the server
                 job["status"] = "error"
                 job["error"] = security.safe_error_summary(e)
                 _finish_manifest("error", error=job["error"])

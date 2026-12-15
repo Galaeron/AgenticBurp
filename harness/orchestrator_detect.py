@@ -209,7 +209,7 @@ class DetectMixin(DetectStepsMixin):
                     store.select_observations, exchange.url, engagement_id=engagement_partition,
                     captured_principal=captured_principal, attribution=observation_attribution,
                     exclude_exchange_id=store.exchange_identity(exchange)[0])
-            except Exception as exc:
+            except Exception as exc:  # boundary: error outcome recorded
                 log.warning("observation retrieval failed (%s); earlier observations unavailable",
                             type(exc).__name__)
                 selection = {"status": "unavailable", "selected": [], "unavailable": [],
@@ -311,7 +311,7 @@ class DetectMixin(DetectStepsMixin):
                     store.record_observation, exchange, engagement_id=engagement_partition,
                     captured_principal=captured_principal, attribution=observation_attribution,
                     run_id=run_context.run_id)
-            except Exception as exc:
+            except Exception as exc:  # boundary: error outcome recorded
                 log.warning("observation not retained (%s)", type(exc).__name__)
                 observation_context["write"] = {"status": "error"}
 
@@ -758,7 +758,7 @@ class DetectMixin(DetectStepsMixin):
                 await plan_dispatch.dispatch_plans(
                     self, exchange, own_plans, reports, validation_reports,
                     run_context=run_context, validated=True)
-            except Exception as e:  # plan bookkeeping must never break analysis
+            except Exception as e:  # boundary: plan bookkeeping must never break analysis
                 log.warning("plan dispatch failed for %s: %s", exchange.url.split("?", 1)[0], e)
         top = max(all_findings, key=lambda f: f.confidence, default=None)
 
@@ -874,7 +874,7 @@ class DetectMixin(DetectStepsMixin):
                 await asyncio.to_thread(store.save_engagement, host, st.to_dict(),
                     engagement_id=engagement_partition,
                     expected_revision=snapshot["_snapshot_revision"])
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             log.debug("engagement update skipped: %s", e)
 
         # Build the response
@@ -984,7 +984,7 @@ class DetectMixin(DetectStepsMixin):
                         config=self.config, model=self.coordinator_model),
                     case_ref=run_context.run_id,
                 )
-            except Exception as e:  # best-effort: must never sink a run
+            except Exception as e:  # boundary: best-effort: must never sink a run
                 log.debug("ER-2: run-summary emit failed: %s", e)
 
         return response

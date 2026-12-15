@@ -329,7 +329,7 @@ def resume_finding(finding: dict, root_job_id: str, *, proofs_for_case=None, res
             [proof.get("baseline_artifact_id"), proof.get("attack_artifact_id"),
              *(proof.get("control_artifact_ids") or [])])
         shown = proof is not None and (not names_exchanges or resolves(proof))
-    except Exception as e:  # a lookup that fails shows nothing
+    except Exception as e:  # boundary: a lookup that fails shows nothing
         log.warning("resume: proof lookup failed for case %s: %s", case_id, e)
         shown = False
     if not shown:

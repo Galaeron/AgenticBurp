@@ -49,6 +49,44 @@ class CellStatus(str, Enum):
     INCONCLUSIVE = "inconclusive"                # no usable verdict (skipped/unsupported)
 
 
+# Batch H: the one map from a validator's status word to a cell status. The
+# coverage driver's leg and case paths (coverage_tracker_tables._LEG_STATUS /
+# _CASE_STATUS) read it; execution events (record_execution_events) accept the
+# subset EVENT_CELL_STATUS, which also takes the matrix's own detected /
+# not_detected words. A validator's "safe" is its executed negative (r3: 208 CORS
+# cases that sent their probes and passed stayed inconclusive without it).
+RESULT_CELL_STATUS = {
+    "confirmed": CellStatus.CONFIRMED,
+    "not_confirmed": CellStatus.NOT_DETECTED,
+    "safe": CellStatus.NOT_DETECTED,
+    "controlled_negative": CellStatus.CONTROLLED_NEGATIVE,
+    "blocked": CellStatus.BLOCKED,
+    "inconclusive": CellStatus.INCONCLUSIVE,
+    "skipped": CellStatus.SKIPPED,
+    "error": CellStatus.ERROR,
+}
+EVENT_CELL_STATUS = {
+    **{w: RESULT_CELL_STATUS[w] for w in ("confirmed", "not_confirmed", "error", "skipped")},
+    "detected": CellStatus.DETECTED,
+    "not_detected": CellStatus.NOT_DETECTED,
+}
+
+
+def status_word(status) -> str:
+    """A status normalised for the maps above: "confirmed" exactly when
+    evidence.status_confirms says so, otherwise the stripped lower-case word."""
+    from harness.evidence import status_confirms
+    return "confirmed" if status_confirms(status) else (status or "").strip().lower()
+
+
+def cell_status_of(status, table=None, default=CellStatus.INCONCLUSIVE):
+    """The cell status of a status word under `table` (RESULT_CELL_STATUS by
+    default); `default` when the word is not in it. A status that confirms
+    (evidence.status_confirms) is always the table's "confirmed" entry."""
+    table = RESULT_CELL_STATUS if table is None else table
+    return table.get(status_word(status), default)
+
+
 # Statuses that represent a real, executed verdict (used by aggregation and the
 # honest "attempted vs pending" accounting). A CONTROLLED_NEGATIVE counts as a
 # conclusive negative; BLOCKED/INCONCLUSIVE/SKIPPED/PENDING/RUNNING do NOT.

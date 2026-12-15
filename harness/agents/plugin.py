@@ -155,7 +155,7 @@ class AgentPluginSystem:
                         log.debug(f"Discovered agent {metadata.name} from {source.name}")
                     else:
                         log.debug(f"Agent {metadata.name} already registered, skipping")
-            except Exception as e:
+            except Exception as e:  # boundary: logged
                 log.warning(f"Failed to load agents from {source.name}: {e}")
         
         self._initialized = True
@@ -214,7 +214,7 @@ class AgentPluginSystem:
                                 module_path=f"{__package__}.{name}",  # harness.agents.<name>
                                 class_name=attr_name
                             ))
-            except Exception as e:
+            except Exception as e:  # boundary: logged at debug
                 log.debug(f"Failed to scan agent module {name}: {e}")
         
         return agents
@@ -266,7 +266,7 @@ class AgentPluginSystem:
         except AttributeError as e:
             log.warning(f"Failed to get agent class {metadata.class_name} from module {metadata.module_path}: {e}")
             return None
-        except Exception as e:
+        except Exception as e:  # boundary: logged
             log.warning(f"Unexpected error loading agent {name}: {e}")
             return None
     

@@ -50,7 +50,7 @@ class ChainWorklistMixin:
         wl._asm = None
         try:
             wl._asm = self._apply_business_context(disc.state, legs._all_captured, args.roles)
-        except Exception as e:
+        except Exception as e:  # boundary: error recorded in the result's errors
             log.warning("investigate_engagement: business-context pass failed: %s", e)
             disc._errors.append({"phase": "business_context", "error": f"{type(e).__name__}: {e}"})
 
@@ -66,7 +66,7 @@ class ChainWorklistMixin:
             wl._experiments = await self._run_experiments(
                 disc.state, wl._asm, args.run_context, base_url=args.base_url, captured=legs._all_captured,
                 ownership=legs.ownership)
-        except Exception as e:
+        except Exception as e:  # boundary: error recorded in the result's errors
             log.warning("investigate_engagement: experiments phase failed: %s", e)
             disc._errors.append({"phase": "experiments", "error": f"{type(e).__name__}: {e}"})
 
@@ -84,7 +84,7 @@ class ChainWorklistMixin:
                 try:
                     _objective_ex = (_captured if isinstance(_captured, HttpExchange)
                                      else HttpExchange(**_captured))
-                except Exception:
+                except (TypeError, ValueError):
                     continue
                 _objective_path = urlsplit(_objective_ex.url).path or "/"
                 _objective_node = {"method": _objective_ex.method,
@@ -142,7 +142,7 @@ class ChainWorklistMixin:
                             "evidence": _completion.evidence,
                             "requests_used": _completion.requests_used,
                         }
-                    except Exception as e:
+                    except Exception as e:  # boundary: error outcome recorded
                         log.warning("investigate_engagement: objective completion "
                                     "stage failed: %s", e)
                         _objective_outcome_entry["objective_completion"] = {
@@ -391,7 +391,7 @@ class ChainWorklistMixin:
             for cap in captures or []:
                 try:
                     ex = cap if isinstance(cap, HttpExchange) else HttpExchange(**cap)
-                except Exception:
+                except (TypeError, ValueError):
                     continue
                 out[ex.url] = {"headers": dict(ex.response_headers or {}),
                                "body": ex.response_body or ""}
@@ -501,7 +501,7 @@ class ChainWorklistMixin:
                             args.run_context, "POST", a_url, allowed_hosts=self.allowed_hosts,
                             config=self.config, capability="second_order_plant",
                             headers=_plant_send_headers, body=body, case_ref=case_ref)
-                    except Exception as e:
+                    except Exception as e:  # boundary: logged at debug
                         log.debug("second_order plant to %s failed: %s", a_url, e)
                         return False
                     # R13: a failed write is surfaced, not silently swallowed -- the
@@ -530,7 +530,7 @@ class ChainWorklistMixin:
                             config=self.config, capability="second_order_read",
                             headers=hdrs, case_ref=case_ref)
                         return (out.body or "") if out.ok else ""
-                    except Exception:
+                    except Exception:  # boundary: read error = no evidence; the candidate stays unconfirmed, never cleared
                         return ""
 
                 async def _confirm_sqli(a_url, b_url):
@@ -601,7 +601,7 @@ class ChainWorklistMixin:
                     for cf in _disc_confirmed:
                         wl.all_findings.append(cf)
                         disc.state.ingest_findings(cf["url"], "GET", [cf])
-        except Exception as e:  # auto-confirm is additive -- never sink the run
+        except Exception as e:  # boundary: auto-confirm is additive -- never sink the run
             log.warning("investigate_engagement: second-order auto-confirm failed: %s", e)
             disc._errors.append({"phase": "second_order_auto_confirm", "error": f"{type(e).__name__}: {e}"})
 

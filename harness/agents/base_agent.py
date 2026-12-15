@@ -424,7 +424,7 @@ class BaseAgent(ABC):
                     provenance=evidence_ledger.Provenance.capture(
                         model=self.model, prompt_version=self._prompt_version()),
                 )
-        except Exception:  # evidence-ledger bookkeeping must never break a real finding
+        except Exception:  # boundary: evidence-ledger bookkeeping; never changes the finding
             pass
 
     async def run(self, exchange: HttpExchange, max_body_chars: int, prior_context: str = "",
@@ -458,7 +458,7 @@ class BaseAgent(ABC):
                 try:
                     system_prompt, user_prompt, prompt_fit = prompt_budget.fit_agent_prompts(
                         self, exchange, body_budget, prior_context, budget, retrieved=retrieved)
-                except Exception as fit_error:  # a fitting fault must not cost the agent its run
+                except Exception as fit_error:  # boundary: a fitting fault must not cost the agent its run
                     prompt_budget.log.warning("%s prompt fitting failed (%s); sending it unfitted",
                                               self.name, type(fit_error).__name__)
                     system_prompt = self._system_prompt()
@@ -491,7 +491,7 @@ class BaseAgent(ABC):
             return AgentReport(agent=self.name, model=self.model, findings=[],
                                raw_error=f"{type(e).__name__}: {e}",
                                input_body_chars=reported_budget, prompt_fit=prompt_fit)
-        except Exception as e:  # malformed model output, schema mismatch, etc.
+        except Exception as e:  # boundary: malformed model output, schema mismatch, etc.
             return AgentReport(
                 agent=self.name,
                 model=self.model,

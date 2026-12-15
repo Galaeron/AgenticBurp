@@ -785,7 +785,7 @@ async def crawl_roles(
                 )
             result.suppressed_navigation |= getattr(cr, "suppressed_navigation", set()) or set()
             result.errors.extend(f"[{r.role}] {e}" for e in cr.errors)
-        except Exception as e:  # a bad role's crawl must not sink the whole run
+        except Exception as e:  # boundary: a bad role's crawl must not sink the whole run
             result.errors.append(f"[{r.role}] crawl failed: {e.__class__.__name__}")
 
     # 1b. Active black-box API discovery (opt-in). Runs ONCE as the most-trusted
@@ -844,11 +844,11 @@ async def crawl_roles(
                         e for e in sres.errors
                         if e.startswith(("backup suffixes", "recursive discovery"))
                         and e not in result.discovery_bounds)
-                except Exception as e:
+                except Exception as e:  # boundary: error recorded in the result's errors
                     result.errors.append(f"[discovery] sweep as {sr.role!r} failed: {e.__class__.__name__}")
             log.info("role_crawl: active discovery swept %d role(s) -> %d routes (%d probes), "
                      "%d unique paths", len(sweep_roles), total_routes, total_probes, len(discovered))
-        except Exception as e:
+        except Exception as e:  # boundary: error recorded in the result's errors
             result.errors.append(f"[discovery] failed: {e.__class__.__name__}")
 
     # Defense in depth (matches the crawler's link/form suppression): never send
@@ -974,7 +974,7 @@ async def crawl_roles(
             await probe_cross_role_matrix(
                 result, roles, owned_object_ids, allowed_hosts=allowed_hosts,
                 timeout=timeout, run_context=run_context, session_refs=session_refs)
-        except Exception as e:  # active cross-role probing must not sink the whole crawl
+        except Exception as e:  # boundary: active cross-role probing must not sink the whole crawl
             result.errors.append(f"[cross_role] failed: {e.__class__.__name__}")
     log.info("role_crawl: %s -- %d endpoints, %d auth-bypass, %d idor candidates, "
              "%d idor findings, %d captured exchanges, %d cross-role outcomes",

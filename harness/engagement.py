@@ -33,9 +33,11 @@ import json
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
+from harness.telemetry import record_error
+
 try:
     from harness.categories import canonicalize as _canon
-except Exception:  # pragma: no cover - categories is always present in the harness
+except ImportError:  # pragma: no cover - categories is always present in the harness
     def _canon(x):  # type: ignore
         return (x or "").lower().strip() or None
 
@@ -1347,7 +1349,8 @@ class EngagementState:
         for ep in self.endpoints.values():
             try:
                 score, reasons = asm.business_impact_for(ep.method, ep.path)
-            except Exception:
+            except Exception as e:  # boundary: ranking only; the endpoint keeps score 0, recorded
+                record_error("apply_semantic_model.business_impact", e, detail=f"{ep.method} {ep.path}")
                 continue
             ep.business_score = score
             ep.business_reasons = list(reasons)
@@ -1360,7 +1363,8 @@ class EngagementState:
                 if experiments is not None and _experiment.supports(hyp):
                     continue   # evaluate_experiments below records it, gated on its experiment
                 add_chain_hypothesis_task(self.graph, hyp)
-            except Exception:
+            except Exception as e:  # boundary: a proposal that cannot be filed is recorded, never dropped silently
+                record_error("apply_semantic_model.chain_hypothesis", e, detail=str(getattr(hyp, "id", "") or ""))
                 continue
         if experiments is not None:
             try:
@@ -1368,7 +1372,8 @@ class EngagementState:
                     self, asm, experiments.get("expectations") or [],
                     experiments.get("sessions") or [], experiments.get("values"),
                     base_url=experiments.get("base_url", ""))
-            except Exception:
+            except Exception as e:  # boundary: falls back to the blanket disposition, recorded
+                record_error("apply_semantic_model.experiments", e)
                 # Never lose a proposal: fall back to the blanket disposition.
                 for hyp in getattr(asm, "chaining_hypotheses", []) or []:
                     if _experiment.supports(hyp):
