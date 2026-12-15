@@ -204,7 +204,7 @@ def local_image_digests(image: str, timeout: float = 10.0) -> tuple[str, list[st
         r = subprocess.run([DOCKER, "image", "inspect", "--format",
                             "{{json .Id}} {{json .RepoDigests}}", image],
                            capture_output=True, text=True, timeout=timeout)
-    except Exception:
+    except (OSError, subprocess.SubprocessError):
         return None
     if r.returncode != 0:
         return None
@@ -356,20 +356,20 @@ def _is_cancelled(cancel) -> bool:
     ``None`` (never cancelled). Stdlib-only."""
     if cancel is None:
         return False
-    try:
-        import asyncio
-        if isinstance(cancel, asyncio.Event):
-            return cancel.is_set()
-    except Exception:
-        pass
+    import asyncio
+    if isinstance(cancel, asyncio.Event):
+        return cancel.is_set()
     flag = getattr(cancel, "cancelled", None)
     if isinstance(flag, bool):
         return flag
     if callable(cancel):
         try:
             return bool(cancel())
-        except Exception:
-            return False
+        except Exception as e:  # boundary: a cancel probe that cannot answer stops the tool (fails safe)
+            import logging
+            logging.getLogger(__name__).warning("cancel probe failed (%s: %s); stopping the tool",
+                                                type(e).__name__, e)
+            return True
     return False
 
 

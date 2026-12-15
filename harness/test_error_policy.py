@@ -159,5 +159,54 @@ class SurfaceProbeErrorTests(unittest.TestCase):
         self.assertEqual(sd._send_errors, 0)
 
 
+class SmugglingTestErrorTests(unittest.TestCase):
+    """A smuggling test that raises after its send made the verdict 'no anomalies'."""
+
+    def _validate(self, broken):
+        import httpx
+        from harness.models import Finding
+        from harness.validators.http_request_smuggling_validator import HttpRequestSmugglingValidator
+        v = HttpRequestSmugglingValidator(allowed_hosts=["app.test"], run_context=SimpleNamespace())
+
+        async def _send(*a, **k):
+            return httpx.Response(200, text="ok")
+
+        def _unexpected(*a, **k):
+            if broken:
+                raise KeyError("parser bug")
+            return False
+        finding = Finding(vulnerability_class="http_request_smuggling", severity="medium", confidence=0.5,
+                          summary="", evidence="", suggested_test="", basis="derived")
+        with patch.object(v, "_send_raw_request", _send), patch.object(v, "_is_unexpected_response", _unexpected):
+            return asyncio.run(v.validate(finding, _page()))
+
+    def test_a_test_error_is_inconclusive_not_negative(self):
+        res = self._validate(broken=True)
+        self.assertEqual(res.status, "inconclusive")
+        self.assertIn("KeyError", res.evidence)
+
+    def test_clean_tests_report_no_anomaly(self):
+        # Negative control: the same responses without the error are a plain negative.
+        res = self._validate(broken=False)
+        self.assertEqual(res.status, "not_confirmed")
+
+
+class CancelProbeErrorTests(unittest.TestCase):
+    def test_a_cancel_probe_that_raises_stops_the_tool(self):
+        import sys
+        from harness import tool_runner
+
+        def broken():
+            raise RuntimeError("token store gone")
+        with self.assertRaises(tool_runner.ToolRunCancelled):
+            tool_runner.run_process([sys.executable, "-c", "pass"], timeout=30, cancel=broken)
+
+    def test_a_working_cancel_probe_lets_the_tool_run(self):
+        import sys
+        from harness import tool_runner
+        result = tool_runner.run_process([sys.executable, "-c", "pass"], timeout=30, cancel=lambda: False)
+        self.assertEqual(result.returncode, 0)
+
+
 if __name__ == "__main__":
     unittest.main()

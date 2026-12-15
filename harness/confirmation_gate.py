@@ -876,7 +876,7 @@ def apply_confirmation_suppression(
                       "original_severity": finding.original_severity,
                       "original_confidence": finding.original_confidence},
                 provenance=evidence_ledger.Provenance.capture(config=config))
-        except Exception:
+        except Exception:  # boundary: evidence-ledger bookkeeping; never changes the verdict
             pass
 
     for report in reports:

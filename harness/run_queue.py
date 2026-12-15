@@ -320,7 +320,7 @@ class RunQueue:
             self.outcomes.pop(item.identity, None)
             try:
                 await handlers[item.kind](item, wait - max(0.0, left))
-            except Exception as e:  # one item never sinks the drain
+            except Exception as e:  # boundary: one item never sinks the drain
                 self.retire(item, "error", error=f"{type(e).__name__}: {e}")
             if item not in self._items:
                 if item.identity not in self.outcomes:
@@ -405,7 +405,7 @@ def reserve_requests(queue: "RunQueue", run_context, phase: str, n: int):
     wrapped = budget if isinstance(budget, ReservedBudget) else ReservedBudget(budget, queue)
     try:
         run_context.budget = wrapped
-    except Exception:   # a stand-in run object that takes no budget: reserve nothing
+    except Exception:  # boundary: stand-in run object that takes no budget: reserve nothing
         queue.request_reserves.pop(phase, None)
         return 0, budget
     return held, wrapped
@@ -637,7 +637,7 @@ class FinalPass:
         entry: dict = {"step": item.key, "started_s": round(started - self.t0, 3)}
         try:
             entry["result"] = await self.steps[item.key](queue.stop_at(self.PHASE))
-        except Exception as e:  # the pass is a bonus -- one step never sinks the run
+        except Exception as e:  # boundary: the pass is a bonus -- one step never sinks the run
             entry["error"] = f"{type(e).__name__}: {e}"
         entry["elapsed_s"] = round(queue.clock() - started, 3)
         self.report["steps"].append(entry)
@@ -785,7 +785,7 @@ def review_uses_model(orch) -> bool:
     model-bound, and worth running beside the request-bound phases."""
     try:
         return bool(orch.agent_manager.get_enabled_agents())
-    except Exception:
+    except Exception:  # boundary: scheduling hint only
         return False
 
 

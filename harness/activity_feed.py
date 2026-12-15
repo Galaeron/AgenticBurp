@@ -64,7 +64,7 @@ class ActivityFeed:
                                    message=message, agent=agent, level=level, detail=detail)
                 self._buf.append(ev)
                 return ev
-        except Exception:
+        except Exception:  # boundary: optional telemetry; never decides a result
             return None
 
     def since(self, seq: int) -> dict:
@@ -101,7 +101,7 @@ def publish(kind: str, message: str, **kw) -> "ActivityEvent | None":
     try:
         return events.emit(kw.get("agent") or "activity_feed", f"activity.{kind}",
                            {"message": message, **kw})
-    except Exception:   # the feed never raises into the observed work
+    except Exception:  # boundary: the feed never raises into the observed work
         return None
 
 

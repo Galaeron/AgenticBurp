@@ -50,7 +50,7 @@ def _canon_class(vc: str) -> str:
     try:
         from harness.categories import canonicalize
         return canonicalize(vc) or low
-    except Exception:
+    except Exception:  # boundary: canonicalisation fallback to the lowered label
         return low
 
 

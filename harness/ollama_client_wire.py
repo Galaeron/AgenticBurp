@@ -290,7 +290,7 @@ def _openai_context_error(resp) -> bool:
     server's window, which llama-server refuses instead of cutting silently."""
     try:
         err = resp.json().get("error") or {}
-    except Exception:
+    except (ValueError, AttributeError):
         return False
     return isinstance(err, dict) and (
         err.get("type") == "exceed_context_size_error"

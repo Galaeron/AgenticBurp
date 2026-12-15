@@ -1187,7 +1187,7 @@ async def _consult_planner(state, planner, asm, ctx: dict, counts: dict, asked: 
         counts["calls"] += 1
         try:
             outcome = await planner.plan(task, hypotheses=getattr(asm, "chaining_hypotheses", []))
-        except Exception as exc:   # a failing model must never sink the loop
+        except Exception as exc:  # boundary: error counted in counts['errors'] with its type
             counts["errors"] += 1
             counts.setdefault("error_types", []).append(type(exc).__name__)
             continue
