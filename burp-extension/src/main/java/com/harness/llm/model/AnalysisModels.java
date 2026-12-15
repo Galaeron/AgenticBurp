@@ -99,6 +99,67 @@ public class AnalysisModels {
         public String dispatch_nonce;
     }
 
+    /**
+     * Item 12: POST /test-plans/{plan_id}/observations. Exactly one observation
+     * field is set: the one for the plan's capability. The harness judges it.
+     */
+    public static class ObservationSubmission {
+        public String source_exchange_hash;
+        public String executor;
+        public String dispatch_nonce;
+        public CspClickjackingObservation csp_clickjacking;
+        public InfoDisclosureObservation info_disclosure;
+        public CryptoTransportObservation crypto_transport;
+        public WebCachePoisoningObservation web_cache_poisoning;
+    }
+
+    /** web_cache_poisoning_detection: an X-Forwarded-Host probe, then a clean follow-up. */
+    public static class WebCachePoisoningObservation {
+        public String marker;
+        public boolean probe_reflected;
+        public boolean followup_reflected;
+        public String followup_cache_status; // null = absent
+        public String followup_age;          // null = absent
+    }
+
+    /** crypto_transport_validation: the captured exchange's transport posture. */
+    public static class CryptoTransportObservation {
+        public String scheme;
+        public String strict_transport_security; // null = absent
+        public List<String> set_cookies;
+        public boolean request_carries_credentials;
+    }
+
+    /** info_disclosure_scan: the captured response (same-name headers joined by a newline). */
+    public static class InfoDisclosureObservation {
+        public Integer response_status;
+        public Map<String, String> response_headers;
+        public String response_body;
+    }
+
+    /** csp_clickjacking_validation: the captured response's framing headers (null = absent). */
+    public static class CspClickjackingObservation {
+        public Integer response_status;
+        public String content_type;
+        public String content_security_policy;
+        public String content_security_policy_report_only;
+        public String x_frame_options;
+    }
+
+    /** The harness's verdict on an observation, as recorded. */
+    public static class ObservationVerdict {
+        public boolean accepted;
+        public String plan_id;
+        public String status;
+        public double confidence;
+        public boolean confirmed;
+        public String summary;
+        public String evidence;
+        public TestPlan next_plan; // nullable
+        public boolean handover_required;
+        public String note;
+    }
+
     public static class AnalysisResponse {
         public String coordinator_model;
         public List<String> dispatched_agents;

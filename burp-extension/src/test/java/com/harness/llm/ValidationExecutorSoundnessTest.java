@@ -341,6 +341,9 @@ final class ValidationExecutorSoundnessTest {
     }
 
     // ---------------------------------------------------------------- R32
+    // Item 12: the framing verdict (R32's parsing rules included) is the harness's
+    // now (harness/validators/csp_validator.py judge_framing, tested in
+    // harness/test_plane_observations.py). The arm posts the headers unchanged.
     private static Run csp(String policy) throws Exception {
         Map<String, String> h = headers("Content-Type", "text/html", "Content-Security-Policy", policy);
         return execute("csp_clickjacking_validation", request("GET", "/page", "", Map.of()), new Reply(200, "<html></html>", h),
@@ -348,21 +351,66 @@ final class ValidationExecutorSoundnessTest {
     }
 
     @Test
-    @DisplayName("R32: frame-ancestors * is not reported as restrictive framing protection")
-    void cspWildcardFrameAncestorsIsNotProtection() throws Exception {
-        assertNotEquals("rejected", csp("frame-ancestors *").status());
+    @DisplayName("R32 / item 12: the CSP arm posts the framing headers as observed and judges nothing")
+    void cspArmPostsTheHeadersItObserved() throws Exception {
+        Run run = csp("report-uri /frame-ancestors/report");
+        assertNull(run.submission(), "no Java verdict is submitted");
+        var o = run.observation().csp_clickjacking;
+        assertEquals(Integer.valueOf(200), o.response_status);
+        assertEquals("text/html", o.content_type);
+        assertEquals("report-uri /frame-ancestors/report", o.content_security_policy);
+        assertNull(o.x_frame_options);
+        assertEquals("burp:csp_clickjacking_validation", run.observation().executor);
+        assertEquals(FakeMontoya.NONCE, run.observation().dispatch_nonce);
+        assertEquals(FakeMontoya.FAKE_VERDICT, run.status(), "the panel shows the harness's verdict");
     }
 
     @Test
-    @DisplayName("R32: a directive name inside a report URL is not a framing restriction")
-    void cspReportUriPathIsNotProtection() throws Exception {
-        assertNotEquals("rejected", csp("report-uri /frame-ancestors/report").status());
+    @DisplayName("Item 12: the info-disclosure arm posts the captured response and judges nothing")
+    void infoDisclosureArmPostsTheResponse() throws Exception {
+        String body = "Traceback (most recent call last):\n  File \"app.py\", line 1, in view";
+        Run run = execute("info_disclosure_scan", request("GET", "/err", "", Map.of()),
+                new Reply(500, body, headers("Content-Type", "text/plain")),
+                r -> { throw new AssertionError("passive check must not send"); });
+        assertNull(run.submission(), "no Java verdict is submitted");
+        var o = run.observation().info_disclosure;
+        assertEquals(Integer.valueOf(500), o.response_status);
+        assertEquals(body, o.response_body);
+        assertEquals("text/plain", o.response_headers.get("Content-Type"));
+        assertEquals(FakeMontoya.FAKE_VERDICT, run.status());
     }
 
     @Test
-    @DisplayName("R32 control: same-origin frame-ancestors still counts as protection")
-    void cspSameOriginFrameAncestorsControl() throws Exception {
-        assertEquals("rejected", csp("frame-ancestors 'self'").status());
+    @DisplayName("Item 12: the crypto-transport arm posts the transport posture and judges nothing")
+    void cryptoTransportArmPostsThePosture() throws Exception {
+        Run run = execute("crypto_transport_validation",
+                request("GET", "/account", "", headers("Cookie", "session=synthetic")),
+                new Reply(200, "<html></html>", headers("Set-Cookie", "s=1; HttpOnly")),
+                r -> { throw new AssertionError("passive check must not send"); });
+        assertNull(run.submission(), "no Java verdict is submitted");
+        var o = run.observation().crypto_transport;
+        assertEquals("https", o.scheme);
+        assertNull(o.strict_transport_security);
+        assertEquals(java.util.List.of("s=1; HttpOnly"), o.set_cookies);
+        assertTrue(o.request_carries_credentials);
+    }
+
+    @Test
+    @DisplayName("Item 12: the cache-poisoning arm posts both reflections and the follow-up's cache headers")
+    void cachePoisoningArmPostsWhatItObserved() throws Exception {
+        Run run = execute("web_cache_poisoning_detection", request("GET", "/home", "", Map.of()),
+                Reply.of(200, "<html></html>"),
+                r -> headerOf(r, "X-Forwarded-Host") != null
+                        ? Reply.of(200, "<a href=\"https://harness-cache-probe.example/\">")
+                        : new Reply(200, "<html>clean</html>", headers("X-Cache", "MISS", "Age", "0")));
+        assertNull(run.submission(), "no Java verdict is submitted");
+        assertEquals(2, run.sent().size(), describe(run));
+        var o = run.observation().web_cache_poisoning;
+        assertEquals("harness-cache-probe.example", o.marker);
+        assertTrue(o.probe_reflected);
+        assertFalse(o.followup_reflected);
+        assertEquals("MISS", o.followup_cache_status);
+        assertEquals("0", o.followup_age);
     }
 
     private static String describe(Run run) {

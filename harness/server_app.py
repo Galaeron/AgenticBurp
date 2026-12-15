@@ -69,6 +69,7 @@ _PLANE_REFUSALS = {
     "executor_mismatch": (422, "executor does not match the registered capability"),
     "capability_cannot_confirm": (422, "this capability may provide evidence but cannot mark the vulnerability confirmed"),
     "confirmed_status_invalid": (422, "confirmed result has invalid status"),
+    "observation_mismatch": (422, "the body carries no observation for the plan's capability"),
 }
 
 

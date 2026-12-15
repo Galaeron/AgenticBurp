@@ -1,0 +1,197 @@
+"""Burp-plane observations judged in Python (review item 12, batch F2).
+
+The Burp plane EXECUTES a plan (Burp's session, its scope check, its identity
+pool, Collaborator) and posts what it observed to
+POST /test-plans/{plan_id}/observations, under the same single-use dispatch
+nonce as /validation-results. Python decides the verdict with the judge its own
+validator for that capability uses, records it through
+store.persist_plane_submission, and returns it; the extension shows it. A
+capability whose Java arm posts observations has no Java verdict class.
+
+The body is typed per capability: exactly one observation field is set, the one
+for the plan's capability (OBSERVATION_FIELD). Anything else is refused as
+"observation_mismatch" before the nonce is touched.
+
+Evidence-only capabilities (store.capability_can_confirm is False) never return
+"confirmed": a positive judgement is recorded as "supported".
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Callable, Optional
+
+from pydantic import BaseModel, Field
+
+from harness.models import PlaneValidationSubmission
+
+
+class CspClickjackingObservation(BaseModel):
+    """csp_clickjacking_validation: the captured response's framing headers.
+    A header the response did not carry is null."""
+    response_status: Optional[int] = None
+    content_type: Optional[str] = None
+    content_security_policy: Optional[str] = None
+    content_security_policy_report_only: Optional[str] = None
+    x_frame_options: Optional[str] = None
+
+
+class InfoDisclosureObservation(BaseModel):
+    """info_disclosure_scan: the captured response. Headers with one name are
+    joined by a newline, as in HttpExchange."""
+    response_status: Optional[int] = None
+    response_headers: dict[str, str] = Field(default_factory=dict)
+    response_body: str = ""
+
+
+class CryptoTransportObservation(BaseModel):
+    """crypto_transport_validation: the captured exchange's transport posture.
+    No TLS handshake is made by the plane; that check stays local."""
+    scheme: str = Field(default="", max_length=16)
+    strict_transport_security: Optional[str] = None
+    set_cookies: list[str] = Field(default_factory=list)
+    request_carries_credentials: bool = False
+
+
+class WebCachePoisoningObservation(BaseModel):
+    """web_cache_poisoning_detection: an X-Forwarded-Host probe carrying `marker`,
+    then a clean follow-up. Reflection is in the body or the Location header."""
+    marker: str = Field(default="", max_length=200)
+    probe_reflected: bool = False
+    followup_reflected: bool = False
+    followup_cache_status: Optional[str] = None
+    followup_age: Optional[str] = None
+
+
+class PlaneObservationSubmission(BaseModel):
+    """POST /test-plans/{plan_id}/observations: what one Burp-plane run of the
+    plan observed. `dispatch_nonce`, `executor` and `source_exchange_hash` are
+    checked exactly as for /validation-results (ARC-4)."""
+    source_exchange_hash: str = Field(default="", max_length=128)
+    executor: str = Field(default="", max_length=200)
+    dispatch_nonce: str = Field(default="", max_length=128)
+    csp_clickjacking: Optional[CspClickjackingObservation] = None
+    info_disclosure: Optional[InfoDisclosureObservation] = None
+    crypto_transport: Optional[CryptoTransportObservation] = None
+    web_cache_poisoning: Optional[WebCachePoisoningObservation] = None
+
+
+@dataclass(frozen=True)
+class PlaneVerdict:
+    status: str
+    confidence: float
+    summary: str
+    evidence: str
+
+    @property
+    def confirmed(self) -> bool:
+        return self.status == "confirmed"
+
+
+def _plane_status(validator_status: str, summary: str, can_confirm: bool) -> str:
+    """A validator's status word as a plane result status (models.PlaneResultStatus)."""
+    if validator_status == "confirmed":
+        return "confirmed" if can_confirm else "supported"
+    if validator_status == "not_confirmed":
+        return "rejected"
+    if validator_status == "skipped":
+        return "invalid" if summary.startswith("not applicable") else "inconclusive"
+    if validator_status in ("supported", "rejected", "inconclusive", "invalid", "error"):
+        return validator_status
+    return "inconclusive"
+
+
+def _from_result(result, can_confirm: bool) -> PlaneVerdict:
+    status = _plane_status(result.status, result.summary or "", can_confirm)
+    confidence = float(result.confidence or 0.0) if status not in ("inconclusive", "invalid") else 0.0
+    return PlaneVerdict(status, max(0.0, min(1.0, confidence)), result.summary or "", result.evidence or "")
+
+
+def _judge_csp(obs: CspClickjackingObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    from harness.models import HttpExchange
+    from harness.validators.csp_validator import CspValidator, FetchedHeaders
+    url = plan.get("url") or ""
+    headers = {name: value for name, value in (
+        ("Content-Type", obs.content_type),
+        ("Content-Security-Policy", obs.content_security_policy),
+        ("Content-Security-Policy-Report-Only", obs.content_security_policy_report_only),
+        ("X-Frame-Options", obs.x_frame_options)) if value is not None}
+    fetched = FetchedHeaders(headers)
+    fetched.status, fetched.final_url = obs.response_status, url
+    result = CspValidator().judge_headers(plan.get("finding_class") or "clickjacking",
+                                          HttpExchange(url=url, method="GET"), fetched, "burp")
+    return _from_result(result, can_confirm)
+
+
+def _judge_info_disclosure(obs: InfoDisclosureObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    from harness.models import HttpExchange
+    from harness.validators.verbose_error_validator import claims_verbose_error_text, judge_scan, scan_exchange
+    finding_class = plan.get("finding_class") or ""
+    matches = scan_exchange(HttpExchange(url=plan.get("url") or "", method="GET",
+                                         response_status=obs.response_status,
+                                         response_headers=obs.response_headers,
+                                         response_body=obs.response_body))
+    return _from_result(judge_scan(matches, finding_class, claims_verbose_error_text(finding_class)), can_confirm)
+
+
+def _judge_crypto_transport(obs: CryptoTransportObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    from harness.validators.crypto_validator import (CryptoTestResult, check_cleartext, check_cookies,
+                                                     check_hsts, judge_transport)
+    scheme = obs.scheme.lower()
+    cookies = [c for c in obs.set_cookies if c.strip()]
+    first = (check_cleartext(scheme, obs.request_carries_credentials or bool(cookies)) if scheme == "http"
+             else CryptoTestResult("TLS Configuration", True, "low",
+                                   "TLS handshake not checked: the Burp plane posts the exchange only", "",
+                                   checked=False))
+    tests = [first, check_hsts(scheme, obs.strict_transport_security), check_cookies(cookies)]
+    return _from_result(judge_transport(tests, plan.get("finding_class") or ""), can_confirm)
+
+
+def _judge_cache_poisoning(obs: WebCachePoisoningObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    from harness.validators.web_cache_poisoning_validator import judge_unkeyed_header
+    if not obs.marker.strip():
+        return PlaneVerdict("inconclusive", 0.0, "No probe marker was observed for the cache-poisoning check.", "")
+    test = judge_unkeyed_header(obs.marker, obs.probe_reflected, obs.followup_reflected,
+                                obs.followup_cache_status, obs.followup_age)
+    if not test.vulnerable:
+        return PlaneVerdict("rejected", 0.1, f"No unkeyed-input cache poisoning primitive observed: {test.detail}", "")
+    # The validator never confirms this class (no second-client retrieval proof):
+    # a primitive is a candidate, recorded as supported evidence.
+    return PlaneVerdict("supported", 0.4,
+                        f"Web cache poisoning CANDIDATE (not confirmed): {test.test_name}: {test.detail}",
+                        f"{test.evidence} ({test.severity})")
+
+
+# capability -> (body field, judge(observation, plan row, can_confirm)).
+_JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
+    "csp_clickjacking_validation": ("csp_clickjacking", _judge_csp),
+    "info_disclosure_scan": ("info_disclosure", _judge_info_disclosure),
+    "crypto_transport_validation": ("crypto_transport", _judge_crypto_transport),
+    "web_cache_poisoning_detection": ("web_cache_poisoning", _judge_cache_poisoning),
+}
+
+# The body field each migrated capability posts (and the Java arm fills).
+OBSERVATION_FIELD = {capability: field for capability, (field, _) in _JUDGES.items()}
+OBSERVATION_FIELDS = frozenset(OBSERVATION_FIELD.values())
+
+
+def judge(plan: dict, submission: PlaneObservationSubmission) -> PlaneVerdict | None:
+    """The verdict on the plan's observation, or None when the body does not
+    carry exactly the observation the plan's capability posts."""
+    from harness import store
+    capability = plan.get("capability") or ""
+    present = [f for f in OBSERVATION_FIELDS if getattr(submission, f) is not None]
+    entry = _JUDGES.get(capability)
+    if entry is None or present != [entry[0]]:
+        return None
+    field, judge_fn = entry
+    return judge_fn(getattr(submission, field), plan, store.capability_can_confirm(capability))
+
+
+def as_plane_submission(plan_id: str, submission: PlaneObservationSubmission,
+                        verdict: PlaneVerdict) -> PlaneValidationSubmission:
+    """The judged observation as the result persist_plane_submission records."""
+    return PlaneValidationSubmission(
+        plan_id=plan_id, status=verdict.status, confidence=verdict.confidence,  # type: ignore[arg-type]
+        confirmed=verdict.confirmed, summary=verdict.summary, evidence=verdict.evidence,
+        executor=submission.executor, source_exchange_hash=submission.source_exchange_hash,
+        dispatch_nonce=submission.dispatch_nonce)

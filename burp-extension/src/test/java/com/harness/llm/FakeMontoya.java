@@ -14,6 +14,8 @@ import burp.api.montoya.internal.ObjectFactoryLocator;
 import burp.api.montoya.logging.Logging;
 import com.harness.llm.logic.PlanePolicy;
 import com.harness.llm.model.AnalysisModels.TestPlan;
+import com.harness.llm.model.AnalysisModels.ObservationSubmission;
+import com.harness.llm.model.AnalysisModels.ObservationVerdict;
 import com.harness.llm.model.AnalysisModels.ValidationSubmission;
 
 import java.lang.reflect.Proxy;
@@ -68,12 +70,16 @@ final class FakeMontoya {
     /** Active and mutating replay on, no budget: every arm runs as it did before ARC-4. */
     static Dispatcher permissive() { return policy(true, true, PlanePolicy.NO_BUDGET); }
 
-    /** One completed execute() call: the single submission (null when none), the panel outcome,
-     * every request sent, and how many submissions there were. */
-    record Run(ValidationSubmission submission, String outcome, String outcomeDetail, List<HttpRequest> sent,
-               int submissions) {
+    /** The verdict the fake harness returns for every observation (item 12). */
+    static final String FAKE_VERDICT = "inconclusive";
+
+    /** One completed execute() call: the single result submission (null when none), the single
+     * observation (null when none; item 12, the harness judges it), the panel outcome, every
+     * request sent, and how many results plus observations were posted. */
+    record Run(ValidationSubmission submission, ObservationSubmission observation, String outcome,
+               String outcomeDetail, List<HttpRequest> sent, int submissions) {
         boolean confirmed() { return submission.confirmed; }
-        String status() { return submission.status; }
+        String status() { return submission != null ? submission.status : outcome.toLowerCase(Locale.ROOT); }
     }
 
     @SuppressWarnings("unchecked")
@@ -211,7 +217,7 @@ final class FakeMontoya {
                        Function<HttpRequest, Reply> responder) throws Exception {
         Run run = executeUnder(permissive(), capability, request, capturedReply, responder);
         if (run.submissions() != 1) throw new AssertionError("expected one submission, got " + run.submissions());
-        if ("error".equals(run.status())) throw new AssertionError("executor errored: " + run.submission().summary);
+        if ("error".equals(run.status())) throw new AssertionError("executor errored: " + run.outcomeDetail());
         return run;
     }
 
@@ -229,6 +235,7 @@ final class FakeMontoya {
                             Reply capturedReply, Function<HttpRequest, Reply> responder) throws Exception {
         List<HttpRequest> sent = new CopyOnWriteArrayList<>();
         List<ValidationSubmission> submissions = new CopyOnWriteArrayList<>();
+        List<ObservationSubmission> observations = new CopyOnWriteArrayList<>();
         Http http = proxy(Http.class, (m, a) -> {
             if (!m.equals("sendRequest") || a.length != 1) throw new UnsupportedOperationException("Http." + m);
             HttpRequest r = (HttpRequest) a[0];
@@ -245,6 +252,12 @@ final class FakeMontoya {
             @Override public void submitValidationResult(ValidationSubmission submission) throws HarnessException {
                 submissions.add(submission);
                 submitter.submit(submission);
+            }
+            @Override public ObservationVerdict submitObservation(String planId, ObservationSubmission observation) {
+                observations.add(observation);
+                ObservationVerdict v = new ObservationVerdict();
+                v.accepted = true; v.plan_id = planId; v.status = FAKE_VERDICT; v.summary = "judged by the fake harness";
+                return v;
             }
             @Override public PlaneDispatch dispatchPlan(String planId, String sourceExchangeHash) throws HarnessException {
                 return dispatcher.dispatch(planId, sourceExchangeHash);
@@ -264,6 +277,8 @@ final class FakeMontoya {
         executor.execute(plan, (status, detail) -> { outcome[0] = status; outcome[1] = detail; done.countDown(); });
         if (!done.await(30, TimeUnit.SECONDS)) throw new AssertionError("executor did not complete within 30s");
         ValidationSubmission submission = submissions.isEmpty() ? null : submissions.get(0);
-        return new Run(submission, outcome[0], outcome[1], new ArrayList<>(sent), submissions.size());
+        ObservationSubmission observation = observations.isEmpty() ? null : observations.get(0);
+        return new Run(submission, observation, outcome[0], outcome[1], new ArrayList<>(sent),
+                submissions.size() + observations.size());
     }
 }
