@@ -57,7 +57,7 @@ class ChainDiscoveryMixin:
         # The run's one work queue (harness/run_queue.py): the phase slices here, the
         # retry rounds and the final pass in the finish stage.
         disc._queue = RunQueue.from_config(self.config, disc._investigation_deadline,
-                                           clock=time.monotonic)
+                                           clock=time.monotonic, review_jobs=args.review_jobs)
 
         def _budget_left(deadline):
             """R11-4: a phase's wall-time budget, for phase_timings (None: unbounded)."""

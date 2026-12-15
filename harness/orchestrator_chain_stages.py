@@ -89,6 +89,7 @@ class EngagementArgs:
     coverage_checkpoint: Any = None
     protected_paths: Any = None
     owners: Any = None
+    review_jobs: Any = None     # the engagement's review jobs, reaped at its end
 
 
 @dataclass(eq=False, repr=False)

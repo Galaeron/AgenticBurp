@@ -788,7 +788,7 @@ class ChainMixin(
                                      objective_task: "ObjectiveTask | None" = None,
                                      objective_provider=None,
                                      seed_exchanges=None, coverage_checkpoint=None,
-                                     protected_paths=None, owners=None) -> dict:
+                                     protected_paths=None, owners=None, review_jobs=None) -> dict:
         """Milestone A+B, end to end: build the app model (active discovery ->
         per-role access matrix -> prioritised worklist), then drive the ITERATIVE
         agent top-down over that worklist -- each high-value node gets a bounded
@@ -815,7 +815,7 @@ class ChainMixin(
             stop_on_confirm=stop_on_confirm, objective_class=objective_class,
             objective_task=objective_task, objective_provider=objective_provider,
             seed_exchanges=seed_exchanges, coverage_checkpoint=coverage_checkpoint,
-            protected_paths=protected_paths, owners=owners)
+            protected_paths=protected_paths, owners=owners, review_jobs=review_jobs)
         disc = await self._engagement_stage_discovery(args)
         legs = await self._engagement_stage_legs(args, disc)
         wl = await self._engagement_stage_worklist(args, disc, legs)

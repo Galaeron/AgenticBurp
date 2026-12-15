@@ -666,3 +666,38 @@ class ReviewOverlapUnitTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReviewJobReapingTests(unittest.IsolatedAsyncioTestCase):
+    """Batch G (item 4): the engagement's review jobs are the list it hands its
+    RunQueue (`review_jobs`), not a ContextVar; reaps_review_overlaps reaps it."""
+
+    @staticmethod
+    async def _hang(captured, **bounds):
+        await asyncio.Event().wait()
+
+    async def test_a_job_on_the_engagements_queue_is_reaped_when_it_returns(self):
+        started = []
+
+        @run_queue.reaps_review_overlaps
+        async def engagement(*, review_jobs=None):
+            queue = run_queue.RunQueue(review_jobs=review_jobs)
+            started.append(ReviewOverlap(self._hang, deadline=None, queue=queue).start(_captures(1)))
+
+        await engagement()
+        self.assertTrue(started[0]._task.done())
+
+    async def test_control_a_job_on_a_queue_the_engagement_does_not_own_keeps_running(self):
+        started = []
+
+        @run_queue.reaps_review_overlaps
+        async def engagement(*, review_jobs=None):
+            started.append(ReviewOverlap(self._hang, deadline=None,
+                                         queue=run_queue.RunQueue()).start(_captures(1)))
+
+        await engagement()
+        try:
+            await asyncio.sleep(0)
+            self.assertFalse(started[0]._task.done())
+        finally:
+            await started[0].aclose()
