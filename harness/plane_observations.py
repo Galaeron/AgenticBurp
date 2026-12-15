@@ -83,6 +83,39 @@ class OpenRedirectObservation(BaseModel):
     location: Optional[str] = Field(default=None, max_length=8192)
 
 
+class CsrfReadBackObservation(BaseModel):
+    """The page showing the state, read before the forged request and twice after;
+    *_has_marker: whether that read's body carried the change marker."""
+    target: str = Field(default="", max_length=2048)
+    field: str = Field(default="", max_length=200)
+    before_status: int = -1
+    before_has_marker: bool = False
+    after_status: int = -1
+    after_has_marker: bool = False
+    again_status: int = -1
+    again_has_marker: bool = False
+
+
+class CsrfObservation(BaseModel):
+    """csrf_validation: the forged request (token removed or invalidated, headers
+    a cross-site page cannot send removed, a foreign Origin, cookie kept), the
+    no-cookie control and the read-back. A status of -1 = not sent."""
+    method: str = Field(default="", max_length=16)
+    content_type: Optional[str] = Field(default=None, max_length=200)
+    cookie_auth_present: bool = False
+    token_carriers: list[str] = Field(default_factory=list)
+    removed_headers: list[str] = Field(default_factory=list)
+    cross_site_headers: list[str] = Field(default_factory=list)
+    set_cookies: list[str] = Field(default_factory=list)
+    original_status: int = -1
+    text_plain_status: int = -1
+    forged_status: int = -1
+    anonymous_status: int = -1
+    marked_field: Optional[str] = Field(default=None, max_length=200)
+    read_back: Optional[CsrfReadBackObservation] = None
+    read_back_note: str = Field(default="", max_length=1000)
+
+
 class PlaneObservationSubmission(BaseModel):
     """POST /test-plans/{plan_id}/observations: what one Burp-plane run of the
     plan observed. `dispatch_nonce`, `executor` and `source_exchange_hash` are
@@ -96,6 +129,7 @@ class PlaneObservationSubmission(BaseModel):
     web_cache_poisoning: Optional[WebCachePoisoningObservation] = None
     header_injection: Optional[HeaderInjectionObservation] = None
     open_redirect: Optional[OpenRedirectObservation] = None
+    csrf: Optional[CsrfObservation] = None
 
 
 @dataclass(frozen=True)
@@ -227,6 +261,44 @@ def _judge_open_redirect(obs: OpenRedirectObservation, plan: dict, can_confirm: 
                                          "redirect target.", evidence)
 
 
+def _judge_csrf(obs: CsrfObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    from harness.validators.csrf_validator import (CsrfProbe, CsrfReadBack, judge_csrf_probe, preflight_reason,
+                                                   session_cookie_samesite)
+    rb = obs.read_back
+    # The body went as text/plain (a no-cors fetch() sends that) and was accepted:
+    # no preflight stands between a foreign page and the request.
+    text_plain_accepted = 200 <= obs.text_plain_status < 300
+    probe = CsrfProbe(
+        method=obs.method, cookie_auth_present=obs.cookie_auth_present, token_found=bool(obs.token_carriers),
+        original_status=obs.original_status, forged_status=obs.forged_status,
+        anonymous_status=obs.anonymous_status,
+        read_back=CsrfReadBack(rb.target, rb.field, rb.before_status, rb.before_has_marker, rb.after_status,
+                               rb.after_has_marker, rb.again_status, rb.again_has_marker) if rb else None,
+        read_back_note=obs.read_back_note,
+        preflight=None if text_plain_accepted else preflight_reason(obs.method, obs.content_type),
+        samesite=session_cookie_samesite(obs.set_cookies))
+    judged = judge_csrf_probe(probe)
+    if obs.text_plain_status >= 0:
+        variant = ("the body was sent as text/plain, as a cross-site no-cors fetch() can send it"
+                   if text_plain_accepted else
+                   f"the body sent as text/plain was refused (status {obs.text_plain_status}), so it was sent "
+                   f"as captured (Content-Type {obs.content_type})")
+    else:
+        variant = ""
+    probe_note = " | ".join(part for part in (
+        f"token carriers: {', '.join(obs.token_carriers) or 'none'}",
+        f"removed (a cross-site page cannot send them): {', '.join(obs.removed_headers) or 'none'}",
+        f"sent as a cross-site form: {', '.join(obs.cross_site_headers)}, no Referer",
+        variant,
+        f"change marker appended to field '{obs.marked_field}'" if obs.marked_field else "") if part)
+    status = judged.status
+    if status == "confirmed" and not can_confirm:
+        status = "supported"
+    confidence = 0.0 if status == "invalid" else judged.confidence
+    return PlaneVerdict(status, confidence, judged.summary,
+                        f"{judged.detail} | {probe_note}" if judged.detail else probe_note)
+
+
 # capability -> (body field, judge(observation, plan row, can_confirm)).
 _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "csp_clickjacking_validation": ("csp_clickjacking", _judge_csp),
@@ -235,6 +307,7 @@ _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "web_cache_poisoning_detection": ("web_cache_poisoning", _judge_cache_poisoning),
     "header_injection_validation": ("header_injection", _judge_header_injection),
     "open_redirect_validation": ("open_redirect", _judge_open_redirect),
+    "csrf_validation": ("csrf", _judge_csrf),
 }
 
 # The body field each migrated capability posts (and the Java arm fills).

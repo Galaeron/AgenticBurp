@@ -207,6 +207,80 @@ class OpenRedirectJudgeTests(unittest.TestCase):
         self.assertEqual(self.judge(302, "/home"), "rejected")       # control
 
 
+class CsrfJudgeTests(unittest.TestCase):
+    """CsrfLogic.evaluate/readBack/preflight rules (R25, RV-N N1, RV-Q Q2), now Python's."""
+
+    def probe(self, **kw):
+        from harness.validators.csrf_validator import CsrfProbe, CsrfReadBack
+        shown = CsrfReadBack("/profile", "display_name", 200, False, 200, True, 200, True)
+        args = dict(method="POST", cookie_auth_present=True, token_found=True, original_status=200,
+                    forged_status=200, anonymous_status=403, read_back=shown)
+        args.update(kw)
+        return CsrfProbe(**args)
+
+    def status(self, **kw):
+        from harness.validators.csrf_validator import judge_csrf_probe
+        return judge_csrf_probe(self.probe(**kw)).status
+
+    def test_confirmation_needs_every_condition(self):
+        self.assertEqual(self.status(), "confirmed")
+        self.assertEqual(self.status(original_status=201, forged_status=204), "confirmed")  # any 2xx pair
+        self.assertEqual(self.status(method="GET"), "invalid")
+        self.assertEqual(self.status(cookie_auth_present=False), "rejected")
+        self.assertEqual(self.status(token_found=False), "supported")
+        self.assertEqual(self.status(forged_status=-1), "supported")         # removal probe not run
+        self.assertEqual(self.status(forged_status=403), "rejected")         # token checked
+        self.assertEqual(self.status(original_status=403, forged_status=403), "invalid")  # repeated refusal
+        self.assertEqual(self.status(anonymous_status=-1), "supported")      # no no-cookie control
+        self.assertEqual(self.status(anonymous_status=200), "rejected")      # not gated on the session
+        self.assertEqual(self.status(anonymous_status=500), "supported")     # not a clean refusal
+        self.assertEqual(self.status(read_back=None), "supported")           # a 2xx is not a change
+
+    def test_the_read_back_needs_absent_before_and_two_reads_after(self):
+        from harness.validators.csrf_validator import CsrfReadBack
+        self.assertTrue(CsrfReadBack("/p", "f", 200, False, 200, True, 204, True).shows_change())  # control
+        for rb in (CsrfReadBack("/p", "f", 200, False, 200, True, 200, False),   # one-shot flash
+                   CsrfReadBack("/p", "f", 200, True, 200, True, 200, True),     # marker already there
+                   CsrfReadBack("/p", "f", 403, False, 200, True, 200, True),    # before refused
+                   CsrfReadBack("/p", "f", 200, False, 500, True, 200, True),    # after failed
+                   CsrfReadBack("/p", "f", 200, False, 200, True, 302, True)):   # again redirected
+            with self.subTest(rb=rb):
+                self.assertFalse(rb.shows_change())
+        self.assertIn("again status=200 (marker absent)",
+                      CsrfReadBack("/p", "f", 200, False, 200, True, 200, False).describe())
+
+    def test_a_preflighted_request_is_at_most_supported(self):
+        from harness.validators.csrf_validator import judge_csrf_probe, preflight_reason
+        json = preflight_reason("POST", "application/json; charset=utf-8")
+        self.assertIn("application/json", json)
+        capped = judge_csrf_probe(self.probe(preflight=json))
+        self.assertEqual(capped.status, "supported")
+        self.assertLessEqual(capped.confidence, 0.5)
+        self.assertIn("preflight needed", capped.detail)
+        self.assertEqual(self.status(preflight=json, forged_status=403), "rejected")       # refusals unchanged
+        self.assertEqual(self.status(preflight=json, anonymous_status=200), "rejected")
+        self.assertEqual(self.status(preflight=None), "confirmed")                         # control
+
+    def test_preflight_reasons(self):
+        from harness.validators.csrf_validator import preflight_reason
+        for method, ct in (("POST", None), ("POST", "application/x-www-form-urlencoded"),
+                           ("post", "multipart/form-data; boundary=x"), ("POST", "Text/Plain;charset=UTF-8"),
+                           ("GET", "application/json")):
+            with self.subTest(method=method, ct=ct):
+                self.assertIsNone(preflight_reason(method, ct))
+        self.assertIsNotNone(preflight_reason("POST", "text/plainx"))   # an essence match, not a prefix
+        self.assertIn("PUT", preflight_reason("PUT", "application/x-www-form-urlencoded"))
+
+    def test_a_samesite_session_cookie_mitigates(self):
+        """The local validator's SameSite rule, now applied to the plane probe too."""
+        from harness.validators.csrf_validator import session_cookie_samesite
+        self.assertEqual(self.status(samesite="Lax"), "rejected")
+        self.assertEqual(self.status(samesite="None"), "confirmed")                        # control
+        self.assertEqual(session_cookie_samesite(["theme=dark; SameSite=Strict",
+                                                  "sessionid=x; Path=/; SameSite=Lax"]), "Lax")
+        self.assertIsNone(session_cookie_samesite(["theme=dark; SameSite=Strict"]))       # control
+
+
 class ObservationRouteTests(unittest.TestCase):
     def setUp(self):
         from harness.test_pairing_contract import PairingCallerTests
@@ -403,6 +477,41 @@ class ObservationRouteTests(unittest.TestCase):
     def test_no_response_is_inconclusive(self):
         body = self._redir("redir-5", response_received=False).json()
         self.assertEqual(body["status"], "inconclusive")
+
+    # -- csrf_validation (evidence-only) -----------------------------------------
+    CSRF = "csrf_validation"
+    SHOWN = {"target": "/profile", "field": "display_name", "before_status": 200, "after_status": 200,
+             "after_has_marker": True, "again_status": 200, "again_has_marker": True}
+
+    def _csrf(self, plan_id, **obs):
+        return self._run(plan_id, self.CSRF, "CSRF", csrf={
+            "method": "POST", "cookie_auth_present": True, "token_carriers": ["body parameter csrf_token"],
+            "original_status": 200, "forged_status": 200, "anonymous_status": 403, "read_back": self.SHOWN,
+            "cross_site_headers": ["Origin: https://csrf-probe.invalid"], **obs})
+
+    def test_a_shown_csrf_change_is_recorded_as_supported_evidence(self):
+        body = self._csrf("csrf-1").json()
+        self.assertEqual((body["status"], body["confirmed"]), ("supported", False))
+        self.assertIn("marker shown", body["evidence"])
+        self.assertEqual(_runs("csrf-1"), [("supported", 0)])
+
+    def test_an_enforced_csrf_token_is_rejected(self):
+        self.assertEqual(self._csrf("csrf-2", forged_status=403, anonymous_status=-1,
+                                    read_back=None).json()["status"], "rejected")
+
+    def test_a_refused_text_plain_variant_names_the_preflight(self):
+        body = self._csrf("csrf-3", content_type="application/json", text_plain_status=403, read_back=None,
+                          read_back_note="only the request as captured, which needs a CORS preflight, "
+                                         "succeeded").json()
+        self.assertEqual(body["status"], "supported")
+        self.assertIn("application/json", body["summary"])
+        self.assertIn("text/plain was refused", body["evidence"])
+        accepted = self._csrf("csrf-4", content_type="application/json", text_plain_status=200).json()
+        self.assertNotIn("preflight", accepted["summary"])                                  # control
+
+    def test_a_samesite_lax_session_cookie_is_rejected(self):
+        body = self._csrf("csrf-5", set_cookies=["session=x; SameSite=Lax"]).json()
+        self.assertEqual(body["status"], "rejected")
 
 
 if __name__ == "__main__":

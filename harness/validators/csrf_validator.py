@@ -15,6 +15,7 @@ from harness import scope_lock
 import logging
 import re
 import secrets
+from dataclasses import dataclass
 from typing import Callable
 from urllib.parse import parse_qsl, urlsplit
 
@@ -54,16 +55,170 @@ def _has_csrf_token(exchange: HttpExchange) -> bool:
 def _session_cookie_samesite(exchange: HttpExchange) -> str | None:
     """Return SameSite value of the session cookie, or None if no session cookie
     or no SameSite attribute."""
-    resp_headers = exchange.response_headers or {}
-    for name, value in resp_headers.items():
-        if name.lower() != "set-cookie":
-            continue
+    return session_cookie_samesite([value for name, value in (exchange.response_headers or {}).items()
+                                    if name.lower() == "set-cookie"])
+
+
+# -- The Burp plane's forged-request probe, judged here (review item 12) ------
+# Ported from the extension's CsrfLogic. Burp sends what a cross-site page could
+# make the browser send (session cookie kept, token removed or invalidated, no
+# header such a page cannot set, a foreign Origin), a no-cookie control, and
+# reads the state back for a marker the forged request appended to one field.
+
+_SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+_FORM_ENCTYPES = frozenset({"application/x-www-form-urlencoded", "multipart/form-data", "text/plain"})
+
+
+@dataclass(frozen=True)
+class CsrfReadBack:
+    """Reads of the page showing the state: before the forged request, then twice after."""
+    target: str
+    field: str
+    before_status: int
+    before_has_marker: bool
+    after_status: int
+    after_has_marker: bool
+    again_status: int
+    again_has_marker: bool
+
+    def shows_change(self) -> bool:
+        """Before: read without the marker; after and again: both read with it --
+        two, so a one-shot re-render of the submitted input is not stored state."""
+        return (_ok(self.before_status) and not self.before_has_marker
+                and _ok(self.after_status) and self.after_has_marker
+                and _ok(self.again_status) and self.again_has_marker)
+
+    def describe(self) -> str:
+        def shown(flag: bool) -> str:
+            return " (marker shown)" if flag else " (marker absent)"
+        return (f"read-back GET {self.target} for the marker on field '{self.field}': before status="
+                f"{self.before_status}{' (marker already present)' if self.before_has_marker else ''}"
+                f", after status={self.after_status}{shown(self.after_has_marker)}"
+                f", again status={self.again_status}{shown(self.again_has_marker)}")
+
+
+@dataclass(frozen=True)
+class CsrfProbe:
+    """What one forged-request probe observed. A status of -1 = not sent or no response."""
+    method: str
+    cookie_auth_present: bool
+    token_found: bool
+    original_status: int = -1
+    forged_status: int = -1
+    anonymous_status: int = -1
+    read_back: CsrfReadBack | None = None
+    read_back_note: str = ""
+    preflight: str | None = None
+    samesite: str | None = None
+
+
+@dataclass(frozen=True)
+class CsrfJudgement:
+    status: str       # confirmed | supported | rejected | invalid
+    confidence: float
+    summary: str
+    detail: str = ""
+
+
+def _ok(status: int | None) -> bool:
+    return status is not None and 200 <= status < 300
+
+
+def preflight_reason(method: str, content_type: str | None) -> str | None:
+    """Why a cross-site page cannot make the browser send this request without a
+    CORS preflight, or None if it can: a form sends only GET and POST with a form
+    enctype; a fetch() with any other method or Content-Type is preflighted."""
+    m = (method or "").strip().upper()
+    if m in _SAFE_METHODS:
+        return None
+    if m and m != "POST":
+        return f"a form cannot send {m}, and a cross-site fetch() with it needs a CORS preflight"
+    essence = (content_type or "").split(";", 1)[0].strip().lower()
+    if not essence or essence in _FORM_ENCTYPES:
+        return None
+    return f"a form cannot send Content-Type {essence}, and a cross-site fetch() with it needs a CORS preflight"
+
+
+def _judge_forged(p: CsrfProbe) -> CsrfJudgement:
+    method = (p.method or "").strip()
+    if method.upper() in _SAFE_METHODS:
+        return CsrfJudgement("invalid", 0.0, f"Method {method} is a safe method: CSRF protection is not "
+                                             "expected here (a state change on GET/HEAD/OPTIONS is a different "
+                                             "finding).")
+    if not p.cookie_auth_present:
+        return CsrfJudgement("rejected", 0.7, "This request is not cookie-authenticated: classic CSRF (a browser "
+                                              "attaching session credentials to a cross-site request) does not "
+                                              "apply to Bearer-token/API-key authentication. Not evidence the "
+                                              "endpoint is safe from every cross-origin issue.")
+    if p.samesite and p.samesite.lower() in ("strict", "lax"):
+        return CsrfJudgement("rejected", 0.0, f"Session cookie has SameSite={p.samesite}: CSRF mitigated.",
+                             f"SameSite={p.samesite} prevents cross-site request submission.")
+    if not p.token_found:
+        return CsrfJudgement("supported", 0.5, "A cookie-authenticated, state-changing request with no "
+                                               "CSRF-token-shaped header or field: a passive signal, not a proven "
+                                               "exploit (a strict SameSite cookie or a custom header check could "
+                                               "still protect it).")
+    read_back = p.read_back.describe() if p.read_back else f"read-back not run: {p.read_back_note or 'no read of the state was made'}"
+    detail = (f"original status={p.original_status} | cookie only, token removed={p.forged_status}"
+              f" | no cookie, no token={p.anonymous_status} | {read_back}")
+    if not _ok(p.original_status):
+        return CsrfJudgement("invalid", 0.0, f"The captured request did not succeed (status {p.original_status}), "
+                                             "so there is no performed action to reproduce without the token.",
+                             detail)
+    if p.forged_status < 0:
+        return CsrfJudgement("supported", 0.4, "A CSRF-token-shaped field was found but the removal probe was not "
+                                               "run: a token field does not by itself prove it is validated.",
+                             detail)
+    if not _ok(p.forged_status):
+        return CsrfJudgement("rejected", 0.85, f"The request was refused (status {p.forged_status}, was "
+                                               f"{p.original_status} with the real token) once the token was "
+                                               "removed and it was sent as a foreign page would send it: the token "
+                                               "or the request's cross-site origin is checked.", detail)
+    if p.anonymous_status < 0:
+        return CsrfJudgement("supported", 0.5, f"The request still succeeded (status {p.forged_status}) with the "
+                                               "token removed, but the no-cookie control was not run, so the "
+                                               "success cannot be attributed to the session cookie.", detail)
+    if _ok(p.anonymous_status):
+        return CsrfJudgement("rejected", 0.6, f"The request also succeeded with no session cookie and no token "
+                                              f"(status {p.anonymous_status}): the action is not gated on the "
+                                              "session, so it is not CSRF.", detail)
+    if p.anonymous_status < 300 or p.anonymous_status >= 500:
+        return CsrfJudgement("supported", 0.5, f"The request still succeeded (status {p.forged_status}) with only "
+                                               f"the session cookie, but the no-cookie control returned "
+                                               f"{p.anonymous_status}, not a clean authentication refusal.", detail)
+    if not (p.read_back and p.read_back.shows_change()):
+        return CsrfJudgement("supported", 0.55, f"The request returned {p.forged_status} with only the ambient "
+                                                f"session cookie and the token removed, and the no-cookie control "
+                                                f"was refused (status {p.anonymous_status}), but no independent "
+                                                "read-back showed a state change: a 2xx alone is not one.", detail)
+    return CsrfJudgement("confirmed", 0.88, f"The request still succeeded (status {p.forged_status}) with only the "
+                                            f"ambient session cookie and the token removed, the no-cookie control "
+                                            f"was refused (status {p.anonymous_status}), and fresh reads show the "
+                                            "marker the forged request submitted: the token is not enforced.",
+                         detail)
+
+
+def judge_csrf_probe(probe: CsrfProbe) -> CsrfJudgement:
+    """The verdict on one forged-request probe, pure. A request that needs a CORS
+    preflight from a foreign page is at most "supported", naming the preflight."""
+    judged = _judge_forged(probe)
+    if probe.preflight is None or judged.status not in ("confirmed", "supported"):
+        return judged
+    note = f"preflight needed: {probe.preflight}"
+    return CsrfJudgement("supported", min(judged.confidence, 0.5),
+                         f"Not CSRF as sent: {probe.preflight}; the browser sends it only if the target's CORS "
+                         f"policy approves the foreign origin with credentials. What the probe saw: {judged.summary}",
+                         f"{judged.detail} | {note}" if judged.detail else note)
+
+
+def session_cookie_samesite(set_cookies: list[str]) -> str | None:
+    """The session cookie's SameSite among these Set-Cookie values, read as
+    _session_cookie_samesite reads a response: the first session-named cookie decides."""
+    for value in set_cookies:
         cookie_name = value.split("=", 1)[0].strip().lower()
         if any(k in cookie_name for k in ("session", "sess", "sid", "auth", "token", "jwt")):
             m = _SAMESITE_RE.search(value)
-            if m:
-                return m.group(1)
-            return None
+            return m.group(1) if m else None
     return None
 
 

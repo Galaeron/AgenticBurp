@@ -19,6 +19,8 @@ import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import static com.harness.llm.FakeMontoya.csrfChangeShown;
+import static com.harness.llm.FakeMontoya.csrfObs;
 import static com.harness.llm.FakeMontoya.execute;
 import static com.harness.llm.FakeMontoya.headerOf;
 import static com.harness.llm.FakeMontoya.headers;
@@ -108,7 +110,7 @@ final class ValidationExecutorRoundThreeTest {
         AtomicReference<String> name = new AtomicReference<>("Alice");
         Run run = csrf(profileUpdate("POST", session("Origin", FakeMontoya.ORIGIN, "Referer", SAME_ORIGIN_REFERER)),
                 name, r -> hasSession(r) && FakeMontoya.ORIGIN.equals(headerOf(r, "Origin")));
-        assertFalse(run.confirmed(), "Origin-checked: " + run.status() + " " + run.submission().summary);
+        assertFalse(csrfChangeShown(run), "Origin-checked: " + describe(run));
         HttpRequest forged = writes(run).get(0);
         assertNotNull(headerOf(forged, "Origin"), "a browser sends Origin on a cross-site POST");
         assertFalse(sameOrigin(headerOf(forged, "Origin")), "the forged Origin is foreign: " + headerOf(forged, "Origin"));
@@ -121,7 +123,7 @@ final class ValidationExecutorRoundThreeTest {
         AtomicReference<String> name = new AtomicReference<>("Alice");
         Run run = csrf(profileUpdate("POST", session("Referer", SAME_ORIGIN_REFERER)),
                 name, r -> hasSession(r) && sameOrigin(headerOf(r, "Referer")));
-        assertFalse(run.confirmed(), "Referer-checked: " + run.status() + " " + run.submission().summary);
+        assertFalse(csrfChangeShown(run), "Referer-checked: " + describe(run));
         assertFalse(sameOrigin(headerOf(writes(run).get(0), "Referer")), "the forged Referer is not same-origin");
         assertEquals("Alice", name.get(), "the cross-site request changed nothing");
     }
@@ -133,7 +135,7 @@ final class ValidationExecutorRoundThreeTest {
         Predicate<HttpRequest> originIfPresent = r -> hasSession(r)
                 && (headerOf(r, "Origin") == null || FakeMontoya.ORIGIN.equals(headerOf(r, "Origin")));
         Run run = csrf(profileUpdate("POST", session("Referer", SAME_ORIGIN_REFERER)), name, originIfPresent);
-        assertFalse(run.confirmed(), "Origin checked when present: " + run.status() + " " + run.submission().summary);
+        assertFalse(csrfChangeShown(run), "Origin checked when present: " + describe(run));
         assertEquals("Alice", name.get());
     }
 
@@ -143,7 +145,7 @@ final class ValidationExecutorRoundThreeTest {
         AtomicReference<String> name = new AtomicReference<>("Alice");
         Run run = csrf(profileUpdate("POST", session("Referer", SAME_ORIGIN_REFERER, "Sec-Fetch-Site", "same-origin")),
                 name, r -> hasSession(r) && !"cross-site".equals(headerOf(r, "Sec-Fetch-Site")));
-        assertFalse(run.confirmed(), "Fetch Metadata: " + run.status() + " " + run.submission().summary);
+        assertFalse(csrfChangeShown(run), "Fetch Metadata: " + describe(run));
         assertEquals("cross-site", headerOf(writes(run).get(0), "Sec-Fetch-Site"));
         assertEquals("Alice", name.get());
     }
@@ -154,7 +156,7 @@ final class ValidationExecutorRoundThreeTest {
         AtomicReference<String> name = new AtomicReference<>("Alice");
         Run run = csrf(profileUpdate("POST", session("Origin", FakeMontoya.ORIGIN, "Referer", SAME_ORIGIN_REFERER,
                 "Sec-Fetch-Site", "same-origin")), name, ValidationExecutorRoundThreeTest::hasSession);
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary + " | " + run.submission().evidence);
+        assertTrue(csrfChangeShown(run), describe(run));
         assertEquals("GET /profile; POST /profile/update; GET /profile; GET /profile; POST /profile/update; ", describe(run),
                 "RV-N's sequence: read before, forged write, two reads after, then the no-cookie control");
         for (HttpRequest write : writes(run)) {
@@ -163,7 +165,8 @@ final class ValidationExecutorRoundThreeTest {
             assertEquals("cross-site", headerOf(write, "Sec-Fetch-Site"));
         }
         assertTrue(name.get().startsWith("Alice") && name.get().length() > "Alice".length(), "the marked value was stored");
-        assertTrue(run.submission().evidence.contains("cross-site"), "the evidence says how it was sent: " + run.submission().evidence);
+        assertTrue(csrfObs(run).cross_site_headers.contains("Sec-Fetch-Site: cross-site"),
+                "the observation says how it was sent: " + csrfObs(run).cross_site_headers);
     }
 
     // ------------------------------------------------------------------ Q2
@@ -187,10 +190,10 @@ final class ValidationExecutorRoundThreeTest {
     void csrfJsonRequestIsNotConfirmed() throws Exception {
         AtomicReference<String> name = new AtomicReference<>("Alice");
         Run run = csrf(jsonProfileUpdate(), name, r -> hasSession(r) && jsonContentType(r));
-        assertFalse(run.confirmed(), "JSON request: " + run.status() + " " + run.submission().summary);
-        assertEquals("supported", run.status(), "the token is still not enforced, a lead: " + run.submission().summary);
-        assertTrue(run.submission().summary.contains("preflight"), "names the preflight: " + run.submission().summary);
-        assertTrue(run.submission().summary.contains("application/json"), run.submission().summary);
+        assertEquals("application/json", csrfObs(run).content_type, "the harness names the preflight from it");
+        assertEquals(403, csrfObs(run).text_plain_status, "the text/plain variant was refused");
+        assertEquals(200, csrfObs(run).forged_status, "the token is still not enforced, a lead: " + describe(run));
+        assertNull(csrfObs(run).read_back, "a preflighted success is not read back");
         assertEquals("GET /profile; POST /profile/update; POST /profile/update; POST /profile/update; ", describe(run),
                 "read before, the text/plain variant (refused), the request as captured, then the no-cookie control");
         assertEquals("text/plain;charset=UTF-8", headerOf(writes(run).get(0), "Content-Type"));
@@ -203,13 +206,13 @@ final class ValidationExecutorRoundThreeTest {
     void csrfJsonBodyReadAsTextPlainIsConfirmed() throws Exception {
         AtomicReference<String> name = new AtomicReference<>("Alice");
         Run run = csrf(jsonProfileUpdate(), name, ValidationExecutorRoundThreeTest::hasSession);
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary + " | " + run.submission().evidence);
+        assertTrue(csrfChangeShown(run), describe(run));
+        assertEquals(200, csrfObs(run).text_plain_status, "accepted as text/plain: no preflight");
         assertEquals("GET /profile; POST /profile/update; GET /profile; GET /profile; POST /profile/update; ", describe(run));
         HttpRequest forged = writes(run).get(0);
         assertEquals("text/plain;charset=UTF-8", headerOf(forged, "Content-Type"), "a no-cors fetch() can send it");
         assertEquals("no-cors", headerOf(forged, "Sec-Fetch-Mode"));
         assertEquals("empty", headerOf(forged, "Sec-Fetch-Dest"));
-        assertTrue(run.submission().evidence.contains("text/plain"), run.submission().evidence);
     }
 
     @Test
@@ -217,10 +220,9 @@ final class ValidationExecutorRoundThreeTest {
     void csrfPutRequestIsNotConfirmed() throws Exception {
         AtomicReference<String> name = new AtomicReference<>("Alice");
         Run run = csrf(profileUpdate("PUT", session("Referer", SAME_ORIGIN_REFERER)), name, ValidationExecutorRoundThreeTest::hasSession);
-        assertFalse(run.confirmed(), "PUT: " + run.status() + " " + run.submission().summary);
-        assertEquals("supported", run.status());
-        assertTrue(run.submission().summary.contains("preflight") && run.submission().summary.contains("PUT"),
-                run.submission().summary);
+        assertEquals("PUT", csrfObs(run).method, "the harness caps a PUT at supported for its preflight");
+        assertEquals(-1, csrfObs(run).text_plain_status, "a no-cors fetch() cannot send PUT");
+        assertTrue(csrfChangeShown(run), "the probe itself saw the change: " + describe(run));
         assertTrue(run.sent().size() <= 6, "RV-N's request ceiling: " + describe(run));
     }
 
@@ -229,8 +231,8 @@ final class ValidationExecutorRoundThreeTest {
     void csrfJsonRequestWithEnforcedTokenIsRejected() throws Exception {
         AtomicReference<String> name = new AtomicReference<>("Alice");
         Run run = csrf(jsonProfileUpdate(), name, r -> hasSession(r) && "real".equals(paramOf(r, "csrf_token")));
-        assertFalse(run.confirmed());
-        assertEquals("rejected", run.status(), run.submission().summary);
+        assertFalse(csrfChangeShown(run));
+        assertEquals(403, csrfObs(run).forged_status, "the token is enforced: " + describe(run));
         assertTrue(run.sent().size() <= 6, "RV-N's request ceiling: " + describe(run));
     }
 
@@ -240,7 +242,7 @@ final class ValidationExecutorRoundThreeTest {
         AtomicReference<String> name = new AtomicReference<>("Alice");
         Run run = csrf(profileUpdate("POST", session("Content-Type", "application/x-www-form-urlencoded",
                 "Referer", SAME_ORIGIN_REFERER)), name, ValidationExecutorRoundThreeTest::hasSession);
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary + " | " + run.submission().evidence);
+        assertTrue(csrfChangeShown(run), describe(run));
     }
 
     @Test
@@ -249,7 +251,7 @@ final class ValidationExecutorRoundThreeTest {
         AtomicReference<String> name = new AtomicReference<>("Alice");
         Run run = csrf(profileUpdate("POST", session("Content-Type", "text/plain;charset=UTF-8",
                 "Referer", SAME_ORIGIN_REFERER)), name, ValidationExecutorRoundThreeTest::hasSession);
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary + " | " + run.submission().evidence);
+        assertTrue(csrfChangeShown(run), describe(run));
     }
 
     // ------------------------------------------------------------------ Q3
