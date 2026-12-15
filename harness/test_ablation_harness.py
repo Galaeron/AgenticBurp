@@ -588,7 +588,10 @@ class RunIsolationTests(_TempStoreCase):
         cfg["coordinator"]["routing_mode"] = "agents"   # attribution per agent, not family
         m = runner(_variant("B"), cfg, [_sqli_exchange(host), _benign_exchange(host)])
         row = m.per_label["sqli_shape"]
-        self.assertEqual(row["agents"], {"sqli": ["sql_injection"]})
+        # The deterministic verbose-error detector also reports the MySQL error
+        # (pattern ported from Burp's info-disclosure check, batch F2).
+        self.assertEqual(row["agents"], {"sqli": ["sql_injection"],
+                                         "verbose_error_detector": ["verbose_error_disclosure"]})
         self.assertEqual(row["dispatched"], ["sqli"])
         self.assertEqual(row["agent_errors"], {})
         self.assertGreaterEqual(row["seconds"], 0)

@@ -81,15 +81,17 @@ class SilentModelFailureTests(unittest.TestCase):
         resp = asyncio.run(orch.analyze(
             _sqli_exchange(_HOST), force_agents=["sqli"], bypass_cache=True))
 
-        # Every dispatched agent errored.
-        self.assertTrue(resp.agent_reports, "no agent reports recorded")
-        self.assertTrue(all(r.raw_error for r in resp.agent_reports),
-                        "precondition: every dispatched agent must have failed")
+        # Every dispatched model agent errored. Deterministic detectors (no model)
+        # still report: the fixture's MySQL error is also a verbose-error disclosure.
+        model_reports = [r for r in resp.agent_reports if r.model != "deterministic"]
+        self.assertTrue(model_reports, "no model agent reports recorded")
+        self.assertTrue(all(r.raw_error for r in model_reports),
+                        "precondition: every dispatched model agent must have failed")
 
         # The failure is surfaced at the TOP LEVEL, not just per-agent.
         self.assertTrue(resp.degraded, "all-agents-failed run must be marked degraded")
         self.assertTrue(resp.agent_errors, "agent_errors must mirror the per-agent failures")
-        self.assertEqual(len(resp.agent_errors), len(resp.agent_reports))
+        self.assertEqual(len(resp.agent_errors), len(model_reports))
         self.assertIn("WARNING: all", resp.summary)
         self.assertIn("deterministic checks only", resp.summary)
 

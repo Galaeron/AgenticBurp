@@ -33,7 +33,7 @@ from harness import cache, coordinator, engagement, prompt_budget, security, sto
 from harness.agents.base_agent import BaseAgent
 from harness.agents.plugin import get_plugin_system
 from harness.models import AgentReport, Finding, HttpExchange
-from harness.ollama_client import OllamaResult, _MODEL_STAGE
+from harness.ollama_client import UNLABELLED, OllamaResult, _StagedClient
 
 _HARNESS = Path(__file__).resolve().parent
 _MARK = "omitted to fit the model context window"
@@ -110,7 +110,8 @@ def _sent(system: str, user: str) -> int:
 
 
 class _RecordingOllama:
-    """Silent model that records every prompt it is sent, with its model_stage.
+    """Silent model that records every prompt it is sent, with the stage its caller
+    named through `ollama_client.staged` (batch G: the stage is a call argument).
     `window` is the context window its server reports (TOK-4); None = unknown."""
 
     def __init__(self, window=None):
@@ -121,8 +122,11 @@ class _RecordingOllama:
         return {"window": self.window, "source": "props" if self.window else None,
                 "model_max": None}
 
+    def with_stage(self, label):
+        return _StagedClient(self, label)
+
     def _record(self, kwargs):
-        self.calls.append({"stage": _MODEL_STAGE.get(), "system": kwargs["system_prompt"],
+        self.calls.append({"stage": kwargs.get("stage", UNLABELLED), "system": kwargs["system_prompt"],
                            "user": kwargs["user_prompt"]})
 
     async def chat_json(self, **kwargs):
