@@ -348,7 +348,7 @@ class ReservedBudget:
     transport reads per send: while a phase's reserve is unreleased
     (`RunQueue.request_reserves`), a reservation that would dip into it is denied
     (and counted as denied); `RunQueue.release_requests(phase)` gives it back. With
-    nothing reserved it is a pass-through. Replaces RequestBudget.hold."""
+    nothing reserved it is a pass-through. Replaced the old RequestBudget.hold (deleted)."""
 
     def __init__(self, inner, queue: "RunQueue"):
         import threading

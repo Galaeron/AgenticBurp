@@ -17,7 +17,7 @@ Tests performed:
 from __future__ import annotations
 from harness import scope_lock
 import asyncio
-import contextvars
+import copy
 import logging
 import secrets
 from dataclasses import dataclass, field
@@ -59,39 +59,38 @@ _REFLECTION_UNCREDENTIALED_DETAIL = (
     "Limited impact: a cross-origin page can read the response only as a visitor without the "
     "user's cookies, so the impact is limited to data the server returns without credentials "
     "(for example on an intranet or IP-allowlisted host)")
-# Per-validate() record of each probe's fate ("ok", "blocked", "error"), so a
-# probe that never ran is not read as a pass (R08). A ContextVar rather than
-# instance state: one validator instance serves concurrent validations.
-_PROBES: contextvars.ContextVar[list | None] = contextvars.ContextVar("cors_probes", default=None)
+@dataclass
+class _ProbeNotes:
+    """One validate()'s record, held by that validation's own probe copy of the
+    validator (one instance serves concurrent validations):
+    - `probes`: each probe's fate ("ok", "blocked", "error"), so a probe that never
+      ran is not read as a pass (R08);
+    - `policies`: the CORS policy each Origin probe was answered with (E2):
+      (grant, Allow-Credentials, Vary). A grant equal to the probe's own origin is
+      written "<reflected>", so a server that echoes the origin has one policy
+      however many origins were tried."""
+    probes: list = field(default_factory=list)
+    policies: list = field(default_factory=list)
 
 
-def _note_probe(outcome: str) -> None:
-    probes = _PROBES.get()
-    if probes is not None:
-        probes.append(outcome)
+def _note_probe(notes: "_ProbeNotes | None", outcome: str) -> None:
+    if notes is not None:
+        notes.probes.append(outcome)
 
 
-# Per-validate() record of the CORS policy each Origin probe was answered with
-# (E2): (grant, Allow-Credentials, Vary). A grant equal to the probe's own origin is
-# written "<reflected>", so a server that echoes the origin has one policy however
-# many origins were tried.
-_POLICIES: contextvars.ContextVar[list | None] = contextvars.ContextVar("cors_policies", default=None)
-
-
-def _note_policy(sent: dict, received) -> None:
-    policies = _POLICIES.get()
+def _note_policy(notes: "_ProbeNotes | None", sent: dict, received) -> None:
     origin = next((v for k, v in (sent or {}).items() if k.lower() == "origin"), None)
-    if policies is None or origin is None:
+    if notes is None or origin is None:
         return
     got = {str(k).lower(): v for k, v in received.items()}
     grant = got.get("access-control-allow-origin", "")
-    policies.append((("<reflected>" if grant and grant == origin else grant),
-                     got.get("access-control-allow-credentials", ""), got.get("vary", "")))
+    notes.policies.append((("<reflected>" if grant and grant == origin else grant),
+                           got.get("access-control-allow-credentials", ""), got.get("vary", "")))
 
 
-def _policy_fingerprint() -> str:
+def _policy_fingerprint(notes: _ProbeNotes) -> str:
     """header_fingerprint of the distinct policies this validate() saw ("" if none)."""
-    seen = sorted(set(_POLICIES.get() or ()))
+    seen = sorted(set(notes.policies))
     return header_fingerprint(*(f"{g}|{c}|{v}" for g, c, v in seen)) if seen else ""
 
 
@@ -130,7 +129,9 @@ class CorsValidator(Validator):
     header_audit = True
     finding_classes = {"cors", "cors misconfiguration", "cross-origin resource sharing"}
     active = True
-    
+    # Set only on a validate()'s own probe copy (see validate); None records nothing.
+    _notes: "_ProbeNotes | None" = None
+
     def __init__(self, timeout: float = 10.0, max_redirects: int = 5,
                  run_context=None, allowed_hosts: list[str] | None = None):
         self.timeout = timeout
@@ -201,10 +202,6 @@ class CorsValidator(Validator):
         
         Performs multiple CORS tests against the target endpoint.
         """
-        
-        tests = []
-        vulnerable = False
-
         # Scope guard (defense-in-depth with the central backstop): never send
         # crafted-Origin probes to a host outside the configured engagement.
         host = urlparse(exchange.url).hostname or ""
@@ -225,9 +222,18 @@ class CorsValidator(Validator):
             )
         
         # Run all CORS tests
-        probes: list[str] = []
-        probe_scope = _PROBES.set(probes)
-        policy_scope = _POLICIES.set([])
+        # This validation's probes run on its own shallow copy carrying its notes,
+        # so concurrent validations through one instance never share a record.
+        notes = _ProbeNotes()
+        probe = copy.copy(self)
+        probe._notes = notes
+        return await probe._run_tests(finding, exchange, base_url, notes)
+
+    async def _run_tests(self, finding: Finding, exchange: HttpExchange, base_url: str,
+                         notes: _ProbeNotes) -> Any:
+        tests: list = []
+        vulnerable = False
+        probes = notes.probes
         try:
             tests.append(await self._test_wildcard_origin(base_url, exchange))
             tests.append(await self._test_null_origin(base_url, exchange))
@@ -313,7 +319,7 @@ class CorsValidator(Validator):
                 summary=" ".join(summary_parts),
                 evidence=self._build_evidence(tests),
                 raw_output=self._build_raw_output(tests),
-                header_fingerprint=_policy_fingerprint(),
+                header_fingerprint=_policy_fingerprint(notes),
             ).with_artifacts(**(await self._proof_exchanges(exchange, tests) if vulnerable else {}))
             
         except Exception as e:  # boundary: error outcome recorded
@@ -327,9 +333,6 @@ class CorsValidator(Validator):
                 evidence="",
                 raw_output=str(e),
             )
-        finally:
-            _PROBES.reset(probe_scope)
-            _POLICIES.reset(policy_scope)
 
     async def _proof_exchanges(self, exchange: HttpExchange, tests: list) -> dict:
         """Ticket 6: the exchanges a confirmed origin grant rests on. Attack: the
@@ -383,19 +386,19 @@ class CorsValidator(Validator):
                 capability=self.get_name(),
                 max_redirects=self.max_redirects if follow_redirects else 0)
             if not outcome.ok:
-                _note_probe("error" if outcome.outcome == "error" else "blocked")
+                _note_probe(self._notes, "error" if outcome.outcome == "error" else "blocked")
                 return None
             response = outcome.to_httpx_response(method, url)
-            _note_policy(headers, outcome.headers or {})
-            _note_probe("ok")
+            _note_policy(self._notes, headers, outcome.headers or {})
+            _note_probe(self._notes, "ok")
             return response
         except SafetyGateBlocked as e:
             log.debug(f"CORS request blocked by safety gate: {e}")
-            _note_probe("blocked")
+            _note_probe(self._notes, "blocked")
             return None
         except Exception as e:  # boundary: error outcome recorded
             log.debug(f"Request failed: {e}")
-            _note_probe("error")
+            _note_probe(self._notes, "error")
             return None
     
     async def _test_wildcard_origin(self, base_url: str, exchange: HttpExchange) -> CorsTestResult:

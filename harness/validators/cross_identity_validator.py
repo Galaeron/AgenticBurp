@@ -272,8 +272,6 @@ def _source_identity(idents: list, source_sig: tuple) -> dict | None:
     return None
 
 
-from contextvars import ContextVar
-_ownership_method = ContextVar("ownership_method", default="GET")
 _WRITE_METHODS = frozenset({"PUT", "PATCH", "DELETE"})
 # The write leg's skips, before any write, that the R11-5 update check can still run.
 _UPDATE_FALLBACK_SKIPS = ("No restorable field in the captured write",
@@ -580,16 +578,17 @@ class CrossIdentityValidator(Validator):
         return ValidationResult(validator=self.name, status="blocked", finding_class=fc,
                                 confidence=0.0, summary=why, evidence=evidence)
 
-    def _ownership_decision(self, principal, url: str):
+    def _ownership_decision(self, principal, url: str, method: str | None = "GET"):
         """WL-04 ownership gate: what the declared/observed ownership of the object
         at `url` says about `principal` reaching it. UNKNOWN when no ownership
         source is configured, when nothing is known about this object, or when the
         principal's id is only a credential alias (it cannot be compared with a
-        declared owner, so "not the owner" cannot be asserted for it)."""
+        declared owner, so "not the owner" cannot be asserted for it). `method` is
+        the validated exchange's method, passed by every caller."""
         import harness.principals as _pr
         if self.ownership is None:
             return _pr.AuthzDecision.UNKNOWN
-        ref, method = self._object_ref(url), _ownership_method.get()
+        ref = self._object_ref(url)
         source = "declared"
         if hasattr(self.ownership, "authorization_source"):
             decision, source, _ = self.ownership.authorization_source(principal, ref, method)
@@ -746,7 +745,7 @@ class CrossIdentityValidator(Validator):
                               f"{attempt.status} returning content materially matching the admin "
                               f"baseline (similarity {sim:.3f} >= {identity_compare.MATCH_THRESHOLD}).")
                     accessor = _principal_for(ident)
-                    decision = self._ownership_decision(accessor, exchange.url)
+                    decision = self._ownership_decision(accessor, exchange.url, exchange.method)
                     if decision == _pr.AuthzDecision.UNAUTHORIZED:
                         return ValidationResult(
                             validator=self.name, status="confirmed", finding_class=fc,
@@ -871,7 +870,7 @@ class CrossIdentityValidator(Validator):
         others = _distinct_other_principals(idents, _auth_signature(owner["headers"]))
         others = [i for i in others if not _PRIVILEGED_ROLE.search(i.get("role", ""))
                   and not _principal_for(i).provisional
-                  and self._ownership_decision(_principal_for(i), exchange.url) != AuthzDecision.AUTHORIZED]
+                  and self._ownership_decision(_principal_for(i), exchange.url, exchange.method) != AuthzDecision.AUTHORIZED]
         if not others:
             return await self._unauthorized_update(
                 finding, exchange, "No distinct non-privileged principal available to test the write")
@@ -1123,7 +1122,7 @@ class CrossIdentityValidator(Validator):
         # Confirmed only against a DECLARED boundary: a known owner who is not the
         # writer, or an object declared to a privileged principal (admin-only).
         # Undeclared/shared (catalogue) objects stay a lead.
-        denied = self._ownership_decision(_principal_for(other), exchange.url) == AuthzDecision.UNAUTHORIZED
+        denied = self._ownership_decision(_principal_for(other), exchange.url, exchange.method) == AuthzDecision.UNAUTHORIZED
         return ValidationResult(
             self.name, "confirmed" if denied else "supported", fc,
             confidence=0.9 if denied else 0.4,
@@ -1156,13 +1155,6 @@ class CrossIdentityValidator(Validator):
             log.debug("cross_identity: mark_restore failed", exc_info=True)
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
-        token = _ownership_method.set(exchange.method)
-        try:
-            return await self._validate_with_ownership_method(finding, exchange)
-        finally:
-            _ownership_method.reset(token)
-
-    async def _validate_with_ownership_method(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         fc = finding.vulnerability_class
         if (exchange.method or "GET").upper() in _WRITE_METHODS:
             return await self._validate_write(finding, exchange)
@@ -1265,7 +1257,7 @@ class CrossIdentityValidator(Validator):
                 #     confirmation (a resource shared with every authenticated user
                 #     matches identically) and never a negative.
                 accessor = _principal_for(ident)
-                decision = self._ownership_decision(accessor, exchange.url)
+                decision = self._ownership_decision(accessor, exchange.url, exchange.method)
                 if decision == _pr.AuthzDecision.UNAUTHORIZED:
                     # Baseline: the source principal's own read, replayed live (the
                     # comparison above used the captured response, not a run send).
@@ -1281,7 +1273,7 @@ class CrossIdentityValidator(Validator):
                 if decision == _pr.AuthzDecision.AUTHORIZED:
                     source_ident = _source_identity(idents, source_sig)
                     source = _principal_for(source_ident) if source_ident is not None else None
-                    if source is not None and self._ownership_decision(source, exchange.url) \
+                    if source is not None and self._ownership_decision(source, exchange.url, exchange.method) \
                             == _pr.AuthzDecision.UNAUTHORIZED:
                         # The crossing is the capture itself: the attack exchange is
                         # the source principal's read replayed live, the entitled

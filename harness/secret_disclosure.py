@@ -25,6 +25,7 @@ import hmac
 import json
 import re
 
+from harness import evidence
 from harness.models import Finding, HttpExchange
 
 # JWT anywhere in a header/body/response: three base64url segments.
@@ -135,10 +136,9 @@ def findings_from_exchange(exchange: HttpExchange) -> list[Finding]:
             if secret in jwt:
                 continue
             if _secret_signs_jwt(jwt, secret):
-                return [Finding(
+                finding = Finding(
                     vulnerability_class="jwt",
                     confidence=0.99,
-                    confirmed=True,
                     severity="critical",
                     owasp_category="A02:2021-Cryptographic Failures",
                     summary="Disclosed JWT signing secret CONFIRMED: a string in the response is the "
@@ -151,5 +151,7 @@ def findings_from_exchange(exchange: HttpExchange) -> list[Finding]:
                                    "response; the leak is exploitable as shown (HMAC match).",
                     basis="derived",
                     validation_hints=["secret_disclosure:jwt_signing_key"],
-                )]
+                )
+                evidence.confirm_finding(finding, leg="jwt_secret_disclosure")
+                return [finding]
     return []
