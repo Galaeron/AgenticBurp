@@ -111,6 +111,17 @@ public class AnalysisModels {
         public InfoDisclosureObservation info_disclosure;
         public CryptoTransportObservation crypto_transport;
         public WebCachePoisoningObservation web_cache_poisoning;
+        public HeaderInjectionObservation header_injection;
+    }
+
+    /** header_injection_validation: one CRLF probe of `parameter` with a marker header. */
+    public static class HeaderInjectionObservation {
+        public String parameter;
+        public String marker_header;
+        public String marker_value;
+        public boolean baseline_has_marker;
+        public boolean response_received;
+        public String response_marker_value; // null = absent
     }
 
     /** web_cache_poisoning_detection: an X-Forwarded-Host probe, then a clean follow-up. */

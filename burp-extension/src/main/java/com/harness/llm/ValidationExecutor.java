@@ -22,7 +22,6 @@ import com.harness.llm.logic.SubdomainTakeoverLogic;
 import com.harness.llm.logic.WebsocketCswshLogic;
 import com.harness.llm.logic.ExchangeFingerprint;
 import com.harness.llm.logic.FileUploadLogic;
-import com.harness.llm.logic.HeaderInjectionLogic;
 import com.harness.llm.logic.IdentityCandidateResolver;
 import com.harness.llm.logic.IdentityCompareLogic;
 import com.harness.llm.logic.IdentityLabelResolver;
@@ -43,6 +42,7 @@ import com.harness.llm.model.AnalysisModels.TestPlan;
 import com.harness.llm.model.AnalysisModels.ValidationSubmission;
 import com.harness.llm.model.AnalysisModels.CryptoTransportObservation;
 import com.harness.llm.model.AnalysisModels.CspClickjackingObservation;
+import com.harness.llm.model.AnalysisModels.HeaderInjectionObservation;
 import com.harness.llm.model.AnalysisModels.WebCachePoisoningObservation;
 import com.harness.llm.model.AnalysisModels.InfoDisclosureObservation;
 import com.harness.llm.model.AnalysisModels.ObservationSubmission;
@@ -949,8 +949,8 @@ public final class ValidationExecutor {
     // TARGET SERVER's own decode-then-reflect code to be what
     // reintroduces the raw newline unsanitized) plus a harness-chosen
     // marker header to the same URL/redirect-shaped parameter
-    // open_redirect_validation targets -- see HeaderInjectionLogic's
-    // class doc for why that heuristic is reused rather than duplicated.
+    // open_redirect_validation targets (SsrfCallbackLogic's heuristic, reused).
+    // The harness judges the observation (item 12).
     // ---------------------------------------------------------------
     private static final String HEADER_INJECTION_MARKER_NAME = "X-Harness-Crlf-Test";
     private static final String HEADER_INJECTION_MARKER_VALUE = "injected-12345";
@@ -967,18 +967,19 @@ public final class ValidationExecutor {
                     "No URL/redirect-shaped parameter was available on this request for header_injection_validation to target.", "");
             return;
         }
-        boolean baselineHasMarker = source.response() != null && source.response().headerValue(HEADER_INJECTION_MARKER_NAME) != null;
-        String payloadValue = HeaderInjectionLogic.buildPayload(target.value(), HEADER_INJECTION_MARKER_NAME, HEADER_INJECTION_MARKER_VALUE);
+        HeaderInjectionObservation o = new HeaderInjectionObservation();
+        o.parameter = target.name();
+        o.marker_header = HEADER_INJECTION_MARKER_NAME;
+        o.marker_value = HEADER_INJECTION_MARKER_VALUE;
+        o.baseline_has_marker = source.response() != null && source.response().headerValue(HEADER_INJECTION_MARKER_NAME) != null;
+        String payloadValue = target.value() + "%0d%0a" + HEADER_INJECTION_MARKER_NAME + ": " + HEADER_INJECTION_MARKER_VALUE;
         var rr = send(plan, req.withParameter(HttpParameter.parameter(target.name(), payloadValue, target.type())));
         var resp = rr.response();
-        if (resp == null) {
-            statusFor(plan, source, "inconclusive", 0, false, "No response was received for the header injection probe request.", "");
-            return;
-        }
-        String mutatedMarkerValue = resp.headerValue(HEADER_INJECTION_MARKER_NAME);
-        HeaderInjectionLogic.Evidence ev = HeaderInjectionLogic.evaluate(
-                target.name(), HEADER_INJECTION_MARKER_NAME, HEADER_INJECTION_MARKER_VALUE, baselineHasMarker, mutatedMarkerValue);
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        o.response_received = resp != null;
+        o.response_marker_value = resp == null ? null : resp.headerValue(HEADER_INJECTION_MARKER_NAME);
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.header_injection = o;
+        observe(plan, source, obs);
     }
 
     // ---------------------------------------------------------------

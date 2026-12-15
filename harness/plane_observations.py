@@ -62,6 +62,17 @@ class WebCachePoisoningObservation(BaseModel):
     followup_age: Optional[str] = None
 
 
+class HeaderInjectionObservation(BaseModel):
+    """header_injection_validation: one CRLF probe that appended
+    "%0d%0a<marker_header>: <marker_value>" to `parameter`."""
+    parameter: str = Field(default="", max_length=200)
+    marker_header: str = Field(default="", max_length=200)
+    marker_value: str = Field(default="", max_length=200)
+    baseline_has_marker: bool = False
+    response_received: bool = False
+    response_marker_value: Optional[str] = None
+
+
 class PlaneObservationSubmission(BaseModel):
     """POST /test-plans/{plan_id}/observations: what one Burp-plane run of the
     plan observed. `dispatch_nonce`, `executor` and `source_exchange_hash` are
@@ -73,6 +84,7 @@ class PlaneObservationSubmission(BaseModel):
     info_disclosure: Optional[InfoDisclosureObservation] = None
     crypto_transport: Optional[CryptoTransportObservation] = None
     web_cache_poisoning: Optional[WebCachePoisoningObservation] = None
+    header_injection: Optional[HeaderInjectionObservation] = None
 
 
 @dataclass(frozen=True)
@@ -161,12 +173,29 @@ def _judge_cache_poisoning(obs: WebCachePoisoningObservation, plan: dict, can_co
                         f"{test.evidence} ({test.severity})")
 
 
+def _judge_header_injection(obs: HeaderInjectionObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    from harness.validators.header_injection_validator import judge_header_probe
+    if not (obs.marker_header and obs.marker_value):
+        return PlaneVerdict("inconclusive", 0.0, "No CRLF probe marker was observed.", "")
+    if not obs.response_received:
+        return PlaneVerdict("inconclusive", 0.0, "No response was received for the header injection probe.", "")
+    test = judge_header_probe(obs.parameter, obs.marker_header, obs.marker_value, obs.baseline_has_marker,
+                              obs.response_marker_value)
+    if not test.checked:
+        return PlaneVerdict("invalid", 0.0, test.detail, "")
+    if test.vulnerable:
+        status = "confirmed" if can_confirm else "supported"
+        return PlaneVerdict(status, 0.9, f"Header injection: {test.test_name}: {test.detail}", test.evidence)
+    return PlaneVerdict("rejected", 0.2, test.detail, f"param={obs.parameter}")
+
+
 # capability -> (body field, judge(observation, plan row, can_confirm)).
 _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "csp_clickjacking_validation": ("csp_clickjacking", _judge_csp),
     "info_disclosure_scan": ("info_disclosure", _judge_info_disclosure),
     "crypto_transport_validation": ("crypto_transport", _judge_crypto_transport),
     "web_cache_poisoning_detection": ("web_cache_poisoning", _judge_cache_poisoning),
+    "header_injection_validation": ("header_injection", _judge_header_injection),
 }
 
 # The body field each migrated capability posts (and the Java arm fills).

@@ -1071,6 +1071,52 @@
         "title": "HTTPValidationError",
         "type": "object"
       },
+      "HeaderInjectionObservation": {
+        "description": "header_injection_validation: one CRLF probe that appended\n\"%0d%0a<marker_header>: <marker_value>\" to `parameter`.",
+        "properties": {
+          "baseline_has_marker": {
+            "default": false,
+            "title": "Baseline Has Marker",
+            "type": "boolean"
+          },
+          "marker_header": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Marker Header",
+            "type": "string"
+          },
+          "marker_value": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Marker Value",
+            "type": "string"
+          },
+          "parameter": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Parameter",
+            "type": "string"
+          },
+          "response_marker_value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Marker Value"
+          },
+          "response_received": {
+            "default": false,
+            "title": "Response Received",
+            "type": "boolean"
+          }
+        },
+        "title": "HeaderInjectionObservation",
+        "type": "object"
+      },
       "HttpExchange": {
         "description": "One captured request/response pair, as sent by the Burp extension.",
         "properties": {
@@ -1835,6 +1881,16 @@
             "maxLength": 200,
             "title": "Executor",
             "type": "string"
+          },
+          "header_injection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HeaderInjectionObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "info_disclosure": {
             "anyOf": [
