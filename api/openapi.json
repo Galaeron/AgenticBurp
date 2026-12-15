@@ -1204,6 +1204,36 @@
         "title": "IdentityInfo",
         "type": "object"
       },
+      "InfoDisclosureObservation": {
+        "description": "info_disclosure_scan: the captured response. Headers with one name are\njoined by a newline, as in HttpExchange.",
+        "properties": {
+          "response_body": {
+            "default": "",
+            "title": "Response Body",
+            "type": "string"
+          },
+          "response_headers": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Response Headers",
+            "type": "object"
+          },
+          "response_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Response Status"
+          }
+        },
+        "title": "InfoDisclosureObservation",
+        "type": "object"
+      },
       "InvestigateRequest": {
         "properties": {
           "active_discovery": {
@@ -1759,6 +1789,16 @@
             "maxLength": 200,
             "title": "Executor",
             "type": "string"
+          },
+          "info_disclosure": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InfoDisclosureObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "source_exchange_hash": {
             "default": "",

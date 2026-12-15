@@ -71,6 +71,44 @@ class FramingJudgeTests(unittest.TestCase):
         self.assertEqual(verdict("frame-ancestors 'self'"), "not_confirmed")  # control
 
 
+class InfoDisclosurePatternTests(unittest.TestCase):
+    """InfoDisclosureLogic's patterns the Python scan lacked, ported."""
+
+    def names(self, body):
+        from harness.validators.verbose_error_validator import scan_exchange
+        return {name for name, _, _ in scan_exchange(SimpleNamespace(
+            response_body=body, response_headers={}, response_status=500))}
+
+    def test_ported_patterns_match(self):
+        cases = {
+            "dotnet_system_frame": "   at System.Data.SqlClient.SqlConnection.OnError(SqlException ex)",
+            "php_error": "Warning: include(): failed in C:\\inetpub\\site\\index.php on line 12",
+            "node_error": "    at handler (/srv/app/dist/server.ts:41:7)",
+            "ruby_stacktrace": "app/models/user.rb:12:in `find_by_token'",
+            "sql_error_detail": "You have an error in your SQL syntax; check the manual",
+        }
+        for name, body in cases.items():
+            with self.subTest(name=name):
+                self.assertIn(name, self.names(body))
+
+    def test_control_ordinary_content_matches_nothing(self):
+        self.assertEqual(self.names("<p>Welcome back. Your order at 10:42 shipped.</p>"), set())
+
+    def test_the_local_validator_reports_a_ported_pattern(self):
+        # Caller level: VerboseErrorValidator.validate on an exchange that only a
+        # ported (Java-only) pattern recognises; the control body stays negative.
+        import asyncio
+        from harness.models import Finding
+        from harness.validators.verbose_error_validator import VerboseErrorValidator
+        finding = Finding(vulnerability_class="Verbose Error", confidence=0.5, severity="low",
+                          summary="stack trace", evidence="", suggested_test="", basis="derived")
+        def status(body):
+            exchange = HttpExchange(url=URL, method="GET", response_status=500, response_body=body)
+            return asyncio.run(VerboseErrorValidator().validate(finding, exchange)).status
+        self.assertEqual(status("app/models/user.rb:12:in `find_by_token'"), "confirmed")
+        self.assertEqual(status("Something went wrong."), "not_confirmed")
+
+
 class ObservationRouteTests(unittest.TestCase):
     def setUp(self):
         from harness.test_pairing_contract import PairingCallerTests
@@ -122,6 +160,33 @@ class ObservationRouteTests(unittest.TestCase):
     def test_csp_non_document_is_not_applicable(self):
         self.assertEqual(self._csp("csp-3", content_type="application/json").json()["status"], "invalid")
         self.assertEqual(self._csp("csp-4", status=None).json()["status"], "inconclusive")
+
+    # -- info_disclosure_scan ---------------------------------------------------
+    INFO = "info_disclosure_scan"
+
+    def _info(self, plan_id, body, finding_class="Verbose Error"):
+        return self._run(plan_id, self.INFO, finding_class, info_disclosure={
+            "response_status": 500, "response_headers": {"Content-Type": "text/html"},
+            "response_body": body})
+
+    def test_a_stack_trace_is_recorded_as_supported_evidence(self):
+        body = self._info("info-1", "Traceback (most recent call last):\n  boom").json()
+        self.assertEqual((body["status"], body["confirmed"]), ("supported", False))
+        self.assertIn("python_traceback", body["evidence"])
+        self.assertEqual(_runs("info-1"), [("supported", 0)])
+
+    def test_no_trace_on_an_error_claim_is_rejected(self):
+        self.assertEqual(self._info("info-2", "<p>Something went wrong.</p>").json()["status"], "rejected")
+
+    def test_no_trace_on_a_data_exposure_claim_is_inconclusive(self):
+        # Python's rule: a stack-trace scan cannot refute a claim about served data.
+        reply = self._info("info-3", "<p>ok</p>", finding_class="Information Disclosure")
+        self.assertEqual(reply.json()["status"], "inconclusive")
+
+    def test_another_capabilitys_observation_is_refused(self):
+        reply = self._run("info-4", self.INFO, "Verbose Error",
+                          csp_clickjacking={"response_status": 200, "content_type": "text/html"})
+        self.assertEqual((reply.status_code, reply.json()["detail"]["reason"]), (422, "observation_mismatch"))
 
     def test_a_replayed_observation_is_refused(self):
         store.persist_retry_plan(_plan("csp-5", self.CSP, "Clickjacking"))

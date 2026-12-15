@@ -108,6 +108,14 @@ public class AnalysisModels {
         public String executor;
         public String dispatch_nonce;
         public CspClickjackingObservation csp_clickjacking;
+        public InfoDisclosureObservation info_disclosure;
+    }
+
+    /** info_disclosure_scan: the captured response (same-name headers joined by a newline). */
+    public static class InfoDisclosureObservation {
+        public Integer response_status;
+        public Map<String, String> response_headers;
+        public String response_body;
     }
 
     /** csp_clickjacking_validation: the captured response's framing headers (null = absent). */

@@ -28,7 +28,6 @@ import com.harness.llm.logic.HeaderInjectionLogic;
 import com.harness.llm.logic.IdentityCandidateResolver;
 import com.harness.llm.logic.IdentityCompareLogic;
 import com.harness.llm.logic.IdentityLabelResolver;
-import com.harness.llm.logic.InfoDisclosureLogic;
 import com.harness.llm.logic.JwtForgeryLogic;
 import com.harness.llm.logic.MassAssignmentLogic;
 import com.harness.llm.logic.OpenRedirectLogic;
@@ -45,6 +44,7 @@ import com.harness.llm.logic.XxeCollaboratorLogic;
 import com.harness.llm.model.AnalysisModels.TestPlan;
 import com.harness.llm.model.AnalysisModels.ValidationSubmission;
 import com.harness.llm.model.AnalysisModels.CspClickjackingObservation;
+import com.harness.llm.model.AnalysisModels.InfoDisclosureObservation;
 import com.harness.llm.model.AnalysisModels.ObservationSubmission;
 import com.harness.llm.model.AnalysisModels.ObservationVerdict;
 
@@ -863,14 +863,28 @@ public final class ValidationExecutor {
     }
 
     // ---------------------------------------------------------------
-    // info_disclosure_scan -- passive, no new request. Classifies the
-    // response body Burp already captured; see InfoDisclosureLogic.
+    // info_disclosure_scan -- passive, no new request. Posts the captured
+    // response; the harness scans and judges it (item 12).
     // ---------------------------------------------------------------
+    private static final int MAX_OBSERVED_BODY = 2_000_000;
+
     private void infoDisclosureScan(TestPlan plan, HttpRequestResponse source) {
         var resp = source.response();
-        String body = resp == null ? null : resp.bodyToString();
-        InfoDisclosureLogic.Evidence ev = InfoDisclosureLogic.evaluate(body);
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        InfoDisclosureObservation o = new InfoDisclosureObservation();
+        o.response_headers = new java.util.LinkedHashMap<>();
+        o.response_body = "";
+        if (resp != null) {
+            o.response_status = (int) resp.statusCode();
+            for (HttpHeader h : resp.headers()) {
+                if (h.name() == null) continue;
+                o.response_headers.merge(h.name(), h.value() == null ? "" : h.value(), (a, b) -> a + "\n" + b);
+            }
+            String body = resp.bodyToString();
+            if (body != null) o.response_body = body.length() > MAX_OBSERVED_BODY ? body.substring(0, MAX_OBSERVED_BODY) : body;
+        }
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.info_disclosure = o;
+        observe(plan, source, obs);
     }
 
     // ---------------------------------------------------------------

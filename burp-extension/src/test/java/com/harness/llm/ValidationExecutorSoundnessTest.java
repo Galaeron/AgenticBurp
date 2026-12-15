@@ -365,6 +365,21 @@ final class ValidationExecutorSoundnessTest {
         assertEquals(FakeMontoya.FAKE_VERDICT, run.status(), "the panel shows the harness's verdict");
     }
 
+    @Test
+    @DisplayName("Item 12: the info-disclosure arm posts the captured response and judges nothing")
+    void infoDisclosureArmPostsTheResponse() throws Exception {
+        String body = "Traceback (most recent call last):\n  File \"app.py\", line 1, in view";
+        Run run = execute("info_disclosure_scan", request("GET", "/err", "", Map.of()),
+                new Reply(500, body, headers("Content-Type", "text/plain")),
+                r -> { throw new AssertionError("passive check must not send"); });
+        assertNull(run.submission(), "no Java verdict is submitted");
+        var o = run.observation().info_disclosure;
+        assertEquals(Integer.valueOf(500), o.response_status);
+        assertEquals(body, o.response_body);
+        assertEquals("text/plain", o.response_headers.get("Content-Type"));
+        assertEquals(FakeMontoya.FAKE_VERDICT, run.status());
+    }
+
     private static String describe(Run run) {
         return run.sent().stream().map(r -> r.method() + " " + r.path()).toList().toString();
     }

@@ -35,6 +35,14 @@ class CspClickjackingObservation(BaseModel):
     x_frame_options: Optional[str] = None
 
 
+class InfoDisclosureObservation(BaseModel):
+    """info_disclosure_scan: the captured response. Headers with one name are
+    joined by a newline, as in HttpExchange."""
+    response_status: Optional[int] = None
+    response_headers: dict[str, str] = Field(default_factory=dict)
+    response_body: str = ""
+
+
 class PlaneObservationSubmission(BaseModel):
     """POST /test-plans/{plan_id}/observations: what one Burp-plane run of the
     plan observed. `dispatch_nonce`, `executor` and `source_exchange_hash` are
@@ -43,6 +51,7 @@ class PlaneObservationSubmission(BaseModel):
     executor: str = Field(default="", max_length=200)
     dispatch_nonce: str = Field(default="", max_length=128)
     csp_clickjacking: Optional[CspClickjackingObservation] = None
+    info_disclosure: Optional[InfoDisclosureObservation] = None
 
 
 @dataclass(frozen=True)
@@ -92,9 +101,19 @@ def _judge_csp(obs: CspClickjackingObservation, plan: dict, can_confirm: bool) -
     return _from_result(result, can_confirm)
 
 
+def _judge_info_disclosure(obs: InfoDisclosureObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    from types import SimpleNamespace
+    from harness.validators.verbose_error_validator import claims_verbose_error_text, judge_scan, scan_exchange
+    finding_class = plan.get("finding_class") or ""
+    matches = scan_exchange(SimpleNamespace(response_body=obs.response_body, response_headers=obs.response_headers,
+                                            response_status=obs.response_status))
+    return _from_result(judge_scan(matches, finding_class, claims_verbose_error_text(finding_class)), can_confirm)
+
+
 # capability -> (body field, judge(observation, plan row, can_confirm)).
 _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "csp_clickjacking_validation": ("csp_clickjacking", _judge_csp),
+    "info_disclosure_scan": ("info_disclosure", _judge_info_disclosure),
 }
 
 # The body field each migrated capability posts (and the Java arm fills).
