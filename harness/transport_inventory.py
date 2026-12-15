@@ -95,8 +95,14 @@ TRANSPORT_SITES: tuple[TransportSite, ...] = (
     # ---- infra: the routed transport itself ----
     TransportSite("run_context.py", CHANNEL_HTTP, SCOPE_INFRA, ROUTING_ADAPTER,
                   owner="astra-identity (T03)",
+                  constructs_client=False,
                   note="RunContext.Executor + ManagedSession -- the run-scoped, "
-                       "scope/cookie/credential-aware transport target sends migrate onto."),
+                       "scope/cookie/credential-aware transport target sends migrate onto; "
+                       "its clients come from run_context_destination._target_client."),
+    TransportSite("run_context_destination.py", CHANNEL_HTTP, SCOPE_INFRA, ROUTING_ADAPTER,
+                  owner="astra-identity (T03)",
+                  note="ARC-9 sibling of run_context.py: _target_client builds every run "
+                       "client on the connect-time address pins (trust_env=False, no cookie jar)."),
     TransportSite("run_context_sessions.py", CHANNEL_HTTP, SCOPE_INFRA, ROUTING_ADAPTER,
                   owner="astra-identity (T03)",
                   constructs_client=False,
@@ -338,7 +344,7 @@ RAW_CLIENT_ALLOWLIST: tuple[RawClientSite, ...] = (
     _site("anthropic_provider.py", "AnthropicProvider.chat_json", RAW_LLM,
           "optional remote Anthropic Messages provider (opt-in)."),
     # ---- infra ----
-    _site("run_context.py", "_target_client", RAW_INFRA,
+    _site("run_context_destination.py", "_target_client", RAW_INFRA,
           "the TargetTransport's own client: pinned connect, trust_env=False (ARC-14)."),
     _site("safety_gate.py", "GatedAsyncClient.__init__", RAW_GATE,
           "backs the no-run path of ~40 validator send sites: SafetyGate.authorize() "

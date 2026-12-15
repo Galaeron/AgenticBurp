@@ -306,7 +306,8 @@ class RoutingAuditTests(unittest.TestCase):
         # prefix: (facade, modules expected to send, routing they must be registered with)
         "api_surface": ("api_surface_discovery.py", ["api_surface_probe.py"], ti.ROUTING_EXECUTOR),
         "browser_driver": ("browser_driver.py", ["browser_driver_router.py"], ti.ROUTING_ADAPTER),
-        "run_context": ("run_context.py", ["run_context.py", "run_context_sessions.py"],
+        "run_context": ("run_context.py", ["run_context.py", "run_context_destination.py",
+                                         "run_context_sessions.py"],
                         ti.ROUTING_ADAPTER),
     }
 

@@ -1,5 +1,5 @@
 """I05-B connect-time destination policy (AddressPins and the pinned network
-backend), split from run_context.py (ARC-9). Import these names from
+backend) and the target client built on it, split from run_context.py (ARC-9). Import these names from
 harness.run_context; this module reads run_context's names at call time,
 so a patched `run_context._default_resolver` reaches AddressPins.
 """
@@ -10,6 +10,7 @@ import socket
 import threading
 
 import httpcore
+import httpx
 
 
 # ---------------------------------------------------------------------------
@@ -126,6 +127,43 @@ class _PinnedBackend(httpcore.AsyncNetworkBackend):
 def _pinned_backend(pins: "AddressPins | None"):
     """The connect-time pin for a run's clients (None = connect by name)."""
     return _PinnedBackend(pins) if pins is not None else None
+
+
+def _cookieless_jar() -> "http.cookiejar.CookieJar":
+    """A cookie jar that never stores a cookie, so never sends one."""
+    import http.cookiejar
+    return http.cookiejar.CookieJar(http.cookiejar.DefaultCookiePolicy(allowed_domains=[]))
+
+
+def _target_client(*, verify, timeout: float, http2: bool,
+                   pins: "AddressPins | None") -> httpx.AsyncClient:
+    """An httpx client for target traffic whose connections honour the run's pins.
+
+    ARC-14: trust_env=False on the client and its transport, so no environment
+    proxy (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY), .netrc or SSL_CERT_* setting is
+    applied: every send connects to the pinned target address itself.
+
+    Refactor A4: a run client keeps no cookies. The default client carries every
+    leg's session-less sends (and a session's client every leg's sends as that
+    session, the anonymous one included), so a Set-Cookie one send received would
+    otherwise go out on every later send through it, whichever leg made it -- an
+    "anonymous" control carrying a login's cookie. A send carries a cookie only
+    from its own headers: a registered session's, or the caller's (a
+    GatedAsyncClient keeps its own per-client jar for a leg's multi-step flow)."""
+    transport = httpx.AsyncHTTPTransport(verify=verify, http2=http2, trust_env=False)
+    backend = _rc._pinned_backend(pins)
+    if backend is not None:
+        transport._pool._network_backend = backend
+    # A CookieJar (not an httpx.Cookies, which the client would copy without its
+    # policy) is used as-is, policy included.
+    return httpx.AsyncClient(follow_redirects=False, verify=verify, timeout=timeout,
+                             cookies=_rc._cookieless_jar(),
+                             http2=http2, transport=transport, trust_env=False)
+
+
+def _address_pins_from_config(config: dict | None) -> "AddressPins | None":
+    security = (config or {}).get("security", {}) or {}
+    return _rc.AddressPins() if security.get("pin_connect_address", True) is not False else None
 
 
 # Bound last (run_context imports this module): read only at call time.
