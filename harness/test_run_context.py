@@ -337,8 +337,11 @@ class CookieAndRedirectTests(unittest.TestCase):
         self.srv.close()
 
     def test_cookies_do_not_cross_sessions(self):
+        # Refactor A4 (5dfc1e78): a run client keeps no cookies, so a session's
+        # cookie is the one its registration carries; a Set-Cookie the target sends
+        # is not stored and goes out on no later send, its own session's included.
         ctx = _ctx()
-        ctx.sessions.register("s1", "alice", allowed_origins=[self.srv.base])
+        ctx.sessions.register("s1", "alice", {"Cookie": "own=S1"}, allowed_origins=[self.srv.base])
         ctx.sessions.register("s2", "bob", allowed_origins=[self.srv.base])
 
         async def scenario():
@@ -352,8 +355,9 @@ class CookieAndRedirectTests(unittest.TestCase):
         collects = [r for r in self.srv.httpd.received if r["path"] == "/collect"]
         self.assertEqual(len(collects), 2)
         s1_collect, s2_collect = collects[0], collects[1]
-        self.assertIn("sess=SERVERVAL", s1_collect["cookie"] or "")   # s1 carried its cookie back
-        self.assertIsNone(s2_collect["cookie"])                        # s2's jar is isolated
+        self.assertIn("own=S1", s1_collect["cookie"] or "")            # s1 carries its own cookie
+        self.assertNotIn("SERVERVAL", s1_collect["cookie"] or "")      # the server's was not stored
+        self.assertIsNone(s2_collect["cookie"])                        # s2 carries neither
 
     def test_off_scope_redirect_blocked_before_destination(self):
         # allowed host is 127.0.0.1; the redirect points at "localhost" (a different
