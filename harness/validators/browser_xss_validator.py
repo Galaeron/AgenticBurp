@@ -310,7 +310,7 @@ class BrowserXssValidator(Validator):
                 # page is checked again all the same.
                 errors.append(f"{url[:120]}: out of scope")
                 continue
-            await global_throttle.acquire()
+            await global_throttle.acquire(self.run_context)
             try:
                 # R25: drive the browser AS the captured identity (auth headers +
                 # cookies), so an AUTHENTICATED reflected-XSS sink is reachable.

@@ -192,7 +192,7 @@ class SequenceValidator(Validator):
                                 control_outcome=control_outcome)
 
     async def _get_json(self, client, url, headers):
-        await global_throttle.acquire()
+        await global_throttle.acquire(self.run_context)
         resp = await client.request("GET", url, headers=headers or None)
         try:
             return resp.status_code, json.loads(resp.text or "")
@@ -280,7 +280,7 @@ class SequenceValidator(Validator):
                 # 2. mutate (A): inject all candidate privileged fields in ONE write,
                 #    encoded in the SAME format as the captured request (json or form).
                 try:
-                    await global_throttle.acquire()
+                    await global_throttle.acquire(self.run_context)
                     await client.request(method, exchange.url, headers=headers,
                                          content=self._encode(kind, {**base_body, **cands}))
                 except SafetyGateBlocked as e:
@@ -329,7 +329,7 @@ class SequenceValidator(Validator):
         return out
 
     async def _read(self, client, url, headers):
-        await global_throttle.acquire()
+        await global_throttle.acquire(self.run_context)
         resp = await client.request("GET", url, headers=headers or None)
         try:
             doc = json.loads(resp.text or "")
@@ -390,7 +390,7 @@ class SequenceValidator(Validator):
 
                 async def restore():
                     nonlocal restored, check_doc
-                    await global_throttle.acquire()
+                    await global_throttle.acquire(self.run_context)
                     restored = await client.request(method, url, headers=headers,
                                                     content=json.dumps(restore_body),
                                                     restore_ref=f"sequence_restore:{path}")
@@ -398,7 +398,7 @@ class SequenceValidator(Validator):
 
                 try:
                     attempted = True
-                    await global_throttle.acquire()
+                    await global_throttle.acquire(self.run_context)
                     wrote = await client.request(method, url, headers=headers,
                                                  content=json.dumps(attack_body))
                     _, after_doc = await self._read(client, url, read_headers)

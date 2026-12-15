@@ -543,7 +543,8 @@ class TargetTransport:
             #     (global_throttle), shared by every run and concurrent job, so the
             #     configured rate binds the target however many callers send. Each
             #     redirect hop is paced. A spent budget is refused at once, unpaced.
-            if getattr(ctx.budget, "remaining", None) != 0:
+            #     A pacing-exempt run (the leg self-test's loopback fixture) is not.
+            if getattr(ctx.budget, "remaining", None) != 0 and not global_throttle.pacing_exempt(ctx):
                 await global_throttle.acquire_origin(ScopePolicy.origin_of(url),
                                                      capability=capability)
                 if ctx.cancel.cancelled and not allow_cancelled_cleanup:
@@ -960,6 +961,10 @@ class RunContext:
     # by the server per job; None: no handoff is kept). Bookkeeping only.
     change_log: object = field(default=None, repr=False, compare=False)
     handoff: object = field(default=None, repr=False, compare=False)
+    # True only for the leg self-test's own run against its disposable loopback
+    # fixture: its sends skip the shared rate and per-origin pacing
+    # (global_throttle.pacing_exempt). Every other run is paced.
+    pacing_exempt: bool = field(default=False, repr=False, compare=False)
     _freshness: object = field(default=None, repr=False, compare=False)
     _freshness_built: bool = field(default=False, repr=False, compare=False)
 

@@ -225,7 +225,7 @@ class OpenRedirectValidator(Validator):
         if self.run_context is None:
             return None
         try:
-            await global_throttle.acquire()
+            await global_throttle.acquire(self.run_context)
             async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 return await client.request(method, url, headers=headers or None, content=body or None)
@@ -266,7 +266,7 @@ class OpenRedirectValidator(Validator):
                 sends += 1
                 bypass_tried += 1 if shape else 0
                 try:
-                    await global_throttle.acquire()
+                    await global_throttle.acquire(self.run_context)
                     async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
                                                 follow_redirects=False, verify=False) as client:
                         resp = await client.request(method, url, headers=headers or None, content=body or None)

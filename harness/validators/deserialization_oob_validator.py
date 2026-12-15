@@ -209,7 +209,7 @@ class DeserializationOobValidator(Validator):
                 label = f"{loc} {name!r} ({'os.system' if shell else 'urllib'} beacon)"
                 sends += 1
                 try:
-                    await global_throttle.acquire()
+                    await global_throttle.acquire(self.run_context)
                     async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
                                                 follow_redirects=False, verify=False) as client:
                         await client.request(method, url, headers=headers or None,

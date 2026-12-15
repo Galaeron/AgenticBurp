@@ -298,7 +298,7 @@ class NosqlValidator(Validator):
         ctx.sessions.register(sid, sid, allowed_origins=[exchange.url],
                               role="anonymous", name="nosql pre-auth", ephemeral=True)
         transport = ctx.target_transport()
-        await global_throttle.acquire()
+        await global_throttle.acquire(self.run_context)
         page = await transport.send(
             "GET", exchange.url, capability=self.name, session_ref=sid,
             max_redirects=2)
@@ -330,7 +330,7 @@ class NosqlValidator(Validator):
                            (f"{pass_name}[$ne]", "harness-impossible-password")))
             body = urlencode(values)
             content_type = "application/x-www-form-urlencoded"
-        await global_throttle.acquire()
+        await global_throttle.acquire(self.run_context)
         return await transport.send(
             (form.method or "POST").upper(), urljoin(page.final_url or exchange.url, form.action),
             capability=self.name, session_ref=sid,
@@ -385,7 +385,7 @@ class NosqlValidator(Validator):
             return await send_raw(*built)
 
         async def send_raw(url, body):
-            await global_throttle.acquire()
+            await global_throttle.acquire(self.run_context)
             out = await ctx.target_transport().execute(
                 TypedRequest(method, url, headers=headers, body=body or None),
                 capability=self.name, session_ref=session_ref,

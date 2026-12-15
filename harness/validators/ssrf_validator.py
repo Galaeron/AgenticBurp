@@ -150,7 +150,7 @@ class SsrfValidator(Validator):
         failure after the request was written. Read-only from the target's
         perspective -- it never posts to a destructive path, only swaps a URL value."""
         try:
-            await global_throttle.acquire()
+            await global_throttle.acquire(self.run_context)
             from harness.run_context import current_run_context
             run = current_run_context()
             if run is not None:
