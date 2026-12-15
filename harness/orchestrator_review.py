@@ -10,6 +10,7 @@ import functools
 import hashlib
 import time
 
+from harness import evidence
 from harness.models import Finding, HttpExchange
 from harness.telemetry import record_error
 from harness.orchestrator_helpers import log
@@ -425,7 +426,7 @@ async def universal_header_audit(orch, state, captured, *, max_exchanges: int = 
                             call=functools.partial(v.validate, dummy_finding, ex))]
                 for result in results:
                     if result.confirmed:
-                        exchange_findings.append(Finding(
+                        header_finding = Finding(
                             vulnerability_class=result.finding_class,
                             severity="medium",
                             confidence=result.confidence,
@@ -433,10 +434,11 @@ async def universal_header_audit(orch, state, captured, *, max_exchanges: int = 
                             evidence=result.evidence,
                             suggested_test="",
                             basis="derived",
-                            confirmed=True,
                             confirmation_method=v.get_name(),
                             header_fingerprint=getattr(result, "header_fingerprint", "") or "",
-                        ))
+                        )
+                        evidence.confirm_finding(header_finding, leg=v.get_name())
+                        exchange_findings.append(header_finding)
             except Exception as e:  # boundary: one validator's error is recorded, never "no finding"
                 record_error(f"universal_header_audit.{v.get_name()}", e, logger=log,
                              detail=getattr(ex, "url", "?"))

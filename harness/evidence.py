@@ -435,3 +435,33 @@ def is_tool_reported(proof: dict | None) -> bool:
     """True for a proof (to_dict/store shape) whose verdict is an external tool's
     detection the harness did not reproduce (ProofRecord.evidence_source)."""
     return bool(proof) and (proof.get("evidence_source") or "") == "tool_reported"
+
+
+def confirm_finding(finding, proof=None, *, leg: str) -> None:
+    """The one writer of a finding's confirmation (batch H): sets `confirmed`,
+    `confirmed_by_leg` and, from `proof`, `proof_id`/`case_id` together.
+
+    `finding` is a Finding or a finding dict. `proof` is a ProofRecord, its
+    to_dict() shape, or a proven finding row carrying proof_id/case_id; a proof
+    whose verdict is given and does not confirm is refused. `proof=None` records a
+    leg's confirmation whose proof is bound later (the graph loop's legs persist
+    it after deciding). Review verdicts and notes stay with the caller."""
+    if proof is not None and not isinstance(proof, dict):
+        proof = proof.to_dict()
+    proof = proof or {}
+    verdict = proof.get("verdict")
+    if verdict and not Verdict(verdict).confirms:
+        raise ValueError(f"proof {proof.get('proof_id', '')!r} has verdict {verdict!r}; "
+                         "only a confirming proof confirms a finding")
+    updates: dict[str, object] = {"confirmed": True}
+    if leg:
+        updates["confirmed_by_leg"] = leg
+    if proof.get("proof_id"):
+        updates["proof_id"] = proof["proof_id"]
+        updates["case_id"] = (proof.get("case_id")
+                              or (proof.get("case") or {}).get("case_id", "") or "")
+    for key, value in updates.items():
+        if isinstance(finding, dict):
+            finding[key] = value
+        else:
+            setattr(finding, key, value)

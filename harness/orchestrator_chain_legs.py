@@ -286,10 +286,11 @@ class ChainLegsMixin:
                     summary=finding.get("summary") or f"{validator_name} confirmed on {exchange.url}",
                     evidence=finding.get("evidence") or "",
                     suggested_test=finding.get("suggested_test") or "", basis="derived",
-                    review_verdict="validator-confirmed", confirmed=True,
-                    proof_id=finding["proof_id"], case_id=finding["case_id"],
-                    confirmed_by_leg=validator_name,
+                    review_verdict="validator-confirmed",
                     parameter_location=location, parameter_name=name)
+                confirmation_gate.confirm_finding(
+                    proven, {"proof_id": finding["proof_id"], "case_id": finding["case_id"]},
+                    leg=validator_name)
                 await asyncio.to_thread(store.bind_confirmation_proof, exchange, proven,
                                         validator_name, **binding)
             except Exception as e:  # boundary: bookkeeping never sinks the graph loop

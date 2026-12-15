@@ -31,6 +31,9 @@ import logging
 import secrets
 from dataclasses import dataclass
 
+from harness import evidence
+
+
 log = logging.getLogger("harness.second_order")
 
 # Boolean markers whose only difference is the truth of the injected condition.
@@ -207,16 +210,17 @@ async def auto_confirm_candidates(candidates, *, confirm_sqli, confirm_idor,
             log.debug("auto_confirm_candidates: %s failed: %s", cand.get("signature"), e)
             continue
         if res is not None and getattr(res, "confirmed", False):
-            out.append({
+            finding = {
                 "vulnerability_class": cand["signature"],
                 "url": b_url,
-                "confirmed": True,
                 "confidence": 0.9,
                 "severity": "critical" if cand.get("kind") == "sqli" else "high",
                 "summary": res.reason,
                 "evidence": res.evidence,
                 "basis": "derived",
-            })
+            }
+            evidence.confirm_finding(finding, leg=f"second_order_{cand.get('kind') or 'idor'}")
+            out.append(finding)
     return out
 
 

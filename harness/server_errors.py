@@ -37,6 +37,9 @@ from dataclasses import dataclass, field
 from types import SimpleNamespace
 from urllib.parse import parse_qsl, urlsplit
 
+from harness import evidence
+
+
 # A database engine's error text in a server error. An injection lead, never proof.
 _SQL_ERROR = re.compile(
     r"SQLITE_ERROR|SQLITE_[A-Z]+:|SequelizeDatabaseError|sqlite3\.OperationalError|"
@@ -238,16 +241,18 @@ class ServerErrorLedger:
             url = origin + template
             ratio = f"{r.errors_5xx} of {r.responses}"
             if r.patterns:
-                out.append({
+                disclosure = {
                     "vulnerability_class": "verbose_error_disclosure", "method": method,
                     "url": url, "severity": r.severity or "low", "confidence": 0.9,
                     "summary": (f"Server errors disclose internals ({', '.join(sorted(r.patterns))}); "
                                 f"{ratio} responses to this run's requests were 5xx"),
-                    "evidence": r.snippet, "basis": "observed", "confirmed": True,
+                    "evidence": r.snippet, "basis": "observed",
                     "confirmation_method": "verbose_error_validator",
                     "validator": "verbose_error_validator",
                     "suggested_test": "Review the error page for paths, versions and query text",
-                })
+                }
+                evidence.confirm_finding(disclosure, leg="verbose_error_validator")
+                out.append(disclosure)
             for name, sig in r.signals.items():
                 cls = SIGNALS[name][0]
                 lead = {
