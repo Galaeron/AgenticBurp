@@ -281,6 +281,23 @@ class CsrfJudgeTests(unittest.TestCase):
         self.assertIsNone(session_cookie_samesite(["theme=dark; SameSite=Strict"]))       # control
 
 
+class SstiJudgeTests(unittest.TestCase):
+    """SstiPayloadLogic's rules, now Python's: the nonce-wrapped product is the proof."""
+
+    def test_only_the_legs_own_probe_shape_has_a_marker(self):
+        from harness.validators.ssti_validator import evaluated_marker
+        self.assertEqual(evaluated_marker("a1b2c3{{89*97}}a1b2c3"), "a1b2c38633a1b2c3")
+        self.assertEqual(evaluated_marker("a1b2c3<%= 89*97 %>a1b2c3"), "a1b2c38633a1b2c3")
+        self.assertIsNone(evaluated_marker("{{7*13}}"))                          # control: Java's old probe
+        self.assertIsNone(evaluated_marker("a1b2c3{{89*97}}zzzzzz"))             # control: boundaries differ
+
+    def test_the_raw_payload_surviving_makes_it_a_candidate(self):
+        from harness.validators.ssti_validator import judge_ssti_probe
+        self.assertEqual(judge_ssti_probe(True, True), "candidate")
+        self.assertEqual(judge_ssti_probe(True, False), "confirmed")             # control
+        self.assertEqual(judge_ssti_probe(False, True), "rejected")
+
+
 class ObservationRouteTests(unittest.TestCase):
     def setUp(self):
         from harness.test_pairing_contract import PairingCallerTests
@@ -512,6 +529,32 @@ class ObservationRouteTests(unittest.TestCase):
     def test_a_samesite_lax_session_cookie_is_rejected(self):
         body = self._csrf("csrf-5", set_cookies=["session=x; SameSite=Lax"]).json()
         self.assertEqual(body["status"], "rejected")
+
+    # -- ssti_validation (evidence-only) -----------------------------------------
+    SSTI = "ssti_validation"
+    PROBE = "a1b2c3{{89*97}}a1b2c3"
+
+    def _ssti(self, plan_id, *probes):
+        return self._run(plan_id, self.SSTI, "SSTI", ssti={"probes": [
+            {"parameter": "name", "payload": self.PROBE, "response_received": True, **p} for p in probes]})
+
+    def test_an_evaluated_template_is_recorded_as_supported_evidence(self):
+        body = self._ssti("ssti-1", {}, {"evaluated_in_response": True}).json()
+        self.assertEqual((body["status"], body["confirmed"]), ("supported", False))
+        self.assertIn("a1b2c38633a1b2c3", body["evidence"])
+        self.assertEqual(_runs("ssti-1"), [("supported", 0)])
+
+    def test_no_evaluation_is_rejected(self):
+        self.assertEqual(self._ssti("ssti-2", {}, {"payload_in_response": True}).json()["status"], "rejected")
+
+    def test_an_unanswered_probe_is_not_a_negative(self):
+        self.assertEqual(self._ssti("ssti-3", {}, {"response_received": False}).json()["status"], "inconclusive")
+
+    def test_a_probe_without_the_nonce_shape_proves_nothing(self):
+        body = self._ssti("ssti-4", {"payload": "{{7*13}}", "evaluated_in_response": True}).json()
+        self.assertEqual(body["status"], "invalid")
+        self.assertEqual(self._ssti("ssti-5", {}).json()["status"], "rejected")                 # control
+        self.assertEqual(self._run("ssti-6", self.SSTI, "SSTI", ssti={"probes": []}).json()["status"], "invalid")
 
 
 if __name__ == "__main__":

@@ -114,6 +114,21 @@ public class AnalysisModels {
         public HeaderInjectionObservation header_injection;
         public OpenRedirectObservation open_redirect;
         public CsrfObservation csrf;
+        public SstiObservation ssti;
+    }
+
+    /** ssti_validation: the probes sent, in order; the arm stops after the first clean evaluation. */
+    public static class SstiObservation {
+        public List<SstiProbeObservation> probes = new java.util.ArrayList<>();
+    }
+
+    /** One SSTI probe: `payload` (nonce + template expression + nonce) set as `parameter`. */
+    public static class SstiProbeObservation {
+        public String parameter;
+        public String payload;
+        public boolean response_received;
+        public boolean evaluated_in_response; // the body carried nonce + product + nonce
+        public boolean payload_in_response;   // the body carried the raw payload
     }
 
     /** csrf_validation: the forged request, the no-cookie control and the read-back; -1 = not sent. */

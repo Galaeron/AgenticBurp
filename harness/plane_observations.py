@@ -116,6 +116,23 @@ class CsrfObservation(BaseModel):
     read_back_note: str = Field(default="", max_length=1000)
 
 
+class SstiProbeObservation(BaseModel):
+    """One ssti_validation probe: `payload` (nonce + template expression + nonce)
+    set as `parameter`. *_in_response: whether the response body carried the
+    evaluated marker (nonce + product + nonce) and the raw payload."""
+    parameter: str = Field(default="", max_length=200)
+    payload: str = Field(default="", max_length=200)
+    response_received: bool = False
+    evaluated_in_response: bool = False
+    payload_in_response: bool = False
+
+
+class SstiObservation(BaseModel):
+    """ssti_validation: the probes sent, in order (the arm stops after the first
+    probe whose response shows the evaluated marker without the raw payload)."""
+    probes: list[SstiProbeObservation] = Field(default_factory=list)
+
+
 class PlaneObservationSubmission(BaseModel):
     """POST /test-plans/{plan_id}/observations: what one Burp-plane run of the
     plan observed. `dispatch_nonce`, `executor` and `source_exchange_hash` are
@@ -130,6 +147,7 @@ class PlaneObservationSubmission(BaseModel):
     header_injection: Optional[HeaderInjectionObservation] = None
     open_redirect: Optional[OpenRedirectObservation] = None
     csrf: Optional[CsrfObservation] = None
+    ssti: Optional[SstiObservation] = None
 
 
 @dataclass(frozen=True)
@@ -299,6 +317,37 @@ def _judge_csrf(obs: CsrfObservation, plan: dict, can_confirm: bool) -> PlaneVer
                         f"{judged.detail} | {probe_note}" if judged.detail else probe_note)
 
 
+def _judge_ssti(obs: SstiObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    from harness.validators.ssti_validator import evaluated_marker, judge_ssti_probe
+    probes = [p for p in obs.probes if evaluated_marker(p.payload)]
+    if not probes:
+        why = ("none of the posted probes has the leg's nonce-wrapped shape" if obs.probes
+               else "no parameter was probed")
+        return PlaneVerdict("invalid", 0.0, f"No SSTI probe to judge: {why}.", "")
+    answered = [p for p in probes if p.response_received]
+    outcomes = [(p, judge_ssti_probe(p.evaluated_in_response, p.payload_in_response)) for p in answered]
+    for wanted, status, confidence, text in (
+            ("confirmed", "confirmed" if can_confirm else "supported", 0.95,
+             "a template expression was evaluated server-side: the response carried the product between the "
+             "probe's nonce boundaries, not the raw expression"),
+            ("candidate", "supported", 0.5,
+             "the evaluated product appeared, but the raw template expression survived too (partial evaluation "
+             "or a coincidence): worth a manual check, not a confirmation")):
+        hit = next((p for p, outcome in outcomes if outcome == wanted), None)
+        if hit is not None:
+            marker = evaluated_marker(hit.payload)
+            return PlaneVerdict(status, confidence, f"SSTI in parameter {hit.parameter!r}: {text}.",
+                                f"param={hit.parameter} | payload={hit.payload} | evaluated={marker}")
+    params = sorted({p.parameter for p in probes})
+    if len(answered) < len(probes):
+        return PlaneVerdict("inconclusive", 0.0,
+                            f"SSTI check incomplete: {len(probes) - len(answered)} of {len(probes)} probe(s) got "
+                            "no response; not a negative result.", f"params={', '.join(params)}")
+    return PlaneVerdict("rejected", 0.7,
+                        f"No template evaluation was observed across {len(probes)} probe(s) of "
+                        f"{len(params)} parameter(s).", f"params={', '.join(params)}")
+
+
 # capability -> (body field, judge(observation, plan row, can_confirm)).
 _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "csp_clickjacking_validation": ("csp_clickjacking", _judge_csp),
@@ -308,6 +357,7 @@ _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "header_injection_validation": ("header_injection", _judge_header_injection),
     "open_redirect_validation": ("open_redirect", _judge_open_redirect),
     "csrf_validation": ("csrf", _judge_csrf),
+    "ssti_validation": ("ssti", _judge_ssti),
 }
 
 # The body field each migrated capability posts (and the Java arm fills).

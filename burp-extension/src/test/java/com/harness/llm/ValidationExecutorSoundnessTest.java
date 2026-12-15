@@ -448,6 +448,44 @@ final class ValidationExecutorSoundnessTest {
         assertEquals("https://harness-redirect-probe.example/proof", o.location);
     }
 
+    @Test
+    @DisplayName("Item 12: the SSTI arm posts each nonce-wrapped probe and stops at the first clean evaluation")
+    void sstiArmPostsItsProbes() throws Exception {
+        // The fake engine evaluates only the {{...}} syntax, the first payload sent.
+        Run run = execute("ssti_validation", request("GET", "/hello", "", Map.of(), Map.of("name", "bob")),
+                Reply.of(200, "hi bob"), r -> {
+                    String v = paramOf(r, "name");
+                    if (v != null && v.contains("{{89*97}}")) {
+                        String nonce = v.substring(0, 6);
+                        return Reply.of(200, "hi " + nonce + "8633" + nonce);
+                    }
+                    return Reply.of(200, "hi " + v);
+                });
+        assertNull(run.submission(), "no Java verdict is submitted");
+        var probes = run.observation().ssti.probes;
+        assertEquals(1, probes.size(), describe(run));
+        var p = probes.get(0);
+        assertEquals("name", p.parameter);
+        assertTrue(p.payload.matches("[0-9a-f]{6}\\{\\{89\\*97}}[0-9a-f]{6}"), p.payload);
+        assertTrue(p.response_received);
+        assertTrue(p.evaluated_in_response);
+        assertFalse(p.payload_in_response);
+    }
+
+    @Test
+    @DisplayName("Item 12: a reflecting-only SSTI target gets every probe, none evaluated")
+    void sstiArmPostsEveryProbeOfAReflectingTarget() throws Exception {
+        Run run = execute("ssti_validation", request("GET", "/hello", "", Map.of(), Map.of("name", "bob")),
+                Reply.of(200, "hi bob"), r -> Reply.of(200, "hi " + paramOf(r, "name")));
+        assertNull(run.submission(), "no Java verdict is submitted");
+        var probes = run.observation().ssti.probes;
+        assertEquals(6, probes.size(), describe(run));
+        for (var p : probes) {
+            assertFalse(p.evaluated_in_response, p.payload);
+            assertTrue(p.payload_in_response, p.payload);
+        }
+    }
+
     private static String describe(Run run) {
         return run.sent().stream().map(r -> r.method() + " " + r.path()).toList().toString();
     }

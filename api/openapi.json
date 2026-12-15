@@ -2130,6 +2130,16 @@
             "title": "Source Exchange Hash",
             "type": "string"
           },
+          "ssti": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SstiObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "web_cache_poisoning": {
             "anyOf": [
               {
@@ -2685,6 +2695,54 @@
           }
         },
         "title": "SettingsRequest",
+        "type": "object"
+      },
+      "SstiObservation": {
+        "description": "ssti_validation: the probes sent, in order (the arm stops after the first\nprobe whose response shows the evaluated marker without the raw payload).",
+        "properties": {
+          "probes": {
+            "items": {
+              "$ref": "#/components/schemas/SstiProbeObservation"
+            },
+            "title": "Probes",
+            "type": "array"
+          }
+        },
+        "title": "SstiObservation",
+        "type": "object"
+      },
+      "SstiProbeObservation": {
+        "description": "One ssti_validation probe: `payload` (nonce + template expression + nonce)\nset as `parameter`. *_in_response: whether the response body carried the\nevaluated marker (nonce + product + nonce) and the raw payload.",
+        "properties": {
+          "evaluated_in_response": {
+            "default": false,
+            "title": "Evaluated In Response",
+            "type": "boolean"
+          },
+          "parameter": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Parameter",
+            "type": "string"
+          },
+          "payload": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Payload",
+            "type": "string"
+          },
+          "payload_in_response": {
+            "default": false,
+            "title": "Payload In Response",
+            "type": "boolean"
+          },
+          "response_received": {
+            "default": false,
+            "title": "Response Received",
+            "type": "boolean"
+          }
+        },
+        "title": "SstiProbeObservation",
         "type": "object"
       },
       "StageOutcome": {

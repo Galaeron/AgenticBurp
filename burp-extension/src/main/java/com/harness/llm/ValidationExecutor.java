@@ -32,7 +32,6 @@ import com.harness.llm.logic.PoolCandidateResolver;
 import com.harness.llm.logic.RaceConditionLogic;
 import com.harness.llm.logic.SessionLifecycleLogic;
 import com.harness.llm.logic.SsrfCallbackLogic;
-import com.harness.llm.logic.SstiPayloadLogic;
 import com.harness.llm.logic.UrlIdentifierDiff;
 import com.harness.llm.logic.WorkflowReplayLogic;
 import com.harness.llm.logic.XssPayloadLogic;
@@ -45,6 +44,8 @@ import com.harness.llm.model.AnalysisModels.HeaderInjectionObservation;
 import com.harness.llm.model.AnalysisModels.OpenRedirectObservation;
 import com.harness.llm.model.AnalysisModels.CsrfObservation;
 import com.harness.llm.model.AnalysisModels.CsrfReadBackObservation;
+import com.harness.llm.model.AnalysisModels.SstiObservation;
+import com.harness.llm.model.AnalysisModels.SstiProbeObservation;
 import com.harness.llm.model.AnalysisModels.WebCachePoisoningObservation;
 import com.harness.llm.model.AnalysisModels.InfoDisclosureObservation;
 import com.harness.llm.model.AnalysisModels.ObservationSubmission;
@@ -1686,10 +1687,19 @@ public final class ValidationExecutor {
     }
 
     // ---------------------------------------------------------------
-    // ssti_validation -- mirrors reflection()'s (XSS) candidate/payload
-    // iteration exactly: all non-cookie parameters, cycling payloads
-    // until CONFIRMED or exhausted. See SstiPayloadLogic.
+    // ssti_validation -- every non-cookie parameter, one probe per template
+    // syntax: a per-probe nonce around 89*97, so an engine that evaluates it
+    // writes nonce + 8633 + nonce, which ordinary content never carries. The
+    // syntaxes match harness/validators/ssti_validator.py. The arm stops at
+    // the first response showing that marker without the raw payload; the
+    // harness judges the probes (item 12).
     // ---------------------------------------------------------------
+    private static final String SSTI_EXPR = "89*97";
+    private static final String SSTI_PRODUCT = "8633";
+    private static final List<String> SSTI_SYNTAXES = List.of(
+            "{{%s}}", "${%s}", "#{%s}", "${{%s}}", "<%%= %s %%>", "{%s}");
+    private static final java.security.SecureRandom SSTI_NONCES = new java.security.SecureRandom();
+
     private void sstiValidation(TestPlan plan, HttpRequestResponse source) {
         HttpRequest req = source.request();
         List<HttpParameter> targets = new ArrayList<>();
@@ -1703,40 +1713,27 @@ public final class ValidationExecutor {
             return;
         }
 
-        String baselineBody = source.response() == null ? null : source.response().bodyToString();
-        SstiPayloadLogic.Verdict best = SstiPayloadLogic.Verdict.REJECTED;
-        String bestDetail = "";
-        HttpParameter bestParam = null;
-
+        SstiObservation o = new SstiObservation();
         outer:
         for (HttpParameter param : targets) {
-            List<String> tried = new ArrayList<>();
-            SstiPayloadLogic.Payload payload;
-            while ((payload = SstiPayloadLogic.nextPayload(tried)) != null) {
-                tried.add(payload.template());
-                var rr = send(plan, req.withParameter(HttpParameter.parameter(param.name(), payload.template(), param.type())));
-                String mutatedBody = rr.response() == null ? null : rr.response().bodyToString();
-                SstiPayloadLogic.Evidence ev = SstiPayloadLogic.classify(payload, baselineBody, mutatedBody);
-                if (ev.verdict() == SstiPayloadLogic.Verdict.CONFIRMED) {
-                    best = ev.verdict(); bestParam = param; bestDetail = "param=" + param.name() + " | " + ev.detail();
-                    break outer;
-                }
-                if (ev.verdict() == SstiPayloadLogic.Verdict.SUPPORTED && best != SstiPayloadLogic.Verdict.SUPPORTED) {
-                    best = ev.verdict(); bestParam = param; bestDetail = "param=" + param.name() + " | " + ev.detail();
-                }
+            for (String syntax : SSTI_SYNTAXES) {
+                String nonce = String.format("%06x", SSTI_NONCES.nextInt(0x1000000));
+                String payload = nonce + String.format(syntax, SSTI_EXPR) + nonce;
+                var rr = send(plan, req.withParameter(HttpParameter.parameter(param.name(), payload, param.type())));
+                String body = rr.response() == null ? null : rr.response().bodyToString();
+                SstiProbeObservation probe = new SstiProbeObservation();
+                probe.parameter = param.name();
+                probe.payload = payload;
+                probe.response_received = body != null;
+                probe.evaluated_in_response = body != null && body.contains(nonce + SSTI_PRODUCT + nonce);
+                probe.payload_in_response = body != null && body.contains(payload);
+                o.probes.add(probe);
+                if (probe.evaluated_in_response && !probe.payload_in_response) break outer;
             }
         }
-
-        switch (best) {
-            case CONFIRMED -> statusFor(plan, source, "confirmed", 0.88, true,
-                    "A template expression was evaluated server-side for parameter '" + bestParam.name() + "'.", bestDetail);
-            case SUPPORTED -> statusFor(plan, source, "supported", 0.5, false,
-                    "A partial SSTI signal was observed for parameter '" + bestParam.name()
-                            + "' across " + SstiPayloadLogic.PAYLOADS.size() + " engine payloads tried -- not confirmed.", bestDetail);
-            default -> statusFor(plan, source, "rejected", 0.72, false,
-                    "No template evaluation was observed for any of " + SstiPayloadLogic.PAYLOADS.size()
-                            + " engine payloads across " + targets.size() + " parameter(s).", "");
-        }
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.ssti = o;
+        observe(plan, source, obs);
     }
 
     // ---------------------------------------------------------------
