@@ -108,6 +108,11 @@ jobs:
         env:
           PYTHONPATH: ${{ github.workspace }}
         run: python tools/import_rules.py
+      - name: Error policy (no new unmarked catch-all; docs/ERROR_POLICY.md)
+        if: success() || failure()
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: python tools/error_policy.py
 
   # P3-2: supply chain. Emits the offline CycloneDX SBOM (harness.supply_chain, stdlib
   # only) and reports whether tool base images are digest-pinned -- both blocking only

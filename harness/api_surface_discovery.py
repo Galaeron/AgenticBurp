@@ -145,6 +145,8 @@ class SurfaceDiscovery(_ProbeMixin, _WalkMixin, _MiningMixin):
         # does not guess them again.
         self._ffuf_covered: set[str] = set()
         self._ffuf_covered_skips = 0
+        # Probes whose send raised: their paths are unknown, not absent (item 18).
+        self._send_errors = 0
         # Soft-404 branch pruning: once `soft404_prune_after` guessed paths under
         # one namespace match the soft-404 signature and none of its paths is a
         # live route, the rest of that wordlist branch is not sent. A juice-shop
@@ -414,6 +416,9 @@ class SurfaceDiscovery(_ProbeMixin, _WalkMixin, _MiningMixin):
         result.wildcard_candidates_suppressed = self._wildcard_suppressed
         result.soft404_pruned_prefixes = sorted(self._soft404_dead)
         result.soft404_candidates_pruned = self._soft404_pruned
+        if self._send_errors:
+            result.errors.append(f"{self._send_errors} probe(s) errored before a response; "
+                                 "those paths are unknown, not absent")
         if self._ffuf_covered_skips:
             result.errors.append(f"ffuf covered {self._ffuf_covered_skips} wordlist candidate(s); "
                                  "the Python sweep did not resend them")

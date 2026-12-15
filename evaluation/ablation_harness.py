@@ -143,7 +143,7 @@ def _deterministic_only(cfg):
     try:
         from harness.agents.plugin import get_plugin_system
         agent_names |= set(get_plugin_system().list_agents())
-    except Exception:
+    except Exception:  # boundary: best-effort discovery; explicit config.yaml entries still covered
         pass  # best-effort discovery; explicit config.yaml entries still covered
     for name in agent_names:
         agents_cfg.setdefault(name, {})["enabled"] = False

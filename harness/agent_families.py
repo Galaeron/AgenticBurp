@@ -86,7 +86,7 @@ def verify_family_membership() -> list[str]:
     try:
         from harness.agents.plugin import get_plugin_system
         registered = set(get_plugin_system().list_agents())
-    except Exception as exc:  # pragma: no cover - discovery failure is its own problem
+    except Exception as exc:  # boundary: discovery error is returned as the result's message  # pragma: no cover
         return [f"could not discover registered agents: {exc}"]
     problems = []
     for family, members in DEFAULT_FAMILIES.items():
@@ -213,7 +213,7 @@ async def _fitted_prompts(subject: _FamilyPromptSubject, primary: "BaseAgent", e
         try:
             return prompt_budget.fit_agent_prompts(subject, exchange, body_budget,
                                                    prior_context, budget, retrieved=retrieved)
-        except Exception as fit_error:  # a fitting fault must not cost the family its run
+        except Exception as fit_error:  # boundary: a fitting fault must not cost the family its run
             prompt_budget.log.warning("%s prompt fitting failed (%s); sending it unfitted",
                                       subject.name, type(fit_error).__name__)
             return (subject._system_prompt(),
@@ -298,7 +298,7 @@ class FamilyRunner:
         except OllamaError as e:
             return AgentReport(agent=label, model=agent.model, findings=[], raw_error=str(e),
                                 input_body_chars=reported_budget, prompt_fit=prompt_fit)
-        except Exception as e:  # malformed model output, schema mismatch, etc.
+        except Exception as e:  # boundary: malformed model output, schema mismatch, etc.
             return AgentReport(
                 agent=label, model=agent.model, findings=[],
                 raw_error=f"Family call failed to parse model output: {e}",
@@ -333,5 +333,5 @@ class FamilyRunner:
                     provenance=evidence_ledger.Provenance.capture(
                         model=self._primary.model, prompt_version=label),
                 )
-        except Exception:  # evidence-ledger bookkeeping must never break a real finding
+        except Exception:  # boundary: evidence-ledger bookkeeping; never changes the finding
             pass

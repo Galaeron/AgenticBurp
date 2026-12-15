@@ -78,7 +78,7 @@ class ChainDiscoveryMixin:
         if _instr_run is not None:
             try:
                 _instr_run.instrumentation = disc._instr
-            except Exception:   # a stand-in run object without the slot: observation only
+            except Exception:  # boundary: a stand-in run object without the slot: observation only
                 log.debug("run context takes no instrumentation", exc_info=True)
         # Warn before the run when a local model's context window cannot hold the
         # harness's largest prompt (job 0574e29a0799: Ollama cut 88 prompts). Not
@@ -101,7 +101,7 @@ class ChainDiscoveryMixin:
             """A journal read that fails is a journal with nothing in it: the run goes on."""
             try:
                 return read()
-            except Exception as e:
+            except Exception as e:  # boundary: logged
                 log.warning("investigate_engagement: journal read failed (%s)", type(e).__name__)
                 return default
         disc._journal_read = _journal_read
@@ -113,7 +113,7 @@ class ChainDiscoveryMixin:
                 return
             try:
                 disc._journal.put(unit, payload)
-            except Exception as e:  # losing a unit costs a repeat on resume, never the run
+            except Exception as e:  # boundary: losing a unit costs a repeat on resume, never the run
                 log.warning("investigate_engagement: journal write of %s failed: %s", unit, e)
         disc._journal_put = _journal_put
 
@@ -128,7 +128,7 @@ class ChainDiscoveryMixin:
                 # Discovery registers the roles' sessions with the run; restoring it must too.
                 engagement_builder.register_role_sessions(args.run_context, args.base_url, args.roles)
                 disc._resumed_units["discovery"] = True
-            except Exception as e:
+            except Exception as e:  # boundary: logged
                 log.warning("investigate_engagement: journaled discovery unusable (%s); "
                             "discovering again", type(e).__name__)
         if not disc._resumed_units["discovery"]:
@@ -153,7 +153,7 @@ class ChainDiscoveryMixin:
                 try:
                     _journal_put("discovery", run_journal.discovery_payload(disc.state, disc.rc, args.roles))
                     _journal_phase("discovery")
-                except Exception as e:
+                except Exception as e:  # boundary: logged
                     log.warning("investigate_engagement: journaling discovery failed: %s", e)
 
         # Client-side routes (client_routes.py), built or restored with discovery: the
@@ -232,7 +232,7 @@ class ChainDiscoveryMixin:
             try:
                 _ex = _cap if isinstance(_cap, HttpExchange) else HttpExchange(**_cap)
                 disc.state.record_template(_ex.url, _ex.method, _ex)
-            except Exception:
+            except (TypeError, ValueError):
                 pass
 
         # Emit findings for sensitive files discovered during active probing
@@ -286,7 +286,7 @@ class ChainDiscoveryMixin:
                 for ex in disc.feature_caps:
                     disc.state._ep(ex.method, _eng.normalize_path(ex.url))
                     disc.state.record_template(ex.url, ex.method, ex)
-            except Exception as e:  # feature crawl is additive -- never sink the run
+            except Exception as e:  # boundary: feature crawl is additive -- never sink the run
                 log.warning("investigate_engagement: feature crawl failed: %s", e)
                 disc._errors.append({"phase": "feature_crawl", "error": f"{type(e).__name__}: {e}"})
 

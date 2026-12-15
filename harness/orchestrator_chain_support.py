@@ -211,7 +211,7 @@ def _ssti_readback_urls(captured) -> list[str]:
     for cap in (captured or []):
         try:
             cap_ex = cap if isinstance(cap, HttpExchange) else HttpExchange(**cap)
-        except Exception:
+        except (TypeError, ValueError):
             continue
         if (cap_ex.method or "GET").upper() != "GET":
             continue

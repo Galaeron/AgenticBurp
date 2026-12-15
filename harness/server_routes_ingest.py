@@ -187,7 +187,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                                               **partition)
         except OllamaCloudModelRefusedError as e:
             raise srv._cloud_run_refused(e)
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error("Unhandled error during analysis: %s", security.safe_error_summary(e))
             return JSONResponse(status_code=500, content={"error": security.safe_error_summary(e)})
 
@@ -264,7 +264,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
             )
         except ValueError as e:
             raise HTTPException(status_code=400, detail=security.safe_error_summary(e))
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error("Unhandled error during retry-agents: %s", security.safe_error_summary(e))
             return JSONResponse(status_code=500, content={"error": security.safe_error_summary(e)})
 

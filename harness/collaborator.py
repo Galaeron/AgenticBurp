@@ -105,14 +105,14 @@ class _Recorder(http.server.BaseHTTPRequestHandler):
             with self.server.hit_lock:  # type: ignore[attr-defined]
                 if path in self.server.tokens:  # type: ignore[attr-defined]
                     self.server.hits.add(path)  # type: ignore[attr-defined]
-        except Exception:
+        except Exception:  # boundary: HTTP handler boundary of the callback listener
             pass
         try:
             self.send_response(200)
             self.send_header("Content-Length", "2")
             self.end_headers()
             self.wfile.write(b"ok")
-        except Exception:
+        except Exception:  # boundary: HTTP handler boundary of the callback listener
             pass
 
     do_GET = do_POST = do_PUT = do_HEAD = do_OPTIONS = _hit
@@ -219,11 +219,11 @@ class Collaborator:
         self._stopped = True
         try:
             self._srv.shutdown()
-        except Exception:
+        except Exception:  # boundary: cleanup
             pass
         try:
             self._srv.server_close()
-        except Exception:
+        except Exception:  # boundary: cleanup
             pass
         self._thread.join(timeout=2.0)
 
@@ -278,7 +278,7 @@ def listener_stopped(listener) -> bool:
         return False
     try:
         return not health().get("available", True)
-    except Exception:
+    except Exception:  # boundary: unknown health = not stopped: the probe is sent and an absent callback stays inconclusive
         return False
 
 

@@ -142,7 +142,7 @@ def _add_client_routes(out: dict[str, dict], routes) -> None:
         return
     try:
         inputs = routes.inputs()
-    except Exception as e:  # a malformed restored map must not stop coverage
+    except Exception as e:  # boundary: a malformed restored map must not stop coverage
         log.warning("client routes unreadable for coverage: %s", e)
         return
     for route in inputs:

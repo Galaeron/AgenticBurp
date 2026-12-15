@@ -44,7 +44,7 @@ log = logging.getLogger("harness.burp_sitemap")
 # otherwise the DTD/ENTITY reject-guard below is the dependency-free equivalent.
 try:  # pragma: no cover - exercised whichever way the host is provisioned
     import defusedxml.ElementTree as _DEFUSED_ET
-except Exception:
+except ImportError:
     _DEFUSED_ET = None
 
 # A Burp site-map export never legitimately carries a DTD or entity declaration.
@@ -187,7 +187,7 @@ def parse_sitemap(source: str) -> list[BurpItem]:
     for elem in root.iter("item"):
         try:
             item = _item_from_elem(elem)
-        except Exception as e:  # one bad item must not sink the import
+        except Exception as e:  # boundary: one bad item must not sink the import
             log.debug("burp_sitemap: skipped a malformed <item>: %s", e)
             continue
         if item is not None:

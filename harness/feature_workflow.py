@@ -324,7 +324,7 @@ def extract_forms(html: str, base_url: str) -> list[FormAction]:
     p = _FormParser(base_url)
     try:
         p.feed(html or "")
-    except Exception as e:  # a malformed doc must not sink the crawl
+    except Exception as e:  # boundary: a malformed doc must not sink the crawl
         log.debug("feature_workflow: HTML parse error on %s: %s", base_url, e)
     if p._cur is not None:  # an unclosed trailing <form>
         p.forms.append(p._cur)
@@ -438,7 +438,7 @@ async def crawl_features(
             request_headers = dict(headers or {})
             request_headers.update(extra_headers or {})
             return await fetch_fn(method, url, request_headers, body)
-        except Exception as e:  # one bad request must not sink the walk
+        except Exception as e:  # boundary: one bad request must not sink the walk
             result.errors.append(f"{method} {url}: {e.__class__.__name__}")
             return None
 

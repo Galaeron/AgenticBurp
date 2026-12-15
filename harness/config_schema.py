@@ -160,7 +160,7 @@ def validate_config(cfg: dict, *, strict: bool = False) -> ConfigValidationResul
 
     try:
         model = ConfigModel.model_validate(cfg or {})
-    except Exception as e:  # a type error in a known knob
+    except Exception as e:  # boundary: a type error in a known knob
         errors.append(f"config does not match schema: {e}")
         result = ConfigValidationResult(ok=False, errors=errors, warnings=warnings)
         if strict:

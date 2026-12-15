@@ -259,7 +259,7 @@ class BusinessContextAgent:
                 from harness.engagement import normalize_path
                 _merge(exo.method, normalize_path(exo.url), names,
                        proj.has_resource_id, [])
-            except Exception as e:
+            except Exception as e:  # boundary: logged at debug
                 log.debug("project_surface: skipping unprojectable exchange: %s", e)
 
         return list(by_key.values())
@@ -457,7 +457,7 @@ class BusinessContextAgent:
         a ledger hiccup must never break the planning pass."""
         try:
             from harness import evidence_ledger
-        except Exception:  # pragma: no cover
+        except ImportError:  # pragma: no cover
             return
         prov = evidence_ledger.Provenance.capture(config=self.config,
                                                   prompt_version="business_context_agent/1")
@@ -475,5 +475,5 @@ class BusinessContextAgent:
                         "host": asm.host, "confirmed": False,
                     },
                     provenance=prov, case_ref=hyp.id, ledger=self._ledger)
-            except Exception as e:  # pragma: no cover
+            except Exception as e:  # boundary: logged at debug  # pragma: no cover
                 log.debug("business_context_agent: ledger emit failed for %s: %s", hyp.id, e)

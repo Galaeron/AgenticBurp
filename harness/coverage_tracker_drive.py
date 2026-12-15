@@ -78,7 +78,7 @@ class _DriveMixin:
             started = _ct.time.monotonic()
             try:
                 res = await run_leg(ident, method, path, check)
-            except Exception as e:  # a leg blowing up must not sink coverage
+            except Exception as e:  # boundary: a leg blowing up must not sink coverage
                 _ct.log.debug("drive_coverage_legs: %s on %s failed: %s", check.confirmation, ep_key, e)
                 self.matrix.record(ident, ep_key, check.id, status=CellStatus.ERROR,
                                    reason=f"validator dispatch failed: {type(e).__name__}",
@@ -306,7 +306,7 @@ class _DriveMixin:
         try:
             res = await (run_case(ident, method, path, check, rep, remainder_only=True)
                          if remainder_only else run_case(ident, method, path, check, rep))
-        except Exception as e:  # a leg blowing up is recorded, never swallowed
+        except Exception as e:  # boundary: a leg blowing up is recorded, never swallowed
             _ct.log.debug("drive_coverage_cases: %s on %s failed: %s", check.confirmation, ep_key, e)
             # An attempt was actually dispatched (run_case was invoked and
             # failed mid-flight) -- executed=True distinguishes this from
@@ -416,7 +416,7 @@ class _DriveMixin:
             used += 1
             try:
                 res = await run_case(ident, method, path, check, case)
-            except Exception as e:  # recorded on this input only
+            except Exception as e:  # boundary: recorded on this input only
                 _ct.log.debug("drive_coverage_cases: %s on %s %s failed: %s",
                           check.confirmation, ep_key, case.label(), e)
                 self.matrix.record_case(

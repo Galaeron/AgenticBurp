@@ -285,7 +285,7 @@ class ChainedAuditFileHandler(logging.Handler):
             return
         try:
             self.chain.append(audit_record)
-        except Exception:
+        except Exception:  # boundary: error recorded
             self.handleError(record)
 
 

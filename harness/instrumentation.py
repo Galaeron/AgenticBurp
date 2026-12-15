@@ -23,7 +23,7 @@ def _count(source) -> int | None:
         return None
     try:
         value = source()
-    except Exception:
+    except Exception:  # boundary: optional telemetry; never decides a result
         return None
     return value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
@@ -117,21 +117,21 @@ class PhaseRecorder:
             from harness import events
             events.emit("instrumentation", f"phase.{event}", payload,
                         sink=lambda _ev: self._deliver(event, name, extra, elapsed))
-        except Exception:   # bookkeeping never sinks the run
+        except Exception:  # boundary: bookkeeping never sinks the run
             log.debug("phase event failed", exc_info=True)
 
     def _deliver(self, event: str, name: str, extra: tuple, elapsed: float | None) -> None:
         if self._on_event is not None:
             try:
                 self._on_event(event, name, *extra)
-            except Exception:   # bookkeeping never sinks the run
+            except Exception:  # boundary: bookkeeping never sinks the run
                 log.debug("phase event hook failed", exc_info=True)
         if self._announce and elapsed is not None:
             try:
                 from harness import activity_feed
                 activity_feed.publish("note", f"phase {name} finished in {elapsed:.1f}s",
                                       phase=name, elapsed_s=round(elapsed, 3))
-            except Exception:   # the feed is observability; it never sinks the run
+            except Exception:  # boundary: the feed is observability; it never sinks the run
                 log.debug("phase announcement failed", exc_info=True)
 
     def begin(self, name: str, budget_s: float | None = None) -> None:
@@ -277,7 +277,7 @@ class RunInstrumentation:
         snapshot = getattr(self._client, "metrics_snapshot", None)
         try:
             return snapshot() if callable(snapshot) else None
-        except Exception:
+        except Exception:  # boundary: optional telemetry; never decides a result
             return None
 
     def _routing_stats(self) -> dict | None:
@@ -288,7 +288,7 @@ class RunInstrumentation:
             counters = getattr(self._run_context, "fail_open_counters", None)
             return (coordinator.stats_of(counters) if isinstance(counters, dict)
                     else coordinator.fail_open_stats())
-        except Exception:
+        except Exception:  # boundary: optional telemetry; never decides a result
             return None
 
     def _routing_report(self) -> dict | None:
@@ -313,7 +313,7 @@ class RunInstrumentation:
         try:
             from harness import store
             return store.timing_snapshot()
-        except Exception:
+        except Exception:  # boundary: optional telemetry; never decides a result
             return None
 
     def snapshot(self) -> dict:
@@ -329,7 +329,7 @@ class RunInstrumentation:
         try:
             from harness import tool_runner
             out["tool_lifecycle"] = tool_runner.lifecycle_snapshot(since=self._started_wall)
-        except Exception:
+        except Exception:  # boundary: optional telemetry; never decides a result
             out["tool_lifecycle"] = None
         store_now = self._store_snapshot()
         out["store_timing"] = (numeric_delta(self._store_baseline, store_now)
@@ -338,7 +338,7 @@ class RunInstrumentation:
         if callable(health):
             try:
                 out["health"] = health()
-            except Exception:
+            except Exception:  # boundary: logged at debug
                 log.debug("health_report failed", exc_info=True)
         if self.context_preflight is not None:
             out["context_preflight"] = self.context_preflight
@@ -347,7 +347,7 @@ class RunInstrumentation:
         try:
             from harness import sqlmap_targeting
             out["sqlmap_targeting"] = sqlmap_targeting.run_report(self._run_context)
-        except Exception:
+        except Exception:  # boundary: logged at debug
             log.debug("sqlmap targeting report failed", exc_info=True)
             out["sqlmap_targeting"] = None
         return out

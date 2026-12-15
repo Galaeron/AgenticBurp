@@ -314,7 +314,7 @@ class Coordinator:
 
             return dispatch, reason
 
-        except Exception as e:
+        except Exception as e:  # boundary: error recorded
             agents = self._fail_open_agents(exchange, available_agents)
             _record_fail_open("local", f"error:{type(e).__name__}", len(agents))
             from harness.security import safe_error_summary
@@ -373,7 +373,7 @@ class Coordinator:
 
             return dispatch, reason
 
-        except Exception as e:
+        except Exception as e:  # boundary: error recorded
             agents = self._fail_open_agents(exchange, available_agents)
             _record_fail_open("cloud", f"error:{type(e).__name__}", len(agents))
             from harness.security import safe_error_summary
@@ -430,6 +430,6 @@ class Coordinator:
             ]
             reason = data.get("reason", "")
             return new_agents, reason, result.prompt_tokens, result.completion_tokens
-        except Exception as e:
+        except Exception as e:  # boundary: logged
             log.warning(f"Adaptive re-spin suggestion failed ({e}); no follow-up agents.")
             return [], f"re-spin error ({e})", 0, 0

@@ -71,7 +71,7 @@ def _announce_warning(message: str, **detail) -> None:
     try:
         from harness import activity_feed
         activity_feed.publish("note", message, level="warn", **detail)
-    except Exception:
+    except Exception:  # boundary: logged
         _oc.log.debug("context window announcement failed", exc_info=True)
 
 
@@ -85,7 +85,7 @@ async def run_context_preflight(client, models, *, timeout: float = 5.0) -> dict
         return None
     try:
         report = await asyncio.wait_for(preflight(models), timeout)
-    except Exception as e:
+    except Exception as e:  # boundary: logged
         _oc.log.debug("context preflight failed: %s", e)
         return None
     return report if isinstance(report, dict) else None

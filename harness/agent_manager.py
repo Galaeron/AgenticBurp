@@ -206,7 +206,7 @@ class AgentManager:
         acfg = dict(config) if config is not None else self._agent_configs.get(name, {})
         try:
             agent = self._create_agent(agent_class, acfg)
-        except Exception as exc:
+        except Exception as exc:  # boundary: logged
             log.error("Failed to register agent %s: %s", name, exc)
             return False
         self._agent_configs[name] = acfg

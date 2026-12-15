@@ -229,7 +229,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
                 _snapshot = AdvisorySnapshot.from_file(_snap_path)
                 log.info("Loaded offline advisory snapshot from %s (%d advisories)",
                          _snap_path, len(_snapshot))
-            except Exception as e:
+            except Exception as e:  # boundary: logged
                 log.warning("Could not load advisory snapshot %s: %s", _snap_path, e)
         self.gha_client = GitHubAdvisoryClient(
             token=gha_cfg.get("token"), snapshot=_snapshot,

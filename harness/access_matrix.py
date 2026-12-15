@@ -593,7 +593,7 @@ def report_section(host: str, *, config: dict | None = None, engagement_id: str 
         draft = build_draft(host, engagement_id=engagement_id,
                             max_questions=int(cfg.get("max_questions_per_round",
                                                       DEFAULT_MAX_QUESTIONS)))
-    except Exception as exc:     # a broken snapshot must never sink the report
+    except Exception as exc:  # boundary: report section shows 'Not available: <type>'
         return f"\n\n## Access Matrix\n\n_Not available: {type(exc).__name__}._\n"
     lines = ["", "", "## Access Matrix (operator intent)", "",
              f"_{draft['answered']} cell(s) answered, {draft['open']} open. Proposed expectations "

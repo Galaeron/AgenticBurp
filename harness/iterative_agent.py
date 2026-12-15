@@ -759,7 +759,7 @@ class IterativeAgent:
             return ""
         try:
             catalog = self._experiment_catalog() or {}
-        except Exception as exc:  # a broken readiness view offers nothing, never everything
+        except Exception as exc:  # boundary: a broken readiness view offers nothing, never everything
             log.warning("experiment catalog failed: %s", type(exc).__name__)
             return ""
         ready, unavailable = catalog.get("ready") or [], catalog.get("unavailable") or []
@@ -822,7 +822,7 @@ class IterativeAgent:
                 with model_stage("iterative"):
                     return await self.ollama.chat_json(
                         model=self.model, system_prompt=system, user_prompt=user, temperature=self.temperature)
-            except Exception as exc:
+            except Exception as exc:  # boundary: logged
                 wait = self._retry_wait(exc, retries, effort_budget)
                 if wait is None:
                     raise
@@ -897,7 +897,7 @@ class IterativeAgent:
             if on_step is not None:
                 try:
                     on_step(step_obj)
-                except Exception as e:  # a broken UI callback must never kill the run
+                except Exception as e:  # boundary: a broken UI callback must never kill the run
                     log.debug("on_step callback raised: %s", e)
         # ARC-6: the captured request's Host, hop-by-hop, Proxy-* and framing
         # headers belong to the transport (which drops them anyway).
@@ -950,7 +950,7 @@ class IterativeAgent:
                 # AR-09: unparseable model output is a counted, bounded step, not
                 # a run-ending error. Its text is never echoed (it may carry secrets).
                 action = None
-            except Exception as e:
+            except Exception as e:  # boundary: error outcome recorded
                 wait = self._breaker_wait(e, effort_budget) if step < budget else None
                 if wait is not None:
                     diag["breaker_waits"] += 1
@@ -984,7 +984,7 @@ class IterativeAgent:
                         outcome = await self._experiment_handoff(action)
                     except asyncio.CancelledError:
                         raise
-                    except Exception as exc:
+                    except Exception as exc:  # boundary: error outcome recorded
                         log.warning("experiment handoff failed: %s", type(exc).__name__)
                         outcome = {"status": "inconclusive", "readiness": "controller failure"}
                 result.mechanism_results.append(outcome)
@@ -1018,7 +1018,7 @@ class IterativeAgent:
                 if result.stop_reason == "found" and isinstance(fd, dict):
                     try:
                         result.findings.append(Finding(**sanitize_agent_finding(fd)))
-                    except Exception as e:
+                    except Exception as e:  # boundary: logged at debug
                         log.debug("iterative_agent: malformed finding on stop: %s", e)
                 result.handoff_note = action.get("thought", "") or result.handoff_note
                 result.steps_used = step - 1

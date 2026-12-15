@@ -11,6 +11,7 @@ from __future__ import annotations
 import hashlib
 import re
 import secrets
+import logging
 from urllib.parse import urlsplit
 
 from harness.api_surface_data import Route, _header_value, _is_not_found
@@ -56,7 +57,10 @@ class _ProbeMixin:
         try:
             outcome = await _tt.send_creds(method, url, capability="surface_discovery",
                                            headers=self.headers or None, max_redirects=0)
-        except Exception:
+        except Exception as e:  # boundary: one probe's send error is counted and reported, not read as "absent"
+            self._send_errors = getattr(self, "_send_errors", 0) + 1
+            from harness.telemetry import record_error
+            record_error("surface_discovery.probe", e, detail=f"{method} {path}", level=logging.DEBUG)
             return None
         finally:
             if _owned is not None:

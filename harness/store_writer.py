@@ -56,13 +56,13 @@ def _run_deferred(db_path, fn, args, kwargs, on_error):
     _store._DB_OVERRIDE.path = db_path
     try:
         return fn(*args, **kwargs)
-    except Exception as exc:
+    except Exception as exc:  # boundary: logged
         with _store._STATS_LOCK:
             _store._DEFERRED_WRITE_STATS["failed"] += 1
         if on_error is not None:
             try:
                 on_error(exc)
-            except Exception:
+            except Exception:  # boundary: the failure is already counted; the on_error hook must not raise
                 pass
         else:
             logging.getLogger("harness.store").warning("deferred store write %s failed (%s)", getattr(fn, "__name__", fn),

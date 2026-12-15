@@ -311,7 +311,7 @@ def _external_notes(engagement_id: str = "") -> list[dict]:
         rows = store.list_knowledge_notes(engagement_id=(engagement_id or None))
     except store.StoreCallOnEventLoop:
         raise   # a caller bug (read on the event loop), not a store hiccup: never hide it
-    except Exception:
+    except Exception:  # boundary: optional retrieval grounding; falls back to the built-in corpus
         return []
     out = []
     for r in rows:
@@ -339,7 +339,7 @@ def remember_finding(vulnerability_class: str, url: str, evidence: str = "",
                 f"{path}-shaped endpoint. Prioritize the same check on similar endpoints.")
         tags = list(_tokenize(vulnerability_class) | _tokenize(path))
         return store.save_knowledge_note(tags, note, source="finding", engagement_id=engagement_id)
-    except Exception:
+    except Exception:  # boundary: optional memory note; the caller gets False (not stored)
         return False
 
 

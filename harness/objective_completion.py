@@ -121,7 +121,7 @@ async def _propose_payload(provider, action_class: str, target_path: str,
         data = getattr(result, "data", None) or {}
         payload = data.get("payload")
         return payload if isinstance(payload, str) and payload.strip() else None
-    except Exception as exc:  # provider/network/parse failure never blocks completion
+    except Exception as exc:  # boundary: provider/network/parse failure never blocks completion
         log.warning("objective_completion: LLM proposal failed, using deterministic "
                     "fallback: %s", exc)
         return None

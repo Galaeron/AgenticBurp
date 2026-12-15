@@ -185,7 +185,7 @@ class ChainCoverageMixin:
                         return None
                     try:
                         return routes.route_for_key(key)
-                    except Exception:
+                    except Exception:  # boundary: no client-route mapping; the node keeps its own key
                         return None
 
                 async def _run_captured_leg(identity, method, path, check, case_key=None, node=None,
@@ -604,7 +604,7 @@ class ChainCoverageMixin:
             else:
                 cov.coverage = coverage_tracker.build_coverage(disc.state, args.roles,
                                                               investigated_keys=cov.investigated_keys)
-        except Exception as e:  # coverage is a report layer -- never sink the run
+        except Exception as e:  # boundary: coverage is a report layer -- never sink the run
             log.warning("investigate_engagement: coverage build failed: %s", e)
             disc._errors.append({"phase": "coverage_build", "error": f"{type(e).__name__}: {e}"})
         return cov

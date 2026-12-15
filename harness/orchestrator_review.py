@@ -11,6 +11,7 @@ import hashlib
 import time
 
 from harness.models import Finding, HttpExchange
+from harness.telemetry import record_error
 from harness.orchestrator_helpers import log
 
 
@@ -175,7 +176,7 @@ async def review_captured_exchanges(orch, state, captured, *, max_reviews: int =
     finally:
         try:
             _handoff.note_captures(captured, seen)
-        except Exception:
+        except Exception:  # boundary: logged at debug
             log.debug("handoff capture bookkeeping failed", exc_info=True)
 
 
@@ -208,7 +209,7 @@ async def _review_captured_exchanges(orch, state, captured, *, max_reviews, run_
         for cap in captured or []:
             try:
                 ex = cap if isinstance(cap, HttpExchange) else HttpExchange(**cap)
-            except Exception:
+            except (TypeError, ValueError):
                 continue
             key = assessment_health.observation_key(ex)
             if key in seen:
@@ -241,7 +242,7 @@ async def _review_captured_exchanges(orch, state, captured, *, max_reviews, run_
                 break
             try:
                 ex = cap if isinstance(cap, HttpExchange) else HttpExchange(**cap)
-            except Exception:
+            except (TypeError, ValueError):
                 continue
             reviewed += 1
             tier = assessment_health.TIER_NAMES[assessment_health.capture_tier(ex)]
@@ -251,14 +252,14 @@ async def _review_captured_exchanges(orch, state, captured, *, max_reviews, run_
             # fabricated shape. Cheap and additive; failure must not sink the review.
             try:
                 state.record_template(ex.url, ex.method, ex)
-            except Exception:
+            except Exception:  # boundary: template bookkeeping; the review continues
                 pass
             key = assessment_health.observation_key(ex)
             unit_key = key
             if journal_key is not None and (resumed is not None or on_review is not None):
                 try:
                     unit_key = journal_key(ex)
-                except Exception:   # a key that cannot be built is a journal miss, never an error
+                except Exception:  # boundary: journal key bookkeeping; falls back to the plain key
                     unit_key = key
             if resumed is not None and unit_key in resumed:
                 findings = list(resumed[unit_key].get("findings") or [])
@@ -268,7 +269,7 @@ async def _review_captured_exchanges(orch, state, captured, *, max_reviews, run_
                 in_flight = (key, tier, grouped_before)
                 try:
                     resp = await orch.analyze(ex, _from_discovery=True, run_context=run_context)
-                except Exception as e:  # one capture's failure must not sink the rest
+                except Exception as e:  # boundary: one capture's failure must not sink the rest
                     in_flight = None
                     # Captures grouped under this representative were not actually reviewed:
                     # unmark them, so a later review round (a chain round) can still take them.
@@ -352,7 +353,7 @@ async def universal_header_audit(orch, state, captured, *, max_exchanges: int = 
         if _handoff is not None:
             _handoff.attach_state(state)
             _handoff.note_captures(captured, ())
-    except Exception:
+    except Exception:  # boundary: logged at debug
         log.debug("handoff capture bookkeeping failed", exc_info=True)
 
     audit_validators = orch.validator_registry.header_audit_validators()
@@ -378,7 +379,8 @@ async def universal_header_audit(orch, state, captured, *, max_exchanges: int = 
     for cap in islice(review_frontier(captured), max_exchanges):
         try:
             ex = cap if isinstance(cap, HttpExchange) else HttpExchange(**cap)
-        except Exception:
+        except (TypeError, ValueError) as e:   # a malformed capture: not audited, and the run says so
+            record_error("universal_header_audit.malformed_capture", e, logger=log)
             continue
 
         exchange_findings = []
@@ -435,9 +437,9 @@ async def universal_header_audit(orch, state, captured, *, max_exchanges: int = 
                             confirmation_method=v.get_name(),
                             header_fingerprint=getattr(result, "header_fingerprint", "") or "",
                         ))
-            except Exception as e:
-                log.debug("universal_header_audit: %s failed on %s: %s",
-                          v.get_name(), getattr(ex, "url", "?"), e)
+            except Exception as e:  # boundary: one validator's error is recorded, never "no finding"
+                record_error(f"universal_header_audit.{v.get_name()}", e, logger=log,
+                             detail=getattr(ex, "url", "?"))
 
         if exchange_findings:
             state.ingest_findings(

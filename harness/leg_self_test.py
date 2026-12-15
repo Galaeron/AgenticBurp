@@ -155,7 +155,7 @@ def _cross_site_poc_enabled() -> bool:
         from harness.server import load_config
         cfg, _ = load_config()
         return bool((cfg.get("cross_site_poc", {}) or {}).get("enabled", False))
-    except Exception:
+    except Exception:  # boundary: fails safe: unreadable config = PoC not enabled
         return False
 
 
@@ -424,7 +424,7 @@ def run_self_test(*, cases: list[LegCase] | None = None, health_timeout: float =
 
     try:
         app = _load_make_app()()
-    except Exception:
+    except Exception:  # boundary: logged
         log.warning("leg self-test: fixture failed to load -- all confirmable "
                     "classes fall back to provisional this run", exc_info=True)
         return frozenset()
@@ -519,7 +519,7 @@ def run_self_test(*, cases: list[LegCase] | None = None, health_timeout: float =
                         if passed:
                             live.add(case.marker)
                         _report(report_out, case.marker, "live" if passed else "failed", reason)
-                    except Exception as exc:
+                    except Exception as exc:  # boundary: error outcome recorded
                         log.debug("leg self-test: case %r errored -- leaving it "
                                   "provisional this run", case.marker, exc_info=True)
                         _report(report_out, case.marker, "error",
@@ -533,7 +533,7 @@ def run_self_test(*, cases: list[LegCase] | None = None, health_timeout: float =
             # during any interleaving outside this context) this call.
             _SCOPED_THROTTLE.reset(token)
             global_throttle.acquire = real_acquire
-    except Exception:
+    except Exception:  # boundary: logged
         log.warning("leg self-test crashed -- all confirmable classes fall back "
                     "to provisional this run", exc_info=True)
         return frozenset()
@@ -541,7 +541,7 @@ def run_self_test(*, cases: list[LegCase] | None = None, health_timeout: float =
         try:
             server.shutdown()
             thread.join(timeout=5.0)
-        except Exception:
+        except Exception:  # boundary: cleanup
             pass
 
     return frozenset(live)
