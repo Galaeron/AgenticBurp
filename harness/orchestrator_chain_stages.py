@@ -90,6 +90,7 @@ class EngagementArgs:
     protected_paths: Any = None
     owners: Any = None
     review_jobs: Any = None     # the engagement's review jobs, reaped at its end
+    identity_lease: Any = None  # identity_headers.Lease owning its registered roles
 
 
 @dataclass(eq=False, repr=False)

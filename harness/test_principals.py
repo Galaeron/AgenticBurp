@@ -197,7 +197,7 @@ class CrossIdentityOwnershipWiringTests(_RunCase, unittest.TestCase):
         self._ih = identity_headers.identities_for_host
         self._ev = identity_compare.evaluate
         # One DISTINCT other identity (bob); the captured source carries no auth.
-        identity_headers.identities_for_host = lambda host: [
+        identity_headers.identities_for_host = lambda host, lease=None: [
             {"name": "bob", "role": "user", "headers": {"Cookie": "sess=bob"}}]
 
         class _Ev:

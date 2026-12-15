@@ -726,7 +726,7 @@ class ConfirmMixin:
             for finding_index, finding in enumerate(report.findings):
                 case = _case_for(finding, report, report_index, finding_index)
                 validators = self.validator_registry.for_finding(
-                    finding, exchange, agent=report.agent)
+                    finding, exchange, agent=report.agent, run_context=run_context)
                 if only_validators is not None:
                     validators = [v for v in validators
                                   if getattr(v, "name", "") in only_validators]

@@ -965,6 +965,10 @@ class RunContext:
     # fixture: its sends skip the shared rate and per-origin pacing
     # (global_throttle.pacing_exempt). Every other run is paced.
     pacing_exempt: bool = field(default=False, repr=False, compare=False)
+    # identity_headers.Lease of the engagement running on this run (set and restored by
+    # identity_headers.leased), so its readers see the roles it registered. None: only
+    # the operator's identities.
+    identity_lease: object = field(default=None, repr=False, compare=False)
     _freshness: object = field(default=None, repr=False, compare=False)
     _freshness_built: bool = field(default=False, repr=False, compare=False)
 
