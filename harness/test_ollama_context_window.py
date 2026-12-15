@@ -521,8 +521,7 @@ class InvestigateEngagementTests(_FreshBreaker, unittest.TestCase):
         fake = FakeOllama(prompt_eval_count=4090 if cut else 3000, eval_count=6)
         _install(self, fake)
         orch = Orchestrator(smoke._test_config())
-        # A configured window: the smoke fixture patches AsyncClient.get, so the
-        # /api/ps lookup is not what this test exercises.
+        # A configured window: the /api/ps lookup is not what this test exercises.
         orch.ollama.num_ctx = 4096
         orch.run_active_probe = AsyncMock(return_value={
             "iterative_result": {"stop_reason": "gave_up", "findings": []}, "integration": {}})
@@ -541,8 +540,8 @@ class InvestigateEngagementTests(_FreshBreaker, unittest.TestCase):
             return report
 
         orch.ollama.context_preflight = preflight_then_call
-        with patch("harness.engagement_builder.build_engagement", side_effect=smoke._canned_engagement), \
-             patch("httpx.AsyncClient.get", new_callable=AsyncMock, side_effect=smoke._responder(True)):
+        smoke._target(self, True)
+        with patch("harness.engagement_builder.build_engagement", side_effect=smoke._canned_engagement):
             result = asyncio.run(orch.investigate_engagement(
                 smoke.BASE_URL, smoke.ROLES, max_nodes=4, step_budget=4, max_chain_rounds=0))
         self.assertEqual(len(calls), 1, "the preflight runs once, at engagement start")

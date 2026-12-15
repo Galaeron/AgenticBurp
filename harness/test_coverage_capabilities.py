@@ -129,9 +129,8 @@ class EngagementCapabilityTests(unittest.TestCase):
         calls = AsyncMock(return_value=ValidationResult('csp_validator', status, 'csp'))
         if validator:
             validator.validate = calls
-        with patch('harness.engagement_builder.build_engagement', side_effect=_declared_html_state), \
-                patch('httpx.AsyncClient.get', new_callable=AsyncMock,
-                      side_effect=smoke._responder(False)):
+        smoke._target(self, False)
+        with patch('harness.engagement_builder.build_engagement', side_effect=_declared_html_state):
             result = asyncio.run(orch.investigate_engagement(
                 smoke.BASE_URL, smoke.ROLES, max_nodes=0, step_budget=1, max_chain_rounds=0))
         return calls, [r for r in result['coverage']['phase_ledger']['cells']
@@ -246,9 +245,8 @@ class EngagementCapabilityTests(unittest.TestCase):
         _controlled_model(orch)
         orch.engagement_coverage_drive = True
         orch.run_active_probe = AsyncMock(return_value={'iterative_result': {'findings': []}, 'integration': {}})
+        smoke._target(self, False)
         with patch('harness.engagement_builder.build_engagement', side_effect=_declared_html_state), \
-                patch('httpx.AsyncClient.get', new_callable=AsyncMock,
-                      side_effect=smoke._responder(False)), \
                 patch.object(_ConfirmationCache, 'validate', dispatch):
             result = asyncio.run(orch.investigate_engagement(
                 smoke.BASE_URL, smoke.ROLES, max_nodes=0, step_budget=1, max_chain_rounds=0))
@@ -333,8 +331,8 @@ class AddedDriveLegCallerTests(unittest.TestCase):
                     gate_config={'active_enabled': True, 'allow_mutating_replay': mutating}) as ctx:
                 return await orch.investigate_engagement(base, roles, max_nodes=0, step_budget=1,
                     max_chain_rounds=0, active_discovery=False, run_context=ctx)
+        smoke._target(self, False)
         with patch('harness.engagement_builder.build_engagement', side_effect=build), \
-                patch('httpx.AsyncClient.get', new_callable=AsyncMock, side_effect=smoke._responder(False)), \
                 patch.object(_ConfirmationCache, 'validate', dispatch):
             result = asyncio.run(run())
         return seen, result['coverage']['phase_ledger']['cells']

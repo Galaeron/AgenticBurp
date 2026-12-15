@@ -19,8 +19,6 @@ import time
 import unittest
 from unittest.mock import patch
 
-import httpx
-
 from evaluation import ar10_scorer
 from harness import instrumentation
 from harness import test_instrumentation as ti
@@ -28,6 +26,7 @@ from harness import test_iterative_run_diagnostics as p1
 from harness import worklist_investigator
 from harness.test_engagement_transport_callers import _OBJECT_NODE, _EngagementCallerBase
 from harness.test_iterative_run_diagnostics import _FIRST_PROBE, _ORDER_NODE, _SECOND_PROBE
+from harness.testing_fixtures.fake_model import FakeModel
 
 
 def _scored(result: dict) -> dict:
@@ -88,20 +87,14 @@ class RunStepCountTests(_EngagementCallerBase, unittest.TestCase):
         self.assertIsInstance(costs["wall_seconds"], float)
 
 
-_REPLY = ti._counted_reply   # bound before any test patches the module attribute
-
-
 def _wire(*statuses):
-    """A scripted Ollama wire answering `statuses` in order ("ok" is a counted reply),
-    recording each request it receives."""
-    seen = []
-    queue = list(statuses)
+    """A scripted model wire answering `statuses` in order ("ok" is a counted reply,
+    an int that HTTP status); its `requests` record each chat request it receives.
 
-    def handler(request: httpx.Request) -> httpx.Response:
-        seen.append(request)
-        step = queue.pop(0) if queue else "ok"
-        return _REPLY(request) if step == "ok" else httpx.Response(step, text="synthetic")
-    return handler, seen
+    _InvestigateBase builds its model wire as `FakeModel()` inside the discovery
+    phase (71fa7923), so a test scripts the wire by patching that name."""
+    model = FakeModel([{"findings": []} if step == "ok" else step for step in statuses])
+    return model, model.requests
 
 
 class RunCostsTests(ti._InvestigateBase, unittest.TestCase):
@@ -112,9 +105,9 @@ class RunCostsTests(ti._InvestigateBase, unittest.TestCase):
         self.addCleanup(sleep.stop)
 
     def _run(self, *statuses):
-        handler, seen = _wire(*statuses)
+        model, seen = _wire(*statuses)
         started = time.monotonic()
-        with patch.object(ti, "_counted_reply", handler):
+        with patch.object(ti, "FakeModel", lambda: model):
             result, _ = self._investigate()
         return result, seen, time.monotonic() - started
 
