@@ -360,3 +360,39 @@ also runs on 3.11–3.13. On **3.12**, installing the optional proxy extra
 (`harness/requirements-proxy.txt`, `mitmproxy`) can hit a `typing-extensions`
 conflict — the core install (no proxy extra) is unaffected; skip the proxy extra
 or use a different interpreter for it. See [TESTING.md](TESTING.md).
+
+## 9. The web UI (`/ui`)
+
+The server also serves a browser UI for autonomous runs at
+`http://127.0.0.1:8787/ui` (same host and port as the API, loopback by default).
+Open it, paste `$HARNESS_TOKEN` on the **Connection** tab (kept in that browser
+tab only), and use:
+
+- **Runs**: every investigation job, running and finished, refreshed every 2 s
+  with its request ceiling, current phase and event count. Open one for its
+  summary and phases, **Findings**, **Coverage**, **Events** (the run's full
+  event log, redacted), **Agents** and raw **Result**; **Stop** sends
+  `POST /engagement/{host}/investigate/{job}/cancel`.
+- **New run**: an in-scope host (`server.allowed_hosts`), budget (nodes, steps,
+  chain rounds, discovery caps), roles with their credential headers (sent with
+  that request only), declarations, resume and seed exchanges. Active discovery
+  starts **off** here (the API's own default is on). **Operating profile**:
+  the server's own profile, or another profile for this run only; a profile
+  that turns something on needs a confirmation tick. A per-run profile is built
+  from `config.yaml` + `config.local.yaml` (your local keys still win) and still
+  needs the server's active master switch; Settings-tab toggles and model
+  choices apply to the server's own profile only.
+- **Agents**: every agent with its model and what it is doing (dispatched,
+  reported, iterative step), for the whole server or for one run.
+- **Settings**: the active master switch, cross-identity, cloud reasoning,
+  throttle, retry budget, models, cache, effort budget and diagnostics. These
+  are in-memory, like `POST /settings`; a restart returns to the config files.
+  Turning anything on asks for confirmation.
+- **Tools**: every API route with a form built from its schema. Routes that send
+  live traffic carry a red badge and need an explicit tick; flags that default
+  on start off there.
+
+A run sends live traffic, so it is refused (403) until the master switch is on
+and the target is in scope. The page holds no data and loads without a token;
+every `/ui/api/*` read and every change needs the token and passes the same
+cross-site and Origin checks as any other client.
