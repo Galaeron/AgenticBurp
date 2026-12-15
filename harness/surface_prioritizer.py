@@ -20,7 +20,7 @@ import logging
 
 from harness import prompts
 from harness.models import PrioritizeRequestItem, PrioritizeResultItem
-from harness.ollama_client import OllamaClient, OllamaError, model_stage
+from harness.ollama_client import OllamaClient, OllamaError, staged
 
 log = logging.getLogger("harness.surface_prioritizer")
 
@@ -58,10 +58,9 @@ async def prioritize(
     results = [_placeholder(it, "model did not return a result for this endpoint") for it in items]
 
     try:
-        with model_stage("surface_priority"):
-            parsed = await ollama.chat_json(
-                model=model, system_prompt=_SYSTEM_PROMPT, user_prompt=user_prompt, temperature=temperature,
-            )
+        parsed = await staged(ollama, "surface_priority").chat_json(
+            model=model, system_prompt=_SYSTEM_PROMPT, user_prompt=user_prompt, temperature=temperature,
+        )
     except OllamaError as e:
         log.warning("surface prioritization call failed: %s", e)
         return [_placeholder(it, f"prioritization call failed: {e}") for it in items]

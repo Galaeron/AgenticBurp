@@ -20,7 +20,7 @@ import httpx
 import yaml
 
 from harness import ollama_client
-from harness.ollama_client import OllamaInvalidJSONError, model_stage
+from harness.ollama_client import OllamaInvalidJSONError, staged
 from harness.testing_fixtures.model_pacer import fresh_model_pacer
 
 _TRACE = "SENTINEL-REASONING-TRACE {\"verdict\": \"from-the-trace\"}"
@@ -103,8 +103,7 @@ class ThinkModeCallerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_explicit_false_sends_base_payload_bytes(self):
         orchestrator = self._orchestrator(think=False)
-        with model_stage("critique"):
-            await orchestrator.ollama.chat_json("m", "sys", "user")
+        await staged(orchestrator.ollama, "critique").chat_json("m", "sys", "user")
         self.assertEqual(self.fake.bodies, [self._base_body("m")])
 
     async def test_true_sends_think_true_and_nothing_else_changes(self):
@@ -116,10 +115,8 @@ class ThinkModeCallerTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_stage_list_turns_think_on_only_inside_listed_stages(self):
         orchestrator = self._orchestrator(think=["critique", "iterative"])
-        with model_stage("critique"):
-            await orchestrator.ollama.chat_json("m", "sys", "user")
-        with model_stage("xss"):
-            await orchestrator.ollama.chat_json("m", "sys", "user")
+        await staged(orchestrator.ollama, "critique").chat_json("m", "sys", "user")
+        await staged(orchestrator.ollama, "xss").chat_json("m", "sys", "user")
         await orchestrator.ollama.chat_json("m", "sys", "user")  # unlabelled
         self.assertEqual([json.loads(b)["think"] for b in self.fake.bodies], [True, False, False])
         self.assertEqual(self.fake.bodies[1], self._base_body("m"))
@@ -169,8 +166,7 @@ class ThinkModeCallerTests(unittest.IsolatedAsyncioTestCase):
         orchestrator = self._orchestrator(think=["critique"])
         instrumentation = RunInstrumentation(orchestrator)
         self.fake.reply["message"]["thinking"] = _TRACE
-        with model_stage("critique"):
-            await orchestrator.ollama.chat_json("m", "sys", "user")
+        await staged(orchestrator.ollama, "critique").chat_json("m", "sys", "user")
         await orchestrator.ollama.chat_json("m", "sys", "user")
         think = instrumentation.snapshot()["model_metrics"]["think"]
         self.assertEqual(think, {"setting": "stages", "stages": ["critique"], "think_calls": 1,

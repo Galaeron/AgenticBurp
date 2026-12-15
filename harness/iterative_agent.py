@@ -808,20 +808,18 @@ class IterativeAgent:
         in place (see _retry_wait), each retry counted in
         diag["model_error_retries"]; any other failure, or the last one, is
         raised to the loop unchanged."""
-        from harness.ollama_client import model_stage
+        from harness.ollama_client import staged
         retries = 0
         while True:
             try:
                 if effort_budget is not None:
-                    with model_stage("iterative"):
-                        r = await self.ollama.chat_json_metered(
-                            model=self.model, system_prompt=system, user_prompt=user, temperature=self.temperature)
+                    r = await staged(self.ollama, "iterative").chat_json_metered(
+                        model=self.model, system_prompt=system, user_prompt=user, temperature=self.temperature)
                     from harness.effort import CallKind
                     effort_budget.record(CallKind.ESCALATION, self.model, r.prompt_tokens, r.completion_tokens)
                     return r.data
-                with model_stage("iterative"):
-                    return await self.ollama.chat_json(
-                        model=self.model, system_prompt=system, user_prompt=user, temperature=self.temperature)
+                return await staged(self.ollama, "iterative").chat_json(
+                    model=self.model, system_prompt=system, user_prompt=user, temperature=self.temperature)
             except Exception as exc:  # boundary: logged
                 wait = self._retry_wait(exc, retries, effort_budget)
                 if wait is None:

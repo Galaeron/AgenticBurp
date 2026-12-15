@@ -187,10 +187,9 @@ def fit_classifier_payload(payload: dict, limit: int = CLASSIFIER_INPUT_CHARS) -
 def ollama_route_classifier(ollama, model: str):
     """The production classifier: the run's local agent model asked for JSON."""
     async def classify(payload: dict) -> dict:
-        from harness.ollama_client import model_stage
-        with model_stage("self_ownership"):
-            return await ollama.chat_json(model, ROUTE_CLASSIFIER_PROMPT,
-                                          fit_classifier_payload(payload), temperature=0.0)
+        from harness.ollama_client import staged
+        return await staged(ollama, "self_ownership").chat_json(model, ROUTE_CLASSIFIER_PROMPT,
+                                      fit_classifier_payload(payload), temperature=0.0)
     return classify
 
 
