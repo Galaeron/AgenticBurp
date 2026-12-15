@@ -1116,6 +1116,10 @@ class RunContext:
         # stay exactly as they were -- no eager global side effect at construction
         # time that a test forgetting to call aclose() could leak into another.
         self.publish()
+        # The provenance snapshot (git subprocesses) once at run start, off the loop,
+        # instead of on the run's first analysis.
+        from harness import evidence_ledger
+        await asyncio.to_thread(evidence_ledger.take_run_snapshot)
 
         # AR-2 (LOOP half): install this run's OWN Ollama circuit breaker and
         # fail-open counters as ambient, alongside the gate above, so model-
