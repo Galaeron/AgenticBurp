@@ -263,7 +263,7 @@ def _session_accounts(session, self_owned) -> dict[str, set[str]]:
     if self_owned is not None:
         try:
             keys["id"] |= {str(i).lower() for i in self_owned.account_ids(session.principal_id)}
-        except Exception:
+        except Exception:  # boundary: own ids unknown: nothing excluded as self-owned
             pass
     return keys
 
@@ -343,7 +343,7 @@ class IdorReadValidator(Validator):
                     id=session.principal_id, role=session.role or "user", provisional=True)
         try:
             pid = await asyncio.to_thread(store.captured_principal_id, exchange)
-        except Exception:
+        except Exception:  # boundary: captured principal unknown
             return None
         return principals.Principal(id=pid, provisional=True)
 

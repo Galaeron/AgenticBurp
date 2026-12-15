@@ -366,7 +366,7 @@ class NosqlValidator(Validator):
             # per-finding write ceiling cannot pay for one verdict (fail closed).
             try:
                 left, used, ceiling = ctx.gate.mutating_headroom(finding_id, self.name)
-            except Exception:
+            except Exception:  # boundary: fails closed: unknown headroom sends nothing
                 left, used, ceiling = 0, 0, 0
             if left < _SENDS_PER_VERDICT:
                 return self._result(

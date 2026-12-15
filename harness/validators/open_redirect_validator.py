@@ -194,7 +194,7 @@ class OpenRedirectValidator(Validator):
         if observations is not None:
             try:
                 add((param, v) for v in observations.redirect_targets(exchange.url, param))
-            except Exception:
+            except Exception:  # boundary: observed targets are optional extra payloads
                 pass
         context = getattr(run, "experiment_context", None)
         captured = (context.get("captured") if isinstance(context, dict) else None) or ()
@@ -279,7 +279,7 @@ class OpenRedirectValidator(Validator):
                 location = ""
                 try:
                     location = resp.headers.get("location", "") or resp.headers.get("Location", "")
-                except Exception:
+                except AttributeError:
                     location = ""
                 if not location:
                     continue

@@ -316,7 +316,7 @@ class CorsValidator(Validator):
                 header_fingerprint=_policy_fingerprint(),
             ).with_artifacts(**(await self._proof_exchanges(exchange, tests) if vulnerable else {}))
             
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"CORS validation error: {e}")
             return ValidationResult(
                 validator=self.get_name(),
@@ -393,7 +393,7 @@ class CorsValidator(Validator):
             log.debug(f"CORS request blocked by safety gate: {e}")
             _note_probe("blocked")
             return None
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.debug(f"Request failed: {e}")
             _note_probe("error")
             return None

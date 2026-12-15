@@ -136,7 +136,7 @@ class VerbTamperValidator(Validator):
         if callable(self.route_inventory):
             try:
                 routes += list(self.route_inventory() or ())
-            except Exception:
+            except Exception:  # boundary: logged at debug
                 log.debug("verb_tamper: route inventory failed", exc_info=True)
         template = normalize_path(item_url).rstrip("/").lower()
         return ("DELETE", template) in route_set(routes)
@@ -152,7 +152,7 @@ class VerbTamperValidator(Validator):
         key, host = normalize_path(url), urlsplit(url).netloc.lower()
         try:
             entries = change_log.entries()
-        except Exception:
+        except Exception:  # boundary: change log unavailable: no write attribution
             return None
         for entry in entries:
             if (entry.get("method") == "POST" and entry.get("host") == host
@@ -174,7 +174,7 @@ class VerbTamperValidator(Validator):
             with run_handoff.restore_scope(ref):
                 undo = await self._request("DELETE", item, headers, cleanup=True)
                 check = await self._request("GET", item, headers, cleanup=True)
-        except Exception as e:
+        except Exception as e:  # boundary: undo error recorded on the made entry
             made["undo_error"] = f"{e.__class__.__name__}: {e}"[:200]
         made["undo_status"] = getattr(undo, "status", None)
         return _absent(check)
@@ -287,7 +287,7 @@ class VerbTamperValidator(Validator):
             except SafetyGateBlocked as e:
                 refused.append(f"{label}: refused ({e.decision.reason})")
                 return None, "", None
-            except Exception as e:
+            except Exception as e:  # boundary: error recorded in the result's errors
                 errors.append(f"{label}: {e.__class__.__name__}")
                 return None, "", None
             if not resp.ok:

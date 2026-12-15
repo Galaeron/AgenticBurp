@@ -220,7 +220,7 @@ class ToctouValidator(Validator):
                     return None
                 return SimpleNamespace(status_code=result.status, text=result.body,
                                        headers=result.headers)
-            except Exception as e:
+            except Exception as e:  # boundary: error recorded in `unanswered`
                 unanswered.append(f"{method} #{i}: {e.__class__.__name__}")
                 return None
 

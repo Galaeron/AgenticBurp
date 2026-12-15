@@ -186,7 +186,7 @@ class OAuthValidator(Validator):
                 evidence=self._build_evidence(checked),
                 raw_output=self._build_raw_output(tests),
             )
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"OAuth validation error: {e}")
             return ValidationResult(
                 validator=self.get_name(), status="error",
@@ -295,7 +295,7 @@ class OAuthValidator(Validator):
                 raise httpx.TransportError(outcome.error or outcome.outcome)
             response = SimpleNamespace(status_code=outcome.status,
                                        headers=httpx.Headers(outcome.headers))
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             log.debug(f"redirect_uri probe failed: {e}")
             return OAuthTestResult("Redirect URI Validation", True, "low",
                                     "Could not send redirect_uri probe", "", checked=True, vulnerable=False,

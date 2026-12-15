@@ -306,7 +306,7 @@ class DomXssValidator(Validator):
                 # R25: drive the browser AS the captured identity, not anonymously.
                 obs = await driver.visit(url, wait_ms=self.wait_ms,
                                          headers=exchange.request_headers, **visit_kw)
-            except Exception as e:
+            except Exception as e:  # boundary: error recorded in the result's errors
                 errors.append(f"{url[:120]}: {e.__class__.__name__}")
                 continue
             if getattr(obs, "load_error", None):

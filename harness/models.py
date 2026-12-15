@@ -226,7 +226,7 @@ def session_principal_ids(run_context=None) -> frozenset[str]:
         run_context = current_run_context()
     try:
         return frozenset(s.principal_id for s in run_context.sessions.all() if s.principal_id)
-    except Exception:
+    except Exception:  # boundary: no own principals: nothing is excluded as self-owned
         return frozenset()
 
 

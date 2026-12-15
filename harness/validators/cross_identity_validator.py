@@ -564,7 +564,7 @@ class CrossIdentityValidator(Validator):
             return None
         try:
             probe = await self._probe_identity(url, ident)
-        except Exception:
+        except Exception:  # boundary: no baseline: not a denial (R10)
             return None
         if _not_reached(probe) or identity_compare.similarity(
                 probe.body, against.body) < identity_compare.MATCH_THRESHOLD:
@@ -699,7 +699,7 @@ class CrossIdentityValidator(Validator):
             if _PRIVILEGED_ROLE.search(ident.get("role", "") or ""):
                 try:
                     admin_probe = await self._probe_identity(exchange.url, ident)
-                except Exception:
+                except Exception:  # boundary: no baseline: not a denial (R10)
                     admin_probe = None
                 if admin_probe is not None and _not_reached(admin_probe):
                     admin_probe = None   # refused/unsent: no baseline, not a denial (R10)
@@ -722,7 +722,7 @@ class CrossIdentityValidator(Validator):
                 continue  # an admin reaching an admin function is expected, not a bypass
             try:
                 attempt = await self._probe_identity(exchange.url, ident)
-            except Exception as e:
+            except Exception as e:  # boundary: an errored probe is counted as UNKNOWN, not a denial
                 errored += 1       # an errored probe is an UNKNOWN, not a denial
                 last_error = e
                 continue
@@ -1047,7 +1047,7 @@ class CrossIdentityValidator(Validator):
             after = await send("GET", owner)
         except asyncio.CancelledError:
             cancelled = True
-        except Exception as exc:  # a timeout can follow a committed write
+        except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
             failure = f"probe raised {type(exc).__name__}: {exc}"
         finally:
             # MANDATORY undo check, as the owner, even after an exception or run
@@ -1061,7 +1061,7 @@ class CrossIdentityValidator(Validator):
                 except asyncio.CancelledError:
                     cancelled = True
                     undo, restored, restore_sent = await task
-            except Exception as exc:
+            except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
                 restore_sent = True   # unknown: report it as a failed restore
                 failure += f"; restore raised {type(exc).__name__}: {exc}"
         if restore_sent:
@@ -1152,7 +1152,7 @@ class CrossIdentityValidator(Validator):
         try:
             from harness import run_handoff
             run_handoff.mark_restore(self.run_context, [artifact], ok=restore_ok, detail=detail)
-        except Exception:
+        except Exception:  # boundary: logged at debug
             log.debug("cross_identity: mark_restore failed", exc_info=True)
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
@@ -1207,7 +1207,7 @@ class CrossIdentityValidator(Validator):
                 return self._skip(fc, "run has no explicit anonymous session")
             anon = (await self._probe(exchange.url, {}, anon_ref)
                     if anon_ref is not None else await self._probe(exchange.url, {}))
-        except Exception as e:  # network/scope error -- degrade, never crash the pipeline
+        except Exception as e:  # boundary: network/scope error -- degrade, never crash the pipeline
             return ValidationResult(validator=self.name, status="error", finding_class=fc,
                                     summary=f"anonymous baseline probe failed: {e}")
         if _not_reached(anon):
@@ -1239,7 +1239,7 @@ class CrossIdentityValidator(Validator):
         for ident in idents_distinct[:self.max_identities]:
             try:
                 attempt = await self._probe_identity(exchange.url, ident)
-            except Exception as e:
+            except Exception as e:  # boundary: an errored probe is counted as UNKNOWN, not a denial
                 errored += 1       # an errored probe is an UNKNOWN, not a denial
                 last_error = e
                 continue

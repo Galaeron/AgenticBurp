@@ -168,7 +168,7 @@ class WebsocketValidator(Validator):
                 evidence=result.evidence,
                 raw_output=self._build_raw_output(tests),
             )
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"WebSocket validation error: {e}")
             return ValidationResult(
                 validator=self.get_name(), status="error",
@@ -224,7 +224,7 @@ class WebsocketValidator(Validator):
             sock.sendall(raw_request)
             response = sock.recv(4096).decode(errors="replace")
             sock.close()
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             log.debug(f"WebSocket handshake attempt failed for {ws_url}: {e}")
             return WebsocketTestResult(
                 "CSWSH Handshake Probe", True, "low",

@@ -157,7 +157,7 @@ def stored_routes(url: str):
         if data:
             from harness.client_routes import ClientRouteMap
             routes = ClientRouteMap.from_dict(data)
-    except Exception:
+    except Exception:  # boundary: no stored routes: candidates from the capture only
         routes = None
     if len(_STORED) > 64:
         _STORED.clear()
@@ -197,7 +197,7 @@ def mapped_routes(exchange, payloads: list[str], run_context,
         return []
     try:
         links = routes.routes_for_api(exchange.method, exchange.url)
-    except Exception:
+    except Exception:  # boundary: no route links: candidates from the capture only
         return []
     groups, seen = [], set()
     for route, route_param, _api_param in links:

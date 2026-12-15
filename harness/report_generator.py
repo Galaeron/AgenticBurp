@@ -529,7 +529,7 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
         if captured_principal is not None:
             ownership["captured_principal"] = captured_principal
         recon_map = evidence_ledger.reconstruct_persisted_many(_recon_finding_ids, **ownership)
-    except Exception:
+    except Exception:  # boundary: report enrichment; the finding renders without ownership
         # Best-effort, same as the per-finding lookup this replaces: a total
         # batch failure degrades to an empty map, and _render_finding's own
         # per-finding fallback (see below) still reconstructs each finding
@@ -697,7 +697,7 @@ def _routes_to_scanner_appendix(raw: dict) -> bool:
             from harness import store
             proof_texts = [p.get("observed_result") or "" for p in store.proofs_for_case(raw["case_id"])
                            if p.get("verdict") == "confirmed"]
-        except Exception:
+        except Exception:  # boundary: report enrichment; no proof text shown
             proof_texts = []
     return scanner_overlap.routes_to_appendix(raw, proof_texts)
 
@@ -932,7 +932,7 @@ def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None
                 lines.append(f"_Evidence chain: `{f.finding_id}` ({verdict} verdict; {repro}; "
                               f"{recon['event_count']} recorded event(s)) -- reconstructable via "
                               f"the findings API without re-reading server logs._")
-        except Exception:
+        except Exception:  # boundary: report enrichment; no recon block
             pass
     lines.append("")
     lines.append("---")

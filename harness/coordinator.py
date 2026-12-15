@@ -128,7 +128,7 @@ def _record_fail_open(mode: str, reason: str, n_agents: int) -> None:
                     "fail_open_count": counters["count"],
                     "routing_calls": counters.get("calls", 0)},
         )
-    except Exception:
+    except Exception:  # boundary: optional telemetry; never decides a result
         pass
 
 
@@ -157,7 +157,7 @@ def _curated_fallback(exchange, available_agents: list[str]) -> list[str]:
         shape, _reason = fast_path.select_fast_path_agents(exchange, set(avail))
         if shape:
             picks.update(a for a in shape if a in avail)
-    except Exception:
+    except Exception:  # boundary: fast path is an optimisation; the full agent set runs
         pass
     return sorted(picks) if picks else list(available_agents)
 

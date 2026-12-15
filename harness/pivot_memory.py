@@ -216,7 +216,7 @@ async def integrate(
         if review is not None:
             try:
                 await review(held, own_plans)
-            except Exception as e:  # review is additive -- never lose the findings
+            except Exception as e:  # boundary: review is additive -- never lose the findings
                 log.warning("pivot_memory: review of %s failed: %s", outcome.agent, e)
         # A held finding the review left unbound, on an issue this run already
         # proved, joins that issue rather than standing beside it as a duplicate.
@@ -225,7 +225,7 @@ async def integrate(
             rows = await asyncio.to_thread(store.all_host_findings, exchange.url)
             outcome.attached = attach_to_proven_issues(
                 held, exchange, rows, run_id=telemetry.current_run_id() or "")
-        except Exception as e:  # binding is additive -- never lose the findings
+        except Exception as e:  # boundary: binding is additive -- never lose the findings
             log.warning("pivot_memory: attaching %s to proven issues failed: %s", outcome.agent, e)
         await asyncio.to_thread(
             store.persist_findings, exchange, outcome.agent, held, model, "",

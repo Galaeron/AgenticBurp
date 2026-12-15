@@ -946,7 +946,7 @@ class AuthSequenceValidator(Validator):
 
         try:
             found = await fetch_source_form(client, [exchange.url], self._headers(exchange), select)
-        except Exception:
+        except Exception:  # boundary: falls back to the captured body
             return exchange.request_body
         if found is None:
             return exchange.request_body

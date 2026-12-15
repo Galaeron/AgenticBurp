@@ -176,7 +176,7 @@ class HeaderInjectionValidator(Validator):
                 evidence=self._build_evidence(tests),
                 raw_output=self._build_raw_output(tests),
             )
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"Header injection validation error: {e}")
             return ValidationResult(
                 validator=self.get_name(), status="error",
@@ -220,7 +220,7 @@ class HeaderInjectionValidator(Validator):
                                     + (f": {outcome.error})" if outcome.error else ")"))
             response = SimpleNamespace(status_code=outcome.status,
                                        headers=outcome.headers)
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.debug(f"Header injection probe failed for param {param}: {e}")
             return self._unsent(param, "error", e.__class__.__name__)
 

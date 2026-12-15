@@ -181,7 +181,7 @@ class WebCachePoisoningValidator(Validator):
                 evidence=self._build_evidence(tests),
                 raw_output=self._build_raw_output(tests),
             )
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"Web cache poisoning validation error: {e}")
             return ValidationResult(
                 validator=self.get_name(),
@@ -217,7 +217,7 @@ class WebCachePoisoningValidator(Validator):
                 return None
             record(("ok", label))
             return outcome.to_httpx_response(method, url)
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.debug(f"Request failed: {e}")
             record(("error", f"{label}: {e.__class__.__name__}"))
             return None

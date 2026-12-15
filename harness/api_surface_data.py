@@ -284,7 +284,7 @@ def _extract_html_links(html: str, base_url: str) -> list[str]:
 
     try:
         _P().feed(html or "")
-    except Exception:
+    except Exception:  # boundary: HTMLParser on hostile markup; mining keeps what it parsed
         pass
     return links
 

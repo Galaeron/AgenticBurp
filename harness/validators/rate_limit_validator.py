@@ -208,7 +208,7 @@ class RateLimitValidator(Validator):
                                 f"the endpoint IS limited.",
                         evidence=f"Attempt {completed} returned a throttle signal "
                                  f"(status/Retry-After/marker). Status distribution: {statuses}.")
-        except Exception as e:
+        except Exception as e:  # boundary: reported as skipped with the error type, not a negative
             return self._skip(f"burst failed: {e.__class__.__name__}")
 
         if completed < 2:

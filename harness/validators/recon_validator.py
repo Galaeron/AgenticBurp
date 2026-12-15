@@ -279,7 +279,7 @@ class ReconValidator(Validator):
                 raw_output=self._build_raw_output(recon_result),
             )
             
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"Recon validation error: {e}")
             import traceback
             return ValidationResult(
@@ -560,7 +560,7 @@ class ReconValidator(Validator):
                         continue
                     await self._crawl(base_url, link, depth + 1, max_depth, result)
             
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             log.debug(f"Error crawling {url}: {e}")
     
     def _may_follow(self, link: str) -> bool:
@@ -598,7 +598,7 @@ class ReconValidator(Validator):
                     failures.outcome(SendFailures.label(method, url), outcome)
                 return None
             return outcome.to_httpx_response(method, url)
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             if failures is not None:
                 failures.exception(SendFailures.label(method, url), e)
             log.debug(f"Request to {url} failed: {e}")

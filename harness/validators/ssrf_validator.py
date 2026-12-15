@@ -174,7 +174,7 @@ class SsrfValidator(Validator):
         unnamed and never changes the verdict the callback already established."""
         try:
             return await self._send(method, url, headers, body, None, label)
-        except Exception:
+        except Exception:  # boundary: proof artifact only; never changes the verdict
             return None
 
     @staticmethod

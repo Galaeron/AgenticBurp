@@ -316,7 +316,7 @@ class BrowserXssValidator(Validator):
                 # cookies), so an AUTHENTICATED reflected-XSS sink is reachable.
                 obs = await driver.visit(url, wait_ms=self.wait_ms,
                                          headers=exchange.request_headers, **visit_kw)
-            except Exception as e:  # a driver blowing up must not kill the whole pass
+            except Exception as e:  # boundary: a driver blowing up must not kill the whole pass
                 errors.append(f"{url[:120]}: {e.__class__.__name__}")
                 continue
             if obs.load_error:

@@ -941,7 +941,7 @@ def needs_human_review(finding_class: str, url: str) -> dict | None:
     try:
         from harness.confirmation_gate import leg_tier
         tier = leg_tier(finding_class)
-    except Exception:  # pragma: no cover - confirmation_gate always importable
+    except Exception:  # boundary: fails closed: unknown tier = no leg  # pragma: no cover
         tier = "none"
     if tier != "none":
         return None  # a leg exists (live or provisional) -> confirmation path owns it

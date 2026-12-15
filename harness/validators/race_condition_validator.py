@@ -209,7 +209,7 @@ def reader_candidates(exchange, refs, captured=()) -> list[str]:
             method, curl, status, body = _capture(item)
             if status is not None and not 200 <= int(status) < 300:
                 continue
-        except Exception:
+        except Exception:  # boundary: malformed capture is not a burst candidate
             continue
         if method != "GET" or not curl or _origin_key(curl) != _origin_key(url):
             continue
@@ -533,7 +533,7 @@ class RaceConditionValidator(Validator):
                     typed = TypedRequest(exchange.method, exchange.url,
                                          headers=request_headers,
                                          body=exchange.request_body or None)
-                except Exception as e:
+                except Exception as e:  # boundary: logged at debug
                     failures.exception(label, e)
                     log.debug(f"Burst request preparation failed: {e}")
                     return None
@@ -638,7 +638,7 @@ class RaceConditionValidator(Validator):
                                  "dispatch": dispatch}
                                | ({"readback": readback.where} if readback is not None else {})),
             )
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"Race condition validation error: {e}")
             return ValidationResult(
                 validator=self.get_name(), status="error",
@@ -662,7 +662,7 @@ class RaceConditionValidator(Validator):
         try:
             session_ref, bound = bind_session(self.run_context, headers)
             executor = self.run_context.executor()
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             log.debug(f"Read-back preparation failed: {e}")
             return None
         read_headers = {k: v for k, v in bound.items() if k.lower() not in ("content-type", "accept")}
@@ -672,7 +672,7 @@ class RaceConditionValidator(Validator):
             try:
                 result = await executor.execute(TypedRequest("GET", url, headers=read_headers),
                                                 capability=self.get_name(), session_ref=session_ref)
-            except Exception as e:
+            except Exception as e:  # boundary: logged at debug
                 log.debug(f"Read-back GET failed: {e}")
                 return None, None
             if not getattr(result, "ok", False) or not 200 <= (result.status or 0) < 300:
@@ -745,7 +745,7 @@ class RaceConditionValidator(Validator):
                 TypedRequest(exchange.method, exchange.url, headers=bound,
                              body=exchange.request_body or None),
                 capability=self.get_name(), session_ref=session_ref)
-        except Exception as e:
+        except Exception as e:  # boundary: returns the failure in the summary; not a negative
             return (f"the object recorded the effect {n} times ({change}), but the sequential "
                     f"repeat failed ({e.__class__.__name__})")
         status = getattr(control, "status", None) or 0
@@ -830,7 +830,7 @@ class RaceConditionValidator(Validator):
             starts[i] = clock()
             try:
                 return await send()
-            except Exception as e:
+            except Exception as e:  # boundary: logged at debug
                 if on_error is not None:
                     on_error(e)
                 log.debug(f"Burst request failed: {e}")
@@ -943,7 +943,7 @@ class RaceConditionValidator(Validator):
             label = SendFailures.label(request.method, request.url)
             try:
                 result = await executor.execute(request, **kwargs)
-            except Exception as e:
+            except Exception as e:  # boundary: error recorded in failures; answer ok=False
                 failures.exception(label, e)
                 from types import SimpleNamespace
                 return SimpleNamespace(ok=False, body="")

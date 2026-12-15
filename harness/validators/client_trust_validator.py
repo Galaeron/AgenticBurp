@@ -986,6 +986,6 @@ class ClientTrustValidator(Validator):
                     return out
         except SafetyGateBlocked as e:
             failures.append(f"GET {exchange.url}: refused ({e.decision.reason})")
-        except Exception as e:
+        except Exception as e:  # boundary: error recorded in failures
             failures.append(f"GET {exchange.url}: {e.__class__.__name__}")
         return fields

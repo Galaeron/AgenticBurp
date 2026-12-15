@@ -63,7 +63,7 @@ def _b64_decodes_to_pickle(value: str) -> bool:
         return False
     try:
         raw = base64.b64decode(v + "===", validate=False)
-    except Exception:
+    except (ValueError, TypeError):
         return False
     return _looks_like_pickle(raw)
 

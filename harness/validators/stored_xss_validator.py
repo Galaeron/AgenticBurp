@@ -603,7 +603,7 @@ class StoredXssValidator(Validator):
             routes = stored_routes(api_url)
         try:
             views = routes.views_for_api("GET", api_url) if routes is not None else []
-        except Exception:
+        except Exception:  # boundary: no client views: API-only check
             return []
         return [v for v in views
                 if not self.allowed_hosts or scope_lock.host_in_scope(v, self.allowed_hosts)]
@@ -702,7 +702,7 @@ class StoredXssValidator(Validator):
             if headers:
                 visit_kw["headers"] = headers
             obs = await driver.visit(url, wait_ms=wait_ms, **visit_kw)
-        except Exception as e:
+        except Exception as e:  # boundary: returns 'execution unproven' with the error type
             return None, f"The browser check of {url} failed ({type(e).__name__}); execution unproven."
         if getattr(obs, "load_error", None):
             return None, f"The browser could not load {url} ({obs.load_error}); execution unproven."
