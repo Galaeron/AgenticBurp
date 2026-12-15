@@ -281,15 +281,6 @@ class TargetTransport:
 
     def __init__(self, ctx: "RunContext"):
         self.ctx = ctx
-        self._sent_count = contextvars.ContextVar("transport_observed_sends", default=0)
-
-    @property
-    def sent_count(self):
-        return self._sent_count.get()
-
-    @sent_count.setter
-    def sent_count(self, value):
-        self._sent_count.set(value)
 
     async def send(self, method: str, url: str, *, capability: str,
                    session_ref: str | None = None, headers: dict | None = None,
@@ -600,7 +591,6 @@ class TargetTransport:
                                         artifact=self._artifact(url, f"error:{type(e).__name__}", session_ref, case_ref=case_ref, finding_ref=finding_ref))
 
             elapsed_ms = (time.perf_counter() - started) * 1000.0
-            self.sent_count += 1
             for counter in _ambient_send_counters.get():
                 counter[0] += 1
             ctx.health.route_observed(route_key, resp.status_code,

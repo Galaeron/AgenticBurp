@@ -331,7 +331,7 @@ class OwnershipGateCallerTests(unittest.TestCase):
         """If missing ownership were read as 'not entitled', the shared resource
         would confirm -- so the shared-resource control above depends on the gate."""
         with patch.object(civ.CrossIdentityValidator, "_ownership_decision",
-                          lambda self, principal, url: principals.AuthzDecision.UNAUTHORIZED):
+                          lambda self, principal, url, method="GET": principals.AuthzDecision.UNAUTHORIZED):
             resp = self._analyze("/announcements/42")
         self.assertTrue(any(v.confirmed for v in self._xid(resp)),
                         "the gate bypass no longer confirms the shared resource; the "

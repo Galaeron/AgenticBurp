@@ -10,6 +10,7 @@ import json
 import threading
 import time
 import unittest
+from unittest import mock
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import AsyncMock, patch
 
@@ -218,6 +219,33 @@ class WriteAuthorizationTests(_Fixture):
         self.assertEqual(result.status, "confirmed", result.summary)
         self.assertEqual(self.server.obj, self.original)
         self.assertEqual([m for m, _ in self.server.received], ["GET", "DELETE", "GET", "PUT", "GET"])
+
+
+class OwnershipMethodTests(_Fixture):
+    """Batch G (item 4): the ownership gate reads the validated exchange's method
+    passed down explicitly (was a ContextVar set around validate())."""
+
+    async def _methods_asked(self, method):
+        seen = []
+        real = principals.OwnershipLedger.authorization_source
+
+        def spy(ledger, principal, ref, m="GET"):
+            seen.append(m)
+            return real(ledger, principal, ref, m)
+        with mock.patch.object(principals.OwnershipLedger, "authorization_source", spy):
+            result, _ = await self.dispatch(method=method)
+        return result, seen
+
+    async def test_a_put_is_judged_as_a_put(self):
+        result, seen = await self._methods_asked("PUT")
+        self.assertEqual(result.status, "confirmed", result.summary)
+        self.assertTrue(seen)
+        self.assertEqual(set(seen), {"PUT"})
+
+    async def test_control_a_patch_is_judged_as_a_patch(self):
+        result, seen = await self._methods_asked("PATCH")
+        self.assertEqual(result.status, "confirmed", result.summary)
+        self.assertEqual(set(seen), {"PATCH"})
 
 
 class RestoreSafetyTests(_Fixture):

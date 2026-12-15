@@ -614,7 +614,7 @@ class X2InvestigateEngagementTests(_MatrixAssertions):
 
         def bypass():
             return patch.object(civ.CrossIdentityValidator, "_ownership_decision",
-                                lambda self, principal, url: principals.AuthzDecision.UNAUTHORIZED)
+                                lambda self, principal, url, method="GET": principals.AuthzDecision.UNAUTHORIZED)
         result = self._investigate(faults=(bypass,))
         self.assertNotEqual(self._confirmed_idor(result, SHARED)
                             + self._confirmed_idor(result, INVOICES), [],
