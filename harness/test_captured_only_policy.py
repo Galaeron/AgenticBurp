@@ -139,7 +139,14 @@ class CapturedAnalysisCallerTests(unittest.IsolatedAsyncioTestCase):
                     result = await orch.analyze(exchange, force_agents=['csp'], bypass_cache=True)
                 target.assert_not_called()
                 self.assertEqual(result.dispatched_agents, ['csp'])
-                self.assertTrue(any(r.agent == 'csp' and not r.raw_error for r in result.agent_reports))
+                # Family routing (the default) runs csp inside its family's one call,
+                # labelled "family:<name>"; per-agent routing labels it "csp".
+                from harness.agent_families import DEFAULT_FAMILIES
+                csp_labels = {'csp'} | {f'family:{name}' for name, members in DEFAULT_FAMILIES.items()
+                                        if 'csp' in members}
+                self.assertTrue(any(r.agent in csp_labels and not r.raw_error
+                                    for r in result.agent_reports),
+                                [(r.agent, r.raw_error) for r in result.agent_reports])
 
     async def test_raw_discovery_captured_only_stops_before_client(self):
         from harness import scope_discovery
