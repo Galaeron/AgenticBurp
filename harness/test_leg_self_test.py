@@ -321,8 +321,7 @@ class ThrottleIsolationTest(_RunCase, unittest.TestCase):
 
     def test_concurrent_thread_keeps_using_the_real_throttle_during_self_test(self):
         # Simulates a genuinely concurrent production caller: a different OS
-        # thread (its own default contextvars.Context, so it never observes
-        # the self-test's `_SCOPED_THROTTLE` override) calling
+        # thread (no run of the self-test's, so never pacing-exempt) calling
         # global_throttle.acquire() WHILE the self-test is still running.
         # It must go through the real, unmodified shared throttle the whole
         # time -- not the fixture's local unlimited one.
@@ -367,6 +366,31 @@ class ThrottleIsolationTest(_RunCase, unittest.TestCase):
                            "the concurrent caller's acquire() must have gone through the real "
                            "shared throttle (its stats must reflect it)")
 
+
+    def _paced_counts_after_open_redirect_self_test(self):
+        from harness import global_throttle
+        global_throttle.configure(1000, burst=1000)
+        self.addCleanup(lambda: global_throttle.configure(0))
+        before = global_throttle.throttle.stats()
+        cases = [c for c in leg_self_test._default_cases() if c.marker == "open_redirect"]
+        self.assertEqual(run_self_test(cases=cases), frozenset({"open_redirect"}))
+        after = global_throttle.throttle.stats()
+        return (after["acquired"] - before["acquired"],
+                after["per_origin"]["acquired"] - before["per_origin"]["acquired"])
+
+    def test_self_test_run_is_pacing_exempt_through_the_real_leg(self):
+        # Refactor item 4: the exemption is the self-test run's own pacing_exempt
+        # flag, read by the leg's global_throttle.acquire(self.run_context) and by
+        # TargetTransport's per-origin pace: neither is charged.
+        self.assertEqual(self._paced_counts_after_open_redirect_self_test(), (0, 0))
+
+    def test_negative_control_without_the_flag_the_same_leg_is_paced(self):
+        from unittest.mock import patch
+        from harness import global_throttle
+        with patch.object(global_throttle, "pacing_exempt", return_value=False):
+            shared, per_origin = self._paced_counts_after_open_redirect_self_test()
+        self.assertGreater(shared, 0, "the leg's own acquire() was not charged")
+        self.assertGreater(per_origin, 0, "the transport's origin pace was not charged")
 
 if __name__ == "__main__":
     unittest.main()

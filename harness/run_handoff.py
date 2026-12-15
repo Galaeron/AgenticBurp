@@ -28,8 +28,6 @@ unchanged.
 """
 from __future__ import annotations
 
-import contextlib
-import contextvars
 import json
 import logging
 import os
@@ -41,7 +39,7 @@ from urllib.parse import urlsplit
 log = logging.getLogger("harness.run_handoff")
 
 __all__ = ["ChangeLog", "RunHandoff", "RUN_PHASES", "attach", "finish", "for_run",
-           "restore_scope", "mark_restore", "report_section", "latest_for_host"]
+           "mark_restore", "report_section", "latest_for_host"]
 
 SCHEMA_VERSION = 1
 
@@ -68,19 +66,6 @@ RESTORE_SEND = "restore_send"       # this send IS a cleanup step
 
 _LIST_CAP = 200          # per untested category kept in the handoff file
 _SAMPLE_PATHS = 5
-
-_restoring: contextvars.ContextVar[str] = contextvars.ContextVar("harness_restore_scope", default="")
-
-
-@contextlib.contextmanager
-def restore_scope(ref: str = "cleanup"):
-    """Sends made in this block are cleanup sends (recorded as `restore_send`)."""
-    token = _restoring.set(ref or "cleanup")
-    try:
-        yield
-    finally:
-        _restoring.reset(token)
-
 
 def _redacted_path(url: str) -> str:
     try:
@@ -150,13 +135,15 @@ class ChangeLog:
 
     def record_send(self, *, method: str, url: str, status: int | None, capability: str = "",
                     case_ref: str = "", artifact_id: str = "", principal: str = "",
-                    final_url: str = "", response_body: str | None = None) -> dict | None:
-        """Record one answered send if it is a non-read method that ended 2xx."""
+                    final_url: str = "", response_body: str | None = None,
+                    restore_ref: str = "") -> dict | None:
+        """Record one answered send if it is a non-read method that ended 2xx.
+        A non-empty `restore_ref` marks it a cleanup send (`restore_send`)."""
         method = (method or "GET").upper()
         if method in READ_METHODS or status is None or not 200 <= int(status) < 300:
             return None
         path = _redacted_path(url)
-        restoring = _restoring.get()
+        restoring = restore_ref
         entry = {
             "ts": time.time(), "run_id": self.run_id, "method": method, "path": path,
             "host": _netloc(url), "object_ref": object_ref(path, response_body),
@@ -526,7 +513,8 @@ def observe_execution(ctx, request, outcome, *, capability: str, case_ref: str =
                     method=method, url=url, status=outcome.status, capability=capability,
                     case_ref=case_ref, artifact_id=getattr(outcome.artifact, "artifact_id", "") or "",
                     principal=getattr(session, "principal_id", "") or "",
-                    final_url=outcome.final_url or "", response_body=outcome.body)
+                    final_url=outcome.final_url or "", response_body=outcome.body,
+                    restore_ref=getattr(request, "restore_ref", "") or "")
             handoff = getattr(rc, "handoff", None)
             if handoff is not None:
                 handoff.note_send(method=method, url=url, executed=executed,

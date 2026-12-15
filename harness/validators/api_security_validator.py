@@ -958,7 +958,7 @@ class ApiSecurityValidator(Validator):
                 submitted = not (before is not None and _holds(before, True))
                 probed_body = dict(body)
                 probed_body[_MASS_ASSIGNMENT_PROBE_FIELD] = submitted
-                await global_throttle.acquire()
+                await global_throttle.acquire(self.run_context)
                 response = await client.request(
                     exchange.method, url,
                     headers=headers, content=jsonlib.dumps(probed_body),
@@ -1075,7 +1075,7 @@ class ApiSecurityValidator(Validator):
         headers["User-Agent"] = self.user_agent
         try:
             from harness import global_throttle
-            await global_throttle.acquire()
+            await global_throttle.acquire(self.run_context)
             got = await client.request("GET", url, headers=headers)
         except SafetyGateBlocked as e:
             return None, f"(GET blocked by safety gate: {e.decision.reason})", False
@@ -1106,7 +1106,7 @@ class ApiSecurityValidator(Validator):
                 timeout=self.timeout, follow_redirects=False, max_redirects=self.max_redirects,
             ) as client:
                 from harness import global_throttle
-                await global_throttle.acquire()
+                await global_throttle.acquire(self.run_context)
                 response = await client.request(
                     "GET", probe_url,  # pagination is inherently a read operation; never replay the captured method
                     headers={"User-Agent": self.user_agent},
@@ -1117,7 +1117,7 @@ class ApiSecurityValidator(Validator):
                     # L5: the control. A list that follows the client's limit
                     # shrinks to at most _SMALL_LIMIT items when that is asked for.
                     try:
-                        await global_throttle.acquire()
+                        await global_throttle.acquire(self.run_context)
                         small = await client.request(
                             "GET", _limit_url(parsed, qs, limit_param, _SMALL_LIMIT),
                             headers={"User-Agent": self.user_agent})

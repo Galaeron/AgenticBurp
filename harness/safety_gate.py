@@ -443,7 +443,8 @@ class GatedAsyncClient:
     async def __aexit__(self, *exc):
         return await self._client.__aexit__(*exc)
 
-    async def request(self, method: str, url: str, *, content=None, headers=None, **kwargs):
+    async def request(self, method: str, url: str, *, content=None, headers=None,
+                      restore_ref: str = "", **kwargs):
         # I03: inside an entered RunContext, send through THAT run's transport so
         # the request spends the run's budget under its scope, cancellation, TLS
         # trust and evidence policy. Without this, every validator built on this
@@ -452,7 +453,7 @@ class GatedAsyncClient:
         run = self._run_context if self._run_context is not None else current_run_context()
         if run is not None:
             return await self._request_through_run(run, method, url, content=content,
-                                                   headers=headers, **kwargs)
+                                                   headers=headers, restore_ref=restore_ref, **kwargs)
         decision = self._gate.authorize(
             validator_name=self._validator_name, method=method, url=url,
             body=content if isinstance(content, str) else None,
@@ -467,7 +468,8 @@ class GatedAsyncClient:
     async def post(self, url, **kwargs):
         return await self.request("POST", url, **kwargs)
 
-    async def _request_through_run(self, run, method, url, *, content=None, headers=None, **kwargs):
+    async def _request_through_run(self, run, method, url, *, content=None, headers=None,
+                                   restore_ref: str = "", **kwargs):
         import httpx
         follow = kwargs.pop("follow_redirects", self._follow_redirects)
         built = self._client.build_request(method, url, content=content, headers=headers, **kwargs)
@@ -494,7 +496,8 @@ class GatedAsyncClient:
                 raise SafetyGateBlocked(decision)
         outcome = await run.target_transport().send_creds(
             method, str(built.url), capability=self._validator_name, headers=send_headers,
-            body=body, max_redirects=self._max_redirects if follow else 0)
+            body=body, max_redirects=self._max_redirects if follow else 0,
+            restore_ref=restore_ref)
         request = httpx.Request(method, outcome.final_url or str(built.url))
         if outcome.ok:
             # The run's exchange artifact id lets a validator name this send as a

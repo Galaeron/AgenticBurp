@@ -514,7 +514,7 @@ class ClientTrustValidator(Validator):
         return has_trust_shape(exchange)
 
     async def _send(self, client, method, url, headers, body):
-        await global_throttle.acquire()
+        await global_throttle.acquire(self.run_context)
         return await client.request(method, url, headers=headers or None, content=body or None)
 
     def _headers(self, exchange) -> dict:
@@ -977,7 +977,7 @@ class ClientTrustValidator(Validator):
 
         try:
             found = await fetch_source_form(client, [exchange.url], self._headers(exchange), select,
-                                            failures=failures)
+                                            failures=failures, run=self.run_context)
             if found is not None:
                 tok = next((fld.value for fld in found.form.fields
                             if _CSRF_KEYS.search(fld.name or "") and fld.value), None)

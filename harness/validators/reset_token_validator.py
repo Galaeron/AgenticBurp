@@ -199,7 +199,7 @@ class ResetTokenValidator(Validator):
             async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 for i in range(1, self.samples + 1):
-                    await global_throttle.acquire()
+                    await global_throttle.acquire(self.run_context)
                     try:
                         resp = await client.request(method, exchange.url,
                                                     headers=headers or None, content=content)

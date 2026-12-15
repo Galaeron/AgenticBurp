@@ -212,7 +212,7 @@ class XxeValidator(Validator):
         #    world-readable file and detect its signature reflected in the
         #    response. Definitive, needs no collaborator, and is a read-only PoC.
         try:
-            await global_throttle.acquire()
+            await global_throttle.acquire(self.run_context)
             async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 resp = await client.request(
@@ -244,7 +244,7 @@ class XxeValidator(Validator):
                                     summary="In-band check did not confirm; callback probes disabled by policy")
         token = collab.token()
         try:
-            await global_throttle.acquire()
+            await global_throttle.acquire(self.run_context)
             # The XML POST is a mutating send -> route it through the safety gate
             # (needs the allow_mutating_replay opt-in).
             async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
