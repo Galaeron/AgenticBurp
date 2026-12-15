@@ -5,6 +5,7 @@ so a patched `run_context._default_resolver` reaches AddressPins.
 """
 from __future__ import annotations
 
+import http.cookiejar
 import ipaddress
 import socket
 import threading
@@ -129,9 +130,8 @@ def _pinned_backend(pins: "AddressPins | None"):
     return _PinnedBackend(pins) if pins is not None else None
 
 
-def _cookieless_jar() -> "http.cookiejar.CookieJar":
+def _cookieless_jar() -> http.cookiejar.CookieJar:
     """A cookie jar that never stores a cookie, so never sends one."""
-    import http.cookiejar
     return http.cookiejar.CookieJar(http.cookiejar.DefaultCookiePolicy(allowed_domains=[]))
 
 

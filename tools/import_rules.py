@@ -54,7 +54,9 @@ RULES: list[tuple[str, tuple[str, ...], tuple[str, ...], tuple[str, ...]]] = [
 # 82-module cycle and 89 modules for validators.base on an older tree.)
 # largest_cycle counts every import (function-local and TYPE_CHECKING ones too);
 # import_time_cycle only those that run when the module is imported.
-CEILINGS = {"largest_cycle": 114, "import_time_cycle": 12, "validators_base_loads": 15}
+# validators_base_loads 15 -> 16 (batch H, item 2): validators.base imports harness.evidence, the one
+# rule for "confirmed"; evidence imports only the standard library.
+CEILINGS = {"largest_cycle": 114, "import_time_cycle": 12, "validators_base_loads": 16}
 
 
 def _module_name(path: Path) -> str:
