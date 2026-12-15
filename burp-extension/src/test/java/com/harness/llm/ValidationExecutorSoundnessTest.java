@@ -427,6 +427,21 @@ final class ValidationExecutorSoundnessTest {
         assertEquals("injected-12345", o.response_marker_value);
     }
 
+    @Test
+    @DisplayName("Item 12: the open-redirect arm posts the probe's status and Location and judges nothing")
+    void openRedirectArmPostsTheLocation() throws Exception {
+        Run run = execute("open_redirect_validation", request("GET", "/go", "", Map.of(), Map.of("url", "/home")),
+                Reply.of(302, ""), r -> new Reply(302, "", headers("Location", "https://harness-redirect-probe.example/proof")));
+        assertNull(run.submission(), "no Java verdict is submitted");
+        assertEquals(1, run.sent().size(), describe(run));
+        var o = run.observation().open_redirect;
+        assertEquals("url", o.parameter);
+        assertEquals("https://harness-redirect-probe.example/proof", o.injected_url);
+        assertTrue(o.response_received);
+        assertEquals(Integer.valueOf(302), o.status_code);
+        assertEquals("https://harness-redirect-probe.example/proof", o.location);
+    }
+
     private static String describe(Run run) {
         return run.sent().stream().map(r -> r.method() + " " + r.path()).toList().toString();
     }

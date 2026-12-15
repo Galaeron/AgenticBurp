@@ -1761,6 +1761,53 @@
         "title": "ObservationVerdict",
         "type": "object"
       },
+      "OpenRedirectObservation": {
+        "description": "open_redirect_validation: one probe that set `parameter` to `injected_url`\n(an off-origin URL), sent without following redirects.",
+        "properties": {
+          "injected_url": {
+            "default": "",
+            "maxLength": 2048,
+            "title": "Injected Url",
+            "type": "string"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "maxLength": 8192,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "parameter": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Parameter",
+            "type": "string"
+          },
+          "response_received": {
+            "default": false,
+            "title": "Response Received",
+            "type": "boolean"
+          },
+          "status_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Code"
+          }
+        },
+        "title": "OpenRedirectObservation",
+        "type": "object"
+      },
       "PlanAllocationRequest": {
         "properties": {
           "avg_agents_per_round": {
@@ -1896,6 +1943,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/InfoDisclosureObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "open_redirect": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OpenRedirectObservation"
               },
               {
                 "type": "null"

@@ -187,6 +187,26 @@ class HeaderInjectionJudgeTests(unittest.TestCase):
         self.assertFalse(self.judge(value=None).vulnerable)               # control
 
 
+class OpenRedirectJudgeTests(unittest.TestCase):
+    """OpenRedirectLogic's rules, judged by open_redirect_validator.judge_redirect_response."""
+
+    def judge(self, status, location):
+        from harness.validators.open_redirect_validator import judge_redirect_response
+        return judge_redirect_response(status, location, URL, "probe.example")
+
+    def test_a_redirect_without_location_has_nothing_to_judge(self):
+        self.assertEqual(self.judge(302, ""), "no_location")
+        self.assertEqual(self.judge(200, ""), "rejected")             # control: not a redirect
+
+    def test_the_parsed_destination_host_confirms_ignoring_case(self):
+        self.assertEqual(self.judge(302, " HTTPS://Probe.Example/proof "), "confirmed")
+        self.assertEqual(self.judge(302, "https://evil.example/?u=probe.example"), "candidate")  # control
+
+    def test_the_probe_host_on_a_non_redirect_status_is_a_candidate(self):
+        self.assertEqual(self.judge(200, "https://probe.example/proof"), "candidate")
+        self.assertEqual(self.judge(302, "/home"), "rejected")       # control
+
+
 class ObservationRouteTests(unittest.TestCase):
     def setUp(self):
         from harness.test_pairing_contract import PairingCallerTests
@@ -353,6 +373,36 @@ class ObservationRouteTests(unittest.TestCase):
     def test_an_unknown_plan_is_a_404(self):
         reply = self._observe("no-such-plan", self.CSP, "x" * 32, csp_clickjacking={})
         self.assertEqual((reply.status_code, reply.json()["detail"]["reason"]), (404, "unknown_plan"))
+
+    # -- open_redirect_validation (confirm-capable) ------------------------------
+    REDIR = "open_redirect_validation"
+
+    def _redir(self, plan_id, **obs):
+        return self._run(plan_id, self.REDIR, "Open Redirect", open_redirect={
+            "parameter": "next", "injected_url": "https://harness-redirect-probe.example/proof",
+            "response_received": True, **obs})
+
+    def test_a_redirect_to_the_probe_host_is_confirmed(self):
+        body = self._redir("redir-1", status_code=302,
+                           location="https://harness-redirect-probe.example/proof").json()
+        self.assertEqual((body["status"], body["confirmed"]), ("confirmed", True))
+        self.assertEqual(_runs("redir-1"), [("confirmed", 1)])
+
+    def test_an_on_origin_redirect_is_rejected(self):
+        body = self._redir("redir-2", status_code=302, location="/home").json()
+        self.assertEqual((body["status"], body["confirmed"]), ("rejected", False))
+
+    def test_a_redirect_without_location_is_invalid(self):
+        self.assertEqual(self._redir("redir-3", status_code=302).json()["status"], "invalid")
+
+    def test_the_probe_host_without_a_redirect_is_only_supported(self):
+        body = self._redir("redir-4", status_code=200,
+                           location="https://harness-redirect-probe.example/proof").json()
+        self.assertEqual((body["status"], body["confirmed"]), ("supported", False))
+
+    def test_no_response_is_inconclusive(self):
+        body = self._redir("redir-5", response_received=False).json()
+        self.assertEqual(body["status"], "inconclusive")
 
 
 if __name__ == "__main__":

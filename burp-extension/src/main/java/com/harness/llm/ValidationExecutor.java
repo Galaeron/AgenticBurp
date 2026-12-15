@@ -27,7 +27,6 @@ import com.harness.llm.logic.IdentityCompareLogic;
 import com.harness.llm.logic.IdentityLabelResolver;
 import com.harness.llm.logic.JwtForgeryLogic;
 import com.harness.llm.logic.MassAssignmentLogic;
-import com.harness.llm.logic.OpenRedirectLogic;
 import com.harness.llm.logic.PlanePolicy;
 import com.harness.llm.logic.PoolCandidateResolver;
 import com.harness.llm.logic.RaceConditionLogic;
@@ -43,6 +42,7 @@ import com.harness.llm.model.AnalysisModels.ValidationSubmission;
 import com.harness.llm.model.AnalysisModels.CryptoTransportObservation;
 import com.harness.llm.model.AnalysisModels.CspClickjackingObservation;
 import com.harness.llm.model.AnalysisModels.HeaderInjectionObservation;
+import com.harness.llm.model.AnalysisModels.OpenRedirectObservation;
 import com.harness.llm.model.AnalysisModels.WebCachePoisoningObservation;
 import com.harness.llm.model.AnalysisModels.InfoDisclosureObservation;
 import com.harness.llm.model.AnalysisModels.ObservationSubmission;
@@ -912,7 +912,7 @@ public final class ValidationExecutor {
     // open_redirect_validation -- reuses SsrfCallbackLogic's URL/redirect
     // -shaped parameter name heuristic (SSRF and open redirect target
     // near-identically-named parameters) rather than duplicating it.
-    // See OpenRedirectLogic.
+    // The harness judges the observation (item 12).
     // ---------------------------------------------------------------
     private static final String OPEN_REDIRECT_PROBE_URL = "https://harness-redirect-probe.example/proof";
 
@@ -930,13 +930,15 @@ public final class ValidationExecutor {
         }
         var rr = send(plan, req.withParameter(HttpParameter.parameter(target.name(), OPEN_REDIRECT_PROBE_URL, target.type())));
         var resp = rr.response();
-        if (resp == null) {
-            statusFor(plan, source, "inconclusive", 0, false, "No response was received for the open redirect probe request.", "");
-            return;
-        }
-        String location = resp.headerValue("Location");
-        OpenRedirectLogic.Evidence ev = OpenRedirectLogic.evaluate(OPEN_REDIRECT_PROBE_URL, resp.statusCode(), location, target.name());
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        OpenRedirectObservation o = new OpenRedirectObservation();
+        o.parameter = target.name();
+        o.injected_url = OPEN_REDIRECT_PROBE_URL;
+        o.response_received = resp != null;
+        o.status_code = resp == null ? null : (int) resp.statusCode();
+        o.location = resp == null ? null : resp.headerValue("Location");
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.open_redirect = o;
+        observe(plan, source, obs);
     }
 
     // ---------------------------------------------------------------

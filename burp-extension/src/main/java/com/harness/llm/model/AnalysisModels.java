@@ -112,6 +112,16 @@ public class AnalysisModels {
         public CryptoTransportObservation crypto_transport;
         public WebCachePoisoningObservation web_cache_poisoning;
         public HeaderInjectionObservation header_injection;
+        public OpenRedirectObservation open_redirect;
+    }
+
+    /** open_redirect_validation: one off-origin URL probe of `parameter`, redirects not followed. */
+    public static class OpenRedirectObservation {
+        public String parameter;
+        public String injected_url;
+        public boolean response_received;
+        public Integer status_code; // null = no response
+        public String location;     // null = absent
     }
 
     /** header_injection_validation: one CRLF probe of `parameter` with a marker header. */
