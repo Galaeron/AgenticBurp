@@ -255,7 +255,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
         if callable(self.route_inventory):
             try:
                 routes += list(self.route_inventory() or ())
-            except Exception:
+            except Exception:  # boundary: logged at debug
                 log.debug("write_integrity: route inventory failed", exc_info=True)
         return routes
 
@@ -534,7 +534,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
             await attempt()
         except asyncio.CancelledError:
             cancelled = True
-        except Exception as exc:
+        except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
             failure = f"probe raised {type(exc).__name__}: {exc}"
         finally:
             task = asyncio.ensure_future(cleanup())
@@ -544,7 +544,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                 except asyncio.CancelledError:
                     cancelled = True
                     await task
-            except Exception as exc:
+            except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
                 failure += f"; restore raised {type(exc).__name__}: {exc}"
                 for m in made:
                     if m.restored is None and _ok2xx(m.sent):
@@ -710,7 +710,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                 attack_read = await self._send(case, "GET", url)
         except asyncio.CancelledError:
             cancelled = True
-        except Exception as exc:
+        except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
             failure = f"probe raised {type(exc).__name__}: {exc}"
         finally:
             sent_any = any(getattr(x, "executed", False) for x in (control, attack))
@@ -722,7 +722,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                     except asyncio.CancelledError:
                         cancelled = True
                         await task
-                except Exception as exc:
+                except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
                     failure += f"; restore raised {type(exc).__name__}: {exc}"
         restore_sent = undo is not None
         restore_ok = (not restore_sent and not any(getattr(x, "executed", False) for x in (control, attack))) or (
@@ -734,7 +734,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
             from harness import run_handoff
             ids = [getattr(x, "artifact_id", "") for x in (control, attack) if x is not None]
             run_handoff.mark_restore(run, [i for i in ids if i], ok=restore_ok, detail=detail)
-        except Exception:
+        except Exception:  # boundary: logged at debug
             log.debug("write_integrity: mark_restore failed", exc_info=True)
         stored = _field_of(_object_of(attack_read), key)[1] if attack_read is not None else None
         evidence = (f"kind={case.kind}; target={method} {url}; writer={_pid(case.actor)}; "
@@ -872,7 +872,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                     attack_read = await self._send(case, "GET", url, ident=other)
         except asyncio.CancelledError:
             cancelled = True
-        except Exception as exc:
+        except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
             failure = f"probe raised {type(exc).__name__}: {exc}"
         finally:
             if any(getattr(x, "executed", False) for x in (control, attack)):
@@ -883,7 +883,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                     except asyncio.CancelledError:
                         cancelled = True
                         await task
-                except Exception as exc:
+                except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
                     failure += f"; restore raised {type(exc).__name__}: {exc}"
         restore_sent = undo is not None
         restore_ok = (not restore_sent and not any(getattr(x, "executed", False) for x in (control, attack))) \
@@ -894,7 +894,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
             from harness import run_handoff
             ids = [getattr(x, "artifact_id", "") for x in (control, attack) if x is not None]
             run_handoff.mark_restore(run, [i for i in ids if i], ok=restore_ok, detail=detail)
-        except Exception:
+        except Exception:  # boundary: logged at debug
             log.debug("write_integrity: mark_restore failed", exc_info=True)
         stored = _field_of(_object_of(attack_read), key)[1] if attack_read is not None else None
         evidence = (f"kind={case.kind}; target={method} {url}; writer={_pid(case.actor)}; "
@@ -1087,7 +1087,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                     break   # only a refused write earns the next writer a try
         except asyncio.CancelledError:
             cancelled = True
-        except Exception as exc:
+        except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
             failure = f"probe raised {type(exc).__name__}: {exc}"
         finally:
             if any(getattr(a, "executed", False) for _, a, _ in attempts):
@@ -1098,7 +1098,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                     except asyncio.CancelledError:
                         cancelled = True
                         await task
-                except Exception as exc:
+                except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
                     failure += f"; restore raised {type(exc).__name__}: {exc}"
         restore_sent = undo is not None
         restore_ok = changed(check) is False if restore_sent else not may_have_changed()
@@ -1108,7 +1108,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
             from harness import run_handoff
             ids = [getattr(a, "artifact_id", "") for _, a, _ in attempts]
             run_handoff.mark_restore(run, [i for i in ids if i], ok=restore_ok, detail=detail)
-        except Exception:
+        except Exception:  # boundary: logged at debug
             log.debug("write_integrity: mark_restore failed", exc_info=True)
 
         def state(read) -> str:

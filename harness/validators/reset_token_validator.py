@@ -115,7 +115,7 @@ def analyze_tokens(tokens: list[str], *, known_values: list[str] | None = None
                 return True, f"a token embeds a known value {k!r} -- derived, not random"
             try:
                 dec = base64.b64decode(t + "===", validate=False).decode("utf-8", "ignore")
-            except Exception:
+            except (ValueError, TypeError):
                 dec = ""
             if k and k in dec and len(k) >= 3:
                 return True, f"a token base64-decodes to a known value ({k!r}) -- derived, not random"
@@ -217,7 +217,7 @@ class ResetTokenValidator(Validator):
                         tokens.append(tok)
         except SafetyGateBlocked as e:
             return self._skip(f"mutating reset replay not authorized: {e.decision.reason}")
-        except Exception as e:
+        except Exception as e:  # boundary: reported as skipped with the error type, not a negative
             return self._skip(f"reset sampling failed: {e.__class__.__name__}")
 
         if len(tokens) < 2:

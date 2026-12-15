@@ -182,7 +182,7 @@ class CryptoValidator(Validator):
                 evidence=self._build_evidence(checked),
                 raw_output=self._build_raw_output(tests),
             )
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"Crypto validation error: {e}")
             return ValidationResult(
                 validator=self.get_name(), status="error",
@@ -207,7 +207,7 @@ class CryptoValidator(Validator):
                 f"Certificate verification failed: {e}",
                 str(e), vulnerable=True,
             )
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             log.debug(f"TLS check failed for {hostname}:{port}: {e}")
             return CryptoTestResult("TLS Configuration", True, "low",
                                      f"Could not establish TLS connection to verify: {e}", "", checked=False,

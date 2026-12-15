@@ -116,7 +116,7 @@ class SstiValidator(Validator):
             # answer refuses the plant (fail closed).
             try:
                 left, used, ceiling = run.gate.mutating_headroom(finding_id, self.name)
-            except Exception:
+            except Exception:  # boundary: fails closed: refuses with the reason
                 return ("the safety gate's mutating-send accounting cannot be read, so the "
                         "restore cannot be guaranteed")
             if left < 2:

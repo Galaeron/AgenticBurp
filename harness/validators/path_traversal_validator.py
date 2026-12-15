@@ -191,7 +191,7 @@ class PathTraversalValidator(Validator):
             if gate.classify(method) != ActionRiskTier.MUTATING:
                 return False
             return gate.mutating_headroom(finding_id, self.name)[0] == 0
-        except Exception:
+        except Exception:  # boundary: fails closed: unknown risk tier counts as mutating
             return True
 
     def _write_allowance(self, finding: Finding, method: str) -> int | None:
@@ -207,7 +207,7 @@ class PathTraversalValidator(Validator):
             if gate.classify(method) != ActionRiskTier.MUTATING:
                 return None
             return gate.mutating_headroom(finding_id, self.name)[0]
-        except Exception:
+        except Exception:  # boundary: fails closed: unknown risk tier, no write sent
             return None
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:

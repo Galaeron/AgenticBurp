@@ -246,7 +246,7 @@ class CspValidator(Validator):
                 fetched.final_url = exchange.url
             for c in supported:
                 results[c] = self._verdict(c, kinds[c], exchange, fetched, source)
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"CSP validation error: {e}")
             for c in supported:
                 results.setdefault(c, ValidationResult(
@@ -380,7 +380,7 @@ class CspValidator(Validator):
             fetched = FetchedHeaders(outcome.headers)
             fetched.status, fetched.final_url = outcome.status, outcome.final_url
             return fetched
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             log.debug(f"Fresh fetch failed: {e}")
             return None
 

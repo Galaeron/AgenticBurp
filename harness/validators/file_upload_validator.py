@@ -380,7 +380,7 @@ class FileUploadValidator(Validator):
                     u = _abs(resp_json[key])
                     if u:
                         candidates.append(u)
-        except Exception:
+        except Exception:  # boundary: non-JSON upload response: no URL to follow
             pass
         # Heuristic serving paths: many apps store an upload under a predictable
         # collection (e.g. /files/avatars/<name>) without echoing its URL in the

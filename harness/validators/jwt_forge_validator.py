@@ -198,7 +198,7 @@ def _pem_hmac_secrets(block: str) -> list[bytes]:
         from cryptography.hazmat.primitives import serialization
         from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
         key = serialization.load_pem_public_key(block.replace("\r\n", "\n").encode())
-    except Exception:   # ImportError, a malformed block, an unsupported key
+    except Exception:  # boundary: ImportError, a malformed block, an unsupported key: no key
         return []
     if not isinstance(key, RSAPublicKey):
         return []
@@ -336,7 +336,7 @@ class JwtForgeValidator(Validator):
                 for url, kind, kid, material in observations.public_keys():
                     if in_scope(url):
                         add(kind, kid, material)
-            except Exception:
+            except Exception:  # boundary: observed keys are optional extra material
                 pass
         context = getattr(run, "experiment_context", None)
         captured = (context.get("captured") if isinstance(context, dict) else None) or ()

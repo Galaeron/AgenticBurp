@@ -155,7 +155,7 @@ class DeserializationValidator(Validator):
                 evidence="; ".join(f"{s}: {f}" for s, f in matches) if matches else "",
                 raw_output=str(matches),
             )
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"Deserialization validation error: {e}")
             return ValidationResult(
                 validator=self.get_name(), status="error",
@@ -193,7 +193,7 @@ class DeserializationValidator(Validator):
                 decoded = base64.b64decode(value.strip()[:16] + "====", validate=False)
                 if decoded.startswith(_JAVA_MAGIC):
                     return "java"
-            except Exception:
+            except (ValueError, TypeError):
                 pass
 
         # Raw (non-base64) bytes case -- only reachable if the body/value

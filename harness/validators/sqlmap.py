@@ -605,7 +605,7 @@ class SqlmapValidator(Validator):
                 return ValidationResult(self.name, "error", finding.vulnerability_class,
                                         summary=f"sqlmap timed out after {self.timeout_seconds}s",
                                         evidence=partial, raw_output=partial, command=cmd)
-            except Exception as exc:
+            except Exception as exc:  # boundary: error outcome recorded
                 from harness import tool_runner
                 if isinstance(exc, tool_runner.ToolCleanupFailed):
                     raise   # never report a clean result while sqlmap may still run
@@ -1037,7 +1037,7 @@ class SqlmapValidator(Validator):
                                 TypedRequest("GET", exchange.url, headers=request_headers),
                                 capability="sqlmap_boolean_probe", session_ref=session_ref)
                             tok = _extract_token(page.body or "", csrf) if page.ok else None
-                        except Exception:
+                        except Exception:  # boundary: no CSRF token: sqlmap runs without it
                             tok = None
                         if tok:
                             fresh = _mutate_form_param(probe_body, csrf, tok)
@@ -1087,7 +1087,7 @@ class SqlmapValidator(Validator):
                     # differential is audited against (Ticket 6 proof baseline).
                     # Best effort: a proof send never changes the verdict.
                     baseline = await routed(exchange.url, body)
-                except Exception:
+                except Exception:  # boundary: no baseline: the differential cannot confirm
                     baseline = None
                 return ValidationResult(
                     self.name, "confirmed", finding.vulnerability_class,

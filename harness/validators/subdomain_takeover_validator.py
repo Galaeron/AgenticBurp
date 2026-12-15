@@ -190,7 +190,7 @@ class SubdomainTakeoverValidator(Validator):
                 evidence=self._build_evidence(tests),
                 raw_output=self._build_raw_output(tests),
             )
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"Subdomain takeover validation error: {e}")
             return ValidationResult(
                 validator=self.get_name(), status="error",
@@ -233,7 +233,7 @@ class SubdomainTakeoverValidator(Validator):
                 raise httpx.TransportError(outcome.error or outcome.outcome)
             response = SimpleNamespace(status_code=outcome.status,
                                        text=outcome.body, headers=outcome.headers)
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             log.debug(f"Fingerprint fetch failed for {host}: {e}")
             return TakeoverTestResult(
                 f"Fingerprint: {host}", True, "low",

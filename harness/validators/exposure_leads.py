@@ -222,7 +222,7 @@ def parse_listing(exchange) -> list[ListedEntry]:
         parser = _Anchors()
         try:
             parser.feed(body)
-        except Exception:
+        except Exception:  # boundary: HTMLParser on hostile markup; no leads, never a negative verdict
             return []
         # Resolve as the browser does. If no link then names a child, fall back to
         # the slash form, for a page whose links assume a trailing slash.

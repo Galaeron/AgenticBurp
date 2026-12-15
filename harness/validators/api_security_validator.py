@@ -682,7 +682,7 @@ class ApiSecurityValidator(Validator):
                 evidence=self._build_evidence(tests),
                 raw_output=self._build_raw_output(tests),
             )
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"API security validation error: {e}")
             return ValidationResult(
                 validator=self.get_name(), status="error",
@@ -852,7 +852,7 @@ class ApiSecurityValidator(Validator):
             found = access_matrix.expectation_for(
                 None, urlparse(exchange.url).netloc, getattr(caller, "role", "") or "",
                 shape[0], shape[1], principal_id=str(caller.id))
-        except Exception:
+        except Exception:  # boundary: logged at debug
             log.debug("access-matrix lookup failed", exc_info=True)
             return None
         return found if found and found.get("answer") == "allowed" else None
@@ -978,14 +978,14 @@ class ApiSecurityValidator(Validator):
         except SafetyGateBlocked as e:
             return _incomplete("Mass Assignment Probe", "blocked",
                                f"Write not sent: refused by the safety gate ({e.decision.reason})")
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.debug(f"Mass assignment probe failed: {e}")
             return _incomplete("Mass Assignment Probe", "error",
                                f"Write got no response: {type(e).__name__}: {e}")
 
         try:
             resp_json = response.json()
-        except Exception:
+        except Exception:  # boundary: non-JSON write response: no field comparison
             resp_json = None
 
         field, value = _MASS_ASSIGNMENT_PROBE_FIELD, jsonlib.dumps(submitted)
@@ -1079,14 +1079,14 @@ class ApiSecurityValidator(Validator):
             got = await client.request("GET", url, headers=headers)
         except SafetyGateBlocked as e:
             return None, f"(GET blocked by safety gate: {e.decision.reason})", False
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             log.debug(f"Mass assignment state read failed: {e}")
             return None, f"(GET {url} failed: {type(e).__name__}: {e})", False
         if not 200 <= got.status_code < 300:
             return None, f"(GET {url} -> status {got.status_code})", True
         try:
             return got.json(), "", True
-        except Exception:
+        except Exception:  # boundary: returns a 'no JSON' note; incomplete, not negative
             return None, f"(GET {url} returned no JSON)", True
 
     async def _probe_unbounded_limit(self, exchange: HttpExchange) -> ApiSecurityTestResult | None:
@@ -1123,13 +1123,13 @@ class ApiSecurityValidator(Validator):
                             headers={"User-Agent": self.user_agent})
                     except SafetyGateBlocked as e:
                         small_note = f"refused by the safety gate ({e.decision.reason})"
-                    except Exception as e:
+                    except Exception as e:  # boundary: the note is reported with the probe
                         small_note = f"{type(e).__name__}: {e}"
         except SafetyGateBlocked as e:
             return _incomplete("Unbounded Limit Probe", "blocked",
                                f"{limit_param}={_HUGE_LIMIT} not sent: refused by the safety gate "
                                f"({e.decision.reason})")
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.debug(f"Unbounded limit probe failed: {e}")
             return _incomplete("Unbounded Limit Probe", "error",
                                f"{limit_param}={_HUGE_LIMIT} got no response: {type(e).__name__}: {e}")

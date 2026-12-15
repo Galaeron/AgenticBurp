@@ -128,7 +128,7 @@ def _captured(run_context) -> list[HttpExchange]:
     for item in raw:
         try:
             out.append(item if isinstance(item, HttpExchange) else HttpExchange(**item))
-        except Exception:
+        except (TypeError, ValueError):
             continue
     return out
 

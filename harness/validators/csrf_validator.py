@@ -261,7 +261,7 @@ class CsrfValidator(Validator):
         victim_url = exchange.url
         try:
             readback_url = self.cross_site_readback_url(victim_url)
-        except Exception:
+        except Exception:  # boundary: no readback URL: no PoC, never a negative
             return None
         if not readback_url:
             return None
@@ -284,7 +284,7 @@ class CsrfValidator(Validator):
                 form_fields=fields, readback_url=readback_url,
                 cookie_name=cookie_name, cookie_value=cookie_value,
                 cookie_domain=cookie_domain, same_site=None)
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             log.debug("CSRF cross-site PoC attempt errored: %s", e)
             return None
 

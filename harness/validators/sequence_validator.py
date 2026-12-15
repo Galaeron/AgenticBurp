@@ -408,7 +408,7 @@ class SequenceValidator(Validator):
                     failure = f"write not authorized: {e.decision.reason}"
                 except asyncio.CancelledError:
                     cancelled = True
-                except Exception as e:
+                except Exception as e:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
                     failure = f"write raised {type(e).__name__}"
                 finally:
                     if attempted:
@@ -419,7 +419,7 @@ class SequenceValidator(Validator):
                             except asyncio.CancelledError:
                                 cancelled = True
                                 await task
-                        except Exception as e:
+                        except Exception as e:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
                             failure += f"; restore raised {type(e).__name__}"
         except httpx.HTTPError as e:
             if not attempted:
@@ -443,7 +443,7 @@ class SequenceValidator(Validator):
             run_handoff.mark_restore(current_run_context(), ids, ok=restore_ok,
                                      detail=f"sequence restore {'verified' if restore_ok else 'NOT verified'} "
                                             f"on {path}")
-        except Exception:
+        except Exception:  # boundary: handoff bookkeeping; never decides a result
             pass
         if not restore_ok:
             message = (f"RESTORE FAILED: sequence could not write {path} back to its snapshot and "
