@@ -115,6 +115,17 @@ public class AnalysisModels {
         public OpenRedirectObservation open_redirect;
         public CsrfObservation csrf;
         public SstiObservation ssti;
+        public NoSqlObservation nosql;
+    }
+
+    /** nosql_validation: one operator probe of `parameter`; baseline_status -1 = no captured response. */
+    public static class NoSqlObservation {
+        public String parameter;
+        public String payload;
+        public int baseline_status = -1;
+        public boolean response_received;
+        public Integer status_code;        // null = no response
+        public String response_body = "";  // at most 65536 characters
     }
 
     /** ssti_validation: the probes sent, in order; the arm stops after the first clean evaluation. */

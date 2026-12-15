@@ -298,6 +298,27 @@ class SstiJudgeTests(unittest.TestCase):
         self.assertEqual(judge_ssti_probe(False, True), "rejected")
 
 
+class NoSqlJudgeTests(unittest.TestCase):
+    """NoSqlInjectionLogic's rules (the Python leg had neither), ported."""
+
+    def judge(self, baseline, status, body=""):
+        from harness.validators.nosql_validator import judge_operator_probe
+        return judge_operator_probe(baseline, status, body)
+
+    def test_a_driver_error_signature_is_evidence(self):
+        self.assertEqual(self.judge(200, 500, "MongoError: unknown operator: $ne"), ("error", "mongoerror"))
+        self.assertEqual(self.judge(200, 500, "Internal Server Error"), ("rejected", ""))       # control
+
+    def test_a_denied_request_turned_success_is_a_flip(self):
+        self.assertEqual(self.judge(401, 200)[0], "flip")
+        self.assertEqual(self.judge(200, 200)[0], "rejected")                                    # control
+        self.assertEqual(self.judge(401, 302)[0], "rejected")                                    # control
+
+    def test_no_response_is_not_a_negative(self):
+        self.assertEqual(self.judge(200, None)[0], "no_response")
+        self.assertEqual(self.judge(200, -1)[0], "no_response")
+
+
 class ObservationRouteTests(unittest.TestCase):
     def setUp(self):
         from harness.test_pairing_contract import PairingCallerTests
@@ -555,6 +576,30 @@ class ObservationRouteTests(unittest.TestCase):
         self.assertEqual(body["status"], "invalid")
         self.assertEqual(self._ssti("ssti-5", {}).json()["status"], "rejected")                 # control
         self.assertEqual(self._run("ssti-6", self.SSTI, "SSTI", ssti={"probes": []}).json()["status"], "invalid")
+
+    # -- nosql_validation (evidence-only) ----------------------------------------
+    NOSQL = "nosql_validation"
+
+    def _nosql(self, plan_id, **obs):
+        return self._run(plan_id, self.NOSQL, "NoSQL Injection", nosql={
+            "parameter": "user", "payload": '{"$ne":null}', "baseline_status": 401, "response_received": True,
+            "status_code": 401, **obs})
+
+    def test_a_driver_error_is_recorded_as_supported_evidence(self):
+        body = self._nosql("nosql-1", status_code=500, response_body="E11000 duplicate key error").json()
+        self.assertEqual((body["status"], body["confirmed"]), ("supported", False))
+        self.assertIn("e11000", body["evidence"])
+        self.assertEqual(_runs("nosql-1"), [("supported", 0)])
+
+    def test_an_auth_flip_is_supported(self):
+        self.assertEqual(self._nosql("nosql-2", status_code=200).json()["status"], "supported")
+
+    def test_no_change_is_rejected(self):
+        self.assertEqual(self._nosql("nosql-3").json()["status"], "rejected")
+
+    def test_an_unanswered_nosql_probe_is_inconclusive(self):
+        body = self._nosql("nosql-4", response_received=False, status_code=None).json()
+        self.assertEqual(body["status"], "inconclusive")
 
 
 if __name__ == "__main__":

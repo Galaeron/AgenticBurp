@@ -133,6 +133,17 @@ class SstiObservation(BaseModel):
     probes: list[SstiProbeObservation] = Field(default_factory=list)
 
 
+class NoSqlObservation(BaseModel):
+    """nosql_validation: one probe that set `parameter` to `payload` (a NoSQL
+    operator value). baseline_status: the captured response's (-1 = none)."""
+    parameter: str = Field(default="", max_length=200)
+    payload: str = Field(default="", max_length=200)
+    baseline_status: int = -1
+    response_received: bool = False
+    status_code: Optional[int] = None
+    response_body: str = Field(default="", max_length=65536)
+
+
 class PlaneObservationSubmission(BaseModel):
     """POST /test-plans/{plan_id}/observations: what one Burp-plane run of the
     plan observed. `dispatch_nonce`, `executor` and `source_exchange_hash` are
@@ -148,6 +159,7 @@ class PlaneObservationSubmission(BaseModel):
     open_redirect: Optional[OpenRedirectObservation] = None
     csrf: Optional[CsrfObservation] = None
     ssti: Optional[SstiObservation] = None
+    nosql: Optional[NoSqlObservation] = None
 
 
 @dataclass(frozen=True)
@@ -348,6 +360,29 @@ def _judge_ssti(obs: SstiObservation, plan: dict, can_confirm: bool) -> PlaneVer
                         f"{len(params)} parameter(s).", f"params={', '.join(params)}")
 
 
+def _judge_nosql(obs: NoSqlObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    from harness.validators.nosql_validator import judge_operator_probe
+    status_code = obs.status_code if obs.response_received else None
+    outcome, signature = judge_operator_probe(obs.baseline_status, status_code, obs.response_body)
+    evidence = (f"param={obs.parameter} | payload={obs.payload} | baseline={obs.baseline_status} "
+                f"injected={status_code if status_code is not None else 'none'}")
+    positive = "confirmed" if can_confirm else "supported"
+    if outcome == "no_response":
+        return PlaneVerdict("inconclusive", 0.0, "No response was received for the NoSQL operator-injection probe.",
+                            evidence)
+    if outcome == "error":
+        return PlaneVerdict(positive, 0.85,
+                            f"A NoSQL operator in parameter {obs.parameter!r} produced a database/driver error "
+                            f"(signature {signature!r}): the value reaches a NoSQL query unsanitised.",
+                            f"{evidence} | signature={signature}")
+    if outcome == "flip":
+        return PlaneVerdict(positive, 0.8,
+                            f"A NoSQL operator in parameter {obs.parameter!r} turned a denied request "
+                            f"({obs.baseline_status}) into a success ({status_code}).", evidence)
+    return PlaneVerdict("rejected", 0.65, f"The NoSQL operator in parameter {obs.parameter!r} produced neither a "
+                                          "database error nor a status flip.", evidence)
+
+
 # capability -> (body field, judge(observation, plan row, can_confirm)).
 _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "csp_clickjacking_validation": ("csp_clickjacking", _judge_csp),
@@ -358,6 +393,7 @@ _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "open_redirect_validation": ("open_redirect", _judge_open_redirect),
     "csrf_validation": ("csrf", _judge_csrf),
     "ssti_validation": ("ssti", _judge_ssti),
+    "nosql_validation": ("nosql", _judge_nosql),
 }
 
 # The body field each migrated capability posts (and the Java arm fills).

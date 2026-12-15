@@ -1721,6 +1721,52 @@
         "title": "ModelsInfo",
         "type": "object"
       },
+      "NoSqlObservation": {
+        "description": "nosql_validation: one probe that set `parameter` to `payload` (a NoSQL\noperator value). baseline_status: the captured response's (-1 = none).",
+        "properties": {
+          "baseline_status": {
+            "default": -1,
+            "title": "Baseline Status",
+            "type": "integer"
+          },
+          "parameter": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Parameter",
+            "type": "string"
+          },
+          "payload": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Payload",
+            "type": "string"
+          },
+          "response_body": {
+            "default": "",
+            "maxLength": 65536,
+            "title": "Response Body",
+            "type": "string"
+          },
+          "response_received": {
+            "default": false,
+            "title": "Response Received",
+            "type": "boolean"
+          },
+          "status_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Code"
+          }
+        },
+        "title": "NoSqlObservation",
+        "type": "object"
+      },
       "ObservationAttribution": {
         "description": "Analyst-declared labels for a supplied capture (I02-C). An unverified\noperator assertion, never derived from credentials; an absent field stays\nunknown. Labels that look like credentials are rejected by the store.",
         "properties": {
@@ -2108,6 +2154,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/InfoDisclosureObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "nosql": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NoSqlObservation"
               },
               {
                 "type": "null"

@@ -486,6 +486,22 @@ final class ValidationExecutorSoundnessTest {
         }
     }
 
+    @Test
+    @DisplayName("Item 12: the NoSQL arm posts the operator probe's status and body and judges nothing")
+    void nosqlArmPostsTheProbe() throws Exception {
+        Run run = execute("nosql_validation", request("GET", "/login", "", Map.of(), Map.of("user", "bob")),
+                Reply.of(401, "denied"), r -> Reply.of(500, "MongoError: unknown operator"));
+        assertNull(run.submission(), "no Java verdict is submitted");
+        assertEquals(1, run.sent().size(), describe(run));
+        var o = run.observation().nosql;
+        assertEquals("user", o.parameter);
+        assertEquals("{\"$ne\":null}", o.payload);
+        assertEquals(401, o.baseline_status);
+        assertTrue(o.response_received);
+        assertEquals(Integer.valueOf(500), o.status_code);
+        assertEquals("MongoError: unknown operator", o.response_body);
+    }
+
     private static String describe(Run run) {
         return run.sent().stream().map(r -> r.method() + " " + r.path()).toList().toString();
     }

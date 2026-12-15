@@ -14,7 +14,6 @@ import com.harness.llm.logic.CommandInjectionTimingLogic;
 import com.harness.llm.logic.CorsMisconfigLogic;
 import com.harness.llm.logic.CsrfForgery;
 import com.harness.llm.logic.DeserializationFormatLogic;
-import com.harness.llm.logic.NoSqlInjectionLogic;
 import com.harness.llm.logic.OAuthFlowLogic;
 import com.harness.llm.logic.RequestSmugglingLogic;
 import com.harness.llm.logic.SqlInjectionLogic;
@@ -44,6 +43,7 @@ import com.harness.llm.model.AnalysisModels.HeaderInjectionObservation;
 import com.harness.llm.model.AnalysisModels.OpenRedirectObservation;
 import com.harness.llm.model.AnalysisModels.CsrfObservation;
 import com.harness.llm.model.AnalysisModels.CsrfReadBackObservation;
+import com.harness.llm.model.AnalysisModels.NoSqlObservation;
 import com.harness.llm.model.AnalysisModels.SstiObservation;
 import com.harness.llm.model.AnalysisModels.SstiProbeObservation;
 import com.harness.llm.model.AnalysisModels.WebCachePoisoningObservation;
@@ -1183,9 +1183,10 @@ public final class ValidationExecutor {
     }
 
     // nosql_validation -- inject a NoSQL operator value into a candidate
-    // parameter and check for a driver error or an auth/logic flip. See
-    // NoSqlInjectionLogic.
+    // parameter and post the response; the harness looks for a driver error
+    // or an auth/logic flip (item 12).
     private static final String NOSQL_PAYLOAD = "{\"$ne\":null}";
+    private static final int NOSQL_BODY_LIMIT = 65536;
 
     private void nosqlInjection(TestPlan plan, HttpRequestResponse source) {
         HttpRequest req = source.request();
@@ -1200,12 +1201,19 @@ public final class ValidationExecutor {
                     "No non-cookie parameter was available for nosql_validation to inject an operator into.", "");
             return;
         }
-        int baseline = status(source);
         var rr = send(plan, req.withParameter(HttpParameter.parameter(target.name(), NOSQL_PAYLOAD, target.type())));
         var resp = rr.response();
-        String injBody = resp == null ? null : resp.bodyToString();
-        NoSqlInjectionLogic.Evidence ev = NoSqlInjectionLogic.evaluate(baseline, status(rr), injBody);
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        NoSqlObservation o = new NoSqlObservation();
+        o.parameter = target.name();
+        o.payload = NOSQL_PAYLOAD;
+        o.baseline_status = status(source);
+        o.response_received = resp != null;
+        o.status_code = resp == null ? null : (int) resp.statusCode();
+        String body = resp == null ? "" : resp.bodyToString();
+        o.response_body = body.length() > NOSQL_BODY_LIMIT ? body.substring(0, NOSQL_BODY_LIMIT) : body;
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.nosql = o;
+        observe(plan, source, obs);
     }
 
     // oauth_flow_validation -- tamper redirect_uri to an attacker host and check
