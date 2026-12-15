@@ -197,7 +197,9 @@ class ExecutionRegistryTests(_RunCase, unittest.TestCase):
         self.assertTrue(second.summary.endswith("injectable"))
         self.assertEqual((second.baseline_artifact_id, second.attack_artifact_id,
                           second.control_artifact_ids), ("", "", ()))
-        self.assertEqual(second.status, first.status)
+        # Batch H: the copy is not case-b's proof, so its confirmed status becomes
+        # inconclusive with its flag (status and flag never disagree).
+        self.assertEqual((first.status, second.status), ("confirmed", "inconclusive"))
         # The original is untouched and still names its exchanges.
         self.assertEqual((first.baseline_artifact_id, first.attack_artifact_id,
                           first.control_artifact_ids), ("art-b", "art-a", ("art-c",)))
@@ -211,7 +213,7 @@ class ExecutionRegistryTests(_RunCase, unittest.TestCase):
             await _run(registry, validator, _ex("http://127.0.0.1/a?q=1"), "case-a")
             return await _run(registry, validator, _ex("http://127.0.0.1/a?q=2"), "case-b")
         copy = asyncio.run(go())
-        self.assertEqual(copy.status, "confirmed")
+        self.assertEqual(copy.status, "inconclusive")  # batch H: was "confirmed" with confirmed=False
         self.assertFalse(copy.confirmed)
         # Nothing was sent for case-b; the proof is named, not counted.
         self.assertEqual((copy.sent_count, copy.covered_by), (0, "case-a"))
@@ -381,7 +383,10 @@ class ExecutionRegistryTests(_RunCase, unittest.TestCase):
                     return await _run(registry, validator, _ex("http://127.0.0.1/a?q=2"), "case-b")
                 copy = asyncio.run(go())
                 self.assertEqual(len(validator.calls), 1)
-                self.assertEqual((copy.status, copy.confirmed), (status, False))
+                # Batch H: a covered confirmed copy reads inconclusive, never
+                # status "confirmed" with confirmed=False.
+                expected = "inconclusive" if status == "confirmed" else status
+                self.assertEqual((copy.status, copy.confirmed), (expected, False))
 
     def test_an_exception_reaches_the_waiter_and_is_not_stored(self):
         registry = ExecutionRegistry()

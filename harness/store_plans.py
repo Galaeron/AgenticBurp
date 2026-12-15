@@ -199,7 +199,11 @@ def _submission_content_refusal(row, submission: ValidationSubmission) -> str:
         return "executor_mismatch"
     if submission.confirmed and not _store.capability_can_confirm(row[2]):
         return "capability_cannot_confirm"
-    if submission.confirmed and submission.status != "confirmed":
+    # Batch H: the flag must agree with the status, both ways -- a stored
+    # status "confirmed" with confirmed=0 read as confirmed in test_plans and as
+    # not confirmed in the coverage-by-category report.
+    from harness.evidence import status_confirms
+    if bool(submission.confirmed) != status_confirms(submission.status):
         return "confirmed_status_invalid"
     return ""
 

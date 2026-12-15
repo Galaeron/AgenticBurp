@@ -54,6 +54,35 @@ def _short(*parts: object) -> str:
     return hashlib.sha256(joined.encode("utf-8")).hexdigest()[:16]
 
 
+# --------------------------------------------------------------------------- #
+# Batch H (refactor item 2): the one rule for "confirmed".
+#
+# The source of truth for an attempt is its `Verdict` (below), built from the
+# validator's `status` word. Every other "confirmed" is derived from these two,
+# read-only, never set on its own:
+#   - ValidationResult.confirmed / ValidationReport.confirmed: status_confirms(status)
+#     (validators/base.py, models.py refuse a contradicting flag);
+#   - ProofRecord.confirmed: verdict.confirms;
+#   - identity_compare.Evidence.confirmed (the Burp plane's verdict vocabulary):
+#     verdict_of_plane(verdict).confirms;
+#   - a plane submission's confirmed flag must agree with its status
+#     (store_plans refuses either contradiction);
+#   - Finding.confirmed is set only when a confirming proof is persisted
+#     (orchestrator_confirm), and the lifecycle state, triage maturity, SARIF level
+#     and coverage cell status are computed from it (confirmation_gate,
+#     sarif_adapter, coverage_tracker_*).
+# --------------------------------------------------------------------------- #
+CONFIRMED_STATUS = "confirmed"
+
+
+def status_confirms(status: str | None) -> bool:
+    """True only for the validator status word "confirmed" (any case/spacing).
+
+    "supported", "observed", "not_confirmed", "safe", "skipped", "error",
+    "inconclusive" and "blocked" never confirm."""
+    return (status or "").strip().lower() == CONFIRMED_STATUS
+
+
 class Verdict(str, Enum):
     """The outcome of one confirmation attempt, honest about execution.
 
@@ -76,8 +105,8 @@ class Verdict(str, Enum):
         negative -- a failed leg is not evidence that the boundary held."""
         if blocked:
             return cls.BLOCKED
-        s = (status or "").lower()
-        if confirmed and s == "confirmed":
+        s = (status or "").strip().lower()
+        if confirmed and status_confirms(s):
             return cls.CONFIRMED
         if s == "error":
             return cls.ERROR
@@ -85,6 +114,11 @@ class Verdict(str, Enum):
             return cls.CONTROLLED_NEGATIVE if controlled and executed else cls.INCONCLUSIVE
         # "skipped", "", or anything else without a real verdict.
         return cls.INCONCLUSIVE
+
+    @property
+    def confirms(self) -> bool:
+        """The derived `confirmed` flag of this verdict."""
+        return self is Verdict.CONFIRMED
 
     def rank(self) -> int:
         """Strength ordering for best-proof selection (higher = stronger)."""
@@ -95,6 +129,16 @@ class Verdict(str, Enum):
             Verdict.BLOCKED: 1,
             Verdict.ERROR: 0,
         }[self]
+
+
+def verdict_of_plane(plane_verdict: str | None) -> Verdict:
+    """The proof Verdict of a Burp-plane / identity_compare verdict word
+    (CONFIRMED / SUPPORTED / REJECTED / INCONCLUSIVE / INVALID, any case).
+
+    Only CONFIRMED confirms. A plane REJECTED is not a controlled negative by
+    itself: that needs the executed control artifacts a ProofRecord checks, so
+    every non-confirming plane word is INCONCLUSIVE here."""
+    return (Verdict.CONFIRMED if status_confirms(plane_verdict) else Verdict.INCONCLUSIVE)
 
 
 # Verdicts that assert a leg actually executed its comparison. Constructing one of
@@ -269,7 +313,7 @@ class ProofRecord:
 
     @property
     def confirmed(self) -> bool:
-        return self.verdict == Verdict.CONFIRMED
+        return self.verdict.confirms
 
     @classmethod
     def from_validation_result(cls, *, case: TestCaseRef, validator: str, status: str,
@@ -301,7 +345,7 @@ class ProofRecord:
         # Confirmed legacy results are retained rather than downgraded merely because
         # the old validator could not emit the new execution/artifact contract.
         record_executed = explicit_execution or (
-            not blocked and confirmed and (status or "").lower() == "confirmed"
+            not blocked and confirmed and status_confirms(status)
         )
         legacy = not has_artifacts
         if legacy:
