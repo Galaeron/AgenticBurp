@@ -650,6 +650,161 @@
         "title": "CspClickjackingObservation",
         "type": "object"
       },
+      "CsrfObservation": {
+        "description": "csrf_validation: the forged request (token removed or invalidated, headers\na cross-site page cannot send removed, a foreign Origin, cookie kept), the\nno-cookie control and the read-back. A status of -1 = not sent.",
+        "properties": {
+          "anonymous_status": {
+            "default": -1,
+            "title": "Anonymous Status",
+            "type": "integer"
+          },
+          "content_type": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Type"
+          },
+          "cookie_auth_present": {
+            "default": false,
+            "title": "Cookie Auth Present",
+            "type": "boolean"
+          },
+          "cross_site_headers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Cross Site Headers",
+            "type": "array"
+          },
+          "forged_status": {
+            "default": -1,
+            "title": "Forged Status",
+            "type": "integer"
+          },
+          "marked_field": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Marked Field"
+          },
+          "method": {
+            "default": "",
+            "maxLength": 16,
+            "title": "Method",
+            "type": "string"
+          },
+          "original_status": {
+            "default": -1,
+            "title": "Original Status",
+            "type": "integer"
+          },
+          "read_back": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CsrfReadBackObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "read_back_note": {
+            "default": "",
+            "maxLength": 1000,
+            "title": "Read Back Note",
+            "type": "string"
+          },
+          "removed_headers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Removed Headers",
+            "type": "array"
+          },
+          "set_cookies": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Set Cookies",
+            "type": "array"
+          },
+          "text_plain_status": {
+            "default": -1,
+            "title": "Text Plain Status",
+            "type": "integer"
+          },
+          "token_carriers": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Token Carriers",
+            "type": "array"
+          }
+        },
+        "title": "CsrfObservation",
+        "type": "object"
+      },
+      "CsrfReadBackObservation": {
+        "description": "The page showing the state, read before the forged request and twice after;\n*_has_marker: whether that read's body carried the change marker.",
+        "properties": {
+          "after_has_marker": {
+            "default": false,
+            "title": "After Has Marker",
+            "type": "boolean"
+          },
+          "after_status": {
+            "default": -1,
+            "title": "After Status",
+            "type": "integer"
+          },
+          "again_has_marker": {
+            "default": false,
+            "title": "Again Has Marker",
+            "type": "boolean"
+          },
+          "again_status": {
+            "default": -1,
+            "title": "Again Status",
+            "type": "integer"
+          },
+          "before_has_marker": {
+            "default": false,
+            "title": "Before Has Marker",
+            "type": "boolean"
+          },
+          "before_status": {
+            "default": -1,
+            "title": "Before Status",
+            "type": "integer"
+          },
+          "field": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Field",
+            "type": "string"
+          },
+          "target": {
+            "default": "",
+            "maxLength": 2048,
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "title": "CsrfReadBackObservation",
+        "type": "object"
+      },
       "DeclarationsRequest": {
         "properties": {
           "base_url": {
@@ -1761,6 +1916,53 @@
         "title": "ObservationVerdict",
         "type": "object"
       },
+      "OpenRedirectObservation": {
+        "description": "open_redirect_validation: one probe that set `parameter` to `injected_url`\n(an off-origin URL), sent without following redirects.",
+        "properties": {
+          "injected_url": {
+            "default": "",
+            "maxLength": 2048,
+            "title": "Injected Url",
+            "type": "string"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "maxLength": 8192,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "parameter": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Parameter",
+            "type": "string"
+          },
+          "response_received": {
+            "default": false,
+            "title": "Response Received",
+            "type": "boolean"
+          },
+          "status_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Code"
+          }
+        },
+        "title": "OpenRedirectObservation",
+        "type": "object"
+      },
       "PlanAllocationRequest": {
         "properties": {
           "avg_agents_per_round": {
@@ -1870,6 +2072,16 @@
               }
             ]
           },
+          "csrf": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CsrfObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "dispatch_nonce": {
             "default": "",
             "maxLength": 128,
@@ -1896,6 +2108,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/InfoDisclosureObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "open_redirect": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OpenRedirectObservation"
               },
               {
                 "type": "null"

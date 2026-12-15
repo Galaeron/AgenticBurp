@@ -112,6 +112,46 @@ public class AnalysisModels {
         public CryptoTransportObservation crypto_transport;
         public WebCachePoisoningObservation web_cache_poisoning;
         public HeaderInjectionObservation header_injection;
+        public OpenRedirectObservation open_redirect;
+        public CsrfObservation csrf;
+    }
+
+    /** csrf_validation: the forged request, the no-cookie control and the read-back; -1 = not sent. */
+    public static class CsrfObservation {
+        public String method;
+        public String content_type;
+        public boolean cookie_auth_present;
+        public List<String> token_carriers = new java.util.ArrayList<>();
+        public List<String> removed_headers = new java.util.ArrayList<>();
+        public List<String> cross_site_headers = new java.util.ArrayList<>();
+        public List<String> set_cookies = new java.util.ArrayList<>();
+        public int original_status = -1;
+        public int text_plain_status = -1;
+        public int forged_status = -1;
+        public int anonymous_status = -1;
+        public String marked_field;
+        public CsrfReadBackObservation read_back;
+        public String read_back_note = "";
+    }
+
+    /** The page showing the state, read before the forged request and twice after. */
+    public static class CsrfReadBackObservation {
+        public String target;
+        public String field;
+        public int before_status = -1;
+        public boolean before_has_marker;
+        public int after_status = -1;
+        public boolean after_has_marker;
+        public int again_status = -1;
+        public boolean again_has_marker;
+
+    /** open_redirect_validation: one off-origin URL probe of `parameter`, redirects not followed. */
+    public static class OpenRedirectObservation {
+        public String parameter;
+        public String injected_url;
+        public boolean response_received;
+        public Integer status_code; // null = no response
+        public String location;     // null = absent
     }
 
     /** header_injection_validation: one CRLF probe of `parameter` with a marker header. */

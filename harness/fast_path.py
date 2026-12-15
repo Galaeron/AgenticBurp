@@ -694,7 +694,7 @@ def _has_negative_money_or_quantity_field(text: str) -> bool:
 # possible at all is that the request both (a) changes state and (b) is
 # authenticated via a cookie the browser attaches automatically (bearer/
 # API-key auth isn't cookie-based and isn't in CSRF's threat model --
-# see the Burp extension's CsrfLogic, which scopes itself the same way).
+# see the Burp extension's CsrfForgery, which scopes itself the same way).
 _STATE_CHANGING_METHODS = {'POST', 'PUT', 'DELETE', 'PATCH'}
 
 

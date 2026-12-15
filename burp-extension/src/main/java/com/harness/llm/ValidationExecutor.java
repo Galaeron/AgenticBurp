@@ -12,7 +12,7 @@ import burp.api.montoya.http.message.params.HttpParameterType;
 import burp.api.montoya.http.message.requests.HttpRequest;
 import com.harness.llm.logic.CommandInjectionTimingLogic;
 import com.harness.llm.logic.CorsMisconfigLogic;
-import com.harness.llm.logic.CsrfLogic;
+import com.harness.llm.logic.CsrfForgery;
 import com.harness.llm.logic.DeserializationFormatLogic;
 import com.harness.llm.logic.NoSqlInjectionLogic;
 import com.harness.llm.logic.OAuthFlowLogic;
@@ -27,7 +27,6 @@ import com.harness.llm.logic.IdentityCompareLogic;
 import com.harness.llm.logic.IdentityLabelResolver;
 import com.harness.llm.logic.JwtForgeryLogic;
 import com.harness.llm.logic.MassAssignmentLogic;
-import com.harness.llm.logic.OpenRedirectLogic;
 import com.harness.llm.logic.PlanePolicy;
 import com.harness.llm.logic.PoolCandidateResolver;
 import com.harness.llm.logic.RaceConditionLogic;
@@ -43,6 +42,9 @@ import com.harness.llm.model.AnalysisModels.ValidationSubmission;
 import com.harness.llm.model.AnalysisModels.CryptoTransportObservation;
 import com.harness.llm.model.AnalysisModels.CspClickjackingObservation;
 import com.harness.llm.model.AnalysisModels.HeaderInjectionObservation;
+import com.harness.llm.model.AnalysisModels.OpenRedirectObservation;
+import com.harness.llm.model.AnalysisModels.CsrfObservation;
+import com.harness.llm.model.AnalysisModels.CsrfReadBackObservation;
 import com.harness.llm.model.AnalysisModels.WebCachePoisoningObservation;
 import com.harness.llm.model.AnalysisModels.InfoDisclosureObservation;
 import com.harness.llm.model.AnalysisModels.ObservationSubmission;
@@ -912,7 +914,7 @@ public final class ValidationExecutor {
     // open_redirect_validation -- reuses SsrfCallbackLogic's URL/redirect
     // -shaped parameter name heuristic (SSRF and open redirect target
     // near-identically-named parameters) rather than duplicating it.
-    // See OpenRedirectLogic.
+    // The harness judges the observation (item 12).
     // ---------------------------------------------------------------
     private static final String OPEN_REDIRECT_PROBE_URL = "https://harness-redirect-probe.example/proof";
 
@@ -930,13 +932,15 @@ public final class ValidationExecutor {
         }
         var rr = send(plan, req.withParameter(HttpParameter.parameter(target.name(), OPEN_REDIRECT_PROBE_URL, target.type())));
         var resp = rr.response();
-        if (resp == null) {
-            statusFor(plan, source, "inconclusive", 0, false, "No response was received for the open redirect probe request.", "");
-            return;
-        }
-        String location = resp.headerValue("Location");
-        OpenRedirectLogic.Evidence ev = OpenRedirectLogic.evaluate(OPEN_REDIRECT_PROBE_URL, resp.statusCode(), location, target.name());
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        OpenRedirectObservation o = new OpenRedirectObservation();
+        o.parameter = target.name();
+        o.injected_url = OPEN_REDIRECT_PROBE_URL;
+        o.response_received = resp != null;
+        o.status_code = resp == null ? null : (int) resp.statusCode();
+        o.location = resp == null ? null : resp.headerValue("Location");
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.open_redirect = o;
+        observe(plan, source, obs);
     }
 
     // ---------------------------------------------------------------
@@ -1527,7 +1531,7 @@ public final class ValidationExecutor {
     // no header such a page cannot set), a no-cookie control, and reads
     // the state back to see whether the forged request changed it; if
     // no token is found, reports the passive signal without an extra
-    // request. See CsrfLogic for the full scope note (this only
+    // request. See CsrfForgery for the scope note (this only
     // evaluates classic cookie-based session CSRF).
     // ---------------------------------------------------------------
     private static final String CSRF_INVALIDATED_TOKEN = "invalidated-by-harness";
@@ -1548,8 +1552,8 @@ public final class ValidationExecutor {
         List<String> tokenCarriers = new ArrayList<>();
         Set<String> removedHeaders = new LinkedHashSet<>();
         for (HttpHeader h : req.headers()) {
-            if (CsrfLogic.looksLikeCsrfTokenName(h.name())) tokenCarriers.add("header " + h.name());
-            if (!CsrfLogic.isCrossSiteSendableHeader(h.name()) && removedHeaders.add(h.name().toLowerCase(Locale.ROOT))) {
+            if (CsrfForgery.looksLikeCsrfTokenName(h.name())) tokenCarriers.add("header " + h.name());
+            if (!CsrfForgery.isCrossSiteSendableHeader(h.name()) && removedHeaders.add(h.name().toLowerCase(Locale.ROOT))) {
                 forged = forged.withRemovedHeader(h.name());
             }
         }
@@ -1558,7 +1562,7 @@ public final class ValidationExecutor {
         // page's (RV-Q item Q1): a server that checks them refuses the attack.
         boolean capturedFetchMetadata = req.headers().stream()
                 .anyMatch(h -> h.name().toLowerCase(Locale.ROOT).startsWith("sec-fetch-"));
-        Map<String, String> crossSite = CsrfLogic.crossSiteBrowserHeaders(req.url(), capturedFetchMetadata);
+        Map<String, String> crossSite = CsrfForgery.crossSiteBrowserHeaders(req.url(), capturedFetchMetadata);
         List<String> sentAs = new ArrayList<>();
         for (Map.Entry<String, String> h : crossSite.entrySet()) {
             forged = forged.withRemovedHeader(h.getKey());
@@ -1570,28 +1574,34 @@ public final class ValidationExecutor {
         HttpParameter markable = null;
         for (var p : req.parameters()) {
             if (p.type() == HttpParameterType.COOKIE) continue;
-            if (CsrfLogic.looksLikeCsrfTokenName(p.name())) {
+            if (CsrfForgery.looksLikeCsrfTokenName(p.name())) {
                 forged = forged.withParameter(HttpParameter.parameter(p.name(), CSRF_INVALIDATED_TOKEN, p.type()));
                 tokenCarriers.add(p.type().name().toLowerCase(Locale.ROOT) + " parameter " + p.name());
-            } else if (markable == null && CsrfLogic.isMarkableField(p.name(), p.value())) {
+            } else if (markable == null && CsrfForgery.isMarkableField(p.name(), p.value())) {
                 markable = p;
             }
         }
         boolean tokenFound = !tokenCarriers.isEmpty();
         // A form sends only POST with a form enctype; any other request reaches
         // the target from a foreign page only after a CORS preflight (RV-Q item
-        // Q2), so it is at most SUPPORTED -- unless the same body sent as
-        // text/plain, which a no-cors fetch() can send, is accepted.
+        // Q2) -- unless the same body sent as text/plain, which a no-cors
+        // fetch() can send, is accepted. The harness judges which applies.
         String contentType = reqHeader(req, "Content-Type");
-        String preflight = CsrfLogic.preflightReason(req.method(), contentType);
-        boolean textPlainFirst = CsrfLogic.canSendAsTextPlain(req.method(), contentType);
-        String variantNote = null;
-        int originalStatus = status(source);
-        int forgedStatus = -1;
-        int anonymousStatus = -1;
-        CsrfLogic.ReadBack readBack = CsrfLogic.ReadBack.notRun("the forged request was not sent or not answered with a 2xx");
-        if (tokenFound && cookieAuthPresent && !CsrfLogic.isSafeMethod(req.method())
-                && CsrfLogic.isSuccess(originalStatus)) {
+        boolean textPlainFirst = CsrfForgery.canSendAsTextPlain(req.method(), contentType);
+        CsrfObservation o = new CsrfObservation();
+        o.method = req.method();
+        o.content_type = contentType;
+        o.cookie_auth_present = cookieAuthPresent;
+        o.token_carriers = tokenCarriers;
+        o.removed_headers = new ArrayList<>(removedHeaders);
+        o.cross_site_headers = sentAs;
+        o.set_cookies = source.response() == null ? List.of()
+                : source.response().headers().stream().filter(h -> h.name().equalsIgnoreCase("Set-Cookie"))
+                        .map(HttpHeader::value).toList();
+        o.original_status = status(source);
+        o.read_back_note = "the forged request was not sent or not answered with a 2xx";
+        if (tokenFound && cookieAuthPresent && !CsrfForgery.isSafeMethod(req.method())
+                && CsrfForgery.isSuccess(o.original_status)) {
             // A 2xx is not a state change (RV-J residual N1): the forged
             // request appends a unique marker to one submitted field, and the
             // page that shows that state is read once before it and twice after.
@@ -1599,65 +1609,66 @@ public final class ValidationExecutor {
             String readTarget = null;
             HttpRequestResponse before = null;
             if (markable != null) {
-                marker = CsrfLogic.newChangeMarker(java.util.concurrent.ThreadLocalRandom.current());
+                marker = CsrfForgery.newChangeMarker(java.util.concurrent.ThreadLocalRandom.current());
                 forged = forged.withParameter(HttpParameter.parameter(markable.name(), markable.value() + marker, markable.type()));
+                o.marked_field = markable.name();
                 for (String candidate : csrfReadTargets(req)) {
                     before = send(plan, readRequest(req, candidate));
-                    if (CsrfLogic.isSuccess(status(before))) { readTarget = candidate; break; }
+                    if (CsrfForgery.isSuccess(status(before))) { readTarget = candidate; break; }
                 }
             }
             HttpRequest asCaptured = forged;
             if (textPlainFirst) {
-                for (Map.Entry<String, String> h : CsrfLogic.textPlainFetchHeaders(crossSite).entrySet()) {
+                for (Map.Entry<String, String> h : CsrfForgery.textPlainFetchHeaders(crossSite).entrySet()) {
                     forged = forged.withRemovedHeader(h.getKey()).withAddedHeader(h.getKey(), h.getValue());
                 }
             }
-            forgedStatus = status(send(plan, forged));
+            o.forged_status = status(send(plan, forged));
             boolean preflighted = false;
-            if (textPlainFirst && CsrfLogic.isSuccess(forgedStatus)) {
-                preflight = null;
-                variantNote = "the body was sent as text/plain (" + String.join(", ", CsrfLogic.textPlainFetchHeaders(crossSite).values())
-                        + "), as a cross-site no-cors fetch() can send it";
-            } else if (textPlainFirst) {
-                // Refused as text/plain: send it as captured. That can only be
-                // SUPPORTED, so its effect is not read back, which keeps the
-                // probe within six requests.
-                variantNote = "the body sent as text/plain was refused (status " + forgedStatus
-                        + "), so it was sent as captured (Content-Type " + contentType + ")";
-                forged = asCaptured;
-                forgedStatus = status(send(plan, forged));
-                preflighted = true;
+            if (textPlainFirst) {
+                o.text_plain_status = o.forged_status;
+                if (!CsrfForgery.isSuccess(o.forged_status)) {
+                    // Refused as text/plain: send it as captured. That can only be
+                    // SUPPORTED, so its effect is not read back, which keeps the
+                    // probe within six requests.
+                    forged = asCaptured;
+                    o.forged_status = status(send(plan, forged));
+                    preflighted = true;
+                }
             }
-            if (CsrfLogic.isSuccess(forgedStatus)) {
+            if (CsrfForgery.isSuccess(o.forged_status)) {
                 if (preflighted && readTarget != null) {
-                    readBack = CsrfLogic.ReadBack.notRun("only the request as captured, which needs a CORS preflight, succeeded");
+                    o.read_back_note = "only the request as captured, which needs a CORS preflight, succeeded";
                 } else if (readTarget != null) {
                     var after = send(plan, readRequest(req, readTarget));
                     var again = send(plan, readRequest(req, readTarget));
-                    readBack = CsrfLogic.readBack(readTarget, markable.name(), marker,
-                            status(before), responseBody(before), status(after), responseBody(after),
-                            status(again), responseBody(again));
+                    CsrfReadBackObservation rb = new CsrfReadBackObservation();
+                    rb.target = readTarget;
+                    rb.field = markable.name();
+                    rb.before_status = status(before);
+                    rb.before_has_marker = carries(responseBody(before), marker);
+                    rb.after_status = status(after);
+                    rb.after_has_marker = carries(responseBody(after), marker);
+                    rb.again_status = status(again);
+                    rb.again_has_marker = carries(responseBody(again), marker);
+                    o.read_back = rb;
                 } else {
-                    readBack = CsrfLogic.ReadBack.notRun(markable == null
+                    o.read_back_note = markable == null
                             ? "no submitted field could carry a change marker"
-                            : "no page showing the state could be read (tried " + String.join(", ", csrfReadTargets(req)) + ")");
+                            : "no page showing the state could be read (tried " + String.join(", ", csrfReadTargets(req)) + ")";
                 }
                 // Control: the same request without the cookie either. If it
                 // also succeeds, the action is not gated on the session.
-                anonymousStatus = status(send(plan, forged.withRemovedHeader("Cookie")));
+                o.anonymous_status = status(send(plan, forged.withRemovedHeader("Cookie")));
             }
         }
-        CsrfLogic.Evidence ev = CsrfLogic.evaluate(req.method(), cookieAuthPresent, tokenFound,
-                originalStatus, forgedStatus, anonymousStatus, readBack, preflight);
-        String probe = "token carriers: " + (tokenCarriers.isEmpty() ? "none" : String.join(", ", tokenCarriers))
-                + " | removed (a cross-site page cannot send them): "
-                + (removedHeaders.isEmpty() ? "none" : String.join(", ", removedHeaders))
-                + " | sent as a cross-site form from " + crossSite.get("Origin") + ": " + String.join(", ", sentAs)
-                + ", no Referer"
-                + (variantNote == null ? "" : " | " + variantNote)
-                + (markable == null ? "" : " | change marker appended to field '" + markable.name() + "'");
-        String detail = ev.detail() == null || ev.detail().isEmpty() ? probe : ev.detail() + " | " + probe;
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), detail);
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.csrf = o;
+        observe(plan, source, obs);
+    }
+
+    private static boolean carries(String body, String marker) {
+        return body != null && marker != null && !marker.isEmpty() && body.contains(marker);
     }
 
     /**

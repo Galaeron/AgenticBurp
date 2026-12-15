@@ -14,6 +14,7 @@ import burp.api.montoya.internal.ObjectFactoryLocator;
 import burp.api.montoya.logging.Logging;
 import com.harness.llm.logic.PlanePolicy;
 import com.harness.llm.model.AnalysisModels.TestPlan;
+import com.harness.llm.model.AnalysisModels.CsrfObservation;
 import com.harness.llm.model.AnalysisModels.ObservationSubmission;
 import com.harness.llm.model.AnalysisModels.ObservationVerdict;
 import com.harness.llm.model.AnalysisModels.ValidationSubmission;
@@ -80,6 +81,24 @@ final class FakeMontoya {
                String outcomeDetail, List<HttpRequest> sent, int submissions) {
         boolean confirmed() { return submission.confirmed; }
         String status() { return submission != null ? submission.status : outcome.toLowerCase(Locale.ROOT); }
+    }
+
+    /** csrf_validation's posted observation (item 12: the harness judges it). */
+    static CsrfObservation csrfObs(Run run) {
+        if (run.observation() == null || run.observation().csrf == null) throw new AssertionError("no csrf observation posted");
+        return run.observation().csrf;
+    }
+
+    /** Whether the CSRF probe observed what csrf_validator.judge_csrf_probe confirms, before its
+     * preflight cap: the forged request answered 2xx, the no-cookie control refused with a 4xx,
+     * and the marker absent before the forged request and read back twice after it. */
+    static boolean csrfChangeShown(Run run) {
+        CsrfObservation o = csrfObs(run);
+        var rb = o.read_back;
+        return o.forged_status >= 200 && o.forged_status < 300 && o.anonymous_status >= 400 && o.anonymous_status < 500
+                && rb != null && rb.before_status >= 200 && rb.before_status < 300 && !rb.before_has_marker
+                && rb.after_status >= 200 && rb.after_status < 300 && rb.after_has_marker
+                && rb.again_status >= 200 && rb.again_status < 300 && rb.again_has_marker;
     }
 
     @SuppressWarnings("unchecked")

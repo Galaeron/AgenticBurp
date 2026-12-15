@@ -19,6 +19,8 @@ import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import static com.harness.llm.FakeMontoya.csrfChangeShown;
+import static com.harness.llm.FakeMontoya.csrfObs;
 import static com.harness.llm.FakeMontoya.execute;
 import static com.harness.llm.FakeMontoya.headerOf;
 import static com.harness.llm.FakeMontoya.headers;
@@ -100,8 +102,8 @@ final class ValidationExecutorResidualsTest {
             return profileServer(name, ValidationExecutorResidualsTest::hasSession, Reply.of(403, "login required")).apply(r);
         };
         Run run = execute("csrf_validation", profileUpdate(Map.of()), Reply.of(200, "{\"saved\":true}"), server);
-        assertFalse(run.confirmed(), "200 error page: " + run.status() + " " + run.submission().summary);
-        assertEquals("supported", run.status(), "still a lead: token-less request answered 2xx; sent " + describe(run));
+        assertFalse(csrfChangeShown(run), "200 error page: " + describe(run));
+        assertEquals(200, csrfObs(run).forged_status, "still a lead: token-less request answered 2xx; sent " + describe(run));
         assertEquals("Alice", name.get(), "nothing was stored");
     }
 
@@ -122,9 +124,10 @@ final class ValidationExecutorResidualsTest {
             return profileServer(name, ValidationExecutorResidualsTest::hasSession, Reply.of(403, "login required")).apply(r);
         };
         Run run = execute("csrf_validation", profileUpdate(Map.of()), Reply.of(200, "{\"saved\":true}"), server);
-        assertFalse(run.confirmed(), "flashed input: " + run.status() + " " + run.submission().summary);
-        assertTrue(run.submission().evidence.contains("again status=200 (marker absent)"),
-                "the second read is what tells flash from storage: " + run.submission().evidence);
+        assertFalse(csrfChangeShown(run), "flashed input: " + describe(run));
+        var rb = csrfObs(run).read_back;
+        assertTrue(rb.after_has_marker && rb.again_status == 200 && !rb.again_has_marker,
+                "the second read is what tells flash from storage: " + describe(run));
     }
 
     @Test
@@ -135,8 +138,9 @@ final class ValidationExecutorResidualsTest {
                         Map.of("item", "42", "qty", "2", "csrf_token", "real")),
                 Reply.of(200, "{\"ok\":true}"),
                 r -> hasSession(r) ? Reply.of(200, "{\"ok\":true}") : Reply.of(403, "login required"));
-        assertFalse(run.confirmed(), "no read-back: " + run.status() + " " + run.submission().summary);
-        assertEquals("supported", run.status());
+        assertNull(csrfObs(run).read_back, "no field can carry a marker: " + describe(run));
+        assertEquals(200, csrfObs(run).forged_status);
+        assertEquals(403, csrfObs(run).anonymous_status);
     }
 
     @Test
@@ -145,7 +149,8 @@ final class ValidationExecutorResidualsTest {
         AtomicReference<String> name = new AtomicReference<>("Alice");
         Run run = execute("csrf_validation", profileUpdate(Map.of()), Reply.of(200, "{\"saved\":true}"),
                 profileServer(name, ValidationExecutorResidualsTest::hasSession, Reply.of(403, "login required")));
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary + " | " + run.submission().evidence);
+        assertTrue(csrfChangeShown(run), describe(run));
+        assertNull(run.submission(), "no Java verdict is submitted");
         assertEquals("GET /profile; POST /profile/update; GET /profile; GET /profile; POST /profile/update; ", describe(run),
                 "read before, forged write, two reads after, then the no-cookie control");
         HttpRequest forged = posts(run).get(0);
@@ -164,8 +169,8 @@ final class ValidationExecutorResidualsTest {
             return profileServer(name, x -> true, Reply.of(403, "")).apply(r);
         };
         Run run = execute("csrf_validation", profileUpdate(Map.of()), Reply.of(200, "{\"saved\":true}"), server);
-        assertFalse(run.confirmed(), "public action: " + run.status() + " " + run.submission().summary);
-        assertEquals("rejected", run.status());
+        assertFalse(csrfChangeShown(run), "public action: " + describe(run));
+        assertEquals(200, csrfObs(run).anonymous_status, "the action works without the cookie");
         assertTrue(run.sent().stream().anyMatch(r -> r.method().equals("POST") && headerOf(r, "Cookie") == null),
                 "the no-cookie control was sent; sent " + describe(run));
     }
@@ -179,11 +184,11 @@ final class ValidationExecutorResidualsTest {
         Predicate<HttpRequest> needsHeaderAndCookie = r -> hasSession(r) && "secret".equals(headerOf(r, "X-Auth-Token"));
         Run run = execute("csrf_validation", profileUpdate(Map.of("X-Auth-Token", "secret")),
                 Reply.of(200, "{\"saved\":true}"), profileServer(name, needsHeaderAndCookie, Reply.of(401, "unauthorized")));
-        assertFalse(run.confirmed(), "custom-header credential: " + run.status() + " " + run.submission().summary);
+        assertFalse(csrfChangeShown(run), "custom-header credential: " + describe(run));
         HttpRequest forged = posts(run).get(0);
         assertNull(headerOf(forged, "X-Auth-Token"), "forged request drops the custom credential header");
         assertEquals("session=synthetic", headerOf(forged, "Cookie"), "forged request keeps the ambient cookie");
-        assertTrue(run.submission().evidence.contains("x-auth-token"), "the stripped carrier is recorded: " + run.submission().evidence);
+        assertTrue(csrfObs(run).removed_headers.contains("x-auth-token"), "the stripped carrier is recorded: " + csrfObs(run).removed_headers);
         assertEquals("Alice", name.get(), "the cross-site request changed nothing");
     }
 
@@ -194,13 +199,13 @@ final class ValidationExecutorResidualsTest {
         Predicate<HttpRequest> paramTokenChecked = r -> hasSession(r) && "real".equals(paramOf(r, "csrf_token"));
         Run run = execute("csrf_validation", profileUpdate(Map.of("X-CSRF-Token", "real")),
                 Reply.of(200, "{\"saved\":true}"), profileServer(name, paramTokenChecked, Reply.of(403, "bad token")));
-        assertFalse(run.confirmed(), "form token enforced: " + run.status() + " " + run.submission().summary);
+        assertFalse(csrfChangeShown(run), "form token enforced: " + describe(run));
         HttpRequest forged = posts(run).get(0);
         assertNull(headerOf(forged, "X-CSRF-Token"), "header token removed");
         assertNotEquals("real", paramOf(forged, "csrf_token"), "form token invalidated too");
-        assertTrue(run.submission().evidence.contains("header X-CSRF-Token")
-                && run.submission().evidence.contains("url parameter csrf_token"),
-                "both carriers are recorded: " + run.submission().evidence);
+        assertTrue(csrfObs(run).token_carriers.contains("header X-CSRF-Token")
+                && csrfObs(run).token_carriers.contains("url parameter csrf_token"),
+                "both carriers are recorded: " + csrfObs(run).token_carriers);
     }
 
     @Test
@@ -210,13 +215,13 @@ final class ValidationExecutorResidualsTest {
         Run run = execute("csrf_validation", profileUpdate(Map.of("X-CSRF-Token", "real", "X-Requested-With", "XMLHttpRequest")),
                 Reply.of(200, "{\"saved\":true}"),
                 profileServer(name, ValidationExecutorResidualsTest::hasSession, Reply.of(403, "login required")));
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary + " | " + run.submission().evidence);
+        assertTrue(csrfChangeShown(run), describe(run));
         HttpRequest forged = posts(run).get(0);
         assertNull(headerOf(forged, "X-Requested-With"), "a script-set header is not sent cross-site");
         // RV-Q item Q1: this asserted the captured same-origin Referer was kept,
         // which a cross-site page cannot send; the browser sets its own.
         assertNull(headerOf(forged, "Referer"), "a cross-site form sent with rel=noreferrer carries no Referer");
-        assertEquals("https://" + com.harness.llm.logic.CsrfLogic.CROSS_SITE_PAGE_HOST, headerOf(forged, "Origin"),
+        assertEquals("https://" + com.harness.llm.logic.CsrfForgery.CROSS_SITE_PAGE_HOST, headerOf(forged, "Origin"),
                 "the browser sets the foreign page's Origin");
     }
 
