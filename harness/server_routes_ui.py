@@ -58,6 +58,7 @@ from fastapi.responses import Response
 from fastapi.routing import APIRoute
 
 from harness import server_admission
+from harness.telemetry import record_error
 from harness.server_admission import _ACTIVE_TRAFFIC, _admit_active_traffic
 from harness.server_routes_investigate import InvestigateRequest
 
@@ -230,7 +231,8 @@ def _progress(srv: Any, job: dict) -> dict:
     if context is not None:
         try:
             out["requests"] = context.budget.state()
-        except Exception:
+        except Exception as exc:  # boundary: display only; the view shows no count, error recorded
+            record_error("web_ui.run_view.requests", exc, detail=str(job.get("job_id", "")))
             out["requests"] = None
         out["cancel_requested"] = bool(getattr(getattr(context, "cancel", None), "cancelled", False))
         try:
@@ -238,7 +240,7 @@ def _progress(srv: Any, job: dict) -> dict:
             handoff = run_handoff.for_run(context)
             if handoff is not None:
                 out.update(_handoff_view(handoff.snapshot()))
-        except Exception as exc:
+        except Exception as exc:  # boundary: display only; the view names the error
             out["handoff_error"] = type(exc).__name__
     return out
 
@@ -528,7 +530,7 @@ def build_router(srv: Any, router: APIRouter | None = None) -> APIRouter:
         srv._evict_expired_jobs()
         try:
             durable = {j["job_id"]: j for j in _durable_jobs(srv)}
-        except Exception as exc:
+        except Exception as exc:  # boundary: the list falls back to this process's jobs, logged
             log.warning("web UI: durable job list unavailable (%s)", type(exc).__name__)
             durable = {}
         durable.update(srv._INVESTIGATE_JOBS)
