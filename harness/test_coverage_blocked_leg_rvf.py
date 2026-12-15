@@ -177,10 +177,9 @@ class CoverageBlockedEngagementTests(_RunCase, unittest.TestCase):
         orch.engagement_coverage_drive = True
         orch.run_active_probe = AsyncMock(return_value={
             "iterative_result": {"stop_reason": "gave_up", "findings": []}, "integration": {}})
+        smoke._target(self, False)
         with patch("harness.engagement_builder.build_engagement",
                    side_effect=smoke._canned_engagement), \
-                patch("httpx.AsyncClient.get", new_callable=AsyncMock,
-                      side_effect=smoke._responder(False)), \
                 patch.object(JwtForgeValidator, "validate", leg):
             result = asyncio.run(orch.investigate_engagement(
                 smoke.BASE_URL, smoke.ROLES, max_nodes=0, step_budget=4, max_chain_rounds=0))
@@ -267,9 +266,8 @@ class CoverageSharedAuthLegEngagementTests(_RunCase, unittest.TestCase):
         orch.run_active_probe = AsyncMock(return_value={
             "iterative_result": {"stop_reason": "gave_up", "findings": []}, "integration": {}})
         gate = SimpleNamespace(config=SimpleNamespace(allow_mutating_replay=True))
+        smoke._target(self, False)
         with (patch("harness.engagement_builder.build_engagement", side_effect=canned),
-              patch("httpx.AsyncClient.get", new_callable=AsyncMock,
-                    side_effect=smoke._responder(False)),
               patch.object(CoverageTracker, "pending_leg_cells", auth_only),
               patch.object(asv, "get_default_gate", return_value=gate),
               patch.object(asv.AuthSequenceValidator, "_check_username_enum",
