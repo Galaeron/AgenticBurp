@@ -16,12 +16,12 @@ from __future__ import annotations
 
 import asyncio
 import json
-import time
 import unittest
 from pathlib import Path
 
 from harness import test_job_status_passive as _durable
 from harness.instrumentation import RunInstrumentation
+from harness.testing_fixtures.polling import wait_until
 
 
 class CancelledJobInstrumentationTests(_durable.DurableJobCallerTests, unittest.TestCase):
@@ -42,10 +42,7 @@ class CancelledJobInstrumentationTests(_durable.DurableJobCallerTests, unittest.
 
     def _cancel(self):
         job_id = self.start()
-        for _ in range(100):
-            if self.calls:
-                break
-            time.sleep(0.01)
+        wait_until(lambda: self.calls)
         reply = self.client.post(f"/engagement/captured.example/investigate/{job_id}/cancel")
         self.assertEqual(reply.status_code, 200, reply.text)
         return self.poll(job_id, "cancelled")

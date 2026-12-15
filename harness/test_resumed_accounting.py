@@ -24,6 +24,7 @@ from harness import test_run_journal as _journal
 from harness.assessment_health import confirmed_issue_accounting, confirmed_issue_inventory
 from harness.evidence import ProofRecord, TestCaseRef
 from harness.models import Finding, HttpExchange
+from harness.testing_fixtures.polling import wait_until
 
 ORIGIN = "https://captured.example"
 
@@ -125,10 +126,7 @@ class ResumedAccountingServerTests(_durable.DurableJobCallerTests, unittest.Test
 
     def _cancelled(self):
         job_id = self._resumed(wait=True)
-        for _ in range(100):
-            if len(store.all_host_findings(ORIGIN, run_id=job_id)) == 1:   # users; items was bound
-                break
-            time.sleep(0.01)
+        wait_until(lambda: len(store.all_host_findings(ORIGIN, run_id=job_id)) == 1)   # users; items was bound
         reply = self.client.post(f'/engagement/captured.example/investigate/{job_id}/cancel')
         self.assertEqual(reply.status_code, 200)
         return job_id, self.poll(job_id, 'cancelled')['result']
