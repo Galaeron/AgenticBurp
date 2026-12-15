@@ -130,9 +130,40 @@ class RawClientGuardTests(unittest.TestCase):
 
     def test_converted_modules_hold_no_raw_client(self):
         scanned_modules = {m for m, _ in ti.scan_raw_client_sites()}
-        for module in ti.ARC7_CONVERTED_MODULES:
-            self.assertNotIn(module, scanned_modules, f"ARC-7 regressed in {module}")
+        for module in ti.ARC7_CONVERTED_MODULES + ti.ITEM4_CONVERTED_MODULES:
+            self.assertNotIn(module, scanned_modules, f"ARC-7 / item 4 regressed in {module}")
             self.assertTrue(os.path.isfile(os.path.join(ti.harness_dir(), module)), module)
+
+    @staticmethod
+    def _imports_testing_fixtures(text: str) -> bool:
+        import ast
+        for node in ast.walk(ast.parse(text)):
+            names = ([a.name for a in node.names] if isinstance(node, ast.Import)
+                     else [node.module or ""] if isinstance(node, ast.ImportFrom) else [])
+            if any(n.startswith("harness.testing_fixtures") for n in names):
+                return True
+            if (isinstance(node, ast.ImportFrom) and node.module == "harness"
+                    and any(a.name == "testing_fixtures" for a in node.names)):
+                return True
+        return False
+
+    def test_testing_fixtures_are_not_production(self):
+        """The scan skips testing_fixtures/ (its fake run builds a MockTransport
+        client). That holds only while no production module imports from it."""
+        offenders = [rel for rel, text in ti._iter_production_py(ti.harness_dir())
+                     if self._imports_testing_fixtures(text)]
+        self.assertEqual(offenders, [])
+        scanned = {rel for rel, _ in ti._iter_production_py(ti.harness_dir())}
+        self.assertFalse([r for r in scanned if r.startswith("testing_fixtures/")])
+        self.assertIn("validators/csp_validator.py", scanned)
+
+    def test_control_a_production_import_of_testing_fixtures_is_caught(self):
+        for text in ("from harness.testing_fixtures.fake_run import enclosed_case\n",
+                     "import harness.testing_fixtures.fake_transport\n",
+                     "from harness import testing_fixtures\n"):
+            self.assertTrue(self._imports_testing_fixtures(text), text)
+        self.assertFalse(self._imports_testing_fixtures(
+            '"""tests build their app (harness.testing_fixtures.server_app)."""\n'))
 
     def test_scan_sees_aliases_and_module_level_helpers(self):
         cases = {
