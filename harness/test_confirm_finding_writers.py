@@ -21,8 +21,6 @@ ALLOWED = {
     ("orchestrator_confirm.py", "_persist_confirmation_proof"),
     ("orchestrator_confirm.py", "ValidationReport"),
     ("second_order.py", "SecondOrderResult"),     # a probe verdict, not a finding
-    # Batch F2 owns validators/**: route this one through confirm_finding after F2 lands.
-    ("validators/verbose_error_validator.py", "Finding"),
 }
 
 

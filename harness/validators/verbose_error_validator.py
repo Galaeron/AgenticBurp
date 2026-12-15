@@ -222,6 +222,7 @@ def scan_exchange(exchange: "HttpExchange") -> list[tuple[str, str, str]]:
 def findings_from_exchange(exchange: "HttpExchange") -> list:
     """Produce Finding objects for any verbose-error patterns in the exchange.
     Called from the orchestrator's deterministic-detector pass."""
+    from harness.evidence import confirm_finding
     from harness.models import Finding
 
     matches = scan_exchange(exchange)
@@ -236,7 +237,7 @@ def findings_from_exchange(exchange: "HttpExchange") -> list:
             worst_severity = "medium"
 
     evidence_parts = [f"{name}: {snippet[:150]}" for name, _, snippet in matches]
-    return [Finding(
+    finding = Finding(
         vulnerability_class="verbose_error_disclosure",
         severity=worst_severity,
         confidence=0.9,
@@ -244,9 +245,10 @@ def findings_from_exchange(exchange: "HttpExchange") -> list:
         evidence="; ".join(evidence_parts),
         suggested_test="Review the error response for leaked secrets, internal paths, or debug endpoints",
         basis="derived",
-        confirmed=True,
         confirmation_method="verbose_error_validator",
-    )]
+    )
+    confirm_finding(finding, leg="verbose_error_validator")
+    return [finding]
 
 
 def extract_disclosed_paths(exchange: "HttpExchange") -> list[str]:
