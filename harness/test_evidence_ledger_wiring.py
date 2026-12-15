@@ -72,7 +72,6 @@ class _EchoValidator(Validator):
             status="confirmed" if confirmed else "not_confirmed",
             finding_class=finding.vulnerability_class,
             confidence=0.9 if confirmed else 0.1,
-            confirmed=confirmed,
             summary="echo probe reached the target and inspected its response",
             evidence=(outcome.body or "")[:200],
         )

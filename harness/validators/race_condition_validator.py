@@ -462,7 +462,7 @@ class RaceConditionValidator(Validator):
             if exchange.method.upper() == "GET":
                 return ValidationResult(
                     validator=self.get_name(), status="skipped",
-                    finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                    finding_class=finding.vulnerability_class, confidence=0.0,
                     summary="GET requests are (should be) idempotent -- no check-then-act state "
                             "change to race. This validator only tests mutating methods.",
                     evidence="", raw_output="[]",
@@ -471,7 +471,7 @@ class RaceConditionValidator(Validator):
             if is_session_issuing(exchange):
                 return ValidationResult(
                     validator=self.get_name(), status="skipped",
-                    finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                    finding_class=finding.vulnerability_class, confidence=0.0,
                     summary="Not applicable: this endpoint issues a session or token. Repeated "
                             "concurrent logins/token grants are expected to succeed; they are not "
                             "a single-use operation whose limit a race could exceed.",
@@ -493,7 +493,7 @@ class RaceConditionValidator(Validator):
             if not gate_decision.allowed:
                 return ValidationResult(
                     validator=self.get_name(), status="blocked",
-                    finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                    finding_class=finding.vulnerability_class, confidence=0.0,
                     summary=f"Blocked by safety gate: {gate_decision.reason}",
                     evidence="", raw_output="[]",
                 )
@@ -558,7 +558,7 @@ class RaceConditionValidator(Validator):
                     return failures.result(self.get_name(), finding.vulnerability_class, "Race burst")
                 return ValidationResult(
                     validator=self.get_name(), status="error",
-                    finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                    finding_class=finding.vulnerability_class, confidence=0.0,
                     summary=f"Only {len(responses)}/{burst_copies} burst requests completed -- "
                             "too few to draw a conclusion, target may be rate-limiting the burst itself",
                     evidence=dispatch_note, raw_output="[]",
@@ -622,7 +622,6 @@ class RaceConditionValidator(Validator):
                 status="not_confirmed",
                 finding_class=finding.vulnerability_class,
                 confidence=0.3 if repeated else 0.2,
-                confirmed=False,
                 summary=(f"Lead, not confirmed ("
                          f"{'state read-back not decisive' if readback_note else 'no state read-back'}"
                          f"): {detail}" if repeated else detail),
@@ -643,7 +642,7 @@ class RaceConditionValidator(Validator):
             log.error(f"Race condition validation error: {e}")
             return ValidationResult(
                 validator=self.get_name(), status="error",
-                finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                finding_class=finding.vulnerability_class, confidence=0.0,
                 summary=f"Race condition validation failed: {e}", evidence="", raw_output=str(e),
             )
 
@@ -731,7 +730,7 @@ class RaceConditionValidator(Validator):
         if n == 1:
             return ValidationResult(
                 validator=self.get_name(), status="not_confirmed",
-                finding_class=finding.vulnerability_class, confidence=0.2, confirmed=False,
+                finding_class=finding.vulnerability_class, confidence=0.2,
                 summary=(f"{clean} of {completed} concurrent copies looked successful, but the object "
                          f"read back from {where} recorded the effect once ({change}): no more "
                          f"effects than a single request makes, so no limit was exceeded."),
@@ -782,7 +781,6 @@ class RaceConditionValidator(Validator):
         result = ValidationResult(
             validator=self.get_name(), status="confirmed",
             finding_class=finding.vulnerability_class, confidence=0.9 if dups else 0.8,
-            confirmed=True,
             summary=(f"Race condition confirmed by state read-back: {clean} of {completed} concurrent "
                      f"copies looked successful and the object read back from {where} recorded the "
                      f"effect {n} times ({change}), while one sequential repeat afterwards {how}. "
@@ -902,7 +900,7 @@ class RaceConditionValidator(Validator):
             return ValidationResult(
                 validator=self.get_name(), status="skipped",
                 finding_class=finding.vulnerability_class, confidence=0.0,
-                confirmed=False, summary="No email field was present in the request.",
+                summary="No email field was present in the request.",
                 evidence="", raw_output="[]")
 
         gate = self.run_context.gate
@@ -913,7 +911,6 @@ class RaceConditionValidator(Validator):
             return ValidationResult(
                 validator=self.get_name(), status="blocked",
                 finding_class=finding.vulnerability_class, confidence=0.0,
-                confirmed=False,
                 summary=f"Blocked by safety gate: {decision.reason}",
                 evidence="", raw_output="[]")
 
@@ -1033,7 +1030,6 @@ class RaceConditionValidator(Validator):
                     return ValidationResult(
                         validator=self.get_name(), status="confirmed",
                         finding_class=finding.vulnerability_class, confidence=0.95,
-                        confirmed=True,
                         summary=("Concurrent email changes crossed their validation state: "
                                  "a link delivered to the controlled mailbox changed the "
                                  "authenticated account to the independently declared target address."),
@@ -1049,7 +1045,6 @@ class RaceConditionValidator(Validator):
         return ValidationResult(
             validator=self.get_name(), status="not_confirmed",
             finding_class=finding.vulnerability_class, confidence=0.1,
-            confirmed=False,
             summary=("Bounded concurrent email changes did not produce a controlled-mailbox "
                      "confirmation whose account readback contained the target address."),
             evidence=(f"Tried {sent_pairs} request pair(s); no target-address readback."

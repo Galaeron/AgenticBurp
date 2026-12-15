@@ -36,7 +36,7 @@ class SendFailures:
     def result(self, validator, finding_class, check):
         return ValidationResult(
             validator, 'blocked' if self.refused == len(self.failures) == self.attempted
-            else 'inconclusive', finding_class, confidence=0.0, confirmed=False,
+            else 'inconclusive', finding_class, confidence=0.0,
             summary=f"{check} incomplete: {len(self.failures)} of {self.attempted} send(s) "
                     f"got no response ({'; '.join(self.failures[:4])}); not a negative result",
             evidence='; '.join(self.failures))

@@ -85,7 +85,7 @@ class _RetiredDecisionDouble(CsrfValidator):
             headers={"Cookie": exchange.request_headers.get("Cookie", "")})
         hit = outcome.ok and any(len(v) >= 5 and v in (outcome.body or "") for _, v in fields)
         return ValidationResult(self.name, "confirmed" if hit else "not_confirmed", "csrf",
-                                confidence=0.95 if hit else 0.0, confirmed=hit)
+                                confidence=0.95 if hit else 0.0)
 
 
 class ReflectingEndpointNeverConfirmsCsrfTests(unittest.TestCase):

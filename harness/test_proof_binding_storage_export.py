@@ -77,7 +77,7 @@ class _DirectAndFallback:
 
     async def validate(self, finding, exchange):
         await asyncio.sleep(0)
-        return ValidationResult(self.name, "confirmed", _A, confirmed=True, confidence=0.9,
+        return ValidationResult(self.name, "confirmed", _A, confidence=0.9,
                                 summary="sqli proof (claim A only)", evidence="boolean differential")
 
 

@@ -466,7 +466,7 @@ class IdorReadValidator(Validator):
         foreigns = _foreign_ids(value, self.candidate_ids)
         if not foreigns:
             return ValidationResult(
-                self.name, "inconclusive", "idor", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "idor", confidence=0.0,
                 summary="object-scoped endpoint, but no foreign id available to test",
                 evidence=(f"{exchange.method} {exchange.url} is object-scoped on the {kind} id "
                           f"{key!r}, but no numeric neighbour or supplied candidate id was available "
@@ -537,7 +537,7 @@ class IdorReadValidator(Validator):
             if decision == AuthzDecision.UNAUTHORIZED:
                 kind_label = "Self-observed" if source == "self_observed" else "Declared"
                 return ValidationResult(
-                    self.name, "confirmed", "idor", confidence=0.9, confirmed=True,
+                    self.name, "confirmed", "idor", confidence=0.9,
                     summary=(f"IDOR confirmed: changing the {kind} id {key!r} returned another "
                              f"account's protected object to this session"),
                     evidence=(f"As the captured principal, {exchange.method} with the {kind} id "
@@ -561,7 +561,7 @@ class IdorReadValidator(Validator):
                     anon_headers)
                 if shown:
                     return ValidationResult(
-                        self.name, "confirmed", "idor", confidence=0.9, confirmed=True,
+                        self.name, "confirmed", "idor", confidence=0.9,
                         summary=(f"IDOR confirmed: changing the {kind} id {key!r} returned another "
                                  f"account's protected object to this session (two principals)"),
                         evidence=(f"As the captured principal ({shown['a']}), {exchange.method} with the "
@@ -606,14 +606,14 @@ class IdorReadValidator(Validator):
                 f"contents are redacted; the probe was read-only (no write or delete).")
         if protected:
             return ValidationResult(
-                self.name, "inconclusive", "idor", confidence=0.5, confirmed=False,
+                self.name, "inconclusive", "idor", confidence=0.5,
                 summary=(f"IDOR candidate (unconfirmed): changing the {kind} id {key!r} returned "
                          f"another protected object to this session, but a single principal cannot "
                          f"show it belongs to someone else; a second identity is needed to confirm"),
                 evidence=protected)
         if candidate:
             return ValidationResult(
-                self.name, "inconclusive", "idor", confidence=0.3, confirmed=False,
+                self.name, "inconclusive", "idor", confidence=0.3,
                 summary="IDOR candidate (unconfirmed): another object was readable, but it was not "
                         "shown to be protected from this principal",
                 evidence=(f"On the {kind} id {key!r}, a foreign id returned a different object, but "
@@ -622,6 +622,6 @@ class IdorReadValidator(Validator):
         if failures.failures:
             return failures.result(self.name, "idor", "IDOR foreign reads")
         return ValidationResult(
-            self.name, "not_confirmed", "idor", confidence=0.0, confirmed=False,
+            self.name, "not_confirmed", "idor", confidence=0.0,
             summary="No cross-object read: foreign ids were denied or returned no distinct object",
             evidence=f"Tried {len(foreigns)} foreign id(s) on the {kind} id {key!r}; access control held.")

@@ -331,7 +331,7 @@ class BrowserXssValidator(Validator):
                 summary, evidence = self._executed(c, obs, how, expected, a, b)
                 return ValidationResult(
                     validator=self.name, status="confirmed", finding_class="xss",
-                    confidence=0.95, confirmed=True, summary=summary, evidence=evidence,
+                    confidence=0.95, summary=summary, evidence=evidence,
                     raw_output=obs.all_text()[:800], tested_parameters=tested)
             note, detail = _unmatched_signal(obs)
             if note and signal is None:
@@ -342,7 +342,7 @@ class BrowserXssValidator(Validator):
             url, note, detail = signal
             return ValidationResult(
                 validator=self.name, status="inconclusive", finding_class="xss",
-                confidence=0.0, confirmed=False,
+                confidence=0.0,
                 summary=f"Reflected XSS candidate, not confirmed: {note}",
                 evidence=(f"Tried {n} candidate URL(s); neither the console nor a dialog "
                           f"showed the computed product {expected}. Loading {url[:300]}: {note} "
@@ -351,7 +351,7 @@ class BrowserXssValidator(Validator):
         status = "not_confirmed" if not errors or len(errors) < n else "error"
         return ValidationResult(
             validator=self.name, status=status, finding_class="xss",
-            confidence=0.0, confirmed=False,
+            confidence=0.0,
             summary="No script execution observed in a headless browser",
             evidence=(f"Tried {n} candidate URL(s){route_candidates.kinds(candidates)}; neither "
                       f"the console nor a dialog showed the computed product {expected}."

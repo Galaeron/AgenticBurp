@@ -127,6 +127,6 @@ class ContentExposureValidator(Validator):
             return ValidationResult(self.name, "not_confirmed", finding.vulnerability_class,
                                     confidence=0.9, summary=f"AV-EXPOSURE-01 held: {audit['reason']}")
         return ValidationResult(self.name, "confirmed", finding.vulnerability_class,
-                                confidence=0.95, confirmed=True, severity="medium",
+                                confidence=0.95, severity="medium",
                                 summary=f"AV-EXPOSURE-01 fails on {target}: {audit['reason']}",
                                 evidence="; ".join(f"{name}: {snippet}" for name, snippet in audit["matches"]))

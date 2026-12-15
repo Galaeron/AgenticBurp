@@ -157,10 +157,10 @@ class ChallengeEchoValidator(Validator):
     def applies(self, finding: Finding, exchange: HttpExchange) -> bool:
         return super().applies(finding, exchange) and is_challenge_shape(exchange)
 
-    def _result(self, status, summary, *, evidence="", confidence=0.0, confirmed=False,
+    def _result(self, status, summary, *, evidence="", confidence=0.0,
                 manual="", limitation=""):
         return ValidationResult(self.name, status, "challenge_echo", confidence=confidence,
-                                confirmed=confirmed, summary=summary, evidence=evidence,
+                                summary=summary, evidence=evidence,
                                 manual_verification=manual, limitation=limitation)
 
     def _verdict(self, summary: str, evidence: str, *, strong: bool) -> ValidationResult:
@@ -168,7 +168,7 @@ class ChallengeEchoValidator(Validator):
                   "answer, and check that the submission passes.")
         if self.confirm and strong:
             return self._result("confirmed", "Challenge answer disclosed: " + summary,
-                                evidence=evidence, confidence=0.8, confirmed=True)
+                                evidence=evidence, confidence=0.8)
         why = ("validators.challenge_echo.confirm is off (set false in config)"
                if strong else "one pair only: a second pair with another value would show "
                               "the value tracks the challenge")

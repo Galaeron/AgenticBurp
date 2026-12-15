@@ -539,7 +539,6 @@ class ConfirmMixin:
             status="not_confirmed",
             finding_class=first.finding_class,
             confidence=first.confidence,
-            confirmed=False,
             summary=summary,
             evidence=first.evidence,
             raw_output=first.raw_output,
@@ -864,7 +863,7 @@ class ConfirmMixin:
                 # relying on this catch after the fact.
                 if result.confirmed and not _fallback_result_binds(result, routed):
                     result = replace(
-                        result, confirmed=False, status="skipped",
+                        result, status="skipped",
                         finding_class=finding.vulnerability_class,
                         summary=(
                             f"{result.validator} confirmed {result.finding_class!r} via the "
@@ -886,7 +885,7 @@ class ConfirmMixin:
                 proved_class = mechanism_class_of(validator, result)
                 split_offs.append((result, validator, finding, proved_class))
                 result = replace(
-                    result, confirmed=False, status="skipped", confidence=0.0,
+                    result, status="skipped", confidence=0.0,
                     finding_class=finding.vulnerability_class,
                     summary=(f"{result.validator} proved {proved_class!r}, not this finding's "
                              f"class {finding.vulnerability_class!r}; filed as its own "

@@ -224,7 +224,7 @@ class XxeValidator(Validator):
             return ValidationResult(self.name, "error", "xxe", summary=f"request failed: {e.__class__.__name__}")
         if _PASSWD_SIG.search(resp.text or ""):
             return ValidationResult(
-                self.name, "confirmed", "xxe", confidence=0.95, confirmed=True,
+                self.name, "confirmed", "xxe", confidence=0.95,
                 summary="XXE confirmed (in-band): the XML parser resolved a SYSTEM entity and read a "
                         "local file, whose contents were reflected in the response.",
                 # Prove the read WITHOUT dumping the file: report only that the
@@ -258,7 +258,7 @@ class XxeValidator(Validator):
             return ValidationResult(self.name, "error", "xxe", summary=f"request failed: {e.__class__.__name__}")
         if await collab.wait_for_hit(token, timeout=self.timeout):
             return ValidationResult(
-                self.name, "confirmed", "xxe", confidence=0.95, confirmed=True,
+                self.name, "confirmed", "xxe", confidence=0.95,
                 summary="XXE confirmed: the XML parser resolved an external entity and fetched an "
                         "attacker-controlled URL out-of-band.",
                 evidence=f"POSTed an XML document declaring an external entity pointing at a unique "
@@ -268,6 +268,6 @@ class XxeValidator(Validator):
         if unavailable is not None:
             return unavailable
         return ValidationResult(
-            self.name, "not_confirmed", "xxe", confidence=0.0, confirmed=False,
+            self.name, "not_confirmed", "xxe", confidence=0.0,
             summary="No out-of-band callback observed -- external entities appear disabled",
             evidence="The external-entity payload produced no collaborator hit within the window.")

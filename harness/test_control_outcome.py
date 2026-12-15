@@ -119,7 +119,7 @@ class ConfirmationCallerTests(unittest.TestCase):
             context = RunContext.create(allowed_hosts=hosts, config=config,
                                         gate_config={"active_enabled": True})
             verdict = ValidationResult("ssti", "not_confirmed", "ssti", confidence=0.0,
-                                       confirmed=False, summary="no evaluated product",
+                                       summary="no evaluated product",
                                        control_outcome=outcome)
             try:
                 with ExitStack() as stack:

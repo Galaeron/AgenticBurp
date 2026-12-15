@@ -170,7 +170,7 @@ class CommandInjectionValidator(Validator):
             failed = "; ".join(w for _, w in unsent[:4])
             return ValidationResult(
                 self.name, "blocked" if refused and not answered else "inconclusive",
-                "command_injection", confidence=0.0, confirmed=False,
+                "command_injection", confidence=0.0,
                 summary=f"Command-injection check incomplete: {len(unsent)} of {sends} send(s) got "
                         f"no response ({failed}); not a negative result",
                 evidence=f"Tried {len(targets)} parameter(s); {answered} answered send(s) showed no "
@@ -203,7 +203,6 @@ class CommandInjectionValidator(Validator):
                     proof = await proof_exchanges(loc, param, sent, marker_a, marker_b, control)
                     return ValidationResult(
                         self.name, "confirmed", "command_injection", confidence=0.95,
-                        confirmed=True,
                         summary=f"OS command injection confirmed: the {loc} parameter {param!r} "
                                 "executed a shell command.",
                         evidence=f"Injected `{tmpl.format(a='<nonce-a>', b='<nonce-b>')}` "
@@ -227,7 +226,6 @@ class CommandInjectionValidator(Validator):
                 return incomplete()
             return ValidationResult(
                 self.name, "inconclusive", "command_injection", confidence=0.0,
-                confirmed=False,
                 summary="Command-injection check incomplete: no in-band marker and the callback "
                         "listener is unreachable; not a negative result",
                 evidence=f"Tried {len(targets)} parameter(s) across {len(_INBAND)} "
@@ -267,7 +265,7 @@ class CommandInjectionValidator(Validator):
             nonce = secrets.token_hex(6)
             proof = await proof_exchanges(loc, param, sent, f"HV{nonce[:6]}", nonce[6:])
             return ValidationResult(
-                self.name, "confirmed", "command_injection", confidence=0.95, confirmed=True,
+                self.name, "confirmed", "command_injection", confidence=0.95,
                 summary=f"OS command injection confirmed: a shell payload placed in the {loc} "
                         f"parameter {param!r} executed on the server.",
                 evidence=f"Injected a metacharacter-prefixed fetch (`{tmpl.format(u='<collaborator>')}`) "
@@ -280,7 +278,7 @@ class CommandInjectionValidator(Validator):
         if unavailable is not None:
             return unavailable
         return ValidationResult(
-            self.name, "not_confirmed", "command_injection", confidence=0.0, confirmed=False,
+            self.name, "not_confirmed", "command_injection", confidence=0.0,
             summary="No out-of-band callback observed -- parameters do not appear to reach a shell",
             evidence=f"Tried {len(targets)} parameter(s) x {len(_TEMPLATES)} shell payloads; "
                      f"no collaborator hit within the window. Waited once for {len(probes)} "

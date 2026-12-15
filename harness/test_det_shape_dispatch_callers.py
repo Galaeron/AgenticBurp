@@ -146,7 +146,7 @@ class ConfirmationCacheWiringCallerTests(_EngagementCallerBase, unittest.TestCas
 
         async def confirmed_leg(validator, finding, exchange, *args, **kwargs):
             legs.append((validator, finding, exchange, current_case_ref()))
-            return ValidationResult("jwt_forge", "confirmed", "jwt", confidence=0.9, confirmed=True,
+            return ValidationResult("jwt_forge", "confirmed", "jwt", confidence=0.9,
                                     summary="stub").with_artifacts(
                 baseline="art-b", attack="art-a", controls=["art-c"])
 

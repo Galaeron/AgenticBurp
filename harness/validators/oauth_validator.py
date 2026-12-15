@@ -156,7 +156,7 @@ class OAuthValidator(Validator):
             if not checked:
                 return ValidationResult(
                     validator=self.get_name(), status="skipped",
-                    finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                    finding_class=finding.vulnerability_class, confidence=0.0,
                     summary="This exchange doesn't look like an OAuth/OIDC authorization or token "
                             "request (no recognizable OAuth query parameters) -- nothing to check",
                     evidence="", raw_output=self._build_raw_output(tests),
@@ -182,7 +182,6 @@ class OAuthValidator(Validator):
                 status="confirmed" if vulnerable else "not_confirmed",
                 finding_class=finding.vulnerability_class,
                 confidence=0.75 if vulnerable else 0.2,
-                confirmed=vulnerable,
                 summary=" ".join(summary_parts),
                 evidence=self._build_evidence(checked),
                 raw_output=self._build_raw_output(tests),
@@ -191,7 +190,7 @@ class OAuthValidator(Validator):
             log.error(f"OAuth validation error: {e}")
             return ValidationResult(
                 validator=self.get_name(), status="error",
-                finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                finding_class=finding.vulnerability_class, confidence=0.0,
                 summary=f"OAuth validation failed: {e}", evidence="", raw_output=str(e),
             )
 

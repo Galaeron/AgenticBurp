@@ -77,7 +77,7 @@ class DeterministicFirstCallerTest(unittest.TestCase):
             validator="sqlmap",
             status="confirmed" if validator_confirms else "not_confirmed",
             finding_class="sqli", confidence=0.99,
-            confirmed=validator_confirms, summary="boolean differential",
+            summary="boolean differential",
             evidence="true/false responses differed",
         )
         orch = Orchestrator(_config())

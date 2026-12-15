@@ -203,7 +203,7 @@ class RateLimitValidator(Validator):
                 statuses[resp.status_code] = statuses.get(resp.status_code, 0) + 1
                 if self._throttled(resp):
                     return ValidationResult(
-                        self.name, "not_confirmed", "rate_limit", confidence=0.2, confirmed=False,
+                        self.name, "not_confirmed", "rate_limit", confidence=0.2,
                         summary=f"Rate limiting / lockout engaged after {completed} attempt(s) -- "
                                 f"the endpoint IS limited.",
                         evidence=f"Attempt {completed} returned a throttle signal "
@@ -217,7 +217,7 @@ class RateLimitValidator(Validator):
             failed = len(errors) + (allowed - completed - len(errors) if refused else 0)
             why = "; ".join(([f"refused by the run ({refused})"] if refused else []) + errors[:3])
             return ValidationResult(
-                self.name, "inconclusive", "rate_limit", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "rate_limit", confidence=0.0,
                 summary=f"Rate-limit check incomplete: {failed} of {allowed} attempt(s) got no "
                         f"response ({why}); not a negative result",
                 evidence=f"{completed} answered attempt(s) carried no 429/Retry-After/lockout "
@@ -236,7 +236,7 @@ class RateLimitValidator(Validator):
         # LIVE set if promoted).
         return ValidationResult(
             self.name, "not_confirmed", "rate_limit",
-            confidence=0.3 if completed >= self.min_attempts else 0.15, confirmed=False,
+            confidence=0.3 if completed >= self.min_attempts else 0.15,
             summary=f"OBSERVATION (not confirmed): {completed} rapid {method} attempts to "
                     f"{exchange.url} reached the server with no 429/Retry-After/lockout signal. "
                     f"This is NOT a confirmed rate-limit bypass -- replaying a VALID request "
@@ -279,7 +279,7 @@ class RateLimitValidator(Validator):
                 break
             if not _rejected(resp):
                 return ValidationResult(
-                    self.name, "inconclusive", fc, confidence=0.0, confirmed=False,
+                    self.name, "inconclusive", fc, confidence=0.0,
                     summary=f"Failed-login check stopped at {where}: wrong password {completed} for "
                             f"run identity {account!r} was not rejected (HTTP {resp.status_code}).",
                     evidence=f"Status distribution: {statuses}. Credentials redacted.",
@@ -287,7 +287,7 @@ class RateLimitValidator(Validator):
         if refused or errors or (completed < 2 and not throttled_at):
             why = "; ".join(([refused] if refused else []) + errors[:3])
             return ValidationResult(
-                self.name, "inconclusive", fc, confidence=0.0, confirmed=False,
+                self.name, "inconclusive", fc, confidence=0.0,
                 summary=f"Failed-login check incomplete at {where}: {completed} of {allowed} "
                         f"wrong-password login(s) answered" + (f" ({why})" if why else ""),
                 evidence=f"Status distribution: {statuses}.")
@@ -306,7 +306,7 @@ class RateLimitValidator(Validator):
                           "throttled_at": throttled_at, "real_login_ok": real_ok})
         if not real_ok:
             return ValidationResult(
-                self.name, "not_confirmed", fc, confidence=0.0, confirmed=False,
+                self.name, "not_confirmed", fc, confidence=0.0,
                 summary=f"Failed logins are limited at {where}: after {completed} wrong password(s) "
                         f"the real login for run identity {account!r} did not succeed. The account "
                         f"{account!r} is left locked (or throttled) by this check.",
@@ -315,20 +315,20 @@ class RateLimitValidator(Validator):
                            f"fail until the lockout expires or it is unlocked")
         if throttled_at:
             return ValidationResult(
-                self.name, "not_confirmed", fc, confidence=0.1, confirmed=False,
+                self.name, "not_confirmed", fc, confidence=0.1,
                 summary=f"Failed logins are limited at {where}: a throttle or lockout signal after "
                         f"{throttled_at} wrong password(s); the real login still works.",
                 evidence=evidence, raw_output=raw)
         if completed >= self.min_attempts:
             return ValidationResult(
-                self.name, "confirmed", fc, confidence=0.8, confirmed=True,
+                self.name, "confirmed", fc, confidence=0.8,
                 summary=f"No lockout or rate limit on failed logins at {where}: {completed} wrong "
                         f"passwords in a row for run identity {account!r} were each rejected with "
                         f"no throttle, and the real login still succeeded.",
                 evidence=evidence, raw_output=raw)
         why = f"only {completed} of min_attempts {self.min_attempts} attempts were allowed"
         return ValidationResult(
-            self.name, "not_confirmed", fc, confidence=0.4, confirmed=False,
+            self.name, "not_confirmed", fc, confidence=0.4,
             summary=f"Lead, not confirmed ({why}): {completed} wrong passwords at {where} drew no "
                     f"throttle and the real login still succeeded.",
             evidence=evidence, raw_output=raw, limitation=why,
@@ -408,14 +408,14 @@ class RateLimitValidator(Validator):
             statuses[resp.status_code] = statuses.get(resp.status_code, 0) + 1
             if self._throttled(resp):
                 return ValidationResult(
-                    self.name, "not_confirmed", fc, confidence=0.2, confirmed=False,
+                    self.name, "not_confirmed", fc, confidence=0.2,
                     summary=f"Reset-answer guessing is limited at {where}: a throttle signal "
                             f"after {completed} wrong answer(s).",
                     evidence=f"Status distribution: {statuses}.")
             if not _rejected(resp):
                 # Stop at once: the server took a wrong answer (or says nothing).
                 return ValidationResult(
-                    self.name, "not_confirmed", fc, confidence=0.4, confirmed=False,
+                    self.name, "not_confirmed", fc, confidence=0.4,
                     summary=f"Lead, not confirmed: {where} accepted wrong answer {completed} "
                             f"(HTTP {resp.status_code}, no rejection). The burst stopped there; "
                             f"the answer may not be checked at all.",
@@ -425,7 +425,7 @@ class RateLimitValidator(Validator):
         if completed < 2 or refused or errors:
             why = "; ".join(([f"refused by the run ({refused})"] if refused else []) + errors[:3])
             return ValidationResult(
-                self.name, "inconclusive", fc, confidence=0.0, confirmed=False,
+                self.name, "inconclusive", fc, confidence=0.0,
                 summary=f"Reset-answer guessing check incomplete at {where}: {completed} of "
                         f"{allowed} wrong answer(s) answered" + (f" ({why})" if why else ""),
                 evidence=f"Status distribution: {statuses}.")
@@ -434,7 +434,7 @@ class RateLimitValidator(Validator):
                     f"(status distribution: {statuses}, burst ceiling {allowed}).")
         if self.confirm_reset_answer and completed >= self.min_attempts:
             return ValidationResult(
-                self.name, "confirmed", fc, confidence=0.75, confirmed=True,
+                self.name, "confirmed", fc, confidence=0.75,
                 summary=f"No limit on reset-answer guessing at {where}: {completed} wrong answers "
                         f"in a row were each rejected with no throttle or lockout.",
                 evidence=evidence)
@@ -442,7 +442,7 @@ class RateLimitValidator(Validator):
                if not self.confirm_reset_answer else
                f"only {completed} of min_attempts {self.min_attempts} attempts were allowed")
         return ValidationResult(
-            self.name, "not_confirmed", fc, confidence=0.5, confirmed=False,
+            self.name, "not_confirmed", fc, confidence=0.5,
             summary=f"Lead, not confirmed ({why}): {completed} wrong reset answers at {where} were "
                     f"each rejected with no throttle or lockout.",
             evidence=evidence, limitation=why,

@@ -480,7 +480,7 @@ class JwtForgeValidator(Validator):
             n_status, n_body = n_sent
             if n_status is None:
                 return _counted(ValidationResult(
-                    self.name, "inconclusive", "jwt", confidence=0.0, confirmed=False,
+                    self.name, "inconclusive", "jwt", confidence=0.0,
                     summary=f"JWT check incomplete: a garbage-signature token was accepted (HTTP "
                             f"{g_status}) but the tokenless control got no response "
                             f"({n_body or 'no response'}), so an unverified signature cannot be told "
@@ -489,7 +489,7 @@ class JwtForgeValidator(Validator):
                              f"same request with no token was never answered."))
             if not map_._substantive(n_status, n_body):
                 return _counted(ValidationResult(
-                    self.name, "confirmed", "jwt", confidence=0.9, confirmed=True,
+                    self.name, "confirmed", "jwt", confidence=0.9,
                     summary="JWT signature not verified: a token with an INVALID signature was accepted "
                             "for authenticated access that a tokenless request is denied -- the server "
                             "does not check the signature (authentication bypass / privilege escalation).",
@@ -566,7 +566,7 @@ class JwtForgeValidator(Validator):
             if f_status is not None and map_._substantive(f_status, f_body):
                 kidnote = " (kid key-confusion)" if "kid" in label else ""
                 return _counted(ValidationResult(
-                    self.name, "confirmed", "jwt", confidence=0.9, confirmed=True,
+                    self.name, "confirmed", "jwt", confidence=0.9,
                     summary=f"JWT signature not verified: a forged token ({label}) was accepted where a "
                             f"garbage-signature token was rejected -- authentication bypass / privilege "
                             f"escalation{kidnote}.",
@@ -577,7 +577,7 @@ class JwtForgeValidator(Validator):
         if misses:
             total = len(forgeries) + jwks_probes
             return _counted(ValidationResult(
-                self.name, "inconclusive", "jwt", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "jwt", confidence=0.0,
                 summary=f"JWT forgery check incomplete: {len(misses)} of {total} probe(s) got no "
                         f"response ({'; '.join(misses[:3])}); not a negative result",
                 evidence=f"garbage -> HTTP {g_status}; {total - len(misses)} answered probe(s) were "
@@ -591,7 +591,7 @@ class JwtForgeValidator(Validator):
         replay_accepted = (r_sent is not None and r_sent[0] is not None
                            and map_._substantive(*r_sent))
         return _counted(ValidationResult(
-            self.name, "not_confirmed", "jwt", confidence=0.6, confirmed=False,
+            self.name, "not_confirmed", "jwt", confidence=0.6,
             control_outcome=CONTROL_HELD if replay_accepted else "",
             summary="JWT signature appears to be verified: alg:none, reused-signature, and kid "
                     "key-confusion forgeries were all rejected like the garbage control.",

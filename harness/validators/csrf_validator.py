@@ -296,7 +296,7 @@ class CsrfValidator(Validator):
                 and _readback_matches(result.readback_body, submitted)):
             names = ", ".join(k for k, _ in submitted)
             return ValidationResult(
-                self.name, "confirmed", "csrf", confidence=0.95, confirmed=True,
+                self.name, "confirmed", "csrf", confidence=0.95,
                 summary=("A real cross-site browser PoC delivered the victim's AMBIENT session "
                          "cookie on a tokenless, cross-site auto-submit POST, and an "
                          "INDEPENDENT GET-only readback confirmed the resulting state change."),
@@ -331,7 +331,7 @@ class CsrfValidator(Validator):
 
         if samesite and samesite.lower() in ("strict", "lax"):
             return ValidationResult(
-                self.name, "not_confirmed", "csrf", confidence=0.0, confirmed=False,
+                self.name, "not_confirmed", "csrf", confidence=0.0,
                 summary=f"Session cookie has SameSite={samesite} — CSRF mitigated.",
                 evidence=f"SameSite={samesite} prevents cross-site request submission.")
 
@@ -395,7 +395,7 @@ class CsrfValidator(Validator):
             # bearer-only requests, Origin enforcement and default-SameSite; only
             # then confirmed=True (and re-add "csrf" to the gate's LIVE set).
             return self._guided(ValidationResult(
-                self.name, "not_confirmed", "csrf", confidence=0.4, confirmed=False,
+                self.name, "not_confirmed", "csrf", confidence=0.4,
                 summary=f"OBSERVATION (not confirmed): {method} request was accepted without an "
                         f"anti-CSRF token. NOT a confirmed CSRF -- needs a cross-site browser PoC "
                         f"with ambient credentials (this replay proves neither ambient-credential "
@@ -403,6 +403,6 @@ class CsrfValidator(Validator):
                 evidence=" ".join(evidence_parts)), exchange, headers_lower)
 
         return ValidationResult(
-            self.name, "not_confirmed", "csrf", confidence=0.0, confirmed=False,
+            self.name, "not_confirmed", "csrf", confidence=0.0,
             summary=f"Replay without CSRF token returned {status_code} (rejected).",
             evidence=f"{method} {exchange.url} without token → {status_code}.")
