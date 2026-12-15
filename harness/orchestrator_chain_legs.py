@@ -34,6 +34,12 @@ from harness.run_context import transport_for
 from harness.telemetry import record_error as _record_error
 
 
+def _leg_failed(error: Exception, exchange) -> None:
+    """A confirmation leg raised: count and log it for this run. The finding stays
+    unconfirmed and no verdict changes."""
+    _record_error("chain_leg", error, detail=exchange.url)
+
+
 # The engagement legs a declared label routes to (validators/routing.py), by factory
 # name: (EngagementValidators field, class the finding is validated as, leg label
 # stamped on confirmed_by_leg, confidence floor). auth_sequence is dispatched apart
@@ -479,8 +485,7 @@ class ChainLegsMixin:
                                 finding["suggested_test"] = (
                                     f"{_hint}\n\n{_previous}" if _previous else _hint)
                 except Exception as _leg_error:  # boundary: the leg error is recorded; the finding stays unconfirmed
-                    _record_error("chain_leg", _leg_error, detail=exchange.url)
-                    return
+                    return _leg_failed(_leg_error, exchange)
             elif _leg == WRITE_INTEGRITY:
                 # Before access control: "cross_identity_write" and friends are
                 # creates this leg reads back and deletes, not object reads.
@@ -488,8 +493,7 @@ class ChainLegsMixin:
                     await _apply(finding, await legs._cached_validate(val._wi, _as_finding(finding, "write_integrity"), exchange, routed_class="write_integrity"),
                            "write-integrity", 0.9, exchange)
                 except Exception as _leg_error:  # boundary: the leg error is recorded; the finding stays unconfirmed
-                    _record_error("chain_leg", _leg_error, detail=exchange.url)
-                    return
+                    return _leg_failed(_leg_error, exchange)
             elif _leg == ACCESS_CONTROL:
                 _gap = _access_control_shape_gap(exchange, val._xval)
                 if _gap:
@@ -514,8 +518,7 @@ class ChainLegsMixin:
                             return
                         exchange.response_status, exchange.response_body = out.status, (out.body or "")
                     except Exception as _leg_error:  # boundary: the leg error is recorded; the finding stays unconfirmed
-                        _record_error("chain_leg", _leg_error, detail=exchange.url)
-                        return
+                        return _leg_failed(_leg_error, exchange)
                     finally:
                         if _owned is not None:
                             await _owned.aclose()
@@ -529,8 +532,7 @@ class ChainLegsMixin:
                     if not finding.get("confirmed"):
                         await _apply(finding, await legs._cached_validate(val._idor_read, _as_finding(finding, "idor"), exchange, routed_class="idor"), "idor-read", 0.75, exchange)
                 except Exception as _leg_error:  # boundary: the leg error is recorded; the finding stays unconfirmed
-                    _record_error("chain_leg", _leg_error, detail=exchange.url)
-                    return
+                    return _leg_failed(_leg_error, exchange)
             elif _leg == "auth_sequence":
                 # Only an ACCOUNT enumeration is this leg's ("Broken Object/Resource
                 # Enumeration" is not), and only on a captured credential write.
@@ -542,8 +544,7 @@ class ChainLegsMixin:
                     await _apply(finding, await legs._cached_validate(val._auth, _as_finding(finding, low or "broken_authentication"), exchange, routed_class=low or "broken_authentication"),
                            "auth-sequence", 0.85, exchange)
                 except Exception as _leg_error:  # boundary: the leg error is recorded; the finding stays unconfirmed
-                    _record_error("chain_leg", _leg_error, detail=exchange.url)
-                    return
+                    return _leg_failed(_leg_error, exchange)
             elif _leg != NO_LEG:
                 attr, routed, leg_label, floor = ENGAGEMENT_LEGS[_leg]
                 try:
@@ -556,8 +557,7 @@ class ChainLegsMixin:
                             and _method in ("POST", "PUT", "PATCH")):
                         await _apply(finding, await legs._cached_validate(val._sxss, _as_finding(finding, "xss"), exchange, routed_class="xss"), "stored-xss", 0.9, exchange)
                 except Exception as _leg_error:  # boundary: the leg error is recorded; the finding stays unconfirmed
-                    _record_error("chain_leg", _leg_error, detail=exchange.url)
-                    return
+                    return _leg_failed(_leg_error, exchange)
             else:
                 # r5: "Information Disclosure", "Exposed ... Data" on a non-admin
                 # read: no engagement leg tests the class. Say so; never a negative.
