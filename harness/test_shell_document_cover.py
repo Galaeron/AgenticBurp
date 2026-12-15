@@ -22,6 +22,10 @@ from harness.execution_registry import ExecutionRegistry
 from harness.models import HttpExchange
 from harness.orchestrator_chain_support import _ConfirmationCache
 from harness.test_execution_registry import _Counting, _finding_of
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4 (26e63e93): an active leg runs only inside a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1'])
 
 ORIGIN = "http://127.0.0.1:3000"
 SHELL = ("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>App</title>"
@@ -47,7 +51,7 @@ def _validate_each(exchanges, *, name="ssti", status="not_confirmed", confirmed=
     return asyncio.run(go()), validator, registry
 
 
-class ShellDocumentCoverTests(unittest.TestCase):
+class ShellDocumentCoverTests(_RunCase, unittest.TestCase):
 
     ROUTES = ("/about", "/accounting", "/address/create")
 
