@@ -1,0 +1,298 @@
+"""The web UI (harness/server_routes_ui.py) through real HTTP routes of a real app.
+
+Auth, the CSRF controls, starting and stopping a run the way the page does it, the
+per-run operating profile, and the read routes, each with a negative control. The
+investigation itself is a stub that waits to be cancelled; no target or provider I/O."""
+import asyncio
+import copy
+import time
+import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
+
+from harness import events, run_manifest, server_app, server_routes_ui, store
+from harness.models import Finding, HttpExchange
+from harness.test_pairing_contract import PairingCallerTests
+
+HOST = "captured.example"
+START = f"/engagement/{HOST}/investigate"
+PROFILE_START = f"/ui/api/engagement/{HOST}/investigate"
+
+
+class WebUiRouteTests(unittest.TestCase):
+    POLL_SECONDS = 15.0
+
+    def setUp(self):
+        self.fixture = PairingCallerTests("test_health_is_liveness_and_pairing_requires_credential")
+        self.fixture.setUp()
+        self.addCleanup(self.fixture.doCleanups)
+        self.server = self.fixture.server
+        self.server.orchestrator.allowed_hosts = [HOST]
+        self.server.orchestrator.config = self.server.config
+        self.server.orchestrator.validator_registry = SimpleNamespace(active_enabled=True)
+        self.server.orchestrator.agent_manager.agents = {}
+        self.server.config["runs"] = {"output_dir": self.fixture.tmp.name}
+        self.client = self.fixture.client
+        self.auth = dict(self.fixture.auth)
+        self.client.__enter__()
+        self.addCleanup(self.client.__exit__, None, None, None)
+        for target in ("httpx.HTTPTransport.handle_request", "httpx.AsyncHTTPTransport.handle_async_request",
+                       "harness.run_context.TargetTransport.execute"):
+            guard = patch(target, side_effect=AssertionError("no target or provider I/O"))
+            guard.start()
+            self.addCleanup(guard.stop)
+        git = patch.object(run_manifest, "_git_state", return_value=(None, None))
+        git.start()
+        self.addCleanup(git.stop)
+        self.calls: list[str] = []
+        self.server.orchestrator.investigate_engagement = self._waiting("server")
+
+    def _waiting(self, label):
+        async def waiting(base_url, roles, **kwargs):
+            self.calls.append(label)
+            store.persist_findings(HttpExchange(url=f"https://{HOST}/partial", method="GET"), "synthetic",
+                                   [Finding(vulnerability_class="information_disclosure", severity="info",
+                                            confidence=0.7, summary=f"UI_{label.upper()}", evidence="ordinary",
+                                            suggested_test="Review captured metadata", basis="derived")])
+            await asyncio.Event().wait()
+        return waiting
+
+    def poll(self, job_id, expected):
+        deadline = time.monotonic() + self.POLL_SECONDS
+        while True:
+            reply = self.client.get(f"/ui/api/runs/{job_id}", headers=self.auth)
+            self.assertEqual(reply.status_code, 200, reply.text)
+            if reply.json()["status"] == expected:
+                return reply.json()
+            if time.monotonic() >= deadline:
+                self.fail(f"job did not reach {expected}: {reply.text}")
+            time.sleep(0.01)
+
+    def wait_calls(self, n):
+        deadline = time.monotonic() + self.POLL_SECONDS
+        while len(self.calls) < n and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertEqual(len(self.calls), n)
+
+    def start(self, path=START, **extra):
+        body = {"base_url": f"https://{HOST}/", "active_discovery": False, **extra}
+        reply = self.client.post(path, json=body, headers=self.auth)
+        self.assertEqual(reply.status_code, 200, reply.text)
+        return reply.json()
+
+    # -- the page --------------------------------------------------------------
+
+    def test_the_page_is_public_static_and_locked_down(self):
+        for path, media in (("/ui", "text/html"), ("/ui/app.js", "text/javascript"), ("/ui/app.css", "text/css")):
+            with self.subTest(path=path):
+                reply = self.client.get(path)
+                self.assertEqual(reply.status_code, 200)
+                self.assertTrue(reply.headers["content-type"].startswith(media))
+                csp = reply.headers["content-security-policy"]
+                self.assertIn("frame-ancestors 'none'", csp)
+                self.assertIn("script-src 'self'", csp)
+                self.assertNotIn("unsafe-inline", csp)
+                self.assertEqual(reply.headers["x-content-type-options"], "nosniff")
+                self.assertNotIn("synthetic-r02-token", reply.text)
+        # The script never parses server data as HTML.
+        script = self.client.get("/ui/app.js").text
+        for sink in ("innerHTML", "outerHTML", "insertAdjacentHTML", "document.write", "eval("):
+            self.assertNotIn(sink, script)
+
+    def test_public_reads_are_exactly_the_static_files(self):
+        self.assertEqual(set(server_routes_ui.UI_FILES), {p for p in server_app._PUBLIC_READS if p.startswith("/ui")})
+        # Control: a /ui/api read is not public.
+        self.assertEqual(self.client.get("/ui/api/overview").status_code, 401)
+
+    # -- auth ------------------------------------------------------------------
+
+    def test_every_ui_api_read_needs_the_token(self):
+        for path in ("/ui/api/overview", "/ui/api/runs", "/ui/api/agents", "/ui/api/catalog",
+                     "/ui/api/runs/nojob/events", "/ui/api/runs/nojob/findings"):
+            for headers in ({}, {"Authorization": "Bearer synthetic-wrong-token"}):
+                with self.subTest(path=path, headers=bool(headers)):
+                    reply = self.client.get(path, headers=headers)
+                    self.assertEqual(reply.status_code, 401, reply.text)
+                    self.assertNotIn("synthetic-r02-token", reply.text)
+        # Control: the same reads with the token.
+        for path in ("/ui/api/overview", "/ui/api/runs", "/ui/api/agents", "/ui/api/catalog"):
+            self.assertEqual(self.client.get(path, headers=self.auth).status_code, 200, path)
+
+    def test_starting_needs_the_token(self):
+        for path in (START, PROFILE_START):
+            with self.subTest(path=path):
+                body = {"base_url": f"https://{HOST}/", "operating_profile": "workstation"}
+                self.assertEqual(self.client.post(path, json=body).status_code, 401)
+                self.assertEqual(self.client.post(path, json=body,
+                                                  headers={"Authorization": "Bearer wrong"}).status_code, 401)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.server._INVESTIGATE_JOBS, {})
+
+    # -- CSRF ------------------------------------------------------------------
+
+    def test_cross_site_and_cross_origin_requests_are_refused(self):
+        body = {"base_url": f"https://{HOST}/", "operating_profile": "workstation"}
+        for extra in ({"Sec-Fetch-Site": "cross-site"}, {"Origin": "http://attacker.example"},
+                      {"Origin": "null"}):
+            for method, path in (("POST", START), ("POST", PROFILE_START), ("GET", "/ui/api/runs")):
+                with self.subTest(extra=extra, path=path):
+                    headers = {**self.auth, **extra}
+                    reply = (self.client.post(path, json=body, headers=headers) if method == "POST"
+                             else self.client.get(path, headers=headers))
+                    self.assertEqual(reply.status_code, 403, reply.text)
+        self.assertEqual(self.calls, [])
+        # Control: the page's own same-origin fetch (Origin = the server, same-origin) is let through.
+        same = {**self.auth, "Origin": "http://localhost", "Sec-Fetch-Site": "same-origin"}
+        self.assertEqual(self.client.get("/ui/api/runs", headers=same).status_code, 200)
+        reply = self.client.post(START, json={"base_url": f"https://{HOST}/", "active_discovery": False}, headers=same)
+        self.assertEqual(reply.status_code, 200, reply.text)
+
+    # -- start and stop ----------------------------------------------------------
+
+    def test_a_run_started_and_stopped_the_way_the_page_does_it(self):
+        job = self.start()
+        self.wait_calls(1)
+        listed = self.client.get("/ui/api/runs", headers=self.auth).json()["jobs"]
+        row = next(j for j in listed if j["job_id"] == job["job_id"])
+        self.assertEqual(row["status"], "running")
+        self.assertEqual(row["profile"], "server")
+        self.assertIn("requests", row["progress"])
+        self.assertIn("elapsed_seconds", row["progress"])
+        findings = self.client.get(f"/ui/api/runs/{job['job_id']}/findings", headers=self.auth).json()["findings"]
+        self.assertEqual([f["summary"] for f in findings], ["UI_SERVER"])
+        cancel = f"{START}/{job['job_id']}/cancel"
+        # Negative control: a stop without the token is refused and the run keeps running.
+        self.assertEqual(self.client.post(cancel).status_code, 401)
+        self.assertEqual(self.client.get(f"/ui/api/runs/{job['job_id']}", headers=self.auth).json()["status"], "running")
+        self.assertEqual(self.client.post(cancel, headers=self.auth).status_code, 200)
+        done = self.poll(job["job_id"], "cancelled")
+        self.assertTrue(done["result"]["partial"])
+        self.assertEqual(self.calls, ["server"])
+
+    def test_a_run_outside_scope_is_refused(self):
+        reply = self.client.post("/engagement/other.example/investigate",
+                                 json={"base_url": "https://other.example/"}, headers=self.auth)
+        self.assertEqual(reply.status_code, 403)
+        self.assertEqual(self.calls, [])
+
+    # -- per-run operating profile -------------------------------------------------
+
+    def _profile_orchestrator(self, active):
+        built = []
+
+        def build(srv, name):
+            orch = copy.copy(srv.orchestrator)
+            orch.config = dict(srv.config, operating_profile=name)
+            orch.validator_registry = SimpleNamespace(active_enabled=active)
+            orch.investigate_engagement = self._waiting("profile:" + name)
+            built.append(name)
+            return orch
+        return build, built
+
+    def test_a_per_run_profile_runs_on_its_own_orchestrator_and_stops(self):
+        build, built = self._profile_orchestrator(active=True)
+        with patch.object(server_routes_ui, "_build_profile_orchestrator", build):
+            job = self.start(PROFILE_START, operating_profile="workstation")
+            self.wait_calls(1)
+            self.assertEqual(self.calls, ["profile:workstation"])
+            self.assertEqual(job["profile"], "workstation")
+            # Listed and capped with the server's own jobs; stopped by the ordinary route.
+            self.assertIn(job["job_id"], self.server._INVESTIGATE_JOBS)
+            row = self.client.get(f"/ui/api/runs/{job['job_id']}", headers=self.auth).json()
+            self.assertEqual(row["profile"], "workstation")
+            self.assertEqual(self.client.post(f"{START}/{job['job_id']}/cancel", headers=self.auth).status_code, 200)
+            self.poll(job["job_id"], "cancelled")
+            # A second run on the same profile reuses its orchestrator.
+            self.start(PROFILE_START, operating_profile="workstation")
+            self.assertEqual(built, ["workstation"])
+
+    def test_a_profile_never_bypasses_the_master_switch(self):
+        build, built = self._profile_orchestrator(active=True)
+        self.server.orchestrator.validator_registry = SimpleNamespace(active_enabled=False)
+        with patch.object(server_routes_ui, "_build_profile_orchestrator", build):
+            reply = self.client.post(PROFILE_START, json={"base_url": f"https://{HOST}/",
+                                                           "operating_profile": "deep-assessment"}, headers=self.auth)
+        self.assertEqual(reply.status_code, 403, reply.text)
+        self.assertEqual((built, self.calls, self.server._INVESTIGATE_JOBS), ([], [], {}))
+
+    def test_a_profile_without_active_validation_is_refused(self):
+        build, built = self._profile_orchestrator(active=False)
+        with patch.object(server_routes_ui, "_build_profile_orchestrator", build):
+            reply = self.client.post(PROFILE_START, json={"base_url": f"https://{HOST}/",
+                                                           "operating_profile": "passive-only"}, headers=self.auth)
+        self.assertEqual(reply.status_code, 403, reply.text)
+        self.assertEqual(built, ["passive-only"])
+        self.assertEqual((self.calls, self.server._INVESTIGATE_JOBS), ([], {}))
+
+    def test_an_unknown_profile_is_refused(self):
+        reply = self.client.post(PROFILE_START, json={"base_url": f"https://{HOST}/", "operating_profile": "turbo"},
+                                 headers=self.auth)
+        self.assertEqual(reply.status_code, 422)
+        self.assertEqual(self.calls, [])
+
+    def test_the_real_profile_builder_resolves_the_profile(self):
+        from harness.orchestrator import Orchestrator
+        srv = SimpleNamespace(config=copy.deepcopy(self.server.config), explicit_keys=frozenset())
+        before = copy.deepcopy(srv.config)
+        with patch.object(Orchestrator, "__init__", return_value=None) as init:
+            server_routes_ui._build_profile_orchestrator(srv, "workstation")
+        config = init.call_args.args[0]
+        self.assertEqual(config["operating_profile"], "workstation")
+        self.assertEqual(srv.config, before)   # the server's own config is not touched
+        from harness.config_schema import resolve_operating_profile
+        resolved = resolve_operating_profile(config, "workstation", explicit_keys=set())
+        self.assertTrue(resolved["validators"]["active_enabled"])
+        # Control: an operator key in config.local.yaml wins over the enabling profile.
+        kept = resolve_operating_profile(config, "workstation", explicit_keys={"validators.active_enabled"})
+        self.assertFalse(kept["validators"]["active_enabled"])
+
+    # -- read routes ---------------------------------------------------------------
+
+    def test_the_run_event_log_is_per_run_and_redacted(self):
+        events.emit("synthetic", "activity.note", {"message": "UI_EVENT", "agent": "idor",
+                                                   "authorization": "Bearer synthetic-secret-value"},
+                    run_id="uirun1")
+        events.emit("synthetic", "activity.note", {"message": "OTHER_RUN"}, run_id="uirun2")
+        reply = self.client.get("/ui/api/runs/uirun1/events", headers=self.auth).json()
+        self.assertEqual([e["payload"]["message"] for e in reply["events"]], ["UI_EVENT"])
+        self.assertNotIn("synthetic-secret-value", str(reply))
+        latest = reply["events"][-1]["seq"]
+        # Control: `since` returns only newer events.
+        self.assertEqual(self.client.get(f"/ui/api/runs/uirun1/events?since={latest}", headers=self.auth).json()["events"], [])
+
+    def test_the_event_log_is_bounded(self):
+        log = server_routes_ui.RunEventLog(max_runs=2, per_run=3)
+        for run in ("a", "b", "c"):
+            for i in range(5):
+                log.record(events.Event(time.time(), run, "s", "activity.note", {"i": i}))
+        self.assertEqual(log.since("a")["events"], [])
+        self.assertEqual([e["payload"]["i"] for e in log.since("c")["events"]], [2, 3, 4])
+
+    def test_the_catalog_marks_live_traffic_and_state_changes(self):
+        routes = {(r["method"], r["path"]): r for r in
+                  self.client.get("/ui/api/catalog", headers=self.auth).json()["routes"]}
+        self.assertTrue(routes[("POST", "/engagement/{host}/investigate")]["active"])
+        self.assertTrue(routes[("POST", "/ui/api/engagement/{host}/investigate")]["active"])
+        self.assertEqual(routes[("POST", "/engagement/{host}/run")]["active_when"], "execute")
+        self.assertTrue(routes[("POST", "/settings")]["mutating"])
+        self.assertFalse(routes[("POST", "/settings")]["active"])
+        self.assertFalse(routes[("GET", "/health")]["mutating"])
+        self.assertNotIn(("GET", "/ui"), routes)
+
+    def test_overview_and_agents(self):
+        overview = self.client.get("/ui/api/overview", headers=self.auth).json()
+        self.assertEqual(overview["allowed_hosts"], [HOST])
+        self.assertIn("deep-assessment", overview["operating_profiles"]["profiles"])
+        self.assertIn("validators.active_enabled",
+                      overview["operating_profiles"]["profiles"]["workstation"]["turns_on"])
+        self.assertTrue(overview["run_defaults"]["active_discovery"])
+        self.server.orchestrator.agent_manager.agents = {"idor": SimpleNamespace(model="m1", specialty="idor")}
+        from harness import activity_feed
+        activity_feed.publish("agent_done", "UI_AGENT_DONE", agent="idor")
+        agents = self.client.get("/ui/api/agents", headers=self.auth).json()
+        self.assertEqual(agents["agents"][0]["name"], "idor")
+        self.assertEqual(agents["last_activity"]["idor"]["message"], "UI_AGENT_DONE")
+
+
+if __name__ == "__main__":
+    unittest.main()
