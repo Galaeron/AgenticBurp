@@ -157,17 +157,29 @@ class IdentityCompareTests(unittest.TestCase):
 
 
 class ToolReportedLifecycleTests(unittest.TestCase):
-    """D6 (open, next slice): a tool-reported confirmation (sqlmap's unreproduced
-    injection) reads CONFIRMED in the findings API lifecycle_state and the
-    report's Lifecycle line, while the report's headline, the issue export and
-    SARIF call it not reproduced / unverified. See the H HANDOFF."""
+    """D6: a tool-reported confirmation (sqlmap's unreproduced injection) read
+    CONFIRMED in the findings API lifecycle_state and the report's Lifecycle line,
+    while the report's headline, the issue export and SARIF called it not
+    reproduced / unverified. It is now SUSPECTED everywhere."""
 
-    @unittest.expectedFailure
+    _ROW = {"vulnerability_class": "sql injection", "confirmed": True,
+            "review_verdict": "validator-confirmed", "evidence_source": "tool_reported"}
+
     def test_tool_reported_row_is_not_lifecycle_confirmed(self):
-        from harness.confirmation_gate import STATE_CONFIRMED, lifecycle_counts
-        row = {"vulnerability_class": "sql injection", "confirmed": True,
-               "review_verdict": "validator-confirmed", "evidence_source": "tool_reported"}
-        self.assertEqual(lifecycle_counts([row])[STATE_CONFIRMED], 0)
+        from harness.confirmation_gate import (STATE_CONFIRMED, STATE_SUSPECTED,
+                                               finding_lifecycle_state, lifecycle_counts,
+                                               lifecycle_state)
+        self.assertEqual(lifecycle_counts([self._ROW])[STATE_CONFIRMED], 0)
+        self.assertEqual(finding_lifecycle_state(self._ROW), STATE_SUSPECTED)
+        self.assertEqual(lifecycle_state(True, "validator-confirmed", "tool_reported"),
+                         STATE_SUSPECTED)
+
+    def test_control_the_harness_own_proof_stays_confirmed(self):
+        from harness.confirmation_gate import STATE_CONFIRMED, finding_lifecycle_state
+        own = {**self._ROW, "evidence_source": ""}
+        self.assertEqual(finding_lifecycle_state(own), STATE_CONFIRMED)
+        self.assertEqual(finding_lifecycle_state({k: v for k, v in own.items()
+                                                  if k != "evidence_source"}), STATE_CONFIRMED)
 
 
 if __name__ == "__main__":

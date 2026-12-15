@@ -357,16 +357,21 @@ def carries_deterministic_proof(finding) -> bool:
                 or get("confirmation_method", ""))
 
 
-def lifecycle_state(confirmed: bool, review_verdict: str | None = "") -> str:
-    """Map (confirmed, review_verdict) to a CONFIRMED / SUSPECTED / LEAD state.
+def lifecycle_state(confirmed: bool, review_verdict: str | None = "",
+                    evidence_source: str | None = "") -> str:
+    """Map (confirmed, review_verdict, evidence_source) to a CONFIRMED / SUSPECTED /
+    LEAD state.
 
-    CONFIRMED: a deterministic leg proved it -- ships at true severity.
+    CONFIRMED: a deterministic leg proved it -- ships at true severity. A
+      confirmation whose only proof is an external tool's detection the harness
+      did not reproduce (evidence_source "tool_reported") is SUSPECTED, as the
+      report headline, issue export and SARIF already say (batch H, D6).
     SUSPECTED: a plausible, still-open hypothesis (no leg for the class, or a
       not-yet-live-verified leg) -- kept visible, capped, awaiting verification.
     LEAD: a reliable check had its shot and the finding did not hold (likely a
       false positive, or unverifiable) -- demoted, lowest actionable.
     """
-    if confirmed:
+    if confirmed and (evidence_source or "") != "tool_reported":
         return STATE_CONFIRMED
     if (review_verdict or "").lower() in _LEAD_VERDICTS:
         return STATE_LEAD
@@ -375,14 +380,15 @@ def lifecycle_state(confirmed: bool, review_verdict: str | None = "") -> str:
 
 def finding_lifecycle_state(finding) -> str:
     """lifecycle_state for a Finding object or a finding dict."""
-    confirmed, verdict = _confirmed_and_verdict(finding)
-    return lifecycle_state(confirmed, verdict)
+    return lifecycle_state(*_confirmed_and_verdict(finding))
 
 
-def _confirmed_and_verdict(finding) -> tuple[bool, str]:
-    if isinstance(finding, dict):
-        return bool(finding.get("confirmed", False)), finding.get("review_verdict", "") or ""
-    return bool(getattr(finding, "confirmed", False)), getattr(finding, "review_verdict", "") or ""
+def _confirmed_and_verdict(finding) -> tuple[bool, str, str]:
+    """(confirmed, review_verdict, evidence_source) of a Finding or a finding dict."""
+    get = finding.get if isinstance(finding, dict) else (
+        lambda key, default=None: getattr(finding, key, default))
+    return (bool(get("confirmed", False)), get("review_verdict", "") or "",
+            get("evidence_source", "") or "")
 
 
 # EFF-5: LEAD covers findings a check REFUTED and findings no leg TESTED (a live
@@ -403,9 +409,10 @@ _LEAD_REASON_BY_VERDICT = {
 }
 
 
-def lead_reason(confirmed: bool, review_verdict: str | None = "") -> str:
+def lead_reason(confirmed: bool, review_verdict: str | None = "",
+                evidence_source: str | None = "") -> str:
     """Why a finding is LEAD (one of LEAD_REASONS); "" for CONFIRMED / SUSPECTED."""
-    if lifecycle_state(confirmed, review_verdict) != STATE_LEAD:
+    if lifecycle_state(confirmed, review_verdict, evidence_source) != STATE_LEAD:
         return ""
     return _LEAD_REASON_BY_VERDICT[(review_verdict or "").lower()]
 
