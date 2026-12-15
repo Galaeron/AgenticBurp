@@ -57,6 +57,11 @@ class OllamaProvider:
     def __init__(self, client: OllamaClient):
         self._client = client
 
+    def with_stage(self, label: str) -> "OllamaProvider":
+        """This provider with its calls attributed to the E9 stage `label`."""
+        from harness.ollama_client import staged
+        return OllamaProvider(staged(self._client, label))
+
     async def chat_json(
         self, model: str, system_prompt: str, user_prompt: str,
         temperature: float = 0.1, **kw,

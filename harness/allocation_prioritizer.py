@@ -27,7 +27,7 @@ import logging
 import re
 
 from harness import prompts
-from harness.ollama_client import OllamaClient, OllamaError, model_stage
+from harness.ollama_client import OllamaClient, OllamaError, staged
 
 log = logging.getLogger("harness.allocation_prioritizer")
 
@@ -75,9 +75,8 @@ async def rank(
     user_prompt = "Candidates:\n" + "\n".join(lines)
 
     try:
-        with model_stage("allocation"):
-            parsed = await ollama.chat_json(
-                model=model, system_prompt=_SYSTEM_PROMPT, user_prompt=user_prompt, temperature=temperature)
+        parsed = await staged(ollama, "allocation").chat_json(
+            model=model, system_prompt=_SYSTEM_PROMPT, user_prompt=user_prompt, temperature=temperature)
     except OllamaError as e:
         log.warning("allocation prioritization call failed: %s -- keeping static ranking", e)
         return {}

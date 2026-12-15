@@ -3,7 +3,7 @@ import asyncio
 from abc import ABC, abstractmethod
 from typing import NamedTuple
 
-from harness.ollama_client import OllamaClient, OllamaError, model_stage
+from harness.ollama_client import OllamaClient, OllamaError, staged
 from harness.models import (HttpExchange, AgentReport, Finding, ComponentCandidate, sanitize_agent_finding,
                             request_body_is_placeholder)
 from harness import knowledge
@@ -465,12 +465,11 @@ class BaseAgent(ABC):
                     user_prompt = self._user_prompt(exchange, body_budget, prior_context,
                                                     retrieved=retrieved)
                     prompt_fit = {"fits": False, "error": type(fit_error).__name__, "elided": []}
-            with model_stage(self.name):
-                parsed = await passive_chat_json(
-                    self.ollama, effort_budget, model=self.model,
-                    system_prompt=system_prompt, user_prompt=user_prompt,
-                    temperature=self.temperature,
-                )
+            parsed = await passive_chat_json(
+                staged(self.ollama, self.name), effort_budget, model=self.model,
+                system_prompt=system_prompt, user_prompt=user_prompt,
+                temperature=self.temperature,
+            )
             raw_findings = required_findings(parsed)
             # W-7/W-24/R02: an agent's raw JSON is untrusted model output --
             # strip every harness-owned authority field (confirmed, proof_id,
