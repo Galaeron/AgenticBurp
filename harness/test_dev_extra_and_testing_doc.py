@@ -156,10 +156,11 @@ def ci_doc_problems(doc: str, jobs: dict) -> list[str]:
         return ["no 'CI and live evidence' section"]
     section = match[1]
     problems = [f"job `{job}` is not described" for job in jobs if f"`{job}`" not in section]
-    for needle in ("every push and pull request", "self-hosted", "pip-audit-allowlist.toml", "./gradlew"):
+    for needle in ("every pull request and push to `main`", "self-hosted", "pip-audit-allowlist.toml", "./gradlew"):
         if needle not in section:
             problems.append(f"does not mention {needle!r}")
-    for stale in ("Fast CI runs smoke", "Nightly/manual CI runs full", "separate manual boundary"):
+    for stale in ("Fast CI runs smoke", "Nightly/manual CI runs full", "separate manual boundary",
+                  "every push and pull request"):
         if stale in section:
             problems.append(f"still says {stale!r}")
     return problems
