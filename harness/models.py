@@ -1,6 +1,6 @@
 from __future__ import annotations
 from typing import Literal, Optional
-from pydantic import BaseModel, Field, computed_field
+from pydantic import BaseModel, Field, computed_field, model_validator
 
 
 class HttpExchange(BaseModel):
@@ -405,6 +405,8 @@ class ValidationReport(BaseModel):
     status: str
     finding_class: str
     confidence: float = 0.0
+    # Derived from `status` (evidence.status_confirms, batch H): omitted, it is
+    # filled from the status; a contradicting value is refused.
     confirmed: bool = False
     summary: str = ""
     evidence: str = ""
@@ -431,6 +433,19 @@ class ValidationReport(BaseModel):
     control_outcome: str = ""
     # I04: manual-check guidance carried from ValidationResult (empty if none).
     manual_verification: str = ""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _confirmed_from_status(cls, data):
+        if not isinstance(data, dict):
+            return data
+        from harness.evidence import status_confirms
+        derived = status_confirms(data.get("status"))
+        given = data.get("confirmed")
+        if given is not None and bool(given) != derived:
+            raise ValueError(f"confirmed={given!r} contradicts status {data.get('status')!r}; "
+                             "the flag is derived from the status")
+        return {**data, "confirmed": derived}
 
 
 class StageOutcome(BaseModel):

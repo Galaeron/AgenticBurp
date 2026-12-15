@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 from harness.models import Finding, HttpExchange, TestPlan
 from harness.categories import canonicalize, distinctive_token
+from harness.evidence import status_confirms
 
 # ValidationResult.evidence_source / ProofRecord.evidence_source: an external tool's
 # detection that the harness did not reproduce with its own exchanges.
@@ -18,7 +19,10 @@ class ValidationResult:
     status: str  # confirmed | not_confirmed | skipped | error
     finding_class: str
     confidence: float = 0.0
-    confirmed: bool = False
+    # Derived from `status` (evidence.status_confirms), never set on its own (batch
+    # H). Omit it, or pass the value the status implies: a contradicting flag is
+    # refused, and assigning it after construction is refused unless it agrees.
+    confirmed: bool | None = None
     summary: str = ""
     evidence: str = ""
     raw_output: str = ""
@@ -84,6 +88,34 @@ class ValidationResult:
     # R11-1 (b): an observation ("not a vulnerability", severity info) never
     # confirms a vulnerability-class finding, whatever routed it.
     observation: bool = False
+
+    def __post_init__(self) -> None:
+        derived = status_confirms(self.status)
+        if self.confirmed is not None and bool(self.confirmed) != derived:
+            raise ValueError(
+                f"{self.validator}: confirmed={self.confirmed!r} contradicts status "
+                f"{self.status!r}; the flag is derived from the status")
+        object.__setattr__(self, "confirmed", derived)
+
+    def __setattr__(self, name, value) -> None:
+        if name == "confirmed" and "confirmed" in self.__dict__:
+            if bool(value) != status_confirms(self.status):
+                raise AttributeError(
+                    "ValidationResult.confirmed is derived from status; use "
+                    "unconfirmed_copy() or dataclasses.replace(status=...)")
+            return
+        object.__setattr__(self, name, value)
+        if name == "status" and "confirmed" in self.__dict__:
+            object.__setattr__(self, "confirmed", status_confirms(value))
+
+    def unconfirmed_copy(self) -> "ValidationResult":
+        """A shallow copy that confirms nothing: a confirmed status becomes
+        "inconclusive" (the copy is not this case's proof), any other status stays."""
+        import copy as _copy
+        dup = _copy.copy(self)
+        if dup.confirmed:
+            dup.status = "inconclusive"
+        return dup
 
     def with_artifacts(self, *, baseline=None, attack=None, controls=()) -> "ValidationResult":
         """Name the sends behind this verdict; each is an ExecutionOutcome, a
