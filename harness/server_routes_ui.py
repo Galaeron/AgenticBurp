@@ -6,9 +6,17 @@ read routes the page needs beside the existing API:
     GET  /ui, /ui/app.js, /ui/app.css     the page; public (it holds no data), served
                                           with a strict Content-Security-Policy
     GET  /ui/api/overview                 scope, operating profiles, run limits, master switch
-    GET  /ui/api/runs                     every investigation job (all hosts) with progress
-    GET  /ui/api/runs/{job_id}            one job, its progress and (once terminal) result
-    GET  /ui/api/runs/{job_id}/findings   the findings stored for the job's attempts
+    GET  /ui/api/runs                     the run manager: every investigation job (all hosts)
+                                          with progress and counts, plus the past runs known
+                                          only by their run manifest in runs.output_dir
+    GET  /ui/api/runs/{job_id}            one run, its progress and (once terminal) result
+    GET  /ui/api/runs/{job_id}/findings   the findings stored for the run's attempts, each with
+                                          the lifecycle state the store gives it
+    GET  /ui/api/runs/{job_id}/reports    the report outputs for the run: links to the existing
+                                          /report, /report/sarif, leads and write-up routes, the
+                                          run result, and the run's own artifact files
+    GET  /ui/api/runs/{job_id}/artifacts/{kind}
+                                          one of the run's files (manifest, handoff, changes)
     GET  /ui/api/runs/{job_id}/events     the run's event log (every harness.events kind)
     GET  /ui/api/agents                   the agent roster and what each agent did last
     GET  /ui/api/catalog                  every API route, marked active/mutating, for the Tools tab
@@ -19,6 +27,9 @@ The page authenticates as any other client: the operator pastes the bearer token
 every request goes through build_app's middleware (token on every read and write, the
 cross-site and Origin checks). Starting with the server's own profile and stopping a
 run use the existing routes (POST /engagement/{host}/investigate and its /cancel).
+Reports are the existing generators behind their existing routes; this module only lists
+them and reads the files a run already wrote. It never decides a finding's state: the
+findings rows carry the lifecycle_state the store (confirmation_gate) gave them.
 
 A per-run profile (owner decision 2026-12-15) runs the existing investigate handler with
 an orchestrator built for that profile from the startup config (config.local.yaml keys
@@ -28,15 +39,19 @@ profile narrows or selects behaviour, it never bypasses the live switch.
 """
 from __future__ import annotations
 
+import asyncio
 import inspect
 import json
 import logging
+import os
+import re
 import threading
 import time as _time
 import types
-from collections import OrderedDict, deque
+from collections import Counter, OrderedDict, deque
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import Response
@@ -222,19 +237,28 @@ def _progress(srv: Any, job: dict) -> dict:
             from harness import run_handoff
             handoff = run_handoff.for_run(context)
             if handoff is not None:
-                snap = handoff.snapshot()
-                out["phases"] = snap.get("phases")
-                untested = snap.get("untested") or {}
-                out["untested"] = {k: (v.get("count") if isinstance(v, dict) else len(v or []))
-                                   for k, v in untested.items()}
+                out.update(_handoff_view(handoff.snapshot()))
         except Exception as exc:
             out["handoff_error"] = type(exc).__name__
     return out
 
 
-def _run_row(srv: Any, job: dict, profiles: dict) -> dict:
+def _handoff_view(snap: Any) -> dict:
+    """Phases and untested counts of a run handoff snapshot (live or from its file)."""
+    if not isinstance(snap, dict):
+        return {}
+    untested = snap.get("untested")
+    untested = untested if isinstance(untested, dict) else {}
+    return {"phases": snap.get("phases"),
+            "untested": {k: (v.get("count") if isinstance(v, dict) else len(v or []))
+                         for k, v in untested.items()}}
+
+
+def _run_row(srv: Any, job: dict, profiles: dict, record: dict | None = None) -> dict:
+    """The run-manager row of a job of this server; `record` is its manifest summary."""
     row = srv._job_public(job)
-    row["profile"] = profiles.get(job["job_id"]) or "server"
+    row["source"] = "job"
+    row["profile"] = profiles.get(job["job_id"]) or (record or {}).get("profile") or "server"
     row["progress"] = _progress(srv, job) if job["job_id"] in srv._INVESTIGATE_JOBS else {
         "elapsed_seconds": round((job.get("finished_at") or _time.time()) - (job.get("started_at") or _time.time()), 1),
         "events": EVENT_LOG.counts(job["job_id"])}
@@ -242,15 +266,211 @@ def _run_row(srv: Any, job: dict, profiles: dict) -> dict:
     if "requests" not in row["progress"] and isinstance(sent, int):
         # A finished run's transport is closed: report what it sent, from its result.
         row["progress"]["requests"] = {"used": sent, "max_requests": None, "final": True}
+    row["counts"] = _counts(row.get("result_summary"), record)
     return row
 
 
-def _find_job(srv: Any, job_id: str) -> dict:
+# --- the run manager's past runs: the run manifests in runs.output_dir ---------------
+
+_RUN_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}")
+# The files the harness writes for each run in runs.output_dir (run_manifest, run_handoff).
+RUN_ARTIFACTS: dict[str, tuple[str, str]] = {
+    "manifest": (".json", "Run manifest"),
+    "handoff": (".handoff.json", "Run handoff: what was not tested"),
+    "changes": (".changes.json", "Target change log"),
+}
+_SIDE_FILES = tuple(suffix for suffix, _ in RUN_ARTIFACTS.values() if suffix != ".json")
+RECORD_LIMIT = 300
+
+
+def _output_dir(srv: Any) -> Path:
+    from harness import run_handoff
+    return run_handoff.output_dir_for(srv.config)
+
+
+def _artifact_path(srv: Any, run_id: str, kind: str) -> Path | None:
+    """The path of one of a run's files; None for an unknown kind or a malformed id."""
+    if kind not in RUN_ARTIFACTS or not _RUN_ID.fullmatch(run_id or ""):
+        return None
+    return _output_dir(srv) / f"{run_id}{RUN_ARTIFACTS[kind][0]}"
+
+
+def _read_json(path: Path | None) -> Any:
+    if path is None:
+        return None
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _int(value: Any) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _record_summary(doc: Any) -> dict | None:
+    """The run-manager summary of one run manifest; None for a file that is not one."""
+    if not isinstance(doc, dict) or not isinstance(doc.get("run_id"), str) \
+            or not _RUN_ID.fullmatch(doc["run_id"]) or "target_identifier" not in doc:
+        return None
+    config = doc.get("config")
+    config = config if isinstance(config, dict) else {}
+    findings = doc.get("finding_summary")
+    findings = findings if isinstance(findings, dict) else {}
+    finished = doc.get("finished_at")
+    return {"run_id": doc["run_id"], "target": doc.get("target_identifier"),
+            "status": doc.get("completion_status") or ("unfinished" if finished is None else "unknown"),
+            "started_at": doc.get("started_at"), "finished_at": finished,
+            "profile": config.get("operating_profile") if isinstance(config.get("operating_profile"), str) else None,
+            "request_count": _int(doc.get("request_count")),
+            "confirmed_issues": _int(doc.get("confirmed_issues")),
+            "records": _int(findings.get("records")),
+            "unproven_records": _int(findings.get("unproven_records")),
+            "stop_reason": doc.get("stop_reason"), "degraded": doc.get("degraded")}
+
+
+def _counts(result_summary: dict | None, record: dict | None) -> dict:
+    """A run's counts as the run's own result and manifest recorded them (never recomputed)."""
+    summary, record = result_summary or {}, record or {}
+
+    def first(*values: Any) -> int | None:
+        return next((v for v in map(_int, values) if v is not None), None)
+    return {"findings": first(record.get("records"), summary.get("findings")),
+            "unproven": first(record.get("unproven_records")),
+            "confirmed_issues": first(summary.get("confirmed_issues"), record.get("confirmed_issues")),
+            "requests": first(summary.get("request_count"), record.get("request_count"))}
+
+
+class RunRecords:
+    """Summaries of the run manifests in runs.output_dir, newest first. A file is re-read
+    only when its size or mtime changes: the run list polls every 2 s."""
+
+    def __init__(self, limit: int = RECORD_LIMIT):
+        self.limit = limit
+        self._lock = threading.Lock()
+        self._cache: dict[str, tuple[tuple[int, int], dict | None]] = {}
+
+    def list(self, output_dir: Path) -> list[dict]:
+        entries = []
+        try:
+            with os.scandir(output_dir) as found:
+                for entry in found:
+                    if not entry.name.endswith(".json") or entry.name.endswith(_SIDE_FILES):
+                        continue
+                    try:
+                        stat = entry.stat()
+                    except OSError:
+                        continue
+                    entries.append((stat.st_mtime_ns, entry.name, stat.st_size))
+        except OSError:
+            return []
+        entries.sort(reverse=True)
+        out, keep = [], set()
+        for mtime, name, size in entries[: self.limit]:
+            path = Path(output_dir) / name
+            keep.add(str(path))
+            with self._lock:
+                hit = self._cache.get(str(path))
+            if hit is not None and hit[0] == (mtime, size):
+                summary = hit[1]
+            else:
+                summary = _record_summary(_read_json(path))
+                with self._lock:
+                    self._cache[str(path)] = ((mtime, size), summary)
+            if summary is not None:
+                out.append(summary)
+        with self._lock:
+            for key in [k for k in self._cache if k not in keep]:
+                del self._cache[key]
+        return out
+
+
+def _record_row(record: dict, base_url: str | None = None) -> dict:
+    """The run-manager row of a past run known only by its manifest."""
+    started, finished = record.get("started_at"), record.get("finished_at")
+    elapsed = (round(finished - started, 1)
+               if isinstance(started, (int, float)) and isinstance(finished, (int, float)) else None)
+    progress: dict[str, Any] = {"elapsed_seconds": elapsed,
+                                "events": EVENT_LOG.counts(record["run_id"])}
+    if record.get("request_count") is not None:
+        progress["requests"] = {"used": record["request_count"], "max_requests": None, "final": True}
+    return {"job_id": record["run_id"], "host": record.get("target"), "base_url": base_url,
+            "status": record.get("status"), "started_at": started, "finished_at": finished,
+            "profile": record.get("profile") or "unknown", "source": "record",
+            "stop_reason": record.get("stop_reason"), "degraded": record.get("degraded"),
+            "counts": _counts(None, record), "progress": progress}
+
+
+def _record_run(srv: Any, run_id: str) -> dict | None:
+    """A past run known only by its manifest, shaped like a job (host, base_url, attempts)."""
+    record = _record_summary(_read_json(_artifact_path(srv, run_id, "manifest")))
+    if record is None or record["run_id"] != run_id:
+        return None
+    handoff = _read_json(_artifact_path(srv, run_id, "handoff"))
+    target = str(record.get("target") or "")
+    base_url = (handoff.get("base_url") if isinstance(handoff, dict) else None) \
+        or (target if "//" in target else f"http://{target}/")
+    return {"job_id": run_id, "host": target, "base_url": base_url, "status": record["status"],
+            "started_at": record.get("started_at"), "finished_at": record.get("finished_at"),
+            "attempt_run_ids": [run_id], "record": record}
+
+
+def _find_run(srv: Any, job_id: str) -> tuple[dict, bool]:
+    """(run, is_job): a job of this server (live or in the durable job store), else a
+    past run known by its manifest. 404 when neither knows the id."""
     srv._evict_expired_jobs()
     job = srv._INVESTIGATE_JOBS.get(job_id) or srv._job_store().get(job_id)
-    if not job:
-        raise HTTPException(status_code=404, detail="unknown job")
-    return job
+    if job:
+        return job, True
+    record = _record_run(srv, job_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail="unknown run")
+    return record, False
+
+
+def _attempts(run: dict) -> list[str]:
+    return [a for a in (run.get("attempt_run_ids") or [run["job_id"]]) if isinstance(a, str) and a]
+
+
+def _reports(srv: Any, run: dict, is_job: bool) -> list[dict]:
+    """The report outputs for a run, each with the existing route that serves it."""
+    job_id, host, base_url = run["job_id"], str(run.get("host") or ""), run.get("base_url") or ""
+    on_host = "/engagement/" + quote(host, safe="")
+    safe_host = re.sub(r"[^A-Za-z0-9_.-]", "_", host) or "host"
+    run_path = "/ui/api/runs/" + quote(job_id, safe="")
+    host_note = "Every stored finding on this host (the shared site history), not only this run."
+    out = [
+        {"key": "report", "title": "Assessment report", "format": "markdown", "scope": "host",
+         "path": "/report?" + urlencode({"url": base_url}), "filename": f"report-{safe_host}.md",
+         "note": host_note},
+        {"key": "sarif", "title": "SARIF 2.1.0", "format": "json", "scope": "host",
+         "path": "/report/sarif?" + urlencode({"url": base_url}), "filename": f"report-{safe_host}.sarif",
+         "note": "The assessment report's findings for SARIF-consuming tools. " + host_note},
+        {"key": "findings", "title": "This run's findings", "format": "json", "scope": "run",
+         "path": run_path + "/findings", "filename": f"findings-{job_id}.json",
+         "note": "The stored finding records of this run's attempts, with their lifecycle state."},
+        {"key": "leads", "title": "Unproven leads", "format": "json", "scope": "host",
+         "path": on_host + "/leads" + ("?" + urlencode({"job_id": job_id}) if is_job else ""),
+         "filename": f"leads-{safe_host}.json",
+         "note": "Ranked leads with the one change to make for each; sends nothing."},
+        {"key": "writeups", "title": "Write-ups", "format": "json", "scope": "host",
+         "path": on_host + "/writeups", "filename": f"writeups-{safe_host}.json",
+         "note": "One write-up per proof-bound issue; empty unless writeups.export_markdown is on."},
+    ]
+    if is_job:
+        out.append({"key": "result", "title": "Run result", "format": "json", "scope": "run",
+                    "path": f"{on_host}/investigate/{quote(job_id, safe='')}", "filename": f"result-{job_id}.json",
+                    "note": "The job record; its full result is included once the run is terminal."})
+    attempts = _attempts(run)
+    for run_id in attempts:
+        for kind, (suffix, title) in RUN_ARTIFACTS.items():
+            path = _artifact_path(srv, run_id, kind)
+            if path is not None and path.is_file():
+                out.append({"key": f"{kind}:{run_id}", "format": "json", "scope": "run",
+                            "title": title + (f" (attempt {run_id})" if len(attempts) > 1 else ""),
+                            "path": f"{run_path}/artifacts/{kind}?" + urlencode({"run_id": run_id}),
+                            "filename": f"{run_id}{suffix}", "note": "Written by the run in runs.output_dir."})
+    return out
 
 
 def _route_summary(route: APIRoute) -> str:
@@ -262,6 +482,7 @@ def build_router(srv: Any, router: APIRouter | None = None) -> APIRouter:
     """The web UI routes, bound to the HarnessServer `srv`, added to `router`."""
     router = APIRouter() if router is None else router
     ensure_event_tap()
+    run_records = RunRecords()
     profile_orchestrators: dict[str, Any] = {}
     run_profiles: dict[str, str] = {}   # job_id -> operating profile of a per-run-profile job
 
@@ -301,7 +522,8 @@ def build_router(srv: Any, router: APIRouter | None = None) -> APIRouter:
 
     @router.get("/ui/api/runs")
     async def ui_runs(authorization: str | None = Header(default=None)):
-        """Every investigation job, running and finished, newest first, with progress."""
+        """The run manager: every investigation job, running and finished, newest first,
+        with progress and counts; then the past runs known only by their run manifest."""
         srv._require_read_auth(authorization)
         srv._evict_expired_jobs()
         try:
@@ -311,28 +533,76 @@ def build_router(srv: Any, router: APIRouter | None = None) -> APIRouter:
             durable = {}
         durable.update(srv._INVESTIGATE_JOBS)
         jobs = sorted(durable.values(), key=lambda j: j.get("started_at") or 0, reverse=True)
-        return {"jobs": [_run_row(srv, j, run_profiles) for j in jobs]}
+        output_dir = _output_dir(srv)
+        records = await asyncio.to_thread(run_records.list, output_dir)
+        by_id = {r["run_id"]: r for r in records}
+        return {"jobs": [_run_row(srv, j, run_profiles, by_id.get(j["job_id"])) for j in jobs],
+                "records": [_record_row(r) for r in records if r["run_id"] not in durable],
+                "records_dir": str(output_dir), "record_limit": run_records.limit}
 
     @router.get("/ui/api/runs/{job_id}")
     async def ui_run(job_id: str, authorization: str | None = Header(default=None)):
-        """One job, its live progress, and once it is terminal its result."""
+        """One run, its live progress, and once it is terminal its result."""
         srv._require_read_auth(authorization)
-        job = _find_job(srv, job_id)
-        row = _run_row(srv, job, run_profiles)
-        row.update(srv._job_public(job, include_result=True))
+        run, is_job = _find_run(srv, job_id)
+        if is_job:
+            manifest = await asyncio.to_thread(_read_json, _artifact_path(srv, job_id, "manifest"))
+            row = _run_row(srv, run, run_profiles, _record_summary(manifest))
+            row.update(srv._job_public(run, include_result=True))
+        else:
+            row = _record_row(run["record"], run["base_url"])
+        if "phases" not in row["progress"]:
+            # A finished run: what its handoff file says was not tested.
+            handoff = await asyncio.to_thread(_read_json, _artifact_path(srv, _attempts(run)[-1], "handoff"))
+            row["progress"].update(_handoff_view(handoff))
         return row
 
     @router.get("/ui/api/runs/{job_id}/findings")
     async def ui_run_findings(job_id: str, authorization: str | None = Header(default=None)):
-        """The findings stored for this job's attempts so far (also while it runs)."""
+        """The findings stored for this run's attempts so far (also while it runs), each
+        with the lifecycle_state and proof_status the store gives it, and their counts."""
         srv._require_read_auth(authorization)
-        import asyncio
         from harness import security
-        job = _find_job(srv, job_id)
-        attempts = [a for a in (job.get("attempt_run_ids") or [job_id]) if isinstance(a, str) and a]
-        rows = await asyncio.to_thread(srv._attempt_findings, job["base_url"], attempts)
-        return {"job_id": job_id, "attempt_run_ids": attempts,
+        run, _ = _find_run(srv, job_id)
+        attempts = _attempts(run)
+        rows = await asyncio.to_thread(srv._attempt_findings, run["base_url"], attempts)
+        counts = {"by_state": dict(Counter(str(r.get("lifecycle_state") or "unstated") for r in rows)),
+                  "by_proof_status": dict(Counter(str(r.get("proof_status") or "unstated") for r in rows)),
+                  "lead_reasons": dict(Counter(str(r.get("lead_reason")) for r in rows if r.get("lead_reason")))}
+        return {"job_id": job_id, "attempt_run_ids": attempts, "counts": counts,
                 "findings": security.sanitize_data(rows)}
+
+    @router.get("/ui/api/runs/{job_id}/reports")
+    async def ui_run_reports(job_id: str, authorization: str | None = Header(default=None)):
+        """The report outputs for this run and the existing route that serves each one."""
+        srv._require_read_auth(authorization)
+        run, is_job = _find_run(srv, job_id)
+        reports = await asyncio.to_thread(_reports, srv, run, is_job)
+        return {"job_id": job_id, "host": run.get("host"), "base_url": run.get("base_url"),
+                "html_report": False, "reports": reports}
+
+    @router.get("/ui/api/runs/{job_id}/artifacts/{kind}")
+    async def ui_run_artifact(job_id: str, kind: str, run_id: str = Query(default="", max_length=64),
+                              authorization: str | None = Header(default=None)):
+        """One file the run wrote in runs.output_dir (manifest, handoff or change log),
+        redacted. `run_id` picks an attempt of a resumed run; default: the run itself."""
+        srv._require_read_auth(authorization)
+        from harness import security
+        if kind not in RUN_ARTIFACTS:
+            raise HTTPException(status_code=404, detail="unknown artifact")
+        run, _ = _find_run(srv, job_id)
+        attempts = _attempts(run)
+        chosen = run_id or (job_id if job_id in attempts else attempts[-1])
+        if chosen not in attempts:
+            raise HTTPException(status_code=404, detail="not an attempt of this run")
+        doc = await asyncio.to_thread(_read_json, _artifact_path(srv, chosen, kind))
+        if doc is None:
+            raise HTTPException(status_code=404, detail="artifact not written")
+        # The manifest redacts secret keys when it is written; redact again, and never
+        # serve this server's own bearer token whatever key holds it.
+        tokens = tuple(t for t in (getattr(srv, "_BEARER_TOKEN", None), getattr(srv, "_EPHEMERAL_TOKEN", None))
+                       if isinstance(t, str) and t)
+        return security.sanitize_data(doc, known_values=tokens)
 
     @router.get("/ui/api/runs/{job_id}/events")
     async def ui_run_events(job_id: str, since: int = Query(default=0, ge=0),

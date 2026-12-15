@@ -115,8 +115,10 @@ WEB_UI_ROUTES = [
     ('GET', '/ui/api/overview', 'server_routes_ui', 'ui_overview'),
     ('GET', '/ui/api/runs', 'server_routes_ui', 'ui_runs'),
     ('GET', '/ui/api/runs/{job_id}', 'server_routes_ui', 'ui_run'),
+    ('GET', '/ui/api/runs/{job_id}/artifacts/{kind}', 'server_routes_ui', 'ui_run_artifact'),
     ('GET', '/ui/api/runs/{job_id}/events', 'server_routes_ui', 'ui_run_events'),
     ('GET', '/ui/api/runs/{job_id}/findings', 'server_routes_ui', 'ui_run_findings'),
+    ('GET', '/ui/api/runs/{job_id}/reports', 'server_routes_ui', 'ui_run_reports'),
     ('POST', '/ui/api/engagement/{host}/investigate', 'server_routes_ui', 'ui_profile_investigate'),
 ]
 

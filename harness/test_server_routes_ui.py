@@ -4,13 +4,17 @@ Auth, the CSRF controls, starting and stopping a run the way the page does it, t
 per-run operating profile, and the read routes, each with a negative control. The
 investigation itself is a stub that waits to be cancelled; no target or provider I/O."""
 import asyncio
+import contextvars
 import copy
+import json
 import time
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from harness import events, run_manifest, server_app, server_routes_ui, store
+from pathlib import Path
+
+from harness import events, run_manifest, server_app, server_routes_ui, store, telemetry
 from harness.models import Finding, HttpExchange
 from harness.test_pairing_contract import PairingCallerTests
 
@@ -108,7 +112,8 @@ class WebUiRouteTests(unittest.TestCase):
 
     def test_every_ui_api_read_needs_the_token(self):
         for path in ("/ui/api/overview", "/ui/api/runs", "/ui/api/agents", "/ui/api/catalog",
-                     "/ui/api/runs/nojob/events", "/ui/api/runs/nojob/findings"):
+                     "/ui/api/runs/nojob/events", "/ui/api/runs/nojob/findings",
+                     "/ui/api/runs/nojob/reports", "/ui/api/runs/nojob/artifacts/manifest"):
             for headers in ({}, {"Authorization": "Bearer synthetic-wrong-token"}):
                 with self.subTest(path=path, headers=bool(headers)):
                     reply = self.client.get(path, headers=headers)
@@ -155,7 +160,9 @@ class WebUiRouteTests(unittest.TestCase):
         listed = self.client.get("/ui/api/runs", headers=self.auth).json()["jobs"]
         row = next(j for j in listed if j["job_id"] == job["job_id"])
         self.assertEqual(row["status"], "running")
-        self.assertEqual(row["profile"], "server")
+        # The profile the run's manifest recorded: the server's own.
+        self.assertEqual(row["profile"], self.server.config["operating_profile"])
+        self.assertEqual(row["source"], "job")
         self.assertIn("requests", row["progress"])
         self.assertIn("elapsed_seconds", row["progress"])
         findings = self.client.get(f"/ui/api/runs/{job['job_id']}/findings", headers=self.auth).json()["findings"]
@@ -245,6 +252,126 @@ class WebUiRouteTests(unittest.TestCase):
         # Control: an operator key in config.local.yaml wins over the enabling profile.
         kept = resolve_operating_profile(config, "workstation", explicit_keys={"validators.active_enabled"})
         self.assertFalse(kept["validators"]["active_enabled"])
+
+    # -- the run manager ---------------------------------------------------------------
+
+    def _past_run(self, run_id, *, profile="laptop", secret=None):
+        """A run an earlier server process (or the CLI) wrote: its manifest and handoff only."""
+        out = Path(self.server.config["runs"]["output_dir"])
+        config = {"operating_profile": profile,
+                  **({"password": secret, "note": "token synthetic-r02-token"} if secret else {})}
+        (out / f"{run_id}.json").write_text(json.dumps({
+            "schema_version": 1, "run_id": run_id, "target_identifier": HOST, "config": config,
+            "started_at": 1000.0, "finished_at": 1090.0, "completion_status": "done",
+            "request_count": 42, "confirmed_issues": 1,
+            "finding_summary": {"records": 3, "unproven_records": 2}}), encoding="utf-8")
+        (out / f"{run_id}.handoff.json").write_text(json.dumps({
+            "run_id": run_id, "base_url": f"https://{HOST}/app/", "host": HOST,
+            "phases": {"begun": ["discovery"], "completed": ["discovery"]},
+            "untested": {"endpoints": {"count": 2}}}), encoding="utf-8")
+
+    def _persist_for_run(self, run_id, summary):
+        def write():
+            telemetry.bind_current_run(run_id)
+            store.persist_findings(HttpExchange(url=f"https://{HOST}/app/x", method="GET"), "synthetic",
+                                   [Finding(vulnerability_class="information_disclosure", severity="low",
+                                            confidence=0.6, summary=summary, evidence="ordinary",
+                                            suggested_test="Review", basis="derived")])
+        contextvars.copy_context().run(write)
+
+    def test_the_run_manager_lists_past_and_running_runs_with_counts(self):
+        self._past_run("pastrun01")
+        out = Path(self.server.config["runs"]["output_dir"])
+        (out / "notes.json").write_text(json.dumps({"unrelated": True}), encoding="utf-8")
+        job = self.start()
+        self.wait_calls(1)
+        listed = self.client.get("/ui/api/runs", headers=self.auth).json()
+        self.assertEqual([j["job_id"] for j in listed["jobs"]], [job["job_id"]])
+        records = {r["job_id"]: r for r in listed["records"]}
+        # The running job's own manifest is not listed a second time; a JSON file that
+        # is not a run manifest is not a run (negative controls).
+        self.assertEqual(set(records), {"pastrun01"})
+        past = records["pastrun01"]
+        self.assertEqual((past["source"], past["status"], past["profile"], past["host"]),
+                         ("record", "done", "laptop", HOST))
+        self.assertEqual((past["started_at"], past["finished_at"], past["progress"]["elapsed_seconds"]),
+                         (1000.0, 1090.0, 90.0))
+        self.assertEqual(past["counts"], {"findings": 3, "unproven": 2, "confirmed_issues": 1, "requests": 42})
+        # One past run: its detail (base URL and untested counts from its handoff) and its findings.
+        detail = self.client.get("/ui/api/runs/pastrun01", headers=self.auth).json()
+        self.assertEqual(detail["base_url"], f"https://{HOST}/app/")
+        self.assertEqual(detail["progress"]["untested"], {"endpoints": 2})
+        self._persist_for_run("pastrun01", "UI_PAST")
+        self._persist_for_run("otherrun", "UI_OTHER")
+        found = self.client.get("/ui/api/runs/pastrun01/findings", headers=self.auth).json()
+        self.assertEqual([f["summary"] for f in found["findings"]], ["UI_PAST"])
+        state = found["findings"][0]["lifecycle_state"]   # as the store gave it
+        self.assertEqual(found["counts"]["by_state"], {state: 1})
+        self.assertEqual(self.client.get("/ui/api/runs/norun99", headers=self.auth).status_code, 404)
+        self.assertEqual(self.client.post(f"{START}/{job['job_id']}/cancel", headers=self.auth).status_code, 200)
+        self.poll(job["job_id"], "cancelled")
+
+    def test_reports_link_to_the_existing_report_routes(self):
+        job = self.start()
+        self.wait_calls(1)
+        self.assertEqual(self.client.post(f"{START}/{job['job_id']}/cancel", headers=self.auth).status_code, 200)
+        self.poll(job["job_id"], "cancelled")
+        reply = self.client.get(f"/ui/api/runs/{job['job_id']}/reports", headers=self.auth).json()
+        reports = {r["key"]: r for r in reply["reports"]}
+        self.assertFalse(reply["html_report"])
+        self.assertEqual(reports["report"]["path"], f"/report?url=https%3A%2F%2F{HOST}%2F")
+        self.assertEqual(reports["sarif"]["path"], f"/report/sarif?url=https%3A%2F%2F{HOST}%2F")
+        self.assertEqual(reports["result"]["path"], f"{START}/{job['job_id']}")
+        self.assertIn(f"manifest:{job['job_id']}", reports)
+        for key in ("report", "sarif", "findings", "leads", "writeups", "result", f"manifest:{job['job_id']}"):
+            with self.subTest(report=key):
+                path = reports[key]["path"]
+                got = self.client.get(path, headers=self.auth)
+                self.assertEqual(got.status_code, 200, got.text)
+                # Negative control: every report route needs the token.
+                self.assertEqual(self.client.get(path).status_code, 401)
+        self.assertIn("UI_SERVER", self.client.get(reports["report"]["path"], headers=self.auth).text)
+        sarif = self.client.get(reports["sarif"]["path"], headers=self.auth).json()
+        self.assertEqual(sarif["version"], "2.1.0")
+        # A past run known only by its manifest has no job result to link.
+        self._past_run("pastrun02")
+        past = {r["key"] for r in self.client.get("/ui/api/runs/pastrun02/reports", headers=self.auth).json()["reports"]}
+        self.assertNotIn("result", past)
+        self.assertTrue({"report", "sarif", "manifest:pastrun02", "handoff:pastrun02"} <= past)
+
+    def test_run_artifacts_are_the_runs_own_files_redacted(self):
+        self._past_run("pastrun03", secret="synthetic-secret-value")
+        self._past_run("pastrun04")
+        manifest = self.client.get("/ui/api/runs/pastrun03/artifacts/manifest", headers=self.auth)
+        self.assertEqual(manifest.status_code, 200)
+        self.assertEqual(manifest.json()["run_id"], "pastrun03")
+        self.assertNotIn("synthetic-secret-value", manifest.text)
+        self.assertNotIn("synthetic-r02-token", manifest.text)   # the server's own token
+        self.assertEqual(manifest.json()["config"]["operating_profile"], "laptop")
+        handoff = self.client.get("/ui/api/runs/pastrun03/artifacts/handoff", headers=self.auth).json()
+        self.assertEqual(handoff["untested"], {"endpoints": {"count": 2}})
+        # Negative controls: another run's file, an unknown kind, a malformed id, an
+        # artifact never written, and no token.
+        for path in ("/ui/api/runs/pastrun03/artifacts/manifest?run_id=pastrun04",
+                     "/ui/api/runs/pastrun03/artifacts/config",
+                     "/ui/api/runs/..%2Fpastrun03/artifacts/manifest",
+                     "/ui/api/runs/pastrun03/artifacts/changes"):
+            with self.subTest(path=path):
+                self.assertEqual(self.client.get(path, headers=self.auth).status_code, 404)
+        self.assertEqual(self.client.get("/ui/api/runs/pastrun03/artifacts/manifest").status_code, 401)
+
+    def test_run_records_reread_only_changed_files(self):
+        self._past_run("pastrun05")
+        records = server_routes_ui.RunRecords(limit=10)
+        out = Path(self.server.config["runs"]["output_dir"])
+        reads = []
+        real = server_routes_ui._read_json
+        with patch.object(server_routes_ui, "_read_json", side_effect=lambda p: reads.append(p) or real(p)):
+            self.assertEqual([r["run_id"] for r in records.list(out)], ["pastrun05"])
+            self.assertEqual([r["run_id"] for r in records.list(out)], ["pastrun05"])
+        self.assertEqual(len(reads), 1)
+        # Control: a missing directory is an empty history, not an error.
+        self.assertEqual(records.list(out / "missing"), [])
 
     # -- read routes ---------------------------------------------------------------
 
