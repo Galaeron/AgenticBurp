@@ -10,7 +10,7 @@ import burp.api.montoya.http.message.HttpHeader;
 import burp.api.montoya.http.message.params.HttpParameter;
 import burp.api.montoya.http.message.params.HttpParameterType;
 import burp.api.montoya.http.message.requests.HttpRequest;
-import com.harness.llm.logic.CommandInjectionTimingLogic;
+import com.harness.llm.logic.CommandInjectionSleeps;
 import com.harness.llm.logic.CorsMisconfigLogic;
 import com.harness.llm.logic.CsrfForgery;
 import com.harness.llm.logic.DeserializationFormatLogic;
@@ -43,6 +43,8 @@ import com.harness.llm.model.AnalysisModels.HeaderInjectionObservation;
 import com.harness.llm.model.AnalysisModels.OpenRedirectObservation;
 import com.harness.llm.model.AnalysisModels.CsrfObservation;
 import com.harness.llm.model.AnalysisModels.CsrfReadBackObservation;
+import com.harness.llm.model.AnalysisModels.CommandInjectionObservation;
+import com.harness.llm.model.AnalysisModels.CommandInjectionProbeObservation;
 import com.harness.llm.model.AnalysisModels.NoSqlObservation;
 import com.harness.llm.model.AnalysisModels.SstiObservation;
 import com.harness.llm.model.AnalysisModels.SstiProbeObservation;
@@ -1757,16 +1759,16 @@ public final class ValidationExecutor {
     }
 
     // ---------------------------------------------------------------
-    // command_injection_validation -- differential timing probe. See
-    // CommandInjectionTimingLogic for why two different injected delays
-    // are compared against each other rather than one delay against a
-    // noisy baseline. Deliberately bounded to ONE candidate parameter
-    // and 2 payload templates (unlike reflection()/sstiValidation(),
-    // which try every parameter and payload) -- each attempt here costs
-    // several real seconds of wall-clock wait time (SHORT_SECONDS +
-    // LONG_SECONDS of actual sleep, if the injection works), so the
-    // same "try everything" approach that's cheap for XSS/SSTI would
-    // make an analyst wait a genuinely long time for one click.
+    // command_injection_validation -- differential timing probe. Each sleep
+    // payload is sent asking for two different delays; the harness compares
+    // them with each other rather than one delay against a noisy baseline
+    // (item 12: see CommandInjectionSleeps). Deliberately bounded to ONE
+    // candidate parameter and 2 payload templates (unlike reflection()/
+    // sstiValidation(), which try every parameter and payload) -- each
+    // attempt costs several real seconds of wall-clock wait time
+    // (SHORT_SECONDS + LONG_SECONDS of actual sleep, if the injection works),
+    // so "try everything" would make an analyst wait a genuinely long time
+    // for one click.
     // ---------------------------------------------------------------
     private static final int COMMAND_INJECTION_MAX_PAYLOADS = 2;
 
@@ -1784,49 +1786,36 @@ public final class ValidationExecutor {
         }
         HttpParameter target = targets.get(0);
 
+        CommandInjectionObservation o = new CommandInjectionObservation();
+        o.parameter = target.name();
+        o.short_seconds = CommandInjectionSleeps.SHORT_SECONDS;
+        o.long_seconds = CommandInjectionSleeps.LONG_SECONDS;
         long baselineStart = System.nanoTime();
-        send(plan, req);
-        long baselineMs = (System.nanoTime() - baselineStart) / 1_000_000;
+        var baseline = send(plan, req);
+        o.baseline_ms = (System.nanoTime() - baselineStart) / 1_000_000;
+        o.baseline_received = baseline != null && baseline.response() != null;
 
-        CommandInjectionTimingLogic.Verdict best = CommandInjectionTimingLogic.Verdict.REJECTED;
-        String bestDetail = "";
-        int attempts = 0;
-        for (CommandInjectionTimingLogic.Payload payload : CommandInjectionTimingLogic.PAYLOADS) {
-            if (attempts >= COMMAND_INJECTION_MAX_PAYLOADS) break;
-            attempts++;
+        for (CommandInjectionSleeps.Payload payload : CommandInjectionSleeps.PAYLOADS) {
+            if (o.probes.size() >= COMMAND_INJECTION_MAX_PAYLOADS) break;
+            CommandInjectionProbeObservation probe = new CommandInjectionProbeObservation();
+            probe.template = payload.template();
 
-            String shortPayload = payload.render(CommandInjectionTimingLogic.SHORT_SECONDS);
+            String shortPayload = payload.render(CommandInjectionSleeps.SHORT_SECONDS);
             long shortStart = System.nanoTime();
-            send(plan, req.withParameter(HttpParameter.parameter(target.name(), shortPayload, target.type())));
-            long shortMs = (System.nanoTime() - shortStart) / 1_000_000;
+            var shortRr = send(plan, req.withParameter(HttpParameter.parameter(target.name(), shortPayload, target.type())));
+            probe.short_ms = (System.nanoTime() - shortStart) / 1_000_000;
+            probe.short_received = shortRr != null && shortRr.response() != null;
 
-            String longPayload = payload.render(CommandInjectionTimingLogic.LONG_SECONDS);
+            String longPayload = payload.render(CommandInjectionSleeps.LONG_SECONDS);
             long longStart = System.nanoTime();
-            send(plan, req.withParameter(HttpParameter.parameter(target.name(), longPayload, target.type())));
-            long longMs = (System.nanoTime() - longStart) / 1_000_000;
-
-            CommandInjectionTimingLogic.Evidence ev = CommandInjectionTimingLogic.evaluate(payload, baselineMs, shortMs, longMs);
-            if (ev.verdict() == CommandInjectionTimingLogic.Verdict.CONFIRMED) {
-                statusFor(plan, source, "confirmed", ev.confidence(), true,
-                        "Command injection timing signal for parameter '" + target.name() + "'.",
-                        "param=" + target.name() + " | " + ev.detail());
-                return;
-            }
-            if (ev.verdict() == CommandInjectionTimingLogic.Verdict.SUPPORTED && best != CommandInjectionTimingLogic.Verdict.SUPPORTED) {
-                best = ev.verdict();
-                bestDetail = "param=" + target.name() + " | " + ev.detail();
-            }
+            var longRr = send(plan, req.withParameter(HttpParameter.parameter(target.name(), longPayload, target.type())));
+            probe.long_ms = (System.nanoTime() - longStart) / 1_000_000;
+            probe.long_received = longRr != null && longRr.response() != null;
+            o.probes.add(probe);
         }
-
-        if (best == CommandInjectionTimingLogic.Verdict.SUPPORTED) {
-            statusFor(plan, source, "supported", 0.4, false,
-                    "Partial timing signal for parameter '" + target.name() + "' across " + attempts
-                            + " payload(s) tried -- not confirmed.", bestDetail);
-        } else {
-            statusFor(plan, source, "rejected", 0.7, false,
-                    "No timing evidence of command injection for parameter '" + target.name() + "' across "
-                            + attempts + " payload(s) tried.", "");
-        }
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.command_injection = o;
+        observe(plan, source, obs);
     }
 
     // ---------------------------------------------------------------

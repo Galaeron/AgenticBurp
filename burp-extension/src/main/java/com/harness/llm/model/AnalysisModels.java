@@ -116,6 +116,26 @@ public class AnalysisModels {
         public CsrfObservation csrf;
         public SstiObservation ssti;
         public NoSqlObservation nosql;
+        public CommandInjectionObservation command_injection;
+    }
+
+    /** command_injection_validation: a baseline replay, then each sleep payload sent short and long. */
+    public static class CommandInjectionObservation {
+        public String parameter;
+        public int short_seconds;
+        public int long_seconds;
+        public long baseline_ms = -1;
+        public boolean baseline_received;
+        public List<CommandInjectionProbeObservation> probes = new java.util.ArrayList<>();
+    }
+
+    /** One sleep payload `template` ({N} = seconds), timed at both durations. */
+    public static class CommandInjectionProbeObservation {
+        public String template;
+        public long short_ms = -1;
+        public boolean short_received;
+        public long long_ms = -1;
+        public boolean long_received;
     }
 
     /** nosql_validation: one operator probe of `parameter`; baseline_status -1 = no captured response. */

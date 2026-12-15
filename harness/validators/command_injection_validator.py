@@ -59,6 +59,25 @@ _INBAND = (";whoami;printf {a}%s {b}", "|whoami;printf {a}%s {b}",
 _INBAND_CONTROL = {_INBAND[0]: "{a}%s {b}", _INBAND[1]: "{a}%s {b}", _INBAND[2]: "{a}^{b}"}
 
 
+def judge_sleep_timing(baseline_ms: int, short_ms: int, long_ms: int,
+                       short_seconds: int, long_seconds: int) -> str:
+    """One differential sleep probe (the Burp plane's timing check, ported from
+    CommandInjectionTimingLogic), pure. The same injected sleep asked for
+    `short_seconds` and `long_seconds`: "timing" when both responses are slower
+    than the baseline by at least 40% of their requested sleep AND the long-minus-
+    short delta is 0.5x-2.5x the requested difference (ordinary jitter does not
+    scale with a number in the payload); "slow" when only both are slower;
+    else "rejected". Timing is weaker evidence than a callback or an in-band
+    marker, so the plane records it as evidence, never as a confirmation."""
+    expected_delta = (long_seconds - short_seconds) * 1000
+    both_slower = (short_ms > baseline_ms + short_seconds * 1000 * 0.4
+                   and long_ms > baseline_ms + long_seconds * 1000 * 0.4)
+    tracks = expected_delta * 0.5 <= long_ms - short_ms <= expected_delta * 2.5
+    if both_slower and tracks:
+        return "timing"
+    return "slow" if both_slower else "rejected"
+
+
 async def _wait_for_any(collab, tokens: list[str], timeout: float) -> str | None:
     """The first of `tokens` the listener saw a callback for, after ONE wait of at
     most `timeout` seconds. A listener without `wait_for_any` is polled token by

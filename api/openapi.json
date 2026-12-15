@@ -476,6 +476,79 @@
         "title": "CloseEngagementRequest",
         "type": "object"
       },
+      "CommandInjectionObservation": {
+        "description": "command_injection_validation: a timing differential on `parameter`, the\ncaptured request replayed once as the baseline, then each probe.",
+        "properties": {
+          "baseline_ms": {
+            "default": -1,
+            "title": "Baseline Ms",
+            "type": "integer"
+          },
+          "baseline_received": {
+            "default": false,
+            "title": "Baseline Received",
+            "type": "boolean"
+          },
+          "long_seconds": {
+            "default": 0,
+            "title": "Long Seconds",
+            "type": "integer"
+          },
+          "parameter": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Parameter",
+            "type": "string"
+          },
+          "probes": {
+            "items": {
+              "$ref": "#/components/schemas/CommandInjectionProbeObservation"
+            },
+            "title": "Probes",
+            "type": "array"
+          },
+          "short_seconds": {
+            "default": 0,
+            "title": "Short Seconds",
+            "type": "integer"
+          }
+        },
+        "title": "CommandInjectionObservation",
+        "type": "object"
+      },
+      "CommandInjectionProbeObservation": {
+        "description": "One sleep payload `template` ({N} = seconds) sent twice: asking for the\nshort and the long sleep. *_ms: wall-clock time; *_received: a response came.",
+        "properties": {
+          "long_ms": {
+            "default": -1,
+            "title": "Long Ms",
+            "type": "integer"
+          },
+          "long_received": {
+            "default": false,
+            "title": "Long Received",
+            "type": "boolean"
+          },
+          "short_ms": {
+            "default": -1,
+            "title": "Short Ms",
+            "type": "integer"
+          },
+          "short_received": {
+            "default": false,
+            "title": "Short Received",
+            "type": "boolean"
+          },
+          "template": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Template",
+            "type": "string"
+          }
+        },
+        "title": "CommandInjectionProbeObservation",
+        "type": "object"
+      },
       "ComponentCandidate": {
         "description": "A software component + version an agent noticed in an exchange --\ne.g. from a Server header, a JS library banner, or an exposed\ndependency manifest. This is a candidate for the orchestrator's\ndeterministic known-vulnerability lookup, not a vulnerability claim\non its own: agents extract candidates, they do not decide whether a\nversion is vulnerable (see base_agent's common rules).",
         "properties": {
@@ -2098,6 +2171,16 @@
       "PlaneObservationSubmission": {
         "description": "POST /test-plans/{plan_id}/observations: what one Burp-plane run of the\nplan observed. `dispatch_nonce`, `executor` and `source_exchange_hash` are\nchecked exactly as for /validation-results (ARC-4).",
         "properties": {
+          "command_injection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CommandInjectionObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "crypto_transport": {
             "anyOf": [
               {

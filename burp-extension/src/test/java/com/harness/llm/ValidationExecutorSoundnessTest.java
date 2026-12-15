@@ -502,6 +502,27 @@ final class ValidationExecutorSoundnessTest {
         assertEquals("MongoError: unknown operator", o.response_body);
     }
 
+    @Test
+    @DisplayName("Item 12: the command-injection arm posts a baseline and both timings of two payloads")
+    void commandInjectionArmPostsTheTimings() throws Exception {
+        Run run = execute("command_injection_validation",
+                request("GET", "/ping", "", Map.of(), Map.of("host", "example.test")),
+                Reply.of(200, "pong"), always(200, "pong"));
+        assertNull(run.submission(), "no Java verdict is submitted");
+        assertEquals(5, run.sent().size(), describe(run));
+        var o = run.observation().command_injection;
+        assertEquals("host", o.parameter);
+        assertEquals(2, o.short_seconds);
+        assertEquals(6, o.long_seconds);
+        assertTrue(o.baseline_received);
+        assertTrue(o.baseline_ms >= 0);
+        assertEquals(2, o.probes.size());
+        assertEquals("; sleep {N} ;", o.probes.get(0).template);
+        assertTrue(o.probes.get(0).short_received);
+        assertTrue(o.probes.get(1).long_received);
+        assertEquals("; sleep 6 ;", paramOf(run.sent().get(2), "host"));
+    }
+
     private static String describe(Run run) {
         return run.sent().stream().map(r -> r.method() + " " + r.path()).toList().toString();
     }

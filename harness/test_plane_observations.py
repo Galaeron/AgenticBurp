@@ -319,6 +319,24 @@ class NoSqlJudgeTests(unittest.TestCase):
         self.assertEqual(self.judge(200, -1)[0], "no_response")
 
 
+class SleepTimingJudgeTests(unittest.TestCase):
+    """CommandInjectionTimingLogic's differential rule (the Python leg had none), ported."""
+
+    def judge(self, baseline, short, long):
+        from harness.validators.command_injection_validator import judge_sleep_timing
+        return judge_sleep_timing(baseline, short, long, 2, 6)
+
+    def test_a_delta_tracking_the_requested_difference_is_timing(self):
+        self.assertEqual(self.judge(100, 2100, 6100), "timing")
+        self.assertEqual(self.judge(100, 6100, 6200), "slow")       # control: delta does not track
+        self.assertEqual(self.judge(100, 150, 4200), "rejected")    # control: short not slower
+
+    def test_the_bounds_are_the_java_ones(self):
+        self.assertEqual(self.judge(0, 801, 2401 + 2000), "timing")     # 0.4x sleep, 0.5x delta
+        self.assertEqual(self.judge(0, 800, 6000), "rejected")          # control: not > 0.4x of 2s
+        self.assertEqual(self.judge(0, 1000, 11001), "slow")            # control: delta > 2.5x
+
+
 class ObservationRouteTests(unittest.TestCase):
     def setUp(self):
         from harness.test_pairing_contract import PairingCallerTests
@@ -600,6 +618,34 @@ class ObservationRouteTests(unittest.TestCase):
     def test_an_unanswered_nosql_probe_is_inconclusive(self):
         body = self._nosql("nosql-4", response_received=False, status_code=None).json()
         self.assertEqual(body["status"], "inconclusive")
+
+    # -- command_injection_validation (evidence-only) ----------------------------
+    CMDI = "command_injection_validation"
+
+    def _cmdi(self, plan_id, *probes, **obs):
+        return self._run(plan_id, self.CMDI, "Command Injection", command_injection={
+            "parameter": "host", "short_seconds": 2, "long_seconds": 6, "baseline_ms": 100,
+            "baseline_received": True, **obs, "probes": [
+                {"template": "; sleep {N} ;", "short_ms": 150, "short_received": True, "long_ms": 160,
+                 "long_received": True, **p} for p in probes]})
+
+    def test_a_tracking_delay_is_recorded_as_supported_evidence(self):
+        body = self._cmdi("cmdi-1", {}, {"short_ms": 2200, "long_ms": 6300}).json()
+        self.assertEqual((body["status"], body["confirmed"]), ("supported", False))
+        self.assertEqual(body["confidence"], 0.75)
+        self.assertEqual(_runs("cmdi-1"), [("supported", 0)])
+
+    def test_no_delay_is_rejected(self):
+        self.assertEqual(self._cmdi("cmdi-2", {}, {}).json()["status"], "rejected")
+
+    def test_a_timed_out_send_is_not_timing_evidence(self):
+        body = self._cmdi("cmdi-3", {"short_ms": 2200, "long_ms": 30000, "long_received": False}).json()
+        self.assertEqual(body["status"], "inconclusive")
+        self.assertEqual(self._cmdi("cmdi-4", {}, baseline_received=False).json()["status"], "inconclusive")
+
+    def test_sleeps_that_do_not_increase_are_invalid(self):
+        self.assertEqual(self._cmdi("cmdi-5", {}, long_seconds=2).json()["status"], "invalid")
+        self.assertEqual(self._cmdi("cmdi-6").json()["status"], "invalid")
 
 
 if __name__ == "__main__":
