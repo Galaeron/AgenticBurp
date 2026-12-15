@@ -66,15 +66,12 @@ class ActiveVerificationTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(ok, reason)
 
     async def test_confirmed_submission_produces_no_next_step(self):
-        # status == "confirmed" alone (without the confirmed flag) is what
-        # decide_next_step actually treats as "done, stop" here -- this
-        # test deliberately uses confirmed=False to isolate that from
-        # store.py's separate confirmation_capabilities allowlist check
-        # (reflection_context_validation IS on that allowlist as of this
-        # session's B2 audit -- see store.py's own comment -- but that's
-        # a persistence-layer concern, not what this test exercises).
+        # status == "confirmed" is what decide_next_step treats as "done, stop".
+        # Batch H: the flag must agree with the status, so a confirmed result is
+        # submitted as confirmed=True (reflection_context_validation is on the
+        # store's confirmation-capability allowlist, so the pair is accepted).
         plan = _make_plan()
-        submission = _submission(plan.id, "confirmed", confirmed=False)
+        submission = _submission(plan.id, "confirmed", confirmed=True)
         self._persist_and_submit(plan, submission)
         plan_row = store.get_test_plan(plan.id)
 
@@ -82,6 +79,16 @@ class ActiveVerificationTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertIsNone(step.next_plan)
         self.assertFalse(step.handover_required)
+
+    def test_control_a_confirmed_status_without_the_flag_is_refused(self):
+        # The pair this test used to submit: status "confirmed", confirmed=False.
+        # Stored, the plan read confirmed and the category coverage did not (D4).
+        plan = _make_plan()
+        store.persist_retry_plan(plan)
+        ok, reason = store.persist_validation_submission(
+            _submission(plan.id, "confirmed", confirmed=False))
+        self.assertFalse(ok)
+        self.assertEqual(reason, "confirmed result has invalid status")
 
     async def test_non_retryable_category_produces_no_next_step(self):
         """sqlmap's capability isn't in payload_library-backed categories

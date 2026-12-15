@@ -111,7 +111,7 @@ class ToctouValidator(Validator):
 
     def _not_confirmed(self, why: str) -> ValidationResult:
         return ValidationResult(self.name, "not_confirmed", "toctou", confidence=0.2,
-                                confirmed=False, summary=why)
+                                summary=why)
 
     async def _get_json(self, url, headers):
         # Refactor item 4: only through the run (Validator's no-run guard).
@@ -159,7 +159,7 @@ class ToctouValidator(Validator):
         except _NoResponse as e:
             if e.refused:
                 return ValidationResult(
-                    self.name, "blocked", "toctou", confidence=0.0, confirmed=False,
+                    self.name, "blocked", "toctou", confidence=0.0,
                     summary=f"TOCTOU check incomplete: the baseline read was {e}; "
                             f"not a negative result")
             return self._skip(f"baseline read failed: {e}")
@@ -238,7 +238,7 @@ class ToctouValidator(Validator):
         if not answered:
             return ValidationResult(
                 self.name, "blocked" if not unanswered else "inconclusive", "toctou",
-                confidence=0.0, confirmed=False,
+                confidence=0.0,
                 summary=f"TOCTOU check incomplete: {len(failed)} of {n} burst send(s) got no "
                         f"response ({'; '.join(failed[:3])}); not a negative result")
 
@@ -248,7 +248,7 @@ class ToctouValidator(Validator):
         except (_NoResponse, httpx.HTTPError) as e:
             why = str(e) if isinstance(e, _NoResponse) else e.__class__.__name__
             return ValidationResult(
-                self.name, "inconclusive", "toctou", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "toctou", confidence=0.0,
                 summary=f"TOCTOU check incomplete: the verify read got no response ({why}), so a "
                         f"flip under the {n}-way burst could not be read back; not a negative result")
         if not isinstance(after, dict):
@@ -259,7 +259,7 @@ class ToctouValidator(Validator):
 
         if flipped and clean >= 2:
             return ValidationResult(
-                self.name, "confirmed", "toctou", confidence=0.85, confirmed=True,
+                self.name, "confirmed", "toctou", confidence=0.85,
                 summary=f"TOCTOU privilege escalation: field(s) {flipped} became privileged under a "
                         f"{n}-way concurrent burst ({clean} clean successes), confirmed by an "
                         f"independent re-read.",
@@ -270,7 +270,7 @@ class ToctouValidator(Validator):
                          f"check-then-write atomicity failure on a privilege boundary.")
         if failed:
             return ValidationResult(
-                self.name, "inconclusive", "toctou", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "toctou", confidence=0.0,
                 summary=f"TOCTOU check incomplete: {len(failed)} of {n} burst send(s) got no "
                         f"response ({'; '.join(failed[:3])}); not a negative result",
                 evidence=f"{clean} of {answered} answered send(s) succeeded cleanly; authority "

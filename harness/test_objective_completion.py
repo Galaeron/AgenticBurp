@@ -42,7 +42,7 @@ def _exchange():
 
 
 def _confirmed():
-    return ValidationResult("ssti", "confirmed", "ssti", confidence=0.95, confirmed=True,
+    return ValidationResult("ssti", "confirmed", "ssti", confidence=0.95,
                             summary="arithmetic canary confirmed")
 
 
@@ -124,7 +124,7 @@ def _access_task():
 
 
 def _access_confirmed():
-    return ValidationResult("idor_read", "confirmed", "idor", confidence=0.9, confirmed=True,
+    return ValidationResult("idor_read", "confirmed", "idor", confidence=0.9,
                             summary="idor read differential confirmed")
 
 
@@ -149,7 +149,7 @@ class ObjectiveNotAttemptedTests(unittest.TestCase):
         self.assertEqual(r.status, NOT_ATTEMPTED)
 
     def test_not_attempted_unless_already_confirmed(self):
-        unconfirmed = ValidationResult("ssti", "not_confirmed", "ssti", confirmed=False)
+        unconfirmed = ValidationResult("ssti", "not_confirmed", "ssti")
         task = ObjectiveTask(profile=SSTI_FILE_DELETE, destructive_opt_in=True, target_path="/tmp/disposable.txt",
                              oracle_url="http://t.test/status?file=/tmp/disposable.txt")
         r = asyncio.run(attempt_completion(task, _finding(), _exchange(), unconfirmed,

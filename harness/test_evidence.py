@@ -237,7 +237,7 @@ class _FakeValidator:
         return ValidationResult(validator=self.name, status=self._status,
                                 finding_class=finding.vulnerability_class,
                                 confidence=0.9 if self._confirmed else 0.2,
-                                confirmed=self._confirmed, summary=self._summary,
+                                summary=self._summary,
                                 evidence="e", limitation=self._limitation)
 
 
@@ -347,7 +347,7 @@ class ValidateFindingsWiringTests(unittest.TestCase):
     def test_negative_control_a_confirmed_proof_gets_no_limitation_text(self):
         from harness.validators.base import ValidationResult, proof_limitation_of
         self.assertEqual(proof_limitation_of(ValidationResult(
-            "sqlmap", "confirmed", "sqli", confirmed=True, summary="injectable",
+            "sqlmap", "confirmed", "sqli", summary="injectable",
             limitation="ignored")), "")
 
     def test_retired_observation_is_not_a_secure_boundary(self):

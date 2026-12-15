@@ -123,8 +123,7 @@ class ChainWorklistMixin:
                         _synthetic_confirmation = _ValidationResult(
                             validator=args.objective_class, status="confirmed",
                             finding_class=args.objective_class,
-                            confidence=float(_objective_finding.get("confidence", 0.9) or 0.9),
-                            confirmed=True)
+                            confidence=float(_objective_finding.get("confidence", 0.9) or 0.9))
                         _completion = await _objective_completion_mod.attempt_completion(
                             disc.objective_task, Finding(
                                 vulnerability_class=args.objective_class,

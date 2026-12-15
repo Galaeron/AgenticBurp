@@ -235,7 +235,7 @@ class SsrfValidator(Validator):
             # origin's authorization too, so disabled callback policy skips the
             # entire SSRF leg before sending any probes or opening a listener.
             return ValidationResult(
-                self.name, "inconclusive", "ssrf", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "ssrf", confidence=0.0,
                 summary="SSRF check incomplete: its alternate-host probes and out-of-band callbacks are disabled by policy",
                 evidence=("This check requires a separately authorized internal-service or callback target. "
                           "No SSRF probe was sent and no callback listener was opened."))
@@ -280,7 +280,7 @@ class SsrfValidator(Validator):
                     control = await self._proof_send(method, ctrl_url, headers, ctrl_body,
                                                      "proof control")
                 return ValidationResult(
-                    self.name, "confirmed", "ssrf", confidence=0.95, confirmed=True,
+                    self.name, "confirmed", "ssrf", confidence=0.95,
                     summary=f"SSRF confirmed: the server fetched an attacker-controlled URL placed in "
                             f"the {loc} parameter {param!r}.",
                     evidence=f"Set {loc} param {param!r} to a unique collaborator URL; the target called "
@@ -293,7 +293,7 @@ class SsrfValidator(Validator):
         failed = "; ".join(w for _, w in unsent[:4])
         if inband is not None:
             return ValidationResult(
-                self.name, "inconclusive", "ssrf", confidence=0.4, confirmed=False,
+                self.name, "inconclusive", "ssrf", confidence=0.4,
                 summary="SSRF candidate (unconfirmed): the response depends on the URL supplied, "
                         "but no request from the target was observed",
                 evidence=inband + " A server that only validates the URL (for example, rejects "
@@ -306,7 +306,7 @@ class SsrfValidator(Validator):
             refused = any(kind == "blocked" for kind, _ in unsent)
             return ValidationResult(
                 self.name, "blocked" if refused and not answered else "inconclusive", "ssrf",
-                confidence=0.0, confirmed=False,
+                confidence=0.0,
                 summary=f"SSRF check incomplete: {len(unsent)} of {sends} send(s) got no response "
                         f"({failed}); not a negative result",
                 evidence=f"Tried {len(cands)} URL-shaped parameter(s); no collaborator hit was seen, "
@@ -315,7 +315,7 @@ class SsrfValidator(Validator):
         if unavailable is not None:
             return unavailable
         return ValidationResult(
-            self.name, "not_confirmed", "ssrf", confidence=0.0, confirmed=False,
+            self.name, "not_confirmed", "ssrf", confidence=0.0,
             summary="No out-of-band callback and no in-band fetch differential observed",
             evidence=f"Tried {len(cands)} parameter(s) "
                      f"({', '.join(repr(p) for _l, p in cands)}); no collaborator hit and the "

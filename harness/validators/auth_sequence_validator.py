@@ -197,7 +197,7 @@ class AuthSequenceValidator(Validator):
 
     def _not(self, why: str, fc, control_outcome: str = "") -> ValidationResult:
         # EFF-1: "" (unknown) unless the caller observed the defence hold.
-        return ValidationResult(self.name, "not_confirmed", fc, confidence=0.0, confirmed=False,
+        return ValidationResult(self.name, "not_confirmed", fc, confidence=0.0,
                                 summary=why, control_outcome=control_outcome)
 
     def applies(self, finding: Finding, exchange: HttpExchange) -> bool:
@@ -407,7 +407,7 @@ class AuthSequenceValidator(Validator):
                 f"that an anonymous request is denied, so the fixed id is not shown to carry the login.")
         url, status, denial, fixed_read, anon_read = proof
         return ValidationResult(
-            self.name, "confirmed", fc, confidence=0.9, confirmed=True,
+            self.name, "confirmed", fc, confidence=0.9,
             summary=f"Session fixation confirmed: the pre-login {names} survived login and alone "
                     f"reaches the authenticated {urlsplit(url).path}.",
             evidence=f"Pre-auth {names} was not rotated by a successful login (HTTP {resp.status_code}). "
@@ -419,7 +419,7 @@ class AuthSequenceValidator(Validator):
         ).with_artifacts(baseline=resp, attack=fixed_read, controls=[anon_read])
 
     def _candidate(self, why: str, evidence: str, fc: str = "session_fixation") -> ValidationResult:
-        return ValidationResult(self.name, "inconclusive", fc, confidence=0.4, confirmed=False,
+        return ValidationResult(self.name, "inconclusive", fc, confidence=0.4,
                                 summary=f"Candidate only, not confirmed: {why}.", evidence=evidence)
 
     async def _fixed_id_authenticates(self, exchange, login_resp, fixed: dict
@@ -514,7 +514,7 @@ class AuthSequenceValidator(Validator):
         if lasting:
             where, _claims = lasting[0]
             return ValidationResult(
-                self.name, "confirmed", fc, confidence=0.85, confirmed=True,
+                self.name, "confirmed", fc, confidence=0.85,
                 summary=f"Session token never expires: {where} is a JWT with no exp claim.",
                 evidence=f"Decoded {len(found)} session JWT(s) the run holds ({rows}). "
                          f"{len(lasting)} of them carry no exp claim, so the server issues a "
@@ -525,7 +525,7 @@ class AuthSequenceValidator(Validator):
                                                   for w, c, n in found]}),
                 mechanism_classes=(fc,))
         return ValidationResult(
-            self.name, "not_confirmed", fc, confidence=0.0, confirmed=False,
+            self.name, "not_confirmed", fc, confidence=0.0,
             summary=f"Session token expires: every session JWT the run holds ({len(found)}) "
                     f"carries an exp claim.",
             evidence=f"Decoded {rows}. Decoded only; nothing was sent. Token values redacted.")
@@ -548,7 +548,7 @@ class AuthSequenceValidator(Validator):
 
         def done(status, summary, evidence="", confidence=0.0, control_outcome=""):
             return ValidationResult(
-                self.name, status, fc, confidence=confidence, confirmed=status == "confirmed",
+                self.name, status, fc, confidence=confidence,
                 summary=summary, evidence=evidence or summary, control_outcome=control_outcome,
                 raw_output=json.dumps({"check": "logout_invalidation", "steps": steps}))
 
@@ -905,7 +905,7 @@ class AuthSequenceValidator(Validator):
                         f"rather than protected.")
                     continue
                 return ValidationResult(
-                    self.name, "confirmed", fc, confidence=0.9, confirmed=True,
+                    self.name, "confirmed", fc, confidence=0.9,
                     summary=f"Two-factor authentication bypass confirmed: {path} is reachable with a session "
                             f"that only completed step 1 (username+password), before the second factor.",
                     evidence=f"Login required a second factor (marker in the login response/redirect), yet "
@@ -990,7 +990,7 @@ class AuthSequenceValidator(Validator):
                              body, re.I)
         if 200 <= resp.status_code < 300 and not rejected:
             return ValidationResult(
-                self.name, "confirmed", fc, confidence=0.8, confirmed=True,
+                self.name, "confirmed", fc, confidence=0.8,
                 summary=f"Weak password policy confirmed: '{_WEAK_PASSWORD}' accepted at {urlsplit(exchange.url).path}.",
                 evidence=f"Registering with password '{_WEAK_PASSWORD}' returned HTTP {resp.status_code} with no "
                          f"strength/complexity rejection -- the endpoint enforces no meaningful password policy.")
@@ -1105,7 +1105,7 @@ class AuthSequenceValidator(Validator):
             differ = (f"HTTP {vstatus} vs HTTP {istatus}" if vstatus != istatus
                       else f"identical status ({vstatus}), different bodies after masking")
             return ValidationResult(
-                self.name, "not_confirmed", fc, confidence=0.5, confirmed=False,
+                self.name, "not_confirmed", fc, confidence=0.5,
                 summary=(f"Lead, not confirmed (validators.auth_sequence.confirm_lookup is off, "
                          f"set false in config): account enumeration through the lookup "
                          f"{where}: an existing account and a non-existent one answer "
@@ -1119,7 +1119,7 @@ class AuthSequenceValidator(Validator):
             ).with_artifacts(**await proof())
         if vstatus != istatus:
             return ValidationResult(
-                self.name, "confirmed", fc, confidence=0.8, confirmed=True,
+                self.name, "confirmed", fc, confidence=0.8,
                 summary="Username enumeration confirmed: valid vs invalid account give different HTTP status"
                         + (f" at {where}" if where else "") + ".",
                 evidence=f"{how} -> HTTP {vstatus}, non-existent user -> HTTP "
@@ -1127,7 +1127,7 @@ class AuthSequenceValidator(Validator):
             ).with_artifacts(**await proof())
         if vmask.strip() != imask.strip():
             return ValidationResult(
-                self.name, "confirmed", fc, confidence=0.75, confirmed=True,
+                self.name, "confirmed", fc, confidence=0.75,
                 summary="Username enumeration confirmed: valid vs invalid account give different responses"
                         + (f" at {where}" if where else "") + ".",
                 evidence=f"{how} and a non-existent one, identical status ({vstatus}); after masking the "
@@ -1136,7 +1136,7 @@ class AuthSequenceValidator(Validator):
             ).with_artifacts(**await proof())
         if query is not None and not known_as:
             return ValidationResult(
-                self.name, "inconclusive", fc, confidence=0.0, confirmed=False,
+                self.name, "inconclusive", fc, confidence=0.0,
                 summary=f"Username enumeration not tested at {where}: the captured identifier is not "
                         f"known to exist (no run identity carries it), so its answer matching a "
                         f"non-existent one's proves nothing.",

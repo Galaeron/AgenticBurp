@@ -289,7 +289,7 @@ def unavailable_result(listener, target_url, validator, vulnerability_class):
     if reason:
         from harness.validators.base import ValidationResult
         return ValidationResult(validator, "inconclusive", vulnerability_class,
-                                confirmed=False, confidence=0.0, summary=reason)
+                                confidence=0.0, summary=reason)
     return None
 
 

@@ -618,7 +618,7 @@ class ValidatorEvidenceBackfillTests(unittest.TestCase):
                 return ValidationResult(
                     validator="fake_xxe", status="confirmed",
                     finding_class=finding.vulnerability_class,
-                    confidence=0.95, confirmed=True,
+                    confidence=0.95,
                     summary="External entity resolved out-of-band",
                     evidence="OOB collaborator hit from the injected external entity")
 
@@ -658,7 +658,7 @@ class ValidatorEvidenceBackfillTests(unittest.TestCase):
                 return ValidationResult(
                     validator="fake_xxe", status="confirmed",
                     finding_class=finding.vulnerability_class,
-                    confidence=0.95, confirmed=True,
+                    confidence=0.95,
                     summary="External entity resolved out-of-band",
                     evidence="leg evidence that must NOT overwrite the agent's own")
 

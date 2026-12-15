@@ -273,10 +273,10 @@ class CoverageNotTestedListTests(_RunCase, unittest.TestCase):
                 self.assertEqual(report[expected], 1)
 
     def test_executed_negative_and_confirmed_cells_stay_off_the_list(self):
-        for status, confirmed in (("not_confirmed", False), ("confirmed", True)):
+        for status in ("not_confirmed", "confirmed"):
             with self.subTest(status=status):
-                async def make(status=status, confirmed=confirmed):
-                    return ValidationResult("sqlmap", status, "sqli", confirmed=confirmed)
+                async def make(status=status):
+                    return ValidationResult("sqlmap", status, "sqli")
                 report, _ = self._drive(make)
                 self.assertEqual(self._driven(report), [])
                 self.assertEqual(report["tested"], 1)

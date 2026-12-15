@@ -57,7 +57,7 @@ class ConfirmingValidator(Validator):
     async def validate(self, finding, exchange):
         self.calls += 1
         return ValidationResult(
-            "ssrf", "confirmed", "ssrf", confidence=0.9, confirmed=True,
+            "ssrf", "confirmed", "ssrf", confidence=0.9,
             summary="callback observed", evidence="oob hit")
 
     def plan(self, finding, exchange):
@@ -75,7 +75,7 @@ class NeverConfirmingValidator(Validator):
     async def validate(self, finding, exchange):
         self.calls += 1
         return ValidationResult(
-            "ssrf", "not_confirmed", "ssrf", confidence=0.0, confirmed=False,
+            "ssrf", "not_confirmed", "ssrf", confidence=0.0,
             summary="no callback")
 
     def plan(self, finding, exchange):
@@ -108,7 +108,7 @@ class SqlmapWiringValidator(Validator):
         self.calls += 1
         if self.ATTACK_MARKER in exchange.url:
             return ValidationResult(
-                "sqlmap", "confirmed", "sqli", confidence=0.9, confirmed=True,
+                "sqlmap", "confirmed", "sqli", confidence=0.9,
                 summary="boolean-based blind diff observed", evidence="TRUE/FALSE page diff")
         return self._control_result
 
@@ -235,7 +235,7 @@ class TestOracleGateNegativeControlTerminalStatuses(_RunCase, unittest.TestCase)
 
     def _run_with_control_status(self, status):
         control_result = ValidationResult(
-            "sqlmap", status, "sqli", confidence=0.0, confirmed=False,
+            "sqlmap", status, "sqli", confidence=0.0,
             summary=f"control probe ended: {status}")
         validator = SqlmapWiringValidator(control_result)
         h = Harness(validator, config={"oracle": {"enabled": True, "n_required": 2}})

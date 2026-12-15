@@ -235,7 +235,7 @@ class ResetTokenValidator(Validator):
             # another account -- plus lifetime / single-use / rate-limit context; only
             # then may this emit confirmed=True (and re-add to the gate's LIVE set).
             return ValidationResult(
-                self.name, "not_confirmed", "reset_token", confidence=0.35, confirmed=False,
+                self.name, "not_confirmed", "reset_token", confidence=0.35,
                 summary=f"OBSERVATION (not confirmed): a reset-token predictability pattern was seen "
                         f"-- {reason}. NOT a confirmed weakness: needs a holdout prediction (forge the "
                         f"next token and show it is accepted for another account) to confirm.",
@@ -244,14 +244,14 @@ class ResetTokenValidator(Validator):
         if refused or errors:
             why = "; ".join(([f"refused by the safety gate ({refused})"] if refused else []) + errors[:3])
             return ValidationResult(
-                self.name, "inconclusive", "reset_token", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "reset_token", confidence=0.0,
                 summary=f"Reset-token check incomplete: {self.samples - answered} of {self.samples} "
                         f"sample request(s) got no response ({why}); not a negative result",
                 evidence=f"Sampled {len(tokens)} tokens from {answered} answered request(s); "
                          f"{reason}. A token that was never drawn may be the one that breaks the "
                          f"pattern tests.")
         return ValidationResult(
-            self.name, "not_confirmed", "reset_token", confidence=0.1, confirmed=False,
+            self.name, "not_confirmed", "reset_token", confidence=0.1,
             summary=f"No deterministic reset-token weakness observed: {reason}.",
             evidence=f"Sampled {len(tokens)} tokens; none of the predictability tests "
                      f"(constant / sequential / timestamp / below-floor / known-value-derived) matched.")

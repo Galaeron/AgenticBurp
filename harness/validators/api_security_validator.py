@@ -602,7 +602,7 @@ class ApiSecurityValidator(Validator):
         if "versioning" in fc or "inventory" in fc:
             return ValidationResult(
                 validator=self.get_name(), status="skipped",
-                finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                finding_class=finding.vulnerability_class, confidence=0.0,
                 summary="Whether an endpoint looks deprecated or internal is judgment -- not "
                         "mechanically confirmable by resending a request. Needs manual review.",
                 evidence="", raw_output="[]",
@@ -629,7 +629,7 @@ class ApiSecurityValidator(Validator):
             if not tests:
                 return ValidationResult(
                     validator=self.get_name(), status="skipped",
-                    finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                    finding_class=finding.vulnerability_class, confidence=0.0,
                     summary="Neither mass-assignment (needs a JSON POST/PUT/PATCH body) nor "
                             "unbounded-limit (needs a limit/count/page_size-style parameter) "
                             "checks applied to this exchange",
@@ -678,7 +678,6 @@ class ApiSecurityValidator(Validator):
                 status=status,
                 finding_class=finding.vulnerability_class,
                 confidence=confidence,
-                confirmed=vulnerable,
                 summary=" ".join(summary_parts),
                 evidence=self._build_evidence(tests),
                 raw_output=self._build_raw_output(tests),
@@ -687,7 +686,7 @@ class ApiSecurityValidator(Validator):
             log.error(f"API security validation error: {e}")
             return ValidationResult(
                 validator=self.get_name(), status="error",
-                finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                finding_class=finding.vulnerability_class, confidence=0.0,
                 summary=f"API security validation failed: {e}", evidence="", raw_output=str(e),
             )
 
@@ -709,7 +708,6 @@ class ApiSecurityValidator(Validator):
             proves = ("excessive data exposure", "info_disclosure") + (
                 ("idor",) if other_account else ())
             return ValidationResult(self.get_name(), status, finding.vulnerability_class,
-                                    confirmed=status == "confirmed",
                                     confidence=0.9 if status == "confirmed" else 0.0,
                                     summary=summary, evidence=evidence, limitation=limitation,
                                     mechanism_classes=proves if status == "confirmed" else ())

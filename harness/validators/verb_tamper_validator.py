@@ -313,7 +313,7 @@ class VerbTamperValidator(Validator):
                 # action under the SAME unauthorized principal across methods, with a
                 # public-GET/private-write control; only then confirmed=True.
                 return ValidationResult(
-                    self.name, "not_confirmed", "misconfig", confidence=0.4, confirmed=False,
+                    self.name, "not_confirmed", "misconfig", confidence=0.4,
                     summary=f"OBSERVATION (not confirmed): {orig_method} returns {orig_status} but "
                             f"{method} returns {status} with a substantive body -- may be "
                             f"ordinary routing, not an authz bypass; needs a same-principal same-data control.",
@@ -364,7 +364,7 @@ class VerbTamperValidator(Validator):
                                f"was executed as a POST and created {made['item']}; the DELETE did "
                                f"not verify it gone -- remove it manually.")
                     return ValidationResult(
-                        self.name, "error", "misconfig", confidence=0.0, confirmed=False,
+                        self.name, "error", "misconfig", confidence=0.0,
                         summary=message,
                         evidence=f"Original: {orig_method} {url} -> {orig_status}."
                                  + self._creates_note(creates),
@@ -384,7 +384,7 @@ class VerbTamperValidator(Validator):
             if status is not None and 200 <= status < 300 and len(text) > 10:
                 # RETIRED (review 2026-09-09) -- see the note above; observation only.
                 return ValidationResult(
-                    self.name, "not_confirmed", "misconfig", confidence=0.4, confirmed=False,
+                    self.name, "not_confirmed", "misconfig", confidence=0.4,
                     summary=f"OBSERVATION (not confirmed): POST with {override_header}: {orig_method} "
                             f"returns {status} (original {orig_method} returns {orig_status}) "
                             f"-- needs a same-principal same-data control to distinguish a real bypass.",
@@ -411,7 +411,7 @@ class VerbTamperValidator(Validator):
                 if status is not None and 200 <= status < 300 and len(text) > 10:
                     # RETIRED (review 2026-09-09) -- see the note above; observation only.
                     return ValidationResult(
-                        self.name, "not_confirmed", "misconfig", confidence=0.4, confirmed=False,
+                        self.name, "not_confirmed", "misconfig", confidence=0.4,
                         summary=f"OBSERVATION (not confirmed, mutating): {orig_method} returns {orig_status} "
                                 f"but {method} returns {status} with a substantive body -- "
                                 f"needs a same-principal same-data control to distinguish a real bypass.",
@@ -435,7 +435,7 @@ class VerbTamperValidator(Validator):
             return ValidationResult(
                 self.name,
                 "blocked" if (refused or withheld) and not errors and not answered else "inconclusive",
-                "misconfig", confidence=0.0, confirmed=False,
+                "misconfig", confidence=0.0,
                 summary=f"Verb-tamper check incomplete: {len(unanswered)} of {planned} send(s) {what} "
                         f"({'; '.join(unanswered[:4])}); not a negative result"
                         + ("." + created_note if created_note else ""),
@@ -444,14 +444,14 @@ class VerbTamperValidator(Validator):
                          f"were never tested." + self._creates_note(creates))
         if creates:
             return ValidationResult(
-                self.name, "not_confirmed", "misconfig", confidence=0.0, confirmed=False,
+                self.name, "not_confirmed", "misconfig", confidence=0.0,
                 summary="No verb-tamper bypass." + created_note,
                 evidence=f"Original: {orig_method} {url} -> {orig_status}. Tried "
                          f"{len(_SAFE_METHODS)-1} safe alternate methods + {len(_OVERRIDE_HEADERS)} "
                          f"override headers{tried_mut}; none returned a substantive 2xx read."
                          + self._creates_note(creates))
         return ValidationResult(
-            self.name, "not_confirmed", "misconfig", confidence=0.0, confirmed=False,
+            self.name, "not_confirmed", "misconfig", confidence=0.0,
             summary="No verb-tamper bypass found with safe methods and override headers"
                     + (" or mutating methods" if self.try_mutating_methods else "") + ".",
             evidence=f"Tried {len(_SAFE_METHODS)-1} safe alternate methods + {len(_OVERRIDE_HEADERS)} "

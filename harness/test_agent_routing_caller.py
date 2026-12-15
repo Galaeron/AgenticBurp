@@ -115,7 +115,7 @@ class RoutingIdentityTests(unittest.IsolatedAsyncioTestCase):
                 assert self.applies(finding, exchange)
                 observed.append((self.name, finding, self.run_context))
                 return ValidationResult(self.name, "confirmed", finding.vulnerability_class,
-                                        confirmed=True, confidence=0.9, summary="synthetic proof")
+                                        confidence=0.9, summary="synthetic proof")
         config = {"validators": {"enabled": True}}
         caller = ConfirmMixin()
         caller.config, caller.allowed_hosts = config, ["routing.invalid"]
@@ -182,7 +182,7 @@ class RoutingIdentityTests(unittest.IsolatedAsyncioTestCase):
                 # asked about ("auth", the bare agent-fallback sentinel) --
                 # exactly auth_sequence's pre-fix shape.
                 return ValidationResult(self.name, "confirmed", "username_enumeration",
-                                        confirmed=True, confidence=0.9,
+                                        confidence=0.9,
                                         summary="unrelated enum proof")
         config = {"validators": {"enabled": True}}
         caller = ConfirmMixin()

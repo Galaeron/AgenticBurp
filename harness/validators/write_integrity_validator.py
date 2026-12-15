@@ -614,7 +614,6 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
         attack = landed.sent if landed is not None else next(
             (m.sent for m in tried if _ok2xx(m.sent)), plan.attacks[0].sent)
         return self._result(status, fc, summary + undone, evidence=evidence,
-                            confirmed=status == "confirmed",
                             confidence=0.9 if status == "confirmed" else 0.4 if status == "supported" else 0.0,
                             control_outcome=control_outcome
                             ).with_artifacts(baseline=control.sent, attack=attack,
@@ -775,7 +774,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
             return self._result("confirmed", fc,
                                 f"Business-rule tampering: an update stored {key}={stored!r} "
                                 f"({label}; an in-range value {in_range!r} was the control)." + undone,
-                                evidence=evidence, confirmed=True, confidence=0.9).with_artifacts(**artifacts)
+                                evidence=evidence, confidence=0.9).with_artifacts(**artifacts)
         return self._result("not_confirmed", fc,
                             f"The tamper returned HTTP {attack.status} but the read-back stores "
                             f"{key}={stored!r}, not {_TAMPER_VALUE}." + undone, evidence=evidence,
@@ -937,7 +936,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                                 f"Forged authorship on update: {_pid(case.actor)!r} rewrote {key} of "
                                 f"{urlsplit(url).path} to {stored!r} ({whose}), not the writer; the "
                                 f"read-back stores it (it was {before!r})." + undone,
-                                evidence=evidence, confirmed=True, confidence=0.9).with_artifacts(**artifacts)
+                                evidence=evidence, confidence=0.9).with_artifacts(**artifacts)
         return self._result("not_confirmed", fc,
                             f"The update returned HTTP {attack.status} but the server kept authorship "
                             f"bound: the read-back stores {key}={stored!r}, not {forged!r}." + undone,
@@ -1170,7 +1169,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                 "confirmed", fc,
                 f"Unauthorized update: {who} changed {field} of {path} (HTTP {attack.status}) and the "
                 f"{reader_kind}'s read-back shows it; {boundary}." + undone,
-                evidence=evidence + f"; boundary={boundary}", confirmed=True, confidence=0.9)
+                evidence=evidence + f"; boundary={boundary}", confidence=0.9)
             # R11-1: name what this proves; an anonymous write is also missing authentication.
             result.mechanism_classes = (("broken_access_control", "missing_authentication")
                                         if writer is None else ("broken_access_control",))

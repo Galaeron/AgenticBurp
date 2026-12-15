@@ -149,7 +149,7 @@ class CorsValidator(Validator):
     def _skip(self, why: str) -> ValidationResult:
         return ValidationResult(
             validator=self.get_name(), status="skipped",
-            finding_class="cors", confidence=0.0, confirmed=False,
+            finding_class="cors", confidence=0.0,
             summary=why, evidence="", raw_output="",
         )
 
@@ -219,7 +219,6 @@ class CorsValidator(Validator):
                 status="error",
                 finding_class=finding.vulnerability_class,
                 confidence=0.0,
-                confirmed=False,
                 summary="Could not determine base URL for testing",
                 evidence="",
                 raw_output="",
@@ -266,7 +265,6 @@ class CorsValidator(Validator):
                     status="blocked" if blocked and not answered else "inconclusive",
                     finding_class=finding.vulnerability_class,
                     confidence=0.0,
-                    confirmed=False,
                     summary=(f"CORS check incomplete: {len(unanswered)} of {len(probes)} probe(s) "
                              f"got no response ({', '.join(sorted(set(unanswered))) or 'none sent'}); "
                              f"not a negative result"),
@@ -312,7 +310,6 @@ class CorsValidator(Validator):
                 status="confirmed" if vulnerable else "safe",
                 finding_class=finding.vulnerability_class,
                 confidence=0.95 if vulnerable else 0.1,
-                confirmed=vulnerable,
                 summary=" ".join(summary_parts),
                 evidence=self._build_evidence(tests),
                 raw_output=self._build_raw_output(tests),
@@ -326,7 +323,6 @@ class CorsValidator(Validator):
                 status="error",
                 finding_class=finding.vulnerability_class,
                 confidence=0.0,
-                confirmed=False,
                 summary=f"CORS validation failed: {e}",
                 evidence="",
                 raw_output=str(e),

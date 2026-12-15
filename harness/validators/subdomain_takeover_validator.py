@@ -150,7 +150,7 @@ class SubdomainTakeoverValidator(Validator):
             if not candidates:
                 return ValidationResult(
                     validator=self.get_name(), status="skipped",
-                    finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                    finding_class=finding.vulnerability_class, confidence=0.0,
                     summary="No hostname in this exchange (its own URL, or referenced links) matches "
                             "any of this validator's watched third-party-service suffixes",
                     evidence="", raw_output="[]",
@@ -186,7 +186,6 @@ class SubdomainTakeoverValidator(Validator):
                 status="confirmed" if vulnerable else "not_confirmed",
                 finding_class=finding.vulnerability_class,
                 confidence=0.9 if vulnerable else 0.2,
-                confirmed=vulnerable,
                 summary=" ".join(summary_parts),
                 evidence=self._build_evidence(tests),
                 raw_output=self._build_raw_output(tests),
@@ -195,7 +194,7 @@ class SubdomainTakeoverValidator(Validator):
             log.error(f"Subdomain takeover validation error: {e}")
             return ValidationResult(
                 validator=self.get_name(), status="error",
-                finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                finding_class=finding.vulnerability_class, confidence=0.0,
                 summary=f"Subdomain takeover validation failed: {e}", evidence="", raw_output=str(e),
             )
 

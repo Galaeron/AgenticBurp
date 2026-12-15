@@ -252,7 +252,7 @@ class ChainFollowUpTests(unittest.TestCase):
 
         async def validate(self_, finding, exchange):
             seen.append((finding.parameter_location, finding.parameter_name, exchange.url))
-            return ValidationResult("sqlmap", "confirmed", "sqli", confirmed=True,
+            return ValidationResult("sqlmap", "confirmed", "sqli",
                                     confidence=0.95, summary="boolean-blind on q")
 
         async def nosql_validate(self_, finding, exchange):

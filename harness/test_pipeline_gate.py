@@ -271,7 +271,7 @@ def _suppress_idor_confirmation():
     async def _never_confirm(self, finding, exchange, **kw):
         return ValidationResult(
             validator="suppressed", status="not_confirmed", finding_class="idor",
-            confirmed=False, confidence=0.0,
+            confidence=0.0,
             summary="suppressed for defect injection", evidence="")
     with patch.object(civ.CrossIdentityValidator, "validate", new=_never_confirm), \
          patch.object(irv.IdorReadValidator, "validate", new=_never_confirm):

@@ -20,9 +20,8 @@ class ValidationResult:
     finding_class: str
     confidence: float = 0.0
     # Derived from `status` (evidence.status_confirms), never set on its own (batch
-    # H). Omit it, or pass the value the status implies: a contradicting flag is
-    # refused, and assigning it after construction is refused unless it agrees.
-    confirmed: bool | None = None
+    # H): not a constructor argument, and assigning it is refused unless it agrees.
+    confirmed: bool = field(init=False, default=False)
     summary: str = ""
     evidence: str = ""
     raw_output: str = ""
@@ -90,12 +89,7 @@ class ValidationResult:
     observation: bool = False
 
     def __post_init__(self) -> None:
-        derived = status_confirms(self.status)
-        if self.confirmed is not None and bool(self.confirmed) != derived:
-            raise ValueError(
-                f"{self.validator}: confirmed={self.confirmed!r} contradicts status "
-                f"{self.status!r}; the flag is derived from the status")
-        object.__setattr__(self, "confirmed", derived)
+        object.__setattr__(self, "confirmed", status_confirms(self.status))
 
     def __setattr__(self, name, value) -> None:
         if name == "confirmed" and "confirmed" in self.__dict__:

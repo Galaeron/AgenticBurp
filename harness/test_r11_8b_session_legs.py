@@ -466,7 +466,7 @@ class PasswordChangeSessionTests(_LegBase):
         self.assertFalse(validator.applies(_finding("session_after_password_change"), read))
         from harness.validators.base import ValidationResult
         result = ValidationResult("password_change_session", "confirmed",
-                                  "session_after_password_change", confirmed=True,
+                                  "session_after_password_change",
                                   mechanism_classes=("session_after_password_change",))
         self.assertFalse(proves_finding_class(validator, result, _finding("session_timeout"),
                                               capture))

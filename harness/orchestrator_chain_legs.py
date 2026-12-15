@@ -463,7 +463,7 @@ class ChainLegsMixin:
                                 validator="missing_auth_probe",
                                 status="confirmed" if proof.confirmed else "inconclusive",
                                 finding_class="missing_authentication",
-                                confidence=proof.confidence, confirmed=bool(proof.confirmed),
+                                confidence=proof.confidence,
                                 summary=proof.summary + why, evidence=proof.evidence + why),
                             "missing-auth", 0.85, exchange)
                         if proof.confirmed and declared is not None:

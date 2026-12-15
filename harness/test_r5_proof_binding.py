@@ -44,7 +44,7 @@ def _get(url: str, headers=None) -> HttpExchange:
 
 def _confirmed(name: str, cls: str):
     async def validate(self, finding, exchange):
-        return ValidationResult(name, "confirmed", cls, confidence=0.9, confirmed=True,
+        return ValidationResult(name, "confirmed", cls, confidence=0.9,
                                 summary=f"{name} confirmed")
     return validate
 

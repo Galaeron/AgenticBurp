@@ -174,7 +174,7 @@ class RunnerObjectiveProfileTest(unittest.TestCase):
             return state, rc
 
         xid = ValidationResult(validator="cross_identity", status="confirmed",
-                               finding_class="idor", confidence=0.9, confirmed=True,
+                               finding_class="idor", confidence=0.9,
                                summary="second identity read the object")
         with patch.object(engagement_builder, "build_engagement", new=_build), \
              patch.object(worklist_investigator, "investigate_worklist",

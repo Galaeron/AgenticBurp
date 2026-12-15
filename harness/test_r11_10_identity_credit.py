@@ -250,7 +250,7 @@ def _sending_recorder(calls, confirm_as=None):
         confirmed = (confirm_as is not None
                      and exchange.request_headers.get("Authorization") == confirm_as)
         return ValidationResult("cross_identity", "confirmed" if confirmed else "not_confirmed",
-                                "idor", confirmed=confirmed, confidence=0.9 if confirmed else 0.0,
+                                "idor", confidence=0.9 if confirmed else 0.0,
                                 summary="recorded")
     return validate
 

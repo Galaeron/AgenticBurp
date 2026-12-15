@@ -111,7 +111,7 @@ class _JwtForge:
 
     async def validate(self, finding, exchange):
         await asyncio.sleep(0)
-        return ValidationResult(self.name, "confirmed", "jwt", confirmed=True, confidence=0.9,
+        return ValidationResult(self.name, "confirmed", "jwt", confidence=0.9,
                                 summary="forged token accepted")
 
 

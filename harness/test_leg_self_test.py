@@ -52,7 +52,7 @@ class _AlwaysNotConfirmedValidator:
 
     async def validate(self, finding, exchange) -> ValidationResult:
         return ValidationResult("broken_leg", "not_confirmed", finding.vulnerability_class,
-                                confidence=0.0, confirmed=False, summary="broken leg: never confirms")
+                                confidence=0.0, summary="broken leg: never confirms")
 
 
 class LegSelfTestFixtureTest(_RunCase, unittest.TestCase):
@@ -205,7 +205,7 @@ class GetRunDerivedLiveMarkersTest(_RunCase, unittest.TestCase):
 
 
 def _confirmed_result(vc):
-    return ValidationResult("fake", "confirmed", vc, confidence=0.9, confirmed=True,
+    return ValidationResult("fake", "confirmed", vc, confidence=0.9,
                             summary="positive probe confirmed")
 
 
@@ -231,7 +231,7 @@ class _NegativeOutcomeValidator:
         if self._neg_raises:
             raise RuntimeError("negative control blew up mid-run")
         return ValidationResult("fake", self._neg_status, finding.vulnerability_class,
-                                confidence=0.0, confirmed=self._neg_confirmed,
+                                confidence=0.0,
                                 summary="negative control did not reach a decisive executed verdict")
 
 
@@ -352,7 +352,7 @@ class ThrottleIsolationTest(_RunCase, unittest.TestCase):
                 if self._calls == 1:
                     return _confirmed_result(finding.vulnerability_class)
                 return ValidationResult("fake", "not_confirmed", finding.vulnerability_class,
-                                        confidence=0.0, confirmed=False, summary="refuted")
+                                        confidence=0.0, summary="refuted")
 
         case = LegCase(marker="ssti", finding_class="ssti",
                        validator_factory=lambda: _SpawnsConcurrentCaller(),

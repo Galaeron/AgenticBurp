@@ -51,6 +51,7 @@ from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
 
 from harness import scope_lock
 from harness.categories import canonicalize
+from harness.evidence import status_confirms
 from .base import Validator, ValidationResult
 from .readiness_rules import captured_get_shape, metrics_capture, sensitive_file_capture
 from .content_exposure_validator import _LISTING, _SAMPLE, is_metrics_exposition
@@ -587,11 +588,12 @@ class _GetLeg(Validator):
     def get_capability(self) -> str:
         return self.capability
 
-    def _result(self, finding, status, summary, *, confirmed=False, finding_class=None,
+    def _result(self, finding, status, summary, *, finding_class=None,
                 **kwargs) -> ValidationResult:
         return ValidationResult(self.name, status, finding_class or finding.vulnerability_class,
-                                confidence=kwargs.pop("confidence", 0.95 if confirmed else 0.0),
-                                confirmed=confirmed, summary=summary, **kwargs)
+                                confidence=kwargs.pop("confidence",
+                                                      0.95 if status_confirms(status) else 0.0),
+                                summary=summary, **kwargs)
 
     def _precheck(self, finding, exchange) -> ValidationResult | None:
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
@@ -762,7 +764,7 @@ class ListingExposureValidator(_ListingLeg):
                 finding, "confirmed",
                 f"Directory listing {exchange.url} serves {len(sensitive)} sensitive file(s) to this "
                 f"caller: " + ", ".join(f"{e.name} ({why.label})" for e, _g, why in sensitive[:6]),
-                confirmed=True, severity=top_why.severity,
+                severity=top_why.severity,
                 evidence="; ".join(lines + notes + [control_note]) + "; file values redacted",
             ).with_artifacts(baseline=baseline, attack=top_got, controls=[control])
         fetched = [g for _e, g in survey["fetched"]]
@@ -889,7 +891,7 @@ class FilterBypassValidator(_ListingLeg):
                     finding, "confirmed",
                     f"File filter bypass: the server refuses {entry.name} by extension but serves it as "
                     f"{entry.name}{encoding}{allowed_ext} (NUL-byte encoding before an allowed extension)",
-                    confirmed=True, severity=severity,
+                    severity=severity,
                     evidence="; ".join(lines + [
                         f"positive control: {cal_entry.name}{encoding}{allowed_ext} returned the exact "
                         f"bytes of {cal_entry.name} (sha256 {_sha(cal_got.body)})",
@@ -983,7 +985,7 @@ class MetricsExposureValidator(_GetLeg):
             finding, "confirmed",
             f"Metrics endpoint {exchange.url} is exposed without authentication: a credential-free GET "
             f"returns the exposition ({summary['family_count']} metric families)",
-            confirmed=True, severity="medium",
+            severity="medium",
             evidence="; ".join(reveals + [
                 f"credential-free GET HTTP {attack.status}",
                 f"nonexistent sibling control {sibling} answered HTTP {control.status} with no exposition",
@@ -1085,7 +1087,7 @@ class SensitiveFileValidator(_GetLeg):
             finding, "confirmed",
             f"Sensitive file {exchange.url} is served without authentication: {served.label} "
             f"({served.reason})",
-            confirmed=True, severity=served.severity,
+            severity=served.severity,
             evidence="; ".join([
                 f"{name}: {served.label} ({served.severity}) -- {served.reason}",
                 f"credential-free GET HTTP {attack.status}, {size} bytes, sha256 {_sha(attack.body or '')}",
@@ -1176,7 +1178,7 @@ class WellKnownValidator(_GetLeg):
             result = self._result(
                 finding, "confirmed",
                 f"Observation (not a vulnerability): {origin} publishes {published}",
-                confirmed=True, severity="info", evidence="; ".join(notes),
+                severity="info", evidence="; ".join(notes),
                 observation=True, mechanism_classes=("security_txt" if security else "csaf",),
             ).with_artifacts(baseline=baseline, attack=attack, controls=[control])
         else:

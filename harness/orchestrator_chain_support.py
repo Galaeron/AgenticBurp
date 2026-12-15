@@ -143,7 +143,7 @@ class _ConfirmationCache:
             label = getattr(finding_obj, "vulnerability_class", "") or ""
             # A copy, as PASS1's gate makes: the cached original stays as it ran.
             result = dataclasses.replace(
-                result, confirmed=False, status="skipped", confidence=0.0,
+                result, status="skipped", confidence=0.0,
                 summary=(f"{result.validator} proved {proved!r}, not this finding's class "
                          f"{label!r}; not bound to it ({result.summary})"))
         return result

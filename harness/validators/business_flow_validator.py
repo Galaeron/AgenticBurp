@@ -166,7 +166,7 @@ class BusinessFlowValidator(Validator):
         else:
             fc, kind = case_or_fc, _claimed_kind(case_or_fc) or ""
         res = ValidationResult(self.name, status, fc, summary=summary,
-                               confirmed=status == "confirmed", **kw)
+                               **kw)
         if kind:
             res.mechanism_classes = (kind,)
         if status not in ("confirmed", "not_confirmed"):
