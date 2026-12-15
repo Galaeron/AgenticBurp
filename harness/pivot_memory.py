@@ -128,9 +128,9 @@ def attach_to_proven_issues(held: list[Finding], exchange: HttpExchange, rows: l
         f.parameter_location = f.parameter_location or e.get("parameter_location") or ""
         f.parameter_name = f.parameter_name or e.get("parameter_name") or ""
         f.vulnerability_class = e.get("vulnerability_class") or f.vulnerability_class
-        f.proof_id, f.case_id = e["proof_id"], e["case_id"]
-        f.confirmed = True
-        f.confirmed_by_leg = e.get("validator") or f.confirmed_by_leg
+        from harness.confirmation_gate import confirm_finding
+        confirm_finding(f, {"proof_id": e["proof_id"], "case_id": e["case_id"]},
+                        leg=e.get("validator") or f.confirmed_by_leg)
         f.review_verdict = "validator-confirmed"
         target = e.get("finding_id") or e.get("fingerprint") or ""
         f.review_note = ((f.review_note + " ") if f.review_note else "") + (

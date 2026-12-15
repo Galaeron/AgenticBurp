@@ -15,7 +15,7 @@ from harness.orchestrator_chain_stages import (
     DiscoveryOut, EngagementArgs, EngagementValidators, LegsOut, carry,
 )
 from harness import run_context as _run_context_mod
-from harness import evidence, global_throttle, scope_discovery, store
+from harness import confirmation_gate, evidence, global_throttle, scope_discovery, store
 from harness.orchestrator_chain_support import (
     _ConfirmationCache,
     _access_control_shape_gap,
@@ -300,19 +300,13 @@ class ChainLegsMixin:
                 finding["suggested_test"] = _guide + (
                     f"\n\nAgent suggestion: {_previous}"
                     if _previous and _guide not in _previous else "")
-            if res is not None and res.status == "confirmed" and res.confirmed:
-                finding["confirmed"] = True
+            if res is not None and evidence.status_confirms(res.status) and res.confirmed:
+                # Step 4: the STRUCTURED leg name, set with the flag by the one
+                # writer (batch H); the proof is bound below once persisted.
+                confirmation_gate.confirm_finding(finding, None, leg=leg.replace("-", "_"))
                 finding["confidence"] = max(float(finding.get("confidence", 0) or 0), float(res.confidence or floor))
                 finding["evidence"] = ((finding.get("evidence") or "") + f" || {leg} CONFIRMED: "
                                        + (res.summary or "")).strip(" |")
-                # Step 4 (2026-09-17 coverage-recovery plan): the STRUCTURED leg
-                # name, set at the SAME moment as the evidence stamp above -- this
-                # is the dominant confirmation path in the graph loop (both
-                # worklist_investigator's confirm_fn for agent findings and its
-                # precondition_fn for every shape-driven leg dispatch through
-                # here), and until now it stamped confirmation ONLY into the
-                # free-text evidence string, recoverable only by regex.
-                finding["confirmed_by_leg"] = leg.replace("-", "_")
                 if getattr(res, "header_fingerprint", ""):
                     finding["header_fingerprint"] = res.header_fingerprint   # E2: issue grouping
                 # RB-4/INV-2: route this GENUINE confirmation through the SAME
@@ -340,8 +334,8 @@ class ChainLegsMixin:
                                      "confirmed": True, "confidence": res.confidence,
                                      "evidence": (res.evidence or "")[:1000]})
                     if ok:
-                        finding["proof_id"] = proof_dict["proof_id"]
-                        finding["case_id"] = case.case_id
+                        confirmation_gate.confirm_finding(
+                            finding, {**proof_dict, "case_id": case.case_id}, leg=validator_name)
                         # r5: bind the proof to the stored finding of its own
                         # class (and proven parameter) on this route, so the
                         # findings table carries the confirmation too.

@@ -14,6 +14,7 @@ from itertools import chain
 
 from harness.client_routes import CLIENT_ROUTE_LEGS, CLIENT_ROUTE_LOCATIONS
 from harness.coverage_model import CHECKS_BY_ID, CellStatus
+from harness.coverage_model_cells import cell_status_of, status_word
 from harness.coverage_tracker_tables import (
     _CASE_STATUS, _LEG_CONFIRMATIONS, _PASSIVE_LEG_CONFIRMATIONS, _attempt_facts, _check_of,
     _covered_status, _passive_first,
@@ -94,7 +95,8 @@ class _DriveMixin:
         return spent
 
     def _record_leg_result(self, ident, ep_key, check, res) -> None:
-        status = _covered_status(res, _ct._LEG_STATUS.get(getattr(res, "status", ""), _ct._LEG_STATUS_UNKNOWN))
+        status = _covered_status(res, _ct._LEG_STATUS.get(status_word(getattr(res, "status", "")),
+                                                          _ct._LEG_STATUS_UNKNOWN))
         executed, fresh, referenced = _attempt_facts(res, status)
         self.matrix.record(
             ident, ep_key, check.id, status=status,
@@ -331,7 +333,7 @@ class _DriveMixin:
         _mark_siblings_inconclusive(no_attr_reason)
 
     def _record_case_result(self, ident, ep_key, check, case, res, default_reason) -> None:
-        status = _covered_status(res, _CASE_STATUS.get(getattr(res, "status", ""), CellStatus.INCONCLUSIVE))
+        status = _covered_status(res, cell_status_of(getattr(res, "status", ""), _CASE_STATUS))
         if status in (CellStatus.NOT_DETECTED, CellStatus.CONTROLLED_NEGATIVE) and (
                 getattr(res, "control_outcome", "") or "") not in ("", "control_held"):
             # The leg itself says this negative does not cover the case (a
@@ -353,7 +355,7 @@ class _DriveMixin:
         R01 rule: the case stays INCONCLUSIVE, never tested, and a confirmation
         it cannot place marks the request-level case instead. A result with no
         verdict (skipped, blocked, error, inconclusive) is recorded as it is."""
-        status = _CASE_STATUS.get(getattr(res, "status", ""), CellStatus.INCONCLUSIVE)
+        status = cell_status_of(getattr(res, "status", ""), _CASE_STATUS)
         tested = tuple(tuple(t) for t in (getattr(res, "tested_parameters", ()) or ()))
         if (status not in (CellStatus.CONFIRMED, CellStatus.NOT_DETECTED,
                            CellStatus.CONTROLLED_NEGATIVE)
