@@ -35,7 +35,6 @@ OVERSIZED_CEILING = {
     "validators/cross_identity_validator.py": 1381,
     "issues.py": 1226,
     "validators/api_security_validator.py": 1204,
-    "iterative_agent.py": 1201,
 }
 
 _MODULE_REF = re.compile(r"^harness\.(orchestrator\w*)\.(\w+)((?:\.\w+)*)$")
