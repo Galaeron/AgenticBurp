@@ -368,11 +368,23 @@ The server also serves a browser UI for autonomous runs at
 Open it, paste `$HARNESS_TOKEN` on the **Connection** tab (kept in that browser
 tab only), and use:
 
-- **Runs**: every investigation job, running and finished, refreshed every 2 s
-  with its request ceiling, current phase and event count. Open one for its
-  summary and phases, **Findings**, **Coverage**, **Events** (the run's full
-  event log, redacted), **Agents** and raw **Result**; **Stop** sends
+- **Run manager**: every run, refreshed every 2 s: this server's jobs (running
+  and finished) plus past runs read from their run manifests in
+  `runs.output_dir` (the newest 300 files, including runs of earlier server
+  processes), with status, target, profile, start and end time, duration,
+  requests and counts (finding records, unproven records, confirmed issues as
+  the run recorded them). Filter by text and status. Open one for its summary
+  and phases, **Findings** (each record's CONFIRMED / SUSPECTED / LEAD state
+  and proof status exactly as the findings API gives them, with counts),
+  **Coverage**, **Reports**, **Events** (the run's full event log, redacted;
+  this server process only), **Agents** and raw **Result**; **Stop** sends
   `POST /engagement/{host}/investigate/{job}/cancel`.
+- **Reports** (per run): View or Download each existing output, fetched with
+  your token from the route that already serves it: the Markdown assessment
+  report (`GET /report`), SARIF 2.1.0 (`GET /report/sarif`), unproven leads,
+  write-ups, the run's findings and result JSON, and the run's own manifest,
+  handoff and target change log. The report, SARIF, leads and write-ups cover
+  every stored finding on the host, not only that run. There is no HTML report.
 - **New run**: an in-scope host (`server.allowed_hosts`), budget (nodes, steps,
   chain rounds, discovery caps), roles with their credential headers (sent with
   that request only), declarations, resume and seed exchanges. Active discovery
