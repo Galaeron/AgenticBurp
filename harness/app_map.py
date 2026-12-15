@@ -600,6 +600,6 @@ def report_section(host: str, *, config: dict | None = None, engagement_id: str 
     from harness import security
     try:
         text = render_markdown(build_map(host, engagement_id=engagement_id))
-    except Exception as exc:     # a broken snapshot must never sink the report
+    except Exception as exc:  # boundary: report section shows 'Not available: <type>'
         return f"\n\n## Application Map\n\n_Not available: {type(exc).__name__}._\n"
     return security.sanitize_text(text)

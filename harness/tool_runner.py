@@ -113,7 +113,7 @@ def _probe_docker(timeout: float) -> tuple[bool, str]:
         return False, f"docker CLI not found at {DOCKER!r}"
     except subprocess.TimeoutExpired:
         return False, "docker daemon did not respond (is Docker Desktop running?)"
-    except Exception as e:
+    except Exception as e:  # boundary: returns (False, reason): docker unavailable is reported
         return False, f"docker check failed: {e.__class__.__name__}"
     if r.returncode == 0 and (r.stdout or "").strip():
         return True, (r.stdout or "").strip()
@@ -126,7 +126,7 @@ def image_present(image: str, timeout: float = 10.0) -> bool:
         r = subprocess.run([DOCKER, "image", "inspect", image],
                            capture_output=True, text=True, timeout=timeout)
         return r.returncode == 0
-    except Exception:
+    except Exception:  # boundary: image absent: the caller pulls or reports it
         return False
 
 
@@ -404,7 +404,7 @@ def _force_remove(name: str) -> bool:
         subprocess.run([DOCKER, "rm", "-f", name], capture_output=True, text=True, timeout=15)
         r = subprocess.run([DOCKER, "container", "inspect", "--format", "{{.Id}}", name],
                            capture_output=True, text=True, timeout=15)
-    except Exception:
+    except Exception:  # boundary: fails closed: removal unverified returns False
         return False
     return r.returncode != 0 and "no such" in ((r.stderr or "") + (r.stdout or "")).lower()
 
@@ -803,7 +803,7 @@ def run_process(argv, *, timeout: float, cancel=None, env=None,
         try:
             proc.kill()
             proc.wait(_KILL_WAIT_SECONDS)
-        except Exception:
+        except Exception:  # boundary: cleanup
             pass
         tree.close()
         for stream in (proc.stdout, proc.stderr):

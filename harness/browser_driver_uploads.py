@@ -65,14 +65,14 @@ async def _submit_script_form(handle) -> str:
                                             timeout=1000))
         try:
             await button.click(timeout=2000)
-        except Exception:
+        except Exception:  # boundary: falls back to a DOM click; outcome still reported
             if not await button.is_enabled():
                 return "invalid"
             # Enabled, but the pointer click lands elsewhere: a toast or banner
             # over the control takes it. Activate the control itself instead.
             await button.evaluate("b => b.click()")
         return "clicked"
-    except Exception:
+    except Exception:  # boundary: outcome 'failed' is reported
         return "failed"
     finally:
         await _bd._quietly(form.dispose())

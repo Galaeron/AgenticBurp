@@ -433,7 +433,7 @@ class TargetTransport:
                         resp_bytes = json.dumps(resp_record, sort_keys=True).encode("utf-8")
                         data["request_blob"] = store.put_evidence_blob(req_bytes)
                         data["response_blob"] = store.put_evidence_blob(resp_bytes)
-                    except Exception:
+                    except Exception:  # boundary: evidence marked degraded (evidence_blob_degraded)
                         # Durable blob write failed: never break the send (this
                         # is a best-effort evidence enrichment). Mark the
                         # EXECUTION event degraded so evidence health -- never
@@ -445,7 +445,7 @@ class TargetTransport:
                     else evidence_ledger.EventType.AUTHORIZATION_DECISION,
                     finding_ref or case_ref, f"{outcome}: {url}"[:500], data=data,
                     provenance=prov, case_ref=case_ref)
-            except Exception:
+            except Exception:  # boundary: evidence-ledger bookkeeping; never changes the send
                 pass
         return artifact
 
@@ -526,7 +526,7 @@ class TargetTransport:
                     evidence_ledger.EventType.PLANNED_ACTION, finding_ref,
                     f"{method} {url}"[:500], data={"request": f"{method} {url}", "capability": capability},
                     provenance=evidence_ledger.Provenance.capture(config=ctx.config), case_ref=case_ref)
-            except Exception:
+            except Exception:  # boundary: evidence-ledger bookkeeping; never changes the send
                 pass
 
         for _hop in range(max_redirects + 1):
@@ -610,7 +610,7 @@ class TargetTransport:
                 return ExecutionOutcome(outcome="blocked", final_url=url, error=str(e),
                                         artifact=self._artifact(url, "destination_blocked", session_ref,
                                                                 case_ref=case_ref, finding_ref=finding_ref))
-            except Exception as e:  # transport error -> honest error artifact, never a crash
+            except Exception as e:  # boundary: transport error -> honest error artifact, never a crash
                 return ExecutionOutcome(outcome="error", final_url=url, error=str(e),
                                         artifact=self._artifact(url, f"error:{type(e).__name__}", session_ref, case_ref=case_ref, finding_ref=finding_ref))
 
@@ -640,7 +640,7 @@ class TargetTransport:
                         request_body=body, response_headers=dict(resp.headers),
                         response_body=lambda: getattr(resp, "text", ""),
                         session=session if session and credential_destination else None)
-                except Exception:   # feedback is additive; never fail the send
+                except Exception:  # boundary: feedback is additive; never fail the send
                     pass
 
             observations = getattr(ctx, "observations", None)
@@ -651,7 +651,7 @@ class TargetTransport:
                     observations.observe(method=method, url=url, status=resp.status_code,
                                          headers=dict(resp.headers),
                                          body_fn=lambda: getattr(resp, "text", ""))
-                except Exception:   # feedback is additive; never fail the send
+                except Exception:  # boundary: passive observation; never fail the send
                     pass
             if resp.status_code in _REDIRECT_CODES and resp.headers.get("location") and _hop < max_redirects:
                 nxt = urljoin(url, resp.headers["location"])
@@ -715,7 +715,7 @@ class TargetTransport:
             session._refreshes += 1
             try:
                 fresh = await session._refresh_fn()
-            except Exception:
+            except Exception:  # boundary: a failed refresh is recorded below as a session event (ok=False)
                 fresh = None
             ok = isinstance(fresh, dict) and bool(fresh)
             if ok:
@@ -796,7 +796,7 @@ class TargetTransport:
                 session._refreshes += 1
                 try:
                     fresh = await session._refresh_fn()
-                except Exception:
+                except Exception:  # boundary: a failed refresh leaves the session suspect, re-checked on the next 401
                     fresh = None
                 if isinstance(fresh, dict) and fresh:
                     self.ctx.sessions.replace_headers(session.session_id, fresh)

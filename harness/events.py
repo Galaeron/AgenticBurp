@@ -98,7 +98,7 @@ def _redacted(event: Event) -> Event:
     from harness.audit_logger import sanitize
     try:
         payload = sanitize(event.payload)
-    except Exception:
+    except Exception:  # boundary: fails closed: the payload is replaced by a redaction_failed marker
         payload = {"redaction_failed": True}
     return Event(event.time, event.run_id, event.source, event.kind, payload)
 
@@ -119,6 +119,6 @@ def emit(source: str, kind: str, payload: dict[str, Any] | None = None, *, run_i
         for fn in taps:
             try:
                 fn(copy)
-            except Exception:   # an observer never breaks the writer
+            except Exception:  # boundary: an observer never breaks the writer
                 log.debug("event tap failed", exc_info=True)
     return result

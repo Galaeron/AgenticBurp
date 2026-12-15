@@ -81,7 +81,7 @@ async def rank(
     except OllamaError as e:
         log.warning("allocation prioritization call failed: %s -- keeping static ranking", e)
         return {}
-    except Exception as e:  # malformed/unexpected -- never let ranking kill allocation
+    except Exception as e:  # boundary: malformed/unexpected -- never let ranking kill allocation
         log.warning("allocation prioritization returned unusable output: %s", e)
         return {}
 

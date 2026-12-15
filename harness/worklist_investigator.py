@@ -512,7 +512,7 @@ def _precondition_warranted(precondition_fn, node: dict, exchange) -> bool:
         return True
     try:
         return bool(check(node, exchange))
-    except Exception:
+    except Exception:  # boundary: fails safe: an unknown precondition runs the leg
         return True
 
 
@@ -638,7 +638,7 @@ async def investigate_worklist(
             for f in agent_findings:
                 try:
                     await confirm_fn(f, exchange)  # deterministic confirmation, mutates f in place
-                except Exception as e:  # confirmation is a bonus -- never sink the finding
+                except Exception as e:  # boundary: confirmation is a bonus -- never sink the finding
                     log.debug("confirm_fn failed on %s: %s", exchange.url, e)
         return (agent_findings, (outcome or {}).get("iterative_result", {}).get("stop_reason"),
                 _probe_diagnostics(outcome))
@@ -776,7 +776,7 @@ async def investigate_worklist(
                 # "this node's shape warranted nothing."
                 policy_blocked_leg = True
                 precond_findings = []
-            except Exception as e:  # a leg failure must not sink the sweep
+            except Exception as e:  # boundary: a leg failure must not sink the sweep
                 log.debug("precondition_fn failed on %s %s: %s",
                           node.get("method"), node.get("path"), e)
                 precond_findings = []
@@ -803,7 +803,7 @@ async def investigate_worklist(
             try:
                 agent_findings, agent_stop, agent_diag = await _agent_probe(
                     exchange, hypothesis, specialty)
-            except Exception as e:  # one node's failure must not sink the sweep
+            except Exception as e:  # boundary: one node's failure must not sink the sweep
                 log.warning("investigate_worklist: node %s %s failed: %s",
                             node.get("method"), node.get("path"), e)
                 if node_findings:  # still keep any proactively-confirmed findings
@@ -838,7 +838,7 @@ async def investigate_worklist(
         if on_outcome is not None:
             try:
                 on_outcome(key, outcomes[-1])
-            except Exception as e:  # recording a unit never sinks the sweep
+            except Exception as e:  # boundary: recording a unit never sinks the sweep
                 log.warning("investigate_worklist: on_outcome failed: %s", e)
         if stop_on_confirm and any(f.get("confirmed") for f in node_findings):
             stopped = True
@@ -875,7 +875,7 @@ async def investigate_worklist(
         extra_probes_run += 1
         try:
             node_findings, agent_stop, agent_diag = await _agent_probe(exchange, hypothesis, specialty)
-        except Exception as e:  # one probe's failure must not sink the sweep
+        except Exception as e:  # boundary: one probe's failure must not sink the sweep
             log.warning("investigate_worklist: %s probe of %s %s failed: %s", specialty,
                         node.get("method"), node.get("path"), e)
             outcomes.append({"path": node.get("path"), "specialty": specialty,
@@ -899,7 +899,7 @@ async def investigate_worklist(
         if on_outcome is not None:
             try:
                 on_outcome(probe_key, outcomes[-1])
-            except Exception as e:  # recording a unit never sinks the sweep
+            except Exception as e:  # boundary: recording a unit never sinks the sweep
                 log.warning("investigate_worklist: on_outcome failed: %s", e)
         if stop_on_confirm and any(f.get("confirmed") for f in node_findings):
             break

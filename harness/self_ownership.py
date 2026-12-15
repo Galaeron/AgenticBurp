@@ -369,7 +369,7 @@ class SelfOwnership:
                        "response_shape": _skeleton(self._samples[key][0][1])}
             try:
                 proposal = await classify_fn(payload)
-            except Exception as exc:   # a model failure classifies nothing
+            except Exception as exc:  # boundary: a model failure classifies nothing
                 log.info("self_ownership: route classifier failed for %s %s: %s", method, template,
                          type(exc).__name__)
                 self._routes[key] = None
@@ -450,7 +450,7 @@ class SelfOwnership:
             store.save_ownership_fact(OwnershipFact(
                 object_ref=f"run:{self.run_id or 'legacy'}|app:{origin}|tenant:?|resource:{resource}",
                 owner_principal_id=owner.label, provenance=provenance))
-        except Exception as exc:   # an audit copy; never fail a send over it
+        except Exception as exc:  # boundary: an audit copy; never fail a send over it
             log.debug("self_ownership: audit persist failed: %s", exc)
 
     # -- deciding ----------------------------------------------------------------

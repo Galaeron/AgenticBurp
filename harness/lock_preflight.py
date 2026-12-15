@@ -113,7 +113,7 @@ def _installed_version(name: str) -> str | None:
         return importlib.metadata.version(name)
     except importlib.metadata.PackageNotFoundError:
         return None
-    except Exception:  # a damaged dist-info must not crash a preflight
+    except Exception:  # boundary: advisory lock check; package treated as not installed
         return None
 
 
@@ -124,7 +124,7 @@ def _marker_applies(marker: str) -> bool | None:
     try:
         from packaging.markers import Marker
         return bool(Marker(marker).evaluate())
-    except Exception:
+    except Exception:  # boundary: advisory lock check; marker treated as unknown
         return None
 
 

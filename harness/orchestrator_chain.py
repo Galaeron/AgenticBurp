@@ -228,7 +228,7 @@ class ChainMixin(
                                             run_context=run)
                 n = len([f for r in result.agent_reports for f in r.findings])
                 analyzed.append({"url": url, "findings": n})
-            except Exception as e:
+            except Exception as e:  # boundary: error outcome recorded
                 analyzed.append({"url": url, "error": e.__class__.__name__})
         return analyzed
 
@@ -329,7 +329,7 @@ class ChainMixin(
                 landed = True   # the reserved slot is kept
                 log.info("engagement auto-escalate: re-crawled %s as derived identity, +%d endpoints (host total %d)",
                          origin, len(result.endpoints), self._escalation_counts.get(host, 0))
-            except Exception as e:
+            except Exception as e:  # boundary: logged
                 log.warning("engagement auto-escalate failed: %s", e)
             finally:
                 for ref in session_refs or ():
@@ -412,7 +412,7 @@ class ChainMixin(
                 invalid = await _tt.send_creds("GET", url, capability="credential_probe",
                                                headers=_invalidated_headers(headers),
                                                max_redirects=0)
-            except Exception:
+            except Exception:  # boundary: fails closed: no differential, so no access is granted
                 return False  # control probe raised -- can't establish a differential
             if not anon.ok or not invalid.ok:
                 return False  # control probe didn't complete -- can't establish a differential
@@ -427,7 +427,7 @@ class ChainMixin(
                 s = r.status
                 return s is not None and (s in (401, 403) or 300 <= s < 400)
             return _denied(anon) and _denied(invalid)
-        except Exception:
+        except Exception:  # boundary: fails closed: no differential, so no access is granted
             return False
         finally:
             if _owned is not None:

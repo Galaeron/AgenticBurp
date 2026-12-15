@@ -72,7 +72,7 @@ def _decode_jwt_header_only(token: str) -> dict | None:
         padded = parts[0] + "=" * (-len(parts[0]) % 4)
         decoded = base64.urlsafe_b64decode(padded)
         header = json.loads(decoded)
-    except Exception:
+    except Exception:  # boundary: an undecodable token is unknown (None), never trusted
         return None
     if isinstance(header, dict) and "alg" in header:
         # A JWT header is untrusted and may itself contain credentials/PII.

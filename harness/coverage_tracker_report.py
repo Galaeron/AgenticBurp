@@ -310,7 +310,7 @@ class _ReportMixin:
             return
         try:
             self.on_checkpoint(self.checkpoint())
-        except Exception as e:
+        except Exception as e:  # boundary: logged
             _ct.log.warning("coverage checkpoint callback failed: %s", e)
 
 

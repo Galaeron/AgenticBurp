@@ -136,7 +136,7 @@ class RunObservations:
                 if isinstance(body, str) and ("-----BEGIN" in body or '"kty"' in body):
                     for kind, kid, material in public_keys_in(body):
                         self.record_public_key(url, kind, kid, material)
-        except Exception:   # passive: never fail the send
+        except Exception:  # boundary: passive observation; never fail the send
             pass
 
     def record_redirect_target(self, url: str, param: str, value: str) -> None:

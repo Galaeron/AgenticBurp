@@ -90,7 +90,7 @@ class _ServerErrorPass:
         self.report["leads_dispatched"] += 1
         try:
             await self.legs._confirm(f, exchange)
-        except Exception as e:  # a lead stays a lead
+        except Exception as e:  # boundary: a lead stays a lead
             log.debug("server-error lead on %s: %s", f["url"], e)
         self.report["leads_confirmed"] += int(bool(f.get("confirmed")))
 
@@ -116,7 +116,7 @@ class _ServerErrorPass:
     async def run(self) -> None:
         try:
             self.changed += await self._pass()
-        except Exception as e:  # a report layer plus bounded legs -- never sink the run
+        except Exception as e:  # boundary: a report layer plus bounded legs -- never sink the run
             log.warning("investigate_engagement: server-error follow-up failed: %s", e)
             self.disc._errors.append({"phase": "server_errors", "error": f"{type(e).__name__}: {e}"})
 
@@ -204,7 +204,7 @@ class _FinalPassSteps:
                                              remainder_only=entry["remainder_only"])
                 tracker.record_held_result(entry["identity"], f"{entry['method']} {entry['path']}",
                                            entry["check"], entry["case_key"], res)
-            except Exception as e:  # as before: the step stops and reports it
+            except Exception as e:  # boundary: the error is kept in `failure` and reported by the step
                 failure.append(e)
                 return
             finally:
@@ -268,7 +268,7 @@ class ChainFinishMixin:
                               "max_reviews": self.capture_review_limit},
                 sweep=_retry_sweep, review=_retry_review, reviewed=disc._reviewed_captures),
                 cancelled=lambda: _cancelled(args)))
-        except Exception as e:  # extra rounds are a bonus -- never sink the run
+        except Exception as e:  # boundary: extra rounds are a bonus -- never sink the run
             log.warning("investigate_engagement: retry rounds failed: %s", e)
             disc._errors.append({"phase": "retry_rounds", "error": f"{type(e).__name__}: {e}"})
         log.info("investigate_engagement: retry rounds -- %d round(s), stopped by %s",
@@ -287,7 +287,7 @@ class ChainFinishMixin:
         try:
             report = await run_queue.drain_job(disc._queue, run_queue.FinalPass(
                 disc._final_cfg, steps.steps()), cancelled=lambda: _cancelled(steps.args))
-        except Exception as e:  # the pass is a bonus -- never sink the run
+        except Exception as e:  # boundary: the pass is a bonus -- never sink the run
             log.warning("investigate_engagement: final pass failed: %s", e)
             disc._errors.append({"phase": "final_pass", "error": f"{type(e).__name__}: {e}"})
         for step in report.get("steps") or []:
@@ -308,7 +308,7 @@ class ChainFinishMixin:
             return coverage_tracker.report_after_final_pass(
                 cov._coverage_trackers[-1], coverage, investigated_keys=cov.investigated_keys,
                 final_pass={s["step"]: s.get("result") for s in steps})
-        except Exception as e:  # coverage is a report layer -- never sink the run
+        except Exception as e:  # boundary: coverage is a report layer -- never sink the run
             log.warning("investigate_engagement: coverage after final pass failed: %s", e)
             disc._errors.append({"phase": "coverage_refresh", "error": f"{type(e).__name__}: {e}"})
             return coverage
@@ -323,7 +323,7 @@ class ChainFinishMixin:
             if not coverage.get("legs_driven"):   # the passive matrix: rebuild it
                 return coverage_tracker.build_coverage(
                     disc.state, args.roles, investigated_keys=cov.investigated_keys)
-        except Exception as e:  # coverage is a report layer -- never sink the run
+        except Exception as e:  # boundary: coverage is a report layer -- never sink the run
             log.warning("investigate_engagement: coverage refresh failed: %s", e)
             disc._errors.append({"phase": "coverage_refresh", "error": f"{type(e).__name__}: {e}"})
         return coverage
@@ -356,7 +356,7 @@ class ChainFinishMixin:
             result = await self._final_experiment_pass(
                 disc.state, wl._asm, args.run_context, base_url=args.base_url, captured=legs._all_captured,
                 ownership=legs.ownership, deadline=stop_at)
-        except Exception as e:
+        except Exception as e:  # boundary: error recorded in the result's errors
             log.warning("investigate_engagement: final experiment pass failed: %s", e)
             disc._errors.append({"phase": "experiments_final", "error": f"{type(e).__name__}: {e}"})
         if skipped and isinstance(result, dict):
@@ -373,7 +373,7 @@ class ChainFinishMixin:
                 disc._errors.append({"phase": "circuit_breaker",
                                  "error": "ollama circuit breaker is OPEN: agent calls "
                                           "may have short-circuited during this engagement"})
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             log.debug("investigate_engagement: circuit breaker check failed: %s", e)
         _context_error = context_window_error(self.ollama, disc._truncated_before)
         if _context_error:
@@ -421,7 +421,7 @@ class ChainFinishMixin:
         from harness.experiment import project_proofs, task_dispositions
         try:
             _experiment_projection = project_proofs(disc.state, args.run_context)
-        except Exception as exc:
+        except Exception as exc:  # boundary: error recorded in the result's errors
             disc._errors.append({"phase":"experiment_projection", "error":type(exc).__name__})
             _experiment_projection = {"cases":[{"status":"unresolved", "reason":"experiment projection unavailable"}], "findings":[]}
         fin.coverage["experiment_cases"] = _experiment_projection["cases"]
@@ -440,7 +440,7 @@ class ChainFinishMixin:
         # On failure the earlier `chains` snapshot is kept.
         try:
             fin.chains = self._relink_chains(disc.state, wl.all_findings, wl._responses)
-        except Exception as e:
+        except Exception as e:  # boundary: error recorded in the result's errors
             log.debug("investigate_engagement: final chain re-link failed: %s", e)
             disc._errors.append({"phase": "final_chain_relink", "error": f"{type(e).__name__}: {e}"})
         self._finish_model_errors(disc)
@@ -449,7 +449,7 @@ class ChainFinishMixin:
         try:
             from harness.engagement import persist_surface
             await asyncio.to_thread(persist_surface, disc.state)
-        except Exception as exc:
+        except Exception as exc:  # boundary: error recorded in the result's errors
             disc._errors.append({"phase": "surface_persistence", "error": type(exc).__name__})
         health = assessment_health(fin.coverage, disc._errors)
         return self._finish_result(

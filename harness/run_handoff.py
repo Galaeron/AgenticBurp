@@ -86,18 +86,18 @@ def _redacted_path(url: str) -> str:
     try:
         from harness import security
         url = security.redact_secrets_in_url(url or "")
-    except Exception:
+    except Exception:  # boundary: handoff bookkeeping; never decides a result
         pass
     try:
         return urlsplit(url).path or "/"
-    except Exception:
+    except Exception:  # boundary: handoff bookkeeping; never decides a result
         return "/"
 
 
 def _netloc(url: str) -> str:
     try:
         return (urlsplit(url or "").netloc or "").lower()
-    except Exception:
+    except Exception:  # boundary: handoff bookkeeping; never decides a result
         return ""
 
 
@@ -113,12 +113,12 @@ def object_ref(path: str, response_body: str | None = None) -> str:
             ids = [c for c, t in zip(concrete, templ) if t == "{id}" and c != "{id}"]
             if ids:
                 return ids[-1]
-    except Exception:
+    except Exception:  # boundary: handoff bookkeeping; never decides a result
         pass
     if response_body:
         try:
             data = json.loads(response_body[:65536])
-        except Exception:
+        except Exception:  # boundary: handoff bookkeeping; never decides a result
             data = None
         if isinstance(data, dict):
             inner = data.get("data") if isinstance(data.get("data"), dict) else data
@@ -196,7 +196,7 @@ class ChangeLog:
                 try:
                     from harness import activity_feed
                     activity_feed.publish("note", msg, level="error", change=entry)
-                except Exception:
+                except Exception:  # boundary: handoff bookkeeping; never decides a result
                     pass
         if changed:
             self._persist()
@@ -243,7 +243,7 @@ class ChangeLog:
         try:
             _atomic_write(self.path, {"schema_version": SCHEMA_VERSION, "run_id": self.run_id,
                                       "entries": self.entries()})
-        except Exception as exc:   # bookkeeping; never fail the send
+        except Exception as exc:  # boundary: bookkeeping; never fail the send
             log.warning("change log persistence failed (%s)", type(exc).__name__)
 
 
@@ -310,14 +310,14 @@ class RunHandoff:
         try:
             from harness.assessment_health import capture_tier, observation_key, review_frontier, TIER_NAMES
             from harness.models import HttpExchange
-        except Exception:
+        except ImportError:
             return
         seen_set = set(seen or ())
         pending: dict[str, dict] = {}
         for cap in review_frontier(list(captured or []), seen=set(seen_set)):
             try:
                 ex = cap if isinstance(cap, HttpExchange) else HttpExchange(**cap)
-            except Exception:
+            except (TypeError, ValueError):
                 continue
             tier = capture_tier(ex)
             pending[observation_key(ex)] = {
@@ -340,7 +340,7 @@ class RunHandoff:
                 try:
                     from harness.engagement import normalize_path
                     key = (method, normalize_path(url))
-                except Exception:
+                except Exception:  # boundary: handoff bookkeeping; never decides a result
                     return
                 with self._lock:
                     self._touched.add(key)
@@ -401,7 +401,7 @@ class RunHandoff:
             return []
         try:
             nodes = state.worklist(max(1, len(getattr(state, "endpoints", {}) or {})))
-        except Exception:
+        except Exception:  # boundary: handoff bookkeeping; never decides a result
             return []
         with self._lock:
             touched = set(self._touched)
@@ -454,7 +454,7 @@ class RunHandoff:
         self._last_write = now
         try:
             _atomic_write(self.path, self.snapshot())
-        except Exception as exc:
+        except Exception as exc:  # boundary: logged
             log.warning("handoff persistence failed (%s)", type(exc).__name__)
 
 
@@ -468,7 +468,7 @@ def _run(run_context=None):
     try:
         from harness.run_context import current_run_context
         return current_run_context()
-    except Exception:
+    except Exception:  # boundary: handoff bookkeeping; never decides a result
         return None
 
 
@@ -500,7 +500,7 @@ def finish(run_context, status: str, result: dict | None = None) -> None:
         return
     try:
         handoff.finish(status, result)
-    except Exception as exc:
+    except Exception as exc:  # boundary: logged
         log.warning("handoff finish failed (%s)", type(exc).__name__)
 
 
@@ -520,7 +520,7 @@ def observe_execution(ctx, request, outcome, *, capability: str, case_ref: str =
                 session = None
                 try:
                     session = rc.sessions.get(getattr(outcome.artifact, "session_ref", None) or None)
-                except Exception:
+                except Exception:  # boundary: handoff bookkeeping; never decides a result
                     pass
                 log_.record_send(
                     method=method, url=url, status=outcome.status, capability=capability,
@@ -532,7 +532,7 @@ def observe_execution(ctx, request, outcome, *, capability: str, case_ref: str =
                 handoff.note_send(method=method, url=url, executed=executed,
                                   outcome=outcome.outcome, reason=outcome.error or "",
                                   capability=capability)
-    except Exception:
+    except Exception:  # boundary: logged at debug
         log.debug("observe_execution failed", exc_info=True)
 
 
@@ -547,7 +547,7 @@ def mark_restore(run_context, artifact_ids, *, ok: bool, detail: str = "") -> in
         seen.add(id(log_))
         try:
             total += log_.mark_restore(artifact_ids, ok=ok, detail=detail)
-        except Exception:
+        except Exception:  # boundary: logged at debug
             log.debug("mark_restore failed", exc_info=True)
     handoff = for_run(run_context)
     if handoff is not None and total:
@@ -566,7 +566,7 @@ def note_object(run_context, artifact_ids, *, object_ref: str = "", detail: str 
         seen.add(id(log_))
         try:
             total += log_.note_object(artifact_ids, object_ref=object_ref, detail=detail)
-        except Exception:
+        except Exception:  # boundary: logged at debug
             log.debug("note_object failed", exc_info=True)
     handoff = for_run(run_context)
     if handoff is not None and total:
@@ -595,7 +595,7 @@ def handoffs_for_host(host: str, output_dir: Path | str) -> list[dict]:
     for path in Path(output_dir).glob("*.handoff.json"):
         try:
             doc = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
+        except Exception:  # boundary: handoff bookkeeping; never decides a result
             continue
         if isinstance(doc, dict) and _matches(doc, host):
             out.append(doc)
@@ -607,7 +607,7 @@ def changes_for_run(run_id: str, output_dir: Path | str) -> list[dict]:
     path = Path(output_dir) / f"{run_id}.changes.json"
     try:
         doc = json.loads(path.read_text(encoding="utf-8"))
-    except Exception:
+    except Exception:  # boundary: handoff bookkeeping; never decides a result
         return []
     return list(doc.get("entries") or []) if isinstance(doc, dict) else []
 
@@ -704,6 +704,6 @@ def report_section(host: str, config: dict | None) -> str:
         text = render_markdown(latest_for_host(host, output_dir_for(config)))
         from harness import security
         return security.sanitize_text(text)
-    except Exception as exc:
+    except Exception as exc:  # boundary: logged
         log.warning("handoff report section failed (%s)", type(exc).__name__)
         return ""

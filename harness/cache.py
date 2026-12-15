@@ -443,7 +443,7 @@ class ExchangeCache:
                     log.debug(f"Cache hit for exchange {exchange_hash[:16]}...")
                     return entry.response
                     
-            except Exception as e:
+            except Exception as e:  # boundary: logged
                 log.warning(f"Cache lookup failed: {e}")
                 self._stats.misses += 1
                 self._save_stats_to_db()
@@ -494,7 +494,7 @@ class ExchangeCache:
                     )
                     log.debug(f"Cached result for exchange {exchange_hash[:16]}...")
                     
-            except Exception as e:
+            except Exception as e:  # boundary: logged
                 log.warning(f"Cache store failed: {e}")
 
     # ------------------------------------------------------------------
@@ -597,7 +597,7 @@ class ExchangeCache:
                     log.debug(f"Hypothesis cache hit for exchange {exchange_hash[:16]}...")
                     return entry
 
-            except Exception as e:
+            except Exception as e:  # boundary: logged
                 log.warning(f"Hypothesis cache lookup failed: {e}")
                 self._hyp_stats.misses += 1
                 return None
@@ -662,7 +662,7 @@ class ExchangeCache:
                     )
                     log.debug(f"Cached hypothesis for exchange {exchange_hash[:16]}...")
 
-            except Exception as e:
+            except Exception as e:  # boundary: logged
                 log.warning(f"Hypothesis cache store failed: {e}")
 
     @staticmethod
@@ -743,7 +743,7 @@ class ExchangeCache:
                         "UPDATE cache_stats SET value = ? WHERE key = ?",
                         (getattr(self._stats, field), field)
                     )
-        except Exception as e:
+        except Exception as e:  # boundary: logged
             log.warning(f"Failed to save cache stats: {e}")
     
     def _save_stats(self, conn: sqlite3.Connection) -> None:
@@ -773,7 +773,7 @@ class ExchangeCache:
                     self._stats.evictions += count
                     self._save_stats(conn)
                 log.info("Cache cleared")
-            except Exception as e:
+            except Exception as e:  # boundary: logged
                 log.warning(f"Cache clear failed: {e}")
     
     def stats(self) -> CacheStats:
@@ -782,7 +782,7 @@ class ExchangeCache:
             try:
                 with self._connection() as conn:
                     self._load_stats(conn)
-            except Exception:
+            except Exception:  # boundary: cleanup
                 pass
             return CacheStats(
                 hits=self._stats.hits,
@@ -802,7 +802,7 @@ class ExchangeCache:
                 return conn.execute(
                     "SELECT COUNT(*) as cnt FROM cache_entries"
                 ).fetchone()["cnt"]
-        except Exception as e:
+        except Exception as e:  # boundary: logged
             log.warning(f"Cache size check failed: {e}")
             return 0
 
@@ -813,7 +813,7 @@ class ExchangeCache:
                 return conn.execute(
                     "SELECT COUNT(*) as cnt FROM hypothesis_cache_entries"
                 ).fetchone()["cnt"]
-        except Exception as e:
+        except Exception as e:  # boundary: logged
             log.warning(f"Hypothesis cache size check failed: {e}")
             return 0
     

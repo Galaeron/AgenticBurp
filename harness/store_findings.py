@@ -71,7 +71,7 @@ def finding_fingerprint(host: str, method: str, url: str, vulnerability_class: s
 def host_of(url: str) -> str:
     try:
         return urlparse(url).netloc or url
-    except Exception:
+    except Exception:  # boundary: display host only
         return url
 
 
@@ -199,7 +199,7 @@ def bind_confirmation_proof(exchange: HttpExchange, finding: Finding, agent_name
     def _accepts(cls: str) -> bool:
         try:
             return bool(accepts_class(cls))
-        except Exception:
+        except Exception:  # boundary: fails closed: the proof binds no rows of that class
             return False
 
     check = _check(finding.vulnerability_class)

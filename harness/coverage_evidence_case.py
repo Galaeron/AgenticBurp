@@ -81,7 +81,7 @@ class EvidenceCase(unittest.TestCase):
                 invariant=meta.get("invariant", ""), reason=reason,
                 observation=getattr(self, "_coverage_observation", {}) or {},
                 evidence_dir=self.evidence_dir_override)
-        except Exception as e:  # never let evidence-writing mask the test result
+        except Exception as e:  # boundary: never let evidence-writing mask the test result
             log.warning("EvidenceCase: failed to write evidence for %s: %s",
                         self._coverage_test_id(), e)
         return result

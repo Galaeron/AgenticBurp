@@ -203,7 +203,7 @@ async def auto_confirm_candidates(candidates, *, confirm_sqli, confirm_idor,
                 res = await confirm_sqli(a_url, b_url)
             else:
                 res = await confirm_idor(a_url, b_url)
-        except Exception as e:  # a pair blowing up must not sink the rest
+        except Exception as e:  # boundary: a pair blowing up must not sink the rest
             log.debug("auto_confirm_candidates: %s failed: %s", cand.get("signature"), e)
             continue
         if res is not None and getattr(res, "confirmed", False):

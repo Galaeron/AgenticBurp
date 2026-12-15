@@ -298,7 +298,7 @@ def _nosql_json_write_candidate(exchange: HttpExchange, gate=None) -> bool:
         return False
     try:
         _, _, ceiling = gate.mutating_headroom(None, "nosql")
-    except Exception:
+    except Exception:  # boundary: fails closed: unknown headroom opens no leg
         return False
     return ceiling >= _SENDS_PER_VERDICT
 
