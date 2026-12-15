@@ -13,6 +13,8 @@ import threading
 import httpcore
 import httpx
 
+from harness import cancel_guard
+
 
 # ---------------------------------------------------------------------------
 # I05-B: connect-time destination policy -- one address per name for the whole run.
@@ -103,26 +105,87 @@ class AddressPins:
         return ip
 
 
-class _PinnedBackend(httpcore.AsyncNetworkBackend):
-    """httpcore network backend that connects a name to its run-pinned address."""
+class _CancelSafeBackend(httpcore.AsyncNetworkBackend):
+    """httpcore's anyio network backend with the connect cancel-safe: a cancel the
+    task received during the connect (anyio's happy-eyeballs scope can swallow one,
+    harness/cancel_guard.py) closes the new connection and raises before any byte of
+    the request is sent."""
 
-    def __init__(self, pins: AddressPins):
-        self._pins = pins
+    def __init__(self):
         self._inner = httpcore.AnyIOBackend()
+
+    async def _address(self, host):
+        return host
 
     async def connect_tcp(self, host, port, timeout=None, local_address=None,
                           socket_options=None):
-        ip = await self._pins.address_for(host)
-        return await self._inner.connect_tcp(ip, port, timeout=timeout,
-                                             local_address=local_address,
-                                             socket_options=socket_options)
+        address = await self._address(host)
+        with cancel_guard.keep_cancel() as guard:
+            stream = await self._inner.connect_tcp(address, port, timeout=timeout,
+                                                   local_address=local_address,
+                                                   socket_options=socket_options)
+            if guard.lost():
+                await stream.aclose()
+        return stream
 
     async def connect_unix_socket(self, path, timeout=None, socket_options=None):
-        return await self._inner.connect_unix_socket(path, timeout=timeout,
-                                                     socket_options=socket_options)
+        with cancel_guard.keep_cancel() as guard:
+            stream = await self._inner.connect_unix_socket(path, timeout=timeout,
+                                                           socket_options=socket_options)
+            if guard.lost():
+                await stream.aclose()
+        return stream
 
     async def sleep(self, seconds: float) -> None:
-        await self._inner.sleep(seconds)
+        with cancel_guard.keep_cancel():
+            await self._inner.sleep(seconds)
+
+
+class _PinnedBackend(_CancelSafeBackend):
+    """The cancel-safe backend, connecting a name to its run-pinned address."""
+
+    def __init__(self, pins: AddressPins):
+        super().__init__()
+        self._pins = pins
+
+    async def _address(self, host):
+        return await self._pins.address_for(host)
+
+
+class _CancelSafeStream(httpx.AsyncByteStream):
+    """A response body whose reads and close re-raise a cancel anyio swallowed."""
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    async def __aiter__(self):
+        chunks = self._inner.__aiter__()
+        while True:
+            with cancel_guard.keep_cancel():
+                try:
+                    chunk = await chunks.__anext__()
+                except StopAsyncIteration:
+                    return
+            yield chunk
+
+    async def aclose(self) -> None:
+        with cancel_guard.keep_cancel():
+            await self._inner.aclose()
+
+
+class _CancelSafeTransport(httpx.AsyncHTTPTransport):
+    """The run clients' transport: a cancel the task received during a send (the
+    connection pool's waits and anyio's read/write timeouts can swallow one, or turn
+    it into a timeout error) is raised as a CancelledError, never lost and never
+    reported as a transport error. The connect itself is guarded by the backend."""
+
+    async def handle_async_request(self, request):
+        with cancel_guard.keep_cancel() as guard:
+            response = await super().handle_async_request(request)
+            if guard.lost():
+                await response.aclose()
+        response.stream = _CancelSafeStream(response.stream)
+        return response
 
 
 def _pinned_backend(pins: "AddressPins | None"):
@@ -150,10 +213,9 @@ def _target_client(*, verify, timeout: float, http2: bool,
     "anonymous" control carrying a login's cookie. A send carries a cookie only
     from its own headers: a registered session's, or the caller's (a
     GatedAsyncClient keeps its own per-client jar for a leg's multi-step flow)."""
-    transport = httpx.AsyncHTTPTransport(verify=verify, http2=http2, trust_env=False)
-    backend = _rc._pinned_backend(pins)
-    if backend is not None:
-        transport._pool._network_backend = backend
+    transport = _CancelSafeTransport(verify=verify, http2=http2, trust_env=False)
+    # X: always a cancel-safe backend; the pinned one when the run pins addresses.
+    transport._pool._network_backend = _rc._pinned_backend(pins) or _CancelSafeBackend()
     # A CookieJar (not an httpx.Cookies, which the client would copy without its
     # policy) is used as-is, policy included.
     return httpx.AsyncClient(follow_redirects=False, verify=verify, timeout=timeout,
