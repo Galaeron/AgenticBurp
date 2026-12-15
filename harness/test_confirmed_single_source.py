@@ -189,6 +189,28 @@ class ConfirmFindingTests(unittest.TestCase):
         self.assertEqual(finding.proof_id, "")
 
 
+class CellStatusTests(unittest.TestCase):
+    """Slice 3: one status word -> cell status map for legs, cases and events."""
+
+    def test_leg_and_case_paths_read_the_one_map(self):
+        from harness import coverage_tracker_tables as tables
+        from harness.coverage_model_cells import RESULT_CELL_STATUS
+        self.assertIs(tables._LEG_STATUS, RESULT_CELL_STATUS)
+        self.assertIs(tables._CASE_STATUS, RESULT_CELL_STATUS)
+
+    def test_a_confirming_status_is_a_confirmed_cell_in_every_table(self):
+        from harness.coverage_model import CellStatus
+        from harness.coverage_model_cells import EVENT_CELL_STATUS, cell_status_of
+        for status in ("confirmed", " Confirmed "):
+            self.assertEqual(cell_status_of(status), CellStatus.CONFIRMED)
+            self.assertEqual(cell_status_of(status, EVENT_CELL_STATUS, None), CellStatus.CONFIRMED)
+        self.assertEqual(cell_status_of("safe"), CellStatus.NOT_DETECTED)
+        self.assertEqual(cell_status_of("supported"), CellStatus.INCONCLUSIVE)
+        # Events keep their own subset: a blocked event is not recorded.
+        self.assertIsNone(cell_status_of("blocked", EVENT_CELL_STATUS, None))
+        self.assertEqual(cell_status_of("detected", EVENT_CELL_STATUS, None), CellStatus.DETECTED)
+
+
 class ToolReportedLifecycleTests(unittest.TestCase):
     """D6: a tool-reported confirmation (sqlmap's unreproduced injection) read
     CONFIRMED in the findings API lifecycle_state and the report's Lifecycle line,

@@ -39,6 +39,7 @@ from harness.coverage_model_cells import (  # noqa: F401
     _CAPTURED_INPUT_LOCATIONS, _CONCLUSIVE_STATUSES, _NON_INPUT_HEADERS, _NOT_TESTED_REASONS,
     _NOT_TESTED_STATUSES, _OPEN_STATUSES, _json_pointers, _merge_facts, captured_parameter_names,
     derive_input_cases, derive_input_cases_from_template,
+    EVENT_CELL_STATUS, RESULT_CELL_STATUS, cell_status_of, status_word,
 )
 from harness.coverage_model_checks import (  # noqa: F401
     ApplicabilityPredicate, Check, ExternalRef, _CLIENT_VALUE_FIELD, _CLIENT_VALUE_PATH,
