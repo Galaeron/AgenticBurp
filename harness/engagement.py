@@ -33,13 +33,8 @@ import json
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
+from harness.categories import canonicalize as _canon
 from harness.telemetry import record_error
-
-try:
-    from harness.categories import canonicalize as _canon
-except ImportError:  # pragma: no cover - categories is always present in the harness
-    def _canon(x):  # type: ignore
-        return (x or "").lower().strip() or None
 
 _SEV_W = {"critical": 1.0, "high": 0.75, "medium": 0.5, "low": 0.25, "info": 0.1}
 # Presentation assets: nothing in them takes input (is_parameterless_static).
