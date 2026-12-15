@@ -552,6 +552,42 @@
         "title": "CrawlRequest",
         "type": "object"
       },
+      "CryptoTransportObservation": {
+        "description": "crypto_transport_validation: the captured exchange's transport posture.\nNo TLS handshake is made by the plane; that check stays local.",
+        "properties": {
+          "request_carries_credentials": {
+            "default": false,
+            "title": "Request Carries Credentials",
+            "type": "boolean"
+          },
+          "scheme": {
+            "default": "",
+            "maxLength": 16,
+            "title": "Scheme",
+            "type": "string"
+          },
+          "set_cookies": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Set Cookies",
+            "type": "array"
+          },
+          "strict_transport_security": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Strict Transport Security"
+          }
+        },
+        "title": "CryptoTransportObservation",
+        "type": "object"
+      },
       "CspClickjackingObservation": {
         "description": "csp_clickjacking_validation: the captured response's framing headers.\nA header the response did not carry is null.",
         "properties": {
@@ -1768,6 +1804,16 @@
       "PlaneObservationSubmission": {
         "description": "POST /test-plans/{plan_id}/observations: what one Burp-plane run of the\nplan observed. `dispatch_nonce`, `executor` and `source_exchange_hash` are\nchecked exactly as for /validation-results (ARC-4).",
         "properties": {
+          "crypto_transport": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CryptoTransportObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "csp_clickjacking": {
             "anyOf": [
               {

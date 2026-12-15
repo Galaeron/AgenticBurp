@@ -109,6 +109,47 @@ class InfoDisclosurePatternTests(unittest.TestCase):
         self.assertEqual(status("Something went wrong."), "not_confirmed")
 
 
+class TransportCheckTests(unittest.TestCase):
+    """CryptoTransportLogic's rules the Python checks lacked, ported."""
+
+    def test_each_cookie_is_checked_on_its_own(self):
+        from harness.validators.crypto_validator import check_cookies
+        hardened = "a=1; Secure; HttpOnly; SameSite=Lax"
+        self.assertTrue(check_cookies([hardened, "b=2; HttpOnly; SameSite=Lax"]).vulnerable)
+        self.assertFalse(check_cookies([hardened, hardened.replace("a=1", "c=3")]).vulnerable)  # control
+
+    def test_a_blank_hsts_is_no_policy(self):
+        from harness.validators.crypto_validator import check_hsts
+        self.assertTrue(check_hsts("https", "  ").vulnerable)
+        self.assertFalse(check_hsts("https", "max-age=31536000").vulnerable)  # control
+
+    def test_cleartext_credentials_raise_severity(self):
+        from harness.validators.crypto_validator import check_cleartext
+        self.assertEqual(check_cleartext("http", True).severity, "high")
+        self.assertEqual(check_cleartext("http", False).severity, "medium")
+
+    def test_the_local_validator_reads_each_joined_cookie(self):
+        # Caller level: the capture joins two Set-Cookie headers with a newline;
+        # before item 12 the hardened first cookie hid the second's missing Secure.
+        import asyncio
+        from harness.models import Finding
+        from harness.validators.crypto_validator import CryptoValidator
+        finding = Finding(vulnerability_class="Weak Crypto", confidence=0.5, severity="low",
+                          summary="", evidence="", suggested_test="", basis="derived")
+        def verdict(cookies):
+            exchange = HttpExchange(url="http://plane-observe.invalid/", method="GET", response_status=200,
+                                    response_headers={"Set-Cookie": cookies})
+            async def go():  # plain HTTP: no TLS socket; the no-run guard needs a run
+                from harness.run_context import RunContext
+                async with RunContext.create(allowed_hosts=["plane-observe.invalid"]):
+                    return await CryptoValidator(allowed_hosts=["plane-observe.invalid"]).validate(
+                        finding, exchange)
+            return asyncio.run(go()).summary
+        hardened = "a=1; Secure; HttpOnly; SameSite=Lax"
+        self.assertIn("Cookie Attributes", verdict(hardened + "\nb=2; HttpOnly; SameSite=Lax"))
+        self.assertNotIn("Cookie Attributes", verdict(hardened + "\n" + hardened.replace("a=1", "c=3")))
+
+
 class ObservationRouteTests(unittest.TestCase):
     def setUp(self):
         from harness.test_pairing_contract import PairingCallerTests
@@ -187,6 +228,26 @@ class ObservationRouteTests(unittest.TestCase):
         reply = self._run("info-4", self.INFO, "Verbose Error",
                           csp_clickjacking={"response_status": 200, "content_type": "text/html"})
         self.assertEqual((reply.status_code, reply.json()["detail"]["reason"]), (422, "observation_mismatch"))
+
+    # -- crypto_transport_validation ---------------------------------------------
+    CRYPTO = "crypto_transport_validation"
+
+    def _crypto(self, plan_id, **obs):
+        return self._run(plan_id, self.CRYPTO, "Weak Crypto", crypto_transport=obs)
+
+    def test_cleartext_credentials_are_recorded_as_supported_evidence(self):
+        body = self._crypto("crypto-1", scheme="http", request_carries_credentials=True).json()
+        self.assertEqual((body["status"], body["confirmed"]), ("supported", False))
+        self.assertIn("credentials", body["summary"])
+        self.assertEqual(_runs("crypto-1"), [("supported", 0)])
+
+    def test_hardened_https_is_rejected(self):
+        body = self._crypto("crypto-2", scheme="https", strict_transport_security="max-age=31536000",
+                            set_cookies=["s=1; Secure; HttpOnly; SameSite=Strict"]).json()
+        self.assertEqual(body["status"], "rejected")
+        body = self._crypto("crypto-3", scheme="https", strict_transport_security="max-age=31536000",
+                            set_cookies=["s=1; HttpOnly; SameSite=Strict"]).json()
+        self.assertEqual(body["status"], "supported")  # control: one gap is enough
 
     def test_a_replayed_observation_is_refused(self):
         store.persist_retry_plan(_plan("csp-5", self.CSP, "Clickjacking"))

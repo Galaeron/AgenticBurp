@@ -109,6 +109,15 @@ public class AnalysisModels {
         public String dispatch_nonce;
         public CspClickjackingObservation csp_clickjacking;
         public InfoDisclosureObservation info_disclosure;
+        public CryptoTransportObservation crypto_transport;
+    }
+
+    /** crypto_transport_validation: the captured exchange's transport posture. */
+    public static class CryptoTransportObservation {
+        public String scheme;
+        public String strict_transport_security; // null = absent
+        public List<String> set_cookies;
+        public boolean request_carries_credentials;
     }
 
     /** info_disclosure_scan: the captured response (same-name headers joined by a newline). */

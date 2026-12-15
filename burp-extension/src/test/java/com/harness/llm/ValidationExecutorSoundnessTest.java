@@ -380,6 +380,21 @@ final class ValidationExecutorSoundnessTest {
         assertEquals(FakeMontoya.FAKE_VERDICT, run.status());
     }
 
+    @Test
+    @DisplayName("Item 12: the crypto-transport arm posts the transport posture and judges nothing")
+    void cryptoTransportArmPostsThePosture() throws Exception {
+        Run run = execute("crypto_transport_validation",
+                request("GET", "/account", "", headers("Cookie", "session=synthetic")),
+                new Reply(200, "<html></html>", headers("Set-Cookie", "s=1; HttpOnly")),
+                r -> { throw new AssertionError("passive check must not send"); });
+        assertNull(run.submission(), "no Java verdict is submitted");
+        var o = run.observation().crypto_transport;
+        assertEquals("https", o.scheme);
+        assertNull(o.strict_transport_security);
+        assertEquals(java.util.List.of("s=1; HttpOnly"), o.set_cookies);
+        assertTrue(o.request_carries_credentials);
+    }
+
     private static String describe(Run run) {
         return run.sent().stream().map(r -> r.method() + " " + r.path()).toList().toString();
     }

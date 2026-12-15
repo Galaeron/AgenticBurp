@@ -43,6 +43,15 @@ class InfoDisclosureObservation(BaseModel):
     response_body: str = ""
 
 
+class CryptoTransportObservation(BaseModel):
+    """crypto_transport_validation: the captured exchange's transport posture.
+    No TLS handshake is made by the plane; that check stays local."""
+    scheme: str = Field(default="", max_length=16)
+    strict_transport_security: Optional[str] = None
+    set_cookies: list[str] = Field(default_factory=list)
+    request_carries_credentials: bool = False
+
+
 class PlaneObservationSubmission(BaseModel):
     """POST /test-plans/{plan_id}/observations: what one Burp-plane run of the
     plan observed. `dispatch_nonce`, `executor` and `source_exchange_hash` are
@@ -52,6 +61,7 @@ class PlaneObservationSubmission(BaseModel):
     dispatch_nonce: str = Field(default="", max_length=128)
     csp_clickjacking: Optional[CspClickjackingObservation] = None
     info_disclosure: Optional[InfoDisclosureObservation] = None
+    crypto_transport: Optional[CryptoTransportObservation] = None
 
 
 @dataclass(frozen=True)
@@ -112,10 +122,24 @@ def _judge_info_disclosure(obs: InfoDisclosureObservation, plan: dict, can_confi
     return _from_result(judge_scan(matches, finding_class, claims_verbose_error_text(finding_class)), can_confirm)
 
 
+def _judge_crypto_transport(obs: CryptoTransportObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    from harness.validators.crypto_validator import (CryptoTestResult, check_cleartext, check_cookies,
+                                                     check_hsts, judge_transport)
+    scheme = obs.scheme.lower()
+    cookies = [c for c in obs.set_cookies if c.strip()]
+    first = (check_cleartext(scheme, obs.request_carries_credentials or bool(cookies)) if scheme == "http"
+             else CryptoTestResult("TLS Configuration", True, "low",
+                                   "TLS handshake not checked: the Burp plane posts the exchange only", "",
+                                   checked=False))
+    tests = [first, check_hsts(scheme, obs.strict_transport_security), check_cookies(cookies)]
+    return _from_result(judge_transport(tests, plan.get("finding_class") or ""), can_confirm)
+
+
 # capability -> (body field, judge(observation, plan row, can_confirm)).
 _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "csp_clickjacking_validation": ("csp_clickjacking", _judge_csp),
     "info_disclosure_scan": ("info_disclosure", _judge_info_disclosure),
+    "crypto_transport_validation": ("crypto_transport", _judge_crypto_transport),
 }
 
 # The body field each migrated capability posts (and the Java arm fills).

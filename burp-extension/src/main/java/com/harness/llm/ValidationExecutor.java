@@ -12,7 +12,6 @@ import burp.api.montoya.http.message.params.HttpParameterType;
 import burp.api.montoya.http.message.requests.HttpRequest;
 import com.harness.llm.logic.CommandInjectionTimingLogic;
 import com.harness.llm.logic.CorsMisconfigLogic;
-import com.harness.llm.logic.CryptoTransportLogic;
 import com.harness.llm.logic.CsrfLogic;
 import com.harness.llm.logic.DeserializationFormatLogic;
 import com.harness.llm.logic.NoSqlInjectionLogic;
@@ -43,6 +42,7 @@ import com.harness.llm.logic.XssPayloadLogic;
 import com.harness.llm.logic.XxeCollaboratorLogic;
 import com.harness.llm.model.AnalysisModels.TestPlan;
 import com.harness.llm.model.AnalysisModels.ValidationSubmission;
+import com.harness.llm.model.AnalysisModels.CryptoTransportObservation;
 import com.harness.llm.model.AnalysisModels.CspClickjackingObservation;
 import com.harness.llm.model.AnalysisModels.InfoDisclosureObservation;
 import com.harness.llm.model.AnalysisModels.ObservationSubmission;
@@ -1134,25 +1134,27 @@ public final class ValidationExecutor {
         return (rr == null || rr.response() == null) ? null : rr.response().bodyToString();
     }
 
-    // crypto_transport_validation -- passive; classifies the captured exchange's
-    // transport posture (TLS, HSTS, cookie Secure flag). See CryptoTransportLogic.
+    // crypto_transport_validation -- passive. Posts the captured exchange's
+    // transport posture (scheme, HSTS, Set-Cookie values, whether the request
+    // carried credentials); the harness judges it (item 12).
     private void cryptoTransport(TestPlan plan, HttpRequestResponse source) {
         HttpRequest req = source.request();
         var resp = source.response();
-        if (resp == null) {
-            statusFor(plan, source, "inconclusive", 0, false, "No response was captured for this exchange.", "");
-            return;
-        }
+        CryptoTransportObservation o = new CryptoTransportObservation();
         String url = req.url();
-        boolean isHttps = url != null && url.toLowerCase(Locale.ROOT).startsWith("https:");
-        String hsts = resp.headerValue("Strict-Transport-Security");
-        List<String> setCookies = new ArrayList<>();
-        for (HttpHeader h : resp.headers()) {
-            if (h.name() != null && h.name().equalsIgnoreCase("Set-Cookie")) setCookies.add(h.value());
+        int colon = url == null ? -1 : url.indexOf(':');
+        o.scheme = colon > 0 ? url.substring(0, colon).toLowerCase(Locale.ROOT) : "";
+        o.set_cookies = new ArrayList<>();
+        if (resp != null) {
+            o.strict_transport_security = resp.headerValue("Strict-Transport-Security");
+            for (HttpHeader h : resp.headers()) {
+                if (h.name() != null && h.name().equalsIgnoreCase("Set-Cookie") && h.value() != null) o.set_cookies.add(h.value());
+            }
         }
-        boolean carriesAuth = reqHeader(req, "Authorization") != null || reqHeader(req, "Cookie") != null;
-        CryptoTransportLogic.Evidence ev = CryptoTransportLogic.evaluate(isHttps, hsts, setCookies, carriesAuth);
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        o.request_carries_credentials = reqHeader(req, "Authorization") != null || reqHeader(req, "Cookie") != null;
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.crypto_transport = o;
+        observe(plan, source, obs);
     }
 
     // http_request_smuggling_detection -- one NON-destructive framing-hygiene
