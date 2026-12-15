@@ -65,7 +65,7 @@ from harness.run_context_sessions import (  # noqa: E402
 )
 from harness.run_context_requests import (  # noqa: E402
     TypedRequest, ExecutionOutcome, _ambient_case_ref, _ambient_send_counters, count_sends,
-    current_case_ref, case_scope,
+    current_case_ref, case_scope, _NEXT_COOKIE, split_set_cookie,
 )
 from harness.run_context_destination import (  # noqa: E402
     DestinationBlocked, _default_resolver, _is_ip_literal, special_purpose_reason, AddressPins,
