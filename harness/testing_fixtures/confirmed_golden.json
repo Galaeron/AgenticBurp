@@ -1,0 +1,515 @@
+{
+ "api_rows": [
+  {
+   "confirmed": true,
+   "evidence_source": null,
+   "lead_reason": "",
+   "lifecycle_state": "CONFIRMED",
+   "oracle_verified": false,
+   "proof_id": "<proof:sql injection>",
+   "proof_status": "resolved",
+   "review_verdict": "validator-confirmed",
+   "url": "http://127.0.0.1:3000/rest/products/search",
+   "verification_state": "candidate",
+   "vulnerability_class": "sql injection"
+  },
+  {
+   "confirmed": true,
+   "evidence_source": "tool_reported",
+   "lead_reason": "",
+   "lifecycle_state": "CONFIRMED",
+   "oracle_verified": false,
+   "proof_id": "<proof:sql injection>",
+   "proof_status": "resolved",
+   "review_verdict": "validator-confirmed",
+   "url": "http://127.0.0.1:3000/rest/user/login",
+   "verification_state": "candidate",
+   "vulnerability_class": "sql injection"
+  },
+  {
+   "confirmed": true,
+   "evidence_source": null,
+   "lead_reason": "",
+   "lifecycle_state": "CONFIRMED",
+   "oracle_verified": false,
+   "proof_id": "<proof:cors misconfiguration>",
+   "proof_status": "resolved",
+   "review_verdict": "validator-confirmed",
+   "url": "http://127.0.0.1:3000/api/Quantitys",
+   "verification_state": "candidate",
+   "vulnerability_class": "cors misconfiguration"
+  },
+  {
+   "confirmed": false,
+   "evidence_source": null,
+   "lead_reason": "refuted",
+   "lifecycle_state": "LEAD",
+   "oracle_verified": false,
+   "proof_id": "",
+   "proof_status": "none",
+   "review_verdict": "unconfirmed_hypothesis",
+   "url": "http://127.0.0.1:3000/rest/track-order/1",
+   "verification_state": "candidate",
+   "vulnerability_class": "reflected xss"
+  },
+  {
+   "confirmed": false,
+   "evidence_source": null,
+   "lead_reason": "rejected",
+   "lifecycle_state": "LEAD",
+   "oracle_verified": false,
+   "proof_id": "",
+   "proof_status": "none",
+   "review_verdict": "downgraded",
+   "url": "http://127.0.0.1:3000/api/Users/2",
+   "verification_state": "candidate",
+   "vulnerability_class": "idor"
+  },
+  {
+   "confirmed": false,
+   "evidence_source": null,
+   "lead_reason": "",
+   "lifecycle_state": "SUSPECTED",
+   "oracle_verified": false,
+   "proof_id": "",
+   "proof_status": "none",
+   "review_verdict": "",
+   "url": "http://127.0.0.1:3000/profile/image/url",
+   "verification_state": "candidate",
+   "vulnerability_class": "ssrf"
+  },
+  {
+   "confirmed": false,
+   "evidence_source": null,
+   "lead_reason": "",
+   "lifecycle_state": "SUSPECTED",
+   "oracle_verified": false,
+   "proof_id": "missing-proof",
+   "proof_status": "unavailable",
+   "review_verdict": "validator-confirmed",
+   "url": "http://127.0.0.1:3000/rest/admin/application-version",
+   "verification_state": "candidate",
+   "vulnerability_class": "broken access control"
+  },
+  {
+   "confirmed": false,
+   "evidence_source": null,
+   "lead_reason": "environment",
+   "lifecycle_state": "LEAD",
+   "oracle_verified": false,
+   "proof_id": "",
+   "proof_status": "none",
+   "review_verdict": "environment_observation",
+   "url": "http://127.0.0.1:3000/",
+   "verification_state": "candidate",
+   "vulnerability_class": "cleartext transport"
+  }
+ ],
+ "coverage_summary": {
+  "attempt_schema_version": 2,
+  "attempted": 6,
+  "blocked": 0,
+  "by_status": {
+   "confirmed": 3,
+   "detected": 3,
+   "not_applicable": 313,
+   "pending": 217
+  },
+  "capability_schema_version": 1,
+  "conclusive": 6,
+  "confirmed": 3,
+  "controlled_negative": 0,
+  "detected": 3,
+  "error": 0,
+  "inconclusive": 0,
+  "not_applicable": 313,
+  "not_detected": 0,
+  "pending": 217,
+  "running": 0,
+  "skipped": 0,
+  "tested": 6,
+  "total_cells": 536
+ },
+ "finding_json": [
+  {
+   "confirmed": true,
+   "evidence_maturity": "confirmed",
+   "impact_severity": "high",
+   "triage_priority": "review_confirmed",
+   "vulnerability_class": "sql injection"
+  },
+  {
+   "confirmed": true,
+   "evidence_maturity": "confirmed",
+   "impact_severity": "high",
+   "triage_priority": "review_confirmed",
+   "vulnerability_class": "sql injection"
+  },
+  {
+   "confirmed": true,
+   "evidence_maturity": "confirmed",
+   "impact_severity": "low",
+   "triage_priority": "review_confirmed",
+   "vulnerability_class": "cors misconfiguration"
+  },
+  {
+   "confirmed": false,
+   "evidence_maturity": "controlled_negative",
+   "impact_severity": "low",
+   "triage_priority": "review_negative",
+   "vulnerability_class": "reflected xss"
+  },
+  {
+   "confirmed": false,
+   "evidence_maturity": "review_rejected",
+   "impact_severity": "medium",
+   "triage_priority": "review_negative",
+   "vulnerability_class": "idor"
+  },
+  {
+   "confirmed": false,
+   "evidence_maturity": "unverified",
+   "impact_severity": "medium",
+   "triage_priority": "manual_verification",
+   "vulnerability_class": "ssrf"
+  },
+  {
+   "confirmed": true,
+   "evidence_maturity": "confirmed",
+   "impact_severity": "high",
+   "triage_priority": "review_confirmed",
+   "vulnerability_class": "broken access control"
+  },
+  {
+   "confirmed": false,
+   "evidence_maturity": "environment_observation",
+   "impact_severity": "low",
+   "triage_priority": "hardening",
+   "vulnerability_class": "cleartext transport"
+  }
+ ],
+ "identity_compare": [
+  {
+   "confirmed": true,
+   "verdict": "CONFIRMED"
+  },
+  {
+   "confirmed": false,
+   "verdict": "REJECTED"
+  },
+  {
+   "confirmed": false,
+   "verdict": "REJECTED"
+  },
+  {
+   "confirmed": false,
+   "verdict": "INVALID"
+  }
+ ],
+ "issue_exports": [
+  {
+   "confirmed": true,
+   "evidence_maturity": "confirmed",
+   "evidence_state": "confirmed",
+   "lifecycle_state": null,
+   "vulnerability_class": "sqli"
+  },
+  {
+   "confirmed": false,
+   "evidence_maturity": "unverified",
+   "evidence_state": "tool_reported",
+   "lifecycle_state": null,
+   "vulnerability_class": "sqli"
+  },
+  {
+   "confirmed": true,
+   "evidence_maturity": "confirmed",
+   "evidence_state": "confirmed",
+   "lifecycle_state": null,
+   "vulnerability_class": "cors"
+  },
+  {
+   "confirmed": false,
+   "evidence_maturity": "controlled_negative",
+   "evidence_state": "candidate",
+   "lifecycle_state": null,
+   "vulnerability_class": "xss"
+  },
+  {
+   "confirmed": false,
+   "evidence_maturity": "review_rejected",
+   "evidence_state": "candidate",
+   "lifecycle_state": null,
+   "vulnerability_class": "idor"
+  },
+  {
+   "confirmed": false,
+   "evidence_maturity": "unverified",
+   "evidence_state": "candidate",
+   "lifecycle_state": null,
+   "vulnerability_class": "ssrf"
+  },
+  {
+   "confirmed": false,
+   "evidence_maturity": "unverified",
+   "evidence_state": "candidate",
+   "lifecycle_state": null,
+   "vulnerability_class": "broken access control"
+  },
+  {
+   "confirmed": false,
+   "evidence_maturity": "environment_observation",
+   "evidence_state": "candidate",
+   "lifecycle_state": null,
+   "vulnerability_class": "cleartext transport"
+  }
+ ],
+ "lifecycle_counts": {
+  "CONFIRMED": 3,
+  "LEAD": 3,
+  "SUSPECTED": 2,
+  "lead_by_reason": {
+   "environment": 1,
+   "refuted": 1,
+   "rejected": 1,
+   "untested": 0
+  }
+ },
+ "report": "# Security Findings Report -- http://127.0.0.1:3000\n\nGenerated: 2026-12-15 00:00 UTC\n\n**2 confirmed finding(s)**, **1 tool-reported finding(s) not reproduced by the harness**, **5 unconfirmed finding(s)**, **0 potential attack chain(s)**.\n\nLifecycle: **3 CONFIRMED**, **2 SUSPECTED**, **3 LEAD** (1 refuted by a held negative control, 1 rejected on review, 1 environment observation(s)).\n\nCounts: **8 occurrence(s)** (finding records), **8 issue(s)** (issue-key groups), **8 root cause(s)** (root-cause groups); **2 root cause(s) with a confirmed record**.\n\n> Unconfirmed findings are hypotheses from an LLM agent's analysis of captured traffic, not verified vulnerabilities. Each is labeled with its `basis` -- treat `assumed` and `recalled` findings with extra scrutiny before acting on them. Confirmed findings were independently checked by a validator (an active probe, a byte-level format check, or equivalent) and carry stronger evidence.\n\n## Confirmed Findings\n\n### sql injection -- http://127.0.0.1:3000/rest/products/search\n\n**Status:** \u2705 CONFIRMED &nbsp;|&nbsp; **Evidence maturity:** confirmed &nbsp;|&nbsp; **Verification:** \ud83e\uddea CANDIDATE (not oracle-verified) &nbsp;|&nbsp; **Severity:** \ud83d\udfe0 HIGH\n**Triage priority:** review_confirmed &nbsp;|&nbsp; **Impact severity:** high &nbsp;|&nbsp; **Basis:** derived &nbsp;|&nbsp; **Model score:** 0.95 (uncalibrated, not a probability)\n**Captured auth context:** `anonymous` (pseudonymous capture label; not verified identity)\n\n**Description:** sql injection on the captured request\n\n**Evidence:**\n```\nsql injection evidence\n```\n\n**Steps to reproduce:** verify sql injection\n_No reproducible request recorded; the step above is the detector's suggestion._\n\n**Suggested remediation:** Review the specific mechanism described in the evidence above and apply the standard mitigation for this vulnerability class; no category-specific guidance is available for this one yet. _(generic starting point -- verify against this target's actual implementation)_\n\n_Reported by: `golden_agent`_\n_Issue: `<id16>` -- stable across runs; a retest of this bug links to this same issue id rather than opening a new one._\n_Fingerprint: `<id16>` -- use this to suppress if this is a false positive, so it doesn't resurface on a future scan of this host._\n\n---\n\n### cors misconfiguration -- http://127.0.0.1:3000/api/Quantitys\n\n**Status:** \u2705 CONFIRMED &nbsp;|&nbsp; **Evidence maturity:** confirmed &nbsp;|&nbsp; **Verification:** \ud83e\uddea CANDIDATE (not oracle-verified) &nbsp;|&nbsp; **Severity:** \ud83d\udd35 LOW\n**Triage priority:** review_confirmed &nbsp;|&nbsp; **Impact severity:** low &nbsp;|&nbsp; **Basis:** derived &nbsp;|&nbsp; **Model score:** 0.95 (uncalibrated, not a probability)\n**Captured auth context:** `anonymous` (pseudonymous capture label; not verified identity)\n\n**Description:** cors misconfiguration on the captured request\n\n**Evidence:**\n```\ncors misconfiguration evidence\n```\n\n**Steps to reproduce:** verify cors misconfiguration\n_No reproducible request recorded; the step above is the detector's suggestion._\n\n**Suggested remediation:** Review the specific mechanism described in the evidence above and apply the standard mitigation for this vulnerability class; no category-specific guidance is available for this one yet. _(generic starting point -- verify against this target's actual implementation)_\n\n_Reported by: `golden_agent`_\n_Issue: `<id16>` -- stable across runs; a retest of this bug links to this same issue id rather than opening a new one._\n_Fingerprint: `<id16>` -- use this to suppress if this is a false positive, so it doesn't resurface on a future scan of this host._\n\n---\n\n## Tool-Reported Findings (not reproduced)\n\n_An external tool (e.g. sqlmap) reported these, but the harness did not reproduce them with its own exchanges. They are not confirmed findings; reproduce one before reporting it._\n\n### sql injection -- http://127.0.0.1:3000/rest/user/login\n\n**Status:** \ud83e\uddf0 TOOL-REPORTED (not reproduced by the harness) &nbsp;|&nbsp; **Evidence maturity:** confirmed &nbsp;|&nbsp; **Verification:** \ud83e\uddea CANDIDATE (not oracle-verified) &nbsp;|&nbsp; **Severity:** \ud83d\udfe0 HIGH\n**Triage priority:** review_confirmed &nbsp;|&nbsp; **Impact severity:** high &nbsp;|&nbsp; **Basis:** derived &nbsp;|&nbsp; **Model score:** 0.90 (uncalibrated, not a probability)\n**Captured auth context:** `anonymous` (pseudonymous capture label; not verified identity)\n\n**Description:** sql injection on the captured request\n\n**Evidence:**\n```\nsql injection evidence\n```\n\n**Steps to reproduce:** verify sql injection\n_No reproducible request recorded; the step above is the detector's suggestion._\n\n**Suggested remediation:** Review the specific mechanism described in the evidence above and apply the standard mitigation for this vulnerability class; no category-specific guidance is available for this one yet. _(generic starting point -- verify against this target's actual implementation)_\n\n_Reported by: `golden_agent`_\n_Issue: `<id16>` -- stable across runs; a retest of this bug links to this same issue id rather than opening a new one._\n_Fingerprint: `<id16>` -- use this to suppress if this is a false positive, so it doesn't resurface on a future scan of this host._\n\n---\n\n## Unconfirmed Findings\n\n_These have not been independently validated. Verify manually before including them in a submission._\n\n### broken access control -- http://127.0.0.1:3000/rest/admin/application-version\n\n**Status:** \u2753 SUSPECTED (unconfirmed) &nbsp;|&nbsp; **Evidence maturity:** unverified &nbsp;|&nbsp; **Verification:** \ud83e\uddea CANDIDATE (not oracle-verified) &nbsp;|&nbsp; **Severity:** \ud83d\udfe0 HIGH\n**Triage priority:** manual_verification &nbsp;|&nbsp; **Impact severity:** high &nbsp;|&nbsp; **Basis:** derived &nbsp;|&nbsp; **Model score:** 0.90 (uncalibrated, not a probability)\n**Captured auth context:** `anonymous` (pseudonymous capture label; not verified identity)\n\n**Description:** broken access control on the captured request\n\n**Evidence:**\n```\nbroken access control evidence\n```\n\n**Steps to reproduce:** verify broken access control\n_No reproducible request recorded; the step above is the detector's suggestion._\n\n**Suggested remediation:** Review the specific mechanism described in the evidence above and apply the standard mitigation for this vulnerability class; no category-specific guidance is available for this one yet. _(generic starting point -- verify against this target's actual implementation)_\n\n_Reported by: `golden_agent`_\n_Issue: `<id16>` -- stable across runs; a retest of this bug links to this same issue id rather than opening a new one._\n_Fingerprint: `<id16>` -- use this to suppress if this is a false positive, so it doesn't resurface on a future scan of this host._\n\n---\n\n### ssrf -- http://127.0.0.1:3000/profile/image/url\n\n**Status:** \u2753 SUSPECTED (unconfirmed) &nbsp;|&nbsp; **Evidence maturity:** unverified &nbsp;|&nbsp; **Verification:** \ud83e\uddea CANDIDATE (not oracle-verified) &nbsp;|&nbsp; **Severity:** \ud83d\udfe1 MEDIUM\n**Triage priority:** manual_verification &nbsp;|&nbsp; **Impact severity:** medium &nbsp;|&nbsp; **Basis:** derived &nbsp;|&nbsp; **Model score:** 0.50 (uncalibrated, not a probability)\n**Captured auth context:** `anonymous` (pseudonymous capture label; not verified identity)\n\n**Description:** ssrf on the captured request\n\n**Evidence:**\n```\nssrf evidence\n```\n\n**Steps to reproduce:** verify ssrf\n_No reproducible request recorded; the step above is the detector's suggestion._\n\n**Suggested remediation:** Validate and allowlist destination hosts server-side after DNS resolution (not just the input string), and block requests to internal/link-local address ranges. _(generic starting point -- verify against this target's actual implementation)_\n\n_Reported by: `golden_agent`_\n_Issue: `<id16>` -- stable across runs; a retest of this bug links to this same issue id rather than opening a new one._\n_Fingerprint: `<id16>` -- use this to suppress if this is a false positive, so it doesn't resurface on a future scan of this host._\n\n---\n\n### idor -- http://127.0.0.1:3000/api/Users/2\n\n**Status:** \ud83d\udd3b LEAD -- rejected on review (cross-identity reject or critique) &nbsp;|&nbsp; **Evidence maturity:** review_rejected &nbsp;|&nbsp; **Verification:** \ud83e\uddea CANDIDATE (not oracle-verified) &nbsp;|&nbsp; **Severity:** \ud83d\udfe1 MEDIUM\n**Triage priority:** review_negative &nbsp;|&nbsp; **Impact severity:** medium &nbsp;|&nbsp; **Basis:** derived &nbsp;|&nbsp; **Model score:** 0.40 (uncalibrated, not a probability)\n**Captured auth context:** `anonymous` (pseudonymous capture label; not verified identity)\n\n**Description:** idor on the captured request\n\n**Evidence:**\n```\nidor evidence\n```\n\n**Steps to reproduce:** verify idor\n_No reproducible request recorded; the step above is the detector's suggestion._\n\n**Suggested remediation:** Enforce object-level authorization checks server-side on every request that accepts a resource identifier -- never rely on an identifier being 'hard to guess' as an access control. _(generic starting point -- verify against this target's actual implementation)_\n\n_Reported by: `golden_agent`_\n_Issue: `<id16>` -- stable across runs; a retest of this bug links to this same issue id rather than opening a new one._\n_Fingerprint: `<id16>` -- use this to suppress if this is a false positive, so it doesn't resurface on a future scan of this host._\n\n---\n\n### cleartext transport -- http://127.0.0.1:3000/\n\n**Status:** \ud83d\udd3b LEAD -- environment observation (a fact of the test deployment) &nbsp;|&nbsp; **Evidence maturity:** environment_observation &nbsp;|&nbsp; **Verification:** \ud83e\uddea CANDIDATE (not oracle-verified) &nbsp;|&nbsp; **Severity:** \ud83d\udd35 LOW\n**Triage priority:** hardening &nbsp;|&nbsp; **Impact severity:** low &nbsp;|&nbsp; **Basis:** derived &nbsp;|&nbsp; **Model score:** 0.60 (uncalibrated, not a probability)\n**Captured auth context:** `anonymous` (pseudonymous capture label; not verified identity)\n\n**Description:** cleartext transport on the captured request\n\n**Evidence:**\n```\ncleartext transport evidence\n```\n\n**Steps to reproduce:** verify cleartext transport\n_No reproducible request recorded; the step above is the detector's suggestion._\n\n**Suggested remediation:** Review the specific mechanism described in the evidence above and apply the standard mitigation for this vulnerability class; no category-specific guidance is available for this one yet. _(generic starting point -- verify against this target's actual implementation)_\n\n_Reported by: `golden_agent`_\n_Issue: `<id16>` -- stable across runs; a retest of this bug links to this same issue id rather than opening a new one._\n_Fingerprint: `<id16>` -- use this to suppress if this is a false positive, so it doesn't resurface on a future scan of this host._\n\n---\n\n### reflected xss -- http://127.0.0.1:3000/rest/track-order/1\n\n**Status:** \ud83d\udd3b LEAD -- refuted (a held negative control did not reproduce it) &nbsp;|&nbsp; **Evidence maturity:** controlled_negative &nbsp;|&nbsp; **Verification:** \ud83e\uddea CANDIDATE (not oracle-verified) &nbsp;|&nbsp; **Severity:** \ud83d\udd35 LOW\n**Triage priority:** review_negative &nbsp;|&nbsp; **Impact severity:** low &nbsp;|&nbsp; **Basis:** derived &nbsp;|&nbsp; **Model score:** 0.35 (uncalibrated, not a probability)\n**Captured auth context:** `anonymous` (pseudonymous capture label; not verified identity)\n\n**Description:** reflected xss on the captured request\n\n**Evidence:**\n```\nreflected xss evidence\n```\n\n**Steps to reproduce:** verify reflected xss\n_No reproducible request recorded; the step above is the detector's suggestion._\n\n**Suggested remediation:** Review the specific mechanism described in the evidence above and apply the standard mitigation for this vulnerability class; no category-specific guidance is available for this one yet. _(generic starting point -- verify against this target's actual implementation)_\n\n_Reported by: `golden_agent`_\n_Issue: `<id16>` -- stable across runs; a retest of this bug links to this same issue id rather than opening a new one._\n_Fingerprint: `<id16>` -- use this to suppress if this is a false positive, so it doesn't resurface on a future scan of this host._\n\n---\n",
+ "sarif_results": [
+  {
+   "level": "error",
+   "message": "sqli on http://127.0.0.1:3000/rest/products/search",
+   "properties": {
+    "evidence_maturity": "confirmed",
+    "observation_type": "confirmed_exploit",
+    "triage_priority": "review_confirmed"
+   }
+  },
+  {
+   "level": "error",
+   "message": "[UNVERIFIED: confirmation not established; manual verification] sqli on http://127.0.0.1:3000/rest/user/login",
+   "properties": {
+    "evidence_maturity": "unverified",
+    "observation_type": "candidate",
+    "triage_priority": "manual_verification"
+   }
+  },
+  {
+   "level": "note",
+   "message": "cors on http://127.0.0.1:3000/api/Quantitys",
+   "properties": {
+    "evidence_maturity": "confirmed",
+    "observation_type": "confirmed_exploit",
+    "triage_priority": "review_confirmed"
+   }
+  },
+  {
+   "level": "note",
+   "message": "[NOT CONFIRMED: controlled negative] xss on http://127.0.0.1:3000/rest/track-order/{id}",
+   "properties": {
+    "evidence_maturity": "controlled_negative",
+    "observation_type": "candidate",
+    "triage_priority": "review_negative"
+   }
+  },
+  {
+   "level": "warning",
+   "message": "[NOT CONFIRMED: review rejected] idor on http://127.0.0.1:3000/api/Users/{id}",
+   "properties": {
+    "evidence_maturity": "review_rejected",
+    "observation_type": "candidate",
+    "triage_priority": "review_negative"
+   }
+  },
+  {
+   "level": "warning",
+   "message": "[UNVERIFIED: confirmation not established; manual verification] ssrf on http://127.0.0.1:3000/profile/image/url",
+   "properties": {
+    "evidence_maturity": "unverified",
+    "observation_type": "candidate",
+    "triage_priority": "manual_verification"
+   }
+  },
+  {
+   "level": "error",
+   "message": "[UNVERIFIED: confirmation not established; manual verification] broken access control on http://127.0.0.1:3000/rest/admin/application-version",
+   "properties": {
+    "evidence_maturity": "unverified",
+    "observation_type": "candidate",
+    "triage_priority": "manual_verification"
+   }
+  },
+  {
+   "level": "note",
+   "message": "[UNVERIFIED: confirmation not established; manual verification] cleartext transport on http://127.0.0.1:3000/",
+   "properties": {
+    "evidence_maturity": "unverified",
+    "observation_type": "candidate",
+    "triage_priority": "manual_verification"
+   }
+  }
+ ],
+ "validations": [
+  {
+   "cell": "confirmed",
+   "covered_cell": "inconclusive",
+   "report": {
+    "confidence": 0.5,
+    "confirmed": true,
+    "control_outcome": "",
+    "evidence": "",
+    "finding_class": "sql injection",
+    "manual_verification": "",
+    "method": "",
+    "parameter": "",
+    "principal_id": "",
+    "status": "confirmed",
+    "summary": "",
+    "url": "",
+    "validator": "sqlmap"
+   },
+   "verdict": "confirmed"
+  },
+  {
+   "cell": "confirmed",
+   "covered_cell": "inconclusive",
+   "report": {
+    "confidence": 0.5,
+    "confirmed": true,
+    "control_outcome": "",
+    "evidence": "",
+    "finding_class": "sql injection",
+    "manual_verification": "",
+    "method": "",
+    "parameter": "",
+    "principal_id": "",
+    "status": "confirmed",
+    "summary": "",
+    "url": "",
+    "validator": "sqlmap"
+   },
+   "verdict": "confirmed"
+  },
+  {
+   "cell": "not_detected",
+   "covered_cell": "not_detected",
+   "report": {
+    "confidence": 0.5,
+    "confirmed": false,
+    "control_outcome": "control_held",
+    "evidence": "",
+    "finding_class": "sql injection",
+    "manual_verification": "",
+    "method": "",
+    "parameter": "",
+    "principal_id": "",
+    "status": "not_confirmed",
+    "summary": "",
+    "url": "",
+    "validator": "cross_identity"
+   },
+   "verdict": "inconclusive"
+  },
+  {
+   "cell": "not_detected",
+   "covered_cell": "not_detected",
+   "report": {
+    "confidence": 0.5,
+    "confirmed": false,
+    "control_outcome": "",
+    "evidence": "",
+    "finding_class": "sql injection",
+    "manual_verification": "",
+    "method": "",
+    "parameter": "",
+    "principal_id": "",
+    "status": "not_confirmed",
+    "summary": "",
+    "url": "",
+    "validator": "cross_identity"
+   },
+   "verdict": "inconclusive"
+  },
+  {
+   "cell": "inconclusive",
+   "covered_cell": "inconclusive",
+   "report": {
+    "confidence": 0.5,
+    "confirmed": false,
+    "control_outcome": "",
+    "evidence": "",
+    "finding_class": "sql injection",
+    "manual_verification": "",
+    "method": "",
+    "parameter": "",
+    "principal_id": "",
+    "status": "inconclusive",
+    "summary": "",
+    "url": "",
+    "validator": "browser_xss"
+   },
+   "verdict": "inconclusive"
+  },
+  {
+   "cell": "blocked",
+   "covered_cell": "blocked",
+   "report": {
+    "confidence": 0.5,
+    "confirmed": false,
+    "control_outcome": "",
+    "evidence": "",
+    "finding_class": "sql injection",
+    "manual_verification": "",
+    "method": "",
+    "parameter": "",
+    "principal_id": "",
+    "status": "blocked",
+    "summary": "",
+    "url": "",
+    "validator": "ssrf"
+   },
+   "verdict": "blocked"
+  },
+  {
+   "cell": "error",
+   "covered_cell": "error",
+   "report": {
+    "confidence": 0.5,
+    "confirmed": false,
+    "control_outcome": "not_run",
+    "evidence": "",
+    "finding_class": "sql injection",
+    "manual_verification": "",
+    "method": "",
+    "parameter": "",
+    "principal_id": "",
+    "status": "error",
+    "summary": "",
+    "url": "",
+    "validator": "ssrf"
+   },
+   "verdict": "error"
+  },
+  {
+   "cell": "skipped",
+   "covered_cell": "skipped",
+   "report": {
+    "confidence": 0.5,
+    "confirmed": false,
+    "control_outcome": "",
+    "evidence": "",
+    "finding_class": "sql injection",
+    "manual_verification": "",
+    "method": "",
+    "parameter": "",
+    "principal_id": "",
+    "status": "skipped",
+    "summary": "",
+    "url": "",
+    "validator": "csp"
+   },
+   "verdict": "inconclusive"
+  }
+ ]
+}
