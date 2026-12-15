@@ -27,6 +27,7 @@ from harness.role_crawl import RoleSession
 from harness.validators.jwt_forge_validator import _b64url_encode, _b64url_decode
 import json
 from harness.testing_fixtures.fake_run import enclosed_case
+from harness.testing_fixtures.fake_transport import FakeTarget
 
 # Refactor item 4: an active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['localhost'])
@@ -61,27 +62,26 @@ def _auth_of(headers) -> str:
     return ""
 
 
-def _responder(vulnerable: bool):
-    """Stub for httpx.AsyncClient.request (refactor item 4: the run's transport
-    sends through ``request``, and ``get`` delegates to it). Installed with
-    ``new=`` so it is bound: the signature is (self, method, url, headers=..., **kw)."""
-    async def _request(self, method, url, headers=None, **kw):
-        req = httpx.Request(method or "GET", str(url))
-        if JWT_PATH not in str(url):
-            return httpx.Response(404, content=b"", request=req)
-        auth = _auth_of(headers)
+def _respond(vulnerable: bool):
+    """The target's answer to one request (a FakeTarget responder): the one JWT
+    endpoint, behind a broken (`vulnerable`) or a correct verifier."""
+    def respond(request: httpx.Request):
+        if JWT_PATH not in str(request.url):
+            return 404
+        auth = _auth_of(request.headers)
         if GARBAGE_SIG in auth:
-            return httpx.Response(401, content=b"forbidden", request=req)   # control: rejected
+            return 401, "forbidden"   # control: rejected
         if vulnerable:
             # Broken verifier: ANY JWT (forged alg:none included) is accepted.
-            if "eyJ" in auth:
-                return httpx.Response(200, content=b'{"tickets":["mine"]}', request=req)
-            return httpx.Response(401, content=b"forbidden", request=req)
+            return (200, '{"tickets":["mine"]}') if "eyJ" in auth else (401, "forbidden")
         # Secure verifier: only the exact, legitimately-signed token is accepted.
-        if ORIGINAL_TOKEN in auth:
-            return httpx.Response(200, content=b'{"tickets":["mine"]}', request=req)
-        return httpx.Response(401, content=b"forbidden", request=req)
-    return _request
+        return (200, '{"tickets":["mine"]}') if ORIGINAL_TOKEN in auth else (401, "forbidden")
+    return respond
+
+
+def _target(test, vulnerable: bool) -> FakeTarget:
+    """The fake target for `test`: every send answered by _respond(vulnerable)."""
+    return FakeTarget(_respond(vulnerable)).install(test)
 
 
 def _test_config() -> dict:
@@ -155,8 +155,8 @@ class InvestigateProactiveJwtSmokeTest(unittest.TestCase):
         # it so a stray derivation can't reach for a real model.
         orch.run_active_probe = AsyncMock(return_value={
             "iterative_result": {"stop_reason": "gave_up", "findings": []}, "integration": {}})
-        with patch("harness.engagement_builder.build_engagement", side_effect=_canned_engagement), \
-             patch("httpx.AsyncClient.request", new=_responder(vulnerable)):
+        self.target = _target(self, vulnerable)
+        with patch("harness.engagement_builder.build_engagement", side_effect=_canned_engagement):
             return asyncio.run(_in_run(orch, lambda ctx: orch.investigate_engagement(
                 BASE_URL, ROLES, max_nodes=max_nodes, step_budget=4, max_chain_rounds=0,
                 run_context=ctx)))
@@ -330,8 +330,8 @@ class InvestigateProactiveJwtSmokeTest(unittest.TestCase):
                                                 "complete": True, "steps": []})
         with patch("harness.engagement_builder.build_engagement", side_effect=_canned_engagement), \
              patch("harness.engagement_builder.execute_declared_workflows",
-                   new_callable=AsyncMock, return_value=[fake]) as execute, \
-             patch("httpx.AsyncClient.request", new=_responder(False)):
+                   new_callable=AsyncMock, return_value=[fake]) as execute:
+            _target(self, False)
             async def _drive():
                 # Open, use, and close the RunContext's httpx clients on ONE event
                 # loop. Closing them on a second asyncio.run() loop raises

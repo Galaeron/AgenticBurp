@@ -43,31 +43,11 @@ from harness import store
 from harness import test_smoke_investigate as smoke
 from harness import tool_runner as tr
 from harness.agents.base_agent import BaseAgent
+from harness.testing_fixtures.fake_model import FakeModel
+from harness.testing_fixtures.fake_transport import FakeTarget
 from harness.models import HttpExchange
 from harness.ollama_client import OllamaClient, model_stage
 from harness.orchestrator import Orchestrator
-
-_REAL_ASYNC_CLIENT = httpx.AsyncClient
-
-_COUNTED_REPLY = {
-    "message": {"content": json.dumps({"findings": []})}, "done": True,
-    "prompt_eval_count": 10, "eval_count": 4,
-    "prompt_eval_duration": 2_000_000, "eval_duration": 5_000_000, "load_duration": 1_000_000,
-}
-
-
-class _Gate:
-    """Stands in for the shared token rate limiter."""
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc):
-        return False
-
-    def record_usage(self, prompt_tokens, completion_tokens):
-        pass
-
 
 class _Agent(BaseAgent):
     name = "instrumented_agent"
@@ -77,19 +57,9 @@ class _Agent(BaseAgent):
         return "instrumentation test specialty"
 
 
-def _fake_ollama(client: OllamaClient, handler) -> contextlib.ExitStack:
-    """Point `client` at a scripted wire. The caller keeps the returned stack open."""
-    client.rate_limiter = _Gate()
-    client.audit_logger = Mock()
-    transport = httpx.MockTransport(handler)
-    stack = contextlib.ExitStack()
-    stack.enter_context(patch("harness.ollama_client.httpx.AsyncClient",
-                              side_effect=lambda **kw: _REAL_ASYNC_CLIENT(transport=transport, **kw)))
-    return stack
-
-
 def _counted_reply(request: httpx.Request) -> httpx.Response:
-    return httpx.Response(200, json=_COUNTED_REPLY)
+    """One scripted model reply: 10 prompt and 4 completion tokens (FakeModel's default)."""
+    return FakeModel().handle(request)
 
 
 class _ModelBase(unittest.IsolatedAsyncioTestCase):
@@ -101,11 +71,11 @@ class _ModelBase(unittest.IsolatedAsyncioTestCase):
         sleep.start()
         self.addCleanup(sleep.stop)
 
-    def wire(self, handler=_counted_reply, **kwargs) -> OllamaClient:
-        client = OllamaClient("http://fake-ollama:11434", **kwargs)
-        stack = _fake_ollama(client, handler)
-        self.addCleanup(stack.close)
-        return client
+    def wire(self, handler=None, **kwargs) -> OllamaClient:
+        """A real OllamaClient on a scripted wire: FakeModel's counted reply, or
+        `handler(request)` for every call."""
+        model = FakeModel() if handler is None else FakeModel(default=lambda request, body: handler(request))
+        return model.client(self, **kwargs)
 
 
 # --------------------------------------------------------------------------
@@ -574,23 +544,13 @@ class _InvestigateBase(unittest.TestCase):
         orch = Orchestrator(smoke._test_config())
         orch.run_active_probe = AsyncMock(return_value={
             "iterative_result": {"stop_reason": "gave_up", "findings": []}, "integration": {}})
-        requests_seen: list[tuple[str, str]] = []
-        inner = smoke._responder(True)
-
-        # The run's transport sends through AsyncClient.request (refactor item 4), so the
-        # stub records and answers there; smoke._responder is a bound request stub.
-        # Only the target is stubbed; the model client's own (MockTransport) calls pass through.
-        real_request = httpx.AsyncClient.request
-
-        async def recording_request(self, method, url, headers=None, **kw):
-            if not str(url).startswith(smoke.BASE_URL + "/"):
-                return await real_request(self, method, url, headers=headers, **kw)
-            requests_seen.append((str(method or "GET").upper(), str(url)))
-            return await inner(self, method, url, headers=headers, **kw)
+        # The fake target answers (and records) every send; the model client's own
+        # scripted wire (FakeModel) is a client transport, so it is not one of them.
+        target = FakeTarget(smoke._respond(True)).install(self)
 
         async def discovery(base_url, roles, **kw):
             # One real model call, labelled by BaseAgent.run, inside the discovery phase.
-            with _fake_ollama(orch.ollama, _counted_reply):
+            with FakeModel().wire(orch.ollama):
                 await _Agent(ollama=orch.ollama, model="m").run(
                     HttpExchange(url=base_url + "/seed", method="GET"), 1000)
             return smoke._canned_engagement(base_url, roles, **kw)
@@ -609,15 +569,14 @@ class _InvestigateBase(unittest.TestCase):
             finally:
                 await run_context.aclose()
 
-        patches = [patch("harness.engagement_builder.build_engagement", side_effect=discovery),
-                   patch("httpx.AsyncClient.request", new=recording_request)]
+        patches = [patch("harness.engagement_builder.build_engagement", side_effect=discovery)]
         if not instrumented:
             patches.append(patch("harness.instrumentation.RunInstrumentation", _NoInstrumentation))
         with contextlib.ExitStack() as stack:
             for p in patches:
                 stack.enter_context(p)
             result = asyncio.run(drive())
-        return result, requests_seen
+        return result, [(r.method.upper(), str(r.url)) for r in target.sends]
 
 
 class _NoInstrumentation:
