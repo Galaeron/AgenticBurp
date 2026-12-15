@@ -39,7 +39,6 @@ from harness.orchestrator_helpers import (
 
 
 class DetectMixin(DetectStepsMixin):
-    @run_inference.isolate_inference
     @store.isolate_engagement_context
     async def analyze(
         self,
@@ -174,7 +173,7 @@ class DetectMixin(DetectStepsMixin):
         # body only RECORDS whether this call owns the run, to decide run-summary
         # emission at teardown. A borrowed engagement context is passed straight in.
         owns_run = _owns_run
-        run_inference.attach(self, run_context)
+        inference = run_inference.bind(self, run_context)
         # Findings, evidence and ledger events are partitioned by engagement so
         # distinct engagements stay isolated. A STANDALONE analyze (no explicit
         # engagement_id) MUST persist host-only (empty partition): every operator
@@ -283,9 +282,9 @@ class DetectMixin(DetectStepsMixin):
                     observation_context=({**observation_context,
                                           "write": {"status": "not_attempted", "reason": "cached response"}}
                                          if observation_context else {}),
-                    effort_spent_tokens=self.effort_budget.spent,
-                    effort_usage_complete=self.effort_budget.ledger.usage_complete,
-                    effort_budget_remaining=self.effort_budget.remaining,
+                    effort_spent_tokens=inference.budget.spent,
+                    effort_usage_complete=inference.budget.ledger.usage_complete,
+                    effort_budget_remaining=inference.budget.remaining,
                     effort_budget_warning="",
                 )
         
@@ -316,7 +315,7 @@ class DetectMixin(DetectStepsMixin):
                 observation_context["write"] = {"status": "error"}
 
         # Check effort budget
-        budget_allowed, budget_reason = self.effort_budget.allow()
+        budget_allowed, budget_reason = inference.budget.allow()
         if not budget_allowed:
             log.warning("Effort budget blocked this analysis: %s", budget_reason)
             return AnalysisResponse(
@@ -327,9 +326,9 @@ class DetectMixin(DetectStepsMixin):
                 dispatched_agents=[],
                 agent_reports=[],
                 summary=f"Not analyzed: {budget_reason}",
-                effort_spent_tokens=self.effort_budget.spent,
-                effort_usage_complete=self.effort_budget.ledger.usage_complete,
-                effort_budget_remaining=self.effort_budget.remaining,
+                effort_spent_tokens=inference.budget.spent,
+                effort_usage_complete=inference.budget.ledger.usage_complete,
+                effort_budget_remaining=inference.budget.remaining,
                 effort_budget_warning=budget_reason,
             )
 
@@ -385,7 +384,7 @@ class DetectMixin(DetectStepsMixin):
             else:
                 # All routing (fast-path-primary or cloud-coordinator-primary)
                 # is centralized in _choose_agents so the two modes can't drift.
-                dispatch, reason = await self._choose_agents(exchange)
+                dispatch, reason = await self._choose_agents(exchange, inference=inference)
 
                 # P2.5: cross-host pattern memory is checked FIRST for its
                 # candidates, then ADDITIVELY unioned into whatever the normal
@@ -438,7 +437,7 @@ class DetectMixin(DetectStepsMixin):
                 remaining = dispatch[first_batch_size:]
 
                 # Run first batch
-                reports = await self.analysis_pipeline.run_full_analysis(
+                reports = await inference.pipeline.run_full_analysis(
                     exchange, first_batch, prior_context, self.max_body_chars
                 )
 
@@ -460,12 +459,12 @@ class DetectMixin(DetectStepsMixin):
                         )
                     else:
                         # Run remaining agents
-                        remaining_reports = await self.analysis_pipeline.run_full_analysis(
+                        remaining_reports = await inference.pipeline.run_full_analysis(
                             exchange, remaining, prior_context, self.max_body_chars
                         )
                         reports.extend(remaining_reports)
             else:
-                reports = await self.analysis_pipeline.run_full_analysis(
+                reports = await inference.pipeline.run_full_analysis(
                     exchange, dispatch, prior_context, self.max_body_chars
                 )
 
@@ -480,7 +479,7 @@ class DetectMixin(DetectStepsMixin):
             # deterministic detectors and validation below so any re-spin
             # findings get the same credential-detection/validation treatment.
             respin_reports = await self._maybe_adaptive_respin(
-                exchange, reports, dispatch, prior_context
+                exchange, reports, dispatch, prior_context, inference=inference
             )
             if respin_reports:
                 reports.extend(respin_reports)
@@ -640,7 +639,8 @@ class DetectMixin(DetectStepsMixin):
         # Opt-in only: see AnalysisRequest.attempt_rediscovery. Default
         # behavior trusts the known-vulnerability match and stops there.
         if attempt_rediscovery and known_vuln_report is not None and known_vuln_report.findings:
-            rediscovery_report = await self._attempt_rediscovery(exchange, known_vuln_report.findings)
+            rediscovery_report = await self._attempt_rediscovery(
+                exchange, known_vuln_report.findings, inference=inference)
             if rediscovery_report is not None:
                 reports.append(rediscovery_report)
 
@@ -814,7 +814,7 @@ class DetectMixin(DetectStepsMixin):
         if errors:
             summary_parts.append(f"{len(errors)} agent(s) failed: {'; '.join(errors)}")
 
-        _, current_budget_reason = self.effort_budget.allow()
+        _, current_budget_reason = inference.budget.allow()
 
         # Tool recommendations (A3): map the findings to external tools the
         # tester should reach for, each with a command templated to this URL --
@@ -904,9 +904,9 @@ class DetectMixin(DetectStepsMixin):
             validation_reports=validation_reports,
             proof_records=proof_records,
             test_plans=test_plans,
-            effort_spent_tokens=self.effort_budget.spent,
-            effort_usage_complete=self.effort_budget.ledger.usage_complete,
-            effort_budget_remaining=self.effort_budget.remaining,
+            effort_spent_tokens=inference.budget.spent,
+            effort_usage_complete=inference.budget.ledger.usage_complete,
+            effort_budget_remaining=inference.budget.remaining,
             effort_budget_warning=current_budget_reason,
             tool_recommendations=tool_recs,
             telemetry=coordinator.fail_open_stats() if hasattr(coordinator, "fail_open_stats") else {},
@@ -960,8 +960,8 @@ class DetectMixin(DetectStepsMixin):
         if owns_run:
             try:
                 from harness import evidence_ledger
-                effort_ledger = self.effort_budget.ledger
-                accounting = self.effort_budget.accounting()
+                effort_ledger = inference.budget.ledger
+                accounting = inference.budget.accounting()
                 degraded = current_ollama_breaker("ollama").is_open
                 evidence_ledger.emit(
                     evidence_ledger.EventType.RUN_SUMMARY,
