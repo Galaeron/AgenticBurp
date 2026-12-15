@@ -188,8 +188,9 @@ class ConfirmationCacheWiringCallerTests(_EngagementCallerBase, unittest.TestCas
                           same_case.control_artifact_ids), ("art-b", "art-a", ("art-c",)))
         self.assertEqual((other_case.baseline_artifact_id, other_case.attack_artifact_id,
                           other_case.control_artifact_ids), ("", "", ()))
-        # E4: another case's copy keeps the status but is no confirmation of its own.
-        self.assertEqual(other_case.status, "confirmed")
+        # E4: another case's copy is no confirmation of its own; batch H: its
+        # confirmed status reads inconclusive with the flag (they never disagree).
+        self.assertEqual(other_case.status, "inconclusive")
         self.assertFalse(other_case.confirmed)
 
 

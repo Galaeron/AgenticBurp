@@ -156,6 +156,39 @@ class IdentityCompareTests(unittest.TestCase):
                              verdict)
 
 
+class ConfirmFindingTests(unittest.TestCase):
+    """Slice 2: one writer sets a finding's confirmed flag with its proof."""
+
+    def _finding(self):
+        from harness.models import Finding
+        return Finding(vulnerability_class="sql injection", confidence=0.4, summary="s",
+                       evidence="e", suggested_test="t", basis="derived")
+
+    def test_confirming_proof_sets_the_flag_leg_and_case_together(self):
+        from harness.confirmation_gate import confirm_finding
+        from harness.evidence import ProofRecord, TestCaseRef
+        case = TestCaseRef.make(run_id="r", request_template_id="/a", check_id="sqli")
+        proof = ProofRecord.from_validation_result(case=case, validator="sqlmap",
+                                                   status="confirmed", confirmed=True)
+        for target in (self._finding(), {"vulnerability_class": "sql injection"}):
+            confirm_finding(target, proof, leg="sqlmap")
+            get = target.get if isinstance(target, dict) else lambda k: getattr(target, k)
+            self.assertEqual((get("confirmed"), get("confirmed_by_leg"), get("proof_id"),
+                              get("case_id")), (True, "sqlmap", proof.proof_id, case.case_id))
+
+    def test_control_a_non_confirming_proof_is_refused(self):
+        from harness.confirmation_gate import confirm_finding
+        from harness.evidence import ProofRecord, TestCaseRef
+        case = TestCaseRef.make(run_id="r", request_template_id="/a", check_id="sqli")
+        proof = ProofRecord.from_validation_result(case=case, validator="sqlmap",
+                                                   status="skipped", confirmed=False)
+        finding = self._finding()
+        with self.assertRaises(ValueError):
+            confirm_finding(finding, proof, leg="sqlmap")
+        self.assertFalse(finding.confirmed)
+        self.assertEqual(finding.proof_id, "")
+
+
 class ToolReportedLifecycleTests(unittest.TestCase):
     """D6: a tool-reported confirmation (sqlmap's unreproduced injection) read
     CONFIRMED in the findings API lifecycle_state and the report's Lifecycle line,
