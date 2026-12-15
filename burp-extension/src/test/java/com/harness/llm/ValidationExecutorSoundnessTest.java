@@ -413,6 +413,20 @@ final class ValidationExecutorSoundnessTest {
         assertEquals("0", o.followup_age);
     }
 
+    @Test
+    @DisplayName("Item 12: the header-injection arm posts the probe's marker header and judges nothing")
+    void headerInjectionArmPostsTheMarker() throws Exception {
+        Run run = execute("header_injection_validation", request("GET", "/go", "", Map.of(), Map.of("url", "/home")),
+                Reply.of(302, ""), r -> new Reply(302, "", headers("X-Harness-Crlf-Test", "injected-12345")));
+        assertNull(run.submission(), "no Java verdict is submitted");
+        assertEquals(1, run.sent().size(), describe(run));
+        var o = run.observation().header_injection;
+        assertEquals("url", o.parameter);
+        assertFalse(o.baseline_has_marker);
+        assertTrue(o.response_received);
+        assertEquals("injected-12345", o.response_marker_value);
+    }
+
     private static String describe(Run run) {
         return run.sent().stream().map(r -> r.method() + " " + r.path()).toList().toString();
     }

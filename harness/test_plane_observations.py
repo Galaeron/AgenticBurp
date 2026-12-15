@@ -169,6 +169,24 @@ class CachePoisoningJudgeTests(unittest.TestCase):
         self.assertTrue(judge_unkeyed_header("m", True, False).vulnerable)   # reflected only
 
 
+class HeaderInjectionJudgeTests(unittest.TestCase):
+    """HeaderInjectionLogic's rules the Python judge lacked, ported."""
+
+    def judge(self, baseline=False, value=None):
+        from harness.validators.header_injection_validator import judge_header_probe
+        return judge_header_probe("next", "X-Probe", "injected", baseline, value)
+
+    def test_a_baseline_marker_proves_nothing(self):
+        result = self.judge(baseline=True, value="injected")
+        self.assertFalse(result.vulnerable)
+        self.assertFalse(result.checked)
+
+    def test_the_injected_value_is_compared_trimmed(self):
+        self.assertTrue(self.judge(value=" injected ").vulnerable)
+        self.assertFalse(self.judge(value="injected-other").vulnerable)  # control
+        self.assertFalse(self.judge(value=None).vulnerable)               # control
+
+
 class ObservationRouteTests(unittest.TestCase):
     def setUp(self):
         from harness.test_pairing_contract import PairingCallerTests
@@ -288,6 +306,27 @@ class ObservationRouteTests(unittest.TestCase):
     def test_no_marker_is_inconclusive(self):
         reply = self._run("cache-3", self.CACHE, "Web Cache Poisoning", web_cache_poisoning={"marker": ""})
         self.assertEqual(reply.json()["status"], "inconclusive")
+
+    # -- header_injection_validation ---------------------------------------------
+    HDR = "header_injection_validation"
+
+    def _hdr(self, plan_id, **obs):
+        return self._run(plan_id, self.HDR, "Header Injection", header_injection={
+            "parameter": "next", "marker_header": "X-Harness-Crlf-Test", "marker_value": "injected-12345",
+            "response_received": True, **obs})
+
+    def test_an_injected_header_is_recorded_as_supported_evidence(self):
+        body = self._hdr("hdr-1", response_marker_value="injected-12345").json()
+        self.assertEqual((body["status"], body["confirmed"]), ("supported", False))
+        self.assertEqual(_runs("hdr-1"), [("supported", 0)])
+
+    def test_no_injected_header_is_rejected(self):
+        self.assertEqual(self._hdr("hdr-2").json()["status"], "rejected")
+
+    def test_a_baseline_marker_is_invalid_and_no_response_inconclusive(self):
+        self.assertEqual(self._hdr("hdr-3", baseline_has_marker=True,
+                                   response_marker_value="injected-12345").json()["status"], "invalid")
+        self.assertEqual(self._hdr("hdr-4", response_received=False).json()["status"], "inconclusive")
 
     def test_a_replayed_observation_is_refused(self):
         store.persist_retry_plan(_plan("csp-5", self.CSP, "Clickjacking"))
