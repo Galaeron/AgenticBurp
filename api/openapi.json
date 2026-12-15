@@ -1851,6 +1851,16 @@
             "maxLength": 128,
             "title": "Source Exchange Hash",
             "type": "string"
+          },
+          "web_cache_poisoning": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WebCachePoisoningObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "title": "PlaneObservationSubmission",
@@ -2980,6 +2990,51 @@
           "plan_id"
         ],
         "title": "ValidationResultAck",
+        "type": "object"
+      },
+      "WebCachePoisoningObservation": {
+        "description": "web_cache_poisoning_detection: an X-Forwarded-Host probe carrying `marker`,\nthen a clean follow-up. Reflection is in the body or the Location header.",
+        "properties": {
+          "followup_age": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Followup Age"
+          },
+          "followup_cache_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Followup Cache Status"
+          },
+          "followup_reflected": {
+            "default": false,
+            "title": "Followup Reflected",
+            "type": "boolean"
+          },
+          "marker": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Marker",
+            "type": "string"
+          },
+          "probe_reflected": {
+            "default": false,
+            "title": "Probe Reflected",
+            "type": "boolean"
+          }
+        },
+        "title": "WebCachePoisoningObservation",
         "type": "object"
       },
       "_CoordinatorToggles": {

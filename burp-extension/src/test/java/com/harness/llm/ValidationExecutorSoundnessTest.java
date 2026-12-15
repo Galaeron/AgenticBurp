@@ -395,6 +395,24 @@ final class ValidationExecutorSoundnessTest {
         assertTrue(o.request_carries_credentials);
     }
 
+    @Test
+    @DisplayName("Item 12: the cache-poisoning arm posts both reflections and the follow-up's cache headers")
+    void cachePoisoningArmPostsWhatItObserved() throws Exception {
+        Run run = execute("web_cache_poisoning_detection", request("GET", "/home", "", Map.of()),
+                Reply.of(200, "<html></html>"),
+                r -> headerOf(r, "X-Forwarded-Host") != null
+                        ? Reply.of(200, "<a href=\"https://harness-cache-probe.example/\">")
+                        : new Reply(200, "<html>clean</html>", headers("X-Cache", "MISS", "Age", "0")));
+        assertNull(run.submission(), "no Java verdict is submitted");
+        assertEquals(2, run.sent().size(), describe(run));
+        var o = run.observation().web_cache_poisoning;
+        assertEquals("harness-cache-probe.example", o.marker);
+        assertTrue(o.probe_reflected);
+        assertFalse(o.followup_reflected);
+        assertEquals("MISS", o.followup_cache_status);
+        assertEquals("0", o.followup_age);
+    }
+
     private static String describe(Run run) {
         return run.sent().stream().map(r -> r.method() + " " + r.path()).toList().toString();
     }

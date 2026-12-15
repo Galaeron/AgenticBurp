@@ -52,6 +52,16 @@ class CryptoTransportObservation(BaseModel):
     request_carries_credentials: bool = False
 
 
+class WebCachePoisoningObservation(BaseModel):
+    """web_cache_poisoning_detection: an X-Forwarded-Host probe carrying `marker`,
+    then a clean follow-up. Reflection is in the body or the Location header."""
+    marker: str = Field(default="", max_length=200)
+    probe_reflected: bool = False
+    followup_reflected: bool = False
+    followup_cache_status: Optional[str] = None
+    followup_age: Optional[str] = None
+
+
 class PlaneObservationSubmission(BaseModel):
     """POST /test-plans/{plan_id}/observations: what one Burp-plane run of the
     plan observed. `dispatch_nonce`, `executor` and `source_exchange_hash` are
@@ -62,6 +72,7 @@ class PlaneObservationSubmission(BaseModel):
     csp_clickjacking: Optional[CspClickjackingObservation] = None
     info_disclosure: Optional[InfoDisclosureObservation] = None
     crypto_transport: Optional[CryptoTransportObservation] = None
+    web_cache_poisoning: Optional[WebCachePoisoningObservation] = None
 
 
 @dataclass(frozen=True)
@@ -135,11 +146,27 @@ def _judge_crypto_transport(obs: CryptoTransportObservation, plan: dict, can_con
     return _from_result(judge_transport(tests, plan.get("finding_class") or ""), can_confirm)
 
 
+def _judge_cache_poisoning(obs: WebCachePoisoningObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    from harness.validators.web_cache_poisoning_validator import judge_unkeyed_header
+    if not obs.marker.strip():
+        return PlaneVerdict("inconclusive", 0.0, "No probe marker was observed for the cache-poisoning check.", "")
+    test = judge_unkeyed_header(obs.marker, obs.probe_reflected, obs.followup_reflected,
+                                obs.followup_cache_status, obs.followup_age)
+    if not test.vulnerable:
+        return PlaneVerdict("rejected", 0.1, f"No unkeyed-input cache poisoning primitive observed: {test.detail}", "")
+    # The validator never confirms this class (no second-client retrieval proof):
+    # a primitive is a candidate, recorded as supported evidence.
+    return PlaneVerdict("supported", 0.4,
+                        f"Web cache poisoning CANDIDATE (not confirmed): {test.test_name}: {test.detail}",
+                        f"{test.evidence} ({test.severity})")
+
+
 # capability -> (body field, judge(observation, plan row, can_confirm)).
 _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "csp_clickjacking_validation": ("csp_clickjacking", _judge_csp),
     "info_disclosure_scan": ("info_disclosure", _judge_info_disclosure),
     "crypto_transport_validation": ("crypto_transport", _judge_crypto_transport),
+    "web_cache_poisoning_detection": ("web_cache_poisoning", _judge_cache_poisoning),
 }
 
 # The body field each migrated capability posts (and the Java arm fills).

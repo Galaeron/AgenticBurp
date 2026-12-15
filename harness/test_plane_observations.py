@@ -150,6 +150,25 @@ class TransportCheckTests(unittest.TestCase):
         self.assertNotIn("Cookie Attributes", verdict(hardened + "\n" + hardened.replace("a=1", "c=3")))
 
 
+class CachePoisoningJudgeTests(unittest.TestCase):
+    """WebCachePoisoningLogic's rules the Python judge lacked, ported."""
+
+    def test_a_cache_hit_indicator_makes_persistence_critical(self):
+        from harness.validators.web_cache_poisoning_validator import judge_unkeyed_header, looks_cached
+        self.assertTrue(looks_cached("HIT", None))
+        self.assertTrue(looks_cached(None, "12"))
+        self.assertFalse(looks_cached("MISS", "0"))
+        self.assertFalse(looks_cached(None, "soon"))
+        self.assertEqual(judge_unkeyed_header("m", True, True, "HIT", None).severity, "critical")
+        self.assertEqual(judge_unkeyed_header("m", True, True, "MISS", None).severity, "high")
+
+    def test_persistence_counts_without_probe_reflection(self):
+        from harness.validators.web_cache_poisoning_validator import judge_unkeyed_header
+        self.assertTrue(judge_unkeyed_header("m", False, True).vulnerable)
+        self.assertFalse(judge_unkeyed_header("m", False, False).vulnerable)  # control
+        self.assertTrue(judge_unkeyed_header("m", True, False).vulnerable)   # reflected only
+
+
 class ObservationRouteTests(unittest.TestCase):
     def setUp(self):
         from harness.test_pairing_contract import PairingCallerTests
@@ -248,6 +267,27 @@ class ObservationRouteTests(unittest.TestCase):
         body = self._crypto("crypto-3", scheme="https", strict_transport_security="max-age=31536000",
                             set_cookies=["s=1; HttpOnly; SameSite=Strict"]).json()
         self.assertEqual(body["status"], "supported")  # control: one gap is enough
+
+    # -- web_cache_poisoning_detection --------------------------------------------
+    CACHE = "web_cache_poisoning_detection"
+
+    def _cache(self, plan_id, **obs):
+        return self._run(plan_id, self.CACHE, "Web Cache Poisoning",
+                         web_cache_poisoning={"marker": "harness-cache-probe.example", **obs})
+
+    def test_a_persisted_marker_is_a_supported_candidate(self):
+        body = self._cache("cache-1", probe_reflected=True, followup_reflected=True,
+                           followup_cache_status="HIT").json()
+        self.assertEqual((body["status"], body["confirmed"]), ("supported", False))
+        self.assertIn("cache-served", body["summary"])
+        self.assertEqual(_runs("cache-1"), [("supported", 0)])
+
+    def test_no_reflection_is_rejected(self):
+        self.assertEqual(self._cache("cache-2").json()["status"], "rejected")
+
+    def test_no_marker_is_inconclusive(self):
+        reply = self._run("cache-3", self.CACHE, "Web Cache Poisoning", web_cache_poisoning={"marker": ""})
+        self.assertEqual(reply.json()["status"], "inconclusive")
 
     def test_a_replayed_observation_is_refused(self):
         store.persist_retry_plan(_plan("csp-5", self.CSP, "Clickjacking"))

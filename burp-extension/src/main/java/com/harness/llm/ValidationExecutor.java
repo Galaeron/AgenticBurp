@@ -19,7 +19,6 @@ import com.harness.llm.logic.OAuthFlowLogic;
 import com.harness.llm.logic.RequestSmugglingLogic;
 import com.harness.llm.logic.SqlInjectionLogic;
 import com.harness.llm.logic.SubdomainTakeoverLogic;
-import com.harness.llm.logic.WebCachePoisoningLogic;
 import com.harness.llm.logic.WebsocketCswshLogic;
 import com.harness.llm.logic.ExchangeFingerprint;
 import com.harness.llm.logic.FileUploadLogic;
@@ -44,6 +43,7 @@ import com.harness.llm.model.AnalysisModels.TestPlan;
 import com.harness.llm.model.AnalysisModels.ValidationSubmission;
 import com.harness.llm.model.AnalysisModels.CryptoTransportObservation;
 import com.harness.llm.model.AnalysisModels.CspClickjackingObservation;
+import com.harness.llm.model.AnalysisModels.WebCachePoisoningObservation;
 import com.harness.llm.model.AnalysisModels.InfoDisclosureObservation;
 import com.harness.llm.model.AnalysisModels.ObservationSubmission;
 import com.harness.llm.model.AnalysisModels.ObservationVerdict;
@@ -1269,14 +1269,23 @@ public final class ValidationExecutor {
     }
 
     // web_cache_poisoning_detection -- send an unkeyed-header (X-Forwarded-Host)
-    // probe, then a CLEAN follow-up, and check whether the attacker marker was
-    // cached and served back. See WebCachePoisoningLogic.
+    // probe, then a CLEAN follow-up, and post whether the marker was reflected
+    // in each and the follow-up's cache headers; the harness judges (item 12).
     private static final String CACHE_POISON_HOST = "harness-cache-probe.example";
+
+    private static boolean reflectsMarker(HttpRequestResponse rr) {
+        var resp = rr == null ? null : rr.response();
+        if (resp == null) return false;
+        String body = resp.bodyToString();
+        if (body != null && body.contains(CACHE_POISON_HOST)) return true;
+        String loc = resp.headerValue("Location");
+        return loc != null && loc.contains(CACHE_POISON_HOST);
+    }
 
     private void webCachePoisoning(TestPlan plan, HttpRequestResponse source) {
         HttpRequest req = source.request();
         // 1) poison attempt with an unkeyed header.
-        send(plan, req.withUpdatedHeader("X-Forwarded-Host", CACHE_POISON_HOST));
+        var probe = send(plan, req.withUpdatedHeader("X-Forwarded-Host", CACHE_POISON_HOST));
         // 2) clean follow-up (does NOT carry the header) -- did the marker persist?
         var rr = send(plan, req);
         var resp = rr.response();
@@ -1284,18 +1293,18 @@ public final class ValidationExecutor {
             statusFor(plan, source, "inconclusive", 0, false, "No response was received for the cache-poisoning follow-up.", "");
             return;
         }
-        String body = resp.bodyToString();
-        boolean reflects = body != null && body.contains(CACHE_POISON_HOST);
-        if (!reflects) {
-            String loc = resp.headerValue("Location");
-            reflects = loc != null && loc.contains(CACHE_POISON_HOST);
-        }
+        WebCachePoisoningObservation o = new WebCachePoisoningObservation();
+        o.marker = CACHE_POISON_HOST;
+        o.probe_reflected = reflectsMarker(probe);
+        o.followup_reflected = reflectsMarker(rr);
         String cacheStatus = resp.headerValue("X-Cache");
         if (cacheStatus == null) cacheStatus = resp.headerValue("CF-Cache-Status");
-        String age = resp.headerValue("Age");
-        WebCachePoisoningLogic.Evidence ev = WebCachePoisoningLogic.evaluate(
-                CACHE_POISON_HOST, reflects, false, cacheStatus, age);
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        if (cacheStatus == null) cacheStatus = resp.headerValue("X-Cache-Status");
+        o.followup_cache_status = cacheStatus;
+        o.followup_age = resp.headerValue("Age");
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.web_cache_poisoning = o;
+        observe(plan, source, obs);
     }
 
     // websocket_cswsh_validation -- replay a WebSocket handshake with a foreign
