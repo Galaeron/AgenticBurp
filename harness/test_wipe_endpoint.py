@@ -23,13 +23,13 @@ every test gets its own freshly-generated ephemeral mutation token and a
 freshly-initialized _WIPE_ENDPOINT_ENABLED (read from the committed
 config.yaml default, i.e. False, on every reload).
 """
-import importlib
 import tempfile
 import unittest
 from pathlib import Path
 
 from harness import store
 from harness.models import HttpExchange, Finding
+from harness.testing_fixtures.server_app import make_app, server_of
 
 
 class WipeEndpointTests(unittest.TestCase):
@@ -44,9 +44,8 @@ class WipeEndpointTests(unittest.TestCase):
         # the test DB is in place, and a fresh reload per test avoids state
         # (including both the token and _WIPE_ENDPOINT_ENABLED) bleeding
         # across tests.
-        import harness.server as server_module
-        importlib.reload(server_module)
-        self.server = server_module
+        srv = server_of(make_app())
+        self.server = srv
 
         self.assertIsNone(self.server._BEARER_TOKEN,
                           "test env must have no operator auth_token/HARNESS_BEARER_TOKEN set")
@@ -63,7 +62,7 @@ class WipeEndpointTests(unittest.TestCase):
         self._original_wipe_enabled = self.server._WIPE_ENDPOINT_ENABLED
 
         from fastapi.testclient import TestClient
-        self.client = TestClient(server_module.app, base_url="http://localhost")
+        self.client = TestClient(srv.app, base_url="http://localhost")
 
     def tearDown(self):
         self.server._WIPE_ENDPOINT_ENABLED = self._original_wipe_enabled

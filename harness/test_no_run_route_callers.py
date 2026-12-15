@@ -32,6 +32,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from harness import global_throttle, safety_gate, server_admission, store
+from harness.testing_fixtures.server_app import app_server
 
 _IN_SCOPE = "127.0.0.1"
 _OUTSIDE = "127.0.0.2"
@@ -103,7 +104,7 @@ class _RouteFixture(unittest.TestCase):
     """The real server module, scoped to 127.0.0.1, with an isolated store."""
 
     def setUp(self):
-        import harness.server as server
+        server = app_server(self)
         from fastapi.testclient import TestClient
         self.server = server
         self._tmp = tempfile.mkdtemp(prefix="rvg_routes_")
@@ -174,10 +175,12 @@ class SettingsStrictBooleanTests(_RouteFixture):
         # the checks above would report.
         import asyncio
         self.arm(False)
-        toggles = self.server._ValidatorToggles.model_construct(
+        from harness.server_routes_admin import SettingsRequest, _ValidatorToggles
+        from harness.testing_fixtures.server_app import endpoint
+        toggles = _ValidatorToggles.model_construct(
             _fields_set={"active_enabled"}, active_enabled="false")
-        request = self.server.SettingsRequest.model_construct(validators=toggles)
-        asyncio.run(self.server.update_settings(
+        request = SettingsRequest.model_construct(validators=toggles)
+        asyncio.run(endpoint(self.server.app, "update_settings")(
             request, authorization=f"Bearer {self.server._mutation_token()}"))
         self.assertTrue(self._active())
 

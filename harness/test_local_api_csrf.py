@@ -28,6 +28,7 @@ import unittest
 from pathlib import Path
 
 from harness import store
+from harness.testing_fixtures.server_app import make_app, server_of
 
 
 class LocalApiCsrfDefenseTests(unittest.TestCase):
@@ -42,10 +43,8 @@ class LocalApiCsrfDefenseTests(unittest.TestCase):
         # generation) must not happen before the test DB is in place, and a
         # fresh reload per test avoids state (including the token) bleeding
         # across tests.
-        import importlib
-        import harness.server as server_module
-        importlib.reload(server_module)
-        self.server = server_module
+        srv = server_of(make_app())
+        self.server = srv
 
         # This whole test class exercises the ephemeral-generation branch,
         # not the pre-existing operator-configured-token branch (that one is
@@ -58,7 +57,7 @@ class LocalApiCsrfDefenseTests(unittest.TestCase):
         self.assertTrue(self.token, "an ephemeral token must always be generated when no operator token is set")
 
         from fastapi.testclient import TestClient
-        self.client = TestClient(server_module.app, base_url="http://localhost")
+        self.client = TestClient(srv.app, base_url="http://localhost")
 
     def tearDown(self):
         store._DB_PATH = self._original_db_path

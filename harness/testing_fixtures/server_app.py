@@ -45,3 +45,13 @@ def auth_client(app, *, authorized: bool = True, **kwargs):
         headers.setdefault("Authorization", f"Bearer {server_of(app)._mutation_token()}")
     kwargs.setdefault("base_url", "http://localhost")
     return TestClient(app, headers=headers, **kwargs)
+
+
+def app_server(test, **kwargs):
+    """The HarnessServer of `test`'s own app, built by make_app(**kwargs) on first
+    use and kept for the rest of the test (on the class, from setUpClass)."""
+    srv = getattr(test, "_fixture_harness_server", None)
+    if srv is None:
+        srv = server_of(make_app(**kwargs))
+        test._fixture_harness_server = srv
+    return srv

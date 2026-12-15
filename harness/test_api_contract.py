@@ -34,7 +34,7 @@ class CommittedContractTests(unittest.TestCase):
 
     def test_negative_control_a_changed_app_is_reported_stale(self):
         from harness import server
-        routers = tuple(m for m in server.ROUTER_MODULES if not m.__name__.endswith("_data"))
+        routers = tuple(m for m in server.router_modules() if not m.__name__.endswith("_data"))
         app = server.create_app(publish_token=lambda token: False, routers=routers)
         committed = api_contract.CONTRACT_PATH.read_text(encoding="utf-8")
         generated = api_contract.render(api_contract.build_openapi(app))

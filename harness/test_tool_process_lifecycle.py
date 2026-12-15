@@ -34,6 +34,7 @@ from harness.models import Finding, HttpExchange
 from harness.run_context import CancelToken, RunContext
 from harness.validators.sqlmap import SqlmapValidator
 from harness.testing_fixtures.fake_run import enclosed_case
+from harness.testing_fixtures.server_app import make_app, server_of
 
 # Refactor item 4: an active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['x', 'shop.test', 'localhost'])
@@ -405,10 +406,8 @@ class JobCancelLifecycleTests(_ToolFixture, unittest.TestCase):
         self._jobdir = tempfile.TemporaryDirectory()
         self._orig_db = store._DB_PATH
         store._DB_PATH = Path(self._jobdir.name) / "state.db"
-        import importlib
-        import harness.server as server_module
-        importlib.reload(server_module)
-        self.server = server_module
+        srv = server_of(make_app())
+        self.server = srv
         self.server.config["runs"] = {"output_dir": self._jobdir.name,
                                       "cache_namespace": "i05c-isolated"}
         self.server.orchestrator.allowed_hosts = ["shop.test"]
@@ -421,8 +420,8 @@ class JobCancelLifecycleTests(_ToolFixture, unittest.TestCase):
         from fastapi.testclient import TestClient
         # One event loop for every request: outside the context manager each request
         # runs on its own loop, whose teardown cancels the job's background task.
-        self.client = TestClient(server_module.app, base_url="http://localhost",
-                                 headers={"Authorization": f"Bearer {server_module._mutation_token()}"})
+        self.client = TestClient(srv.app, base_url="http://localhost",
+                                 headers={"Authorization": f"Bearer {srv._mutation_token()}"})
         self.client.__enter__()
 
     def tearDown(self):

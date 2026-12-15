@@ -185,19 +185,20 @@ class InvestigateRouteForwardsDeclarationsTests(unittest.TestCase):
 
     def test_journal_key_changes_only_when_a_list_is_declared(self):
         from harness.coverage_tracker import resume_context_key
+        from harness.server_routes_investigate import InvestigateRequest
         server, config = self.server, self.server.config
-        bare = server.InvestigateRequest(base_url="https://captured.example/app")
+        bare = InvestigateRequest(base_url="https://captured.example/app")
         # The key as it was computed before the declaration fields existed.
         limits = bare.model_dump(exclude={"base_url", "roles", "seed_exchanges", "resume_job_id",
                                           "protected_paths", "owners", "use_saved_declarations"})
         inputs = json.dumps([bare.base_url, [], [], limits], sort_keys=True, default=str)
         before = f"{resume_context_key(config)}:{hashlib.sha256(inputs.encode()).hexdigest()[:16]}"
-        empty = server.InvestigateRequest(base_url=bare.base_url, protected_paths=[], owners=[])
+        empty = InvestigateRequest(base_url=bare.base_url, protected_paths=[], owners=[])
         self.assertEqual(server._journal_context_key(config, bare), before)
         self.assertEqual(server._journal_context_key(config, empty), before)
         for declared in (dict(protected_paths=["/admin/**"]), dict(owners=_OWNERS)):
             with self.subTest(declared=declared):
-                request = server.InvestigateRequest(base_url=bare.base_url, **declared)
+                request = InvestigateRequest(base_url=bare.base_url, **declared)
                 self.assertNotEqual(server._journal_context_key(config, request), before)
 
 

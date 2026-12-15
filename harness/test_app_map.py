@@ -39,6 +39,7 @@ from harness.orchestrator import Orchestrator
 from harness.principals import OwnershipFact, object_reference
 from harness.test_cross_request_prior_context import _IsolatedStateCase
 from harness.test_smoke_detection import _test_config
+from harness.testing_fixtures.server_app import app_server
 
 _TOKENS = {"tok-alice": "alice", "tok-bob": "bob", "tok-root": "root"}
 _ROLES = {"alice": "user", "bob": "user", "root": "admin"}
@@ -222,7 +223,7 @@ class AppMapCallerTests(_IsolatedStateCase, unittest.TestCase):
 
     def _client(self):
         from fastapi.testclient import TestClient
-        import harness.server as server
+        server = app_server(self)
         return TestClient(server.app, base_url="http://localhost",
                           headers={"Authorization": f"Bearer {server._mutation_token()}"})
 
@@ -233,7 +234,7 @@ class AppMapCallerTests(_IsolatedStateCase, unittest.TestCase):
 
     def _seed_asm(self):
         import time
-        import harness.server as server
+        server = app_server(self)
         server._job_store().create({
             "job_id": "job-map-1", "host": self.app.host, "base_url": self.app.base,
             "status": "done", "started_at": time.time(), "finished_at": time.time(),

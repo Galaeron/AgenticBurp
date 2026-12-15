@@ -1,11 +1,11 @@
 """Tests for the expanded knowledge retrieval (gap 3: Memory Retriever)."""
-import tempfile
 import unittest
-from pathlib import Path
 
 from harness import store
 from harness import knowledge
 from harness.models import HttpExchange
+from harness.testing_fixtures.fake_store import temp_store
+from harness.testing_fixtures.server_app import make_app, server_of
 
 
 def _ex(url="https://shop.test/rest/products/search?q=1", body=""):
@@ -15,13 +15,8 @@ def _ex(url="https://shop.test/rest/products/search?q=1", body=""):
 
 class KnowledgeRagTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.orig = store._DB_PATH
-        store._DB_PATH = Path(self.tmp.name) / "t.db"
+        self.db = temp_store(self)
 
-    def tearDown(self):
-        store._DB_PATH = self.orig
-        self.tmp.cleanup()
 
     def test_builtin_corpus_still_works(self):
         # sqli agent on a search endpoint should still retrieve the sqli note.
@@ -58,26 +53,21 @@ class KnowledgeRagTests(unittest.TestCase):
 
     def test_no_store_degrades_gracefully(self):
         # even if the store path is broken, retrieve falls back to the corpus.
-        store._DB_PATH = Path(self.tmp.name) / "nonexistent" / "x.db"
+        store._DB_PATH = self.db.parent / "nonexistent" / "x.db"
         out = knowledge.retrieve("sqli", _ex())
         self.assertIsInstance(out, str)  # no crash
 
 
 class KnowledgeEndpointTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.orig = store._DB_PATH
-        store._DB_PATH = Path(self.tmp.name) / "t.db"
-        import harness.server as server_module
+        self.db = temp_store(self)
+        srv = server_of(make_app())
         from fastapi.testclient import TestClient
         # RB-1: state-changing routes require the bearer token even from
         # loopback; attach the (ephemeral, in this test env) token.
-        self.client = TestClient(server_module.app, base_url="http://localhost",
-                                 headers={"Authorization": f"Bearer {server_module._mutation_token()}"})
+        self.client = TestClient(srv.app, base_url="http://localhost",
+                                 headers={"Authorization": f"Bearer {srv._mutation_token()}"})
 
-    def tearDown(self):
-        store._DB_PATH = self.orig
-        self.tmp.cleanup()
 
     def test_add_and_list(self):
         r = self.client.post("/knowledge", json={"note": "always check /actuator", "tags": ["misconfig"]})

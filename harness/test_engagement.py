@@ -4,6 +4,7 @@ import unittest
 from harness import engagement
 from harness.engagement import EngagementState, SurfaceEndpoint, normalize_path, template_from_exchange
 from harness.models import HttpExchange
+from harness.testing_fixtures.server_app import make_app, server_of
 
 
 class NormalizeTests(unittest.TestCase):
@@ -272,9 +273,9 @@ class StoreAndEndpointTests(unittest.TestCase):
         self.assertIsNone(self.store.load_engagement("nope.test"))
 
     def test_engagement_endpoint(self):
-        import harness.server as server_module
+        srv = server_of(make_app())
         from fastapi.testclient import TestClient
-        client = TestClient(server_module.app, base_url="http://localhost")
+        client = TestClient(srv.app, base_url="http://localhost")
         st = EngagementState(host="shop.test")
         st.ingest_role_crawl({"endpoints": [
             {"method": "GET", "path": "/rest/admin", "by_role": {"anonymous": 200},
@@ -282,7 +283,7 @@ class StoreAndEndpointTests(unittest.TestCase):
         self.store.save_engagement("shop.test", st.to_dict())
         self.assertEqual(client.get("/engagement/shop.test").status_code, 401)
         resp = client.get("/engagement/shop.test", headers={
-            "Authorization": f"Bearer {server_module._mutation_token()}"})
+            "Authorization": f"Bearer {srv._mutation_token()}"})
         self.assertEqual(resp.status_code, 200)
         body = resp.json()
         self.assertTrue(body["worklist"])

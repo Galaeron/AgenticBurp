@@ -7,13 +7,16 @@ import subprocess
 import sys
 import time
 import unittest
+import uuid
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from harness import store
+from harness import run_manifest, store
 from harness.job_status import JobStatusStore
+from harness.server_routes_investigate import InvestigateRequest
 from harness.test_pairing_contract import PairingCallerTests
+from harness.testing_fixtures.server_app import endpoint
 
 
 class DurableJobCallerTests(unittest.TestCase):
@@ -38,7 +41,7 @@ class DurableJobCallerTests(unittest.TestCase):
             guard = patch(target, side_effect=AssertionError('no target or provider I/O'))
             guard.start()
             self.addCleanup(guard.stop)
-        git = patch.object(self.server._run_manifest, '_git_state', return_value=(None, None))
+        git = patch.object(run_manifest, '_git_state', return_value=(None, None))
         git.start()
         self.addCleanup(git.stop)
         self.calls = 0
@@ -161,7 +164,7 @@ class DurableJobCallerTests(unittest.TestCase):
         completed = self.poll(job_id, 'done')
         artifact = Path(completed['manifest_path'])
         original = artifact.read_bytes()
-        with patch.object(self.server._uuid, 'uuid4', return_value=SimpleNamespace(hex=job_id)):
+        with patch.object(uuid, 'uuid4', return_value=SimpleNamespace(hex=job_id)):
             denied = self.client.post('/engagement/captured.example/investigate',
                                      json={'base_url': 'https://captured.example/ordinary'})
         self.assertEqual(denied.status_code, 503)
@@ -237,7 +240,7 @@ finally: fixture.doCleanups()
         self.assertEqual(self.client.get(ref).status_code, 503)
 
     def test_manifest_initialization_failure_releases_admission_without_work(self):
-        with patch.object(self.server._run_manifest.RunManifest, 'start', side_effect=OSError('synthetic')):
+        with patch.object(run_manifest.RunManifest, 'start', side_effect=OSError('synthetic')):
             denied = self.client.post('/engagement/captured.example/investigate',
                                      json={'base_url': 'https://captured.example/ordinary'})
         self.assertEqual(denied.status_code, 503)
@@ -251,8 +254,8 @@ finally: fixture.doCleanups()
 
     def test_manifest_terminal_failure_is_visible_without_task_exception_detail(self):
         async def caller():
-            started = await self.server.engagement_investigate('captured.example',
-                self.server.InvestigateRequest(base_url='https://captured.example'),
+            started = await endpoint(self.server.app, 'engagement_investigate')('captured.example',
+                InvestigateRequest(base_url='https://captured.example'),
                 authorization=self.fixture.auth['Authorization'])
             job_id = started['job_id']
             task = self.server._INVESTIGATE_JOBS[job_id]['task']
@@ -261,7 +264,7 @@ finally: fixture.doCleanups()
             self.assertEqual(job['status'], 'done')
             self.assertIn('manifest persistence failed', job['delivery_error'])
             self.assertNotIn('ARBITRARY_MANIFEST_SECRET_SENTINEL', json.dumps(job))
-        with patch.object(self.server._run_manifest.RunManifest, 'finish',
+        with patch.object(run_manifest.RunManifest, 'finish',
                           side_effect=OSError('ARBITRARY_MANIFEST_SECRET_SENTINEL')):
             asyncio.run(caller())
         self.assertEqual(self.calls, 1)
@@ -468,12 +471,12 @@ started_at=time.time(),manifest_path=sys.argv[2],result=None))
 
     def test_cancel_before_coroutine_first_step_is_terminal(self):
         async def caller():
-            started = await self.server.engagement_investigate('captured.example',
-                self.server.InvestigateRequest(base_url='https://captured.example'),
+            started = await endpoint(self.server.app, 'engagement_investigate')('captured.example',
+                InvestigateRequest(base_url='https://captured.example'),
                 authorization=self.fixture.auth['Authorization'])
             job_id = started['job_id']
             task = self.server._INVESTIGATE_JOBS[job_id]['task']
-            await self.server.engagement_investigate_cancel('captured.example', job_id,
+            await endpoint(self.server.app, 'engagement_investigate_cancel')('captured.example', job_id,
                 authorization=self.fixture.auth['Authorization'])
             try:
                 await task

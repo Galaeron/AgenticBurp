@@ -5,22 +5,17 @@ HarnessServer (refactor item 8), never the server module.
 
 Caller level: one route of each router answers through harness.server.app, and an
 active route is refused (403) by the shared admission before its handler runs.
-Structure: every route of each router is on the app; the endpoint and request-model
-names stay readable on harness.server, and a router name that would shadow one of
-server's own fails the import; every name a test patches on harness.server is
-a HarnessServer name (or defined in server.py) and read by the routers as
-srv.<name>, so the patch reaches the route.
-A reload of harness.server drops the default app; the names resolve on the next one.
+Structure: every route of each router is on the app; every name a test patches on
+a HarnessServer (or harness.server) is a HarnessServer name (or defined in server.py)
+and read by the routers as srv.<name>, so the patch reaches the route.
 Negative controls: with admission opened the same request reaches the handler; a
-router that reads a patched name as its own global is reported; a shadowing name
-raises.
+router that reads a patched name as its own global is reported.
 
 Passive: a temporary store, active mode off; nothing sends target traffic.
 """
 from __future__ import annotations
 
 import ast
-import importlib
 import re
 import shutil
 import symtable
@@ -33,10 +28,10 @@ from unittest.mock import Mock, patch
 from fastapi import HTTPException
 from fastapi.routing import APIRoute
 from fastapi.testclient import TestClient
-from pydantic import BaseModel
 
 from harness import server_admission, store
 from harness.test_orchestrator_split_guard import files_with_tests
+from harness.testing_fixtures.server_app import app_server
 
 HARNESS = Path(__file__).resolve().parent
 _HOST = "captured.example"
@@ -46,12 +41,11 @@ _SERVER_ALIAS = re.compile(r"(^|\.)(server|server_module|server_mod|srv|harness_
 
 class _ServerFixture(unittest.TestCase):
     def setUp(self):
-        import harness.server as server
-        self.server = server
         tmp = tempfile.mkdtemp(prefix="arc9_routers_")
         self.addCleanup(shutil.rmtree, tmp, True)
         self.addCleanup(setattr, store, "_DB_PATH", store._DB_PATH)
         store._DB_PATH = Path(tmp) / "state.db"
+        server = self.server = app_server(self)
         registry = server.orchestrator.validator_registry
         self.addCleanup(registry.set_active_enabled, registry.active_enabled)
         registry.set_active_enabled(False)
@@ -152,13 +146,13 @@ class RouterCallerTests(_ServerFixture):
 
 class RouterStructureTests(unittest.TestCase):
     def setUp(self):
-        import harness.server as server
-        self.server = server
+        self.server = app_server(self)
 
     def router_routes(self) -> dict:
+        from harness.server import router_modules
         return {module.__name__: {(tuple(sorted(r.methods)), r.path, r.endpoint.__name__)
-                                  for r in module.build_router(self.server.app.state.harness_server).routes}
-                for module in self.server.ROUTER_MODULES}
+                                  for r in module.build_router(self.server).routes}
+                for module in router_modules()}
 
     def test_every_router_route_is_on_the_app(self):
         on_app: dict = {}
@@ -170,54 +164,9 @@ class RouterStructureTests(unittest.TestCase):
         for name, routes in on_app.items():
             self.assertTrue(routes, name)
 
-    def exported(self) -> dict:
-        names = {}
-        for route in self.server.app.routes:
-            if isinstance(route, APIRoute):
-                names[route.endpoint.__name__] = route.endpoint
-        for module in self.server.ROUTER_MODULES:
-            for name, obj in vars(module).items():
-                if isinstance(obj, type) and issubclass(obj, BaseModel) and obj.__module__ == module.__name__:
-                    names[name] = obj
-        return names
-
-    def test_endpoint_and_model_names_stay_readable_on_server(self):
-        exported = self.exported()
-        for name in ("engagement_investigate", "engagement_investigate_cancel", "get_settings",
-                     "update_settings", "InvestigateRequest", "SettingsRequest", "_ValidatorToggles"):
-            self.assertIn(name, exported)
-        for name, obj in exported.items():
-            self.assertIs(getattr(self.server, name), obj, name)
-
-    def test_negative_control_a_shadowing_router_name_raises(self):
-        exported = self.exported()
-        self.assertEqual(self.server._router_names(), exported)
-        # Set through vars(): the patch-target scan below would (rightly) report
-        # a plain `server.health = ...` as a patch that reaches no route.
-        vars(self.server)["health"] = object()
-        try:
-            with self.assertRaisesRegex(RuntimeError, "'health' is not unique"):
-                self.server._router_names()
-        finally:
-            del vars(self.server)["health"]
-        self.assertIs(self.server.health, exported["health"])
-
-    def test_reload_drops_the_default_app_and_the_names_follow(self):
-        """importlib.reload(harness.server), which several tests do, drops the
-        default app; the next access builds a fresh one and the endpoint names
-        resolve to its routes. Control: the old app's endpoint is not the new one."""
-        old_app, old_health = self.server.app, self.server.health
-        importlib.reload(self.server)
-        self.assertIsNone(vars(self.server)["_DEFAULT_SERVER"])
-        exported = self.exported()
-        self.assertIsNot(self.server.app, old_app)
-        for name, obj in exported.items():
-            self.assertIs(getattr(self.server, name), obj, name)
-        self.assertIsNot(self.server.health, old_health)
-
 
 def _server_patch_targets() -> dict[str, list[str]]:
-    """Names tests patch or assign on harness.server -> where."""
+    """Names tests patch or assign on harness.server or a HarnessServer -> where."""
     found: dict[str, list[str]] = {}
     for path in files_with_tests():
         source = path.read_text(encoding="utf-8-sig")
@@ -294,7 +243,7 @@ class ServerPatchTargetTests(unittest.TestCase):
 
     def test_patched_names_are_defined_in_server(self):
         import harness.server as server
-        routers = {m.__name__ for m in server.ROUTER_MODULES}
+        routers = {m.__name__ for m in server.router_modules()}
         defined = _module_bindings(self.server_source) | _server_state_names()
         for name, where in sorted(self.targets.items()):
             in_router = any(hasattr(__import__(m, fromlist=["_"]), name) for m in routers)

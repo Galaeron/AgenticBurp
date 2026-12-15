@@ -1,5 +1,4 @@
 import asyncio
-import importlib
 import sqlite3
 import tempfile
 from pathlib import Path
@@ -163,7 +162,8 @@ def test_known_vuln_lookup_dedups_same_advisory_for_same_host():
 
 
 def test_non_loopback_auth_guard():
-    from harness import server
+    from harness.testing_fixtures.server_app import make_app, server_of
+    server = server_of(make_app())
     old_host, old_token = server._SERVER_HOST, server._BEARER_TOKEN
     try:
         server._SERVER_HOST = "0.0.0.0"

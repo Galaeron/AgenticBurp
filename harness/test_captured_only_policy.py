@@ -176,14 +176,23 @@ class CapturedAnalysisCallerTests(unittest.IsolatedAsyncioTestCase):
 class CapturedOnlyServerAdmissionTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        # Import actual server without consuming local operator overrides.
-        original_exists = Path.exists
-        def no_local_override(path):
-            return False if path.name == 'config.local.yaml' else original_exists(path)
-        with patch.object(Path, 'exists', no_local_override), \
-             patch.dict(os.environ, {'HARNESS_BEARER_TOKEN': 'r05-fixture'}):
-            from harness import server
-        cls.server = server
+        # The actual app over the shipped config (no local operator overrides).
+        from types import SimpleNamespace
+        from fastapi import HTTPException
+        from harness import config_model, server_routes_active as active
+        from harness.server_routes_investigate import InvestigateRequest
+        from harness.testing_fixtures.server_app import endpoint, make_app, server_of
+        config = config_model.load_config(local_path=Path(__file__).parent / 'absent.local.yaml').data
+        app = make_app(config, bearer_token='r05-fixture')
+        srv = server_of(app)
+        names = ('crawl_endpoint', 'crawl_roles_endpoint', 'probe_missing_auth_endpoint', 'active_probe',
+                 'engagement_advance', 'engagement_investigate', 'engagement_run')
+        cls.server = SimpleNamespace(
+            srv=srv, orchestrator=srv.orchestrator, _require_target_fetch=srv._require_target_fetch,
+            HTTPException=HTTPException, InvestigateRequest=InvestigateRequest,
+            **{name: endpoint(app, name) for name in names},
+            **{name: getattr(active, name) for name in ('CrawlRequest', 'RoleCrawlRequest', 'MissingAuthRequest',
+                                                        'ActiveProbeRequest', 'AdvanceRequest', 'RunEngagementRequest')})
 
     def test_actual_target_fetch_endpoints_reject_before_adapters(self):
         from harness.models import HttpExchange
@@ -198,7 +207,7 @@ class CapturedOnlyServerAdmissionTests(unittest.TestCase):
             lambda: s.engagement_investigate('target.test', s.InvestigateRequest(base_url='https://target.test/'), 'Bearer r05-fixture'),
             lambda: s.engagement_run('target.test', s.RunEngagementRequest(base_url='https://target.test/', execute=True), 'Bearer r05-fixture'),
         ]
-        with patch.object(s, '_BEARER_TOKEN', 'r05-fixture'), \
+        with patch.object(s.srv, '_BEARER_TOKEN', 'r05-fixture'), \
              patch.object(s.orchestrator, 'config', {'operating_profile': 'passive-only'}), \
              patch.object(httpx, 'AsyncClient', side_effect=AssertionError('client forbidden')):
             for call in calls:

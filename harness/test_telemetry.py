@@ -17,6 +17,7 @@ from harness import store
 from harness import telemetry
 from harness.orchestrator import Orchestrator
 from harness.models import AgentReport, Finding, HttpExchange
+from harness.testing_fixtures.server_app import make_app, server_of
 
 _HARNESS = Path(__file__).resolve().parent
 
@@ -229,17 +230,15 @@ class TelemetryEndpointTests(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self._orig = store._DB_PATH
         store._DB_PATH = Path(self._tmp.name) / "state.db"
-        import importlib
-        import harness.server as server_module
-        importlib.reload(server_module)
-        self.server_module = server_module
+        srv = server_of(make_app())
+        self.srv = srv
         from fastapi.testclient import TestClient
-        self.client = TestClient(server_module.app, base_url="http://localhost")
+        self.client = TestClient(srv.app, base_url="http://localhost")
 
     def _auth(self):
         # /telemetry is a sensitive-read endpoint: it requires the effective
         # bearer token (even over loopback), like the rest of the API.
-        return {"Authorization": f"Bearer {self.server_module._mutation_token()}"}
+        return {"Authorization": f"Bearer {self.srv._mutation_token()}"}
 
     def tearDown(self):
         store._DB_PATH = self._orig

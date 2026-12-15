@@ -53,9 +53,9 @@ class PairingCallerTests(unittest.TestCase):
         app = server.create_app(config, orchestrator=FakePassiveOrchestrator(config),
                                 publish_token=lambda token: False)
         self.srv = app.state.harness_server
-        # harness.server as seen by this app (tests reusing this fixture read
-        # self.server.orchestrator, ._job_store, .engagement_investigate, ...).
-        self.server = server.ServerView(app)
+        # The app's HarnessServer (tests reusing this fixture read and patch
+        # self.server.orchestrator, ._job_store, ._INVESTIGATE_JOBS, ...).
+        self.server = self.srv
         self.client = TestClient(app, base_url="http://localhost")
         self.addCleanup(self.client.close)
         self.auth = {"Authorization": "Bearer synthetic-r02-token"}

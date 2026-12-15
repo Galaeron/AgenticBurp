@@ -710,7 +710,8 @@ class JournalResumeServerTests(_durable.DurableJobCallerTests, unittest.TestCase
         return journal
 
     def _key(self, **request):
-        req = self.server.InvestigateRequest(base_url='https://captured.example', **request)
+        from harness.server_routes_investigate import InvestigateRequest
+        req = InvestigateRequest(base_url='https://captured.example', **request)
         return self.server._journal_context_key(self.server.config, req)
 
     def _resume(self, **request):

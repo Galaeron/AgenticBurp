@@ -21,6 +21,7 @@ from harness.run_context import RunContext, TypedRequest
 from harness.test_proof_artifacts import _ProofCallerBase, _Target
 from harness.test_sqlmap_points import _JSON_Q_BOOLEAN, _search_app, _sqlmap_says
 from harness.validators.sqlmap import SqlmapValidator
+from harness.testing_fixtures.server_app import app_server
 
 COOKIE_SECRET = "c00kieS3cretValue991"
 BEARER_SECRET = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1c2VyMSJ9.c2lnbmF0dXJlc2VjcmV0"
@@ -121,7 +122,7 @@ class LeadsCallerTests(_ProofCallerBase, unittest.TestCase):
         return app.origin.split("//", 1)[1]
 
     def _seed_investigation(self, host):
-        import harness.server as server
+        server = app_server(self)
         result = {
             "experiment_preflight": {"tasks": [
                 {"task_id": "exp-op", "hypothesis_id": "h1", "status": "missing_prerequisite",
@@ -144,7 +145,7 @@ class LeadsCallerTests(_ProofCallerBase, unittest.TestCase):
                                     "finished_at": time.time(), "result": result})
 
     def _get(self, host):
-        import harness.server as server
+        server = app_server(self)
         client = TestClient(server.app, base_url="http://localhost",
                             headers={"Authorization": f"Bearer {server._mutation_token()}"})
         response = client.get(f"/engagement/{host}/leads")

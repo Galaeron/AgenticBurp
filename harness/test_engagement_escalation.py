@@ -6,6 +6,7 @@ from unittest.mock import patch
 from harness import global_throttle
 from harness import task_graph
 from harness.engagement import EngagementState
+from harness.testing_fixtures.server_app import make_app, server_of
 
 
 class _Resp:
@@ -31,8 +32,8 @@ class _FakeCrawlResult:
 class AutoEscalateGuardTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        import harness.server as server_module
-        cls.orch = server_module.orchestrator
+        srv = server_of(make_app())
+        cls.orch = srv.orchestrator
 
     def setUp(self):
         global_throttle.configure(0)

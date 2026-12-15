@@ -3,6 +3,7 @@ import unittest
 
 import harness.tool_catalog as tc
 from harness.models import Finding
+from harness.testing_fixtures.server_app import make_app, server_of
 
 
 class CatalogTests(unittest.TestCase):
@@ -81,12 +82,12 @@ class RecommendationTests(unittest.TestCase):
 
 class ToolEndpointTests(unittest.TestCase):
     def setUp(self):
-        import harness.server as server_module
+        srv = server_of(make_app())
         from fastapi.testclient import TestClient
         # RB-1: state-changing routes require the bearer token even from
         # loopback; attach the (ephemeral, in this test env) token.
-        self.client = TestClient(server_module.app, base_url="http://localhost",
-                                 headers={"Authorization": f"Bearer {server_module._mutation_token()}"})
+        self.client = TestClient(srv.app, base_url="http://localhost",
+                                 headers={"Authorization": f"Bearer {srv._mutation_token()}"})
 
     def test_get_tools_grouped(self):
         r = self.client.get("/tools")

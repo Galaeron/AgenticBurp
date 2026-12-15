@@ -30,9 +30,10 @@ from unittest.mock import patch
 
 import yaml
 
-from harness import global_throttle, safety_gate
+from harness import global_throttle, run_manifest, safety_gate
 from harness.global_throttle import GlobalRequestThrottle
 from harness.run_context import RunContext
+from harness.testing_fixtures.polling import await_until, wait_until
 
 _RATE = 10.0          # requests per second
 _PER_JOB = 6          # sends per job; two jobs
@@ -195,7 +196,7 @@ class DefaultRunCeilingRouteTests(unittest.TestCase):
         self.client.headers.update(self.fixture.auth)
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
-        git = patch.object(self.server._run_manifest, "_git_state", return_value=(None, None))
+        git = patch.object(run_manifest, "_git_state", return_value=(None, None))
         git.start()
         self.addCleanup(git.stop)
         self.target = _Recorder()
@@ -214,10 +215,7 @@ class DefaultRunCeilingRouteTests(unittest.TestCase):
         self.url = f"http://captured.example:{self.target.port}/item"
 
         async def investigate(*args, run_context, **kwargs):
-            for _ in range(500):          # the test changes the throttle mid-run
-                if self.settings_changed.is_set():
-                    break
-                await asyncio.sleep(0.01)
+            await await_until(self.settings_changed.is_set)   # the test changes the throttle mid-run
             budget = run_context.budget
             # Fast-forward to one send below the ceiling (an unbounded run: the
             # same count) instead of sending 100000 real requests.
@@ -240,13 +238,15 @@ class DefaultRunCeilingRouteTests(unittest.TestCase):
             self.assertEqual(changed.status_code, 200, changed.text)
             self.addCleanup(global_throttle.configure, 0, source="test")
         self.settings_changed.set()
-        for _ in range(500):
+        last = {}
+
+        def finished():
             reply = self.client.get(f"/engagement/captured.example/investigate/{job_id}")
             self.assertEqual(reply.status_code, 200, reply.text)
-            job = reply.json()
-            if job["status"] not in ("queued", "running"):
-                break
-            time.sleep(0.01)
+            last.update(reply.json())
+            return last["status"] not in ("queued", "running")
+        wait_until(finished)
+        job = last
         self.assertEqual(job["status"], "done", json.dumps(job)[:2000])
         manifest = json.loads(Path(job["manifest_path"]).read_text(encoding="utf-8"))
         return job["result"], manifest

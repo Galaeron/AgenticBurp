@@ -14,7 +14,6 @@ Passive: a temporary store; uvicorn.run is mocked, nothing listens or sends.
 """
 from __future__ import annotations
 
-import importlib
 import re
 import shutil
 import subprocess
@@ -128,7 +127,7 @@ class CreateAppTests(_TempStore):
 
     def test_negative_control_a_missing_router_changes_the_table(self):
         from harness import server
-        routers = tuple(m for m in server.ROUTER_MODULES if not m.__name__.endswith("_data"))
+        routers = tuple(m for m in server.router_modules() if not m.__name__.endswith("_data"))
         app = server.create_app(publish_token=lambda token: False, routers=routers)
         self.assertNotEqual(_route_table(app), ROUTE_TABLE_BEFORE_CREATE_APP)
 
@@ -164,18 +163,20 @@ class CreateAppTests(_TempStore):
         self.assertIsInstance(srv, server.HarnessServer)
         self.assertIs(srv.app, app)
 
-    def test_patching_harness_server_reaches_the_default_app(self):
-        """Compatibility: patch.object(harness.server, name) sets it on the default
-        app's HarnessServer and restores it afterwards."""
+    def test_the_module_resolves_only_app(self):
+        """Item 9: the module facade is gone. harness.server resolves `app` (for
+        uvicorn) and nothing of an app's own: its state and helpers are on the
+        HarnessServer, and patching them on the module is an error."""
         from harness import server
-        srv = server.app.state.harness_server
-        original = srv._BEARER_TOKEN
-        with patch.object(server, "_BEARER_TOKEN", "synthetic-operator-token"):
-            self.assertEqual(srv._mutation_token(), "synthetic-operator-token")
-        self.assertEqual(srv._BEARER_TOKEN, original)
-        with patch.object(server, "_require_active_scope", lambda *a, **k: "patched"):
-            self.assertEqual(srv._require_active_scope("https://x.test/"), "patched")
-        self.assertNotIn("_require_active_scope", vars(srv))
+        with patch.object(server, "_DEFAULT_APP", None):
+            self.assertIs(server.app.state.harness_server.app, server.app)
+            for name in ("orchestrator", "_BEARER_TOKEN", "_require_active_scope",
+                         "_INVESTIGATE_JOBS", "engagement_investigate"):
+                with self.subTest(name=name), self.assertRaises(AttributeError):
+                    getattr(server, name)
+            with self.assertRaises(AttributeError):
+                with patch.object(server, "_require_active_scope", lambda *a, **k: "patched"):
+                    pass
 
 
 class ImportHasNoSideEffectsTests(unittest.TestCase):
@@ -190,7 +191,7 @@ class ImportHasNoSideEffectsTests(unittest.TestCase):
                 return real_init(self, *a, **k)
             orch.Orchestrator.__init__ = spy
             import harness.server as server
-            print(len(built), threading.active_count(), vars(server)["_DEFAULT_SERVER"] is None,
+            print(len(built), threading.active_count(), vars(server)["_DEFAULT_APP"] is None,
                   "app" in vars(server))
         """)
         out = subprocess.run([sys.executable, "-c", probe], cwd=REPO, capture_output=True,
@@ -260,13 +261,12 @@ class StrictConfigStartupTests(_TempStore):
         import harness.server as server
         local = self.tmp / "config.local.yaml"
         local.write_text("server:\n  prot: 1\n", encoding="utf-8")
-        self.addCleanup(importlib.reload, server)
-        importlib.reload(server)
-        with patch.object(server, "LOCAL_CONFIG_PATH", local):
+        with patch.object(server, "_DEFAULT_APP", None), \
+                patch.object(server, "LOCAL_CONFIG_PATH", local):
             with self.assertRaises(config_model.ConfigError) as caught:
                 server.app
+            self.assertIsNone(vars(server)["_DEFAULT_APP"])
         self.assertIn("server.prot", str(caught.exception))
-        self.assertIsNone(vars(server)["_DEFAULT_SERVER"])
 
 
 if __name__ == "__main__":

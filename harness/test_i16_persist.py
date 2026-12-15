@@ -27,16 +27,16 @@ import json
 import shutil
 import sqlite3
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from harness import store
+from harness import run_manifest, store
 from harness import test_protected_routes_rvs as rvs
 from harness.test_i16_wiring import _declaring
 from harness.test_observation_migration import _LEGACY_SQL, _legacy_identity, _schema
+from harness.testing_fixtures.polling import wait_until
 
 _PATHS = ["/reports/*", "GET /api/account/*"]
 _OWNERS = [{"path": "/api/invoices/*", "owner": "alice"},
@@ -72,13 +72,14 @@ class _RouteCase(unittest.TestCase):
         return reply.json()
 
     def _poll(self, host, job_id) -> dict:
-        for _ in range(200):
+        def finished():
             reply = self.client.get(f"/engagement/{host}/investigate/{job_id}")
             self.assertEqual(reply.status_code, 200, reply.text)
-            if reply.json()["status"] in ("done", "failed", "cancelled"):
-                return reply.json()
-            time.sleep(0.01)
-        self.fail(f"job did not finish: {reply.text}")
+            return reply.json() if reply.json()["status"] in ("done", "failed", "cancelled") else None
+        job = wait_until(finished)
+        if job is None:
+            self.fail(f"job {job_id} did not finish")
+        return job
 
     def _investigate(self, host="captured.example", base_url=_BASE, **extra) -> tuple[dict, dict]:
         before = len(self.calls)
@@ -176,13 +177,14 @@ class SavedDeclarationsRouteTests(_RouteCase):
 
     def test_opt_in_journal_key_equals_sending_the_same_lists(self):  # P6
         server, config = self.server, self.server.config
+        from harness.server_routes_investigate import InvestigateRequest
         self._save(protected_paths=_PATHS)
-        sent = server.InvestigateRequest(base_url=_BASE, protected_paths=_PATHS)
-        opted = server.InvestigateRequest(base_url=_BASE, use_saved_declarations=True,
+        sent = InvestigateRequest(base_url=_BASE, protected_paths=_PATHS)
+        opted = InvestigateRequest(base_url=_BASE, use_saved_declarations=True,
                                           protected_paths=_PATHS)
-        bare = server.InvestigateRequest(base_url=_BASE)
+        bare = InvestigateRequest(base_url=_BASE)
         self.assertEqual(server._journal_context_key(config, opted), server._journal_context_key(config, sent))
-        self.assertEqual(server._journal_context_key(config, server.InvestigateRequest(
+        self.assertEqual(server._journal_context_key(config, InvestigateRequest(
             base_url=_BASE, use_saved_declarations=True)), server._journal_context_key(config, bare))
 
 
@@ -210,7 +212,7 @@ class SavedDeclarationsReachTheChainTests(rvs._ChainCase, unittest.TestCase):  #
         self.client.headers.update(fx.auth)
         self.client.__enter__()
         self.addCleanup(self.client.__exit__, None, None, None)
-        git = patch.object(self.server._run_manifest, "_git_state", return_value=(None, None))
+        git = patch.object(run_manifest, "_git_state", return_value=(None, None))
         git.start()
         self.addCleanup(git.stop)
 
@@ -234,11 +236,13 @@ class SavedDeclarationsReachTheChainTests(rvs._ChainCase, unittest.TestCase):  #
                                     json={"base_url": _BASE, **extra})
         self.assertEqual(response.status_code, 200, response.text)
         job_id = response.json()["job_id"]
-        for _ in range(1000):
-            job = self.client.get(f"/engagement/captured.example/investigate/{job_id}").json()
-            if job["status"] in ("done", "failed", "cancelled"):
-                break
-            time.sleep(0.01)
+        last = {}
+
+        def finished():
+            last.update(self.client.get(f"/engagement/captured.example/investigate/{job_id}").json())
+            return last["status"] in ("done", "failed", "cancelled")
+        wait_until(finished)
+        job = last
         self.assertEqual(job["status"], "done", job)
         return job["result"]["findings_q3"]
 

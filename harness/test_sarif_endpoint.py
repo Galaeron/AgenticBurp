@@ -41,6 +41,7 @@ from harness import report_generator
 from harness import issues as issues_mod
 from harness.evidence import TestCaseRef, ProofRecord, Verdict
 from harness.models import HttpExchange, Finding
+from harness.testing_fixtures.server_app import make_app, server_of
 
 
 class SarifReportEndpointTests(unittest.TestCase):
@@ -54,14 +55,12 @@ class SarifReportEndpointTests(unittest.TestCase):
         # same reasoning as test_server.py: server.py's module-level
         # Orchestrator construction must not happen before the test DB is
         # in place, and reloading avoids state bleed across tests.
-        import importlib
-        import harness.server as server_module
-        importlib.reload(server_module)
-        self.server = server_module
+        srv = server_of(make_app())
+        self.server = srv
         from fastapi.testclient import TestClient
         # R03: use the paired token for normal export callers. Auth controls
         # remove the header explicitly to retain their rejection checks.
-        self.client = TestClient(server_module.app, base_url="http://localhost",
+        self.client = TestClient(srv.app, base_url="http://localhost",
                                  headers=self._auth_header())
 
     def tearDown(self):

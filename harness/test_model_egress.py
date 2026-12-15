@@ -21,6 +21,7 @@ from harness.models import HttpExchange
 from harness.ollama_client import OllamaClient, OllamaCloudModelRefusedError, backend_options
 from harness.run_manifest import RunManifest
 from harness.test_ollama_context_window import FakeOllama, _FreshBreaker, _install
+from harness.testing_fixtures.server_app import make_app, server_of
 
 _HARNESS = Path(__file__).resolve().parent
 CLOUD = "gpt-oss:120b-cloud"
@@ -222,23 +223,21 @@ class ServerRefusalTests(_FreshBreaker, unittest.TestCase):
 
     def setUp(self):
         super().setUp()
-        import importlib
         from fastapi.testclient import TestClient
         from harness import store
-        import harness.server as server_module
         tmp = tempfile.mkdtemp(prefix="model_egress_server_")
         self.addCleanup(shutil.rmtree, tmp, True)
         self.addCleanup(setattr, store, "_DB_PATH", store._DB_PATH)
         store._DB_PATH = Path(tmp) / "state.db"
-        importlib.reload(server_module)
-        self.server = server_module
-        server_module.config["runs"] = {"output_dir": tmp, "cache_namespace": "test-isolated"}
-        server_module.orchestrator.allowed_hosts = ["shop.test"]
+        srv = server_of(make_app())
+        self.server = srv
+        srv.config["runs"] = {"output_dir": tmp, "cache_namespace": "test-isolated"}
+        srv.orchestrator.allowed_hosts = ["shop.test"]
         self.fake = FakeOllama(prompt_eval_count=10)
         _install(self, self.fake)
-        self.client = TestClient(server_module.app, base_url="http://localhost",
-                                 headers={"Authorization": f"Bearer {server_module._mutation_token()}"})
-        self.assertFalse(server_module.orchestrator.config["ollama"].get("allow_cloud_models"),
+        self.client = TestClient(srv.app, base_url="http://localhost",
+                                 headers={"Authorization": f"Bearer {srv._mutation_token()}"})
+        self.assertFalse(srv.orchestrator.config["ollama"].get("allow_cloud_models"),
                          "the shipped default refuses cloud models")
 
     def _cloud_slot(self):
