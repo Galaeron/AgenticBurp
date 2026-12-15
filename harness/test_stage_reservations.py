@@ -26,7 +26,7 @@ from harness.engagement import EngagementState
 from harness.models import HttpExchange
 from harness.orchestrator import Orchestrator
 from harness.role_crawl import RoleSession
-from harness.run_context import RequestBudget, RunContext
+from harness.run_context import RunContext
 from harness.test_coverage_tracker import _state_with as _coverage_state
 from harness.test_deterministic_first import BASE, _config
 from harness.test_worklist_investigator import ADMIN, OBJ, ROLES, _nothing
@@ -42,35 +42,6 @@ class _Clock:
 
     def monotonic(self):
         return self.now
-
-
-# ------------------------------------------------------------------ RequestBudget
-class RequestBudgetHoldTests(unittest.TestCase):
-    def test_hold_withholds_from_every_reservation_until_released(self):
-        budget = RequestBudget(10)
-        self.assertEqual(budget.hold(4), 4)
-        self.assertEqual(budget.remaining, 6)
-        self.assertEqual(sum(budget.reserve() for _ in range(10)), 6)
-        self.assertEqual(budget.used, 6)
-        self.assertEqual(budget.release_hold(), 4)
-        self.assertEqual(budget.remaining, 4)
-        self.assertEqual(sum(budget.reserve() for _ in range(10)), 4)
-        self.assertEqual(budget.used, 10)
-
-    def test_hold_is_capped_at_the_unspent_ceiling(self):
-        budget = RequestBudget(10)
-        for _ in range(7):
-            budget.reserve()
-        self.assertEqual(budget.hold(50), 3)
-        self.assertFalse(budget.reserve())
-        self.assertEqual(budget.remaining, 0)
-
-    def test_unbounded_or_empty_hold_reserves_nothing(self):
-        self.assertEqual(RequestBudget(None).hold(5), 0)
-        budget = RequestBudget(10)
-        self.assertEqual(budget.hold(0), 0)
-        self.assertEqual(budget.remaining, 10)
-        self.assertEqual(budget.release_hold(), 0)
 
 
 # ------------------------------------------------------------------ worklist deadline

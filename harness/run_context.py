@@ -206,7 +206,6 @@ class RequestBudget:
     def __init__(self, max_requests: int | None = None):
         self._max = max_requests
         self._used = 0
-        self._held = 0
         self._denied = 0
         self._by_label: dict[str, int] = {}
         self._lock = threading.Lock()
@@ -216,28 +215,13 @@ class RequestBudget:
         capability), so the count can be attributed afterwards; callers that do
         not know theirs leave it blank and are counted as "unlabelled"."""
         with self._lock:
-            if self._max is not None and self._used + n > self._max - self._held:
+            if self._max is not None and self._used + n > self._max:
                 self._denied += n
                 return False
             self._used += n
             key = label or "unlabelled"
             self._by_label[key] = self._by_label.get(key, 0) + n
             return True
-
-    def hold(self, n: int) -> int:
-        """Withhold up to `n` unspent requests from every reservation until
-        `release_hold`, so a later stage keeps a share of the ceiling. Returns
-        the amount actually held (0 for an unbounded budget)."""
-        with self._lock:
-            if self._max is None or n <= 0:
-                return 0
-            self._held = min(self._held + n, self._max - self._used)
-            return self._held
-
-    def release_hold(self) -> int:
-        with self._lock:
-            released, self._held = self._held, 0
-            return released
 
     @property
     def used(self) -> int:
@@ -251,7 +235,7 @@ class RequestBudget:
 
     @property
     def remaining(self) -> int | None:
-        return None if self._max is None else max(0, self._max - self._used - self._held)
+        return None if self._max is None else max(0, self._max - self._used)
 
     def state(self) -> dict:
         """ARC-3: the ceiling's outcome for the run manifest. `exhausted` once a
