@@ -433,6 +433,7 @@ class AuditLogger:
         success: bool = True,
         error_code: Optional[str] = None,
         error_message: Optional[str] = None,
+        run_id: Optional[str] = None,
     ) -> str:
         """
         Log an audit event.
@@ -450,6 +451,8 @@ class AuditLogger:
             success: Whether the event was successful
             error_code: Error code (if applicable)
             error_message: Error message (if applicable)
+            run_id: The run the event belongs to (on the emitted Event, not in the
+                chained file line); None/"" for an event outside any run
             
         Returns:
             The event ID
@@ -472,7 +475,7 @@ class AuditLogger:
         # Item 19: the audit stream goes through the one emitter (harness.events);
         # this logger's own chained file is the sink.
         events.emit(service or "audit", f"audit.{event_type.value}", event.to_dict(),
-                    sink=lambda _ev: self._log_event(event))
+                    run_id=run_id, sink=lambda _ev: self._log_event(event))
         return event.event_id
     
     # Convenience methods for common event types
@@ -485,11 +488,13 @@ class AuditLogger:
         session_id: Optional[str] = None,
         request_id: Optional[str] = None,
         user_id: Optional[str] = None,
+        run_id: Optional[str] = None,
     ) -> str:
         """Log an LLM prompt submission."""
         return self.log(
             event_type=AuditEventType.LLM_PROMPT,
             level=AuditLogLevel.INFO,
+            run_id=run_id,
             session_id=session_id,
             request_id=request_id,
             user_id=user_id,
@@ -514,11 +519,13 @@ class AuditLogger:
         session_id: Optional[str] = None,
         request_id: Optional[str] = None,
         user_id: Optional[str] = None,
+        run_id: Optional[str] = None,
     ) -> str:
         """Log an LLM response."""
         return self.log(
             event_type=AuditEventType.LLM_RESPONSE,
             level=AuditLogLevel.INFO,
+            run_id=run_id,
             session_id=session_id,
             request_id=request_id,
             user_id=user_id,
@@ -545,11 +552,13 @@ class AuditLogger:
         session_id: Optional[str] = None,
         request_id: Optional[str] = None,
         user_id: Optional[str] = None,
+        run_id: Optional[str] = None,
     ) -> str:
         """Log an LLM error."""
         return self.log(
             event_type=AuditEventType.LLM_ERROR,
             level=AuditLogLevel.ERROR,
+            run_id=run_id,
             session_id=session_id,
             request_id=request_id,
             user_id=user_id,
@@ -662,6 +671,7 @@ class AuditLogger:
         severity: str = "warning",
         session_id: Optional[str] = None,
         request_id: Optional[str] = None,
+        run_id: Optional[str] = None,
     ) -> str:
         """Log a security-relevant event."""
         level_map = {
@@ -675,6 +685,7 @@ class AuditLogger:
         return self.log(
             event_type=AuditEventType.SECURITY_WARNING,
             level=level_map.get(severity.lower(), AuditLogLevel.WARNING),
+            run_id=run_id,
             session_id=session_id,
             request_id=request_id,
             service="security",
