@@ -276,6 +276,28 @@ class SqlInjectionArmTests(ArmRouteBase):
                          "invalid")
 
 
+class NoRedirectShapedParameterTests(ArmRouteBase):
+    """The open-redirect and header-injection arms' "no URL/redirect-shaped parameter"
+    verdict, which Java used to post through /validation-results: now judged here."""
+
+    def test_no_parameter_is_not_applicable(self):
+        body = self._run("nrp-1", "open_redirect_validation", "Open Redirect", open_redirect={"parameter": ""})
+        self.assertEqual((body["status"], body["confirmed"]), ("invalid", False))
+        self.assertIn("redirect-shaped parameter", body["summary"])
+        body = self._run("nrp-2", "header_injection_validation", "Header Injection", header_injection={})
+        self.assertEqual(body["status"], "invalid")
+        self.assertEqual(_runs("nrp-2"), [("invalid", 0)])
+
+    def test_a_probed_parameter_is_still_judged(self):
+        # Control: with a parameter and no response the judges are unchanged (inconclusive).
+        body = self._run("nrp-3", "open_redirect_validation", "Open Redirect", open_redirect={
+            "parameter": "next", "injected_url": "https://harness-redirect-probe.example/proof"})
+        self.assertEqual(body["status"], "inconclusive")
+        body = self._run("nrp-4", "header_injection_validation", "Header Injection", header_injection={
+            "parameter": "next", "marker_header": "X-Harness-Crlf-Test", "marker_value": "injected-12345"})
+        self.assertEqual(body["status"], "inconclusive")
+
+
 class ServedActiveTests(unittest.TestCase):
     def test_active_types_unless_an_attachment(self):
         from harness.validators.file_upload_validator import served_active

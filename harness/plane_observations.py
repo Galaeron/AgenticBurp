@@ -389,6 +389,9 @@ def _judge_cache_poisoning(obs: WebCachePoisoningObservation, plan: dict, can_co
 
 def _judge_header_injection(obs: HeaderInjectionObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
     from harness.validators.header_injection_validator import judge_header_probe
+    if not obs.parameter:
+        return PlaneVerdict("invalid", 0.0, "Not applicable: no URL/redirect-shaped parameter on this request to "
+                                            "carry the CRLF probe.", "")
     if not (obs.marker_header and obs.marker_value):
         return PlaneVerdict("inconclusive", 0.0, "No CRLF probe marker was observed.", "")
     if not obs.response_received:
@@ -406,6 +409,9 @@ def _judge_header_injection(obs: HeaderInjectionObservation, plan: dict, can_con
 def _judge_open_redirect(obs: OpenRedirectObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
     from urllib.parse import urlsplit
     from harness.validators.open_redirect_validator import judge_redirect_response
+    if not obs.parameter:
+        return PlaneVerdict("invalid", 0.0, "Not applicable: no redirect-shaped parameter on this request to point "
+                                            "off-origin.", "")
     sentinel = (urlsplit(obs.injected_url.strip()).hostname or "").lower()
     if not sentinel:
         return PlaneVerdict("inconclusive", 0.0, "No off-origin probe URL was observed for the open redirect check.", "")

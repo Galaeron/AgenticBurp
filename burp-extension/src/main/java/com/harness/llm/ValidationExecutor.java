@@ -931,21 +931,22 @@ public final class ValidationExecutor {
             if (p.type() == HttpParameterType.COOKIE) continue;
             if (SsrfCallbackLogic.isCallbackCandidateParam(p.name())) { target = p; break; }
         }
+        OpenRedirectObservation o = new OpenRedirectObservation();
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.open_redirect = o;
         if (target == null) {
-            statusFor(plan, source, "invalid", 0, false,
-                    "No URL/redirect-shaped parameter was available on this request for open_redirect_validation to target.", "");
+            // Nothing sent: the harness judges "no redirect-shaped parameter" (item 12).
+            o.parameter = "";
+            observe(plan, source, obs);
             return;
         }
         var rr = send(plan, req.withParameter(HttpParameter.parameter(target.name(), OPEN_REDIRECT_PROBE_URL, target.type())));
         var resp = rr.response();
-        OpenRedirectObservation o = new OpenRedirectObservation();
         o.parameter = target.name();
         o.injected_url = OPEN_REDIRECT_PROBE_URL;
         o.response_received = resp != null;
         o.status_code = resp == null ? null : (int) resp.statusCode();
         o.location = resp == null ? null : resp.headerValue("Location");
-        ObservationSubmission obs = new ObservationSubmission();
-        obs.open_redirect = o;
         observe(plan, source, obs);
     }
 
@@ -972,12 +973,15 @@ public final class ValidationExecutor {
             if (p.type() == HttpParameterType.COOKIE) continue;
             if (SsrfCallbackLogic.isCallbackCandidateParam(p.name())) { target = p; break; }
         }
+        HeaderInjectionObservation o = new HeaderInjectionObservation();
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.header_injection = o;
         if (target == null) {
-            statusFor(plan, source, "invalid", 0, false,
-                    "No URL/redirect-shaped parameter was available on this request for header_injection_validation to target.", "");
+            // Nothing sent: the harness judges "no URL/redirect-shaped parameter" (item 12).
+            o.parameter = "";
+            observe(plan, source, obs);
             return;
         }
-        HeaderInjectionObservation o = new HeaderInjectionObservation();
         o.parameter = target.name();
         o.marker_header = HEADER_INJECTION_MARKER_NAME;
         o.marker_value = HEADER_INJECTION_MARKER_VALUE;
@@ -987,8 +991,6 @@ public final class ValidationExecutor {
         var resp = rr.response();
         o.response_received = resp != null;
         o.response_marker_value = resp == null ? null : resp.headerValue(HEADER_INJECTION_MARKER_NAME);
-        ObservationSubmission obs = new ObservationSubmission();
-        obs.header_injection = o;
         observe(plan, source, obs);
     }
 

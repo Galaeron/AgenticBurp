@@ -585,6 +585,20 @@ final class ValidationExecutorSoundnessTest {
     }
 
     @Test
+    @DisplayName("Item 12: with no redirect-shaped parameter the open-redirect and header-injection arms post, send nothing")
+    void redirectShapedArmsWithoutParameterPostAnEmptyProbe() throws Exception {
+        for (String capability : List.of("open_redirect_validation", "header_injection_validation")) {
+            Run run = execute(capability, request("GET", "/page", "", Map.of(), Map.of("q", "x")),
+                    Reply.of(200, "ok"), always(200, "ok"));
+            assertNull(run.submission(), capability + ": no Java verdict (\"invalid\" used to be posted)");
+            assertEquals(0, run.sent().size(), describe(run));
+            String parameter = capability.startsWith("open") ? run.observation().open_redirect.parameter
+                    : run.observation().header_injection.parameter;
+            assertEquals("", parameter, capability);
+        }
+    }
+
+    @Test
     @DisplayName("Item 12: the race arm posts every concurrent attempt and judges nothing")
     void raceArmPostsEveryAttempt() throws Exception {
         java.util.concurrent.atomic.AtomicInteger n = new java.util.concurrent.atomic.AtomicInteger();
