@@ -112,6 +112,21 @@ class OrchestratorSettingsTests(unittest.TestCase):
         self.assertIs(orch.config, loaded.data)
         self.assertIs(orch.settings, loaded.typed)
 
+    def test_orchestrator_knobs_come_from_the_typed_config(self):
+        from harness.orchestrator import Orchestrator
+        shipped = config_model.shipped_config()
+        orch = Orchestrator({})
+        # One place for defaults: an omitted key takes config.yaml's value (the
+        # old inline default for ollama.timeout_seconds was 120, config.yaml 240).
+        self.assertEqual(orch.ollama.timeout_seconds, shipped["ollama"]["timeout_seconds"])
+        self.assertEqual(orch.max_concurrent_validations,
+                         shipped["concurrency"]["max_concurrent_validations"])
+        self.assertEqual(orch.engagement_policy.coverage_case_budget, 8)
+        # Negative control: the quoted "false" was truthy for the old dict read.
+        self.assertTrue({"enabled": "false"}.get("enabled", True))
+        with self.assertRaises(ConfigError):
+            Orchestrator({"github_advisories": {"enabled": "false"}})
+
     def test_cloud_reasoning_toggle_keeps_settings_in_step(self):
         from harness.orchestrator import Orchestrator
         orch = Orchestrator(build_config())

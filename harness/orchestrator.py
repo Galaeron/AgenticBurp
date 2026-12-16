@@ -182,56 +182,56 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         # KEV). Default true = today's behaviour unchanged. Parsed strictly and
         # EARLY so a non-boolean (e.g. the string "false") raises at startup
         # instead of being read as truthy and silently leaving lookups on.
-        self.external_lookups_enabled = config_schema.parse_privacy_flags(
-            config.get("privacy"))["external_lookups"]
+        self.external_lookups_enabled = self.settings.privacy.external_lookups
         if not self.external_lookups_enabled:
             log.info("privacy.external_lookups is false: no calls to api.github.com, "
                      "registry.npmjs.org, pypi.org, malware-list.aikido.dev or www.cisa.gov")
 
         # Initialize Ollama client
+        ollama_cfg = self.settings.ollama
         self.ollama = OllamaClient(
-            base_url=config["ollama"]["base_url"],
-            timeout_seconds=config["ollama"].get("timeout_seconds", 120),
-            num_ctx=config["ollama"].get("num_ctx"),  # opt-in; None => unchanged
-            seed=config["ollama"].get("seed"),  # run-level reproducibility seed; None => omit
-            transient_retries=config["ollama"].get("transient_retries", 2),  # bounded; 0 => off
-            think=config["ollama"].get("think"),  # AR-10 P2 opt-in; unset => think off
+            base_url=ollama_cfg.base_url,
+            timeout_seconds=ollama_cfg.timeout_seconds,
+            num_ctx=ollama_cfg.num_ctx,  # opt-in; None => unchanged
+            seed=ollama_cfg.seed,  # run-level reproducibility seed; None => omit
+            transient_retries=ollama_cfg.transient_retries,  # bounded; 0 => off
+            think=ollama_cfg.think,  # AR-10 P2 opt-in; unset => think off
             # ollama.api / max_output_tokens / reasoning_effort; unset => Ollama, unchanged
             **backend_options(config["ollama"]),
         )
         
         # Configuration
-        self.coordinator_model = config["coordinator"]["model"]
-        self.coordinator_temp = config["coordinator"].get("temperature", 0.1)
-        self.max_body_chars = config["server"].get("max_body_chars", 6000)
-        self.allowed_hosts = config["server"].get("allowed_hosts", [])
+        self.coordinator_model = self.settings.coordinator.model
+        self.coordinator_temp = self.settings.coordinator.temperature
+        self.max_body_chars = self.settings.server.max_body_chars
+        self.allowed_hosts = self.settings.server.allowed_hosts
 
         # W-13: concurrency caps read from ONE config block instead of magic
         # numbers scattered through the dispatch code. max_concurrent_validations
         # bounds the per-exchange validator fan-out (was a getattr-default of 6,
         # ignoring config); early_termination_batch_size is the first-agent batch
         # size the early-termination check runs against (was a hardcoded 3).
-        _conc = config.get("concurrency", {}) or {}
-        self.max_concurrent_validations = max(1, int(_conc.get("max_concurrent_validations", 6)))
-        self.early_termination_batch_size = max(1, int(_conc.get("early_termination_batch_size", 3)))
+        _conc = self.settings.concurrency
+        self.max_concurrent_validations = max(1, _conc.max_concurrent_validations)
+        self.early_termination_batch_size = max(1, _conc.early_termination_batch_size)
 
         # ER-4: reproduction-replay determinism gate. DEFAULT OFF -- when a
         # scoped active leg (ssrf/ssti/command_injection) confirms, replaying
         # its confirming request once and requiring both runs to agree guards
         # against a flaky one-shot confirmation inflating precision. Off ships
         # byte-for-byte unchanged (see orchestrator_confirm._maybe_replay).
-        self.confirm_replay = bool((config.get("validators") or {}).get("confirm_replay", False))
+        self.confirm_replay = self.settings.validators.confirm_replay
 
         # Initialize GitHub Advisories client
-        gha_cfg = config.get("github_advisories", {})
-        self.gha_enabled = gha_cfg.get("enabled", True)
-        self.gha_max_lookups = gha_cfg.get("max_lookups_per_exchange", 6)
+        gha_cfg = self.settings.github_advisories
+        self.gha_enabled = gha_cfg.enabled
+        self.gha_max_lookups = gha_cfg.max_lookups_per_exchange
         # Offline advisory snapshot (Phase 3.3): a file-backed fallback so a
         # token-less / air-gapped run still gets known-vuln matches instead of
         # only "error: rate_limited". snapshot_path loads it; offline makes it the
         # sole source. Absent/unreadable snapshot degrades to the live lookup.
         _snapshot = None
-        _snap_path = gha_cfg.get("snapshot_path")
+        _snap_path = gha_cfg.snapshot_path
         if _snap_path:
             try:
                 from harness.advisory_snapshot import AdvisorySnapshot
@@ -241,8 +241,8 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
             except Exception as e:  # boundary: logged
                 log.warning("Could not load advisory snapshot %s: %s", _snap_path, e)
         self.gha_client = GitHubAdvisoryClient(
-            token=gha_cfg.get("token"), snapshot=_snapshot,
-            offline=bool(gha_cfg.get("offline", False)),
+            token=gha_cfg.token, snapshot=_snapshot,
+            offline=gha_cfg.offline,
             external_lookups=self.external_lookups_enabled)
         if not self.external_lookups_enabled:
             # WL-11: with lookups off only a local snapshot can answer (it makes
@@ -252,10 +252,10 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
             self.gha_enabled = bool(self.gha_enabled) and bool(_snapshot)
 
         # Initialize registry checks
-        registry_cfg = config.get("package_registry_checks", {})
-        self.registry_checks_enabled = registry_cfg.get("enabled", True)
+        registry_cfg = self.settings.package_registry_checks
+        self.registry_checks_enabled = registry_cfg.enabled
         self.registry_client = PackageRegistryClient(
-            minimum_age_days=registry_cfg.get("minimum_age_days", 2.0),
+            minimum_age_days=registry_cfg.minimum_age_days,
             external_lookups=self.external_lookups_enabled,
         )
         if not self.external_lookups_enabled:
@@ -274,14 +274,14 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         self._reported_banner_components: set[tuple[str, str]] = set()
 
         # Initialize KEV client
-        kev_cfg = config.get("kev_check", {})
-        self.kev_enabled = kev_cfg.get("enabled", True)
+        kev_cfg = self.settings.kev_check
+        self.kev_enabled = kev_cfg.enabled
         self.kev_client = KevClient(
-            local_file=kev_cfg.get("local_file"),
-            cache_ttl_hours=kev_cfg.get("cache_ttl_hours", 24.0),
+            local_file=kev_cfg.local_file,
+            cache_ttl_hours=kev_cfg.cache_ttl_hours,
             external_lookups=self.external_lookups_enabled,
         )
-        if not self.external_lookups_enabled and not kev_cfg.get("local_file"):
+        if not self.external_lookups_enabled and not kev_cfg.local_file:
             # WL-11: the CISA feed would have to be downloaded, so the KEV
             # escalation is OFF. A configured local_file is read locally and
             # stays on (no egress).
@@ -292,21 +292,20 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         # tester set a ceiling (via config or the Burp setting). Governs the
         # aggregate request rate every active path sends at the target.
         from harness import global_throttle
-        _throttle_cfg = config.get("throttle", {}) or {}
-        global_throttle.configure(_throttle_cfg.get("max_requests_per_second", 0))
+        global_throttle.configure(self.settings.throttle.max_requests_per_second)
 
         # Initialize validator registry
         self.validator_registry = ValidatorRegistry(config)
 
         # Initialize effort budget
-        effort_cfg = config.get("effort_budget", {})
-        mode_str = str(effort_cfg.get("mode", "soft")).lower()
+        effort_cfg = self.settings.effort_budget
+        mode_str = effort_cfg.mode.lower()
         try:
             budget_mode = BudgetMode(mode_str)
         except ValueError:
             log.warning("Unknown effort_budget.mode %r; defaulting to soft.", mode_str)
             budget_mode = BudgetMode.SOFT
-        self.effort_budget = EffortBudget(mode=budget_mode, total_tokens=effort_cfg.get("total_tokens"))
+        self.effort_budget = EffortBudget(mode=budget_mode, total_tokens=effort_cfg.total_tokens)
         self._inference_owner_id = uuid.uuid4().hex
         
         # Initialize agent manager (uses plugin system for discovery)
@@ -327,7 +326,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
             config["coordinator"], ollama_client=self.ollama)
 
         # Initialize coordinator
-        self.coordinator = Coordinator(coordinator_provider, config["coordinator"])
+        self.coordinator = Coordinator(coordinator_provider, self.settings.coordinator)
 
         # Initialize analysis pipeline
         self.analysis_pipeline = AnalysisPipeline(
@@ -353,7 +352,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         # orchestrator_confirm.py, orchestrator_detect.py, server.py) keeps
         # working unchanged.
         from harness.engagement_policy import EngagementPolicy
-        self.engagement_policy = EngagementPolicy.from_config(config)
+        self.engagement_policy = EngagementPolicy.from_settings(self.settings)
 
         # Adaptive re-spin loop (SESSION_HANDOVER.md §7). DEFAULT OFF, and
         # additionally a no-op unless coordinator.cloud_primary is also on --
@@ -449,7 +448,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         # cloud flags. New top-level config block; default-off is guarded by
         # SafeDefaultGuardTests and forced off under the passive-only profile.
         self.business_context_enabled = bool(
-            (config.get("business_context", {}) or {}).get("enabled", False))
+            self.settings.business_context.enabled)
 
         log.info(f"Orchestrator initialized with {len(self.agent_manager.get_enabled_agents())} agents")
 

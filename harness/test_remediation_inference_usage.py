@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 
 import httpx
 
+from harness.config_model import typed_section
 from harness.effort import BudgetMode, CallKind, EffortBudget
 from harness.ollama_client import OllamaClient, OllamaError
 from harness.passive_inference import metered_passive_call
@@ -162,7 +163,7 @@ class UsageCallerTests(unittest.IsolatedAsyncioTestCase):
             prompt_eval_count=20, eval_count=5))
         budget = EffortBudget(BudgetMode.HARD)
         exchange = HttpExchange(url="https://ordinary.invalid/status", method="GET")
-        dispatch, _ = await Coordinator(client, {"coordinator": {"model": "synthetic-model"}}).choose_agents(
+        dispatch, _ = await Coordinator(client, typed_section("coordinator", {"model": "synthetic-model"})).choose_agents(
             exchange, ["cors"], effort_budget=budget)
         self.assertEqual(dispatch, ["cors"])
         self.assertEqual([r.kind for r in budget.ledger.records], [CallKind.ROUTING])

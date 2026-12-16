@@ -20,6 +20,7 @@ Offline: no live Ollama/network, no answer-key/blind-target content read.
 import asyncio
 import unittest
 
+from harness.config_model import typed_section
 from harness import coordinator
 from harness.circuit_breaker import (
     CircuitState,
@@ -121,12 +122,12 @@ class RunScopedBackendStateTests(unittest.IsolatedAsyncioTestCase):
                                 response_body="a")
         run = RunContext.create(allowed_hosts=["example.test"])
         async with run:
-            await Coordinator(_Empty(), {"model": "m"}).choose_agents(
+            await Coordinator(_Empty(), typed_section("coordinator", {"model": "m"})).choose_agents(
                 exchange, ["sqli", "xss"], effort_budget=_run_budget(run))
             self.assertEqual(fail_open_stats(run)["count"], 1)
             self.assertEqual(fail_open_stats()["count"], 0)
             # Control: the same routing with a budget naming no run counts process-wide.
-            await Coordinator(_Empty(), {"model": "m"}).choose_agents(
+            await Coordinator(_Empty(), typed_section("coordinator", {"model": "m"})).choose_agents(
                 exchange, ["sqli", "xss"], effort_budget=_run_budget(None))
             self.assertEqual(fail_open_stats(run)["count"], 1)
             self.assertEqual(fail_open_stats()["count"], 1)

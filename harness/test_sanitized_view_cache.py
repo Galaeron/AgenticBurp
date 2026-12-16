@@ -11,6 +11,7 @@ import re
 import unittest
 from unittest import mock
 
+from harness.config_model import typed_section
 from harness import security
 from harness.agents.base_agent import BaseAgent
 from harness.coordinator import Coordinator
@@ -106,7 +107,7 @@ class SharedViewTest(unittest.TestCase):
         exchange = _exchange()
         counter = _CountSanitizer(exchange.response_body)
         with mock.patch.object(security, "sanitize_text", counter):
-            asyncio.run(Coordinator(_Stub(), {"model": "m"}).choose_agents(exchange, ["sqli", "xss"]))
+            asyncio.run(Coordinator(_Stub(), typed_section("coordinator", {"model": "m"})).choose_agents(exchange, ["sqli", "xss"]))
             for agent in [_Agent(ollama=None, model="m") for _ in range(5)]:
                 agent._user_prompt(exchange, 6000)
         self.assertEqual(counter.hits, 1)
@@ -188,7 +189,7 @@ class CoordinatorSanitisesBeforeTruncatingTest(unittest.TestCase):
 
         exchange = HttpExchange(url="http://a.test/x", method="GET", response_status=200,
                                 response_body=self.BODY)
-        asyncio.run(Coordinator(_Stub(), {"model": "m"}).choose_agents(exchange, ["sqli"]))
+        asyncio.run(Coordinator(_Stub(), typed_section("coordinator", {"model": "m"})).choose_agents(exchange, ["sqli"]))
         return prompts[0]
 
     def test_nested_secret_object_is_withheld_from_the_routing_prompt(self):
