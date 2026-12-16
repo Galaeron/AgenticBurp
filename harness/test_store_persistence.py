@@ -108,10 +108,10 @@ class WriteBehindTests(_TempStore):
         ledger = evidence_ledger.EvidenceLedger()
 
         async def pipeline():
-            store.bind_engagement_context("eng-A")
+            owner = evidence_ledger.LedgerAttribution("eng-A")
             digests = [store.put_evidence_blob(f"body {i}".encode()) for i in range(5)]
             events = [evidence_ledger.emit(evidence_ledger.EventType.EXECUTION, "f-1", f"send {i}",
-                                           ledger=ledger) for i in range(20)]
+                                           ledger=ledger, attribution=owner) for i in range(20)]
             return digests, events
 
         digests, events = asyncio.run(pipeline())
@@ -123,7 +123,7 @@ class WriteBehindTests(_TempStore):
             owners = {row[0] for row in conn.execute("SELECT engagement_id FROM ledger_events")}
         finally:
             conn.close()
-        self.assertEqual(owners, {"eng-A"}, "the caller's context travels with the write")
+        self.assertEqual(owners, {"eng-A"}, "the caller's attribution travels with the write")
         self.assertTrue(all(store.evidence_blob_resolves(d) for d in digests))
         chain = [row for row in store.iter_ledger_chain_rows(self.db)]
         self.assertEqual(len(chain), 20)

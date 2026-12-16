@@ -125,6 +125,12 @@ def _response_size(resp) -> int:
     return len(content if content is not None else str(getattr(resp, "text", "")).encode("utf-8"))
 
 
+def _case_attribution(ctx, case_ref: str):
+    """The LedgerAttribution registered on the run for `case_ref`, or None (a send
+    outside an analysis' validation, or a run object without the map)."""
+    return (getattr(ctx, "case_attribution", None) or {}).get(case_ref) if case_ref else None
+
+
 def _session_expired_message(session) -> str:
     return (f"session {session.name} is expired: its credentials were rejected by the health "
             "probe; refresh or re-authenticate this identity to resume its tests")
@@ -422,7 +428,8 @@ class TargetTransport:
                     evidence_ledger.EventType.EXECUTION if executed
                     else evidence_ledger.EventType.AUTHORIZATION_DECISION,
                     finding_ref or case_ref, f"{outcome}: {url}"[:500], data=data,
-                    provenance=prov, case_ref=case_ref, run_id=self.ctx.run_id)
+                    provenance=prov, case_ref=case_ref, run_id=self.ctx.run_id,
+                    attribution=_case_attribution(self.ctx, case_ref))
             except Exception:  # boundary: evidence-ledger bookkeeping; never changes the send
                 pass
         return artifact
@@ -504,7 +511,7 @@ class TargetTransport:
                     evidence_ledger.EventType.PLANNED_ACTION, finding_ref,
                     f"{method} {url}"[:500], data={"request": f"{method} {url}", "capability": capability},
                     provenance=evidence_ledger.Provenance.capture(config=ctx.config), case_ref=case_ref,
-                    run_id=ctx.run_id)
+                    run_id=ctx.run_id, attribution=_case_attribution(ctx, case_ref))
             except Exception:  # boundary: evidence-ledger bookkeeping; never changes the send
                 pass
 
@@ -862,8 +869,8 @@ def transport_for(run_context, *, allowed_hosts, config: dict | None = None, gat
 # I03: the run whose `async with` block is active, so a send site with no
 # run_context wiring of its own (safety_gate.GatedAsyncClient) still spends THIS
 # run's budget under its scope, cancellation and TLS trust instead of a private
-# client. Same plain get/set discipline as safety_gate.push_gate (a run may be
-# entered in one task and closed in another).
+# client, and safety_gate.get_default_gate() returns its gate. Plain get/set
+# rather than Token.reset: a run may be entered in one task and closed in another.
 _ambient_run: "contextvars.ContextVar[RunContext | None]" = contextvars.ContextVar(
     "harness_run_context_ambient", default=None)
 
@@ -904,11 +911,11 @@ class RunContext:
     # the external targets an endpoint redirected to, and public keys a body served.
     observations: RunObservations = field(default_factory=RunObservations, repr=False,
                                           compare=False)
-    # What safety_gate.push_gate returned when this run installed its gate as
-    # ambient -- the gate (or None) that was ambient before it, to restore on
-    # aclose(). Not a contextvars.Token: see push_gate's docstring for why.
-    _gate_restore: object = field(default=None, repr=False, compare=False)
-    _gate_pushed: bool = field(default=False, repr=False, compare=False)
+    # Item 4 (G part 8): True while this run is published, i.e. its gate is the
+    # ambient default gate (safety_gate.get_default_gate reads it from the
+    # enclosing run). A run made current without publishing (a test fixture)
+    # leaves the default gate to the process-wide fallback.
+    _gate_published: bool = field(default=False, repr=False, compare=False)
     # I03: the run that was ambient before this one entered (restored on aclose).
     _run_restore: object = field(default=None, repr=False, compare=False)
     _run_pushed: bool = field(default=False, repr=False, compare=False)
@@ -979,6 +986,11 @@ class RunContext:
     # The run's self_ownership.SelfOwnership (authz.self_observed_ownership), or
     # None: ownership facts observed from this run's own exchanges, never a model's.
     self_ownership: object = field(default=None, repr=False, compare=False)
+    # case_ref -> evidence_ledger.LedgerAttribution of the analyze() call that made
+    # the case, registered by _validate_findings before its validators run. The
+    # transport's ledger rows for a case look their owner up here: concurrent
+    # analyze() calls share this run, and a case belongs to exactly one of them.
+    case_attribution: dict = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
     def create(cls, *, run_id: str | None = None, allowed_hosts=None, gate_config: dict | None = None,
@@ -1063,26 +1075,20 @@ class RunContext:
         self._fixture_clients.clear()
         await self.sessions.aclose()
         self.experiment_context = None
-        if self._gate_pushed:
-            from harness.safety_gate import pop_gate
-            pop_gate(self._gate_restore)
-            self._gate_pushed = False
-            self._gate_restore = None
+        self._gate_published = False
         if self._run_pushed:
             _ambient_run.set(self._run_restore)
             self._run_pushed = False
             self._run_restore = None
 
     def publish(self) -> "RunContext":
-        """Make this run the enclosing one for target sends (current_run_context) and
-        its gate the ambient default gate (get_default_gate), task-locally, until
-        aclose(). `async with` does this plus the per-run model-plane state; a caller
-        that owns a run but keeps the shared Ollama breaker and fail-open counters --
-        a standalone analyze (I05) -- publishes only."""
-        if not self._gate_pushed:
-            from harness.safety_gate import push_gate
-            self._gate_restore = push_gate(self.gate)
-            self._gate_pushed = True
+        """Make this run the enclosing one for target sends (current_run_context),
+        task-locally, until aclose(); its gate is then the ambient default gate
+        (safety_gate.get_default_gate reads it from the enclosing run). `async
+        with` does this plus the per-run model-plane state; a caller that owns a
+        run but keeps the shared Ollama breaker and fail-open counters -- a
+        standalone analyze (I05) -- publishes only."""
+        self._gate_published = True
         if not self._run_pushed:
             self._run_restore = _ambient_run.get()
             _ambient_run.set(self)

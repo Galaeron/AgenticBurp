@@ -17,12 +17,16 @@ Evidence-only capabilities (store.capability_can_confirm is False) never return
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Callable, Optional
 
 from pydantic import BaseModel, Field
 
 from harness.models import PlaneValidationSubmission
+from harness.plane_arms import (DeserializationObservation, FileUploadObservation, OAuthObservation,
+                                SmugglingObservation, SqlInjectionObservation, judge_deserialization,
+                                judge_file_upload, judge_oauth, judge_smuggling, judge_sql_injection)
+from harness.plane_verdict import PlaneVerdict as PlaneVerdict
+from harness.plane_verdict import from_result as _from_result
 
 
 class CspClickjackingObservation(BaseModel):
@@ -321,37 +325,11 @@ class PlaneObservationSubmission(BaseModel):
     websocket: Optional[WebsocketObservation] = None
     mass_assignment: Optional[MassAssignmentObservation] = None
     race: Optional[RaceObservation] = None
-
-
-@dataclass(frozen=True)
-class PlaneVerdict:
-    status: str
-    confidence: float
-    summary: str
-    evidence: str
-
-    @property
-    def confirmed(self) -> bool:
-        return self.status == "confirmed"
-
-
-def _plane_status(validator_status: str, summary: str, can_confirm: bool) -> str:
-    """A validator's status word as a plane result status (models.PlaneResultStatus)."""
-    if validator_status == "confirmed":
-        return "confirmed" if can_confirm else "supported"
-    if validator_status == "not_confirmed":
-        return "rejected"
-    if validator_status == "skipped":
-        return "invalid" if summary.startswith("not applicable") else "inconclusive"
-    if validator_status in ("supported", "rejected", "inconclusive", "invalid", "error"):
-        return validator_status
-    return "inconclusive"
-
-
-def _from_result(result, can_confirm: bool) -> PlaneVerdict:
-    status = _plane_status(result.status, result.summary or "", can_confirm)
-    confidence = float(result.confidence or 0.0) if status not in ("inconclusive", "invalid") else 0.0
-    return PlaneVerdict(status, max(0.0, min(1.0, confidence)), result.summary or "", result.evidence or "")
+    file_upload: Optional[FileUploadObservation] = None
+    deserialization: Optional[DeserializationObservation] = None
+    oauth: Optional[OAuthObservation] = None
+    smuggling: Optional[SmugglingObservation] = None
+    sql_injection: Optional[SqlInjectionObservation] = None
 
 
 def _judge_csp(obs: CspClickjackingObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
@@ -411,6 +389,9 @@ def _judge_cache_poisoning(obs: WebCachePoisoningObservation, plan: dict, can_co
 
 def _judge_header_injection(obs: HeaderInjectionObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
     from harness.validators.header_injection_validator import judge_header_probe
+    if not obs.parameter:
+        return PlaneVerdict("invalid", 0.0, "Not applicable: no URL/redirect-shaped parameter on this request to "
+                                            "carry the CRLF probe.", "")
     if not (obs.marker_header and obs.marker_value):
         return PlaneVerdict("inconclusive", 0.0, "No CRLF probe marker was observed.", "")
     if not obs.response_received:
@@ -428,6 +409,9 @@ def _judge_header_injection(obs: HeaderInjectionObservation, plan: dict, can_con
 def _judge_open_redirect(obs: OpenRedirectObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
     from urllib.parse import urlsplit
     from harness.validators.open_redirect_validator import judge_redirect_response
+    if not obs.parameter:
+        return PlaneVerdict("invalid", 0.0, "Not applicable: no redirect-shaped parameter on this request to point "
+                                            "off-origin.", "")
     sentinel = (urlsplit(obs.injected_url.strip()).hostname or "").lower()
     if not sentinel:
         return PlaneVerdict("inconclusive", 0.0, "No off-origin probe URL was observed for the open redirect check.", "")
@@ -896,6 +880,11 @@ _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "websocket_cswsh_validation": ("websocket", _judge_websocket),
     "api_security_validation": ("mass_assignment", _judge_mass_assignment),
     "race_condition_validation": ("race", _judge_race),
+    "file_upload_validation": ("file_upload", judge_file_upload),
+    "deserialization_format_confirmation": ("deserialization", judge_deserialization),
+    "oauth_flow_validation": ("oauth", judge_oauth),
+    "http_request_smuggling_detection": ("smuggling", judge_smuggling),
+    "sql_injection_validation": ("sql_injection", judge_sql_injection),
 }
 
 # The body field each migrated capability posts (and the Java arm fills).

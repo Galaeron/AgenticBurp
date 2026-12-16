@@ -961,6 +961,37 @@
         "title": "DeclarationsRequest",
         "type": "object"
       },
+      "DeserializationObservation": {
+        "description": "deserialization_format_confirmation (passive, nothing sent): the captured\nexchange's request Cookie header, request body and response body (capped).",
+        "properties": {
+          "cookie": {
+            "anyOf": [
+              {
+                "maxLength": 16384,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cookie"
+          },
+          "request_body": {
+            "default": "",
+            "maxLength": 65536,
+            "title": "Request Body",
+            "type": "string"
+          },
+          "response_body": {
+            "default": "",
+            "maxLength": 20000,
+            "title": "Response Body",
+            "type": "string"
+          }
+        },
+        "title": "DeserializationObservation",
+        "type": "object"
+      },
       "EffortStatus": {
         "properties": {
           "breakdown": {
@@ -1110,6 +1141,85 @@
           "assumptions"
         ],
         "title": "EstimateResponse",
+        "type": "object"
+      },
+      "FileUploadObservation": {
+        "description": "file_upload_validation: the captured multipart upload resent with its first\nfile part's content replaced by the EICAR test string, then one fetch-back of\nthe URL/path the upload response named. Statuses: -1 = no response.",
+        "properties": {
+          "fetch_content_disposition": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetch Content Disposition"
+          },
+          "fetch_content_type": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetch Content Type"
+          },
+          "fetch_has_marker": {
+            "default": false,
+            "title": "Fetch Has Marker",
+            "type": "boolean"
+          },
+          "fetch_sent": {
+            "default": false,
+            "title": "Fetch Sent",
+            "type": "boolean"
+          },
+          "fetch_status": {
+            "default": -1,
+            "title": "Fetch Status",
+            "type": "integer"
+          },
+          "fetch_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetch Url"
+          },
+          "file_part_found": {
+            "default": false,
+            "title": "File Part Found",
+            "type": "boolean"
+          },
+          "method": {
+            "default": "",
+            "maxLength": 20,
+            "title": "Method",
+            "type": "string"
+          },
+          "multipart": {
+            "default": false,
+            "title": "Multipart",
+            "type": "boolean"
+          },
+          "upload_status": {
+            "default": -1,
+            "title": "Upload Status",
+            "type": "integer"
+          }
+        },
+        "title": "FileUploadObservation",
         "type": "object"
       },
       "Finding": {
@@ -2105,6 +2215,70 @@
         "title": "NoSqlObservation",
         "type": "object"
       },
+      "OAuthObservation": {
+        "description": "oauth_flow_validation: the captured request's URL (the passive checks read\nits query and fragment) and one resend with the redirect parameter set to\n`injected_redirect_uri` (the registered value plus an extra path segment),\nwithout following redirects. status_code -1 = not sent or no response.",
+        "properties": {
+          "injected_redirect_uri": {
+            "anyOf": [
+              {
+                "maxLength": 8192,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Injected Redirect Uri"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "maxLength": 8192,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "probe_sent": {
+            "default": false,
+            "title": "Probe Sent",
+            "type": "boolean"
+          },
+          "redirect_parameter": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Redirect Parameter"
+          },
+          "request_url": {
+            "default": "",
+            "maxLength": 8192,
+            "title": "Request Url",
+            "type": "string"
+          },
+          "response_received": {
+            "default": false,
+            "title": "Response Received",
+            "type": "boolean"
+          },
+          "status_code": {
+            "default": -1,
+            "title": "Status Code",
+            "type": "integer"
+          }
+        },
+        "title": "OAuthObservation",
+        "type": "object"
+      },
       "ObservationAttribution": {
         "description": "Analyst-declared labels for a supplied capture (I02-C). An unverified\noperator assertion, never derived from credentials; an absent field stays\nunknown. Labels that look like credentials are rejected by the store.",
         "properties": {
@@ -2486,6 +2660,16 @@
               }
             ]
           },
+          "deserialization": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeserializationObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "dispatch_nonce": {
             "default": "",
             "maxLength": 128,
@@ -2497,6 +2681,16 @@
             "maxLength": 200,
             "title": "Executor",
             "type": "string"
+          },
+          "file_upload": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FileUploadObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "header_injection": {
             "anyOf": [
@@ -2548,6 +2742,16 @@
               }
             ]
           },
+          "oauth": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OAuthObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "open_redirect": {
             "anyOf": [
               {
@@ -2578,11 +2782,31 @@
               }
             ]
           },
+          "smuggling": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SmugglingObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "source_exchange_hash": {
             "default": "",
             "maxLength": 128,
             "title": "Source Exchange Hash",
             "type": "string"
+          },
+          "sql_injection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SqlInjectionObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "ssti": {
             "anyOf": [
@@ -3375,6 +3599,114 @@
           }
         },
         "title": "SettingsRequest",
+        "type": "object"
+      },
+      "SmugglingObservation": {
+        "description": "http_request_smuggling_detection: the captured request resent once with\nTransfer-Encoding: chunked alongside its Content-Length (non-destructive\nframing probe). original_status: the captured response's (null = none);\nstatus_code -1 = no response (`error` names the transport failure).",
+        "properties": {
+          "body": {
+            "default": "",
+            "maxLength": 16384,
+            "title": "Body",
+            "type": "string"
+          },
+          "error": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Error",
+            "type": "string"
+          },
+          "original_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Status"
+          },
+          "response_received": {
+            "default": false,
+            "title": "Response Received",
+            "type": "boolean"
+          },
+          "status_code": {
+            "default": -1,
+            "title": "Status Code",
+            "type": "integer"
+          }
+        },
+        "title": "SmugglingObservation",
+        "type": "object"
+      },
+      "SqlInjectionObservation": {
+        "description": "sql_injection_validation: one parameter, probed with the boolean pair\n(tautology A, contradiction B, both led by `marker`), then the pair repeated in\nreverse order (B, A): probes = [A, B, B, A]. captured_response_body: the\ncaptured response's body (capped), the baseline a DB error is judged against.",
+        "properties": {
+          "captured_response_body": {
+            "default": "",
+            "maxLength": 65536,
+            "title": "Captured Response Body",
+            "type": "string"
+          },
+          "marker": {
+            "default": "",
+            "maxLength": 64,
+            "title": "Marker",
+            "type": "string"
+          },
+          "parameter": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parameter"
+          },
+          "probes": {
+            "items": {
+              "$ref": "#/components/schemas/SqlProbeObservation"
+            },
+            "maxItems": 4,
+            "title": "Probes",
+            "type": "array"
+          }
+        },
+        "title": "SqlInjectionObservation",
+        "type": "object"
+      },
+      "SqlProbeObservation": {
+        "description": "One boolean probe: the parameter set to `payload`. status_code -1 = no\nresponse; length = the body's size in bytes; body capped at 65536.",
+        "properties": {
+          "body": {
+            "default": "",
+            "maxLength": 65536,
+            "title": "Body",
+            "type": "string"
+          },
+          "length": {
+            "default": 0,
+            "title": "Length",
+            "type": "integer"
+          },
+          "payload": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Payload",
+            "type": "string"
+          },
+          "status_code": {
+            "default": -1,
+            "title": "Status Code",
+            "type": "integer"
+          }
+        },
+        "title": "SqlProbeObservation",
         "type": "object"
       },
       "SstiObservation": {

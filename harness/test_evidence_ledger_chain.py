@@ -15,7 +15,6 @@ an operator with sqlite3 would and runs the verifier. Negative controls:
 """
 from __future__ import annotations
 
-import contextvars
 import io
 import json
 import shutil
@@ -55,9 +54,10 @@ class _StoreCase(unittest.TestCase):
         store._DB_PATH = self._orig_db
         shutil.rmtree(self._tmp, ignore_errors=True)
 
-    def emit_many(self, ref: str, count: int, *, start: int = 0) -> None:
+    def emit_many(self, ref: str, count: int, *, start: int = 0, attribution=None) -> None:
         for i in range(start, start + count):
-            EL.emit(EL.EventType.OBSERVATION, ref, f"event {i}", data={"i": i, "note": "é✓"})
+            EL.emit(EL.EventType.OBSERVATION, ref, f"event {i}", data={"i": i, "note": "é✓"},
+                    attribution=attribution)
 
     def sql(self, statement: str, params=()):
         conn = sqlite3.connect(self.db)
@@ -386,10 +386,8 @@ class ContextCloseTests(_StoreCase):
     rows with them and carry them into the export, so both files still verify."""
 
     def emit_as(self, engagement_id: str, ref: str, count: int, *, start: int = 0) -> None:
-        def run():
-            store.bind_engagement_context(engagement_id)
-            self.emit_many(ref, count, start=start)
-        contextvars.copy_context().run(run)
+        self.emit_many(ref, count, start=start, attribution=EL.LedgerAttribution(
+            store._engagement_partition(engagement_id)))
 
     def setUp(self):
         super().setUp()

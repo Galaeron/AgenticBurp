@@ -24,7 +24,6 @@ The contract that keeps patching working (harness.test_store_facade checks it):
 - A function that rebinds state assigns it here (`_store._DB_PATH = ...`).
 """
 from __future__ import annotations
-import contextvars
 import os
 import sys
 import threading
@@ -36,8 +35,6 @@ from pathlib import Path
 # ---------------------------------------------------------------------------
 # The database every repository connects to (tests point it at a temp file).
 _DB_PATH = Path(__file__).parent / "harness_state.db"
-_CURRENT_ENGAGEMENT = contextvars.ContextVar("passive_engagement_owner", default="")
-_CURRENT_CAPTURED_PRINCIPAL = contextvars.ContextVar("passive_captured_auth_context", default="")
 # OPS-5 store selection; store_layout.select_engagement_store rebinds these.
 _ACTIVE_ENGAGEMENT = ""
 _ACTIVE_STORE_PATH: Path | None = None
@@ -104,8 +101,7 @@ from harness.store_layout import (  # noqa: E402
     EngagementStoreActive, _named_engagement_id, engagement_store_key, active_engagement,
     legacy_store_path, engagements_root, engagement_store_dir, engagement_store_path,
     _manifest_engagement, _claim_engagement_dir, _hold_store_lock, _release_store_lock,
-    interrupted_closes, select_engagement_store, isolate_engagement_context,
-    bind_engagement_context, bind_captured_principal_context, captured_principal_id,
+    interrupted_closes, select_engagement_store, captured_principal_id,
     _engagement_partition,
 )
 from harness.store_findings import (  # noqa: E402

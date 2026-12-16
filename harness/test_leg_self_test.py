@@ -394,3 +394,44 @@ class ThrottleIsolationTest(_RunCase, unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class _GateRecordingValidator:
+    """A leg with no run wiring at its send site: it reads the bare
+    get_default_gate(), as SQLMap's and CSRF's fallbacks do, and confirms the
+    positive probe / refutes the negative so the case completes."""
+
+    def __init__(self, seen: list):
+        self._seen = seen
+
+    async def validate(self, finding, exchange) -> ValidationResult:
+        from harness.safety_gate import get_default_gate
+        self._seen.append(get_default_gate())
+        status = "confirmed" if len(self._seen) % 2 else "not_confirmed"
+        return ValidationResult("gate_probe", status, finding.vulnerability_class,
+                                confidence=0.9 if status == "confirmed" else 0.0, summary=status)
+
+
+class SelfTestScopedGateTest(_RunCase, unittest.TestCase):
+    """Item 4 (G part 8, slice B): the self-test's scoped gate reaches its legs by
+    argument (each case's own run carries it), not through an ambient gate var."""
+
+    def _case(self, seen):
+        return LegCase(marker="ssti", finding_class="ssti",
+                       validator_factory=lambda: _GateRecordingValidator(seen),
+                       build_tp=_noop_exchange, build_neg=_noop_exchange)
+
+    def test_legs_see_the_scoped_loopback_gate(self):
+        seen: list = []
+        self.assertEqual(run_self_test(cases=[self._case(seen)]), frozenset({"ssti"}))
+        self.assertEqual(len(seen), 2)
+        for gate in seen:
+            self.assertTrue(gate.config.active_enabled)
+            self.assertTrue(gate.config.allow_mutating_replay)
+            self.assertEqual(set(gate.config.allowed_hosts), {"127.0.0.1"})
+
+    def test_control_no_gate_passed_legs_get_the_strict_default(self):
+        seen: list = []
+        leg_self_test._case_outcome(self._case(seen), "http://127.0.0.1:1")
+        self.assertEqual(len(seen), 2)
+        self.assertTrue(all(not gate.config.allow_mutating_replay for gate in seen))

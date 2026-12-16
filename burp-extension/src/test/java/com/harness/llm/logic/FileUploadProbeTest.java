@@ -3,16 +3,16 @@ package com.harness.llm.logic;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import static com.harness.llm.logic.FileUploadLogic.*;
+import static com.harness.llm.logic.FileUploadProbe.*;
 import static org.junit.jupiter.api.Assertions.*;
 
-public final class FileUploadLogicTest {
+public final class FileUploadProbeTest {
 
     @Test
     @DisplayName("EICAR string decodes to the real, correct-length signature with no executable code")
     void eicarStringIsCorrect() {
         // Deliberately NOT asserting against the literal signature text
-        // here -- see FileUploadLogic's own comment on why it's
+        // here -- see FileUploadProbe's own comment on why it's
         // Base64-encoded in that file; embedding the raw string in this
         // test file would reintroduce the exact problem that fix exists
         // to avoid (a real antivirus product correctly treats the literal
@@ -109,37 +109,5 @@ public final class FileUploadLogicTest {
     void extractUrlReturnsNullWhenAbsent() {
         assertNull(extractUrl("{\"status\":\"ok\"}"));
         assertNull(extractUrl(null));
-    }
-
-    @Test
-    @DisplayName("upload rejected (non-2xx) -> rejected, no risk taken")
-    void uploadRejectedIsRejected() {
-        Evidence e = evaluate(400, null, -1, false);
-        assertEquals(Verdict.REJECTED, e.verdict());
-        assertFalse(e.confirmed());
-    }
-
-    @Test
-    @DisplayName("upload accepted but no URL found -> supported only")
-    void uploadAcceptedNoUrlIsSupported() {
-        Evidence e = evaluate(200, null, -1, false);
-        assertEquals(Verdict.SUPPORTED, e.verdict());
-        assertFalse(e.confirmed());
-    }
-
-    @Test
-    @DisplayName("upload accepted, URL found, fetched back with EICAR content intact -> confirmed")
-    void uploadAcceptedAndFetchedBackConfirmsFinding() {
-        Evidence e = evaluate(201, "/uploads/eicar_test.txt", 200, true);
-        assertEquals(Verdict.CONFIRMED, e.verdict());
-        assertTrue(e.confirmed());
-    }
-
-    @Test
-    @DisplayName("upload accepted, URL found, but fetch doesn't confirm EICAR content -> supported only")
-    void uploadAcceptedUrlFoundButFetchInconclusiveIsSupported() {
-        Evidence e = evaluate(200, "/uploads/eicar_test.txt", 404, false);
-        assertEquals(Verdict.SUPPORTED, e.verdict());
-        assertFalse(e.confirmed());
     }
 }

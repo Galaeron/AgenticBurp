@@ -6,13 +6,13 @@ import burp.api.montoya.internal.ObjectFactoryLocator;
 import com.harness.llm.FakeMontoya.Reply;
 import com.harness.llm.FakeMontoya.Run;
 import com.harness.llm.logic.XssPayloads;
-import com.harness.llm.logic.FileUploadLogic;
+import com.harness.llm.logic.FileUploadProbe;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import java.lang.reflect.Field;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
@@ -65,20 +65,38 @@ final class ValidationExecutorSoundnessTest {
                 headers("Content-Type", "multipart/form-data; boundary=boundary", "Cookie", "session=synthetic"));
         Run run = execute("file_upload_validation", upload, Reply.of(200, "{\"ok\":true}"), r -> {
             if (r.method().equals("POST") && r.path().equals("/upload")) return Reply.of(200, "{\"url\":\"/uploads/item.txt\"}");
-            if (r.method().equals("GET") && r.path().equals("/uploads/item.txt")) return Reply.of(200, FileUploadLogic.EICAR_STRING);
+            if (r.method().equals("GET") && r.path().equals("/uploads/item.txt")) return Reply.of(200, FileUploadProbe.EICAR_STRING);
             return Reply.of(405, "method not allowed");
         });
         assertEquals(2, run.sent().size(), "upload and fetch-back both exercised; sent " + describe(run));
         HttpRequest uploadLeg = run.sent().get(0);
         HttpRequest fetchBack = run.sent().get(1);
         assertEquals("POST /upload", uploadLeg.method() + " " + uploadLeg.path());
-        assertTrue(uploadLeg.bodyToString().contains(FileUploadLogic.EICAR_STRING), "upload leg carries the test file");
+        assertTrue(uploadLeg.bodyToString().contains(FileUploadProbe.EICAR_STRING), "upload leg carries the test file");
         assertEquals("GET /uploads/item.txt", fetchBack.method() + " " + fetchBack.path(), "fetch-back; sent " + describe(run));
         assertEquals("", fetchBack.bodyToString(), "fetch-back carries no upload body");
         assertNull(headerOf(fetchBack, "Content-Type"), "fetch-back carries no multipart Content-Type");
         assertNull(headerOf(fetchBack, "Content-Length"), "fetch-back carries no upload Content-Length");
         assertEquals("session=synthetic", headerOf(fetchBack, "Cookie"), "fetch-back keeps the session");
-        assertTrue(run.confirmed(), "stored, retrievable test file is still confirmed: " + run.submission().summary);
+        assertNull(run.submission(), "no Java verdict is submitted (a retrievable test file used to be posted as confirmed)");
+        var o = run.observation().file_upload;
+        assertTrue(o.multipart && o.file_part_found && o.fetch_sent && o.fetch_has_marker, describe(run));
+        assertEquals("POST", o.method);
+        assertEquals(200, o.upload_status);
+        assertEquals("/uploads/item.txt", o.fetch_url);
+        assertEquals(200, o.fetch_status);
+    }
+
+    @Test
+    @DisplayName("Item 12: a non-multipart request posts its shape and sends nothing")
+    void uploadArmPostsANonMultipartRequestUnsent() throws Exception {
+        Run run = execute("file_upload_validation", request("POST", "/upload", "{\"a\":1}",
+                headers("Content-Type", "application/json")), Reply.of(200, "{}"), always(200, "{}"));
+        assertNull(run.submission(), describe(run));
+        assertEquals(0, run.sent().size(), describe(run));
+        var o = run.observation().file_upload;
+        assertFalse(o.multipart);
+        assertEquals(-1, o.upload_status);
     }
 
     // ---------------------------------------------------------------- R25
@@ -352,36 +370,35 @@ final class ValidationExecutorSoundnessTest {
     }
 
     // ---------------------------------------------------------------- R31
-    private static String oauthAttacker() throws Exception {
-        Field f = ValidationExecutor.class.getDeclaredField("OAUTH_ATTACKER_REDIRECT");
-        f.setAccessible(true);
-        return (String) f.get(null);
-    }
-
-    private static Run oauth(String location) throws Exception {
+    // The verdict moved to the harness (item 12): oauth_validator's rule, pinned in
+    // harness/test_plane_arms.py (a same-origin error redirect naming the URI is not one).
+    @Test
+    @DisplayName("Item 12: the OAuth arm posts the tampered redirect_uri probe and its Location, judges nothing")
+    void oauthArmPostsTheProbe() throws Exception {
         HttpRequest authorize = request("GET", "/authorize", "", Map.of(),
-                Map.of("redirect_uri", "https://client.example/callback", "state", "synthetic"));
-        return execute("oauth_flow_validation", authorize, Reply.of(200, "<html>synthetic</html>"),
-                r -> new Reply(302, "", Map.of("Location", location)));
+                Map.of("redirect_uri", "https://client.example/callback/", "state", "synthetic"));
+        Run run = execute("oauth_flow_validation", authorize, Reply.of(200, "<html>synthetic</html>"),
+                r -> new Reply(302, "", Map.of("Location", "https://client.example/callback/oauth-validator-probe?code=x")));
+        assertNull(run.submission(), "no Java verdict is submitted (an attacker-host redirect used to be posted as confirmed)");
+        assertEquals(1, run.sent().size(), describe(run));
+        assertEquals("https://client.example/callback/oauth-validator-probe", paramOf(run.sent().get(0), "redirect_uri"));
+        var o = run.observation().oauth;
+        assertEquals("redirect_uri", o.redirect_parameter);
+        assertEquals("https://client.example/callback/oauth-validator-probe", o.injected_redirect_uri);
+        assertTrue(o.probe_sent && o.response_received, describe(run));
+        assertEquals(302, o.status_code);
+        assertEquals("https://client.example/callback/oauth-validator-probe?code=x", o.location);
     }
 
     @Test
-    @DisplayName("R31: a same-origin error redirect naming the rejected URI is not exfiltration")
-    void oauthSameOriginErrorRedirectIsNotConfirmed() throws Exception {
-        Run run = oauth("/error?rejected_redirect_uri=" + oauthAttacker());
-        assertFalse(run.confirmed(), run.status() + " " + run.submission().summary);
-    }
-
-    @Test
-    @DisplayName("R31 positive control: a real redirect to the attacker host is confirmed")
-    void oauthAttackerRedirectIsConfirmed() throws Exception {
-        assertTrue(oauth(oauthAttacker() + "?code=synthetic").confirmed());
-    }
-
-    @Test
-    @DisplayName("R31 control: a plain local error redirect stays negative")
-    void oauthPlainLocalErrorIsNegative() throws Exception {
-        assertFalse(oauth("/error?reason=invalid_redirect").confirmed());
+    @DisplayName("Item 12: without a redirect parameter the OAuth arm sends nothing and still posts the URL")
+    void oauthArmWithoutRedirectSendsNothing() throws Exception {
+        Run run = execute("oauth_flow_validation", request("GET", "/authorize", "", Map.of(), Map.of("state", "s")),
+                Reply.of(200, "ok"), always(200, "ok"));
+        assertNull(run.submission(), describe(run));
+        assertEquals(0, run.sent().size(), describe(run));
+        assertFalse(run.observation().oauth.probe_sent);
+        assertNull(run.observation().oauth.redirect_parameter);
     }
 
     // ---------------------------------------------------------------- R32
@@ -508,6 +525,77 @@ final class ValidationExecutorSoundnessTest {
                 Reply.of(200, ""), r -> Reply.of(200, ""));
         assertEquals(0, plain.sent().size(), "not a handshake: nothing is sent");
         assertFalse(plain.observation().websocket.is_websocket_upgrade);
+    }
+
+    @Test
+    @DisplayName("Item 12: the deserialization arm posts the cookie and both bodies, sends nothing, judges nothing")
+    void deserializationArmPostsTheCapturedValues() throws Exception {
+        Run run = execute("deserialization_format_confirmation", request("POST", "/cart", "a:1:{i:0;s:1:\"x\";}",
+                        headers("Cookie", "session=rO0ABXNy; theme=dark")),
+                Reply.of(200, "<input name=\"__VIEWSTATE\">"), always(200, "{}"));
+        assertNull(run.submission(), "no Java verdict is submitted (a PHP body used to be posted as confirmed)");
+        assertEquals(0, run.sent().size(), describe(run));
+        var o = run.observation().deserialization;
+        assertEquals("session=rO0ABXNy; theme=dark", o.cookie);
+        assertEquals("a:1:{i:0;s:1:\"x\";}", o.request_body);
+        assertEquals("<input name=\"__VIEWSTATE\">", o.response_body);
+    }
+
+    @Test
+    @DisplayName("Item 12: the smuggling arm posts the framing probe's answer and judges nothing")
+    void smugglingArmPostsTheProbeAnswer() throws Exception {
+        Run run = execute("http_request_smuggling_detection", request("POST", "/api", "a=1",
+                        headers("Content-Length", "3")), Reply.of(200, "ok"), always(400, "Bad chunk"));
+        assertNull(run.submission(), "no Java verdict is submitted (a 400 used to be posted as rejected)");
+        assertEquals(1, run.sent().size(), describe(run));
+        assertEquals("chunked", headerOf(run.sent().get(0), "Transfer-Encoding"));
+        var o = run.observation().smuggling;
+        assertEquals(Integer.valueOf(200), o.original_status);
+        assertTrue(o.response_received);
+        assertEquals(400, o.status_code);
+        assertEquals("Bad chunk", o.body);
+    }
+
+    @Test
+    @DisplayName("Item 12: the SQLi arm posts the boolean pair and its reversed repeat, judges nothing")
+    void sqliArmPostsTheBooleanPairTwice() throws Exception {
+        Run run = execute("sql_injection_validation", request("GET", "/items", "", Map.of(), Map.of("id", "7")),
+                Reply.of(200, "item 7"), r -> paramOf(r, "id").contains("'1'='1'") ? Reply.of(200, "many items here")
+                        : Reply.of(200, "none"));
+        assertNull(run.submission(), "no Java verdict is submitted (a single quote error used to be posted as confirmed)");
+        assertEquals(4, run.sent().size(), describe(run));
+        var o = run.observation().sql_injection;
+        assertEquals("id", o.parameter);
+        assertTrue(o.marker.startsWith("zq") && o.marker.length() == 10, o.marker);
+        assertEquals("item 7", o.captured_response_body);
+        String t = o.marker + "' OR '1'='1' -- ", f = o.marker + "' OR '1'='2' -- ";
+        assertEquals(List.of(t, f, f, t), o.probes.stream().map(p -> p.payload).toList());
+        assertEquals(List.of(15, 4, 4, 15), o.probes.stream().map(p -> p.length).toList());
+        assertEquals(t, paramOf(run.sent().get(0), "id"));
+    }
+
+    @Test
+    @DisplayName("Item 12: with no non-cookie parameter the SQLi arm sends nothing")
+    void sqliArmWithoutParameterSendsNothing() throws Exception {
+        Run run = execute("sql_injection_validation", request("GET", "/items", "", Map.of()),
+                Reply.of(200, "x"), always(200, "x"));
+        assertNull(run.submission(), describe(run));
+        assertEquals(0, run.sent().size(), describe(run));
+        assertNull(run.observation().sql_injection.parameter);
+    }
+
+    @Test
+    @DisplayName("Item 12: with no redirect-shaped parameter the open-redirect and header-injection arms post, send nothing")
+    void redirectShapedArmsWithoutParameterPostAnEmptyProbe() throws Exception {
+        for (String capability : List.of("open_redirect_validation", "header_injection_validation")) {
+            Run run = execute(capability, request("GET", "/page", "", Map.of(), Map.of("q", "x")),
+                    Reply.of(200, "ok"), always(200, "ok"));
+            assertNull(run.submission(), capability + ": no Java verdict (\"invalid\" used to be posted)");
+            assertEquals(0, run.sent().size(), describe(run));
+            String parameter = capability.startsWith("open") ? run.observation().open_redirect.parameter
+                    : run.observation().header_injection.parameter;
+            assertEquals("", parameter, capability);
+        }
     }
 
     @Test

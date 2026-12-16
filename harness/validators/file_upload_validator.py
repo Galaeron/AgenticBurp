@@ -145,6 +145,16 @@ def _accepted(resp) -> bool:
     return not _REJECTION_WORDS.search((resp.text or "")[:2000])
 
 
+def served_active(content_type: str | None, disposition: str | None) -> bool:
+    """Whether a stored upload served back is an ACTIVE execution context: an
+    HTML/script/XML/SVG Content-Type and not forced as an attachment (review
+    2026-09-09). Served as text/plain or as an attachment is a benign storage
+    bypass, an observation. Pure: the leg and the Burp-plane judge use it."""
+    ctl = (content_type or "").lower()
+    return (("html" in ctl or "javascript" in ctl or "xml" in ctl or ctl.startswith("image/svg"))
+            and "attachment" not in (disposition or "").lower())
+
+
 def _padded(mime: str, data: bytes, size: int) -> bytes:
     pad = size - len(data)
     if pad <= 0:
@@ -437,15 +447,12 @@ class FileUploadValidator(Validator):
         if marker in (retrieve.text or ""):
             content_type = retrieve.headers.get("content-type", "") or ""
             disposition = (retrieve.headers.get("content-disposition", "") or "").lower()
-            ctl = content_type.lower()
             # Oracle tightened (review 2026-09-09): a stored+served .html is only a
             # DANGEROUS bypass when served as an active execution context -- an
             # HTML/script/svg Content-Type and NOT forced as an attachment. Served
             # as text/plain or as an attachment is a benign storage bypass, not a
             # confirmed dangerous upload -> observation.
-            served_active = (("html" in ctl or "javascript" in ctl or "xml" in ctl
-                              or ctl.startswith("image/svg")) and "attachment" not in disposition)
-            if served_active:
+            if served_active(content_type, disposition):
                 return ValidationResult(
                     self.name, "confirmed", "file_upload", confidence=0.90,
                     summary=f"File upload bypass confirmed: .html file stored and served as an active "
