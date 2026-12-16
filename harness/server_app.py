@@ -70,6 +70,8 @@ _PLANE_REFUSALS = {
     "capability_cannot_confirm": (422, "this capability may provide evidence but cannot mark the vulnerability confirmed"),
     "confirmed_status_invalid": (422, "confirmed result has invalid status"),
     "observation_mismatch": (422, "the body carries no observation for the plan's capability"),
+    "observations_required": (422, "this capability's verdict is judged from its observations: post them to "
+                                   "/test-plans/{plan_id}/observations"),
 }
 
 

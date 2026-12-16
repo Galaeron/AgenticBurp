@@ -418,7 +418,8 @@ public class HarnessClient {
             java.util.Map.entry("executor_mismatch", "the executor does not match the plan's capability"),
             java.util.Map.entry("capability_cannot_confirm", "this capability may record evidence but not a confirmation"),
             java.util.Map.entry("confirmed_status_invalid", "a confirmed result must have status confirmed"),
-            java.util.Map.entry("observation_mismatch", "the observation does not fit the plan's capability"));
+            java.util.Map.entry("observation_mismatch", "the observation does not fit the plan's capability"),
+            java.util.Map.entry("observations_required", "the harness judges this capability from its observations"));
 
     /** The failure for a non-200 reply from a plane route: its refusal code when the body names a known one. */
     static HarnessException planeFailure(HttpResponse<String> resp, String what) {

@@ -110,13 +110,15 @@ result only under the plan's current, unconsumed nonce, for a plan that holds no
 `POST /test-plans/{id}/observations` takes the same nonce, executor and binding with one typed
 observation for the plan's capability (e.g. `csp_clickjacking`); the harness judges it with its own
 validator's judge and returns the recorded `{status, confidence, confirmed, summary, evidence}`. Burp makes
-no verdict for those capabilities (review item 12). A refusal consumes nothing and answers `{"detail": {"reason": <code>, "message": ...}}`:
+no verdict for those capabilities (review item 12): `/validation-results` takes a verdict only from the arms
+waiting on an owner decision (`plane_observations.VERDICT_POSTERS`), and from any other capability only
+`inconclusive` or `error` (else `observations_required`). A refusal consumes nothing and answers `{"detail": {"reason": <code>, "message": ...}}`:
 
 | Status | Reason codes |
 |---|---|
 | 404 | `unknown_plan` |
 | 409 | `not_dispatched`, `dispatch_nonce_mismatch`, `duplicate_submission`, `plan_terminal` |
-| 422 | `dispatch_nonce_required`, `wrong_execution_plane`, `binding_mismatch`, `executor_mismatch`, `capability_cannot_confirm`, `confirmed_status_invalid`, `observation_mismatch` |
+| 422 | `dispatch_nonce_required`, `wrong_execution_plane`, `binding_mismatch`, `executor_mismatch`, `capability_cannot_confirm`, `confirmed_status_invalid`, `observation_mismatch`, `observations_required` |
 
 The harness and the Burp jar must be upgraded together: an older harness fails the dispatch with a version hint.
 

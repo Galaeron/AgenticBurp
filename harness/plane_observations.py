@@ -14,6 +14,10 @@ for the plan's capability (OBSERVATION_FIELD). Anything else is refused as
 
 Evidence-only capabilities (store.capability_can_confirm is False) never return
 "confirmed": a positive judgement is recorded as "supported".
+
+POST /validation-results takes a verdict only from VERDICT_POSTERS, the arms
+whose move waits on an owner decision; any other capability may post there only
+a plumbing status (accepts_verdict), and is refused "observations_required".
 """
 from __future__ import annotations
 
@@ -907,6 +911,27 @@ _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "sql_injection_validation": ("sql_injection", judge_sql_injection),
     "workflow_replay_compare": ("workflow_replay", judge_workflow_replay),
 }
+
+# Item 12 step 3: the capabilities whose Burp arm still posts its own verdict to
+# /validation-results, each waiting on an owner decision: the identity pool and
+# POST /sessions (identityCompare*, sessionFixationCompare*, logoutInvalidationCompare*),
+# Burp Collaborator (controlledCallbackProbe, xxeValidation) and where subdomain
+# takeover runs. Every other capability is judged here from its observations.
+VERDICT_POSTERS = frozenset({
+    "cross_identity_compare", "authorization_boundary_compare",
+    "session_fixation_compare", "logout_invalidation_compare",
+    "controlled_callback_probe", "xxe_validation", "subdomain_takeover_detection",
+})
+# What any capability may still post to /validation-results: plumbing, never a
+# judgement. "inconclusive" is the extension's "no typed executor" answer and
+# "error" a send the live policy refused (or an arm that failed).
+PLUMBING_STATUSES = frozenset({"inconclusive", "error"})
+
+
+def accepts_verdict(capability: str, status: str, confirmed: bool) -> bool:
+    """Whether /validation-results takes this status for the plan's capability."""
+    return capability in VERDICT_POSTERS or (status in PLUMBING_STATUSES and not confirmed)
+
 
 # The body field each migrated capability posts (and the Java arm fills).
 OBSERVATION_FIELD = {capability: field for capability, (field, _) in _JUDGES.items()}

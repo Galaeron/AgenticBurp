@@ -16,8 +16,9 @@ from harness import store
 from harness.models import TestPlan, ValidationSubmission
 
 
-def _plan(plan_id="plane-plan-1", *, plane="burp", capability="reflection_context_validation"):
+def _plan(plan_id="plane-plan-1", *, plane="burp", capability="cross_identity_compare"):
     # category "cors" is not retryable, so no follow-up plan muddies the checks.
+    # Item 12: cross_identity_compare still posts its own verdict (an owner-pending arm).
     return TestPlan(id=plan_id, capability=capability, finding_class="cors", category="cors",
                     source_exchange_url="https://plane-dispatch.invalid/account",
                     execution_plane=plane, source_exchange_hash="hash-plane")
@@ -31,13 +32,15 @@ def _query(sql, params=()):
 def _result(plan_id="plane-plan-1", status="rejected", nonce="", **extra):
     body = {"plan_id": plan_id, "status": status, "confirmed": status == "confirmed",
             "confidence": 0.9 if status == "confirmed" else 0.0,
-            "executor": "burp:reflection_context_validation",
+            "executor": "burp:cross_identity_compare",
             "source_exchange_hash": "hash-plane", "dispatch_nonce": nonce}
     body.update(extra)
     return body
 
 
-class PlaneDispatchRouteTests(unittest.TestCase):
+class _PlaneRouteFixture(unittest.TestCase):
+    """The pairing fixture's server and client, with one dispatched-able Burp plan."""
+
     def setUp(self):
         from harness.test_pairing_contract import PairingCallerTests
         fixture = PairingCallerTests("test_health_is_liveness_and_pairing_requires_credential")
@@ -82,6 +85,8 @@ class PlaneDispatchRouteTests(unittest.TestCase):
         self.assertEqual(detail["reason"], reason, reply.text)
         self.assertTrue(detail["message"], reply.text)
 
+
+class PlaneDispatchRouteTests(_PlaneRouteFixture):
     # -- the protocol -------------------------------------------------------
     def test_dispatch_hands_the_plane_the_live_policy_and_budget(self):
         reply = self._dispatch()
@@ -147,7 +152,7 @@ class PlaneDispatchRouteTests(unittest.TestCase):
         self.assertEqual(self._submit(nonce=self._nonce(), status="confirmed").status_code, 200)
         self._check_refused(self._dispatch(), 409, "plan_terminal")
         ok, reason = store.persist_validation_submission(ValidationSubmission(
-            plan_id="plane-plan-1", status="rejected", executor="burp:reflection_context_validation",
+            plan_id="plane-plan-1", status="rejected", executor="burp:cross_identity_compare",
             source_exchange_hash="hash-plane"))
         self.assertEqual((ok, reason), (False, "plan already has a plane result"))
         self.assertEqual(self._plan_status(), "confirmed")
@@ -222,11 +227,17 @@ class PlaneDispatchRouteTests(unittest.TestCase):
         # Item 12: plane-plan-1's capability posts no observation (it is not migrated).
         seen["observation_mismatch"] = (self.client.post(
             "/test-plans/plane-plan-1/observations",
-            json={"dispatch_nonce": nonce, "executor": "burp:reflection_context_validation",
+            json={"dispatch_nonce": nonce, "executor": "burp:cross_identity_compare",
                   "source_exchange_hash": "hash-plane", "csp_clickjacking": {"response_status": 200}}),)
-        store.persist_retry_plan(_plan("csp-plan", capability="csp_clickjacking_validation"))
+        # session_fixation_compare: an owner-pending poster that may not confirm.
+        store.persist_retry_plan(_plan("fixation-plan", capability="session_fixation_compare"))
         seen["capability_cannot_confirm"] = (self._submit(
-            plan_id="csp-plan", nonce=self._nonce("csp-plan"), status="confirmed",
+            plan_id="fixation-plan", nonce=self._nonce("fixation-plan"), status="confirmed",
+            executor="burp:session_fixation_compare"),)
+        # Item 12 step 3: a moved capability's verdict on /validation-results.
+        store.persist_retry_plan(_plan("csp-plan", capability="csp_clickjacking_validation"))
+        seen["observations_required"] = (self._submit(
+            plan_id="csp-plan", nonce=self._nonce("csp-plan"), status="supported",
             executor="burp:csp_clickjacking_validation"),)
         self.assertEqual(self._submit(nonce=nonce).status_code, 200)  # nothing above consumed it
         seen["duplicate_submission"] = (self._submit(nonce=nonce),)
@@ -238,6 +249,7 @@ class PlaneDispatchRouteTests(unittest.TestCase):
         "duplicate_submission": 409, "plan_terminal": 409, "dispatch_nonce_required": 422,
         "wrong_execution_plane": 422, "binding_mismatch": 422, "executor_mismatch": 422,
         "capability_cannot_confirm": 422, "confirmed_status_invalid": 422, "observation_mismatch": 422,
+        "observations_required": 422,
     }
 
     def _check_refusal_statuses(self, seen):
@@ -249,6 +261,7 @@ class PlaneDispatchRouteTests(unittest.TestCase):
     def test_each_refusal_reason_has_its_own_status(self):
         self._check_refusal_statuses(self._refusals())
         self.assertEqual(self._runs("csp-plan"), [])
+        self.assertEqual(self._runs("fixation-plan"), [])
 
     def test_only_an_unknown_plan_is_a_404(self):
         server = self.server
@@ -311,6 +324,65 @@ class PlaneDispatchRouteTests(unittest.TestCase):
             k: v for k, v in _result("plane-plan-3", status="pwned").items() if k != "dispatch_nonce"}))
         self.assertTrue(ok)
         self.assertEqual(self._runs("plane-plan-3"), [("pwned",)])
+
+
+
+class VerdictAllowlistTests(_PlaneRouteFixture):
+    """Item 12 step 3: /validation-results takes a verdict only from the arms waiting
+    on an owner decision; a capability Python judges from observations may post there
+    only the plumbing statuses (no typed executor -> inconclusive; refused -> error)."""
+
+    OWNER_PENDING = {"cross_identity_compare", "authorization_boundary_compare", "session_fixation_compare",
+                     "logout_invalidation_compare", "controlled_callback_probe", "xxe_validation",
+                     "subdomain_takeover_detection"}
+
+    def test_the_allowlist_is_the_owner_pending_posters_only(self):
+        from harness import plane_observations as po
+        self.assertEqual(set(po.VERDICT_POSTERS), self.OWNER_PENDING)
+        self.assertEqual(set(po.PLUMBING_STATUSES), {"inconclusive", "error"})
+        self.assertEqual(self.OWNER_PENDING & set(po.OBSERVATION_FIELD), set())
+
+    def test_every_burp_arm_either_posts_observations_or_is_owner_pending(self):
+        import re
+        from pathlib import Path
+        from harness import plane_observations as po
+        java = (Path(store.__file__).resolve().parent.parent / "burp-extension" / "src" / "main" / "java"
+                / "com" / "harness" / "llm" / "ValidationExecutor.java").read_text(encoding="utf-8")
+        block = java.split("switch (plan.capability) {", 1)[1].split("default ->", 1)[0]
+        arms = set(re.findall(r'"([a-z_]+)"', block))
+        self.assertIn("sql_injection_validation", arms)
+        self.assertEqual(arms - set(po.OBSERVATION_FIELD) - self.OWNER_PENDING, set())
+
+    def _moved(self, plan_id, status, confirmed=False):
+        store.persist_retry_plan(_plan(plan_id, capability="sql_injection_validation"))
+        return self._submit(plan_id=plan_id, nonce=self._nonce(plan_id), status=status, confirmed=confirmed,
+                            executor="burp:sql_injection_validation")
+
+    def test_a_moved_capability_posting_a_verdict_is_refused(self):
+        for i, status in enumerate(("rejected", "supported", "invalid", "confirmed")):
+            plan_id = f"moved-{i}"
+            self._check_refused(self._moved(plan_id, status, confirmed=status == "confirmed"), 422,
+                                "observations_required")
+            self.assertEqual(self._runs(plan_id), [], status)
+        # Nothing consumed: the same dispatch may still post its observations.
+        nonce = self._nonce("moved-0")
+        reply = self.client.post("/test-plans/moved-0/observations", json={
+            "dispatch_nonce": nonce, "executor": "burp:sql_injection_validation",
+            "source_exchange_hash": "hash-plane", "sql_injection": {"parameter": None}})
+        self.assertEqual(reply.status_code, 200, reply.text)
+
+    def test_plumbing_statuses_and_owner_pending_verdicts_are_accepted(self):
+        for i, status in enumerate(("inconclusive", "error")):
+            self.assertEqual(self._moved(f"plumb-{i}", status).status_code, 200, status)
+        self.assertEqual(self._submit(nonce=self._nonce(), status="rejected").status_code, 200)
+        self.assertEqual(self._runs(), [("rejected",)])
+
+    def test_control_without_the_allowlist_a_moved_verdict_is_recorded(self):
+        from harness import plane_observations as po
+        with patch.object(po, "accepts_verdict", lambda *a: True):
+            reply = self._moved("moved-control", "rejected")
+        self.assertEqual(reply.status_code, 200, reply.text)
+        self.assertEqual(self._runs("moved-control"), [("rejected",)])
 
 
 if __name__ == "__main__":
