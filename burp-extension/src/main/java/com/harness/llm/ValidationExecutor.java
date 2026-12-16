@@ -32,7 +32,7 @@ import com.harness.llm.logic.SessionLifecycleLogic;
 import com.harness.llm.logic.SsrfCallbackLogic;
 import com.harness.llm.logic.UrlIdentifierDiff;
 import com.harness.llm.logic.WorkflowReplayLogic;
-import com.harness.llm.logic.XssPayloadLogic;
+import com.harness.llm.logic.XssPayloads;
 import com.harness.llm.logic.XxeCollaboratorLogic;
 import com.harness.llm.model.AnalysisModels.TestPlan;
 import com.harness.llm.model.AnalysisModels.ValidationSubmission;
@@ -47,6 +47,8 @@ import com.harness.llm.model.AnalysisModels.CommandInjectionProbeObservation;
 import com.harness.llm.model.AnalysisModels.NoSqlObservation;
 import com.harness.llm.model.AnalysisModels.SstiObservation;
 import com.harness.llm.model.AnalysisModels.SstiProbeObservation;
+import com.harness.llm.model.AnalysisModels.XssObservation;
+import com.harness.llm.model.AnalysisModels.XssProbeObservation;
 import com.harness.llm.model.AnalysisModels.WebCachePoisoningObservation;
 import com.harness.llm.model.AnalysisModels.InfoDisclosureObservation;
 import com.harness.llm.model.AnalysisModels.ObservationSubmission;
@@ -196,23 +198,19 @@ public final class ValidationExecutor {
         return api.http().sendRequest(request);
     }
 
+    /** reflection_context_validation posts at most this much response body in all. */
+    private static final int XSS_BODY_LIMIT = 65536;
+    private static final int XSS_TOTAL_BODY_LIMIT = 1 << 20;
+    private static final int XSS_MAX_PROBES = 400;
+
     /**
-     * v4.11. Was a single fixed alnum canary checked for bare substring
-     * presence -- proved only that text echoes, never that HTML/JS-
-     * breaking characters survive unescaped (a response that safely
-     * HTML-encodes everything could still report "supported, 0.86").
-     * Now loops through XssPayloadLogic.PAYLOADS (weakest-signal-last),
-     * per mutable parameter, stopping at the first CONFIRMED result --
-     * this is the retry-with-a-new-payload loop, bounded by the payload
-     * library's own size (4) times the number of mutable parameters, so
-     * there's no unbounded retry risk. No LLM is in this loop at all
-     * (unlike the Python-side retry_policy.py this mirrors), so there is
-     * no "escalate to a stronger model" step here -- each retry is a live
-     * HTTP probe, not a judgment call, which is a stronger kind of check
-     * to begin with; the closest analog to "handover" is that a SUPPORTED
-     * (partial signal: something echoed, breakout didn't survive) is
-     * exactly the caveat-attached status an analyst should look at
-     * manually, same as before.
+     * Sends every XssPayloads template, each with a fresh unique canary, to
+     * every mutable parameter (bounded: 4 templates per parameter, at most
+     * XSS_MAX_PROBES), and posts what came back. The harness decides whether a
+     * reflected payload executes where it landed (review item 12; code review
+     * 02 R28: proof is bound to the injected payload). A body is posted only
+     * when its canary came back, capped per probe and in all; a body not
+     * posted in full is marked body_truncated.
      */
     private void reflection(TestPlan plan, HttpRequestResponse source) {
         HttpRequest req = source.request();
@@ -221,55 +219,37 @@ public final class ValidationExecutor {
             if (p.type() == HttpParameterType.COOKIE) continue;
             targets.add(p);
         }
-        if (targets.isEmpty()) {
-            submit(plan, source, "inconclusive", 0, false,
-                    "No mutable URL/body parameter was available for reflection validation.", "");
-            return;
-        }
-
-        XssPayloadLogic.Verdict best = XssPayloadLogic.Verdict.REJECTED;
-        String bestDetail = "";
-        HttpParameter bestParam = null;
-        XssPayloadLogic.Payload bestPayload = null;
-
+        XssObservation o = new XssObservation();
+        int bodyBudget = XSS_TOTAL_BODY_LIMIT;
         outer:
         for (HttpParameter param : targets) {
             List<String> tried = new ArrayList<>();
-            XssPayloadLogic.Payload payload;
-            while ((payload = XssPayloadLogic.nextPayload(tried)) != null) {
-                tried.add(payload.template());
+            String template;
+            while ((template = XssPayloads.nextTemplate(tried)) != null) {
+                if (o.probes.size() >= XSS_MAX_PROBES) break outer;
+                tried.add(template);
                 String canary = "LLMHARNESS_" + UUID.randomUUID().toString().replace("-", "").substring(0, 12);
-                String rendered = payload.render(canary);
-                var rr = send(plan, req.withParameter(HttpParameter.parameter(param.name(), rendered, param.type())));
-                String body = rr.response() == null ? "" : rr.response().bodyToString();
-                XssPayloadLogic.Verdict v = XssPayloadLogic.classify(payload, canary, body);
-                if (v == XssPayloadLogic.Verdict.CONFIRMED) {
-                    best = v; bestParam = param; bestPayload = payload;
-                    bestDetail = "param=" + param.name() + " payload=" + payload.template();
-                    break outer;
+                var rr = send(plan, req.withParameter(
+                        HttpParameter.parameter(param.name(), XssPayloads.render(template, canary), param.type())));
+                String body = rr.response() == null ? null : rr.response().bodyToString();
+                XssProbeObservation probe = new XssProbeObservation();
+                probe.parameter = param.name();
+                probe.template = template;
+                probe.canary = canary;
+                probe.response_received = body != null;
+                probe.canary_in_body = body != null && body.contains(canary);
+                if (probe.canary_in_body) {
+                    int keep = Math.min(body.length(), Math.min(XSS_BODY_LIMIT, bodyBudget));
+                    probe.body = body.substring(0, keep);
+                    probe.body_truncated = keep < body.length();
+                    bodyBudget -= keep;
                 }
-                if (v == XssPayloadLogic.Verdict.SUPPORTED && best != XssPayloadLogic.Verdict.SUPPORTED) {
-                    best = v; bestParam = param; bestPayload = payload;
-                    bestDetail = "param=" + param.name() + " payload=" + payload.template();
-                    // keep trying other payloads on this param, and other params -- a SUPPORTED here
-                    // doesn't stop the search for a CONFIRMED elsewhere, unlike CONFIRMED itself.
-                }
+                o.probes.add(probe);
             }
         }
-
-        switch (best) {
-            case CONFIRMED -> statusFor(plan, source, "confirmed", 0.9, true,
-                    "The injected payload, unique canary included, came back unescaped where it executes ("
-                            + bestPayload.context() + ") for parameter '" + bestParam.name() + "'.",
-                    bestDetail);
-            case SUPPORTED -> statusFor(plan, source, "supported", 0.6, false,
-                    "Content was reflected for parameter '" + bestParam.name() + "' but no breakout payload came back "
-                            + "unescaped in an executable context across " + XssPayloadLogic.PAYLOADS.size() + " tried -- this does not by itself "
-                            + "prove executable XSS.", bestDetail);
-            default -> statusFor(plan, source, "rejected", 0.72, false,
-                    "No reflection was observed for any of " + XssPayloadLogic.PAYLOADS.size()
-                            + " payloads across " + targets.size() + " parameter(s).", "");
-        }
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.xss = o;
+        observe(plan, source, obs);
     }
 
     private void rateLimit(TestPlan plan, HttpRequestResponse source) {

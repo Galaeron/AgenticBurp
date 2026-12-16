@@ -388,6 +388,155 @@ class ForgedTokenJudgeTests(unittest.TestCase):
         self.assertEqual(self.judge(200, self.BODY, None), "inconclusive")
 
 
+class ReflectionContextJudgeTests(unittest.TestCase):
+    """The former XssPayloadLogicTest (Burp extension), now validators.reflection_context."""
+    TAG, JS, ATTR, ECHO = '"><script>__C__</script>', "'-__C__-'", '"onmouseover="__C__', "__C__"
+
+    def classify(self, template, body, canary="ABC123"):
+        from harness.validators.reflection_context import classify
+        return classify(template, canary, body)
+
+    def js(self, body):
+        return self.classify(self.JS, body)
+
+    def test_the_java_templates_are_the_ones_judged(self):
+        # XssPayloads.java (payload selection stays in Java) sends exactly these templates.
+        import json
+        import re
+        from pathlib import Path
+        from harness.validators.reflection_context import PAYLOAD_CONTEXTS
+        java = (Path(__file__).resolve().parents[1] / "burp-extension/src/main/java/com/harness/llm/logic/"
+                "XssPayloads.java").read_text(encoding="utf-8")
+        block = java[java.index("TEMPLATES = List.of("):]
+        block = block[:block.index(");")]
+        templates = [json.loads(lit) for lit in re.findall(r'"(?:[^"\\]|\\.)*"', block)]
+        self.assertEqual(templates, list(PAYLOAD_CONTEXTS))
+
+    def test_raw_tag_breakout_is_confirmed_encoded_is_only_echo(self):
+        self.assertEqual(self.classify(self.TAG, '<html>"><script>ABC123</script></html>'), "confirmed")
+        self.assertEqual(self.classify(self.TAG, "&quot;&gt;&lt;script&gt;ABC123&lt;/script&gt;"), "supported")
+        self.assertEqual(self.classify(self.TAG, "<html>no match here</html>"), "rejected")
+        self.assertEqual(self.classify(self.TAG, None), "rejected")
+        self.assertEqual(self.classify(self.TAG, '"><script></script>', canary=""), "rejected")
+
+    def test_plain_echo_never_confirms(self):
+        self.assertEqual(self.classify(self.ECHO, "<div>ABC123</div>"), "supported")
+        self.assertEqual(self.classify("unknown __C__ <script>", "unknown ABC123 <script>"), "supported")
+
+    def test_js_string_breakout(self):
+        self.assertEqual(self.js("<script>var x=''-ABC123-'';</script>"), "confirmed")
+        # R28: the payload as a whole literal, or after an escaped quote, is just a string.
+        self.assertEqual(self.js("<script>var x='-ABC123-'</script>"), "supported")
+        self.assertEqual(self.js("<script>var x='a\\'-ABC123-'</script>"), "supported")
+
+    def test_r28_inert_positions(self):
+        self.assertEqual(self.classify(self.TAG, "<script>console.log('ordinary application script');</script>"),
+                         "rejected")
+        self.assertEqual(self.classify(self.TAG, '<textarea>"><script>ABC123</script></textarea>'), "supported")
+        self.assertEqual(self.classify(self.TAG, '<!-- q="><script>ABC123</script> -->'), "supported")
+        self.assertEqual(self.classify(self.TAG, '<input value=\'"><script>ABC123</script>\'>'), "supported")
+        self.assertEqual(self.classify(self.ATTR, '<p>"onmouseover="ABC123</p>'), "supported")
+
+    def test_attribute_breakouts_and_a_later_executable_occurrence(self):
+        self.assertEqual(self.classify(self.TAG, '<input value=""><script>ABC123</script>">'), "confirmed")
+        self.assertEqual(self.classify(self.ATTR, '<input value=""onmouseover="ABC123">'), "confirmed")
+        self.assertEqual(self.classify(self.TAG, '<title>"><script>ABC123</script></title>'
+                                                 '<p>"><script>ABC123</script></p>'), "confirmed")
+
+    def test_n4_event_handler_and_javascript_url_strings_confirm(self):
+        for body in ('<button onclick="track(\'\'-ABC123-\'\')">Go</button>',
+                     '<body ONLOAD="init(\'\'-ABC123-\'\')">',
+                     "<button onclick=track(''-ABC123-'')>Go</button>",
+                     '<button onclick="track(&#39;\'-ABC123-\'&#39;)">',
+                     '<button onclick="track(&apos;\'-ABC123-\'&apos;)">',
+                     '<a href="javascript:go(\'\'-ABC123-\'\')">Go</a>',
+                     '<a href=" \tJava&#x0A;Script:go(\'\'-ABC123-\'\')">Go</a>',
+                     '<a href="javascript:go(%27\'-ABC123-\'%27)">Go</a>',
+                     '<iframe src="javascript:go(\'\'-ABC123-\'\')"></iframe>',
+                     '<form action="javascript:go(\'\'-ABC123-\'\')"></form>'):
+            with self.subTest(body=body):
+                self.assertEqual(self.js(body), "confirmed")
+
+    def test_n4_inert_contexts_stay_unconfirmed(self):
+        for body in ("<p>''-ABC123-''</p>",
+                     '<input value="\'\'-ABC123-\'\'">',
+                     '<button title="track(\'\'-ABC123-\'\')">',
+                     '<a href="/go?q=\'\'-ABC123-\'\'">',
+                     '<img src="javascript:go(\'\'-ABC123-\'\')">',
+                     "<button onclick='track(''-ABC123-'')'>",
+                     '<button onclick="track(&quot;\'-ABC123-\'&quot;)">',
+                     '</button onclick="track(\'\'-ABC123-\'\')">',
+                     '<!-- <button onclick="track(\'\'-ABC123-\'\')"> -->',
+                     '<textarea><b onclick="t(\'\'-ABC123-\'\')"></textarea>',
+                     '<button onclick="track(\'" data-x="\'-ABC123-\'\')">',
+                     '<button onclick="track(\'\'-ABC123" x="-\'\')">'):
+            with self.subTest(body=body):
+                self.assertNotEqual(self.js(body), "confirmed")
+
+    def test_n4_character_references_decode_as_a_parser_does(self):
+        from harness.validators.reflection_context import decode_character_references as decode
+        for raw, expected in (("&#39;", "'"), ("&#x27;", "'"), ("&#39x", "'x"), ("&apos;", "'"), ("&quot;", '"'),
+                              ("&quot)", '")'), ("&quotx", "&quotx"), ("&quot=", "&quot="), ("&apos", "&apos"),
+                              ("&#0;", "\ufffd"), ("&#x110000;", "\ufffd"), ("&#;", "&#;"),
+                              ("&unknown;", "&unknown;"), ("&amp;#39;", "&#39;")):
+            with self.subTest(raw=raw):
+                self.assertEqual(decode(raw), expected)
+
+    def test_n4_javascript_url_source(self):
+        from harness.validators.reflection_context import javascript_url_source as source
+        self.assertEqual(source("javascript:go()"), "go()")
+        self.assertEqual(source(" \tJava\nScript:go()"), "go()")
+        self.assertEqual(source("JAVASCRIPT:%27"), "'")
+        self.assertEqual(source("javascript:%zz"), "%zz")
+        for value in ("/go?x", "vbscript:x", "javascript go", "%6Aavascript:x", None):
+            with self.subTest(value=value):
+                self.assertIsNone(source(value))
+
+    def test_q5_script_types_the_browser_runs(self):
+        from harness.validators.reflection_context import runs_as_script as runs
+        for attrs in ({}, {"type": ""}, {"type": "text/javascript"}, {"type": " \tText/JavaScript\n"},
+                      {"type": "application/ecmascript"}, {"type": "text/javascript1.5"}, {"type": "MODULE"},
+                      {"type": "text&#47;javascript"}, {"language": ""}, {"language": "JavaScript"},
+                      {"type": "", "language": "vbscript"}):
+            with self.subTest(attrs=attrs):
+                self.assertTrue(runs(attrs))
+        for attrs in ({"type": "text/template"}, {"type": "application/json"}, {"type": "application/ld+json"},
+                      {"type": "importmap"}, {"type": "speculationrules"}, {"type": "text/babel"},
+                      {"type": "text/javascript; charset=utf-8"}, {"type": " "}, {"type": "text/java\u017fcript"},
+                      {"type": "text/template", "language": "javascript"}, {"language": "vbscript"}):
+            with self.subTest(attrs=attrs):
+                self.assertFalse(runs(attrs))
+
+    def test_q5_data_block_scripts_do_not_confirm(self):
+        for body in ("<script type=\"text/template\">var q=''-ABC123-'';</script>",
+                     "<script type=text/template>var q=''-ABC123-'';</script>",
+                     "<SCRIPT TYPE='application/json'>{\"q\":''-ABC123-''}</SCRIPT>",
+                     "<script type=\"text/template\" type=\"text/javascript\">var q=''-ABC123-'';</script>"):
+            with self.subTest(body=body):
+                self.assertNotEqual(self.js(body), "confirmed")
+        self.assertEqual(self.js("<script type=\"module\">var q=''-ABC123-'';</script>"), "confirmed")
+        self.assertEqual(self.js("<script type=\"text/template\"></script><script>var q=''-ABC123-'';</script>"),
+                         "confirmed")
+
+    def test_q5_template_content_is_inert_until_it_closes(self):
+        for template, body in (
+                (self.JS, "<template><script>var q=''-ABC123-'';</script></template>"),
+                (self.JS, "<template><button onclick=\"track(''-ABC123-'')\">Go</button></template>"),
+                (self.JS, "<template><a href=\"javascript:go(''-ABC123-'')\">x</a></template>"),
+                (self.JS, "<TEMPLATE id=t><template></template><script>var q=''-ABC123-'';</script></TEMPLATE>"),
+                (self.TAG, '<template><div title=""><script>ABC123</script>"></div></template>'),
+                (self.ATTR, '<template><div title=""onmouseover="ABC123"></div></template>')):
+            with self.subTest(body=body):
+                self.assertNotEqual(self.classify(template, body), "confirmed")
+        for template, body in (
+                (self.JS, "<template><p>row</p></template><script>var q=''-ABC123-'';</script>"),
+                (self.JS, "</template><template></template><script>var q=''-ABC123-'';</script>"),
+                (self.JS, "<script>var t='<template>';var q=''-ABC123-'';</script>"),
+                (self.TAG, '<template></template><div title=""><script>ABC123</script>"></div>')):
+            with self.subTest(body=body):
+                self.assertEqual(self.classify(template, body), "confirmed")
+
+
 ACCOUNT = '{"account":"synthetic"}'
 
 
@@ -434,6 +583,59 @@ JWT_SCENARIOS = {
     "garbled unanswered": ({"alg_none": _send("alg:none", 401, "unauthorized"),
                             "garbled": _send("garbled signature", -1, "")}, "inconclusive"),
     "no carrier": ({"carrier": ""}, "invalid"),
+}
+
+
+XSS_TEMPLATES = ('"><script>__C__</script>', "'-__C__-'", '"onmouseover="__C__', "__C__")
+
+
+def _xss_probes(page, parameter="q"):
+    """The observation the Java reflection arm posts when every probe of `parameter`
+    is answered by page(rendered payload) (None = no response)."""
+    probes = []
+    for n, template in enumerate(XSS_TEMPLATES):
+        canary = f"LLMHARNESS_{n:012x}"
+        body = page(template.replace("__C__", canary))
+        echoed = body is not None and canary in body
+        probes.append({"parameter": parameter, "template": template, "canary": canary,
+                       "response_received": body is not None, "canary_in_body": echoed,
+                       "body": body if echoed else ""})
+    return probes
+
+
+def _echo(before, after, encode=False):
+    def page(rendered):
+        if encode:  # HTML-encodes & < > " but not the single quote, as many templates do
+            rendered = (rendered.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+                        .replace('"', "&quot;"))
+        return f"<html><body>{before}{rendered}{after}</body></html>"
+    return page
+
+
+# The pages the Java arm's end-to-end tests (ValidationExecutor{Soundness R28, Residuals N4,
+# RoundThree Q5}Test) serve, with the verdict each test used to assert from Java.
+# name -> (page(rendered payload), expected status).
+XSS_SCENARIOS = {
+    "ordinary script": (lambda r: "<script>console.log('ordinary application script');</script>", "rejected"),
+    "plain page": (lambda r: "same response content", "rejected"),
+    "raw in html text": (_echo("<p>Results for ", "</p>"), "confirmed"),
+    "raw in textarea": (_echo("<textarea>", "</textarea>"), "supported"),
+    "event handler string": (_echo("<button onclick=\"track('", "')\">Go</button>", True), "confirmed"),
+    "javascript url string": (_echo("<a href=\"javascript:go('", "')\">Go</a>", True), "confirmed"),
+    "text node": (_echo("<p>Results for ", "</p>", True), "supported"),
+    "plain attribute": (_echo("<input name=\"q\" value=\"", "\">", True), "supported"),
+    "single-quoted handler": (_echo("<button onclick='track(\"", "\")'>Go</button>", True), "supported"),
+    "ordinary link": (_echo("<a href=\"/go?q='", "'\">Go</a>", True), "supported"),
+    "template script type": (_echo("<script type=\"text/template\">var q='", "';</script>", True), "supported"),
+    "json script type": (_echo("<script type='application/json'>{\"q\": '", "'}</script>", True), "supported"),
+    "script inside template": (_echo("<template><script>var q='", "';</script></template>", True), "supported"),
+    "handler inside template": (_echo("<template><button onclick=\"track('", "')\">Go</button></template>", True),
+                                "supported"),
+    "plain script": (_echo("<script>var q='", "';</script>", True), "confirmed"),
+    "text/javascript type": (_echo("<script type=\"text/javascript\">var q='", "';</script>", True), "confirmed"),
+    "module type": (_echo("<script type=module>var q='", "';</script>", True), "confirmed"),
+    "script after template": (_echo("<template><p>row</p></template><script>var q='", "';</script>", True),
+                              "confirmed"),
 }
 
 
@@ -792,6 +994,54 @@ class ObservationRouteTests(unittest.TestCase):
             **obs}).json()
         self.assertIn("cookies kept (not credential-like): tenant", body["evidence"])
         self.assertIn("lead to check by hand", body["summary"])
+
+    # -- reflection_context_validation (confirm-capable) ---------------------------
+    XSS = "reflection_context_validation"
+
+    def _xss(self, plan_id, probes):
+        return self._run(plan_id, self.XSS, "Cross-Site Scripting", xss={"probes": probes}).json()
+
+    def test_xss_scenarios_from_the_java_arm_tests(self):
+        for n, (name, (page, expected)) in enumerate(XSS_SCENARIOS.items()):
+            with self.subTest(name):
+                body = self._xss(f"xss-{n}", _xss_probes(page))
+                self.assertEqual(body["status"], expected, body["summary"])
+                self.assertEqual(body["confirmed"], expected == "confirmed")
+        self.assertEqual(_runs("xss-2"), [("confirmed", 1)])
+        self.assertEqual(_runs("xss-3"), [("supported", 0)])
+
+    def test_an_xss_confirmation_names_its_context_and_parameter(self):
+        body = self._xss("xss-ctx", _xss_probes(XSS_SCENARIOS["event handler string"][0]))
+        self.assertIn("JS_SINGLE_QUOTED_STRING", body["summary"])
+        self.assertIn("param=q payload='-__C__-'", body["evidence"])
+
+    def test_a_later_parameter_can_still_confirm(self):
+        probes = (_xss_probes(_echo("<textarea>", "</textarea>"), "a")
+                  + _xss_probes(_echo("<p>", "</p>"), "b"))
+        self.assertEqual(self._xss("xss-later", probes)["status"], "confirmed")
+
+    def test_xss_without_probes_or_responses(self):
+        body = self._xss("xss-none", [])
+        self.assertEqual(body["status"], "inconclusive")
+        self.assertIn("No mutable URL/body parameter", body["summary"])
+        self.assertEqual(self._xss("xss-silent", _xss_probes(lambda r: None))["status"], "inconclusive")
+        # A partly answered run with no reflection is still a negative result.
+        probes = _xss_probes(lambda r: "nothing")
+        probes[0]["response_received"] = False
+        self.assertEqual(self._xss("xss-partial", probes)["status"], "rejected")
+
+    def test_a_probe_without_a_real_canary_is_not_judged(self):
+        probes = _xss_probes(_echo("<p>", "</p>"))
+        for probe in probes:
+            probe["canary"] = "x"
+        self.assertEqual(self._xss("xss-short", probes)["status"], "invalid")
+
+    def test_a_reflection_past_the_posted_body_is_still_an_echo(self):
+        probes = _xss_probes(lambda r: "nothing")
+        probes[0].update(canary_in_body=True, body_truncated=True)  # canary beyond the posted 64 KiB
+        body = self._xss("xss-trunc", probes)
+        self.assertEqual(body["status"], "supported")
+        self.assertIn("body truncated", body["evidence"])
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ import burp.api.montoya.internal.MontoyaObjectFactory;
 import burp.api.montoya.internal.ObjectFactoryLocator;
 import com.harness.llm.FakeMontoya.Reply;
 import com.harness.llm.FakeMontoya.Run;
+import com.harness.llm.logic.XssPayloads;
 import com.harness.llm.logic.JwtProbes;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -27,6 +28,8 @@ import static com.harness.llm.FakeMontoya.headers;
 import static com.harness.llm.FakeMontoya.jwtObservation;
 import static com.harness.llm.FakeMontoya.paramOf;
 import static com.harness.llm.FakeMontoya.request;
+import static com.harness.llm.FakeMontoya.xssProbe;
+import static com.harness.llm.FakeMontoya.xssRawReflected;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -425,6 +428,15 @@ final class ValidationExecutorResidualsTest {
         return r -> Reply.of(200, "<html><body>" + before + encodeNoApostrophe(paramOf(r, "q")) + after + "</body></html>");
     }
 
+    /** The JS-string probe came back raw (the page leaves ' unescaped); the tag breakout came back encoded. */
+    private static void assertJsStringProbeReflected(Run run) {
+        var js = xssProbe(run, XssPayloads.TEMPLATES.get(1));
+        assertTrue(js.canary_in_body && xssRawReflected(js), js.body);
+        var tag = xssProbe(run, XssPayloads.TEMPLATES.get(0));
+        assertTrue(tag.canary_in_body, tag.body);
+        assertFalse(xssRawReflected(tag), "the page encodes \" < >: " + tag.body);
+    }
+
     private static Run xss(String before, String after) throws Exception {
         return execute("reflection_context_validation",
                 request("GET", "/search", "", Map.of(), Map.of("q", "ordinary")),
@@ -435,43 +447,47 @@ final class ValidationExecutorResidualsTest {
     @DisplayName("N4 repro (recall): the quote closes a string in an event-handler attribute -> confirmed")
     void xssEventHandlerStringIsConfirmed() throws Exception {
         Run run = xss("<button onclick=\"track('", "')\">Go</button>");
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary);
-        assertTrue(run.submission().summary.contains("JS_SINGLE_QUOTED_STRING"), run.submission().summary);
+        // Verdict (confirmed) is the harness's: test_plane_observations XSS_SCENARIOS "event handler string".
+        assertJsStringProbeReflected(run);
     }
 
     @Test
     @DisplayName("N4 repro (recall): the quote closes a string in a javascript: URL -> confirmed")
     void xssJavascriptUrlStringIsConfirmed() throws Exception {
         Run run = xss("<a href=\"javascript:go('", "')\">Go</a>");
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary);
+        // Verdict (confirmed) is the harness's: test_plane_observations XSS_SCENARIOS "javascript url string".
+        assertJsStringProbeReflected(run);
     }
 
     @Test
     @DisplayName("N4 control: the same reflection in a text node is inert")
     void xssTextNodeIsNotConfirmed() throws Exception {
         Run run = xss("<p>Results for ", "</p>");
-        assertFalse(run.confirmed(), run.status() + " " + run.submission().summary);
-        assertEquals("supported", run.status());
+        // Verdict (supported) is the harness's: test_plane_observations XSS_SCENARIOS "text node".
+        assertJsStringProbeReflected(run);
     }
 
     @Test
     @DisplayName("N4 control: the same reflection in an ordinary attribute value is inert")
     void xssPlainAttributeIsNotConfirmed() throws Exception {
         Run run = xss("<input name=\"q\" value=\"", "\">");
-        assertFalse(run.confirmed(), run.status() + " " + run.submission().summary);
+        // Verdict (supported) is the harness's: test_plane_observations XSS_SCENARIOS "plain attribute".
+        assertJsStringProbeReflected(run);
     }
 
     @Test
     @DisplayName("N4 control: a single-quoted handler the quote only closes is not a string breakout")
     void xssSingleQuotedHandlerIsNotConfirmed() throws Exception {
         Run run = xss("<button onclick='track(\"", "\")'>Go</button>");
-        assertFalse(run.confirmed(), run.status() + " " + run.submission().summary);
+        // Verdict (supported) is the harness's: test_plane_observations XSS_SCENARIOS "single-quoted handler".
+        assertJsStringProbeReflected(run);
     }
 
     @Test
     @DisplayName("N4 control: a link that is not a javascript: URL is inert")
     void xssOrdinaryLinkIsNotConfirmed() throws Exception {
         Run run = xss("<a href=\"/go?q='", "'\">Go</a>");
-        assertFalse(run.confirmed(), run.status() + " " + run.submission().summary);
+        // Verdict (supported) is the harness's: test_plane_observations XSS_SCENARIOS "ordinary link".
+        assertJsStringProbeReflected(run);
     }
 }
