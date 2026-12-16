@@ -17,6 +17,7 @@ from harness import activity_feed, events, run_manifest, server_app, server_rout
 from harness.instrumentation import RunInstrumentation
 from harness.models import Finding, HttpExchange
 from harness.test_pairing_contract import PairingCallerTests
+from harness.testing_fixtures.server_app import set_section
 
 HOST = "captured.example"
 START = f"/engagement/{HOST}/investigate"
@@ -35,7 +36,7 @@ class WebUiRouteTests(unittest.TestCase):
         self.server.orchestrator.config = self.server.config
         self.server.orchestrator.validator_registry = SimpleNamespace(active_enabled=True)
         self.server.orchestrator.agent_manager.agents = {}
-        self.server.config["runs"] = {"output_dir": self.fixture.tmp.name}
+        set_section(self.server, "runs", {"output_dir": self.fixture.tmp.name})
         self.client = self.fixture.client
         self.auth = dict(self.fixture.auth)
         self.client.__enter__()
@@ -254,6 +255,18 @@ class WebUiRouteTests(unittest.TestCase):
         # Control: an operator key in config.local.yaml wins over the enabling profile.
         kept = resolve_operating_profile(config, "workstation", explicit_keys={"validators.active_enabled"})
         self.assertFalse(kept["validators"]["active_enabled"])
+
+    def test_the_profile_view_reads_the_profile_orchestrators_typed_settings(self):
+        # Routes read the typed `srv.settings` (item 10): a profile run's view must
+        # hand out the profile orchestrator's, not the server's own.
+        profile_settings = object()
+        orch = SimpleNamespace(config={"operating_profile": "workstation"}, settings=profile_settings)
+        view = server_routes_ui._ProfileServer(self.server, orch)
+        self.assertIs(view.settings, profile_settings)
+        self.assertIs(view.config, orch.config)
+        # Control: everything else still reads through to the server.
+        self.assertIsNot(self.server.settings, profile_settings)
+        self.assertIs(view._INVESTIGATE_JOBS, self.server._INVESTIGATE_JOBS)
 
     # -- the run manager ---------------------------------------------------------------
 

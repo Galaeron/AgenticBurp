@@ -169,12 +169,14 @@ class _ProfileServer:
     Every other name reads through to `srv`: the job table, the job store and the
     run limits are the server's own, so a profile run is listed, polled, capped and
     cancelled exactly like any other. HarnessServer methods are re-bound to this view
-    so the ones that read `self.orchestrator` or `self.config` see the profile's."""
+    so the ones that read `self.orchestrator`, `self.config` or the typed
+    `self.settings` see the profile's."""
 
     def __init__(self, srv: Any, orchestrator: Any):
         object.__setattr__(self, "_srv", srv)
         object.__setattr__(self, "orchestrator", orchestrator)
         object.__setattr__(self, "config", orchestrator.config)
+        object.__setattr__(self, "settings", orchestrator.settings)
 
     def __getattr__(self, name: str) -> Any:
         srv = object.__getattribute__(self, "_srv")
@@ -515,7 +517,7 @@ def build_router(srv: Any, router: APIRouter | None = None) -> APIRouter:
             "operating_profiles": _profile_catalogue(srv),
             "max_running_jobs": srv._MAX_RUNNING_JOBS,
             "job_retention_seconds": srv._JOB_RETENTION_SECONDS,
-            "max_requests": (srv.config.get("runs", {}) or {}).get("max_requests"),
+            "max_requests": srv.settings.runs.max_requests,
             "run_defaults": {name: f.default for name, f in fields.items()
                              if isinstance(f.default, (int, bool, str, type(None)))},
             "run_bounds": {"max_nodes": [1, 100], "step_budget": [1, 64], "max_chain_rounds": [0, 10],
