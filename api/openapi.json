@@ -1845,6 +1845,90 @@
         "title": "KnowledgeNoteRequest",
         "type": "object"
       },
+      "MassAssignmentObservation": {
+        "description": "api_security_validation (mass assignment): the captured write resent with\n`\"field_name\": field_value_json` added to its JSON object body, with a read\nof the resource before and after it. A create-style write (a POST whose\ncaptured response named the object it created) reads the captured object\nbefore and the probe's created object after (`read_targets` says which).",
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/MassAssignmentSendObservation"
+          },
+          "before": {
+            "$ref": "#/components/schemas/MassAssignmentSendObservation"
+          },
+          "body_is_json_object": {
+            "default": false,
+            "title": "Body Is Json Object",
+            "type": "boolean"
+          },
+          "captured_response_body": {
+            "default": "",
+            "maxLength": 65536,
+            "title": "Captured Response Body",
+            "type": "string"
+          },
+          "create_style": {
+            "default": false,
+            "title": "Create Style",
+            "type": "boolean"
+          },
+          "field_already_in_request": {
+            "default": false,
+            "title": "Field Already In Request",
+            "type": "boolean"
+          },
+          "field_name": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Field Name",
+            "type": "string"
+          },
+          "field_value_json": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Field Value Json",
+            "type": "string"
+          },
+          "method": {
+            "default": "",
+            "maxLength": 20,
+            "title": "Method",
+            "type": "string"
+          },
+          "read_targets": {
+            "default": "",
+            "maxLength": 2048,
+            "title": "Read Targets",
+            "type": "string"
+          },
+          "write": {
+            "$ref": "#/components/schemas/MassAssignmentSendObservation"
+          }
+        },
+        "title": "MassAssignmentObservation",
+        "type": "object"
+      },
+      "MassAssignmentSendObservation": {
+        "description": "One api_security_validation send. status_code -1 = not sent or no\nresponse; body capped at 65536 characters.",
+        "properties": {
+          "body": {
+            "default": "",
+            "maxLength": 65536,
+            "title": "Body",
+            "type": "string"
+          },
+          "sent": {
+            "default": false,
+            "title": "Sent",
+            "type": "boolean"
+          },
+          "status_code": {
+            "default": -1,
+            "title": "Status Code",
+            "type": "integer"
+          }
+        },
+        "title": "MassAssignmentSendObservation",
+        "type": "object"
+      },
       "MergeIssuesRequest": {
         "properties": {
           "source_id": {
@@ -2438,6 +2522,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/JwtObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "mass_assignment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MassAssignmentObservation"
               },
               {
                 "type": "null"

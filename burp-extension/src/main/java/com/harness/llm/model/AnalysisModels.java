@@ -123,6 +123,29 @@ public class AnalysisModels {
         public XssObservation xss;
         public RateLimitObservation rate_limit;
         public WebsocketObservation websocket;
+        public MassAssignmentObservation mass_assignment;
+    }
+
+    /** api_security_validation (mass assignment): the write with the injected field, a read before and after. */
+    public static class MassAssignmentObservation {
+        public String method;
+        public boolean body_is_json_object;
+        public String field_name;
+        public String field_value_json;
+        public boolean field_already_in_request;
+        public String captured_response_body = "";
+        public boolean create_style;
+        public String read_targets = "";
+        public MassAssignmentSendObservation before = new MassAssignmentSendObservation();
+        public MassAssignmentSendObservation write = new MassAssignmentSendObservation();
+        public MassAssignmentSendObservation after = new MassAssignmentSendObservation();
+    }
+
+    /** One mass-assignment send: status -1 = not sent or no response; body capped. */
+    public static class MassAssignmentSendObservation {
+        public boolean sent;
+        public int status_code = -1;
+        public String body = "";
     }
 
     /** websocket_cswsh_validation: the handshake replayed once with a foreign Origin. */

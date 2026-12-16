@@ -23,7 +23,7 @@ import com.harness.llm.logic.IdentityCandidateResolver;
 import com.harness.llm.logic.IdentityCompareLogic;
 import com.harness.llm.logic.IdentityLabelResolver;
 import com.harness.llm.logic.JwtProbes;
-import com.harness.llm.logic.MassAssignmentLogic;
+import com.harness.llm.logic.MassAssignmentProbe;
 import com.harness.llm.logic.PlanePolicy;
 import com.harness.llm.logic.PoolCandidateResolver;
 import com.harness.llm.logic.RaceConditionLogic;
@@ -56,6 +56,8 @@ import com.harness.llm.model.AnalysisModels.CorsObservation;
 import com.harness.llm.model.AnalysisModels.RateLimitObservation;
 import com.harness.llm.model.AnalysisModels.RateLimitSendObservation;
 import com.harness.llm.model.AnalysisModels.WebsocketObservation;
+import com.harness.llm.model.AnalysisModels.MassAssignmentObservation;
+import com.harness.llm.model.AnalysisModels.MassAssignmentSendObservation;
 import com.harness.llm.model.AnalysisModels.JwtObservation;
 import com.harness.llm.model.AnalysisModels.JwtSendObservation;
 
@@ -992,7 +994,7 @@ public final class ValidationExecutor {
     // implements the api_security agent's own suggested_test: resend a
     // create/update request with an extra unrequested field ("role":
     // "admin") added to the JSON body, then read the resource back to
-    // see whether the field was stored. See MassAssignmentLogic.
+    // see whether the field was stored. See MassAssignmentProbe.
     // ---------------------------------------------------------------
     private static final String MASS_ASSIGNMENT_FIELD_NAME = "role";
     private static final String MASS_ASSIGNMENT_FIELD_VALUE_JSON = "\"admin\"";
@@ -1000,19 +1002,19 @@ public final class ValidationExecutor {
     private void apiSecurityMassAssignment(TestPlan plan, HttpRequestResponse source) {
         HttpRequest req = source.request();
         String method = req.method();
-        if (!"POST".equalsIgnoreCase(method) && !"PUT".equalsIgnoreCase(method) && !"PATCH".equalsIgnoreCase(method)) {
-            statusFor(plan, source, "invalid", 0, false,
-                    "api_security_validation's mass-assignment probe only applies to create/update requests "
-                            + "(POST/PUT/PATCH); this request is " + method + ".", "");
-            return;
-        }
+        MassAssignmentObservation o = new MassAssignmentObservation();
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.mass_assignment = o;
+        o.method = method;
+        o.field_name = MASS_ASSIGNMENT_FIELD_NAME;
+        o.field_value_json = MASS_ASSIGNMENT_FIELD_VALUE_JSON;
         String originalBody = req.bodyToString();
-        boolean fieldAlreadyPresent = originalBody != null && originalBody.contains("\"" + MASS_ASSIGNMENT_FIELD_NAME + "\"");
-        String mutatedBody = MassAssignmentLogic.injectField(originalBody, MASS_ASSIGNMENT_FIELD_NAME, MASS_ASSIGNMENT_FIELD_VALUE_JSON);
-        if (mutatedBody == null) {
-            statusFor(plan, source, "invalid", 0, false,
-                    "Request body is not a JSON object ({...}) -- api_security_validation's mass-assignment "
-                            + "probe requires an object-shaped body to inject a field into.", "");
+        o.field_already_in_request = originalBody != null && originalBody.contains("\"" + MASS_ASSIGNMENT_FIELD_NAME + "\"");
+        String mutatedBody = MassAssignmentProbe.injectField(originalBody, MASS_ASSIGNMENT_FIELD_NAME, MASS_ASSIGNMENT_FIELD_VALUE_JSON);
+        o.body_is_json_object = mutatedBody != null;
+        boolean writeMethod = "POST".equalsIgnoreCase(method) || "PUT".equalsIgnoreCase(method) || "PATCH".equalsIgnoreCase(method);
+        if (!writeMethod || mutatedBody == null || o.field_already_in_request) {
+            observe(plan, source, obs);   // not applicable: nothing is sent
             return;
         }
         // Persistence evidence: read the resource before and after the write.
@@ -1025,8 +1027,8 @@ public final class ValidationExecutor {
         String writePath = pathOnly(req.path());
         String capturedObject = null;
         if ("POST".equalsIgnoreCase(method) && source.response() != null
-                && MassAssignmentLogic.isSuccess(source.response().statusCode())) {
-            capturedObject = sameOriginPath(req.url(), MassAssignmentLogic.createdObjectReference(
+                && MassAssignmentProbe.isSuccess(source.response().statusCode())) {
+            capturedObject = sameOriginPath(req.url(), MassAssignmentProbe.createdObjectReference(
                     writePath, source.response().headerValue("Location"), source.response().bodyToString()));
             if (capturedObject != null && pathOnly(capturedObject).equals(writePath)) capturedObject = null;
         }
@@ -1034,19 +1036,23 @@ public final class ValidationExecutor {
         boolean createStyle = false;
         if (capturedObject != null) {
             before = send(plan, readRequest(req, capturedObject));
-            createStyle = MassAssignmentLogic.isSuccess(status(before));
+            createStyle = MassAssignmentProbe.isSuccess(status(before));
         }
         if (!createStyle) before = send(plan, readRequest(req, req.path()));
         var rr = send(plan, req.withBody(mutatedBody));
         var resp = rr.response();
+        o.captured_response_body = maBody(source.response() == null ? null : source.response().bodyToString());
+        o.create_style = createStyle;
+        o.before = maSend(before);
+        o.write = maSend(rr);
         if (resp == null) {
-            statusFor(plan, source, "inconclusive", 0, false, "No response was received for the mass-assignment probe request.", "");
+            observe(plan, source, obs);
             return;
         }
         String afterPath = null;
-        if (MassAssignmentLogic.isSuccess(resp.statusCode())) {
+        if (MassAssignmentProbe.isSuccess(resp.statusCode())) {
             afterPath = createStyle
-                    ? sameOriginPath(req.url(), MassAssignmentLogic.createdObjectReference(
+                    ? sameOriginPath(req.url(), MassAssignmentProbe.createdObjectReference(
                             writePath, resp.headerValue("Location"), resp.bodyToString()))
                     : req.path();
         }
@@ -1056,12 +1062,25 @@ public final class ValidationExecutor {
                         + (afterPath == null ? "not sent (the probe's response named no same-origin object)"
                                              : "GET " + afterPath + " (object the probe created)")
                 : "read before/after GET " + req.path();
-        String baselineResponseBody = source.response() == null ? null : source.response().bodyToString();
-        MassAssignmentLogic.Evidence ev = MassAssignmentLogic.evaluate(
-                MASS_ASSIGNMENT_FIELD_NAME, MASS_ASSIGNMENT_FIELD_VALUE_JSON, fieldAlreadyPresent,
-                baselineResponseBody, resp.statusCode(), resp.bodyToString(),
-                status(before), responseBody(before), status(after), responseBody(after), readTargets);
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        o.read_targets = readTargets;
+        o.after = maSend(after);
+        observe(plan, source, obs);
+    }
+
+    private static final int MASS_ASSIGNMENT_BODY_LIMIT = 65536;
+
+    private static String maBody(String body) {
+        if (body == null) return "";
+        return body.length() <= MASS_ASSIGNMENT_BODY_LIMIT ? body : body.substring(0, MASS_ASSIGNMENT_BODY_LIMIT);
+    }
+
+    /** One mass-assignment send as posted; null = not sent. */
+    private static MassAssignmentSendObservation maSend(HttpRequestResponse rr) {
+        MassAssignmentSendObservation s = new MassAssignmentSendObservation();
+        s.sent = rr != null;
+        s.status_code = status(rr);
+        s.body = rr == null || rr.response() == null ? "" : maBody(rr.response().bodyToString());
+        return s;
     }
 
     // ===============================================================

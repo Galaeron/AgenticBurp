@@ -86,12 +86,12 @@ final class ValidationExecutorPlanePolicyTest {
     }
 
     @Test
-    @DisplayName("control: with both flags on the same case sends the PATCH and confirms, under the nonce")
+    @DisplayName("control: with both flags on the same case sends the PATCH and posts the change, under the nonce")
     void bothFlagsOnRunsTheArm() throws Exception {
         Run run = massAssignment(policy(true, true, PlanePolicy.NO_BUDGET));
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary);
+        assertTrue(FakeMontoya.maChange(run), "the persisted role change is posted for the harness to judge");
         assertTrue(run.sent().stream().anyMatch(r -> r.method().equals("PATCH")));
-        assertEquals(FakeMontoya.NONCE, run.submission().dispatch_nonce);
+        assertEquals(FakeMontoya.NONCE, run.observation().dispatch_nonce);
         // The refusal check detects a run that sent the write: it is not vacuous.
         assertThrows(AssertionError.class, () -> checkMutatingArmRefused(run));
     }

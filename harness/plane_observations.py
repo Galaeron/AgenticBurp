@@ -254,6 +254,33 @@ class WebsocketObservation(BaseModel):
     status_code: int = -1
 
 
+class MassAssignmentSendObservation(BaseModel):
+    """One api_security_validation send. status_code -1 = not sent or no
+    response; body capped at 65536 characters."""
+    sent: bool = False
+    status_code: int = -1
+    body: str = Field(default="", max_length=65536)
+
+
+class MassAssignmentObservation(BaseModel):
+    """api_security_validation (mass assignment): the captured write resent with
+    `"field_name": field_value_json` added to its JSON object body, with a read
+    of the resource before and after it. A create-style write (a POST whose
+    captured response named the object it created) reads the captured object
+    before and the probe's created object after (`read_targets` says which)."""
+    method: str = Field(default="", max_length=20)
+    body_is_json_object: bool = False
+    field_name: str = Field(default="", max_length=200)
+    field_value_json: str = Field(default="", max_length=200)
+    field_already_in_request: bool = False
+    captured_response_body: str = Field(default="", max_length=65536)
+    create_style: bool = False
+    read_targets: str = Field(default="", max_length=2048)
+    before: MassAssignmentSendObservation = Field(default_factory=MassAssignmentSendObservation)
+    write: MassAssignmentSendObservation = Field(default_factory=MassAssignmentSendObservation)
+    after: MassAssignmentSendObservation = Field(default_factory=MassAssignmentSendObservation)
+
+
 class PlaneObservationSubmission(BaseModel):
     """POST /test-plans/{plan_id}/observations: what one Burp-plane run of the
     plan observed. `dispatch_nonce`, `executor` and `source_exchange_hash` are
@@ -276,6 +303,7 @@ class PlaneObservationSubmission(BaseModel):
     xss: Optional[XssObservation] = None
     rate_limit: Optional[RateLimitObservation] = None
     websocket: Optional[WebsocketObservation] = None
+    mass_assignment: Optional[MassAssignmentObservation] = None
 
 
 @dataclass(frozen=True)
@@ -718,6 +746,83 @@ def _judge_websocket(obs: WebsocketObservation, plan: dict, can_confirm: bool) -
                                          "handshake requirement may also be the reason.", evidence)
 
 
+def _json_or_none(text: str):
+    import json
+    try:
+        return json.loads(text)
+    except (ValueError, TypeError):
+        return None
+
+
+def _judge_mass_assignment(obs: MassAssignmentObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    """api_security_validator's mass-assignment rule over the posted reads: only a
+    controlled change (a 2xx read before the write without the value, an accepted
+    write, a 2xx read after it with the value) is the finding; a stored value with
+    no clean baseline, an echo or a value already set is a candidate
+    (inconclusive); an accepted write whose read-back got no response is
+    incomplete; anything else is no evidence (rejected 0.2). Java's extra guard
+    stays: the captured response already carrying the value counts as "already
+    set". Values compare as parsed JSON, type included (1 is not true)."""
+    from harness.validators.api_security_validator import field_values
+    method = obs.method.upper()
+    if method not in ("POST", "PUT", "PATCH"):
+        return PlaneVerdict("invalid", 0.0, "api_security_validation's mass-assignment probe only applies to "
+                                            f"create/update requests (POST/PUT/PATCH); this request is {method}.", "")
+    if not obs.body_is_json_object:
+        return PlaneVerdict("invalid", 0.0, "Request body is not a JSON object ({...}) -- the mass-assignment "
+                                            "probe requires an object-shaped body to inject a field into.", "")
+    field = obs.field_name
+    if obs.field_already_in_request:
+        return PlaneVerdict("invalid", 0.0, f"The field {field!r} was already present in the original request body "
+                                            "-- not a useful probe for blind mass assignment.", "")
+    value = _json_or_none(obs.field_value_json)
+    if not field or value is None:
+        return PlaneVerdict("invalid", 0.0, "The posted probe names no field or no JSON value.", "")
+
+    def holds(body: str) -> bool:
+        return any(type(v) is type(value) and v == value for v in field_values(_json_or_none(body), field))
+
+    def ok(send: MassAssignmentSendObservation) -> bool:
+        return 200 <= send.status_code < 300
+
+    before, write, after = obs.before, obs.write, obs.after
+    shown = f"{field}={obs.field_value_json}"
+    evidence = (f"read before status={before.status_code} | write status={write.status_code} | read after "
+                f"status={after.status_code}" + (f" | {obs.read_targets}" if obs.read_targets else ""))
+    if write.status_code < 0:
+        return PlaneVerdict("inconclusive", 0.0, "No response was received for the mass-assignment probe request.",
+                            evidence)
+    already = (ok(before) and holds(before.body)) or holds(obs.captured_response_body)
+    stored = ok(after) and holds(after.body)
+    baseline = ok(before) and _json_or_none(before.body) is not None   # a readable JSON baseline
+    candidate = "Candidate only, not confirmed: "
+    if stored and baseline and not already:
+        return PlaneVerdict("confirmed" if can_confirm else "supported", 0.75,
+                            f"An unexpected field ({shown}), absent from a baseline read, was sent in an accepted "
+                            f"write (status {write.status_code}), and an independent read-back shows the submitted "
+                            "value -- the endpoint binds request-body fields it does not expect into the stored "
+                            "object, without an allowlist of settable fields.", evidence)
+    if stored:
+        why = "the value was already set before the write" if already else "no JSON baseline could be read"
+        return PlaneVerdict("inconclusive", 0.0, f"{candidate}the read-back shows {shown} after an accepted write, "
+                                                 f"but {why}, so no controlled change was shown.", evidence)
+    if holds(write.body):
+        return PlaneVerdict("inconclusive", 0.0, f"{candidate}the write's response (status {write.status_code}) "
+                                                 f"echoed {shown}, but no independent read-back showed it stored -- "
+                                                 "an echo alone is not mass assignment (a validation error naming "
+                                                 "the field echoes it too).", evidence)
+    if already:
+        return PlaneVerdict("inconclusive", 0.0, f"{candidate}{shown} was already set before the write, and the "
+                                                 "write did not show the field being bound.", evidence)
+    if ok(write) and after.sent and after.status_code < 0:
+        return PlaneVerdict("inconclusive", 0.0, f"The write was accepted (status {write.status_code}) but its "
+                                                 f"read-back got no response, so whether {field} was stored is "
+                                                 "unknown; not a negative result.", evidence)
+    return PlaneVerdict("rejected", 0.2, f"Unexpected field {shown} not reflected back (status {write.status_code}) "
+                                         "and not seen persisted -- no evidence of mass assignment from this probe.",
+                        evidence)
+
+
 # capability -> (body field, judge(observation, plan row, can_confirm)).
 _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "csp_clickjacking_validation": ("csp_clickjacking", _judge_csp),
@@ -735,6 +840,7 @@ _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "reflection_context_validation": ("xss", _judge_xss),
     "bounded_rate_limit_probe": ("rate_limit", _judge_rate_limit),
     "websocket_cswsh_validation": ("websocket", _judge_websocket),
+    "api_security_validation": ("mass_assignment", _judge_mass_assignment),
 }
 
 # The body field each migrated capability posts (and the Java arm fills).

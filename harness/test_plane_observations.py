@@ -1109,6 +1109,71 @@ class ObservationRouteTests(unittest.TestCase):
         # Java said rejected 0.5 for no response; Python: not a negative result.
         self.assertEqual(self._ws("ws-6", -1)["status"], "inconclusive")
 
+    # -- api_security_validation: mass assignment (evidence-only) ---------------
+    MA = "api_security_validation"
+
+    @staticmethod
+    def _send(status, body=""):
+        return {"sent": status != -2, "status_code": -1 if status == -2 else status, "body": body}
+
+    def _ma(self, plan_id, before, write, after, method="PATCH", captured="{}", **extra):
+        obs = {"method": method, "body_is_json_object": True, "field_name": "role", "field_value_json": '"admin"',
+               "field_already_in_request": False, "captured_response_body": captured,
+               "before": self._send(*before), "write": self._send(*write), "after": self._send(*after), **extra}
+        return self._run(plan_id, self.MA, "Mass Assignment", mass_assignment=obs).json()
+
+    USER, ADMIN = '{"id":1,"name":"alice","role":"user"}', '{"id":1,"name":"alice","role":"admin"}'
+
+    def test_a_controlled_change_is_the_finding_but_never_confirmed(self):
+        # Former MassAssignmentLogicTest.persistedChangeIsConfirmed / R27 positive control.
+        # Python's rule: 0.75; api_security_validation is evidence-only, so supported
+        # (Java posted confirmed=true, which the plane refused as capability_cannot_confirm).
+        body = self._ma("ma-1", (200, self.USER), (200, self.ADMIN), (200, self.ADMIN))
+        self.assertEqual((body["status"], body["confirmed"], body["confidence"]), ("supported", False, 0.75))
+        self.assertEqual(_runs("ma-1"), [("supported", 0)])
+        # N3 create-style: the evidence says which objects were read.
+        body = self._ma("ma-2", (200, '{"id":43,"role":"user"}'), (201, '{"id":44,"role":"admin"}'),
+                        (200, '{"id":44,"role":"admin"}'), method="POST", create_style=True,
+                        read_targets="read before: /users/43, read after: /users/44")
+        self.assertEqual(body["status"], "supported")
+        self.assertIn("read after: /users/44", body["evidence"])
+
+    def test_an_echo_or_an_unclean_baseline_is_a_candidate_only(self):
+        # Java: supported 0.45 / 0.4; Python's rule: a candidate, inconclusive.
+        echo = self._ma("ma-3", (200, self.USER), (200, self.ADMIN), (200, self.USER))
+        self.assertEqual(echo["status"], "inconclusive")
+        self.assertIn("Candidate only", echo["summary"])
+        self.assertEqual(self._ma("ma-4", (405, "method not allowed"), (200, "{}"), (200, '{"role":"admin"}'))["status"],
+                         "inconclusive")                                  # after read, no clean before read
+        self.assertEqual(self._ma("ma-5", (200, self.ADMIN), (200, self.ADMIN), (200, self.ADMIN),
+                                  captured=self.ADMIN)["status"], "inconclusive")   # already admin
+        self.assertEqual(self._ma("ma-6", (200, self.USER), (200, "{}"), (200, self.ADMIN),
+                                  captured=self.ADMIN)["status"], "inconclusive")   # Java-only guard kept
+
+    def test_a_refusal_naming_the_field_is_a_candidate_not_a_rejection(self):
+        # FLIP (Python's rule wins): Java rejected a 400 that names the field (0.75);
+        # api_security_validator calls any echo of the field a candidate. Still never a finding.
+        body = self._ma("ma-7", (200, '{"name":"sample"}'),
+                        (400, '{"error":"Unknown field. Request rejected.","rejected":{"role":"admin"}}'), (-2,))
+        self.assertEqual((body["status"], body["confirmed"]), ("inconclusive", False))
+
+    def test_no_evidence_is_rejected(self):
+        body = self._ma("ma-8", (200, self.USER), (200, self.USER), (200, self.USER))
+        self.assertEqual((body["status"], body["confidence"]), ("rejected", 0.2))
+        self.assertEqual(self._ma("ma-9", (200, self.USER), (403, "no"), (-2,))["status"], "rejected")
+        # Values compare as parsed JSON: role "Admin" or a non-JSON body is not the value.
+        self.assertEqual(self._ma("ma-10", (200, self.USER), (200, "{}"), (200, '{"role":"Admin"}'))["status"],
+                         "rejected")
+
+    def test_mass_assignment_not_applicable_or_unanswered(self):
+        self.assertEqual(self._ma("ma-11", (-2,), (-2,), (-2,), method="GET")["status"], "invalid")
+        self.assertEqual(self._ma("ma-12", (-2,), (-2,), (-2,), body_is_json_object=False)["status"], "invalid")
+        self.assertEqual(self._ma("ma-13", (-2,), (-2,), (-2,), field_already_in_request=True)["status"], "invalid")
+        self.assertEqual(self._ma("ma-14", (200, self.USER), (-1,), (-2,))["status"], "inconclusive")
+        unread = self._ma("ma-15", (200, self.USER), (200, "{}"), (-1,))
+        self.assertEqual(unread["status"], "inconclusive")
+        self.assertIn("read-back got no response", unread["summary"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -21,6 +21,7 @@ import java.util.regex.Pattern;
 import static com.harness.llm.FakeMontoya.csrfChangeShown;
 import static com.harness.llm.FakeMontoya.csrfObs;
 import static com.harness.llm.FakeMontoya.execute;
+import static com.harness.llm.FakeMontoya.maChange;
 import static com.harness.llm.FakeMontoya.headerOf;
 import static com.harness.llm.FakeMontoya.headers;
 import static com.harness.llm.FakeMontoya.jwtObservation;
@@ -226,7 +227,7 @@ final class ValidationExecutorSoundnessTest {
         Run run = execute("api_security_validation",
                 request("POST", "/profile", "{\"name\":\"sample\"}", headers("Content-Type", "application/json")),
                 Reply.of(400, SAME), always(400, REJECTED_ROLE));
-        assertFalse(run.confirmed(), "rejected field: " + run.status() + " " + run.submission().summary);
+        assertFalse(maChange(run), "rejected field: " + describe(run));
     }
 
     @Test
@@ -235,7 +236,7 @@ final class ValidationExecutorSoundnessTest {
         Run run = execute("api_security_validation",
                 request("POST", "/profile", "{\"name\":\"sample\"}", headers("Content-Type", "application/json")),
                 Reply.of(200, SAME), always(200, SAME));
-        assertFalse(run.confirmed());
+        assertFalse(maChange(run), describe(run));
     }
 
     @Test
@@ -246,7 +247,7 @@ final class ValidationExecutorSoundnessTest {
                 Reply.of(200, "{\"name\":\"sample\"}"),
                 r -> r.method().equals("GET") ? Reply.of(200, "{\"name\":\"sample\",\"role\":\"user\"}")
                         : Reply.of(200, r.bodyToString()));
-        assertFalse(run.confirmed(), "echo only: " + run.status() + " " + run.submission().summary);
+        assertFalse(maChange(run), "echo only: " + describe(run));
     }
 
     @Test
@@ -260,7 +261,7 @@ final class ValidationExecutorSoundnessTest {
                     if (r.method().equals("PATCH") && ROLE_ADMIN.matcher(r.bodyToString()).find()) role.set("admin");
                     return Reply.of(200, "{\"name\":\"sample\",\"role\":\"" + role.get() + "\"}");
                 });
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary);
+        assertTrue(maChange(run), describe(run));
         for (HttpRequest r : run.sent()) {
             if (!r.method().equals("GET")) continue;
             assertEquals("/profile", r.path());
