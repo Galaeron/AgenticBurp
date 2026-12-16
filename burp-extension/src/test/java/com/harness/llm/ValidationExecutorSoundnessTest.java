@@ -21,6 +21,7 @@ import java.util.regex.Pattern;
 import static com.harness.llm.FakeMontoya.csrfChangeShown;
 import static com.harness.llm.FakeMontoya.csrfObs;
 import static com.harness.llm.FakeMontoya.execute;
+import static com.harness.llm.FakeMontoya.maChange;
 import static com.harness.llm.FakeMontoya.headerOf;
 import static com.harness.llm.FakeMontoya.headers;
 import static com.harness.llm.FakeMontoya.jwtObservation;
@@ -226,7 +227,7 @@ final class ValidationExecutorSoundnessTest {
         Run run = execute("api_security_validation",
                 request("POST", "/profile", "{\"name\":\"sample\"}", headers("Content-Type", "application/json")),
                 Reply.of(400, SAME), always(400, REJECTED_ROLE));
-        assertFalse(run.confirmed(), "rejected field: " + run.status() + " " + run.submission().summary);
+        assertFalse(maChange(run), "rejected field: " + describe(run));
     }
 
     @Test
@@ -235,7 +236,7 @@ final class ValidationExecutorSoundnessTest {
         Run run = execute("api_security_validation",
                 request("POST", "/profile", "{\"name\":\"sample\"}", headers("Content-Type", "application/json")),
                 Reply.of(200, SAME), always(200, SAME));
-        assertFalse(run.confirmed());
+        assertFalse(maChange(run), describe(run));
     }
 
     @Test
@@ -246,7 +247,7 @@ final class ValidationExecutorSoundnessTest {
                 Reply.of(200, "{\"name\":\"sample\"}"),
                 r -> r.method().equals("GET") ? Reply.of(200, "{\"name\":\"sample\",\"role\":\"user\"}")
                         : Reply.of(200, r.bodyToString()));
-        assertFalse(run.confirmed(), "echo only: " + run.status() + " " + run.submission().summary);
+        assertFalse(maChange(run), "echo only: " + describe(run));
     }
 
     @Test
@@ -260,7 +261,7 @@ final class ValidationExecutorSoundnessTest {
                     if (r.method().equals("PATCH") && ROLE_ADMIN.matcher(r.bodyToString()).find()) role.set("admin");
                     return Reply.of(200, "{\"name\":\"sample\",\"role\":\"" + role.get() + "\"}");
                 });
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary);
+        assertTrue(maChange(run), describe(run));
         for (HttpRequest r : run.sent()) {
             if (!r.method().equals("GET")) continue;
             assertEquals("/profile", r.path());
@@ -468,6 +469,64 @@ final class ValidationExecutorSoundnessTest {
         assertFalse(o.baseline_has_marker);
         assertTrue(o.response_received);
         assertEquals("injected-12345", o.response_marker_value);
+    }
+
+    @Test
+    @DisplayName("Item 12: the rate-limit arm posts every send of the burst and judges nothing")
+    void rateLimitArmPostsEverySend() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger n = new java.util.concurrent.atomic.AtomicInteger();
+        Run run = execute("bounded_rate_limit_probe", request("GET", "/api/me", "", Map.of()),
+                Reply.of(200, "{}"), r -> n.incrementAndGet() < 4 ? Reply.of(200, "{}")
+                        : new Reply(429, "Too many requests", headers("Retry-After", "30")));
+        assertNull(run.submission(), "no Java verdict is submitted (a 429 used to be posted as supported 0.82)");
+        assertEquals(5, run.sent().size(), describe(run));
+        var o = run.observation().rate_limit;
+        assertEquals(5, o.burst);
+        assertEquals(5, o.sends.size());
+        assertEquals(200, o.sends.get(0).status_code);
+        assertFalse(o.sends.get(0).retry_after_present);
+        assertEquals(429, o.sends.get(4).status_code);
+        assertTrue(o.sends.get(4).retry_after_present);
+        assertEquals("Too many requests", o.sends.get(4).body);
+    }
+
+    @Test
+    @DisplayName("Item 12: the websocket arm posts the foreign-Origin handshake status and judges nothing")
+    void websocketArmPostsTheHandshakeStatus() throws Exception {
+        Run run = execute("websocket_cswsh_validation", request("GET", "/ws", "",
+                        Map.of("Upgrade", "websocket", "Connection", "Upgrade", "Cookie", "sid=1")),
+                Reply.of(101, ""), r -> Reply.of(101, ""));
+        assertNull(run.submission(), "no Java verdict is submitted");
+        assertEquals(1, run.sent().size(), describe(run));
+        assertEquals("https://evil-harness-probe.example", headerOf(run.sent().get(0), "Origin"));
+        var o = run.observation().websocket;
+        assertTrue(o.is_websocket_upgrade);
+        assertTrue(o.carries_credentials);
+        assertEquals(101, o.status_code);
+
+        Run plain = execute("websocket_cswsh_validation", request("GET", "/api", "", Map.of()),
+                Reply.of(200, ""), r -> Reply.of(200, ""));
+        assertEquals(0, plain.sent().size(), "not a handshake: nothing is sent");
+        assertFalse(plain.observation().websocket.is_websocket_upgrade);
+    }
+
+    @Test
+    @DisplayName("Item 12: the race arm posts every concurrent attempt and judges nothing")
+    void raceArmPostsEveryAttempt() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger n = new java.util.concurrent.atomic.AtomicInteger();
+        Run run = execute("race_condition_validation", request("POST", "/redeem", "{\"code\":\"SAVE10\"}",
+                        headers("Content-Type", "application/json")),
+                Reply.of(200, "{\"ok\":true}"), r -> n.incrementAndGet() <= 2 ? Reply.of(200, "{\"ok\":true}")
+                        : Reply.of(409, "already redeemed"));
+        assertNull(run.submission(), "no Java verdict is submitted (two 2xx of five used to be posted as confirmed)");
+        assertEquals(5, run.sent().size(), describe(run));
+        var o = run.observation().race;
+        assertEquals("POST", o.method);
+        assertEquals("{\"code\":\"SAVE10\"}", o.request_body);
+        assertEquals(Integer.valueOf(200), o.original_status);
+        assertEquals(5, o.attempts.size());
+        assertEquals(2, o.attempts.stream().filter(a -> a.status_code == 200).count());
+        assertEquals(3, o.attempts.stream().filter(a -> a.status_code == 409 && a.body.equals("already redeemed")).count());
     }
 
     @Test

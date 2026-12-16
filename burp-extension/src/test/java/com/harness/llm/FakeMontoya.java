@@ -63,9 +63,10 @@ final class FakeMontoya {
                 new PlanePolicy(activeEnabled, allowMutatingReplay, requestBudget));
     }
 
-    /** What the fake harness answers to POST /validation-results (ARC-12): accept, or throw a refusal. */
+    /** What the fake harness answers to POST /validation-results or /observations (ARC-12): accept,
+     * or throw a refusal. `body` is the ValidationSubmission or ObservationSubmission posted. */
     interface Submitter {
-        void submit(ValidationSubmission submission) throws HarnessClient.HarnessException;
+        void submit(Object body) throws HarnessClient.HarnessException;
     }
 
     /** Active and mutating replay on, no budget: every arm runs as it did before ARC-4. */
@@ -103,6 +104,20 @@ final class FakeMontoya {
         for (var probe : run.observation().xss.probes) if (template.equals(probe.template)) return probe;
         throw new AssertionError("no probe posted for " + template);
     }
+
+    private static final java.util.regex.Pattern ROLE_ADMIN = java.util.regex.Pattern.compile("\"role\"\\s*:\\s*\"admin\"");
+
+    /** Whether the mass-assignment arm observed what plane_observations._judge_mass_assignment
+     * confirms: a 2xx read before the write without "role":"admin" (nor in the captured response),
+     * an accepted (2xx) write, and a 2xx read after it with "role":"admin". */
+    static boolean maChange(Run run) {
+        var o = run.observation().mass_assignment;
+        return ok(o.before.status_code) && !ROLE_ADMIN.matcher(o.before.body).find()
+                && !ROLE_ADMIN.matcher(o.captured_response_body).find()
+                && ok(o.write.status_code) && ok(o.after.status_code) && ROLE_ADMIN.matcher(o.after.body).find();
+    }
+
+    private static boolean ok(int status) { return status >= 200 && status < 300; }
 
     /** Whether a reflection probe's posted body carries its rendered payload raw (unescaped). */
     static boolean xssRawReflected(com.harness.llm.model.AnalysisModels.XssProbeObservation probe) {
@@ -292,8 +307,10 @@ final class FakeMontoya {
                 submissions.add(submission);
                 submitter.submit(submission);
             }
-            @Override public ObservationVerdict submitObservation(String planId, ObservationSubmission observation) {
+            @Override public ObservationVerdict submitObservation(String planId, ObservationSubmission observation)
+                    throws HarnessException {
                 observations.add(observation);
+                submitter.submit(observation);
                 ObservationVerdict v = new ObservationVerdict();
                 v.accepted = true; v.plan_id = planId; v.status = FAKE_VERDICT; v.summary = "judged by the fake harness";
                 return v;

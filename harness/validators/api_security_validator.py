@@ -451,20 +451,23 @@ def _incomplete(test_name: str, kind: str, detail: str) -> ApiSecurityTestResult
     return ApiSecurityTestResult(test_name, False, "low", detail, "", checked=False, incomplete=kind)
 
 
-def _probe_values(value: Any, _depth: int = 0) -> list:
-    """Every value the probe field holds in a parsed JSON value (objects nest
-    under wrapper keys and lists)."""
+def field_values(value: Any, field: str, _depth: int = 0) -> list:
+    """Every value `field` holds in parsed JSON (nested too); plane_observations uses it."""
     if _depth > 8:
         return []
     out = []
     if isinstance(value, dict):
-        if _MASS_ASSIGNMENT_PROBE_FIELD in value:
-            out.append(value[_MASS_ASSIGNMENT_PROBE_FIELD])
+        if field in value:
+            out.append(value[field])
         value = list(value.values())
     if isinstance(value, list):
         for v in value:
-            out += _probe_values(v, _depth + 1)
+            out += field_values(v, field, _depth + 1)
     return out
+
+
+def _probe_values(value: Any) -> list:
+    return field_values(value, _MASS_ASSIGNMENT_PROBE_FIELD)
 
 
 def _holds(values: list, submitted: bool) -> bool:

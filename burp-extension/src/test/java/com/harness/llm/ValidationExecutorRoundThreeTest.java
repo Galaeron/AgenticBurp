@@ -23,6 +23,7 @@ import java.util.regex.Pattern;
 import static com.harness.llm.FakeMontoya.csrfChangeShown;
 import static com.harness.llm.FakeMontoya.csrfObs;
 import static com.harness.llm.FakeMontoya.execute;
+import static com.harness.llm.FakeMontoya.maChange;
 import static com.harness.llm.FakeMontoya.headerOf;
 import static com.harness.llm.FakeMontoya.headers;
 import static com.harness.llm.FakeMontoya.jwtObservation;
@@ -398,7 +399,7 @@ final class ValidationExecutorRoundThreeTest {
     void massAssignmentUserIdIsConfirmed() throws Exception {
         Map<String, String> roles = new java.util.concurrent.ConcurrentHashMap<>(Map.of("43", "user"));
         Run run = createUser(roles, "", "{\"name\":\"sample\",\"userId\":43}", (id, body) -> echoWith("userId", id, body));
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary + " | " + run.submission().evidence);
+        assertTrue(maChange(run), describe(run));
         assertEquals("GET /users/43; POST /users; GET /users/44; ", describe(run));
     }
 
@@ -408,7 +409,7 @@ final class ValidationExecutorRoundThreeTest {
         Map<String, String> roles = new java.util.concurrent.ConcurrentHashMap<>(Map.of("43", "user"));
         Run run = createUser(roles, "", "{\"data\":{\"type\":\"users\",\"id\":\"43\"}}",
                 (id, body) -> "{\"data\":{\"type\":\"users\",\"id\":\"" + id + "\",\"attributes\":" + body + "}}");
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary + " | " + run.submission().evidence);
+        assertTrue(maChange(run), describe(run));
         assertEquals("GET /users/43; POST /users; GET /users/44; ", describe(run));
     }
 
@@ -417,7 +418,7 @@ final class ValidationExecutorRoundThreeTest {
     void massAssignmentUuidIsConfirmed() throws Exception {
         Map<String, String> roles = new java.util.concurrent.ConcurrentHashMap<>(Map.of("u-43", "user"));
         Run run = createUser(roles, "u-", "{\"uuid\":\"u-43\",\"name\":\"sample\"}", (id, body) -> echoWith("uuid", id, body));
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary + " | " + run.submission().evidence);
+        assertTrue(maChange(run), describe(run));
         assertEquals("GET /users/u-43; POST /users; GET /users/u-44; ", describe(run));
     }
 
@@ -427,8 +428,7 @@ final class ValidationExecutorRoundThreeTest {
         Map<String, String> roles = new java.util.concurrent.ConcurrentHashMap<>(Map.of("43", "user", "u-9", "user"));
         Run run = createUser(roles, "", "{\"userId\":43,\"uuid\":\"u-9\",\"name\":\"sample\"}",
                 (id, body) -> echoWith("uuid", "u-9", echoWith("userId", id, body)));
-        assertFalse(run.confirmed(), run.status() + " " + run.submission().summary);
-        assertEquals("supported", run.status(), run.submission().summary);
+        assertFalse(maChange(run), describe(run));
         assertTrue(run.sent().stream().noneMatch(r -> r.path().startsWith("/users/")), "no object read: " + describe(run));
     }
 
@@ -438,7 +438,7 @@ final class ValidationExecutorRoundThreeTest {
         Map<String, String> roles = new java.util.concurrent.ConcurrentHashMap<>(Map.of("43", "user", "7", "user"));
         Run run = createUser(roles, "", "{\"id\":43,\"userId\":7,\"name\":\"sample\"}",
                 (id, body) -> echoWith("userId", "7", echoWith("id", id, body)));
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary + " | " + run.submission().evidence);
+        assertTrue(maChange(run), describe(run));
         assertEquals("GET /users/43; POST /users; GET /users/44; ", describe(run));
     }
 
@@ -448,7 +448,7 @@ final class ValidationExecutorRoundThreeTest {
         Map<String, String> roles = new java.util.concurrent.ConcurrentHashMap<>(Map.of("43", "user"));
         Run run = createUser(roles, "", "{\"id\":43,\"name\":\"sample\"}", (id, body) -> echoWith("id", id, body),
                 Map.of("Location", "https://other.example/users/43"));
-        assertFalse(run.confirmed(), run.status() + " " + run.submission().summary);
+        assertFalse(maChange(run), describe(run));
         assertTrue(run.sent().stream().noneMatch(r -> r.path().startsWith("/users/")), "sent " + describe(run));
     }
 

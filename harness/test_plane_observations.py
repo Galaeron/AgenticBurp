@@ -1043,6 +1043,168 @@ class ObservationRouteTests(unittest.TestCase):
         self.assertEqual(body["status"], "supported")
         self.assertIn("body truncated", body["evidence"])
 
+    # -- bounded_rate_limit_probe (evidence-only; Python's polarity) -------------
+    RATE = "bounded_rate_limit_probe"
+
+    def _rate(self, plan_id, sends):
+        return self._run(plan_id, self.RATE, "Missing Rate Limiting",
+                         rate_limit={"burst": len(sends), "sends": sends}).json()
+
+    @staticmethod
+    def _sends(*statuses, **extra):
+        return [{"status_code": code, "retry_after_present": False, "body": "ok", **extra} for code in statuses]
+
+    def test_throttling_seen_means_the_endpoint_is_limited(self):
+        # Flip pinned (item 12, orchestrator 2026-12-16): Java's arm said "supported 0.82"
+        # when it SAW 429/503; the hypothesis is a MISSING limit, so throttling refutes it.
+        body = self._rate("rl-429", self._sends(200, 200, 429, 429, 429))
+        self.assertEqual((body["status"], body["confirmed"]), ("rejected", False))
+        self.assertIn("IS limited", body["summary"])
+        self.assertEqual(self._rate("rl-503", self._sends(200, 503, 200, 200, 200))["status"], "rejected")
+        retry = self._sends(200, 200, 200, 200, 200)
+        retry[3]["retry_after_present"] = True
+        self.assertEqual(self._rate("rl-retry", retry)["status"], "rejected")
+        self.assertEqual(self._rate("rl-text", self._sends(200, 200, body="Too many requests, slow down"))["status"],
+                         "rejected")
+
+    def test_no_throttling_is_weak_evidence_never_confirmed(self):
+        body = self._rate("rl-none", self._sends(200, 200, 200, 200, 200))
+        self.assertEqual((body["status"], body["confirmed"]), ("supported", False))
+        self.assertLessEqual(body["confidence"], 0.3)
+        self.assertIn("5-request burst is weak", body["summary"])
+        self.assertEqual(_runs("rl-none"), [("supported", 0)])
+
+    def test_unanswered_sends_are_not_a_result(self):
+        self.assertEqual(self._rate("rl-drop", self._sends(200, 200, -1, 200, 200))["status"], "inconclusive")
+        self.assertEqual(self._rate("rl-one", self._sends(200, -1, -1, -1, -1))["status"], "inconclusive")
+        self.assertEqual(self._rate("rl-empty", [])["status"], "inconclusive")
+
+    # -- websocket_cswsh_validation (evidence-only) -----------------------------
+    WS = "websocket_cswsh_validation"
+
+    def _ws(self, plan_id, status, upgrade=True, creds=True):
+        return self._run(plan_id, self.WS, "Cross-Site WebSocket Hijacking", websocket={
+            "is_websocket_upgrade": upgrade, "carries_credentials": creds,
+            "probe_origin": "https://evil-harness-probe.example", "status_code": status}).json()
+
+    def test_a_foreign_origin_upgrade_is_supported_with_or_without_credentials(self):
+        # Former WebsocketCswshLogicTest cases. Python's rule wins: 101 is the finding
+        # (0.85) with or without credentials (Java: supported 0.55 without); the
+        # capability is evidence-only, so never confirmed (Java posted confirmed=true,
+        # which the plane refused as capability_cannot_confirm).
+        body = self._ws("ws-1", 101)
+        self.assertEqual((body["status"], body["confirmed"], body["confidence"]), ("supported", False, 0.85))
+        self.assertIn("authenticated socket", body["summary"])
+        body = self._ws("ws-2", 101, creds=False)
+        self.assertEqual((body["status"], body["confidence"]), ("supported", 0.85))
+        self.assertIn("carried no Cookie/Authorization", body["summary"])
+        self.assertEqual(_runs("ws-2"), [("supported", 0)])
+
+    def test_an_enforced_origin_is_rejected(self):
+        self.assertEqual(self._ws("ws-3", 403)["status"], "rejected")
+        self.assertEqual(self._ws("ws-4", 200)["status"], "rejected")
+
+    def test_not_a_handshake_or_no_response(self):
+        self.assertEqual(self._ws("ws-5", -1, upgrade=False)["status"], "invalid")
+        # Java said rejected 0.5 for no response; Python: not a negative result.
+        self.assertEqual(self._ws("ws-6", -1)["status"], "inconclusive")
+
+    # -- api_security_validation: mass assignment (evidence-only) ---------------
+    MA = "api_security_validation"
+
+    @staticmethod
+    def _send(status, body=""):
+        return {"sent": status != -2, "status_code": -1 if status == -2 else status, "body": body}
+
+    def _ma(self, plan_id, before, write, after, method="PATCH", captured="{}", **extra):
+        obs = {"method": method, "body_is_json_object": True, "field_name": "role", "field_value_json": '"admin"',
+               "field_already_in_request": False, "captured_response_body": captured,
+               "before": self._send(*before), "write": self._send(*write), "after": self._send(*after), **extra}
+        return self._run(plan_id, self.MA, "Mass Assignment", mass_assignment=obs).json()
+
+    USER, ADMIN = '{"id":1,"name":"alice","role":"user"}', '{"id":1,"name":"alice","role":"admin"}'
+
+    def test_a_controlled_change_is_the_finding_but_never_confirmed(self):
+        # Former MassAssignmentLogicTest.persistedChangeIsConfirmed / R27 positive control.
+        # Python's rule: 0.75; api_security_validation is evidence-only, so supported
+        # (Java posted confirmed=true, which the plane refused as capability_cannot_confirm).
+        body = self._ma("ma-1", (200, self.USER), (200, self.ADMIN), (200, self.ADMIN))
+        self.assertEqual((body["status"], body["confirmed"], body["confidence"]), ("supported", False, 0.75))
+        self.assertEqual(_runs("ma-1"), [("supported", 0)])
+        # N3 create-style: the evidence says which objects were read.
+        body = self._ma("ma-2", (200, '{"id":43,"role":"user"}'), (201, '{"id":44,"role":"admin"}'),
+                        (200, '{"id":44,"role":"admin"}'), method="POST", create_style=True,
+                        read_targets="read before: /users/43, read after: /users/44")
+        self.assertEqual(body["status"], "supported")
+        self.assertIn("read after: /users/44", body["evidence"])
+
+    def test_an_echo_or_an_unclean_baseline_is_a_candidate_only(self):
+        # Java: supported 0.45 / 0.4; Python's rule: a candidate, inconclusive.
+        echo = self._ma("ma-3", (200, self.USER), (200, self.ADMIN), (200, self.USER))
+        self.assertEqual(echo["status"], "inconclusive")
+        self.assertIn("Candidate only", echo["summary"])
+        self.assertEqual(self._ma("ma-4", (405, "method not allowed"), (200, "{}"), (200, '{"role":"admin"}'))["status"],
+                         "inconclusive")                                  # after read, no clean before read
+        self.assertEqual(self._ma("ma-5", (200, self.ADMIN), (200, self.ADMIN), (200, self.ADMIN),
+                                  captured=self.ADMIN)["status"], "inconclusive")   # already admin
+        self.assertEqual(self._ma("ma-6", (200, self.USER), (200, "{}"), (200, self.ADMIN),
+                                  captured=self.ADMIN)["status"], "inconclusive")   # Java-only guard kept
+
+    def test_a_refusal_naming_the_field_is_a_candidate_not_a_rejection(self):
+        # FLIP (Python's rule wins): Java rejected a 400 that names the field (0.75);
+        # api_security_validator calls any echo of the field a candidate. Still never a finding.
+        body = self._ma("ma-7", (200, '{"name":"sample"}'),
+                        (400, '{"error":"Unknown field. Request rejected.","rejected":{"role":"admin"}}'), (-2,))
+        self.assertEqual((body["status"], body["confirmed"]), ("inconclusive", False))
+
+    def test_no_evidence_is_rejected(self):
+        body = self._ma("ma-8", (200, self.USER), (200, self.USER), (200, self.USER))
+        self.assertEqual((body["status"], body["confidence"]), ("rejected", 0.2))
+        self.assertEqual(self._ma("ma-9", (200, self.USER), (403, "no"), (-2,))["status"], "rejected")
+        # Values compare as parsed JSON: role "Admin" or a non-JSON body is not the value.
+        self.assertEqual(self._ma("ma-10", (200, self.USER), (200, "{}"), (200, '{"role":"Admin"}'))["status"],
+                         "rejected")
+
+    def test_mass_assignment_not_applicable_or_unanswered(self):
+        self.assertEqual(self._ma("ma-11", (-2,), (-2,), (-2,), method="GET")["status"], "invalid")
+        self.assertEqual(self._ma("ma-12", (-2,), (-2,), (-2,), body_is_json_object=False)["status"], "invalid")
+        self.assertEqual(self._ma("ma-13", (-2,), (-2,), (-2,), field_already_in_request=True)["status"], "invalid")
+        self.assertEqual(self._ma("ma-14", (200, self.USER), (-1,), (-2,))["status"], "inconclusive")
+        unread = self._ma("ma-15", (200, self.USER), (200, "{}"), (-1,))
+        self.assertEqual(unread["status"], "inconclusive")
+        self.assertIn("read-back got no response", unread["summary"])
+
+    # -- race_condition_validation (evidence-only; a lead at most) ---------------
+    RACE = "race_condition_validation"
+
+    def _race(self, plan_id, *attempts, method="POST", original=200, body='{"code":"SAVE10"}'):
+        sends = [{"status_code": a[0], "body": a[1] if len(a) > 1 else "ok"} for a in attempts]
+        return self._run(plan_id, self.RACE, "Race Condition", race={
+            "method": method, "request_body": body, "original_status": original, "attempts": sends}).json()
+
+    def test_repeated_clean_success_is_a_lead_never_confirmed(self):
+        # Former RaceConditionLogicTest: Java confirmed 2..n-1 successes (0.75; the plane
+        # refused it, the capability cannot confirm) and called all-succeed supported 0.45.
+        # Python's rule: without a state read-back repeated success is a lead only.
+        for plan_id, attempts in (("race-1", [(200,), (200,), (409,), (409,), (409,)]),
+                                  ("race-2", [(200,)] * 5)):
+            body = self._race(plan_id, *attempts)
+            self.assertEqual((body["status"], body["confirmed"], body["confidence"]), ("supported", False, 0.3))
+            self.assertIn("Lead, not confirmed", body["summary"])
+
+    def test_at_most_one_clean_success_is_rejected(self):
+        self.assertEqual(self._race("race-3", (200,), (409,), (409,), (409,), (409,))["status"], "rejected")
+        self.assertEqual(self._race("race-4", *[(409,)] * 5)["status"], "rejected")
+        # Python's clean-success rule, not Java's 2xx count: rejection wording or another status.
+        self.assertEqual(self._race("race-5", *[(200, "Coupon already redeemed")] * 5)["status"], "rejected")
+        self.assertEqual(self._race("race-6", *[(201,)] * 5)["status"], "rejected")
+
+    def test_race_not_applicable_or_unanswered(self):
+        self.assertEqual(self._race("race-7", *[(200,)] * 5, method="GET")["status"], "invalid")
+        self.assertEqual(self._race("race-8", *[(200,)] * 5, body="grant_type=password")["status"], "invalid")
+        self.assertEqual(self._race("race-9", (200,), (-1,), (-1,), (-1,), (-1,))["status"], "inconclusive")
+        self.assertEqual(self._race("race-10", (200,), (409,), (-1,), (409,), (409,))["status"], "inconclusive")
+
 
 if __name__ == "__main__":
     unittest.main()

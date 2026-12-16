@@ -1845,6 +1845,90 @@
         "title": "KnowledgeNoteRequest",
         "type": "object"
       },
+      "MassAssignmentObservation": {
+        "description": "api_security_validation (mass assignment): the captured write resent with\n`\"field_name\": field_value_json` added to its JSON object body, with a read\nof the resource before and after it. A create-style write (a POST whose\ncaptured response named the object it created) reads the captured object\nbefore and the probe's created object after (`read_targets` says which).",
+        "properties": {
+          "after": {
+            "$ref": "#/components/schemas/MassAssignmentSendObservation"
+          },
+          "before": {
+            "$ref": "#/components/schemas/MassAssignmentSendObservation"
+          },
+          "body_is_json_object": {
+            "default": false,
+            "title": "Body Is Json Object",
+            "type": "boolean"
+          },
+          "captured_response_body": {
+            "default": "",
+            "maxLength": 65536,
+            "title": "Captured Response Body",
+            "type": "string"
+          },
+          "create_style": {
+            "default": false,
+            "title": "Create Style",
+            "type": "boolean"
+          },
+          "field_already_in_request": {
+            "default": false,
+            "title": "Field Already In Request",
+            "type": "boolean"
+          },
+          "field_name": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Field Name",
+            "type": "string"
+          },
+          "field_value_json": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Field Value Json",
+            "type": "string"
+          },
+          "method": {
+            "default": "",
+            "maxLength": 20,
+            "title": "Method",
+            "type": "string"
+          },
+          "read_targets": {
+            "default": "",
+            "maxLength": 2048,
+            "title": "Read Targets",
+            "type": "string"
+          },
+          "write": {
+            "$ref": "#/components/schemas/MassAssignmentSendObservation"
+          }
+        },
+        "title": "MassAssignmentObservation",
+        "type": "object"
+      },
+      "MassAssignmentSendObservation": {
+        "description": "One api_security_validation send. status_code -1 = not sent or no\nresponse; body capped at 65536 characters.",
+        "properties": {
+          "body": {
+            "default": "",
+            "maxLength": 65536,
+            "title": "Body",
+            "type": "string"
+          },
+          "sent": {
+            "default": false,
+            "title": "Sent",
+            "type": "boolean"
+          },
+          "status_code": {
+            "default": -1,
+            "title": "Status Code",
+            "type": "integer"
+          }
+        },
+        "title": "MassAssignmentSendObservation",
+        "type": "object"
+      },
       "MergeIssuesRequest": {
         "properties": {
           "source_id": {
@@ -2444,6 +2528,16 @@
               }
             ]
           },
+          "mass_assignment": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MassAssignmentObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "nosql": {
             "anyOf": [
               {
@@ -2458,6 +2552,26 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/OpenRedirectObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "race": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RaceObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "rate_limit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RateLimitObservation"
               },
               {
                 "type": "null"
@@ -2484,6 +2598,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/WebCachePoisoningObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "websocket": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WebsocketObservation"
               },
               {
                 "type": "null"
@@ -2699,6 +2823,107 @@
           "reasoning"
         ],
         "title": "PrioritizeResultItem",
+        "type": "object"
+      },
+      "RaceAttemptObservation": {
+        "description": "One concurrent replay: status_code -1 = no response; body capped at 16384.",
+        "properties": {
+          "body": {
+            "default": "",
+            "maxLength": 16384,
+            "title": "Body",
+            "type": "string"
+          },
+          "status_code": {
+            "default": -1,
+            "title": "Status Code",
+            "type": "integer"
+          }
+        },
+        "title": "RaceAttemptObservation",
+        "type": "object"
+      },
+      "RaceObservation": {
+        "description": "race_condition_validation: the captured request (its method, its body\ncapped at 16384, its captured response status) replayed concurrently, every\nattempt.",
+        "properties": {
+          "attempts": {
+            "items": {
+              "$ref": "#/components/schemas/RaceAttemptObservation"
+            },
+            "maxItems": 100,
+            "title": "Attempts",
+            "type": "array"
+          },
+          "method": {
+            "default": "",
+            "maxLength": 20,
+            "title": "Method",
+            "type": "string"
+          },
+          "original_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Status"
+          },
+          "request_body": {
+            "default": "",
+            "maxLength": 16384,
+            "title": "Request Body",
+            "type": "string"
+          }
+        },
+        "title": "RaceObservation",
+        "type": "object"
+      },
+      "RateLimitObservation": {
+        "description": "bounded_rate_limit_probe: the captured request replayed `burst` times\nback-to-back (Burp's MAX_BURST), every send in order.",
+        "properties": {
+          "burst": {
+            "default": 0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Burst",
+            "type": "integer"
+          },
+          "sends": {
+            "items": {
+              "$ref": "#/components/schemas/RateLimitSendObservation"
+            },
+            "maxItems": 100,
+            "title": "Sends",
+            "type": "array"
+          }
+        },
+        "title": "RateLimitObservation",
+        "type": "object"
+      },
+      "RateLimitSendObservation": {
+        "description": "One send of the captured request. status_code -1 = no response; `body` is\nthe response body's first 16384 characters (Python looks for throttle wording).",
+        "properties": {
+          "body": {
+            "default": "",
+            "maxLength": 16384,
+            "title": "Body",
+            "type": "string"
+          },
+          "retry_after_present": {
+            "default": false,
+            "title": "Retry After Present",
+            "type": "boolean"
+          },
+          "status_code": {
+            "default": -1,
+            "title": "Status Code",
+            "type": "integer"
+          }
+        },
+        "title": "RateLimitSendObservation",
         "type": "object"
       },
       "RetryAgentsRequest": {
@@ -3721,6 +3946,34 @@
           }
         },
         "title": "WebCachePoisoningObservation",
+        "type": "object"
+      },
+      "WebsocketObservation": {
+        "description": "websocket_cswsh_validation: whether the captured request is a WebSocket\nhandshake (Upgrade: websocket) and carries a Cookie / Authorization; the\nhandshake replayed once with the foreign Origin `probe_origin` (status_code\n-1 = not sent or no response).",
+        "properties": {
+          "carries_credentials": {
+            "default": false,
+            "title": "Carries Credentials",
+            "type": "boolean"
+          },
+          "is_websocket_upgrade": {
+            "default": false,
+            "title": "Is Websocket Upgrade",
+            "type": "boolean"
+          },
+          "probe_origin": {
+            "default": "",
+            "maxLength": 2048,
+            "title": "Probe Origin",
+            "type": "string"
+          },
+          "status_code": {
+            "default": -1,
+            "title": "Status Code",
+            "type": "integer"
+          }
+        },
+        "title": "WebsocketObservation",
         "type": "object"
       },
       "XssObservation": {
