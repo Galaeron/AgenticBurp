@@ -511,6 +511,25 @@ final class ValidationExecutorSoundnessTest {
     }
 
     @Test
+    @DisplayName("Item 12: the race arm posts every concurrent attempt and judges nothing")
+    void raceArmPostsEveryAttempt() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger n = new java.util.concurrent.atomic.AtomicInteger();
+        Run run = execute("race_condition_validation", request("POST", "/redeem", "{\"code\":\"SAVE10\"}",
+                        headers("Content-Type", "application/json")),
+                Reply.of(200, "{\"ok\":true}"), r -> n.incrementAndGet() <= 2 ? Reply.of(200, "{\"ok\":true}")
+                        : Reply.of(409, "already redeemed"));
+        assertNull(run.submission(), "no Java verdict is submitted (two 2xx of five used to be posted as confirmed)");
+        assertEquals(5, run.sent().size(), describe(run));
+        var o = run.observation().race;
+        assertEquals("POST", o.method);
+        assertEquals("{\"code\":\"SAVE10\"}", o.request_body);
+        assertEquals(Integer.valueOf(200), o.original_status);
+        assertEquals(5, o.attempts.size());
+        assertEquals(2, o.attempts.stream().filter(a -> a.status_code == 200).count());
+        assertEquals(3, o.attempts.stream().filter(a -> a.status_code == 409 && a.body.equals("already redeemed")).count());
+    }
+
+    @Test
     @DisplayName("Item 12: the CORS arm posts the foreign-Origin probe's CORS headers and judges nothing")
     void corsArmPostsTheAllowHeaders() throws Exception {
         Run run = execute("cors_misconfiguration_detection", request("GET", "/api/me", "", Map.of()),

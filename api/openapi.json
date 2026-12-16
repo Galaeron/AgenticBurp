@@ -2558,6 +2558,16 @@
               }
             ]
           },
+          "race": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RaceObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "rate_limit": {
             "anyOf": [
               {
@@ -2813,6 +2823,62 @@
           "reasoning"
         ],
         "title": "PrioritizeResultItem",
+        "type": "object"
+      },
+      "RaceAttemptObservation": {
+        "description": "One concurrent replay: status_code -1 = no response; body capped at 16384.",
+        "properties": {
+          "body": {
+            "default": "",
+            "maxLength": 16384,
+            "title": "Body",
+            "type": "string"
+          },
+          "status_code": {
+            "default": -1,
+            "title": "Status Code",
+            "type": "integer"
+          }
+        },
+        "title": "RaceAttemptObservation",
+        "type": "object"
+      },
+      "RaceObservation": {
+        "description": "race_condition_validation: the captured request (its method, its body\ncapped at 16384, its captured response status) replayed concurrently, every\nattempt.",
+        "properties": {
+          "attempts": {
+            "items": {
+              "$ref": "#/components/schemas/RaceAttemptObservation"
+            },
+            "maxItems": 100,
+            "title": "Attempts",
+            "type": "array"
+          },
+          "method": {
+            "default": "",
+            "maxLength": 20,
+            "title": "Method",
+            "type": "string"
+          },
+          "original_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Status"
+          },
+          "request_body": {
+            "default": "",
+            "maxLength": 16384,
+            "title": "Request Body",
+            "type": "string"
+          }
+        },
+        "title": "RaceObservation",
         "type": "object"
       },
       "RateLimitObservation": {

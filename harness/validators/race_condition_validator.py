@@ -77,6 +77,14 @@ _REJECTION_MARKERS = re.compile(
 
 _BURST_SIZE = 12
 
+
+def looks_clean(status_code: int, body: str, original_status: int | None) -> bool:
+    """One burst answer that looks like a clean success: the captured response's
+    status (when known), below 400, no rejection wording. Pure; the Burp plane's
+    posted burst (plane_observations) is judged with it."""
+    return ((original_status is None or status_code == original_status) and status_code < 400
+            and not _REJECTION_MARKERS.search(body or ""))
+
 # Path segments of endpoints that ISSUE a session or token. Logging in (or
 # minting a token) N times concurrently and getting N successes is the designed
 # behaviour, not a one-time limit being exceeded.
@@ -569,13 +577,7 @@ class RaceConditionValidator(Validator):
             status_counts: dict[int, int] = {}
             for r in responses:
                 status_counts[r.status_code] = status_counts.get(r.status_code, 0) + 1
-                body = r.text or ""
-                looks_clean = (
-                    (original_status is None or r.status_code == original_status)
-                    and r.status_code < 400
-                    and not _REJECTION_MARKERS.search(body)
-                )
-                if looks_clean:
+                if looks_clean(r.status_code, r.text or "", original_status):
                     clean_successes += 1
 
             # Repeated success is only a LEAD: many operations are legitimately

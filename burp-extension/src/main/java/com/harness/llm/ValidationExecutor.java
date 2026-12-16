@@ -26,7 +26,6 @@ import com.harness.llm.logic.JwtProbes;
 import com.harness.llm.logic.MassAssignmentProbe;
 import com.harness.llm.logic.PlanePolicy;
 import com.harness.llm.logic.PoolCandidateResolver;
-import com.harness.llm.logic.RaceConditionLogic;
 import com.harness.llm.logic.SessionLifecycleLogic;
 import com.harness.llm.logic.SsrfCallbackLogic;
 import com.harness.llm.logic.UrlIdentifierDiff;
@@ -58,6 +57,8 @@ import com.harness.llm.model.AnalysisModels.RateLimitSendObservation;
 import com.harness.llm.model.AnalysisModels.WebsocketObservation;
 import com.harness.llm.model.AnalysisModels.MassAssignmentObservation;
 import com.harness.llm.model.AnalysisModels.MassAssignmentSendObservation;
+import com.harness.llm.model.AnalysisModels.RaceObservation;
+import com.harness.llm.model.AnalysisModels.RaceAttemptObservation;
 import com.harness.llm.model.AnalysisModels.JwtObservation;
 import com.harness.llm.model.AnalysisModels.JwtSendObservation;
 
@@ -1824,41 +1825,52 @@ public final class ValidationExecutor {
     // worker thread signals "ready" and then blocks on "go", so none of
     // them fires until all of them are lined up to fire together,
     // rather than however the JVM happens to schedule a simple loop.
-    // See RaceConditionLogic for how the resulting status codes are
-    // interpreted.
+    // Every attempt is posted; the harness judges them (item 12):
+    // repeated success is a lead only, never a confirmation.
     // ---------------------------------------------------------------
+    private static final int RACE_BODY_LIMIT = 16384;
+
+    private static String capText(String text, int limit) {
+        if (text == null) return "";
+        return text.length() <= limit ? text : text.substring(0, limit);
+    }
+
+    private static RaceAttemptObservation raceAttempt(HttpRequestResponse rr) {
+        RaceAttemptObservation a = new RaceAttemptObservation();
+        a.status_code = status(rr);
+        a.body = rr == null || rr.response() == null ? "" : capText(rr.response().bodyToString(), RACE_BODY_LIMIT);
+        return a;
+    }
+
     private void raceConditionBurst(TestPlan plan, HttpRequestResponse source) {
         HttpRequest req = source.request();
         int n = MAX_BURST;
         ExecutorService pool = Executors.newFixedThreadPool(n);
         CountDownLatch ready = new CountDownLatch(n);
         CountDownLatch go = new CountDownLatch(1);
-        List<Future<Integer>> futures = new ArrayList<>();
+        List<Future<RaceAttemptObservation>> futures = new ArrayList<>();
         try {
             for (int i = 0; i < n; i++) {
                 futures.add(pool.submit(() -> {
                     ready.countDown();
                     try { go.await(); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
-                    var rr = send(plan, req);
-                    return rr.response() == null ? 0 : (int) rr.response().statusCode();
+                    return raceAttempt(send(plan, req));
                 }));
             }
             try { ready.await(2, TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
             go.countDown();
 
-            List<RaceConditionLogic.AttemptResult> results = new ArrayList<>();
-            for (Future<Integer> f : futures) {
-                try { results.add(new RaceConditionLogic.AttemptResult(f.get(30, TimeUnit.SECONDS))); }
-                catch (Exception e) { results.add(new RaceConditionLogic.AttemptResult(0)); }
+            RaceObservation o = new RaceObservation();
+            o.method = req.method();
+            o.request_body = capText(req.bodyToString(), RACE_BODY_LIMIT);
+            o.original_status = source.response() == null ? null : (int) source.response().statusCode();
+            for (Future<RaceAttemptObservation> f : futures) {
+                try { o.attempts.add(f.get(30, TimeUnit.SECONDS)); }
+                catch (Exception e) { o.attempts.add(new RaceAttemptObservation()); }
             }
-
-            RaceConditionLogic.Evidence ev = RaceConditionLogic.evaluate(results);
-            String status = switch (ev.verdict()) {
-                case CONFIRMED -> "confirmed";
-                case SUPPORTED -> "supported";
-                case REJECTED -> "rejected";
-            };
-            statusFor(plan, source, status, ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+            ObservationSubmission obs = new ObservationSubmission();
+            obs.race = o;
+            observe(plan, source, obs);
         } finally {
             pool.shutdownNow();
         }

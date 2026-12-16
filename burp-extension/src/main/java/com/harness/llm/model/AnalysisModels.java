@@ -124,6 +124,21 @@ public class AnalysisModels {
         public RateLimitObservation rate_limit;
         public WebsocketObservation websocket;
         public MassAssignmentObservation mass_assignment;
+        public RaceObservation race;
+    }
+
+    /** race_condition_validation: the captured request replayed concurrently, every attempt. */
+    public static class RaceObservation {
+        public String method;
+        public String request_body = "";
+        public Integer original_status;   // null = no captured response
+        public List<RaceAttemptObservation> attempts = new ArrayList<>();
+    }
+
+    /** One concurrent replay: status -1 = no response; body capped. */
+    public static class RaceAttemptObservation {
+        public int status_code = -1;
+        public String body = "";
     }
 
     /** api_security_validation (mass assignment): the write with the injected field, a read before and after. */

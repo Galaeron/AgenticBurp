@@ -281,6 +281,22 @@ class MassAssignmentObservation(BaseModel):
     after: MassAssignmentSendObservation = Field(default_factory=MassAssignmentSendObservation)
 
 
+class RaceAttemptObservation(BaseModel):
+    """One concurrent replay: status_code -1 = no response; body capped at 16384."""
+    status_code: int = -1
+    body: str = Field(default="", max_length=16384)
+
+
+class RaceObservation(BaseModel):
+    """race_condition_validation: the captured request (its method, its body
+    capped at 16384, its captured response status) replayed concurrently, every
+    attempt."""
+    method: str = Field(default="", max_length=20)
+    request_body: str = Field(default="", max_length=16384)
+    original_status: Optional[int] = None
+    attempts: list[RaceAttemptObservation] = Field(default_factory=list, max_length=100)
+
+
 class PlaneObservationSubmission(BaseModel):
     """POST /test-plans/{plan_id}/observations: what one Burp-plane run of the
     plan observed. `dispatch_nonce`, `executor` and `source_exchange_hash` are
@@ -304,6 +320,7 @@ class PlaneObservationSubmission(BaseModel):
     rate_limit: Optional[RateLimitObservation] = None
     websocket: Optional[WebsocketObservation] = None
     mass_assignment: Optional[MassAssignmentObservation] = None
+    race: Optional[RaceObservation] = None
 
 
 @dataclass(frozen=True)
@@ -823,6 +840,43 @@ def _judge_mass_assignment(obs: MassAssignmentObservation, plan: dict, can_confi
                         evidence)
 
 
+def _judge_race(obs: RaceObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    """race_condition_validator's generic burst rule: GET and session/token-issuing
+    requests do not apply; two or more clean successes are a LEAD only (repeated
+    success does not show a one-time limit was exceeded, and the plane has no state
+    read-back): supported 0.3 at most, never confirmed; fewer is no evidence."""
+    from types import SimpleNamespace
+    from harness.validators.race_condition_validator import is_session_issuing, looks_clean
+    method = obs.method.upper()
+    if method == "GET":
+        return PlaneVerdict("invalid", 0.0, "GET requests are (should be) idempotent -- no check-then-act state "
+                                            "change to race.", "")
+    if is_session_issuing(SimpleNamespace(url=plan.get("url") or "", request_body=obs.request_body)):
+        return PlaneVerdict("invalid", 0.0, "Not applicable: this endpoint issues a session or token; repeated "
+                                            "concurrent logins/token grants are expected to succeed.", "")
+    answered = [a for a in obs.attempts if a.status_code >= 0]
+    counts: dict[int, int] = {}
+    for a in answered:
+        counts[a.status_code] = counts.get(a.status_code, 0) + 1
+    evidence = f"Status code distribution across the burst of {len(obs.attempts)}: {counts}"
+    if len(answered) < 2:
+        return PlaneVerdict("inconclusive", 0.0, f"Only {len(answered)}/{len(obs.attempts)} burst requests got a "
+                                                 "response -- too few to draw a conclusion.", evidence)
+    clean = sum(1 for a in answered if looks_clean(a.status_code, a.body, obs.original_status))
+    if clean >= 2:
+        return PlaneVerdict("supported", 0.3, f"Lead, not confirmed (no state read-back): {clean} of {len(answered)} "
+                                              "concurrent requests came back looking like a clean success (status "
+                                              "matching the original, no rejection wording). Repeated success does "
+                                              "not show a one-time limit was exceeded: read back the operation's "
+                                              "effect (balance, use count, stock) to confirm.", evidence)
+    if len(answered) < len(obs.attempts):
+        return PlaneVerdict("inconclusive", 0.0, f"Race burst incomplete: {len(obs.attempts) - len(answered)} of "
+                                                 f"{len(obs.attempts)} send(s) got no response; not a negative "
+                                                 "result.", evidence)
+    return PlaneVerdict("rejected", 0.2, f"{clean} of {len(answered)} concurrent requests looked like clean "
+                                         "successes -- no evidence of a race condition from this burst.", evidence)
+
+
 # capability -> (body field, judge(observation, plan row, can_confirm)).
 _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "csp_clickjacking_validation": ("csp_clickjacking", _judge_csp),
@@ -841,6 +895,7 @@ _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "bounded_rate_limit_probe": ("rate_limit", _judge_rate_limit),
     "websocket_cswsh_validation": ("websocket", _judge_websocket),
     "api_security_validation": ("mass_assignment", _judge_mass_assignment),
+    "race_condition_validation": ("race", _judge_race),
 }
 
 # The body field each migrated capability posts (and the Java arm fills).

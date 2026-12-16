@@ -1174,6 +1174,37 @@ class ObservationRouteTests(unittest.TestCase):
         self.assertEqual(unread["status"], "inconclusive")
         self.assertIn("read-back got no response", unread["summary"])
 
+    # -- race_condition_validation (evidence-only; a lead at most) ---------------
+    RACE = "race_condition_validation"
+
+    def _race(self, plan_id, *attempts, method="POST", original=200, body='{"code":"SAVE10"}'):
+        sends = [{"status_code": a[0], "body": a[1] if len(a) > 1 else "ok"} for a in attempts]
+        return self._run(plan_id, self.RACE, "Race Condition", race={
+            "method": method, "request_body": body, "original_status": original, "attempts": sends}).json()
+
+    def test_repeated_clean_success_is_a_lead_never_confirmed(self):
+        # Former RaceConditionLogicTest: Java confirmed 2..n-1 successes (0.75; the plane
+        # refused it, the capability cannot confirm) and called all-succeed supported 0.45.
+        # Python's rule: without a state read-back repeated success is a lead only.
+        for plan_id, attempts in (("race-1", [(200,), (200,), (409,), (409,), (409,)]),
+                                  ("race-2", [(200,)] * 5)):
+            body = self._race(plan_id, *attempts)
+            self.assertEqual((body["status"], body["confirmed"], body["confidence"]), ("supported", False, 0.3))
+            self.assertIn("Lead, not confirmed", body["summary"])
+
+    def test_at_most_one_clean_success_is_rejected(self):
+        self.assertEqual(self._race("race-3", (200,), (409,), (409,), (409,), (409,))["status"], "rejected")
+        self.assertEqual(self._race("race-4", *[(409,)] * 5)["status"], "rejected")
+        # Python's clean-success rule, not Java's 2xx count: rejection wording or another status.
+        self.assertEqual(self._race("race-5", *[(200, "Coupon already redeemed")] * 5)["status"], "rejected")
+        self.assertEqual(self._race("race-6", *[(201,)] * 5)["status"], "rejected")
+
+    def test_race_not_applicable_or_unanswered(self):
+        self.assertEqual(self._race("race-7", *[(200,)] * 5, method="GET")["status"], "invalid")
+        self.assertEqual(self._race("race-8", *[(200,)] * 5, body="grant_type=password")["status"], "invalid")
+        self.assertEqual(self._race("race-9", (200,), (-1,), (-1,), (-1,), (-1,))["status"], "inconclusive")
+        self.assertEqual(self._race("race-10", (200,), (409,), (-1,), (409,), (409,))["status"], "inconclusive")
+
 
 if __name__ == "__main__":
     unittest.main()
