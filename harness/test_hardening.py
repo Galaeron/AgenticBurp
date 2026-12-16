@@ -90,7 +90,7 @@ def test_fabricated_component_cannot_reach_advisory_lookup():
     from harness import orchestrator
     class FakeGHA:
         def __init__(self): self.calls = 0
-        async def lookup(self, component):
+        async def lookup(self, component, *, run_id=""):
             self.calls += 1
             raise AssertionError("unobserved component reached advisory lookup")
     o = object.__new__(orchestrator.Orchestrator)
@@ -123,7 +123,7 @@ def test_known_vuln_lookup_dedups_same_advisory_for_same_host():
         def __init__(self):
             self.calls = 0
 
-        async def lookup(self, component):
+        async def lookup(self, component, *, run_id=""):
             self.calls += 1
             return LookupResult(
                 component=component, status="matched",

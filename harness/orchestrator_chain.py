@@ -444,7 +444,7 @@ class ChainMixin(
         link = chain_linker.link_findings(state, all_findings, responses=responses)
         return list(link["chain_findings"])
 
-    def _apply_business_context(self, state, captured, roles):
+    def _apply_business_context(self, state, captured, roles, *, run_id: str = ""):
         """P2-1 seam: run the ONE business-context planning pass and fold its
         Application Semantic Model into `state`.
 
@@ -472,7 +472,7 @@ class ChainMixin(
             exchanges=captured,
             roles=roles,
             cloud_reasoning=cloud_reasoning)
-        state.apply_semantic_model(asm)
+        state.apply_semantic_model(asm, run_id=run_id)
         return asm
 
     def _experiments_config(self) -> dict:

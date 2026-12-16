@@ -238,7 +238,7 @@ class DetectStepsMixin:
         return extra_reports
 
     async def _resolve_known_vulnerabilities(
-        self, exchange: HttpExchange, reports: list[AgentReport]
+        self, exchange: HttpExchange, reports: list[AgentReport], *, run_id: str = ""
     ) -> AgentReport | None:
         """
         This is the "known vs rediscover" split in code: take every
@@ -273,7 +273,7 @@ class DetectStepsMixin:
         errors: list[str] = []
         duplicates_suppressed = 0
         for comp in components:
-            result = await self.gha_client.lookup(comp)
+            result = await self.gha_client.lookup(comp, run_id=run_id)
             if result.status == "matched":
                 for m in result.matches:
                     # De-dup by (host, advisory id): the same version banner
@@ -317,7 +317,7 @@ class DetectStepsMixin:
                     # "listed" result, never on an error (see kev_check.py's
                     # own handling of that distinction).
                     if self.kev_enabled and m.cve_id:
-                        kev_result = await self.kev_client.check(m.cve_id)
+                        kev_result = await self.kev_client.check(m.cve_id, run_id=run_id)
                         if kev_result.status == "listed":
                             severity = "critical"
                             ransomware_note = (" Known ransomware campaign use."
@@ -366,7 +366,8 @@ class DetectStepsMixin:
             raw_error="; ".join(errors) if errors else None,
         )
 
-    async def _check_registry_ages(self, exchange: HttpExchange, reports: list[AgentReport]) -> AgentReport | None:
+    async def _check_registry_ages(self, exchange: HttpExchange, reports: list[AgentReport], *,
+                                   run_id: str = "") -> AgentReport | None:
         """
         The Safe-Chain-inspired check: components recently published to
         their registry are weak evidence of a supply-chain-attack
@@ -387,7 +388,7 @@ class DetectStepsMixin:
         if len(verified) < len(all_components):
             errors.append(f"{len(all_components) - len(verified)} component candidate(s) rejected from registry-age lookup because not independently observed")
         for comp in verified[:self.gha_max_lookups]:
-            result = await self.registry_client.check(comp)
+            result = await self.registry_client.check(comp, run_id=run_id)
             if result.status == "checked" and result.age_days is not None:
                 if result.age_days < self.registry_client.minimum_age_days:
                     findings.append(Finding(

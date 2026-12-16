@@ -49,7 +49,8 @@ class ChainWorklistMixin:
         disc._instr.phases.begin("business_context")
         wl._asm = None
         try:
-            wl._asm = self._apply_business_context(disc.state, legs._all_captured, args.roles)
+            wl._asm = self._apply_business_context(disc.state, legs._all_captured, args.roles,
+                                                  run_id=getattr(args.run_context, "run_id", "") or "")
         except Exception as e:  # boundary: error recorded in the result's errors
             log.warning("investigate_engagement: business-context pass failed: %s", e)
             disc._errors.append({"phase": "business_context", "error": f"{type(e).__name__}: {e}"})

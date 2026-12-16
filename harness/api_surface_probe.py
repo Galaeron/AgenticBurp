@@ -60,7 +60,8 @@ class _ProbeMixin:
         except Exception as e:  # boundary: one probe's send error is counted and reported, not read as "absent"
             self._send_errors = getattr(self, "_send_errors", 0) + 1
             from harness.telemetry import record_error
-            record_error("surface_discovery.probe", e, detail=f"{method} {path}", level=logging.DEBUG)
+            record_error("surface_discovery.probe", e, detail=f"{method} {path}", level=logging.DEBUG,
+                         run_id=getattr(self.run_context, "run_id", "") or "")
             return None
         finally:
             if _owned is not None:

@@ -133,7 +133,8 @@ class GitHubAdvisoryClient:
             return LookupResult(component=component, status="matched", matches=matches, detail=source)
         return LookupResult(component=component, status="no_known_advisory", detail=source)
 
-    async def lookup(self, component: ComponentCandidate) -> LookupResult:
+    async def lookup(self, component: ComponentCandidate, *, run_id: str = "") -> LookupResult:
+        """A network lookup made here is counted in run `run_id`'s telemetry."""
         if not component.name:
             return LookupResult(component=component, status="skipped_no_name")
         # Privacy gate (WL-11): no network. Only a local snapshot may answer;
@@ -148,7 +149,7 @@ class GitHubAdvisoryClient:
         # Offline mode: never touch the network -- the snapshot is the source.
         if self.offline:
             return self._snapshot_result(component, source="offline snapshot (offline mode)")
-        result = await self._lookup_network(component)
+        result = await self._lookup_network(component, run_id=run_id)
         # Fallback: a live lookup that ERRORED (rate-limited / network) still
         # yields known-vuln matches if the snapshot has them (Phase 3.3).
         if result.status == "error" and self.snapshot:
@@ -158,7 +159,7 @@ class GitHubAdvisoryClient:
                 return snap
         return result
 
-    async def _lookup_network(self, component: ComponentCandidate) -> LookupResult:
+    async def _lookup_network(self, component: ComponentCandidate, *, run_id: str = "") -> LookupResult:
         # Second, independent gate at the only network site (defence in depth:
         # a caller that reaches here directly still cannot egress).
         if not self.external_lookups:
@@ -173,7 +174,7 @@ class GitHubAdvisoryClient:
                 resp = None
                 for attempt in range(3):
                     try:
-                        telemetry.record_event(EXTERNAL_LOOKUP_EVENT)
+                        telemetry.record_event(EXTERNAL_LOOKUP_EVENT, run_id=run_id)
                         resp = await client.get(f"{_API_BASE}/advisories", params=params, headers=self._headers())
                     except httpx.RequestError as e:
                         if attempt == 2:

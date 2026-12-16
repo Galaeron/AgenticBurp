@@ -377,11 +377,12 @@ async def universal_header_audit(orch, state, captured, *, max_exchanges: int = 
     registry = getattr(run_context, "execution_registry", None)
     if not callable(getattr(registry, "run_audit", None)):
         registry = None
+    run_id = getattr(run_context, "run_id", "") or ""   # this run's telemetry bucket
     for cap in islice(review_frontier(captured), max_exchanges):
         try:
             ex = cap if isinstance(cap, HttpExchange) else HttpExchange(**cap)
         except (TypeError, ValueError) as e:   # a malformed capture: not audited, and the run says so
-            record_error("universal_header_audit.malformed_capture", e, logger=log)
+            record_error("universal_header_audit.malformed_capture", e, logger=log, run_id=run_id)
             continue
 
         exchange_findings = []
@@ -441,7 +442,7 @@ async def universal_header_audit(orch, state, captured, *, max_exchanges: int = 
                         exchange_findings.append(header_finding)
             except Exception as e:  # boundary: one validator's error is recorded, never "no finding"
                 record_error(f"universal_header_audit.{v.get_name()}", e, logger=log,
-                             detail=getattr(ex, "url", "?"))
+                             detail=getattr(ex, "url", "?"), run_id=run_id)
 
         if exchange_findings:
             state.ingest_findings(

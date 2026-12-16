@@ -19,12 +19,12 @@ log's key and value redaction), so no credential leaves through a tap. Neither a
 missing sink can raise into the writer; a sink's own errors are the sink's business (the
 activity and telemetry sinks swallow theirs, as they always did).
 
-The run id defaults to the run bound in this asyncio Task or thread (`bind_run`, which
-`telemetry.bind_current_run` calls), so concurrent runs never share a bucket.
+The run id is passed by the writer (`emit(..., run_id=run.run_id)`); a writer that names
+no run emits into the unscoped "" bucket. There is no ambient run binding (review item 4):
+concurrent runs never share a bucket because each writer names its own run.
 """
 from __future__ import annotations
 
-import contextvars
 import logging
 import threading
 import time
@@ -32,18 +32,6 @@ from dataclasses import dataclass, field
 from typing import Any, Callable
 
 log = logging.getLogger("harness.events")
-
-_current_run: contextvars.ContextVar[str] = contextvars.ContextVar("telemetry_run_id", default="")
-
-
-def bind_run(run_id: str | None) -> None:
-    """Bind events emitted from this Task/thread to `run_id` ("" when None)."""
-    _current_run.set(run_id or "")
-
-
-def current_run_id() -> str:
-    return _current_run.get()
-
 
 @dataclass(frozen=True)
 class Event:
@@ -108,7 +96,7 @@ def emit(source: str, kind: str, payload: dict[str, Any] | None = None, *, run_i
     """Build one Event and send it to `sink`, or else to the sink registered for its family.
 
     Returns what the sink returned (None when no sink is registered)."""
-    event = Event(time=time.time(), run_id=current_run_id() if run_id is None else (run_id or ""),
+    event = Event(time=time.time(), run_id=run_id or "",
                   source=source or "", kind=kind, payload=dict(payload or {}))
     target = sink if sink is not None else sink_for(event.family)
     result = target(event) if target is not None else None

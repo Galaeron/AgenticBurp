@@ -35,12 +35,11 @@ class EmitterTest(_Tapped):
         self.assertIsInstance(ev.time, float)
         self.assertEqual(self.kinds(), ["unittestfam.x"])
 
-    def test_run_id_defaults_to_the_bound_run(self):
-        before = events.current_run_id()
-        self.addCleanup(events.bind_run, before)
-        telemetry.bind_current_run("run-bound")
+    def test_an_event_that_names_no_run_is_unscoped(self):
+        """Item 4: no ambient run binding; a writer names its run or gets ""."""
         events.emit("src", "nosink.x")
-        self.assertEqual(self.seen[-1].run_id, "run-bound")
+        self.assertEqual(self.seen[-1].run_id, "")
+        self.assertFalse(hasattr(events, "bind_run"), "the ambient run binding is gone")
 
     def test_a_failing_tap_never_breaks_the_writer(self):
         def broken(_ev):
@@ -78,11 +77,8 @@ class TelemetryMovedTest(_Tapped):
         telemetry.reset("run-t")
 
     def test_counters_scoped_by_run_and_on_the_stream(self):
-        before = events.current_run_id()
-        self.addCleanup(events.bind_run, before)
-        telemetry.bind_current_run("run-t")
-        telemetry.record_event("scope_denial", 2)
-        telemetry.record_swallowed_exception("validator.x", ValueError("boom"))
+        telemetry.record_event("scope_denial", 2, run_id="run-t")
+        telemetry.record_swallowed_exception("validator.x", ValueError("boom"), run_id="run-t")
         self.assertEqual(telemetry.events("run-t"), {"scope_denial": 2})
         self.assertEqual(telemetry.swallowed_exceptions("run-t"),
                          {"validator.x:ValueError": 1, "__total__": 1})
