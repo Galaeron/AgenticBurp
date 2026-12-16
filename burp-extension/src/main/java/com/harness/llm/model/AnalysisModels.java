@@ -1,5 +1,6 @@
 package com.harness.llm.model;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -118,6 +119,31 @@ public class AnalysisModels {
         public NoSqlObservation nosql;
         public CommandInjectionObservation command_injection;
         public CorsObservation cors;
+        public JwtObservation jwt;
+    }
+
+    /** jwt_validation: the token's carrier ("" = none) and every send, each without other credentials. */
+    public static class JwtObservation {
+        public String carrier;
+        public List<String> removed_headers = new ArrayList<>();
+        public int original_status;
+        public int original_body_length;
+        public JwtSendObservation alg_none;  // null = not forgeable
+        public JwtSendObservation garbled;
+        public JwtSendObservation no_token;  // null = not sent
+        public int token_alone_status = -1;
+        public List<String> kept_cookie_names = new ArrayList<>();
+        public int token_with_kept_status = -1;
+        public JwtSendObservation kept_forged;
+        public JwtSendObservation kept_no_token;
+    }
+
+    /** One jwt_validation send: status -1 = no response; body capped, body_length the full length. */
+    public static class JwtSendObservation {
+        public String variant;
+        public int status_code = -1;
+        public int body_length;
+        public String body;
     }
 
     /** cors_misconfiguration_detection: the captured request resent once with a foreign Origin. */

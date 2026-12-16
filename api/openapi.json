@@ -1696,6 +1696,134 @@
         "title": "InvestigateRequest",
         "type": "object"
       },
+      "JwtObservation": {
+        "description": "jwt_validation: the token's carrier (\"\" = no JWT on the request) and every\nsend, each with no credential but the token under test (removed_headers).\nalg_none and garbled carry forged tokens; no_token is the control, sent once\na forged token got a 2xx. token_alone_status: the original token alone, sent\nonce the garbled token was refused (the captured status when that is the\ncaptured request; -1 = not sent). When that too was refused, the probes are\nrepeated with the non-credential cookies kept (kept_cookie_names):\ntoken_with_kept_status, then kept_forged (the last answered forged send) and\nkept_no_token (the kept cookies alone, sent once kept_forged got a 2xx).",
+        "properties": {
+          "alg_none": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JwtSendObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "carrier": {
+            "default": "",
+            "maxLength": 300,
+            "title": "Carrier",
+            "type": "string"
+          },
+          "garbled": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JwtSendObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kept_cookie_names": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Kept Cookie Names",
+            "type": "array"
+          },
+          "kept_forged": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JwtSendObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "kept_no_token": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JwtSendObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "no_token": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JwtSendObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "original_body_length": {
+            "default": 0,
+            "title": "Original Body Length",
+            "type": "integer"
+          },
+          "original_status": {
+            "default": 0,
+            "title": "Original Status",
+            "type": "integer"
+          },
+          "removed_headers": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 50,
+            "title": "Removed Headers",
+            "type": "array"
+          },
+          "token_alone_status": {
+            "default": -1,
+            "title": "Token Alone Status",
+            "type": "integer"
+          },
+          "token_with_kept_status": {
+            "default": -1,
+            "title": "Token With Kept Status",
+            "type": "integer"
+          }
+        },
+        "title": "JwtObservation",
+        "type": "object"
+      },
+      "JwtSendObservation": {
+        "description": "One jwt_validation send. status_code -1 = no response; body capped at\n65536 characters, body_length is the full length.",
+        "properties": {
+          "body": {
+            "default": "",
+            "maxLength": 65536,
+            "title": "Body",
+            "type": "string"
+          },
+          "body_length": {
+            "default": 0,
+            "title": "Body Length",
+            "type": "integer"
+          },
+          "status_code": {
+            "default": -1,
+            "title": "Status Code",
+            "type": "integer"
+          },
+          "variant": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Variant",
+            "type": "string"
+          }
+        },
+        "title": "JwtSendObservation",
+        "type": "object"
+      },
       "KnowledgeNoteRequest": {
         "properties": {
           "note": {
@@ -2300,6 +2428,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/InfoDisclosureObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "jwt": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JwtObservation"
               },
               {
                 "type": "null"

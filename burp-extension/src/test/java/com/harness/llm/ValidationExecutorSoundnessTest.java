@@ -22,6 +22,7 @@ import static com.harness.llm.FakeMontoya.csrfObs;
 import static com.harness.llm.FakeMontoya.execute;
 import static com.harness.llm.FakeMontoya.headerOf;
 import static com.harness.llm.FakeMontoya.headers;
+import static com.harness.llm.FakeMontoya.jwtObservation;
 import static com.harness.llm.FakeMontoya.paramOf;
 import static com.harness.llm.FakeMontoya.request;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -174,7 +175,10 @@ final class ValidationExecutorSoundnessTest {
         Run run = execute("jwt_validation",
                 request("GET", "/public", "", headers("Authorization", "Bearer " + JWT)),
                 Reply.of(200, SAME), always(200, SAME));
-        assertFalse(run.confirmed(), "public resource: " + run.status() + " " + run.submission().summary);
+        // Verdict (rejected: not token-gated) is the harness's: test_plane_observations JWT_SCENARIOS "public".
+        var o = jwtObservation(run);
+        assertEquals(200, o.alg_none.status_code);
+        assertEquals(200, o.no_token.status_code, "the no-token control was sent and answered");
     }
 
     @Test
@@ -184,7 +188,11 @@ final class ValidationExecutorSoundnessTest {
                 request("GET", "/account", "", headers("Authorization", "Bearer " + JWT)),
                 Reply.of(200, "{\"account\":\"synthetic\"}"),
                 r -> headerOf(r, "Authorization") == null ? Reply.of(401, "unauthorized") : Reply.of(200, "{\"account\":\"synthetic\"}"));
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary);
+        // Verdict (confirmed) is the harness's: JWT_SCENARIOS "token gated".
+        var o = jwtObservation(run);
+        assertEquals(200, o.alg_none.status_code);
+        assertEquals(401, o.no_token.status_code);
+        assertEquals(o.original_body_length, o.alg_none.body_length);
         assertTrue(run.sent().stream().anyMatch(r -> headerOf(r, "Authorization") == null),
                 "an unauthenticated control was sent");
     }
@@ -197,7 +205,12 @@ final class ValidationExecutorSoundnessTest {
                 Reply.of(200, "{\"account\":\"synthetic\"}"),
                 r -> JWT.equals(String.valueOf(headerOf(r, "Authorization")).replace("Bearer ", ""))
                         ? Reply.of(200, "{\"account\":\"synthetic\"}") : Reply.of(401, "unauthorized"));
-        assertFalse(run.confirmed());
+        // Verdict (rejected) is the harness's: JWT_SCENARIOS "verified".
+        var o = jwtObservation(run);
+        assertEquals(401, o.alg_none.status_code);
+        assertEquals(401, o.garbled.status_code);
+        assertNull(o.no_token, "no forged token got a 2xx, so no control");
+        assertEquals(200, o.token_alone_status, "the token alone is the captured request");
     }
 
     // ---------------------------------------------------------------- R27

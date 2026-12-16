@@ -89,6 +89,13 @@ final class FakeMontoya {
         return run.observation().csrf;
     }
 
+    /** The jwt observation a run posted (item 12: the harness judges it, Java posts no verdict). */
+    static com.harness.llm.model.AnalysisModels.JwtObservation jwtObservation(Run run) {
+        if (run.submission() != null) throw new AssertionError("a Java verdict was submitted: " + run.submission().status);
+        if (run.observation() == null || run.observation().jwt == null) throw new AssertionError("no jwt observation posted");
+        return run.observation().jwt;
+    }
+
     /** Whether the CSRF probe observed what csrf_validator.judge_csrf_probe confirms, before its
      * preflight cap: the forged request answered 2xx, the no-cookie control refused with a 4xx,
      * and the marker absent before the forged request and read back twice after it. */

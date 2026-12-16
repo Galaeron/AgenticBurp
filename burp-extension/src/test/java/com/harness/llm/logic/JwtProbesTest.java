@@ -8,10 +8,10 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 
-import static com.harness.llm.logic.JwtForgeryLogic.*;
+import static com.harness.llm.logic.JwtProbes.*;
 import static org.junit.jupiter.api.Assertions.*;
 
-public final class JwtForgeryLogicTest {
+public final class JwtProbesTest {
 
     private static String b64(String s) {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(s.getBytes(StandardCharsets.UTF_8));
@@ -86,62 +86,6 @@ public final class JwtForgeryLogicTest {
         return rem == 0 ? s : s + "=".repeat(4 - rem);
     }
 
-    // --- classification ---
-
-    @Test
-    @DisplayName("forged token accepted with same status and similar body shape, no-token control refused -> confirmed")
-    void acceptedWithSimilarShapeIsConfirmed() {
-        Evidence e = evaluate("alg:none", 200, 200, 100, 105, 401);
-        assertEquals(Verdict.CONFIRMED, e.verdict());
-        assertTrue(e.confirmed());
-    }
-
-    @Test
-    @DisplayName("forged token accepted (2xx) but very different body shape -> supported, not confirmed")
-    void acceptedButDifferentShapeIsSupported() {
-        Evidence e = evaluate("alg:none", 200, 200, 1000, 5, 401);
-        assertEquals(Verdict.SUPPORTED, e.verdict());
-        assertFalse(e.confirmed());
-    }
-
-    @Test
-    @DisplayName("forged token rejected -> rejected")
-    void rejectedForgedTokenIsRejected() {
-        Evidence e = evaluate("alg:none", 200, 401, 100, 20, -1);
-        assertEquals(Verdict.REJECTED, e.verdict());
-    }
-
-    @Test
-    @DisplayName("forged token gets a different 2xx-adjacent redirect/etc -- still not confirmed without matching shape")
-    void differentStatusEntirelyIsNotConfirmed() {
-        Evidence e = evaluate("garbled signature", 200, 403, 100, 20, -1);
-        assertEquals(Verdict.REJECTED, e.verdict());
-    }
-
-    @Test
-    @DisplayName("R26: a public resource answering the forged token and no token alike is not a bypass")
-    void publicResourceIsNotConfirmed() {
-        Evidence e = evaluate("alg:none", 200, 200, 21, 21, 200);
-        assertEquals(Verdict.REJECTED, e.verdict());
-        assertFalse(e.confirmed());
-    }
-
-    @Test
-    @DisplayName("R26: forged token accepted but the no-token control not run -> supported only")
-    void acceptedWithoutControlIsSupported() {
-        Evidence e = evaluate("alg:none", 200, 200, 100, 105, -1);
-        assertEquals(Verdict.SUPPORTED, e.verdict());
-        assertFalse(e.confirmed());
-    }
-
-    @Test
-    @DisplayName("R26: a no-token control that errors is not a clean refusal -> supported only")
-    void controlServerErrorIsSupported() {
-        Evidence e = evaluate("alg:none", 200, 200, 100, 105, 502);
-        assertEquals(Verdict.SUPPORTED, e.verdict());
-        assertFalse(e.confirmed());
-    }
-
     // ---------------------------------------------------------------- RV-N N2
     private static final String RVN_JWT = "eyJhbGciOiJIUzI1NiJ9.e30.c2ln";
 
@@ -200,20 +144,6 @@ public final class JwtForgeryLogicTest {
     }
 
     @Test
-    @DisplayName("N2: a refused forged token is rejected only if the original token alone is accepted")
-    void refusalCountsOnlyIfTokenAloneAccepted() {
-        Evidence refused = evaluate("garbled signature", 200, 401, 100, 20, -1);
-        assertEquals(Verdict.REJECTED, refused.verdict());
-        assertEquals(Verdict.REJECTED, requireTokenAloneAccepted(refused, 200).verdict());
-        Evidence notIsolated = requireTokenAloneAccepted(refused, 401);
-        assertEquals(Verdict.INCONCLUSIVE, notIsolated.verdict());
-        assertFalse(notIsolated.confirmed());
-        assertTrue(notIsolated.detail().contains("original token alone status=401"), notIsolated.detail());
-        Evidence confirmed = new Evidence(Verdict.CONFIRMED, 0.9, true, "s", "d");
-        assertEquals(confirmed, requireTokenAloneAccepted(confirmed, 401), "only a rejection is qualified");
-    }
-
-    @Test
     @DisplayName("Q3: only cookies that are neither the carrier nor credential- or session-like are kept")
     void nonCredentialCookiesKept() {
         Carrier header = new Carrier(false, "Authorization", "Bearer ", RVN_JWT);
@@ -229,31 +159,5 @@ public final class JwtForgeryLogicTest {
 
         assertEquals("tenant=acme; jwt_cookie=T", cookieHeaderWith("tenant=acme", cookie, "T"));
         assertEquals("tenant=acme", cookieHeaderWith("tenant=acme", header, "T"), "a header carrier goes in its header");
-    }
-
-    @Test
-    @DisplayName("Q3: with the kept cookies, a refused forgery is rejected; an accepted one is at most a lead")
-    void keptCookiesVerdict() {
-        Evidence alone = requireTokenAloneAccepted(evaluate("garbled signature", 200, 401, 100, 20, -1), 401);
-        assertEquals(Verdict.INCONCLUSIVE, alone.verdict());
-
-        Evidence refused = withKeptCookies(evaluate("garbled signature, with the kept cookies", 200, 401, 100, 20, -1),
-                "tenant=acme", 200, alone);
-        assertEquals(Verdict.REJECTED, refused.verdict(), "the token is the only difference");
-        assertTrue(refused.detail().contains("cookies kept (not credential-like): tenant"), refused.detail());
-
-        Evidence accepted = withKeptCookies(evaluate("alg:none, with the kept cookies", 200, 200, 100, 100, 401),
-                "tenant=acme", 200, alone);
-        assertEquals(Verdict.SUPPORTED, accepted.verdict(), "never confirmed: a kept cookie may authenticate");
-        assertFalse(accepted.confirmed());
-
-        Evidence open = withKeptCookies(evaluate("alg:none, with the kept cookies", 200, 200, 100, 100, 200),
-                "tenant=acme", 200, alone);
-        assertEquals(Verdict.REJECTED, open.verdict(), "the kept cookies alone are accepted: not token-gated");
-
-        Evidence stillRefused = withKeptCookies(null, "tenant=acme", 401, alone);
-        assertEquals(Verdict.INCONCLUSIVE, stillRefused.verdict());
-        assertTrue(stillRefused.detail().contains("original token with them status=401"), stillRefused.detail());
-        assertEquals(Verdict.INCONCLUSIVE, withKeptCookies(null, "tenant=acme", 200, alone).verdict(), "no forged probe answered");
     }
 }

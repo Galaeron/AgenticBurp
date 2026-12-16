@@ -253,6 +253,54 @@ def _kid_forgeries(header: dict, payload: dict) -> list[tuple[str, str]]:
 _JWT_CLAIM_CLASSES = frozenset({"jwt", "auth"})
 
 
+def token_accepted(status: int | None, body: str) -> bool:
+    """True when a probe's answer is a real payload: the acceptance rule of this
+    validator's probes (missing_auth_probe._substantive). Status -1 = no answer."""
+    return status is not None and status >= 0 and map_._substantive(status, body)
+
+
+def judge_forged_token(variant: str, original_status: int, original_body_length: int,
+                       forged: tuple[int | None, str], forged_body_length: int,
+                       no_token: tuple[int | None, str] | None) -> tuple[str, float, str]:
+    """(outcome, confidence, summary) for one forged token sent with no other
+    credential (the Burp plane's probes; plane_observations judges them).
+    outcome: confirmed | supported | rejected | inconclusive. Pure.
+
+    Accepted means a real payload (missing_auth_probe._substantive: 2xx, a
+    non-empty body, not a login page), as for this validator's own probes. A
+    forged token proves a signature bypass only on a token-gated resource: the
+    no-token control must have been refused cleanly (3xx/4xx, or a 2xx login
+    page or empty body); a 5xx is no clean refusal. Ported from the Burp plane's
+    former JwtForgeryLogic.evaluate: confirmation also needs the forged answer
+    to match the original's status and body length (within max(20, 10%))."""
+    f_status = forged[0]
+    if not token_accepted(*forged):
+        return ("rejected", 0.8, f"The forged token ({variant}) was refused (status {f_status}): signature "
+                                 "verification appears to be enforced for this bypass attempt.")
+    if no_token is None or no_token[0] is None or no_token[0] < 0:
+        return ("inconclusive", 0.0, f"A forged token ({variant}) was accepted, but the no-token control got "
+                                     "no response, so this cannot be told apart from a public resource; "
+                                     "not a negative result.")
+    n_status = no_token[0]
+    if map_._substantive(*no_token):
+        return ("rejected", 0.7, f"The resource also answers with no token at all (status {n_status}): it is "
+                                 f"not token-gated, so the forged token ({variant}) being accepted says nothing "
+                                 "about signature verification.")
+    if not 200 <= n_status < 500:
+        return ("supported", 0.5, f"A forged token ({variant}) was accepted, but the no-token control returned "
+                                  f"{n_status}, which is not a clean authentication refusal: worth a manual "
+                                  "check rather than treating this as confirmed.")
+    similar = (original_body_length > 0 and
+               abs(original_body_length - forged_body_length) < max(20, original_body_length // 10))
+    if f_status == original_status and similar:
+        return ("confirmed", 0.9, f"JWT signature not verified: a forged token ({variant}) was accepted with "
+                                  f"the original's status ({f_status}) and a similarly-shaped body, while the "
+                                  f"same request with no token was refused (status {n_status}).")
+    return ("supported", 0.55, f"A forged token ({variant}) was accepted on a token-gated resource, but the "
+                               "response differs enough from the original that this may be a different code "
+                               "path: worth a manual comparison rather than treating this as confirmed.")
+
+
 class JwtForgeValidator(Validator):
     name = "jwt_forge"
 

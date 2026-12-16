@@ -359,6 +359,84 @@ class CorsOriginJudgeTests(unittest.TestCase):
         self.assertEqual(self.judge("*").test_name, "Wildcard Origin")
 
 
+class ForgedTokenJudgeTests(unittest.TestCase):
+    """The former JwtForgeryLogic.evaluate rules, now jwt_forge_validator.judge_forged_token."""
+    BODY = '{"account":"synthetic"}'
+
+    def judge(self, forged_status, forged_body, no_token, original_len=None, forged_len=None):
+        from harness.validators.jwt_forge_validator import judge_forged_token
+        original_len = len(self.BODY) if original_len is None else original_len
+        forged_len = len(forged_body) if forged_len is None else forged_len
+        return judge_forged_token("alg:none", 200, original_len, (forged_status, forged_body), forged_len, no_token)[0]
+
+    def test_accepted_with_the_original_shape_on_a_gated_resource_is_confirmed(self):
+        self.assertEqual(self.judge(200, self.BODY, (401, "unauthorized")), "confirmed")
+        self.assertEqual(self.judge(200, self.BODY, (401, ""), original_len=1000), "supported")  # control: shape
+
+    def test_a_refused_or_empty_answer_is_a_refusal(self):
+        self.assertEqual(self.judge(401, "unauthorized", None), "rejected")
+        self.assertEqual(self.judge(200, "{}", None), "rejected")                # empty collection: not accepted
+        self.assertEqual(self.judge(200, '<form><input type="password" name="pw"></form>', None), "rejected")
+
+    def test_the_no_token_control_decides(self):
+        self.assertEqual(self.judge(200, self.BODY, (200, self.BODY)), "rejected")    # R26: public resource
+        self.assertEqual(self.judge(200, self.BODY, (502, "bad gateway")), "supported")  # not a clean refusal
+        self.assertEqual(self.judge(200, self.BODY, (200, "")), "confirmed")         # 2xx, empty: a refusal
+        # Java said "supported" for a control never sent; the arm now always sends it, so an
+        # unanswered control leaves the forged acceptance unexplained.
+        self.assertEqual(self.judge(200, self.BODY, (None, "")), "inconclusive")
+        self.assertEqual(self.judge(200, self.BODY, None), "inconclusive")
+
+
+ACCOUNT = '{"account":"synthetic"}'
+
+
+def _send(variant, status, body=ACCOUNT):
+    return {"variant": variant, "status_code": status, "body_length": len(body), "body": body}
+
+
+# The observations the Java arm posts for its end-to-end tests
+# (ValidationExecutor{Soundness,Residuals,RoundThree}Test), with the verdict each
+# test used to assert from Java. name -> (observation, expected status).
+JWT_SCENARIOS = {
+    "token gated": ({"alg_none": _send("alg:none", 200), "no_token": _send("no token", 401, "unauthorized"),
+                     "garbled": _send("garbled signature", 200)}, "confirmed"),
+    "public": ({"alg_none": _send("alg:none", 200), "no_token": _send("no token", 200),
+                "garbled": _send("garbled signature", 200)}, "rejected"),
+    "verified": ({"alg_none": _send("alg:none", 401, "unauthorized"),
+                  "garbled": _send("garbled signature", 401, "unauthorized"), "token_alone_status": 200}, "rejected"),
+    "needs the session": ({"alg_none": _send("alg:none", 401, "unauthorized"),
+                           "garbled": _send("garbled signature", 401, "unauthorized"),
+                           "token_alone_status": 401}, "inconclusive"),
+    "kept cookie, verified": ({"alg_none": _send("alg:none", 401, "unauthorized"),
+                               "garbled": _send("garbled signature", 401, "unauthorized"), "token_alone_status": 401,
+                               "kept_cookie_names": ["tenant"], "token_with_kept_status": 200,
+                               "kept_forged": _send("garbled signature, with the kept cookies", 401, "unauthorized")},
+                              "rejected"),
+    "kept cookie, unverified": ({"alg_none": _send("alg:none", 401, "unauthorized"),
+                                 "garbled": _send("garbled signature", 401, "unauthorized"), "token_alone_status": 401,
+                                 "kept_cookie_names": ["tenant"], "token_with_kept_status": 200,
+                                 "kept_forged": _send("alg:none, with the kept cookies", 200),
+                                 "kept_no_token": _send("kept cookies alone", 401, "unauthorized")}, "supported"),
+    "kept cookie, still refused": ({"alg_none": _send("alg:none", 401, "unauthorized"),
+                                    "garbled": _send("garbled signature", 401, "unauthorized"),
+                                    "token_alone_status": 401, "kept_cookie_names": ["tenant"],
+                                    "token_with_kept_status": 401}, "inconclusive"),
+    "kept cookie, kept alone accepted": ({"alg_none": _send("alg:none", 401, "unauthorized"),
+                                          "garbled": _send("garbled signature", 401, "unauthorized"),
+                                          "token_alone_status": 401, "kept_cookie_names": ["tenant"],
+                                          "token_with_kept_status": 200,
+                                          "kept_forged": _send("alg:none, with the kept cookies", 200),
+                                          "kept_no_token": _send("kept cookies alone", 200)}, "rejected"),
+    "garbled accepted only": ({"alg_none": _send("alg:none", 401, "unauthorized"),
+                               "garbled": _send("garbled signature", 200),
+                               "no_token": _send("no token", 401, "unauthorized")}, "confirmed"),
+    "garbled unanswered": ({"alg_none": _send("alg:none", 401, "unauthorized"),
+                            "garbled": _send("garbled signature", -1, "")}, "inconclusive"),
+    "no carrier": ({"carrier": ""}, "invalid"),
+}
+
+
 class ObservationRouteTests(unittest.TestCase):
     def setUp(self):
         from harness.test_pairing_contract import PairingCallerTests
@@ -695,6 +773,25 @@ class ObservationRouteTests(unittest.TestCase):
     def test_no_response_or_no_probe_origin_is_inconclusive(self):
         self.assertEqual(self._cors("cors-5", response_received=False).json()["status"], "inconclusive")
         self.assertEqual(self._cors("cors-6", probe_origin=" ").json()["status"], "inconclusive")
+
+    # -- jwt_validation (confirm-capable) -----------------------------------------
+    def test_jwt_scenarios_from_the_java_arm_tests(self):
+        for n, (name, (obs, expected)) in enumerate(JWT_SCENARIOS.items()):
+            with self.subTest(name):
+                body = self._run(f"jwt-{n}", "jwt_validation", "JWT Signature Bypass", jwt={
+                    "carrier": "header Authorization", "removed_headers": ["authorization"],
+                    "original_status": 200, "original_body_length": len(ACCOUNT), **obs}).json()
+                self.assertEqual(body["status"], expected, body["summary"])
+                self.assertEqual(body["confirmed"], expected == "confirmed")
+        self.assertEqual(_runs("jwt-0"), [("confirmed", 1)])
+
+    def test_a_jwt_lead_beside_kept_cookies_names_them(self):
+        obs, _ = JWT_SCENARIOS["kept cookie, unverified"]
+        body = self._run("jwt-lead", "jwt_validation", "JWT Signature Bypass", jwt={
+            "carrier": "header Authorization", "original_status": 200, "original_body_length": len(ACCOUNT),
+            **obs}).json()
+        self.assertIn("cookies kept (not credential-like): tenant", body["evidence"])
+        self.assertIn("lead to check by hand", body["summary"])
 
 
 if __name__ == "__main__":
