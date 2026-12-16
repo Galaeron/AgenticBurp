@@ -448,6 +448,81 @@ final class ValidationExecutorSoundnessTest {
         assertEquals("https://harness-redirect-probe.example/proof", o.location);
     }
 
+    @Test
+    @DisplayName("Item 12: the SSTI arm posts each nonce-wrapped probe and stops at the first clean evaluation")
+    void sstiArmPostsItsProbes() throws Exception {
+        // The fake engine evaluates only the {{...}} syntax, the first payload sent.
+        Run run = execute("ssti_validation", request("GET", "/hello", "", Map.of(), Map.of("name", "bob")),
+                Reply.of(200, "hi bob"), r -> {
+                    String v = paramOf(r, "name");
+                    if (v != null && v.contains("{{89*97}}")) {
+                        String nonce = v.substring(0, 6);
+                        return Reply.of(200, "hi " + nonce + "8633" + nonce);
+                    }
+                    return Reply.of(200, "hi " + v);
+                });
+        assertNull(run.submission(), "no Java verdict is submitted");
+        var probes = run.observation().ssti.probes;
+        assertEquals(1, probes.size(), describe(run));
+        var p = probes.get(0);
+        assertEquals("name", p.parameter);
+        assertTrue(p.payload.matches("[0-9a-f]{6}\\{\\{89\\*97}}[0-9a-f]{6}"), p.payload);
+        assertTrue(p.response_received);
+        assertTrue(p.evaluated_in_response);
+        assertFalse(p.payload_in_response);
+    }
+
+    @Test
+    @DisplayName("Item 12: a reflecting-only SSTI target gets every probe, none evaluated")
+    void sstiArmPostsEveryProbeOfAReflectingTarget() throws Exception {
+        Run run = execute("ssti_validation", request("GET", "/hello", "", Map.of(), Map.of("name", "bob")),
+                Reply.of(200, "hi bob"), r -> Reply.of(200, "hi " + paramOf(r, "name")));
+        assertNull(run.submission(), "no Java verdict is submitted");
+        var probes = run.observation().ssti.probes;
+        assertEquals(6, probes.size(), describe(run));
+        for (var p : probes) {
+            assertFalse(p.evaluated_in_response, p.payload);
+            assertTrue(p.payload_in_response, p.payload);
+        }
+    }
+
+    @Test
+    @DisplayName("Item 12: the NoSQL arm posts the operator probe's status and body and judges nothing")
+    void nosqlArmPostsTheProbe() throws Exception {
+        Run run = execute("nosql_validation", request("GET", "/login", "", Map.of(), Map.of("user", "bob")),
+                Reply.of(401, "denied"), r -> Reply.of(500, "MongoError: unknown operator"));
+        assertNull(run.submission(), "no Java verdict is submitted");
+        assertEquals(1, run.sent().size(), describe(run));
+        var o = run.observation().nosql;
+        assertEquals("user", o.parameter);
+        assertEquals("{\"$ne\":null}", o.payload);
+        assertEquals(401, o.baseline_status);
+        assertTrue(o.response_received);
+        assertEquals(Integer.valueOf(500), o.status_code);
+        assertEquals("MongoError: unknown operator", o.response_body);
+    }
+
+    @Test
+    @DisplayName("Item 12: the command-injection arm posts a baseline and both timings of two payloads")
+    void commandInjectionArmPostsTheTimings() throws Exception {
+        Run run = execute("command_injection_validation",
+                request("GET", "/ping", "", Map.of(), Map.of("host", "example.test")),
+                Reply.of(200, "pong"), always(200, "pong"));
+        assertNull(run.submission(), "no Java verdict is submitted");
+        assertEquals(5, run.sent().size(), describe(run));
+        var o = run.observation().command_injection;
+        assertEquals("host", o.parameter);
+        assertEquals(2, o.short_seconds);
+        assertEquals(6, o.long_seconds);
+        assertTrue(o.baseline_received);
+        assertTrue(o.baseline_ms >= 0);
+        assertEquals(2, o.probes.size());
+        assertEquals("; sleep {N} ;", o.probes.get(0).template);
+        assertTrue(o.probes.get(0).short_received);
+        assertTrue(o.probes.get(1).long_received);
+        assertEquals("; sleep 6 ;", paramOf(run.sent().get(2), "host"));
+    }
+
     private static String describe(Run run) {
         return run.sent().stream().map(r -> r.method() + " " + r.path()).toList().toString();
     }

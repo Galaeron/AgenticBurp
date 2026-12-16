@@ -281,6 +281,62 @@ class CsrfJudgeTests(unittest.TestCase):
         self.assertIsNone(session_cookie_samesite(["theme=dark; SameSite=Strict"]))       # control
 
 
+class SstiJudgeTests(unittest.TestCase):
+    """SstiPayloadLogic's rules, now Python's: the nonce-wrapped product is the proof."""
+
+    def test_only_the_legs_own_probe_shape_has_a_marker(self):
+        from harness.validators.ssti_validator import evaluated_marker
+        self.assertEqual(evaluated_marker("a1b2c3{{89*97}}a1b2c3"), "a1b2c38633a1b2c3")
+        self.assertEqual(evaluated_marker("a1b2c3<%= 89*97 %>a1b2c3"), "a1b2c38633a1b2c3")
+        self.assertIsNone(evaluated_marker("{{7*13}}"))                          # control: Java's old probe
+        self.assertIsNone(evaluated_marker("a1b2c3{{89*97}}zzzzzz"))             # control: boundaries differ
+
+    def test_the_raw_payload_surviving_makes_it_a_candidate(self):
+        from harness.validators.ssti_validator import judge_ssti_probe
+        self.assertEqual(judge_ssti_probe(True, True), "candidate")
+        self.assertEqual(judge_ssti_probe(True, False), "confirmed")             # control
+        self.assertEqual(judge_ssti_probe(False, True), "rejected")
+
+
+class NoSqlJudgeTests(unittest.TestCase):
+    """NoSqlInjectionLogic's rules (the Python leg had neither), ported."""
+
+    def judge(self, baseline, status, body=""):
+        from harness.validators.nosql_validator import judge_operator_probe
+        return judge_operator_probe(baseline, status, body)
+
+    def test_a_driver_error_signature_is_evidence(self):
+        self.assertEqual(self.judge(200, 500, "MongoError: unknown operator: $ne"), ("error", "mongoerror"))
+        self.assertEqual(self.judge(200, 500, "Internal Server Error"), ("rejected", ""))       # control
+
+    def test_a_denied_request_turned_success_is_a_flip(self):
+        self.assertEqual(self.judge(401, 200)[0], "flip")
+        self.assertEqual(self.judge(200, 200)[0], "rejected")                                    # control
+        self.assertEqual(self.judge(401, 302)[0], "rejected")                                    # control
+
+    def test_no_response_is_not_a_negative(self):
+        self.assertEqual(self.judge(200, None)[0], "no_response")
+        self.assertEqual(self.judge(200, -1)[0], "no_response")
+
+
+class SleepTimingJudgeTests(unittest.TestCase):
+    """CommandInjectionTimingLogic's differential rule (the Python leg had none), ported."""
+
+    def judge(self, baseline, short, long):
+        from harness.validators.command_injection_validator import judge_sleep_timing
+        return judge_sleep_timing(baseline, short, long, 2, 6)
+
+    def test_a_delta_tracking_the_requested_difference_is_timing(self):
+        self.assertEqual(self.judge(100, 2100, 6100), "timing")
+        self.assertEqual(self.judge(100, 6100, 6200), "slow")       # control: delta does not track
+        self.assertEqual(self.judge(100, 150, 4200), "rejected")    # control: short not slower
+
+    def test_the_bounds_are_the_java_ones(self):
+        self.assertEqual(self.judge(0, 801, 2401 + 2000), "timing")     # 0.4x sleep, 0.5x delta
+        self.assertEqual(self.judge(0, 800, 6000), "rejected")          # control: not > 0.4x of 2s
+        self.assertEqual(self.judge(0, 1000, 11001), "slow")            # control: delta > 2.5x
+
+
 class ObservationRouteTests(unittest.TestCase):
     def setUp(self):
         from harness.test_pairing_contract import PairingCallerTests
@@ -512,6 +568,84 @@ class ObservationRouteTests(unittest.TestCase):
     def test_a_samesite_lax_session_cookie_is_rejected(self):
         body = self._csrf("csrf-5", set_cookies=["session=x; SameSite=Lax"]).json()
         self.assertEqual(body["status"], "rejected")
+
+    # -- ssti_validation (evidence-only) -----------------------------------------
+    SSTI = "ssti_validation"
+    PROBE = "a1b2c3{{89*97}}a1b2c3"
+
+    def _ssti(self, plan_id, *probes):
+        return self._run(plan_id, self.SSTI, "SSTI", ssti={"probes": [
+            {"parameter": "name", "payload": self.PROBE, "response_received": True, **p} for p in probes]})
+
+    def test_an_evaluated_template_is_recorded_as_supported_evidence(self):
+        body = self._ssti("ssti-1", {}, {"evaluated_in_response": True}).json()
+        self.assertEqual((body["status"], body["confirmed"]), ("supported", False))
+        self.assertIn("a1b2c38633a1b2c3", body["evidence"])
+        self.assertEqual(_runs("ssti-1"), [("supported", 0)])
+
+    def test_no_evaluation_is_rejected(self):
+        self.assertEqual(self._ssti("ssti-2", {}, {"payload_in_response": True}).json()["status"], "rejected")
+
+    def test_an_unanswered_probe_is_not_a_negative(self):
+        self.assertEqual(self._ssti("ssti-3", {}, {"response_received": False}).json()["status"], "inconclusive")
+
+    def test_a_probe_without_the_nonce_shape_proves_nothing(self):
+        body = self._ssti("ssti-4", {"payload": "{{7*13}}", "evaluated_in_response": True}).json()
+        self.assertEqual(body["status"], "invalid")
+        self.assertEqual(self._ssti("ssti-5", {}).json()["status"], "rejected")                 # control
+        self.assertEqual(self._run("ssti-6", self.SSTI, "SSTI", ssti={"probes": []}).json()["status"], "invalid")
+
+    # -- nosql_validation (evidence-only) ----------------------------------------
+    NOSQL = "nosql_validation"
+
+    def _nosql(self, plan_id, **obs):
+        return self._run(plan_id, self.NOSQL, "NoSQL Injection", nosql={
+            "parameter": "user", "payload": '{"$ne":null}', "baseline_status": 401, "response_received": True,
+            "status_code": 401, **obs})
+
+    def test_a_driver_error_is_recorded_as_supported_evidence(self):
+        body = self._nosql("nosql-1", status_code=500, response_body="E11000 duplicate key error").json()
+        self.assertEqual((body["status"], body["confirmed"]), ("supported", False))
+        self.assertIn("e11000", body["evidence"])
+        self.assertEqual(_runs("nosql-1"), [("supported", 0)])
+
+    def test_an_auth_flip_is_supported(self):
+        self.assertEqual(self._nosql("nosql-2", status_code=200).json()["status"], "supported")
+
+    def test_no_change_is_rejected(self):
+        self.assertEqual(self._nosql("nosql-3").json()["status"], "rejected")
+
+    def test_an_unanswered_nosql_probe_is_inconclusive(self):
+        body = self._nosql("nosql-4", response_received=False, status_code=None).json()
+        self.assertEqual(body["status"], "inconclusive")
+
+    # -- command_injection_validation (evidence-only) ----------------------------
+    CMDI = "command_injection_validation"
+
+    def _cmdi(self, plan_id, *probes, **obs):
+        return self._run(plan_id, self.CMDI, "Command Injection", command_injection={
+            "parameter": "host", "short_seconds": 2, "long_seconds": 6, "baseline_ms": 100,
+            "baseline_received": True, **obs, "probes": [
+                {"template": "; sleep {N} ;", "short_ms": 150, "short_received": True, "long_ms": 160,
+                 "long_received": True, **p} for p in probes]})
+
+    def test_a_tracking_delay_is_recorded_as_supported_evidence(self):
+        body = self._cmdi("cmdi-1", {}, {"short_ms": 2200, "long_ms": 6300}).json()
+        self.assertEqual((body["status"], body["confirmed"]), ("supported", False))
+        self.assertEqual(body["confidence"], 0.75)
+        self.assertEqual(_runs("cmdi-1"), [("supported", 0)])
+
+    def test_no_delay_is_rejected(self):
+        self.assertEqual(self._cmdi("cmdi-2", {}, {}).json()["status"], "rejected")
+
+    def test_a_timed_out_send_is_not_timing_evidence(self):
+        body = self._cmdi("cmdi-3", {"short_ms": 2200, "long_ms": 30000, "long_received": False}).json()
+        self.assertEqual(body["status"], "inconclusive")
+        self.assertEqual(self._cmdi("cmdi-4", {}, baseline_received=False).json()["status"], "inconclusive")
+
+    def test_sleeps_that_do_not_increase_are_invalid(self):
+        self.assertEqual(self._cmdi("cmdi-5", {}, long_seconds=2).json()["status"], "invalid")
+        self.assertEqual(self._cmdi("cmdi-6").json()["status"], "invalid")
 
 
 if __name__ == "__main__":

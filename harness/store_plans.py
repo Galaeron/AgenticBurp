@@ -148,7 +148,7 @@ def get_lineage_attempts(category: str, source_exchange_hash: str) -> list[dict]
 #   materially matching response to the original authenticated
 #   request.
 # command_injection_validation deliberately NOT added: its
-# differential-timing design (CommandInjectionTimingLogic) is
+# differential-timing design (command_injection_validator.judge_sleep_timing) is
 # already calibrated to a lower confidence ceiling (0.75, vs 0.85+
 # elsewhere) specifically because timing evidence is inherently
 # noisier than content evidence -- left off pending a live

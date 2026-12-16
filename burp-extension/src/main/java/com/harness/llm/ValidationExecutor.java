@@ -10,11 +10,10 @@ import burp.api.montoya.http.message.HttpHeader;
 import burp.api.montoya.http.message.params.HttpParameter;
 import burp.api.montoya.http.message.params.HttpParameterType;
 import burp.api.montoya.http.message.requests.HttpRequest;
-import com.harness.llm.logic.CommandInjectionTimingLogic;
+import com.harness.llm.logic.CommandInjectionSleeps;
 import com.harness.llm.logic.CorsMisconfigLogic;
 import com.harness.llm.logic.CsrfForgery;
 import com.harness.llm.logic.DeserializationFormatLogic;
-import com.harness.llm.logic.NoSqlInjectionLogic;
 import com.harness.llm.logic.OAuthFlowLogic;
 import com.harness.llm.logic.RequestSmugglingLogic;
 import com.harness.llm.logic.SqlInjectionLogic;
@@ -32,7 +31,6 @@ import com.harness.llm.logic.PoolCandidateResolver;
 import com.harness.llm.logic.RaceConditionLogic;
 import com.harness.llm.logic.SessionLifecycleLogic;
 import com.harness.llm.logic.SsrfCallbackLogic;
-import com.harness.llm.logic.SstiPayloadLogic;
 import com.harness.llm.logic.UrlIdentifierDiff;
 import com.harness.llm.logic.WorkflowReplayLogic;
 import com.harness.llm.logic.XssPayloadLogic;
@@ -45,6 +43,11 @@ import com.harness.llm.model.AnalysisModels.HeaderInjectionObservation;
 import com.harness.llm.model.AnalysisModels.OpenRedirectObservation;
 import com.harness.llm.model.AnalysisModels.CsrfObservation;
 import com.harness.llm.model.AnalysisModels.CsrfReadBackObservation;
+import com.harness.llm.model.AnalysisModels.CommandInjectionObservation;
+import com.harness.llm.model.AnalysisModels.CommandInjectionProbeObservation;
+import com.harness.llm.model.AnalysisModels.NoSqlObservation;
+import com.harness.llm.model.AnalysisModels.SstiObservation;
+import com.harness.llm.model.AnalysisModels.SstiProbeObservation;
 import com.harness.llm.model.AnalysisModels.WebCachePoisoningObservation;
 import com.harness.llm.model.AnalysisModels.InfoDisclosureObservation;
 import com.harness.llm.model.AnalysisModels.ObservationSubmission;
@@ -1182,9 +1185,10 @@ public final class ValidationExecutor {
     }
 
     // nosql_validation -- inject a NoSQL operator value into a candidate
-    // parameter and check for a driver error or an auth/logic flip. See
-    // NoSqlInjectionLogic.
+    // parameter and post the response; the harness looks for a driver error
+    // or an auth/logic flip (item 12).
     private static final String NOSQL_PAYLOAD = "{\"$ne\":null}";
+    private static final int NOSQL_BODY_LIMIT = 65536;
 
     private void nosqlInjection(TestPlan plan, HttpRequestResponse source) {
         HttpRequest req = source.request();
@@ -1199,12 +1203,19 @@ public final class ValidationExecutor {
                     "No non-cookie parameter was available for nosql_validation to inject an operator into.", "");
             return;
         }
-        int baseline = status(source);
         var rr = send(plan, req.withParameter(HttpParameter.parameter(target.name(), NOSQL_PAYLOAD, target.type())));
         var resp = rr.response();
-        String injBody = resp == null ? null : resp.bodyToString();
-        NoSqlInjectionLogic.Evidence ev = NoSqlInjectionLogic.evaluate(baseline, status(rr), injBody);
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        NoSqlObservation o = new NoSqlObservation();
+        o.parameter = target.name();
+        o.payload = NOSQL_PAYLOAD;
+        o.baseline_status = status(source);
+        o.response_received = resp != null;
+        o.status_code = resp == null ? null : (int) resp.statusCode();
+        String body = resp == null ? "" : resp.bodyToString();
+        o.response_body = body.length() > NOSQL_BODY_LIMIT ? body.substring(0, NOSQL_BODY_LIMIT) : body;
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.nosql = o;
+        observe(plan, source, obs);
     }
 
     // oauth_flow_validation -- tamper redirect_uri to an attacker host and check
@@ -1686,10 +1697,19 @@ public final class ValidationExecutor {
     }
 
     // ---------------------------------------------------------------
-    // ssti_validation -- mirrors reflection()'s (XSS) candidate/payload
-    // iteration exactly: all non-cookie parameters, cycling payloads
-    // until CONFIRMED or exhausted. See SstiPayloadLogic.
+    // ssti_validation -- every non-cookie parameter, one probe per template
+    // syntax: a per-probe nonce around 89*97, so an engine that evaluates it
+    // writes nonce + 8633 + nonce, which ordinary content never carries. The
+    // syntaxes match harness/validators/ssti_validator.py. The arm stops at
+    // the first response showing that marker without the raw payload; the
+    // harness judges the probes (item 12).
     // ---------------------------------------------------------------
+    private static final String SSTI_EXPR = "89*97";
+    private static final String SSTI_PRODUCT = "8633";
+    private static final List<String> SSTI_SYNTAXES = List.of(
+            "{{%s}}", "${%s}", "#{%s}", "${{%s}}", "<%%= %s %%>", "{%s}");
+    private static final java.security.SecureRandom SSTI_NONCES = new java.security.SecureRandom();
+
     private void sstiValidation(TestPlan plan, HttpRequestResponse source) {
         HttpRequest req = source.request();
         List<HttpParameter> targets = new ArrayList<>();
@@ -1703,40 +1723,27 @@ public final class ValidationExecutor {
             return;
         }
 
-        String baselineBody = source.response() == null ? null : source.response().bodyToString();
-        SstiPayloadLogic.Verdict best = SstiPayloadLogic.Verdict.REJECTED;
-        String bestDetail = "";
-        HttpParameter bestParam = null;
-
+        SstiObservation o = new SstiObservation();
         outer:
         for (HttpParameter param : targets) {
-            List<String> tried = new ArrayList<>();
-            SstiPayloadLogic.Payload payload;
-            while ((payload = SstiPayloadLogic.nextPayload(tried)) != null) {
-                tried.add(payload.template());
-                var rr = send(plan, req.withParameter(HttpParameter.parameter(param.name(), payload.template(), param.type())));
-                String mutatedBody = rr.response() == null ? null : rr.response().bodyToString();
-                SstiPayloadLogic.Evidence ev = SstiPayloadLogic.classify(payload, baselineBody, mutatedBody);
-                if (ev.verdict() == SstiPayloadLogic.Verdict.CONFIRMED) {
-                    best = ev.verdict(); bestParam = param; bestDetail = "param=" + param.name() + " | " + ev.detail();
-                    break outer;
-                }
-                if (ev.verdict() == SstiPayloadLogic.Verdict.SUPPORTED && best != SstiPayloadLogic.Verdict.SUPPORTED) {
-                    best = ev.verdict(); bestParam = param; bestDetail = "param=" + param.name() + " | " + ev.detail();
-                }
+            for (String syntax : SSTI_SYNTAXES) {
+                String nonce = String.format("%06x", SSTI_NONCES.nextInt(0x1000000));
+                String payload = nonce + String.format(syntax, SSTI_EXPR) + nonce;
+                var rr = send(plan, req.withParameter(HttpParameter.parameter(param.name(), payload, param.type())));
+                String body = rr.response() == null ? null : rr.response().bodyToString();
+                SstiProbeObservation probe = new SstiProbeObservation();
+                probe.parameter = param.name();
+                probe.payload = payload;
+                probe.response_received = body != null;
+                probe.evaluated_in_response = body != null && body.contains(nonce + SSTI_PRODUCT + nonce);
+                probe.payload_in_response = body != null && body.contains(payload);
+                o.probes.add(probe);
+                if (probe.evaluated_in_response && !probe.payload_in_response) break outer;
             }
         }
-
-        switch (best) {
-            case CONFIRMED -> statusFor(plan, source, "confirmed", 0.88, true,
-                    "A template expression was evaluated server-side for parameter '" + bestParam.name() + "'.", bestDetail);
-            case SUPPORTED -> statusFor(plan, source, "supported", 0.5, false,
-                    "A partial SSTI signal was observed for parameter '" + bestParam.name()
-                            + "' across " + SstiPayloadLogic.PAYLOADS.size() + " engine payloads tried -- not confirmed.", bestDetail);
-            default -> statusFor(plan, source, "rejected", 0.72, false,
-                    "No template evaluation was observed for any of " + SstiPayloadLogic.PAYLOADS.size()
-                            + " engine payloads across " + targets.size() + " parameter(s).", "");
-        }
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.ssti = o;
+        observe(plan, source, obs);
     }
 
     // ---------------------------------------------------------------
@@ -1752,16 +1759,16 @@ public final class ValidationExecutor {
     }
 
     // ---------------------------------------------------------------
-    // command_injection_validation -- differential timing probe. See
-    // CommandInjectionTimingLogic for why two different injected delays
-    // are compared against each other rather than one delay against a
-    // noisy baseline. Deliberately bounded to ONE candidate parameter
-    // and 2 payload templates (unlike reflection()/sstiValidation(),
-    // which try every parameter and payload) -- each attempt here costs
-    // several real seconds of wall-clock wait time (SHORT_SECONDS +
-    // LONG_SECONDS of actual sleep, if the injection works), so the
-    // same "try everything" approach that's cheap for XSS/SSTI would
-    // make an analyst wait a genuinely long time for one click.
+    // command_injection_validation -- differential timing probe. Each sleep
+    // payload is sent asking for two different delays; the harness compares
+    // them with each other rather than one delay against a noisy baseline
+    // (item 12: see CommandInjectionSleeps). Deliberately bounded to ONE
+    // candidate parameter and 2 payload templates (unlike reflection()/
+    // sstiValidation(), which try every parameter and payload) -- each
+    // attempt costs several real seconds of wall-clock wait time
+    // (SHORT_SECONDS + LONG_SECONDS of actual sleep, if the injection works),
+    // so "try everything" would make an analyst wait a genuinely long time
+    // for one click.
     // ---------------------------------------------------------------
     private static final int COMMAND_INJECTION_MAX_PAYLOADS = 2;
 
@@ -1779,49 +1786,36 @@ public final class ValidationExecutor {
         }
         HttpParameter target = targets.get(0);
 
+        CommandInjectionObservation o = new CommandInjectionObservation();
+        o.parameter = target.name();
+        o.short_seconds = CommandInjectionSleeps.SHORT_SECONDS;
+        o.long_seconds = CommandInjectionSleeps.LONG_SECONDS;
         long baselineStart = System.nanoTime();
-        send(plan, req);
-        long baselineMs = (System.nanoTime() - baselineStart) / 1_000_000;
+        var baseline = send(plan, req);
+        o.baseline_ms = (System.nanoTime() - baselineStart) / 1_000_000;
+        o.baseline_received = baseline != null && baseline.response() != null;
 
-        CommandInjectionTimingLogic.Verdict best = CommandInjectionTimingLogic.Verdict.REJECTED;
-        String bestDetail = "";
-        int attempts = 0;
-        for (CommandInjectionTimingLogic.Payload payload : CommandInjectionTimingLogic.PAYLOADS) {
-            if (attempts >= COMMAND_INJECTION_MAX_PAYLOADS) break;
-            attempts++;
+        for (CommandInjectionSleeps.Payload payload : CommandInjectionSleeps.PAYLOADS) {
+            if (o.probes.size() >= COMMAND_INJECTION_MAX_PAYLOADS) break;
+            CommandInjectionProbeObservation probe = new CommandInjectionProbeObservation();
+            probe.template = payload.template();
 
-            String shortPayload = payload.render(CommandInjectionTimingLogic.SHORT_SECONDS);
+            String shortPayload = payload.render(CommandInjectionSleeps.SHORT_SECONDS);
             long shortStart = System.nanoTime();
-            send(plan, req.withParameter(HttpParameter.parameter(target.name(), shortPayload, target.type())));
-            long shortMs = (System.nanoTime() - shortStart) / 1_000_000;
+            var shortRr = send(plan, req.withParameter(HttpParameter.parameter(target.name(), shortPayload, target.type())));
+            probe.short_ms = (System.nanoTime() - shortStart) / 1_000_000;
+            probe.short_received = shortRr != null && shortRr.response() != null;
 
-            String longPayload = payload.render(CommandInjectionTimingLogic.LONG_SECONDS);
+            String longPayload = payload.render(CommandInjectionSleeps.LONG_SECONDS);
             long longStart = System.nanoTime();
-            send(plan, req.withParameter(HttpParameter.parameter(target.name(), longPayload, target.type())));
-            long longMs = (System.nanoTime() - longStart) / 1_000_000;
-
-            CommandInjectionTimingLogic.Evidence ev = CommandInjectionTimingLogic.evaluate(payload, baselineMs, shortMs, longMs);
-            if (ev.verdict() == CommandInjectionTimingLogic.Verdict.CONFIRMED) {
-                statusFor(plan, source, "confirmed", ev.confidence(), true,
-                        "Command injection timing signal for parameter '" + target.name() + "'.",
-                        "param=" + target.name() + " | " + ev.detail());
-                return;
-            }
-            if (ev.verdict() == CommandInjectionTimingLogic.Verdict.SUPPORTED && best != CommandInjectionTimingLogic.Verdict.SUPPORTED) {
-                best = ev.verdict();
-                bestDetail = "param=" + target.name() + " | " + ev.detail();
-            }
+            var longRr = send(plan, req.withParameter(HttpParameter.parameter(target.name(), longPayload, target.type())));
+            probe.long_ms = (System.nanoTime() - longStart) / 1_000_000;
+            probe.long_received = longRr != null && longRr.response() != null;
+            o.probes.add(probe);
         }
-
-        if (best == CommandInjectionTimingLogic.Verdict.SUPPORTED) {
-            statusFor(plan, source, "supported", 0.4, false,
-                    "Partial timing signal for parameter '" + target.name() + "' across " + attempts
-                            + " payload(s) tried -- not confirmed.", bestDetail);
-        } else {
-            statusFor(plan, source, "rejected", 0.7, false,
-                    "No timing evidence of command injection for parameter '" + target.name() + "' across "
-                            + attempts + " payload(s) tried.", "");
-        }
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.command_injection = o;
+        observe(plan, source, obs);
     }
 
     // ---------------------------------------------------------------

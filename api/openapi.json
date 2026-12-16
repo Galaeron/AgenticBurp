@@ -476,6 +476,79 @@
         "title": "CloseEngagementRequest",
         "type": "object"
       },
+      "CommandInjectionObservation": {
+        "description": "command_injection_validation: a timing differential on `parameter`, the\ncaptured request replayed once as the baseline, then each probe.",
+        "properties": {
+          "baseline_ms": {
+            "default": -1,
+            "title": "Baseline Ms",
+            "type": "integer"
+          },
+          "baseline_received": {
+            "default": false,
+            "title": "Baseline Received",
+            "type": "boolean"
+          },
+          "long_seconds": {
+            "default": 0,
+            "title": "Long Seconds",
+            "type": "integer"
+          },
+          "parameter": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Parameter",
+            "type": "string"
+          },
+          "probes": {
+            "items": {
+              "$ref": "#/components/schemas/CommandInjectionProbeObservation"
+            },
+            "title": "Probes",
+            "type": "array"
+          },
+          "short_seconds": {
+            "default": 0,
+            "title": "Short Seconds",
+            "type": "integer"
+          }
+        },
+        "title": "CommandInjectionObservation",
+        "type": "object"
+      },
+      "CommandInjectionProbeObservation": {
+        "description": "One sleep payload `template` ({N} = seconds) sent twice: asking for the\nshort and the long sleep. *_ms: wall-clock time; *_received: a response came.",
+        "properties": {
+          "long_ms": {
+            "default": -1,
+            "title": "Long Ms",
+            "type": "integer"
+          },
+          "long_received": {
+            "default": false,
+            "title": "Long Received",
+            "type": "boolean"
+          },
+          "short_ms": {
+            "default": -1,
+            "title": "Short Ms",
+            "type": "integer"
+          },
+          "short_received": {
+            "default": false,
+            "title": "Short Received",
+            "type": "boolean"
+          },
+          "template": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Template",
+            "type": "string"
+          }
+        },
+        "title": "CommandInjectionProbeObservation",
+        "type": "object"
+      },
       "ComponentCandidate": {
         "description": "A software component + version an agent noticed in an exchange --\ne.g. from a Server header, a JS library banner, or an exposed\ndependency manifest. This is a candidate for the orchestrator's\ndeterministic known-vulnerability lookup, not a vulnerability claim\non its own: agents extract candidates, they do not decide whether a\nversion is vulnerable (see base_agent's common rules).",
         "properties": {
@@ -1721,6 +1794,52 @@
         "title": "ModelsInfo",
         "type": "object"
       },
+      "NoSqlObservation": {
+        "description": "nosql_validation: one probe that set `parameter` to `payload` (a NoSQL\noperator value). baseline_status: the captured response's (-1 = none).",
+        "properties": {
+          "baseline_status": {
+            "default": -1,
+            "title": "Baseline Status",
+            "type": "integer"
+          },
+          "parameter": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Parameter",
+            "type": "string"
+          },
+          "payload": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Payload",
+            "type": "string"
+          },
+          "response_body": {
+            "default": "",
+            "maxLength": 65536,
+            "title": "Response Body",
+            "type": "string"
+          },
+          "response_received": {
+            "default": false,
+            "title": "Response Received",
+            "type": "boolean"
+          },
+          "status_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Code"
+          }
+        },
+        "title": "NoSqlObservation",
+        "type": "object"
+      },
       "ObservationAttribution": {
         "description": "Analyst-declared labels for a supplied capture (I02-C). An unverified\noperator assertion, never derived from credentials; an absent field stays\nunknown. Labels that look like credentials are rejected by the store.",
         "properties": {
@@ -2052,6 +2171,16 @@
       "PlaneObservationSubmission": {
         "description": "POST /test-plans/{plan_id}/observations: what one Burp-plane run of the\nplan observed. `dispatch_nonce`, `executor` and `source_exchange_hash` are\nchecked exactly as for /validation-results (ARC-4).",
         "properties": {
+          "command_injection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CommandInjectionObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "crypto_transport": {
             "anyOf": [
               {
@@ -2114,6 +2243,16 @@
               }
             ]
           },
+          "nosql": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NoSqlObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "open_redirect": {
             "anyOf": [
               {
@@ -2129,6 +2268,16 @@
             "maxLength": 128,
             "title": "Source Exchange Hash",
             "type": "string"
+          },
+          "ssti": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SstiObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "web_cache_poisoning": {
             "anyOf": [
@@ -2685,6 +2834,54 @@
           }
         },
         "title": "SettingsRequest",
+        "type": "object"
+      },
+      "SstiObservation": {
+        "description": "ssti_validation: the probes sent, in order (the arm stops after the first\nprobe whose response shows the evaluated marker without the raw payload).",
+        "properties": {
+          "probes": {
+            "items": {
+              "$ref": "#/components/schemas/SstiProbeObservation"
+            },
+            "title": "Probes",
+            "type": "array"
+          }
+        },
+        "title": "SstiObservation",
+        "type": "object"
+      },
+      "SstiProbeObservation": {
+        "description": "One ssti_validation probe: `payload` (nonce + template expression + nonce)\nset as `parameter`. *_in_response: whether the response body carried the\nevaluated marker (nonce + product + nonce) and the raw payload.",
+        "properties": {
+          "evaluated_in_response": {
+            "default": false,
+            "title": "Evaluated In Response",
+            "type": "boolean"
+          },
+          "parameter": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Parameter",
+            "type": "string"
+          },
+          "payload": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Payload",
+            "type": "string"
+          },
+          "payload_in_response": {
+            "default": false,
+            "title": "Payload In Response",
+            "type": "boolean"
+          },
+          "response_received": {
+            "default": false,
+            "title": "Response Received",
+            "type": "boolean"
+          }
+        },
+        "title": "SstiProbeObservation",
         "type": "object"
       },
       "StageOutcome": {

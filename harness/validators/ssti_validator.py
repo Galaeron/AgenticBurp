@@ -55,6 +55,29 @@ def _payloads(nonce: str) -> list[str]:
     return [f"{nonce}{syn % _EXPR}{nonce}" for syn in _SYNTAXES]
 
 
+def evaluated_marker(payload: str) -> str | None:
+    """What an engine that evaluated `payload` writes: the product between the
+    payload's own nonce boundaries. None when `payload` is not one of this leg's
+    probes (a 6-character nonce, one of _SYNTAXES around _EXPR, the same nonce),
+    so a probe of any other shape proves nothing."""
+    nonce = payload[:6]
+    if len(nonce) < 6 or not nonce.isalnum() or payload[-6:] != nonce:
+        return None
+    if payload[6:-6] not in {syn % _EXPR for syn in _SYNTAXES}:
+        return None
+    return f"{nonce}{_PRODUCT}{nonce}"
+
+
+def judge_ssti_probe(evaluated_seen: bool, payload_seen: bool) -> str:
+    """One probe's outcome, pure (the Burp plane's judge): "confirmed" when the
+    response carries the evaluated marker and not the raw payload; "candidate"
+    when both survived (partial evaluation, or the marker reached the page some
+    other way: worth a manual check, never a confirmation); else "rejected"."""
+    if evaluated_seen and not payload_seen:
+        return "confirmed"
+    return "candidate" if evaluated_seen else "rejected"
+
+
 def _restore_succeeded(outcome) -> tuple[bool, str]:
     """Whether the restore send reached the target and was accepted (R12). A send the
     gate or budget refused, one that errored, and one the target rejected (HTTP 4xx/5xx)
