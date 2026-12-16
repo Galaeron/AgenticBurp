@@ -27,6 +27,7 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from harness import store
+from harness.config_model import LoadedConfig, Settings, build_config
 
 log = logging.getLogger("harness.server")
 
@@ -125,38 +126,44 @@ class HarnessServer:
 
     # Instance state a caller may read or replace (harness.server forwards these).
     STATE_NAMES = frozenset({
-        "config", "explicit_keys", "typed_config", "orchestrator", "surface_prioritizer",
+        "config", "explicit_keys", "typed_config", "settings", "loaded_config", "orchestrator", "surface_prioritizer",
         "harness_dir", "_startup_source", "_dependency_lock", "_BEARER_TOKEN", "_SERVER_HOST",
         "_WIPE_ENDPOINT_ENABLED", "_TRUSTED_HOSTS", "_EPHEMERAL_TOKEN", "_INVESTIGATE_JOBS",
         "_JOB_OWNER", "_health_probe_cache", "app"})
 
-    def __init__(self, config: dict, *, explicit_keys=frozenset(), typed_config=None,
+    def __init__(self, config: LoadedConfig | dict, *, explicit_keys=None,
                  orchestrator=None, bearer_token: str | None = None,
                  publish_token: Callable[[str], bool] | None = None,
                  startup_source=None, dependency_lock: dict | None = None,
                  surface_prioritizer=None, harness_dir: Path | None = None):
-        self.config = config
-        self.explicit_keys = frozenset(explicit_keys or ())
-        self.typed_config = typed_config
-        server_cfg = config.get("server", {}) or {}
-        self._BEARER_TOKEN = (bearer_token or server_cfg.get("auth_token")
+        # G2 (item 10): the server holds the LoadedConfig; routers read the typed
+        # `srv.settings`. A dict is merged over config.yaml and parsed strictly.
+        loaded = build_config(config, explicit_keys=explicit_keys)
+        self.loaded_config = loaded
+        self.config = loaded.data
+        self.explicit_keys = (loaded.explicit_keys if explicit_keys is None
+                              else frozenset(explicit_keys))
+        self.settings: Settings = loaded.typed
+        self.typed_config = loaded.typed  # compatibility name (batch B)
+        server_cfg = self.settings.server
+        self._BEARER_TOKEN = (bearer_token or server_cfg.auth_token
                               or os.environ.get("HARNESS_BEARER_TOKEN"))
-        self._SERVER_HOST = server_cfg.get("host", "127.0.0.1")
+        self._SERVER_HOST = server_cfg.host
         if not _is_loopback(self._SERVER_HOST) and not self._BEARER_TOKEN:
             raise RuntimeError(
                 "Refusing non-loopback harness.server.host without authentication. "
                 "Set server.auth_token or HARNESS_BEARER_TOKEN, or bind to 127.0.0.1.")
         # P3-1 (partial): ships false -- see config.yaml server.enable_wipe_endpoint.
-        self._WIPE_ENDPOINT_ENABLED = bool(server_cfg.get("enable_wipe_endpoint", False))
+        self._WIPE_ENDPOINT_ENABLED = server_cfg.enable_wipe_endpoint
         # W-4: the hostnames the HARNESS SERVER answers to (DNS-rebinding defense),
         # not the target scope server.allowed_hosts.
-        self._TRUSTED_HOSTS = list(server_cfg.get("trusted_hosts") or ["127.0.0.1", "localhost", "::1"])
+        self._TRUSTED_HOSTS = list(server_cfg.trusted_hosts or ["127.0.0.1", "localhost", "::1"])
         if self._SERVER_HOST not in self._TRUSTED_HOSTS and "*" not in self._TRUSTED_HOSTS:
             self._TRUSTED_HOSTS.append(self._SERVER_HOST)
 
         if orchestrator is None:
             from harness.orchestrator import Orchestrator
-            orchestrator = Orchestrator(config, explicit_keys=set(self.explicit_keys))
+            orchestrator = Orchestrator(loaded, explicit_keys=set(self.explicit_keys))
         self.orchestrator = orchestrator
         if surface_prioritizer is None:
             from harness import surface_prioritizer

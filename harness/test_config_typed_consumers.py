@@ -1,0 +1,144 @@
+"""Refactor item 10, batch G2: consumers read the typed config, defaults live once.
+
+How a typed config is made (the only ways): the server's startup load
+(config_model.load_config) and config_model.build_config(dict), which merges a
+possibly partial dict over config.yaml's shipped values and parses it strictly.
+Each test pairs the typed read with the old dict read it replaced: the dict read
+silently returned its inline default for a misspelt or wrong-typed key; the typed
+read (or the build) fails.
+"""
+from __future__ import annotations
+
+import copy
+import unittest
+
+from harness import config_model
+from harness.config_model import ConfigError, build_config
+
+
+class BuildConfigTests(unittest.TestCase):
+    def test_partial_dict_is_merged_over_the_shipped_values(self):
+        shipped = config_model.shipped_config()
+        partial = {"server": {"port": 9999}}
+        before = copy.deepcopy(partial)
+        loaded = build_config(partial)
+        self.assertEqual(loaded.typed.server.port, 9999)
+        self.assertEqual(loaded.typed.server.host, shipped["server"]["host"])
+        self.assertEqual(loaded.data["validators"], shipped["validators"])
+        self.assertEqual(partial, before, "build_config must not change its argument")
+
+    def test_no_argument_is_config_yaml(self):
+        self.assertEqual(build_config().data, config_model.shipped_config())
+
+    def test_loaded_config_is_returned_as_is(self):
+        loaded = build_config({"server": {"port": 1}})
+        self.assertIs(build_config(loaded), loaded)
+
+    def test_unknown_key_and_wrong_type_raise(self):
+        with self.assertRaises(ConfigError) as ctx:
+            build_config({"server": {"prot": 1}})
+        self.assertIn("server.prot: unknown key", str(ctx.exception))
+        with self.assertRaises(ConfigError) as ctx:
+            build_config({"server": {"port": "8787"}})
+        self.assertIn("server.port", str(ctx.exception))
+        with self.assertRaises(ConfigError):
+            build_config(["not", "a", "mapping"])  # type: ignore[arg-type]
+
+    def test_misspelt_read_fails_where_the_dict_read_defaulted(self):
+        loaded = build_config()
+        # Negative control: the old dict read hid the typo behind its default.
+        old = (loaded.data.get("server", {}) or {}).get("prot", 8787)
+        self.assertEqual(old, 8787)
+        with self.assertRaises(AttributeError):
+            loaded.typed.server.prot  # noqa: B018 -- the read itself is the test
+
+    def test_defaulted_keys_have_one_default_and_can_be_set(self):
+        typed = build_config().typed
+        self.assertEqual(typed.runs.request_timeout_seconds, 15.0)
+        self.assertEqual(typed.coordinator.provider, "ollama")
+        self.assertEqual(build_config({"runs": {"request_timeout_seconds": 3}})
+                         .typed.runs.request_timeout_seconds, 3)
+        with self.assertRaises(ConfigError):
+            build_config({"runs": {"request_timeout_seconds": "3"}})
+
+
+    def test_every_operating_profile_resolves_to_a_valid_typed_config(self):
+        # The Orchestrator re-parses the profile's output; passive-only forces two
+        # integer knobs off as 0 (== False), not as a boolean the model refuses.
+        from harness import config_schema
+        for name in config_schema.OPERATING_PROFILES:
+            with self.subTest(profile=name):
+                resolved = config_schema.resolve_operating_profile(build_config().data, name)
+                typed = config_model.parse_config(resolved)
+                if name == "passive-only":
+                    self.assertEqual(typed.engagement.discovery_recursion_depth, 0)
+
+    def test_keys_consumers_read_are_declared(self):
+        # Before G2 each of these was read with an inline default but refused as an
+        # unknown key by the strict model, so an operator could not set it.
+        loaded = build_config({
+            "ollama": {"api": "openai", "max_output_tokens": 512, "reasoning_effort": "low"},
+            "analyze": {"max_requests": 3},
+            "runs": {"max_requests": None},
+            "validators": {"max_mutating_requests_per_finding": 2,
+                           "auth_sequence": {"enabled": False},
+                           "cross_identity": {"delete_restore_method": "PUT"}},
+            "engagement": {"capture_review_seconds": 1.5, "coverage_drive_cases": True},
+            "github_advisories": {"offline": True, "snapshot_path": "x.json"},
+            "coordinator": {"seed": 0, "max_body_chars": 100}})
+        typed = loaded.typed
+        self.assertEqual(typed.analyze.max_requests, 3)
+        self.assertIsNone(typed.runs.max_requests)
+        self.assertFalse(typed.validators.auth_sequence.enabled)
+        self.assertEqual(typed.engagement.capture_review_seconds, 1.5)
+        self.assertIsNone(build_config().typed.analyze)  # unset section
+
+
+class OrchestratorSettingsTests(unittest.TestCase):
+    def test_orchestrator_dict_config_is_validated(self):
+        from harness.orchestrator import Orchestrator
+        orch = Orchestrator({"server": {"max_body_chars": 123}})
+        self.assertEqual(orch.settings.server.max_body_chars, 123)
+        self.assertEqual(orch.max_body_chars, 123)
+        self.assertEqual(orch.config["server"]["max_body_chars"], 123)
+        # Negative control: a typo used to construct fine and read the default.
+        with self.assertRaises(ConfigError):
+            Orchestrator({"server": {"max_body_char": 123}})
+
+    def test_orchestrator_uses_a_loaded_config_as_is(self):
+        from harness.orchestrator import Orchestrator
+        loaded = build_config()
+        orch = Orchestrator(loaded)
+        self.assertIs(orch.config, loaded.data)
+        self.assertIs(orch.settings, loaded.typed)
+
+    def test_cloud_reasoning_toggle_keeps_settings_in_step(self):
+        from harness.orchestrator import Orchestrator
+        orch = Orchestrator(build_config())
+        orch.set_cloud_reasoning(True)
+        self.assertTrue(orch.settings.coordinator.cloud_reasoning)
+        self.assertTrue(orch.config["coordinator"]["cloud_reasoning"])
+
+
+class ServerSettingsTests(unittest.TestCase):
+    def _srv(self, cfg):
+        from harness.server import create_app
+        return create_app(cfg, publish_token=lambda token: False,
+                          dependency_lock={}).state.harness_server
+
+    def test_server_and_orchestrator_share_one_loaded_config(self):
+        srv = self._srv({"server": {"enable_wipe_endpoint": True}})
+        self.assertIs(srv.orchestrator.config, srv.config)
+        self.assertIs(srv.orchestrator.settings, srv.settings)
+        self.assertTrue(srv._WIPE_ENDPOINT_ENABLED)
+
+    def test_wrong_typed_server_flag_refuses(self):
+        # Negative control: bool("false") is True -- the old dict read turned a
+        # quoted "false" into an ENABLED wipe endpoint.
+        self.assertTrue(bool({"enable_wipe_endpoint": "false"}.get("enable_wipe_endpoint", False)))
+        with self.assertRaises(ConfigError):
+            self._srv({"server": {"enable_wipe_endpoint": "false"}})
+
+
+if __name__ == "__main__":
+    unittest.main()

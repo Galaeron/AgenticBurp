@@ -14,10 +14,10 @@ config.yaml and the MERGED result is parsed:
 load_config() raises ConfigError naming every problem by its dotted path, and the
 server refuses to start on it (harness.server.main exits non-zero).
 
-The typed model gives attribute access (`loaded.typed.server.port`). Existing
-consumers keep reading the plain merged dict (`loaded.data`, the same dict the
-loader returned before), so no consumer had to change; moving them onto the typed
-model is follow-up work.
+The typed model gives attribute access (`loaded.typed.server.port`). Consumers
+read it (refactor batch G2) instead of the plain merged dict (`loaded.data`, kept
+for the few dict-shaped APIs); build_config() below is how anything other than
+the server's startup load makes one.
 
 Open maps (keys chosen by the operator) are typed per value: `agents.<name>`,
 `engagement.phase_slices.<phase>`, `authz.*.<host>`, and validator sections that
@@ -93,6 +93,13 @@ _SHIPPED_TYPES: dict[str, Any] = {
     "kev_check.local_file": Optional[StrictStr],
     "effort_budget.total_tokens": Optional[StrictInt],
     "server.auth_token": Optional[StrictStr],
+    # Shipped as 0 but read as a number of seconds (a fraction is valid) (G2).
+    "engagement.capture_review_seconds": _Number,
+    "engagement.investigation_seconds": _Number,
+    "engagement.coverage_drive_seconds": _Number,
+    "engagement.review_on_idle_seconds": _Number,
+    # null = no ceiling (RunContext); a consumer then falls back to analyze.max_requests.
+    "runs.max_requests": Optional[StrictInt],
     "validators.write_integrity.restore_routes": list[StrictStr],
     "validators.business_flow.read_backs": list[StrictStr],
     "validators.business_flow.mfa_status_reads": list[StrictStr],
@@ -109,18 +116,39 @@ _OPTIONAL_KEYS: dict[str, Any] = {
     "ollama.seed": StrictInt,
     # true/false or a list of model_stage labels (ollama_client_wire.parse_think_setting).
     "ollama.think": StrictBool | list[StrictStr],
-    "coordinator.provider": StrictStr,
     "engagement.driver_max_requests": StrictInt,
     "engagement.browser_bindings": list[_Mapping],
     "engagement.declared_workflows": list[Any],
     "runs.output_dir": StrictStr,
     "runs.cache_namespace": StrictStr,
+    "github_advisories.snapshot_path": StrictStr,
+    "coordinator.seed": StrictInt,
     "pattern_memory.path": StrictStr,
     "validators.plan_dispatch_max": StrictInt,
     "validators.oob_callbacks_enabled": StrictBool,
     "validators.mutating_ceiling_by_check": dict[str, StrictInt],
     "validators.sqlmap.container_image": StrictStr,
+    "validators.max_mutating_requests_per_finding": StrictInt,
+    "validators.cross_identity.delete_restore_method": StrictStr,
+    # The model backend (ollama_client_wire.backend_options validates the values).
+    "ollama.api": StrictStr,
+    "ollama.max_output_tokens": StrictInt,
+    "ollama.reasoning_effort": StrictStr,
+    # The standalone /analyze run's request ceiling (orchestrator_detect: unset = 1000).
+    "analyze.max_requests": StrictInt,
     "validators.business_flow.coupons": _Mapping,
+}
+
+# Keys config.yaml does not ship but consumers read with a fixed default:
+# dotted path -> (type, default). The default lives here, not at each read
+# (refactor batch G2); an operator may set the key in config.local.yaml.
+_DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
+    "runs.request_timeout_seconds": (_Number, 15.0),
+    "coordinator.provider": (StrictStr, "ollama"),
+    "github_advisories.offline": (StrictBool, False),
+    "engagement.coverage_drive_cases": (StrictBool, False),
+    "engagement.coverage_case_budget": (StrictInt, 8),
+    "coordinator.max_body_chars": (StrictInt, 6000),
 }
 
 # Sections whose keys are the operator's names: section path -> value type.
@@ -199,9 +227,10 @@ def _leaf_type(path: str, value: Any) -> Any:
 
 
 def _optional_tree(prefix: str) -> dict[str, Any]:
-    """The optional keys directly under `prefix` (nested ones grouped by section)."""
+    """The optional keys directly under `prefix` (nested ones grouped by section);
+    a defaulted key's entry is its (type, default) pair."""
     tree: dict[str, Any] = {}
-    for dotted, annotation in _OPTIONAL_KEYS.items():
+    for dotted, annotation in [*_OPTIONAL_KEYS.items(), *_DEFAULTED_KEYS.items()]:
         if prefix and not dotted.startswith(prefix + "."):
             continue
         rest = dotted[len(prefix) + 1:] if prefix else dotted
@@ -231,8 +260,13 @@ def _model_for(path: str, shipped: dict, model_name: str) -> type[BaseModel]:
             sub = create_model(f"{model_name}_{key}", __base__=_Strict,
                                **{k: (Optional[t], None) for k, t in annotation.items()})
             fields[key] = (Optional[sub], None)
+        elif isinstance(annotation, tuple):  # _DEFAULTED_KEYS: (type, default)
+            fields[key] = annotation
         else:
             fields[key] = (Optional[annotation], None)
+    if path.count(".") == 1 and path.split(".")[0] in _EXTENSIBLE_SECTIONS:
+        # Every validator section takes the registry's per-validator switch.
+        fields.setdefault("enabled", (Optional[StrictBool], None))
     extra_type = _EXTENSIBLE_SECTIONS.get(path)
     base = _Strict
     if extra_type is not None:
@@ -272,7 +306,7 @@ def _problems(error: ValidationError) -> list[str]:
     return out
 
 
-def parse_config(cfg: dict, *, config_path: Path | None = None) -> BaseModel:
+def parse_config(cfg: dict, *, config_path: Path | None = None) -> Any:
     """The typed model of a MERGED config dict; ConfigError on any problem,
     including config_schema.validate_config's cross-field errors."""
     if not isinstance(cfg, dict):
@@ -319,7 +353,7 @@ class LoadedConfig:
     `typed` the validated model, `explicit_keys` the dotted paths config.local.yaml
     set (P0-5 provenance for resolve_operating_profile)."""
     data: dict
-    typed: BaseModel
+    typed: Any  # the generated model (see Settings below): read `typed.<section>.<key>`
     explicit_keys: frozenset[str] = frozenset()
     warnings: tuple[str, ...] = ()
     fingerprint: str = ""
@@ -355,3 +389,73 @@ def load_config(config_path: Path | None = None,
     return LoadedConfig(data=cfg, typed=typed, explicit_keys=frozenset(explicit),
                         warnings=warnings, fingerprint=config_schema.config_fingerprint(cfg),
                         local_path=used_local)
+
+
+# --- How consumers and tests get the typed config (refactor item 10, G2) -----
+#
+# A consumer reads `settings.<section>.<key>` from the typed model (the
+# `typed` of a LoadedConfig), never `config.get(section, {}).get(key, default)`:
+# a misspelt key is then an AttributeError instead of a silent default, and the
+# default lives in ONE place, config.yaml. Keys in _OPTIONAL_KEYS default to None
+# (unset) and keep their meaning there.
+#
+# The server builds the LoadedConfig with load_config(); everything else (the
+# Orchestrator given a plain dict, a test, a tool) builds one with build_config(),
+# which merges a possibly partial dict over config.yaml's shipped values and
+# parses the result with the same strict rules. There is no other way to make a
+# settings object: no bypass that skips validation.
+
+Settings = Any
+"""The typed config model (built at import from config.yaml by config_model()).
+Annotated Any because the model is generated at runtime: attribute reads are
+checked when they run (an unknown name raises AttributeError), not by mypy."""
+
+
+@functools.lru_cache(maxsize=4)
+def _shipped_from_text(text: str) -> dict:
+    shipped = yaml.safe_load(text) or {}
+    if not isinstance(shipped, dict):
+        raise ConfigError(["config.yaml must be a mapping"], source="config.yaml")
+    return shipped
+
+
+def shipped_config(config_path: Path | None = None) -> dict:
+    """A fresh copy of the values config.yaml ships (the defaults)."""
+    path = Path(config_path or CONFIG_PATH)
+    return copy.deepcopy(_shipped_from_text(path.read_text(encoding="utf-8")))
+
+
+def typed_section(name: str, values: dict | None = None) -> Settings:
+    """The typed `name` section of build_config({name: values}): config.yaml's
+    values for the section with `values` merged over them, parsed strictly. For a
+    component built from one section (Coordinator) in a test or a tool."""
+    return getattr(build_config({name: values or {}}).typed, name)
+
+
+def build_config(cfg: LoadedConfig | dict | None = None, *,
+                 explicit_keys: frozenset[str] | set[str] | None = None,
+                 config_path: Path | None = None) -> LoadedConfig:
+    """`cfg` (a possibly partial config dict; None = no overrides) deep-merged over
+    config.yaml's shipped values and parsed strictly (parse_config), as a
+    LoadedConfig. `cfg` itself is not changed. A LoadedConfig is returned as is.
+
+    Use it wherever a config is built from a dict: the Orchestrator when given a
+    dict, tests (`build_config({"server": {"port": 1}}).typed`), tools. Unknown
+    keys, wrong types and cross-field errors raise ConfigError, as at startup."""
+    from harness import config_schema
+    if isinstance(cfg, LoadedConfig):
+        return cfg
+    if cfg is not None and not isinstance(cfg, dict):
+        raise ConfigError([f"the config must be a mapping, got {type(cfg).__name__}"])
+    merged = shipped_config(config_path)
+    if cfg:
+        deep_merge(merged, copy.deepcopy(cfg))
+    deprecated = deprecation_warnings(merged)
+    for section in _DEPRECATED_SECTIONS:
+        merged.pop(section, None)
+    typed = parse_config(merged, config_path=config_path)
+    return LoadedConfig(data=merged, typed=typed,
+                        explicit_keys=frozenset(explicit_keys or ()),
+                        warnings=tuple(deprecated)
+                        + tuple(config_schema.validate_config(merged).warnings),
+                        fingerprint=config_schema.config_fingerprint(merged))

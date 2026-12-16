@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import uuid
 
-from harness import config_schema, fast_path, store
+from harness import config_model, config_schema, fast_path, store
 from harness.agent_manager import AgentManager
 from harness.analysis_pipeline import AnalysisPipeline
 from harness.coordinator import Coordinator
@@ -134,7 +134,8 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
     def analysis_pipeline(self, value):
         self._analysis_pipeline_template = value
 
-    def __init__(self, config: dict, *, explicit_keys: set[str] | None = None):
+    def __init__(self, config: "config_model.LoadedConfig | dict",
+                 *, explicit_keys: set[str] | None = None):
         """
         Initialize the orchestrator.
 
@@ -163,9 +164,17 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         # tightened this: passive-only now forces active/mutating/discovery/
         # engagement/cloud knobs off unconditionally, and explicit_keys above lets
         # an enabling profile respect an explicit operator disable).
+        #
+        # G2 (item 10): a plain dict (a test, a tool) is merged over config.yaml's
+        # shipped values and parsed strictly (config_model.build_config); the
+        # server passes its LoadedConfig, used as is. `self.settings` is the typed
+        # model every reader uses; `self.config` the same values as a dict.
+        loaded = config_model.build_config(config, explicit_keys=explicit_keys)
         config = config_schema.resolve_operating_profile(
-            config, config.get("operating_profile"), explicit_keys=explicit_keys)
+            loaded.data, loaded.data.get("operating_profile"), explicit_keys=explicit_keys)
         self.config = config
+        self.settings: config_model.Settings = (
+            loaded.typed if config is loaded.data else config_model.parse_config(config))
 
         # WL-11 (audit E19): privacy.external_lookups gates every outbound call
         # the "passive" analysis makes to third-party services about components
