@@ -102,6 +102,7 @@ def _record_fail_open(mode: str, reason: str, n_agents: int, run=None) -> None:
             detail={"mode": mode, "reason": reason, "n_agents": n_agents,
                     "fail_open_count": counters["count"],
                     "routing_calls": counters.get("calls", 0)},
+            run_id=getattr(run, "run_id", "") or "",
         )
     except Exception:  # boundary: optional telemetry; never decides a result
         pass

@@ -499,7 +499,7 @@ class OllamaClient:
         return (cached, source) if cached else (None, None)
 
     async def _check_context(self, model, payload, prompt_tokens, completion_tokens,
-                             done_reason, measurement, stage: str = UNLABELLED) -> None:
+                             done_reason, measurement, stage: str = UNLABELLED, run_id: str = "") -> None:
         """Raise OllamaContextTruncatedError when this call did not fit the model's
         context window (see context_overflow), or a local model's reply stopped
         for length while under ollama.max_output_tokens (so only the window can
@@ -567,7 +567,7 @@ class OllamaClient:
         self._context_warned.add((model, kind))
         log.log(logging.WARNING if first else logging.INFO, "%s", err)
         if first:
-            _announce_warning(str(err), model=model, context_truncated=kind, window=window)
+            _announce_warning(str(err), model=model, context_truncated=kind, window=window, run_id=run_id)
         raise err
 
     async def context_preflight(self, models) -> dict:
@@ -617,9 +617,8 @@ class OllamaClient:
                 "answers it; on job 0574e29a0799 that cut 88 prompts. The guard now discards "
                 "those replies, so the calls fail instead. Set ollama.num_ctx: "
                 f"{recommended_num_ctx(largest)} in harness/config.local.yaml, or use a cloud model.")
-        for warning in warnings:
+        for warning in warnings:  # announced by run_context_preflight, which knows the run
             log.warning("%s", warning)
-            _announce_warning(warning)
         if not warnings and any(r["status"] == "unknown" for r in rows):
             log.info("context preflight: %s not loaded yet; each call is checked as it returns",
                      ", ".join(r["model"] for r in rows if r["status"] == "unknown"))
@@ -836,7 +835,8 @@ class OllamaClient:
                         measurement["queue_ms"] = (
                             waited_ms if measurement["queue_ms"] is None
                             else measurement["queue_ms"] + waited_ms)
-                        parsed, data = await self._send_once(url, payload, model, measurement, stage=stage)
+                        parsed, data = await self._send_once(url, payload, model, measurement, stage=stage,
+                                                             run_id=getattr(breaker, "run_id", ""))
                 except rate_limiter.RateLimitWaitExceeded as exc:
                     # The pacer's bound (ollama.rate_limit.max_wait_seconds): the
                     # wait still counts as queue time; nothing was sent.
@@ -925,7 +925,7 @@ class OllamaClient:
         return retries_done < self.transient_retries and not _cancellation_requested()
 
     async def _send_once(self, url: str, payload: dict, model: str, measurement: dict,
-                         stage: str = UNLABELLED) -> tuple[dict, dict]:
+                         stage: str = UNLABELLED, run_id: str = "") -> tuple[dict, dict]:
         """One HTTP attempt against /api/chat. Transient faults (see
         _is_transient_status and the transport errors below) raise
         OllamaTransientError so the caller's retry loop can recognise them;
@@ -1055,7 +1055,7 @@ class OllamaClient:
         # Before the empty-body check: a reply that ran out of window often comes
         # back empty, and that is a context fault, not an Ollama one.
         await self._check_context(model, payload, prompt_tokens, completion_tokens,
-                                  data.get("done_reason"), measurement, stage)
+                                  data.get("done_reason"), measurement, stage, run_id)
         content = data.get("message", {}).get("content", "")
         if not content:
             err = OllamaEmptyResponseError("Ollama returned an empty message body")

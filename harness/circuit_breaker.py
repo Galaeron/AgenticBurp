@@ -442,7 +442,10 @@ class OllamaCircuitBreaker(CircuitBreaker):
     and error handling.
     """
     
-    def __init__(self, name: str = "ollama", config: CircuitBreakerConfig = None):
+    def __init__(self, name: str = "ollama", config: CircuitBreakerConfig = None, *, run_id: str = ""):
+        # The run this breaker belongs to ("" for the shared one): a model call governed by
+        # it names that run on the events it emits (the context-window warning).
+        self.run_id = run_id
         # Use Ollama-specific defaults
         ollama_config = CircuitBreakerConfig(
             failure_threshold=3,

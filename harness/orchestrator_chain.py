@@ -471,7 +471,7 @@ class ChainMixin(
             surface=list(state.endpoints.values()),
             exchanges=captured,
             roles=roles,
-            cloud_reasoning=cloud_reasoning)
+            cloud_reasoning=cloud_reasoning, run_id=run_id)
         state.apply_semantic_model(asm, run_id=run_id)
         return asm
 

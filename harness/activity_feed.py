@@ -96,11 +96,12 @@ class ActivityFeed:
 feed = ActivityFeed()
 
 
-def publish(kind: str, message: str, **kw) -> "ActivityEvent | None":
-    """Publish through the one emitter (harness.events); the feed is the sink."""
+def publish(kind: str, message: str, *, run_id: str = "", **kw) -> "ActivityEvent | None":
+    """Publish through the one emitter (harness.events); the feed is the sink.
+    `run_id`: the run this happened in ("" outside a run), named by the writer."""
     try:
         return events.emit(kw.get("agent") or "activity_feed", f"activity.{kind}",
-                           {"message": message, **kw})
+                           {"message": message, **kw}, run_id=run_id)
     except Exception:  # boundary: the feed never raises into the observed work
         return None
 

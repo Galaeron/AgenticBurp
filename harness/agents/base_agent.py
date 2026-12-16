@@ -382,7 +382,7 @@ class BaseAgent(ABC):
             prompt += prompts.render_section("user_prompt.md", "context_fit_note", omitted="; ".join(omitted))
         return prompt
 
-    def _emit_hypotheses(self, findings: list[Finding]) -> None:
+    def _emit_hypotheses(self, findings: list[Finding], run_id: str = "") -> None:
         """P0-1: record a HYPOTHESIS evidence-ledger event for each finding
         this agent just produced -- the "why was this tested" half of a
         finding's audit trail (evidence_ledger.reconstruct's why_tested).
@@ -423,6 +423,7 @@ class BaseAgent(ABC):
                     },
                     provenance=evidence_ledger.Provenance.capture(
                         model=self.model, prompt_version=self._prompt_version()),
+                    run_id=run_id,
                 )
         except Exception:  # boundary: evidence-ledger bookkeeping; never changes the finding
             pass
@@ -477,7 +478,7 @@ class BaseAgent(ABC):
             # the deterministic validator pipeline (orchestrator_confirm) may
             # set confirmed=True, always alongside a linked proof_id/case_id.
             findings = [Finding(**sanitize_agent_finding(f)) for f in raw_findings]
-            self._emit_hypotheses(findings)
+            self._emit_hypotheses(findings, getattr(effort_budget, "run_id", "") or "")
             raw_components = parsed.get("components", [])
             components = [ComponentCandidate(**c) for c in raw_components]
             return AgentReport(agent=self.name, model=self.model, findings=findings, components=components,

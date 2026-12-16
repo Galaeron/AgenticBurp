@@ -1147,7 +1147,7 @@ async def execute_browser_step(step, url, run_context, case_ref, *, observe_mark
         data={'tool':'browser.visit','request':artifact.request_ref,'response':artifact.response_ref,
               'artifact_id':artifact.artifact_id,'outcome':outcome,
               'request_blob':request_blob,'response_blob':response_blob},
-        provenance=evidence_ledger.Provenance.capture(config=run_context.config))
+        provenance=evidence_ledger.Provenance.capture(config=run_context.config), run_id=run_context.run_id)
     return StepResult(step.id, StepStatus.PASSED if complete else StepStatus.BLOCKED,
         'browser observation complete' if complete else 'browser observation incomplete',
         obs.navigation_status, artifact.artifact_id, observation=observation, executed=bool(obs.requests_sent))

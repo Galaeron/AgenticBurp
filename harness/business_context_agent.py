@@ -267,7 +267,7 @@ class BusinessContextAgent:
     # -- the build -----------------------------------------------------------
 
     def build_model(self, host, surface, exchanges=None, *, roles=None,
-                    openapi=None, cloud_reasoning: bool = False) -> ApplicationSemanticModel:
+                    openapi=None, cloud_reasoning: bool = False, run_id: str = "") -> ApplicationSemanticModel:
         """Build the ASM for `host`. `surface` is a list of SurfaceEndpoint (or
         dicts); `exchanges` optional HttpExchange (or dicts); `roles` optional
         RoleSession list (or role-name strings). Deterministic; no send, no
@@ -283,7 +283,7 @@ class BusinessContextAgent:
         asm.sensitive_sinks = self._infer_sinks(projected)
         asm.chaining_hypotheses = self._infer_hypotheses(asm, projected)
 
-        self._emit_hypotheses(asm)
+        self._emit_hypotheses(asm, run_id)
         log.info("business_context_agent: %s -- %d roles, %d objects, %d workflows, "
                  "%d value-flows, %d sinks, %d hypotheses",
                  asm.host, len(asm.roles), len(asm.business_objects), len(asm.workflows),
@@ -447,7 +447,7 @@ class BusinessContextAgent:
         hyps.sort(key=lambda h: (-h.rank, h.id))
         return hyps
 
-    def _emit_hypotheses(self, asm: ApplicationSemanticModel) -> None:
+    def _emit_hypotheses(self, asm: ApplicationSemanticModel, run_id: str = "") -> None:
         """One evidence-ledger HYPOTHESIS event per chaining hypothesis, keyed on
         the hypothesis id, so a later proposed chain step is reconstructable to
         its origin + the structure-only evidence it rests on (P0-1). Best-effort:
