@@ -324,6 +324,46 @@ class NoParameterTests(ArmRouteBase):
         self.assertEqual(body["status"], "inconclusive")
 
 
+class WorkflowReplayArmTests(ArmRouteBase):
+    """workflow_replay_compare (evidence-only): client_trust_validator's quantity-tamper
+    rule. FLIP: Java's WorkflowReplayLogic confirmed an accepted negative value when
+    non-numeric junk was refused; a 2xx alone now never confirms."""
+
+    CAP = "workflow_replay_compare"
+
+    def _wr(self, plan_id, **obs):
+        return self._run(plan_id, self.CAP, "Business Logic", workflow_replay={
+            "parameter": "quantity", "original_value": "3", "tampered_value": "-300", **obs})
+
+    def test_a_negative_computed_amount_is_supported_never_confirmed(self):
+        body = self._wr("wr-1", control_status=200, tamper_status=200, tamper_body='{"data": {"total": -900}}')
+        self.assertEqual((body["status"], body["confirmed"]), ("supported", False))
+        self.assertIn("negative amount", body["summary"])
+        self.assertEqual(_runs("wr-1"), [("supported", 0)])
+
+    def test_an_accepted_tamper_alone_is_no_verdict(self):
+        # FLIP pinned: Java confirmed this shape (0.85); Python's rule needs the effect shown.
+        body = self._wr("wr-2", control_status=200, tamper_status=200, tamper_body="<html>ok</html>")
+        self.assertEqual(body["status"], "inconclusive")
+        body = self._wr("wr-3", control_status=200, tamper_status=201, tamper_body='{"quantity": -300}')
+        self.assertEqual((body["status"], body["confirmed"]), ("supported", False))
+        self.assertIn("LEAD", body["summary"])
+
+    def test_a_refused_tamper_after_an_accepted_control_is_rejected(self):
+        self.assertEqual(self._wr("wr-4", control_status=200, tamper_status=400)["status"], "rejected")
+
+    def test_a_refused_or_unanswered_control_or_tamper_is_not_a_negative(self):
+        self.assertEqual(self._wr("wr-5", control_status=403, tamper_status=400)["status"], "inconclusive")
+        self.assertEqual(self._wr("wr-6", control_status=-1, tamper_status=400)["status"], "inconclusive")
+        self.assertEqual(self._wr("wr-7", control_status=200, tamper_status=-1)["status"], "inconclusive")
+
+    def test_no_parameter_and_a_non_tamper(self):
+        body = self._run("wr-8", self.CAP, "Business Logic", workflow_replay={})
+        self.assertEqual(body["status"], "inconclusive")
+        body = self._wr("wr-9", tampered_value="30000", control_status=200, tamper_status=200)
+        self.assertEqual(body["status"], "invalid")
+
+
 class ServedActiveTests(unittest.TestCase):
     def test_active_types_unless_an_attachment(self):
         from harness.validators.file_upload_validator import served_active

@@ -115,7 +115,7 @@ passive or detect-only check (no exploit proof). **P** = a leg covers one slice 
 | CRYP-02 | Padding oracle | N | — |
 | CRYP-03 | Sensitive data over unencrypted channel | A | No mixed-content or http:// form-action check |
 | CRYP-04 | Weak cryptographic primitives | A | `crypto_agent.py:13` calls it a confirmed gap |
-| BUSL-01 | Business data validation | P | Java plane only: `WorkflowReplayLogic.java` numeric boundary differential |
+| BUSL-01 | Business data validation | P | Burp plane `workflow_replay_compare` posts a control + negative-quantity tamper; judged by `plane_arms.judge_workflow_replay` (client_trust quantity rule) |
 | BUSL-02 | Forge requests | V | `client_trust_validator` |
 | BUSL-03 | Integrity checks | A | — |
 | BUSL-04 | Process timing | A | — |

@@ -237,3 +237,76 @@ def judge_sql_injection(obs: SqlInjectionObservation, plan: dict, can_confirm: b
                                                  "evidence is required.", evidence)
     return PlaneVerdict("rejected", 0.1, "Boolean-differential probe did not establish SQL injection (no truth-value-"
                                          f"dependent response difference observed on {obs.parameter!r}).", evidence)
+
+
+class WorkflowReplayObservation(BaseModel):
+    """workflow_replay_compare: the captured request replayed untampered (the
+    control), then with one numeric quantity/amount-shaped parameter set to a
+    negative value (the tamper). Empty `parameter`: no positive numeric parameter of
+    that shape, nothing sent. Statuses: -1 = no response."""
+    parameter: str = Field(default="", max_length=200)
+    original_value: str = Field(default="", max_length=200)
+    tampered_value: str = Field(default="", max_length=200)
+    control_status: int = -1
+    tamper_status: int = -1
+    tamper_body: str = Field(default="", max_length=65536)
+
+
+def _number(text: str) -> float | None:
+    try:
+        return float(text.strip())
+    except (AttributeError, ValueError):
+        return None
+
+
+def judge_workflow_replay(obs: WorkflowReplayObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    """client_trust_validator's quantity-tamper rule (the harness's business-logic
+    rule): the untampered control must be accepted first; a tamper is the finding
+    only when the effect is shown (a negative computed amount), an echo of the value
+    is a lead, an accepted tamper nothing shows took hold is no negative, and every
+    tamper refused is a negative. A 2xx alone never confirms (item 12 FLIP: Java
+    confirmed an accepted negative value when non-numeric junk was refused)."""
+    from harness.validators.client_trust_validator import echoed, negative_amount, response_doc
+    if not obs.parameter:
+        return PlaneVerdict("inconclusive", 0.0, "No numeric quantity/amount-shaped parameter with a positive value "
+                                                 "was on this request for workflow_replay_compare; nothing sent.", "")
+    original, tampered = _number(obs.original_value), _number(obs.tampered_value)
+    if original is None or original <= 0 or tampered is None or tampered > 0:
+        return PlaneVerdict("invalid", 0.0, f"Not a quantity tamper: {obs.parameter}={obs.original_value!r} -> "
+                                            f"{obs.tampered_value!r} (the leg tampers a positive value to a negative "
+                                            "or zero one); nothing to judge.", "")
+    key = obs.parameter
+    evidence = (f"control {key}={obs.original_value!r} -> "
+                + (f"HTTP {obs.control_status}" if obs.control_status >= 0 else "no answer")
+                + f"; {key}={obs.tampered_value!r} -> "
+                + (f"HTTP {obs.tamper_status}" if obs.tamper_status >= 0 else "no answer"))
+    if obs.control_status < 0:
+        return PlaneVerdict("inconclusive", 0.0, "Client-trust check incomplete: the untampered control got no "
+                                                 "response; not a negative result.", evidence)
+    if not 200 <= obs.control_status < 300:
+        return PlaneVerdict("inconclusive", 0.0, f"Client-trust check not decided: the untampered control was "
+                                                 f"refused (HTTP {obs.control_status}), so a refused tamper would "
+                                                 "prove nothing.", evidence)
+    if obs.tamper_status < 0:
+        return PlaneVerdict("inconclusive", 0.0, "Client-trust check incomplete: the tamper got no response; not a "
+                                                 "negative result.", evidence)
+    if not 200 <= obs.tamper_status < 300:
+        return PlaneVerdict("rejected", 0.0, f"The server enforces its own quantity: the control {key}="
+                                             f"{obs.original_value!r} was accepted and {key}={obs.tampered_value!r} "
+                                             f"was refused (HTTP {obs.tamper_status}).", evidence)
+    doc = response_doc(obs.tamper_body)
+    strong = negative_amount(doc)
+    if strong:
+        return PlaneVerdict("confirmed" if can_confirm else "supported", 0.9,
+                            f"Excessive trust in client-side controls: the server accepted a client-chosen quantity "
+                            f"{key}={obs.tampered_value!r} (HTTP {obs.tamper_status}; the control was accepted) and "
+                            f"it took effect: {strong}.", evidence)
+    weak = echoed(doc, (key,), key, obs.tampered_value)
+    if weak:
+        return PlaneVerdict("supported", 0.4, f"LEAD: the server accepted quantity {key}={obs.tampered_value!r} "
+                                              f"(HTTP {obs.tamper_status}) but did not show the effect took hold: "
+                                              f"{weak}.", evidence)
+    return PlaneVerdict("inconclusive", 0.0, f"Client-trust check not decided: the server accepted quantity "
+                                             f"{key}={obs.tampered_value!r} (HTTP {obs.tamper_status}) but no "
+                                             "independent read could show what it stored; not a negative result.",
+                        evidence)

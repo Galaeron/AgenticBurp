@@ -2838,6 +2838,16 @@
               }
             ]
           },
+          "workflow_replay": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowReplayObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "xss": {
             "anyOf": [
               {
@@ -4316,6 +4326,47 @@
           }
         },
         "title": "WebsocketObservation",
+        "type": "object"
+      },
+      "WorkflowReplayObservation": {
+        "description": "workflow_replay_compare: the captured request replayed untampered (the\ncontrol), then with one numeric quantity/amount-shaped parameter set to a\nnegative value (the tamper). Empty `parameter`: no positive numeric parameter of\nthat shape, nothing sent. Statuses: -1 = no response.",
+        "properties": {
+          "control_status": {
+            "default": -1,
+            "title": "Control Status",
+            "type": "integer"
+          },
+          "original_value": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Original Value",
+            "type": "string"
+          },
+          "parameter": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Parameter",
+            "type": "string"
+          },
+          "tamper_body": {
+            "default": "",
+            "maxLength": 65536,
+            "title": "Tamper Body",
+            "type": "string"
+          },
+          "tamper_status": {
+            "default": -1,
+            "title": "Tamper Status",
+            "type": "integer"
+          },
+          "tampered_value": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Tampered Value",
+            "type": "string"
+          }
+        },
+        "title": "WorkflowReplayObservation",
         "type": "object"
       },
       "XssObservation": {

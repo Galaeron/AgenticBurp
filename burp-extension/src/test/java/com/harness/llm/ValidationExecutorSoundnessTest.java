@@ -707,6 +707,37 @@ final class ValidationExecutorSoundnessTest {
     }
 
     @Test
+    @DisplayName("Item 12: the workflow-replay arm posts the control and the negative-quantity tamper, judges nothing")
+    void workflowReplayArmPostsControlAndTamper() throws Exception {
+        Run run = execute("workflow_replay_compare",
+                request("GET", "/basket/add", "", Map.of(), Map.of("item", "7", "quantity", "3")),
+                Reply.of(200, "{}"),
+                r -> "3".equals(paramOf(r, "quantity")) ? Reply.of(200, "{\"total\": 30}")
+                        : Reply.of(200, "{\"total\": -3000}"));
+        assertNull(run.submission(), "no Java verdict (WorkflowReplayLogic used to confirm on a 2xx)");
+        assertEquals(2, run.sent().size(), describe(run));
+        var o = run.observation().workflow_replay;
+        assertEquals("quantity", o.parameter);
+        assertEquals("3", o.original_value);
+        assertEquals("-300", o.tampered_value);
+        assertEquals(200, o.control_status);
+        assertEquals(200, o.tamper_status);
+        assertEquals("{\"total\": -3000}", o.tamper_body);
+    }
+
+    @Test
+    @DisplayName("Item 12: with no positive quantity-shaped parameter the workflow-replay arm posts, sends nothing")
+    void workflowReplayArmWithoutParameterSendsNothing() throws Exception {
+        Run run = execute("workflow_replay_compare",
+                request("GET", "/basket/add", "", Map.of(), Map.of("item", "7", "quantity", "0")),
+                Reply.of(200, "{}"), always(200, "{}"));
+        assertNull(run.submission(), "no Java verdict (\"inconclusive\" used to be posted)");
+        assertEquals(0, run.sent().size(), describe(run));
+        assertEquals("", run.observation().workflow_replay.parameter);
+        assertEquals(-1, run.observation().workflow_replay.control_status);
+    }
+
+    @Test
     @DisplayName("Item 12: a reflecting-only SSTI target gets every probe, none evaluated")
     void sstiArmPostsEveryProbeOfAReflectingTarget() throws Exception {
         Run run = execute("ssti_validation", request("GET", "/hello", "", Map.of(), Map.of("name", "bob")),
