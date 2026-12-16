@@ -4,7 +4,6 @@ Auth, the CSRF controls, starting and stopping a run the way the page does it, t
 per-run operating profile, and the read routes, each with a negative control. The
 investigation itself is a stub that waits to be cancelled; no target or provider I/O."""
 import asyncio
-import contextvars
 import copy
 import json
 import time
@@ -14,7 +13,7 @@ from unittest.mock import patch
 
 from pathlib import Path
 
-from harness import events, run_manifest, server_app, server_routes_ui, store, telemetry
+from harness import events, run_manifest, server_app, server_routes_ui, store
 from harness.models import Finding, HttpExchange
 from harness.test_pairing_contract import PairingCallerTests
 
@@ -54,10 +53,12 @@ class WebUiRouteTests(unittest.TestCase):
     def _waiting(self, label):
         async def waiting(base_url, roles, **kwargs):
             self.calls.append(label)
+            # The job hands the engagement its run; findings name it (review item 4: no ambient run).
             store.persist_findings(HttpExchange(url=f"https://{HOST}/partial", method="GET"), "synthetic",
                                    [Finding(vulnerability_class="information_disclosure", severity="info",
                                             confidence=0.7, summary=f"UI_{label.upper()}", evidence="ordinary",
-                                            suggested_test="Review captured metadata", basis="derived")])
+                                            suggested_test="Review captured metadata", basis="derived")],
+                                   run_id=kwargs["run_context"].run_id)
             await asyncio.Event().wait()
         return waiting
 
@@ -271,13 +272,10 @@ class WebUiRouteTests(unittest.TestCase):
             "untested": {"endpoints": {"count": 2}}}), encoding="utf-8")
 
     def _persist_for_run(self, run_id, summary):
-        def write():
-            telemetry.bind_current_run(run_id)
-            store.persist_findings(HttpExchange(url=f"https://{HOST}/app/x", method="GET"), "synthetic",
-                                   [Finding(vulnerability_class="information_disclosure", severity="low",
-                                            confidence=0.6, summary=summary, evidence="ordinary",
-                                            suggested_test="Review", basis="derived")])
-        contextvars.copy_context().run(write)
+        store.persist_findings(HttpExchange(url=f"https://{HOST}/app/x", method="GET"), "synthetic",
+                               [Finding(vulnerability_class="information_disclosure", severity="low",
+                                        confidence=0.6, summary=summary, evidence="ordinary",
+                                        suggested_test="Review", basis="derived")], run_id=run_id)
 
     def test_the_run_manager_lists_past_and_running_runs_with_counts(self):
         self._past_run("pastrun01")
