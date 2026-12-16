@@ -172,12 +172,13 @@ class _Sending(Validator):
     active = True
 
     def __init__(self, ctx, sends, *, name="sqlmap", transient=False):
-        self.name, self.ctx, self.sends, self.transient = name, ctx, sends, transient
+        self.name, self.sends, self.transient = name, sends, transient
+        self.run_context = ctx
         self.calls = 0
 
     async def validate(self, finding, exchange):
         self.calls += 1
-        ex = self.ctx.executor()
+        ex = self.run_context.executor()   # the dispatch's case view of the run
         for i in range(self.sends):
             await ex.execute(TypedRequest("GET", f"{exchange.url}&n={i}"), capability="sqlmap")
         return ValidationResult(self.name, "error", "sqli",
@@ -215,6 +216,15 @@ class AnsweredRetryTests(_RunCase, unittest.TestCase):
         for ref in results[1:]:
             self.assertEqual(ref.sent_count, 0)
             self.assertIn("answered 45 times", ref.summary)
+
+    def test_control_unbound_dispatch_counts_no_sends(self):
+        """Item 4 control: the count reaches the result only through the dispatch's
+        case view (bind_case); a dispatch that does not bind one counts nothing."""
+        with patch("harness.orchestrator_chain_support.bind_case",
+                   new=lambda validator, case_ref, counter=None: validator):
+            results, _validator, requests = self._three_cases(45)
+        self.assertEqual(requests, 45)
+        self.assertEqual(results[0].observed_sends, 0)
 
     def test_control_a_scan_with_few_answers_keeps_its_retry(self):
         _results, validator, _ = self._three_cases(5)

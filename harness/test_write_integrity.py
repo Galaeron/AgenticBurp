@@ -589,7 +589,8 @@ class ChainCallerTests(_Fixture):
                 await orch.investigate_engagement(
                     self.origin + "/", [RoleSession("anonymous", {})], max_nodes=1,
                     max_chain_rounds=0, discovery_max_probes=1, run_context=run)
-        return [(v, r) for v, r in seen if v.run_context is run], run
+        # Each leg runs on its case's view of the run (CaseRun.run is the run itself).
+        return [(v, r) for v, r in seen if getattr(v.run_context, "run", None) is run], run
 
     async def test_chain_confirms_mass_assignment_at_create_and_deletes(self):
         seen, run = await self.run_chain("mass_assignment_create", writes=True)

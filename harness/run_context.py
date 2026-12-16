@@ -64,8 +64,8 @@ from harness.run_context_sessions import (  # noqa: E402
     HealthProbe, ManagedSession, SessionManager, _RouteState, TransportHealth,
 )
 from harness.run_context_requests import (  # noqa: E402
-    TypedRequest, ExecutionOutcome, _ambient_case_ref, _ambient_send_counters, count_sends,
-    current_case_ref, case_scope, _NEXT_COOKIE, split_set_cookie,
+    TypedRequest, ExecutionOutcome, CaseRun, bind_case, case_ref_of, _NEXT_COOKIE,
+    split_set_cookie,
 )
 from harness.run_context_destination import (  # noqa: E402
     DestinationBlocked, _default_resolver, _is_ip_literal, special_purpose_reason, AddressPins,
@@ -448,7 +448,7 @@ class TargetTransport:
                                       allow_framing_headers=allow_framing_headers)
         from harness import run_handoff
         run_handoff.observe_execution(self.ctx, request, outcome, capability=capability,
-                                      case_ref=current_case_ref() or case_ref)
+                                      case_ref=case_ref_of(self.ctx) or case_ref)
         return outcome
 
     async def _execute(self, request: TypedRequest, *, capability: str,
@@ -458,9 +458,9 @@ class TargetTransport:
                        allow_framing_headers: bool = False) -> ExecutionOutcome:
         ctx = self.ctx
         # R16 accounting and the record's finding_ref: the caller's own case_ref,
-        # never ambient. The record's case: the enclosing case_scope, if any.
+        # never the view's. The record's case: the dispatch's CaseRun view, if any.
         mutation_key = case_ref
-        case_ref = current_case_ref() or case_ref
+        case_ref = case_ref_of(ctx) or case_ref
         finding_ref = mutation_key or case_ref
         session = ctx.sessions.get(session_ref)
         if session_ref and session is None:
@@ -594,7 +594,7 @@ class TargetTransport:
                                         artifact=self._artifact(url, f"error:{type(e).__name__}", session_ref, case_ref=case_ref, finding_ref=finding_ref))
 
             elapsed_ms = (time.perf_counter() - started) * 1000.0
-            for counter in _ambient_send_counters.get():
+            for counter in getattr(ctx, "send_counters", ()):
                 counter[0] += 1
             ctx.health.route_observed(route_key, resp.status_code,
                                       int(transport_cfg.get("route_5xx_threshold", 8)))
@@ -796,10 +796,10 @@ class TargetTransport:
         """Send the probe once through `session`: "ok", "rejected" (the target answered
         with a status the probe does not expect) or "inconclusive" (unsent, a transport
         error, or a 5xx -- the target's trouble, not proof the credentials are bad)."""
-        with case_scope(""):    # a health check belongs to no case
-            out = await self.execute(TypedRequest(probe.method, probe.url),
-                                     capability=_HEALTH_CAPABILITY,
-                                     session_ref=session.session_id, max_redirects=0)
+        # A health check belongs to no case (its sends still count for the dispatch).
+        out = await TargetTransport(CaseRun(self.ctx, "")).execute(
+            TypedRequest(probe.method, probe.url), capability=_HEALTH_CAPABILITY,
+            session_ref=session.session_id, max_redirects=0)
         if not out.ok or out.status is None or out.status >= 500:
             return "inconclusive"
         return "ok" if out.status in probe.expect_status else "rejected"
