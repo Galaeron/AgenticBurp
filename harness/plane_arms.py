@@ -96,3 +96,45 @@ def judge_deserialization(obs: DeserializationObservation, plan: dict, can_confi
     if matches:
         return PlaneVerdict("supported", 0.2, format_summary(matches), evidence)
     return PlaneVerdict("rejected", 0.05, format_summary(matches), evidence)
+
+
+class OAuthObservation(BaseModel):
+    """oauth_flow_validation: the captured request's URL (the passive checks read
+    its query and fragment) and one resend with the redirect parameter set to
+    `injected_redirect_uri` (the registered value plus an extra path segment),
+    without following redirects. status_code -1 = not sent or no response."""
+    request_url: str = Field(default="", max_length=8192)
+    redirect_parameter: Optional[str] = Field(default=None, max_length=200)
+    injected_redirect_uri: Optional[str] = Field(default=None, max_length=8192)
+    probe_sent: bool = False
+    response_received: bool = False
+    status_code: int = -1
+    location: Optional[str] = Field(default=None, max_length=8192)
+
+
+def judge_oauth(obs: OAuthObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    """oauth_validator's rule: the passive state / PKCE / token-exposure checks on
+    the URL, plus the redirect_uri probe (a redirect whose Location starts with the
+    tampered value). Any issue is the finding (0.75); none rejected 0.2; an
+    unanswered probe without an issue is no negative; nothing applicable invalid."""
+    from urllib.parse import unquote
+    from harness.validators.oauth_validator import (check_pkce, check_state_param, check_token_exposure,
+                                                    judge_redirect_probe, oauth_evidence, oauth_summary)
+    url = obs.request_url or plan.get("url") or ""
+    tests = [check_state_param(url), check_pkce(url), check_token_exposure(url)]
+    if obs.probe_sent and obs.response_received and obs.injected_redirect_uri:
+        tests.append(judge_redirect_probe(unquote(obs.injected_redirect_uri), obs.status_code, obs.location))
+    checked = [t for t in tests if t.checked]
+    vulnerable = any(t.vulnerable for t in checked)
+    unanswered = obs.probe_sent and not obs.response_received
+    if unanswered and not vulnerable:
+        return PlaneVerdict("inconclusive", 0.0, f"OAuth check incomplete: the redirect_uri probe "
+                                                 f"({obs.redirect_parameter}) got no response; not a negative "
+                                                 "result.", f"Sent {obs.redirect_parameter}={obs.injected_redirect_uri}")
+    if not checked:
+        return PlaneVerdict("invalid", 0.0, "Not applicable: no OAuth authorization or token parameters in the "
+                                            "captured URL and no redirect parameter to tamper with.", "")
+    if vulnerable:
+        return PlaneVerdict("confirmed" if can_confirm else "supported", 0.75, oauth_summary(checked),
+                            oauth_evidence(checked))
+    return PlaneVerdict("rejected", 0.2, oauth_summary(checked), oauth_evidence(checked))

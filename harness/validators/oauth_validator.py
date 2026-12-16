@@ -68,6 +68,138 @@ class OAuthTestResult:
         }
 
 
+def check_state_param(url: str) -> OAuthTestResult:
+    """Passive: the authorization request's state parameter (missing or short)."""
+    parsed = urlparse(url)
+    qs = parse_qs(parsed.query)
+    is_authz_request = "response_type" in qs and "client_id" in qs
+    if not is_authz_request:
+        return OAuthTestResult("State Parameter", True, "low", "Not an authorization request", "", checked=False)
+
+    state = qs.get("state", [None])[0]
+    if not state:
+        return OAuthTestResult(
+            "State Parameter", False, "high",
+            "No state parameter on the authorization request -- the OAuth flow has no CSRF "
+            "protection; an attacker can bind a victim's session to the attacker's own OAuth code",
+            f"URL: {url}", vulnerable=True,
+        )
+    if len(state) < 8:
+        return OAuthTestResult(
+            "State Parameter", False, "medium",
+            f"state parameter is only {len(state)} characters -- likely not enough entropy "
+            "to resist guessing/brute-forcing",
+            f"state={state}", vulnerable=True,
+        )
+    return OAuthTestResult("State Parameter", True, "low",
+                            f"state parameter present ({len(state)} chars)", f"state={state}", vulnerable=False)
+
+
+def check_pkce(url: str) -> OAuthTestResult:
+    """Passive: code_challenge on an authorization_code request."""
+    parsed = urlparse(url)
+    qs = parse_qs(parsed.query)
+    is_code_flow = qs.get("response_type", [None])[0] == "code"
+    if not is_code_flow:
+        return OAuthTestResult("PKCE", True, "low", "Not an authorization_code request", "", checked=False)
+
+    has_pkce = "code_challenge" in qs
+    if not has_pkce:
+        return OAuthTestResult(
+            "PKCE", False, "medium",
+            "No code_challenge on an authorization_code request. This is a confirmed gap if the "
+            "client is public (SPA/mobile/CLI, i.e. cannot keep a client_secret confidential) -- "
+            "check the client type before treating this as high severity, since confidential "
+            "server-side clients are lower risk without PKCE",
+            f"URL: {url}", vulnerable=True,
+        )
+    return OAuthTestResult("PKCE", True, "low", "code_challenge present", "", vulnerable=False)
+
+
+def check_token_exposure(url: str) -> OAuthTestResult:
+    """Passive: an access token in the URL query or fragment."""
+    parsed = urlparse(url)
+    qs = parse_qs(parsed.query)
+    fragment_qs = parse_qs(parsed.fragment) if parsed.fragment else {}
+
+    if "access_token" in qs:
+        return OAuthTestResult(
+            "Token Exposure", False, "high",
+            "access_token present directly in the URL query string (not even fragment-based) -- "
+            "goes into server access logs and any Referer header sent by the page",
+            f"URL: {url}", vulnerable=True,
+        )
+    if "access_token" in fragment_qs:
+        return OAuthTestResult(
+            "Token Exposure", False, "medium",
+            "access_token present in the URL fragment (implicit flow) -- stays out of server "
+            "logs but still lands in browser history and any script that reads location.hash",
+            f"fragment contains access_token", vulnerable=True,
+        )
+    if "code" in qs:
+        return OAuthTestResult(
+            "Token Exposure", True, "low",
+            "Authorization code in query string (expected for the code flow) -- lower risk than "
+            "a raw access token, but still worth confirming it's single-use and short-lived server-side",
+            "", vulnerable=False,
+        )
+    return OAuthTestResult("Token Exposure", True, "low", "No token/code found in this exchange", "", checked=False)
+
+
+def tampered_redirect_uri(redirect_uri: str) -> str:
+    """The redirect_uri probe: an extra path segment appended to the registered
+    one. A server doing exact-match validation rejects it; a server doing prefix
+    matching still redirects there."""
+    return redirect_uri.rstrip("/") + "/oauth-validator-probe"
+
+
+def judge_redirect_probe(tampered: str, status: int, location: str | None) -> OAuthTestResult:
+    """The redirect_uri probe's outcome: a redirect status whose Location starts
+    with the tampered redirect_uri means validation is not exact-match."""
+    location = location or ""
+    if status in (301, 302, 303, 307, 308) and location.startswith(tampered):
+        return OAuthTestResult(
+            "Redirect URI Validation", False, "high",
+            "Authorization server redirected to a modified redirect_uri (extra path segment "
+            "appended) instead of rejecting it -- validation is not exact-match, which means "
+            "an attacker-controlled path under the same origin (or a broader bypass, depending "
+            "on how loose the matching is) could receive the authorization code",
+            f"Sent redirect_uri={tampered}, got {status} Location: {location}",
+            vulnerable=True,
+        )
+    return OAuthTestResult(
+        "Redirect URI Validation", True, "low",
+        f"Tampered redirect_uri did not result in a redirect there (status {status}) "
+        "-- consistent with exact-match validation, though this probe only tests one variant "
+        "(appended path segment), not subdomain or scheme confusion",
+        f"Status: {status}", vulnerable=False,
+    )
+
+
+def oauth_summary(checked: list[OAuthTestResult]) -> str:
+    """The leg's summary over the checks that applied."""
+    vulnerable_tests = [t for t in checked if t.vulnerable]
+    summary_parts = []
+    if vulnerable_tests:
+        summary_parts.append(f"OAuth flow issue(s) confirmed: {len(vulnerable_tests)}")
+        for t in vulnerable_tests:
+            summary_parts.append(f"  - {t.test_name}: {t.detail}")
+    else:
+        summary_parts.append("No OAuth flow issue confirmed by the checks this validator can run "
+                              "(note: this cannot complete a full flow or verify token binding "
+                              "server-side -- only what's visible in this exchange plus a "
+                              "redirect_uri probe)")
+    return " ".join(summary_parts)
+
+
+def oauth_evidence(tests: list[OAuthTestResult]) -> str:
+    """The vulnerable checks' details, the leg's evidence."""
+    vulnerable = [t for t in tests if t.vulnerable]
+    if not vulnerable:
+        return "No OAuth flow issues confirmed"
+    return " | ".join(f"{t.test_name}: {t.detail} ({t.severity})" for t in vulnerable)
+
+
 class OAuthValidator(Validator):
     """
     Validator for OAuth 2.0 / OIDC authorization flow issues.
@@ -139,9 +271,9 @@ class OAuthValidator(Validator):
     async def validate(self, finding: Finding, exchange: HttpExchange) -> Any:
         tests: list[OAuthTestResult] = []
         try:
-            tests.append(self._check_state_param(exchange))
-            tests.append(self._check_pkce(exchange))
-            tests.append(self._check_token_exposure(exchange))
+            tests.append(check_state_param(exchange.url))
+            tests.append(check_pkce(exchange.url))
+            tests.append(check_token_exposure(exchange.url))
             tests.append(await self._check_redirect_uri_validation(exchange))
 
             checked = [t for t in tests if t.checked]
@@ -162,28 +294,15 @@ class OAuthValidator(Validator):
                     evidence="", raw_output=self._build_raw_output(tests),
                 )
 
-            severities = [t.severity for t in checked if t.vulnerable]
-            severity = "critical" if "critical" in severities else ("high" if "high" in severities else "medium")
-
-            vulnerable_tests = [t for t in checked if t.vulnerable]
-            summary_parts = []
-            if vulnerable_tests:
-                summary_parts.append(f"OAuth flow issue(s) confirmed: {len(vulnerable_tests)}")
-                for t in vulnerable_tests:
-                    summary_parts.append(f"  - {t.test_name}: {t.detail}")
-            else:
-                summary_parts.append("No OAuth flow issue confirmed by the checks this validator can run "
-                                      "(note: this cannot complete a full flow or verify token binding "
-                                      "server-side -- only what's visible in this exchange plus a "
-                                      "redirect_uri probe)")
+            summary = oauth_summary(checked)
 
             return ValidationResult(
                 validator=self.get_name(),
                 status="confirmed" if vulnerable else "not_confirmed",
                 finding_class=finding.vulnerability_class,
                 confidence=0.75 if vulnerable else 0.2,
-                summary=" ".join(summary_parts),
-                evidence=self._build_evidence(checked),
+                summary=summary,
+                evidence=oauth_evidence(checked),
                 raw_output=self._build_raw_output(tests),
             )
         except Exception as e:  # boundary: error outcome recorded
@@ -193,78 +312,6 @@ class OAuthValidator(Validator):
                 finding_class=finding.vulnerability_class, confidence=0.0,
                 summary=f"OAuth validation failed: {e}", evidence="", raw_output=str(e),
             )
-
-    def _check_state_param(self, exchange: HttpExchange) -> OAuthTestResult:
-        parsed = urlparse(exchange.url)
-        qs = parse_qs(parsed.query)
-        is_authz_request = "response_type" in qs and "client_id" in qs
-        if not is_authz_request:
-            return OAuthTestResult("State Parameter", True, "low", "Not an authorization request", "", checked=False)
-
-        state = qs.get("state", [None])[0]
-        if not state:
-            return OAuthTestResult(
-                "State Parameter", False, "high",
-                "No state parameter on the authorization request -- the OAuth flow has no CSRF "
-                "protection; an attacker can bind a victim's session to the attacker's own OAuth code",
-                f"URL: {exchange.url}", vulnerable=True,
-            )
-        if len(state) < 8:
-            return OAuthTestResult(
-                "State Parameter", False, "medium",
-                f"state parameter is only {len(state)} characters -- likely not enough entropy "
-                "to resist guessing/brute-forcing",
-                f"state={state}", vulnerable=True,
-            )
-        return OAuthTestResult("State Parameter", True, "low",
-                                f"state parameter present ({len(state)} chars)", f"state={state}", vulnerable=False)
-
-    def _check_pkce(self, exchange: HttpExchange) -> OAuthTestResult:
-        parsed = urlparse(exchange.url)
-        qs = parse_qs(parsed.query)
-        is_code_flow = qs.get("response_type", [None])[0] == "code"
-        if not is_code_flow:
-            return OAuthTestResult("PKCE", True, "low", "Not an authorization_code request", "", checked=False)
-
-        has_pkce = "code_challenge" in qs
-        if not has_pkce:
-            return OAuthTestResult(
-                "PKCE", False, "medium",
-                "No code_challenge on an authorization_code request. This is a confirmed gap if the "
-                "client is public (SPA/mobile/CLI, i.e. cannot keep a client_secret confidential) -- "
-                "check the client type before treating this as high severity, since confidential "
-                "server-side clients are lower risk without PKCE",
-                f"URL: {exchange.url}", vulnerable=True,
-            )
-        return OAuthTestResult("PKCE", True, "low", "code_challenge present", "", vulnerable=False)
-
-    def _check_token_exposure(self, exchange: HttpExchange) -> OAuthTestResult:
-        parsed = urlparse(exchange.url)
-        qs = parse_qs(parsed.query)
-        fragment_qs = parse_qs(parsed.fragment) if parsed.fragment else {}
-
-        if "access_token" in qs:
-            return OAuthTestResult(
-                "Token Exposure", False, "high",
-                "access_token present directly in the URL query string (not even fragment-based) -- "
-                "goes into server access logs and any Referer header sent by the page",
-                f"URL: {exchange.url}", vulnerable=True,
-            )
-        if "access_token" in fragment_qs:
-            return OAuthTestResult(
-                "Token Exposure", False, "medium",
-                "access_token present in the URL fragment (implicit flow) -- stays out of server "
-                "logs but still lands in browser history and any script that reads location.hash",
-                f"fragment contains access_token", vulnerable=True,
-            )
-        if "code" in qs:
-            return OAuthTestResult(
-                "Token Exposure", True, "low",
-                "Authorization code in query string (expected for the code flow) -- lower risk than "
-                "a raw access token, but still worth confirming it's single-use and short-lived server-side",
-                "", vulnerable=False,
-            )
-        return OAuthTestResult("Token Exposure", True, "low", "No token/code found in this exchange", "", checked=False)
 
     async def _check_redirect_uri_validation(self, exchange: HttpExchange) -> OAuthTestResult:
         parsed = urlparse(exchange.url)
@@ -277,7 +324,7 @@ class OAuthValidator(Validator):
         # Probe: append an extra path segment to the registered redirect_uri and
         # resend the authorization request. A server doing exact-match validation
         # rejects this; a server doing prefix matching will still redirect there.
-        tampered = redirect_uri.rstrip("/") + "/oauth-validator-probe"
+        tampered = tampered_redirect_uri(redirect_uri)
         new_qs = dict(qs)
         new_qs["redirect_uri"] = [tampered]
         flat_qs = {k: v[0] for k, v in new_qs.items()}
@@ -302,30 +349,7 @@ class OAuthValidator(Validator):
                                     failure=f"redirect_uri: {type(e).__name__}: " + (outcome.outcome if outcome is not None else "transport failure"),
                                     refused=outcome is not None and not outcome.executed)
 
-        location = response.headers.get("Location", "")
-        if response.status_code in (301, 302, 303, 307, 308) and location.startswith(tampered):
-            return OAuthTestResult(
-                "Redirect URI Validation", False, "high",
-                "Authorization server redirected to a modified redirect_uri (extra path segment "
-                "appended) instead of rejecting it -- validation is not exact-match, which means "
-                "an attacker-controlled path under the same origin (or a broader bypass, depending "
-                "on how loose the matching is) could receive the authorization code",
-                f"Sent redirect_uri={tampered}, got {response.status_code} Location: {location}",
-                vulnerable=True,
-            )
-        return OAuthTestResult(
-            "Redirect URI Validation", True, "low",
-            f"Tampered redirect_uri did not result in a redirect there (status {response.status_code}) "
-            "-- consistent with exact-match validation, though this probe only tests one variant "
-            "(appended path segment), not subdomain or scheme confusion",
-            f"Status: {response.status_code}", vulnerable=False,
-        )
-
-    def _build_evidence(self, tests: list[OAuthTestResult]) -> str:
-        vulnerable = [t for t in tests if t.vulnerable]
-        if not vulnerable:
-            return "No OAuth flow issues confirmed"
-        return " | ".join(f"{t.test_name}: {t.detail} ({t.severity})" for t in vulnerable)
+        return judge_redirect_probe(tampered, response.status_code, response.headers.get("Location", ""))
 
     def _build_raw_output(self, tests: list[OAuthTestResult]) -> str:
         import json

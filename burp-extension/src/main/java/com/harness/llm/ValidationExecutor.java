@@ -12,7 +12,6 @@ import burp.api.montoya.http.message.params.HttpParameterType;
 import burp.api.montoya.http.message.requests.HttpRequest;
 import com.harness.llm.logic.CommandInjectionSleeps;
 import com.harness.llm.logic.CsrfForgery;
-import com.harness.llm.logic.OAuthFlowLogic;
 import com.harness.llm.logic.RequestSmugglingLogic;
 import com.harness.llm.logic.SqlInjectionLogic;
 import com.harness.llm.logic.SubdomainTakeoverLogic;
@@ -60,6 +59,7 @@ import com.harness.llm.model.AnalysisModels.RaceObservation;
 import com.harness.llm.model.AnalysisModels.RaceAttemptObservation;
 import com.harness.llm.model.AnalysisModels.FileUploadObservation;
 import com.harness.llm.model.AnalysisModels.DeserializationObservation;
+import com.harness.llm.model.AnalysisModels.OAuthObservation;
 import com.harness.llm.model.AnalysisModels.JwtObservation;
 import com.harness.llm.model.AnalysisModels.JwtSendObservation;
 
@@ -1237,32 +1237,39 @@ public final class ValidationExecutor {
         observe(plan, source, obs);
     }
 
-    // oauth_flow_validation -- tamper redirect_uri to an attacker host and check
-    // whether the authorize endpoint honours it; also flags a missing state
-    // parameter (CSRF). See OAuthFlowLogic.
-    private static final String OAUTH_ATTACKER_REDIRECT = "https://harness-oauth-probe.example/cb";
+    // oauth_flow_validation -- resend the authorize request with an extra path
+    // segment appended to its redirect parameter (a server doing exact-match
+    // validation rejects it; prefix matching still redirects there) and post
+    // the captured URL, the probe and its status + Location. The harness runs
+    // oauth_validator's checks on them (item 12): state, PKCE, token exposure,
+    // and whether the Location starts with the tampered redirect_uri.
+    static final String OAUTH_PROBE_SEGMENT = "/oauth-validator-probe";
 
     private void oauthFlow(TestPlan plan, HttpRequestResponse source) {
         HttpRequest req = source.request();
+        OAuthObservation o = new OAuthObservation();
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.oauth = o;
+        o.request_url = req.url();
         HttpParameter redirectParam = null;
-        boolean hasState = false;
         for (var p : req.parameters()) {
             if (p.type() == HttpParameterType.COOKIE) continue;
             String n = p.name() == null ? "" : p.name().toLowerCase(Locale.ROOT);
             if (n.equals("redirect_uri") || n.equals("redirecturi") || n.equals("redirect")) redirectParam = p;
-            if (n.equals("state")) hasState = true;
         }
-        if (redirectParam == null) {
-            OAuthFlowLogic.Evidence ev = OAuthFlowLogic.evaluate(false, hasState, OAUTH_ATTACKER_REDIRECT, -1, null);
-            statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
-            return;
+        if (redirectParam != null) {
+            String registered = redirectParam.value() == null ? "" : redirectParam.value();
+            o.redirect_parameter = redirectParam.name();
+            o.injected_redirect_uri = registered.replaceAll("/+$", "") + OAUTH_PROBE_SEGMENT;
+            o.probe_sent = true;
+            var rr = send(plan, req.withParameter(
+                    HttpParameter.parameter(redirectParam.name(), o.injected_redirect_uri, redirectParam.type())));
+            var resp = rr == null ? null : rr.response();
+            o.response_received = resp != null;
+            o.status_code = status(rr);
+            o.location = resp == null ? null : resp.headerValue("Location");
         }
-        var rr = send(plan, req.withParameter(
-                HttpParameter.parameter(redirectParam.name(), OAUTH_ATTACKER_REDIRECT, redirectParam.type())));
-        var resp = rr.response();
-        String loc = resp == null ? null : resp.headerValue("Location");
-        OAuthFlowLogic.Evidence ev = OAuthFlowLogic.evaluate(true, hasState, OAUTH_ATTACKER_REDIRECT, status(rr), loc);
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        observe(plan, source, obs);
     }
 
     // sql_injection_validation -- bounded Burp-plane confirmer (sqlmap runs

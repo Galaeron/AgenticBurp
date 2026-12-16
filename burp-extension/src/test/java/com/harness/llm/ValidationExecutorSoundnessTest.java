@@ -12,7 +12,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import java.lang.reflect.Field;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
@@ -370,36 +369,35 @@ final class ValidationExecutorSoundnessTest {
     }
 
     // ---------------------------------------------------------------- R31
-    private static String oauthAttacker() throws Exception {
-        Field f = ValidationExecutor.class.getDeclaredField("OAUTH_ATTACKER_REDIRECT");
-        f.setAccessible(true);
-        return (String) f.get(null);
-    }
-
-    private static Run oauth(String location) throws Exception {
+    // The verdict moved to the harness (item 12): oauth_validator's rule, pinned in
+    // harness/test_plane_arms.py (a same-origin error redirect naming the URI is not one).
+    @Test
+    @DisplayName("Item 12: the OAuth arm posts the tampered redirect_uri probe and its Location, judges nothing")
+    void oauthArmPostsTheProbe() throws Exception {
         HttpRequest authorize = request("GET", "/authorize", "", Map.of(),
-                Map.of("redirect_uri", "https://client.example/callback", "state", "synthetic"));
-        return execute("oauth_flow_validation", authorize, Reply.of(200, "<html>synthetic</html>"),
-                r -> new Reply(302, "", Map.of("Location", location)));
+                Map.of("redirect_uri", "https://client.example/callback/", "state", "synthetic"));
+        Run run = execute("oauth_flow_validation", authorize, Reply.of(200, "<html>synthetic</html>"),
+                r -> new Reply(302, "", Map.of("Location", "https://client.example/callback/oauth-validator-probe?code=x")));
+        assertNull(run.submission(), "no Java verdict is submitted (an attacker-host redirect used to be posted as confirmed)");
+        assertEquals(1, run.sent().size(), describe(run));
+        assertEquals("https://client.example/callback/oauth-validator-probe", paramOf(run.sent().get(0), "redirect_uri"));
+        var o = run.observation().oauth;
+        assertEquals("redirect_uri", o.redirect_parameter);
+        assertEquals("https://client.example/callback/oauth-validator-probe", o.injected_redirect_uri);
+        assertTrue(o.probe_sent && o.response_received, describe(run));
+        assertEquals(302, o.status_code);
+        assertEquals("https://client.example/callback/oauth-validator-probe?code=x", o.location);
     }
 
     @Test
-    @DisplayName("R31: a same-origin error redirect naming the rejected URI is not exfiltration")
-    void oauthSameOriginErrorRedirectIsNotConfirmed() throws Exception {
-        Run run = oauth("/error?rejected_redirect_uri=" + oauthAttacker());
-        assertFalse(run.confirmed(), run.status() + " " + run.submission().summary);
-    }
-
-    @Test
-    @DisplayName("R31 positive control: a real redirect to the attacker host is confirmed")
-    void oauthAttackerRedirectIsConfirmed() throws Exception {
-        assertTrue(oauth(oauthAttacker() + "?code=synthetic").confirmed());
-    }
-
-    @Test
-    @DisplayName("R31 control: a plain local error redirect stays negative")
-    void oauthPlainLocalErrorIsNegative() throws Exception {
-        assertFalse(oauth("/error?reason=invalid_redirect").confirmed());
+    @DisplayName("Item 12: without a redirect parameter the OAuth arm sends nothing and still posts the URL")
+    void oauthArmWithoutRedirectSendsNothing() throws Exception {
+        Run run = execute("oauth_flow_validation", request("GET", "/authorize", "", Map.of(), Map.of("state", "s")),
+                Reply.of(200, "ok"), always(200, "ok"));
+        assertNull(run.submission(), describe(run));
+        assertEquals(0, run.sent().size(), describe(run));
+        assertFalse(run.observation().oauth.probe_sent);
+        assertNull(run.observation().oauth.redirect_parameter);
     }
 
     // ---------------------------------------------------------------- R32

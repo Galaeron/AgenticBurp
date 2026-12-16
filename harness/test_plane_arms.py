@@ -123,6 +123,62 @@ class DeserializationArmTests(ArmRouteBase):
         self.assertEqual(self._deser("ds-7", cookie="theme=dark")["status"], "rejected")
 
 
+class OAuthArmTests(ArmRouteBase):
+    """oauth_flow_validation (evidence-only): oauth_validator's checks."""
+    CAP = "oauth_flow_validation"
+    AUTHZ = ("https://idp.invalid/authorize?response_type=code&client_id=app&code_challenge=c"
+             "&state=abcdefgh1234&redirect_uri=https%3A%2F%2Fclient.invalid%2Fcb")
+    TAMPERED = "https://client.invalid/cb/oauth-validator-probe"
+
+    def _oauth(self, plan_id, status=302, location=None, url=AUTHZ, **extra):
+        obs = {"request_url": url, "redirect_parameter": "redirect_uri",
+               "injected_redirect_uri": "https%3A%2F%2Fclient.invalid%2Fcb/oauth-validator-probe",
+               "probe_sent": True, "response_received": status >= 0, "status_code": status,
+               "location": location, **extra}
+        return self._run(plan_id, self.CAP, "OAuth", oauth=obs)
+
+    def test_a_redirect_to_the_tampered_uri_is_the_finding_never_confirmed(self):
+        # Java posted confirmed 0.9 (refused by the plane); Python: 0.75, evidence-only -> supported.
+        body = self._oauth("oa-1", location=self.TAMPERED + "?code=x")
+        self.assertEqual((body["status"], body["confirmed"], body["confidence"]), ("supported", False, 0.75))
+        self.assertIn("Redirect URI Validation", body["summary"])
+        self.assertEqual(_runs("oa-1"), [("supported", 0)])
+
+    def test_a_same_origin_error_naming_the_uri_is_not_a_redirect_there(self):
+        # Former R31 / OAuthFlowLogicTest: parsed, not searched (Python: Location must START with it).
+        for plan_id, location in (("oa-2", "/error?rejected_redirect_uri=" + self.TAMPERED),
+                                  ("oa-3", "https://idp.invalid/error?uri=" + self.TAMPERED),
+                                  ("oa-4", "/error?reason=invalid_redirect"), ("oa-5", None)):
+            body = self._oauth(plan_id, location=location)
+            self.assertEqual((body["status"], body["confidence"]), ("rejected", 0.2), plan_id)
+        # A Location carrying it without a redirect status is not one either (Python: 301/2/3/7/8 only).
+        self.assertEqual(self._oauth("oa-6", status=200, location=self.TAMPERED)["status"], "rejected")
+
+    def test_missing_state_is_judged_by_python_on_authorization_requests_only(self):
+        # FLIP: Java posted supported 0.55 for a missing state whenever a redirect parameter
+        # was present; Python flags it only on an authorization request (response_type +
+        # client_id) and calls it an issue (0.75), as it does a short state or missing PKCE.
+        no_state = self.AUTHZ.replace("&state=abcdefgh1234", "")
+        body = self._oauth("oa-7", status=400, url=no_state)
+        self.assertEqual((body["status"], body["confidence"]), ("supported", 0.75))
+        self.assertIn("State Parameter", body["summary"])
+        self.assertEqual(self._oauth("oa-8", status=400, url="https://app.invalid/login?redirect_uri=x")["status"],
+                         "rejected")
+        self.assertEqual(self._oauth("oa-9", status=400, url=self.AUTHZ.replace("&code_challenge=c", ""))["status"],
+                         "supported")
+
+    def test_unanswered_probe_or_nothing_applicable(self):
+        self.assertEqual(self._oauth("oa-10", status=-1)["status"], "inconclusive")
+        # An issue found passively still stands when the probe got no answer.
+        no_state = self.AUTHZ.replace("&state=abcdefgh1234", "")
+        self.assertEqual(self._oauth("oa-11", status=-1, url=no_state)["status"], "supported")
+        # Java: invalid without a redirect parameter; Python: invalid only when no check applies.
+        nothing = {"redirect_parameter": None, "injected_redirect_uri": None, "probe_sent": False}
+        self.assertEqual(self._oauth("oa-12", status=-1, url="https://app.invalid/page", **nothing)["status"],
+                         "invalid")
+        self.assertEqual(self._oauth("oa-13", status=-1, **nothing)["status"], "rejected")
+
+
 class ServedActiveTests(unittest.TestCase):
     def test_active_types_unless_an_attachment(self):
         from harness.validators.file_upload_validator import served_active

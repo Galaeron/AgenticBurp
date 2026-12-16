@@ -127,6 +127,18 @@ public class AnalysisModels {
         public RaceObservation race;
         public FileUploadObservation file_upload;
         public DeserializationObservation deserialization;
+        public OAuthObservation oauth;
+    }
+
+    /** oauth_flow_validation: the captured URL and the redirect_uri probe; status -1 = not sent / no response. */
+    public static class OAuthObservation {
+        public String request_url = "";
+        public String redirect_parameter;
+        public String injected_redirect_uri;
+        public boolean probe_sent;
+        public boolean response_received;
+        public int status_code = -1;
+        public String location;
     }
 
     /** deserialization_format_confirmation: the captured exchange's Cookie header and bodies (capped). */

@@ -2215,6 +2215,70 @@
         "title": "NoSqlObservation",
         "type": "object"
       },
+      "OAuthObservation": {
+        "description": "oauth_flow_validation: the captured request's URL (the passive checks read\nits query and fragment) and one resend with the redirect parameter set to\n`injected_redirect_uri` (the registered value plus an extra path segment),\nwithout following redirects. status_code -1 = not sent or no response.",
+        "properties": {
+          "injected_redirect_uri": {
+            "anyOf": [
+              {
+                "maxLength": 8192,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Injected Redirect Uri"
+          },
+          "location": {
+            "anyOf": [
+              {
+                "maxLength": 8192,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Location"
+          },
+          "probe_sent": {
+            "default": false,
+            "title": "Probe Sent",
+            "type": "boolean"
+          },
+          "redirect_parameter": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Redirect Parameter"
+          },
+          "request_url": {
+            "default": "",
+            "maxLength": 8192,
+            "title": "Request Url",
+            "type": "string"
+          },
+          "response_received": {
+            "default": false,
+            "title": "Response Received",
+            "type": "boolean"
+          },
+          "status_code": {
+            "default": -1,
+            "title": "Status Code",
+            "type": "integer"
+          }
+        },
+        "title": "OAuthObservation",
+        "type": "object"
+      },
       "ObservationAttribution": {
         "description": "Analyst-declared labels for a supplied capture (I02-C). An unverified\noperator assertion, never derived from credentials; an absent field stays\nunknown. Labels that look like credentials are rejected by the store.",
         "properties": {
@@ -2672,6 +2736,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/NoSqlObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "oauth": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OAuthObservation"
               },
               {
                 "type": "null"
