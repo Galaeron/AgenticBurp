@@ -43,12 +43,8 @@ def _confirm(run_id: str, path: str, param: str) -> dict:
                       evidence="fixture", suggested_test="verify", basis="derived", confirmed=True,
                       proof_id=proof.proof_id, case_id=case.case_id,
                       parameter_location="query", parameter_name=param)
-    before = telemetry.current_run_id()
-    telemetry.bind_current_run(run_id)            # persist_findings stamps the bound run
-    try:
-        store.bind_confirmation_proof(HttpExchange(url=url, method="GET"), finding, "sqlmap")
-    finally:
-        telemetry.bind_current_run(before)
+    # persist_findings stamps the run the caller names
+    store.bind_confirmation_proof(HttpExchange(url=url, method="GET"), finding, "sqlmap", run_id=run_id)
     return {"confirmed": True, "case_id": case.case_id, "proof_id": proof.proof_id, "url": url,
             "vulnerability_class": "sqli", "finding_id": f"{run_id}-{param}"}
 

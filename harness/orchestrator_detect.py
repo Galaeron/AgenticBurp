@@ -235,13 +235,6 @@ class DetectMixin(DetectStepsMixin):
                                               context_digest, analysis_config_identity])
         hypothesis_namespace = json.dumps([engagement_partition, context_digest])
 
-        # W-11: bind diagnostics recorded during this call to this invocation's
-        # run_id. A contextvar, not a shared/global assignment -- concurrent
-        # asyncio Tasks (e.g. two overlapping analyze() calls) each hold their
-        # own copy, so they cannot contaminate each other's saved explanation.
-        from harness import telemetry
-        telemetry.bind_current_run(run_context.run_id)
-
         # Check cache first (unless bypassed or force_agents specified)
         cache_hit = False
         if not bypass_cache and not force_agents:
@@ -628,11 +621,12 @@ class DetectMixin(DetectStepsMixin):
         # authoritative external source (GitHub's Advisory Database), not
         # LLM reasoning, so the adversarial-review step that exists to
         # catch bad LLM reasoning doesn't apply to them.
-        known_vuln_report = await self._resolve_known_vulnerabilities(exchange, reports)
+        known_vuln_report = await self._resolve_known_vulnerabilities(exchange, reports,
+                                                                      run_id=run_context.run_id)
         if known_vuln_report is not None:
             reports.append(known_vuln_report)
 
-        registry_age_report = await self._check_registry_ages(exchange, reports)
+        registry_age_report = await self._check_registry_ages(exchange, reports, run_id=run_context.run_id)
         if registry_age_report is not None:
             reports.append(registry_age_report)
 
@@ -687,6 +681,7 @@ class DetectMixin(DetectStepsMixin):
                 report.model,
                 report.prompt_version,
                 engagement_id=engagement_partition,
+                run_id=run_context.run_id,
             )
 
         # Chain detection runs over the host's FULL accumulated finding
@@ -729,6 +724,7 @@ class DetectMixin(DetectStepsMixin):
                 "chain_detector",
                 chain_findings,
                 engagement_id=engagement_partition,
+                run_id=run_context.run_id,
             )
 
         all_findings: list[Finding] = [f for r in reports for f in r.findings]

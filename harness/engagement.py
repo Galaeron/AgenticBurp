@@ -1312,7 +1312,7 @@ class EngagementState:
                        needs=spec["needs"], source=url)
         return True
 
-    def apply_semantic_model(self, asm, *, ledger=None, experiments=None) -> int:
+    def apply_semantic_model(self, asm, *, ledger=None, experiments=None, run_id: str = "") -> int:
         """P2-1: fold an Application Semantic Model into the surface + graph.
 
         Two effects, both additive and reversible, NEITHER a confirmation:
@@ -1329,7 +1329,7 @@ class EngagementState:
         `asm` is duck-typed (anything with `business_impact_for` +
         `chaining_hypotheses`), so this never hard-imports the ASM module.
         Returns the number of endpoints that received a positive business score.
-        Sends nothing.
+        Sends nothing. A recorded error counts in run `run_id`'s telemetry.
 
         `experiments` (Ticket G, default None = off) is a dict {"expectations",
         "sessions", optional "values"/"base_url"}. When given, each IDOR/BOLA
@@ -1345,7 +1345,7 @@ class EngagementState:
             try:
                 score, reasons = asm.business_impact_for(ep.method, ep.path)
             except Exception as e:  # boundary: ranking only; the endpoint keeps score 0, recorded
-                record_error("apply_semantic_model.business_impact", e, detail=f"{ep.method} {ep.path}")
+                record_error("apply_semantic_model.business_impact", e, detail=f"{ep.method} {ep.path}", run_id=run_id)
                 continue
             ep.business_score = score
             ep.business_reasons = list(reasons)
@@ -1359,7 +1359,8 @@ class EngagementState:
                     continue   # evaluate_experiments below records it, gated on its experiment
                 add_chain_hypothesis_task(self.graph, hyp)
             except Exception as e:  # boundary: a proposal that cannot be filed is recorded, never dropped silently
-                record_error("apply_semantic_model.chain_hypothesis", e, detail=str(getattr(hyp, "id", "") or ""))
+                record_error("apply_semantic_model.chain_hypothesis", e, run_id=run_id,
+                             detail=str(getattr(hyp, "id", "") or ""))
                 continue
         if experiments is not None:
             try:
@@ -1368,8 +1369,7 @@ class EngagementState:
                     experiments.get("sessions") or [], experiments.get("values"),
                     base_url=experiments.get("base_url", ""))
             except Exception as e:  # boundary: falls back to the blanket disposition, recorded
-                record_error("apply_semantic_model.experiments", e)
-                # Never lose a proposal: fall back to the blanket disposition.
+                record_error("apply_semantic_model.experiments", e, run_id=run_id)
                 for hyp in getattr(asm, "chaining_hypotheses", []) or []:
                     if _experiment.supports(hyp):
                         add_chain_hypothesis_task(self.graph, hyp)

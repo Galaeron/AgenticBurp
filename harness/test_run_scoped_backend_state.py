@@ -33,6 +33,7 @@ from harness.ollama_client import OllamaClient, OllamaResult
 from harness.passive_inference import metered_passive_call
 from harness.run_context import RunContext
 from harness.run_inference import RunEffortBudget
+from harness.testing_fixtures.ollama_breaker import fresh_ollama_breaker
 
 
 def _run_budget(run):
@@ -58,11 +59,13 @@ def _recording_client(seen: list) -> OllamaClient:
 class RunScopedBackendStateTests(unittest.IsolatedAsyncioTestCase):
 
     def setUp(self):
-        get_ollama_circuit_breaker("ollama").reset()
+        # Its own shared breaker: a bare get_ollama_circuit_breaker("ollama")
+        # below would otherwise leave a singleton without the product's
+        # excluded errors for every later module in the process.
+        fresh_ollama_breaker(self)
         coordinator.reset_fail_open_stats()
 
     def tearDown(self):
-        get_ollama_circuit_breaker("ollama").reset()
         coordinator.reset_fail_open_stats()
 
     # -- CALLER: a model call names its run ----------------------------------

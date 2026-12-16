@@ -209,6 +209,25 @@ class JwtObservation(BaseModel):
     kept_no_token: Optional[JwtSendObservation] = None
 
 
+class XssProbeObservation(BaseModel):
+    """One reflection probe: the payload `template` with `canary` in its __C__ slot,
+    set as `parameter`. `body` is the response body (first 65536 characters) when the
+    canary came back anywhere in it, else empty; `canary_in_body` is that check over
+    the whole body."""
+    parameter: str = Field(default="", max_length=200)
+    template: str = Field(default="", max_length=200)
+    canary: str = Field(default="", max_length=100)
+    response_received: bool = False
+    canary_in_body: bool = False
+    body: str = Field(default="", max_length=65536)
+    body_truncated: bool = False
+
+
+class XssObservation(BaseModel):
+    """reflection_context_validation: every payload sent, per mutable parameter."""
+    probes: list[XssProbeObservation] = Field(default_factory=list, max_length=400)
+
+
 class PlaneObservationSubmission(BaseModel):
     """POST /test-plans/{plan_id}/observations: what one Burp-plane run of the
     plan observed. `dispatch_nonce`, `executor` and `source_exchange_hash` are
@@ -228,6 +247,7 @@ class PlaneObservationSubmission(BaseModel):
     command_injection: Optional[CommandInjectionObservation] = None
     cors: Optional[CorsObservation] = None
     jwt: Optional[JwtObservation] = None
+    xss: Optional[XssObservation] = None
 
 
 @dataclass(frozen=True)
@@ -569,6 +589,52 @@ def _judge_jwt(obs: JwtObservation, plan: dict, can_confirm: bool) -> PlaneVerdi
     return verdict(outcome, confidence, summary, evidence)
 
 
+_XSS_MIN_CANARY = 8
+
+
+def _judge_xss(obs: XssObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    """The former XssPayloadLogic.classify, per probe (validators.reflection_context):
+    the first probe whose payload executes where it landed confirms; a canary that came
+    back without an executable payload is supported; no canary at all is rejected."""
+    from harness.validators import reflection_context as rc
+    if not obs.probes:
+        return PlaneVerdict("inconclusive", 0.0,
+                            "No mutable URL/body parameter was available for reflection validation.", "")
+    probes = [p for p in obs.probes if len(p.canary) >= _XSS_MIN_CANARY and rc.CANARY_SLOT in p.template]
+    if not probes:
+        return PlaneVerdict("invalid", 0.0, "None of the posted reflection probes carries a payload template "
+                                            f"with a {rc.CANARY_SLOT} slot and a canary of {_XSS_MIN_CANARY}+ "
+                                            "characters.", "")
+    answered = [p for p in probes if p.response_received]
+    echoed = None
+    for p in answered:
+        verdict = rc.classify(p.template, p.canary, p.body)
+        if verdict == rc.CONFIRMED:
+            return PlaneVerdict("confirmed" if can_confirm else "supported", 0.9,
+                                "The injected payload, unique canary included, came back unescaped where it "
+                                f"executes ({rc.payload_context(p.template)}) for parameter {p.parameter!r}.",
+                                f"param={p.parameter} payload={p.template}")
+        if echoed is None and (verdict == rc.SUPPORTED or p.canary_in_body):
+            echoed = p
+    templates = len({p.template for p in probes})
+    params = sorted({p.parameter for p in probes})
+    unanswered = len(probes) - len(answered)
+    note = f" ({unanswered} of {len(probes)} probe(s) got no response)" if unanswered else ""
+    if echoed is not None:
+        truncated = " | body truncated at 65536 characters: a reflection past it was not inspected" \
+            if echoed.body_truncated else ""
+        return PlaneVerdict("supported", 0.6,
+                            f"Content was reflected for parameter {echoed.parameter!r} but no breakout payload came "
+                            f"back unescaped in an executable context across {templates} tried{note} -- this does "
+                            "not by itself prove executable XSS.",
+                            f"param={echoed.parameter} payload={echoed.template}{truncated}")
+    if not answered:
+        return PlaneVerdict("inconclusive", 0.0, f"No reflection probe got a response ({len(probes)} sent); "
+                                                 "not a negative result.", f"params={', '.join(params)}")
+    return PlaneVerdict("rejected", 0.72, f"No reflection was observed for any of {templates} payloads across "
+                                          f"{len(params)} parameter(s){note}.", f"params={', '.join(params)}")
+
+
 # capability -> (body field, judge(observation, plan row, can_confirm)).
 _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "csp_clickjacking_validation": ("csp_clickjacking", _judge_csp),
@@ -583,6 +649,7 @@ _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "command_injection_validation": ("command_injection", _judge_command_injection),
     "cors_misconfiguration_detection": ("cors", _judge_cors),
     "jwt_validation": ("jwt", _judge_jwt),
+    "reflection_context_validation": ("xss", _judge_xss),
 }
 
 # The body field each migrated capability posts (and the Java arm fills).

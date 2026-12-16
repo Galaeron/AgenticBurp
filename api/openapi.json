@@ -2489,6 +2489,16 @@
                 "type": "null"
               }
             ]
+          },
+          "xss": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/XssObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "title": "PlaneObservationSubmission",
@@ -3816,6 +3826,67 @@
           }
         },
         "title": "WebCachePoisoningObservation",
+        "type": "object"
+      },
+      "XssObservation": {
+        "description": "reflection_context_validation: every payload sent, per mutable parameter.",
+        "properties": {
+          "probes": {
+            "items": {
+              "$ref": "#/components/schemas/XssProbeObservation"
+            },
+            "maxItems": 400,
+            "title": "Probes",
+            "type": "array"
+          }
+        },
+        "title": "XssObservation",
+        "type": "object"
+      },
+      "XssProbeObservation": {
+        "description": "One reflection probe: the payload `template` with `canary` in its __C__ slot,\nset as `parameter`. `body` is the response body (first 65536 characters) when the\ncanary came back anywhere in it, else empty; `canary_in_body` is that check over\nthe whole body.",
+        "properties": {
+          "body": {
+            "default": "",
+            "maxLength": 65536,
+            "title": "Body",
+            "type": "string"
+          },
+          "body_truncated": {
+            "default": false,
+            "title": "Body Truncated",
+            "type": "boolean"
+          },
+          "canary": {
+            "default": "",
+            "maxLength": 100,
+            "title": "Canary",
+            "type": "string"
+          },
+          "canary_in_body": {
+            "default": false,
+            "title": "Canary In Body",
+            "type": "boolean"
+          },
+          "parameter": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Parameter",
+            "type": "string"
+          },
+          "response_received": {
+            "default": false,
+            "title": "Response Received",
+            "type": "boolean"
+          },
+          "template": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Template",
+            "type": "string"
+          }
+        },
+        "title": "XssProbeObservation",
         "type": "object"
       },
       "_CoordinatorToggles": {

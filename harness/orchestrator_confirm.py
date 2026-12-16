@@ -268,7 +268,7 @@ class ConfirmMixin:
                     exchange, specialty, findings, plans, model=chosen_model,
                     run_context=probe_ctx)
             outcome = await pivot_memory.integrate(result, exchange, model=chosen_model,
-                                                   review=_review)
+                                                   review=_review, run_id=getattr(run_context, "run_id", "") or "")
             return {"iterative_result": result.to_dict(), "integration": outcome.to_dict()}
         finally:
             # ARCH-1: close ONLY a context this call owns (the standalone probe).
@@ -666,7 +666,8 @@ class ConfirmMixin:
             # W-11: a run producing no confirmations because everything was out
             # of scope should say so at /telemetry, not silently.
             from harness import telemetry
-            telemetry.record_event("validator_dispatch_scope_denied")
+            telemetry.record_event("validator_dispatch_scope_denied",
+                                   run_id=getattr(run_context, "run_id", "") or "")
             return [], []
         jobs = []
         plans: list = []
@@ -801,7 +802,8 @@ class ConfirmMixin:
                 # /telemetry, not just in the logs.
                 from harness import telemetry
                 telemetry.record_swallowed_exception(
-                    f"validator_dispatch.{getattr(validator, 'name', 'validator')}", result)
+                    f"validator_dispatch.{getattr(validator, 'name', 'validator')}", result,
+                    run_id=getattr(run_context, "run_id", "") or "")
                 # Preserve the operational failure as an ERROR proof (R30/T01): a
                 # crashed leg is recorded honestly, never dropped and never read as
                 # a boundary that held.

@@ -305,11 +305,8 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
 
         async def _run():
             try:
-                # Finding persistence and diagnostics use this task-local binding.
-                # The engagement job is a separate background task from /analyze,
-                # so it must establish the run coordinate itself.
-                from harness import telemetry
-                telemetry.bind_current_run(run_context.run_id)
+                # Finding persistence and diagnostics name run_context explicitly
+                # (review item 4): no task-local run binding to establish here.
                 async with run_context:
                     job["result"] = await srv.orchestrator.investigate_engagement(
                         req.base_url, roles,

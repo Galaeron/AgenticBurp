@@ -83,9 +83,7 @@ class ProofIdentityCallerTests(_CallerBase, unittest.TestCase):
                     out.extend((url, p, confirmed.model_dump()) for p in proofs)
                     # AR-08a: also persist it the way analyze does, so a later read
                     # (store.all_host_findings) sees only what the store kept.
-                    telemetry.bind_current_run(run.run_id)
-                    store.persist_findings(exchange, "jwt_forge", [confirmed])
-                telemetry.bind_current_run(None)
+                    store.persist_findings(exchange, "jwt_forge", [confirmed], run_id=run.run_id)
                 return run.run_id, out
         return asyncio.run(go())
 

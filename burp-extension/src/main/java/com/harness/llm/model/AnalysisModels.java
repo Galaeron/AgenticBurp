@@ -120,6 +120,24 @@ public class AnalysisModels {
         public CommandInjectionObservation command_injection;
         public CorsObservation cors;
         public JwtObservation jwt;
+        public XssObservation xss;
+    }
+
+    /** reflection_context_validation: every payload sent, per mutable parameter. */
+    public static class XssObservation {
+        public List<XssProbeObservation> probes = new ArrayList<>();
+    }
+
+    /** One reflection probe: `template` with `canary` in its slot, set as `parameter`. The body
+     * (capped) is posted only when the canary came back; canary_in_body checks the whole body. */
+    public static class XssProbeObservation {
+        public String parameter;
+        public String template;
+        public String canary;
+        public boolean response_received;
+        public boolean canary_in_body;
+        public String body = "";
+        public boolean body_truncated;   // the body was not posted in full
     }
 
     /** jwt_validation: the token's carrier ("" = none) and every send, each without other credentials. */
