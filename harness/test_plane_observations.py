@@ -743,7 +743,8 @@ class ObservationRouteTests(unittest.TestCase):
 
     def _cache(self, plan_id, **obs):
         return self._run(plan_id, self.CACHE, "Web Cache Poisoning",
-                         web_cache_poisoning={"marker": "harness-cache-probe.example", **obs})
+                         web_cache_poisoning={"marker": "harness-cache-probe.example", "probe_received": True,
+                                              "followup_received": True, **obs})
 
     def test_a_persisted_marker_is_a_supported_candidate(self):
         body = self._cache("cache-1", probe_reflected=True, followup_reflected=True,
@@ -754,6 +755,22 @@ class ObservationRouteTests(unittest.TestCase):
 
     def test_no_reflection_is_rejected(self):
         self.assertEqual(self._cache("cache-2").json()["status"], "rejected")
+
+    def test_an_unanswered_send_is_not_a_negative(self):
+        # FLIP (Python's rule wins): Java posted "inconclusive" itself for a missing
+        # follow-up. A reflected probe is already a candidate (the leg's "reflected,
+        # did not persist" primitive), and a probe that was not reflected is a negative.
+        body = self._cache("cache-4", probe_reflected=True, followup_received=False).json()
+        self.assertEqual((body["status"], body["confirmed"]), ("supported", False))
+        self.assertEqual(self._cache("cache-7", followup_received=False).json()["status"], "rejected")
+        # FLIP (Python's O4 rule wins): an unanswered poisoning probe with a clean
+        # follow-up was "rejected" under Java's arm; it is now inconclusive.
+        body = self._cache("cache-5", probe_received=False).json()
+        self.assertEqual(body["status"], "inconclusive")
+        self.assertIn("poisoning probe got no response", body["summary"])
+        # Control: a persisted marker is a candidate even if the probe went unanswered.
+        body = self._cache("cache-6", probe_received=False, followup_reflected=True).json()
+        self.assertEqual(body["status"], "supported")
 
     def test_no_marker_is_inconclusive(self):
         reply = self._run("cache-3", self.CACHE, "Web Cache Poisoning", web_cache_poisoning={"marker": ""})

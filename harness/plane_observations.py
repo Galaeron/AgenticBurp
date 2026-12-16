@@ -14,6 +14,10 @@ for the plan's capability (OBSERVATION_FIELD). Anything else is refused as
 
 Evidence-only capabilities (store.capability_can_confirm is False) never return
 "confirmed": a positive judgement is recorded as "supported".
+
+POST /validation-results takes a verdict only from VERDICT_POSTERS, the arms
+whose move waits on an owner decision; any other capability may post there only
+a plumbing status (accepts_verdict), and is refused "observations_required".
 """
 from __future__ import annotations
 
@@ -23,8 +27,9 @@ from pydantic import BaseModel, Field
 
 from harness.models import PlaneValidationSubmission
 from harness.plane_arms import (DeserializationObservation, FileUploadObservation, OAuthObservation,
-                                SmugglingObservation, SqlInjectionObservation, judge_deserialization,
-                                judge_file_upload, judge_oauth, judge_smuggling, judge_sql_injection)
+                                SmugglingObservation, SqlInjectionObservation, WorkflowReplayObservation,
+                                judge_deserialization, judge_file_upload, judge_oauth, judge_smuggling,
+                                judge_sql_injection, judge_workflow_replay)
 from harness.plane_verdict import PlaneVerdict as PlaneVerdict
 from harness.plane_verdict import from_result as _from_result
 
@@ -58,9 +63,12 @@ class CryptoTransportObservation(BaseModel):
 
 class WebCachePoisoningObservation(BaseModel):
     """web_cache_poisoning_detection: an X-Forwarded-Host probe carrying `marker`,
-    then a clean follow-up. Reflection is in the body or the Location header."""
+    then a clean follow-up. Reflection is in the body or the Location header; an
+    unanswered send is posted as not received (an unanswered probe is never a negative)."""
     marker: str = Field(default="", max_length=200)
+    probe_received: bool = False
     probe_reflected: bool = False
+    followup_received: bool = False
     followup_reflected: bool = False
     followup_cache_status: Optional[str] = None
     followup_age: Optional[str] = None
@@ -330,6 +338,7 @@ class PlaneObservationSubmission(BaseModel):
     oauth: Optional[OAuthObservation] = None
     smuggling: Optional[SmugglingObservation] = None
     sql_injection: Optional[SqlInjectionObservation] = None
+    workflow_replay: Optional[WorkflowReplayObservation] = None
 
 
 def _judge_csp(obs: CspClickjackingObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
@@ -376,8 +385,15 @@ def _judge_cache_poisoning(obs: WebCachePoisoningObservation, plan: dict, can_co
     from harness.validators.web_cache_poisoning_validator import judge_unkeyed_header
     if not obs.marker.strip():
         return PlaneVerdict("inconclusive", 0.0, "No probe marker was observed for the cache-poisoning check.", "")
-    test = judge_unkeyed_header(obs.marker, obs.probe_reflected, obs.followup_reflected,
+    test = judge_unkeyed_header(obs.marker, obs.probe_received and obs.probe_reflected,
+                                obs.followup_received and obs.followup_reflected,
                                 obs.followup_cache_status, obs.followup_age)
+    if not test.vulnerable and not obs.probe_received:
+        # The leg's rule (RV-O O4): a probe that never reached the target cannot show a primitive.
+        # An unanswered follow-up changes nothing: the leg sends it only after a reflected probe,
+        # which is already a candidate, and a probe that was not reflected is a negative.
+        return PlaneVerdict("inconclusive", 0.0, "Web cache poisoning check incomplete: the poisoning probe got no "
+                                                 "response; not a negative result.", "")
     if not test.vulnerable:
         return PlaneVerdict("rejected", 0.1, f"No unkeyed-input cache poisoning primitive observed: {test.detail}", "")
     # The validator never confirms this class (no second-client retrieval proof):
@@ -477,10 +493,12 @@ def _judge_csrf(obs: CsrfObservation, plan: dict, can_confirm: bool) -> PlaneVer
 def _judge_ssti(obs: SstiObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
     from harness.validators.ssti_validator import evaluated_marker, judge_ssti_probe
     probes = [p for p in obs.probes if evaluated_marker(p.payload)]
+    if not obs.probes:
+        return PlaneVerdict("invalid", 0.0, "Not applicable: no mutable URL/body parameter on this request to "
+                                            "carry a template probe.", "")
     if not probes:
-        why = ("none of the posted probes has the leg's nonce-wrapped shape" if obs.probes
-               else "no parameter was probed")
-        return PlaneVerdict("invalid", 0.0, f"No SSTI probe to judge: {why}.", "")
+        return PlaneVerdict("invalid", 0.0, "No SSTI probe to judge: none of the posted probes has the leg's "
+                                            "nonce-wrapped shape.", "")
     answered = [p for p in probes if p.response_received]
     outcomes = [(p, judge_ssti_probe(p.evaluated_in_response, p.payload_in_response)) for p in answered]
     for wanted, status, confidence, text in (
@@ -507,6 +525,9 @@ def _judge_ssti(obs: SstiObservation, plan: dict, can_confirm: bool) -> PlaneVer
 
 def _judge_nosql(obs: NoSqlObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
     from harness.validators.nosql_validator import judge_operator_probe
+    if not obs.parameter:
+        return PlaneVerdict("invalid", 0.0, "Not applicable: no non-cookie parameter on this request to carry a "
+                                            "NoSQL operator.", "")
     status_code = obs.status_code if obs.response_received else None
     outcome, signature = judge_operator_probe(obs.baseline_status, status_code, obs.response_body)
     evidence = (f"param={obs.parameter} | payload={obs.payload} | baseline={obs.baseline_status} "
@@ -530,6 +551,9 @@ def _judge_nosql(obs: NoSqlObservation, plan: dict, can_confirm: bool) -> PlaneV
 
 def _judge_command_injection(obs: CommandInjectionObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
     from harness.validators.command_injection_validator import judge_sleep_timing
+    if not obs.parameter:
+        return PlaneVerdict("invalid", 0.0, "Not applicable: no mutable URL/body parameter on this request to "
+                                            "carry a sleep payload.", "")
     if not 0 < obs.short_seconds < obs.long_seconds or not obs.probes:
         return PlaneVerdict("invalid", 0.0, "No usable timing probe to judge (no probe, or the short and long "
                                             "sleeps are not two increasing durations).", "")
@@ -885,7 +909,29 @@ _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "oauth_flow_validation": ("oauth", judge_oauth),
     "http_request_smuggling_detection": ("smuggling", judge_smuggling),
     "sql_injection_validation": ("sql_injection", judge_sql_injection),
+    "workflow_replay_compare": ("workflow_replay", judge_workflow_replay),
 }
+
+# Item 12 step 3: the capabilities whose Burp arm still posts its own verdict to
+# /validation-results, each waiting on an owner decision: the identity pool and
+# POST /sessions (identityCompare*, sessionFixationCompare*, logoutInvalidationCompare*),
+# Burp Collaborator (controlledCallbackProbe, xxeValidation) and where subdomain
+# takeover runs. Every other capability is judged here from its observations.
+VERDICT_POSTERS = frozenset({
+    "cross_identity_compare", "authorization_boundary_compare",
+    "session_fixation_compare", "logout_invalidation_compare",
+    "controlled_callback_probe", "xxe_validation", "subdomain_takeover_detection",
+})
+# What any capability may still post to /validation-results: plumbing, never a
+# judgement. "inconclusive" is the extension's "no typed executor" answer and
+# "error" a send the live policy refused (or an arm that failed).
+PLUMBING_STATUSES = frozenset({"inconclusive", "error"})
+
+
+def accepts_verdict(capability: str, status: str, confirmed: bool) -> bool:
+    """Whether /validation-results takes this status for the plan's capability."""
+    return capability in VERDICT_POSTERS or (status in PLUMBING_STATUSES and not confirmed)
+
 
 # The body field each migrated capability posts (and the Java arm fills).
 OBSERVATION_FIELD = {capability: field for capability, (field, _) in _JUDGES.items()}

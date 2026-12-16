@@ -130,6 +130,7 @@ public class AnalysisModels {
         public OAuthObservation oauth;
         public SmugglingObservation smuggling;
         public SqlInjectionObservation sql_injection;
+        public WorkflowReplayObservation workflow_replay;
     }
 
     /** sql_injection_validation: one parameter, the boolean pair and its reversed repeat [A, B, B, A]. */
@@ -138,6 +139,16 @@ public class AnalysisModels {
         public String marker = "";
         public String captured_response_body = "";
         public List<SqlProbeObservation> probes = new ArrayList<>();
+    }
+
+    /** workflow_replay_compare: the untampered control, then one quantity tamper. Status -1 = no response. */
+    public static class WorkflowReplayObservation {
+        public String parameter = "";      // "" = no positive numeric quantity-shaped parameter
+        public String original_value = "";
+        public String tampered_value = "";
+        public int control_status = -1;
+        public int tamper_status = -1;
+        public String tamper_body = "";
     }
 
     /** One boolean probe: status -1 = no response; length in bytes; body capped. */
@@ -391,7 +402,9 @@ public class AnalysisModels {
     /** web_cache_poisoning_detection: an X-Forwarded-Host probe, then a clean follow-up. */
     public static class WebCachePoisoningObservation {
         public String marker;
+        public boolean probe_received;
         public boolean probe_reflected;
+        public boolean followup_received;
         public boolean followup_reflected;
         public String followup_cache_status; // null = absent
         public String followup_age;          // null = absent

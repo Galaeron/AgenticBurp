@@ -132,6 +132,18 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         # It cannot change a plan's target or turn a model assertion into a
         # confirmation; the server accepts the result as evidence for the plan,
         # once, under the nonce POST /test-plans/{plan_id}/dispatch issued (ARC-4).
+        # Item 12: a verdict only from the arms still waiting on an owner decision;
+        # every other capability posts its observations and Python judges them.
+        from harness import plane_observations
+        from harness.evidence_ledger import EventType
+        plan = await asyncio.to_thread(store.get_test_plan, submission.plan_id)
+        if plan is not None and not plane_observations.accepts_verdict(
+                plan.get("capability") or "", submission.status, submission.confirmed):
+            await _plane_ledger(EventType.AUTHORIZATION_DECISION, submission.plan_id,
+                                "Burp result refused: observations_required",
+                                {"stage": "submission", "decision": "refused",
+                                 "reason": "observations_required", "status": submission.status})
+            raise srv._plane_refusal("observations_required")
         return await _accept_plane_result(submission)
 
     @router.post("/test-plans/{plan_id}/observations", responses=documented(ObservationVerdict))

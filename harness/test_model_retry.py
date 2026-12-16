@@ -754,8 +754,9 @@ class EscalationModelTests(unittest.IsolatedAsyncioTestCase):
 
 
 class EscalationModelThroughTheServerTests(unittest.TestCase):
-    """/validation-results must hand decide_next_step the live config, or the
-    escalation would now be skipped in production."""
+    """The plane result routes (/validation-results and, for a capability judged
+    from observations, /test-plans/{id}/observations) must hand decide_next_step
+    the live config, or the escalation would now be skipped in production."""
 
     def setUp(self):
         from harness.test_pairing_contract import PairingCallerTests
@@ -780,11 +781,14 @@ class EscalationModelThroughTheServerTests(unittest.TestCase):
             dispatch = self.client.post(f"/test-plans/{plan_id}/dispatch",
                                         json={"source_exchange_hash": "hash-abc"})
             self.assertEqual(dispatch.status_code, 200, dispatch.text)
-            reply = self.client.post("/validation-results", json={
-                "plan_id": plan_id, "status": "not_confirmed", "confirmed": False,
+            # Item 12: an XSS verdict is judged from observations (no reflection: rejected);
+            # both plane routes record through the same path that decides the next step.
+            reply = self.client.post(f"/test-plans/{plan_id}/observations", json={
                 "executor": "burp:reflection_context_validation",
-                "source_exchange_hash": "hash-abc", "context_tags": [],
-                "dispatch_nonce": dispatch.json()["dispatch_nonce"]})
+                "source_exchange_hash": "hash-abc",
+                "dispatch_nonce": dispatch.json()["dispatch_nonce"],
+                "xss": {"probes": [{"parameter": "q", "template": "<b>__C__</b>", "canary": "zq81ab7c",
+                                    "response_received": True}]}})
             self.assertEqual(reply.status_code, 200, reply.text)
             body = reply.json()
             self.assertIn("next_plan", body, body)
