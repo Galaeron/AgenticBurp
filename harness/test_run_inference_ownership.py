@@ -52,7 +52,8 @@ class ActualRunInferenceOwnershipTests(unittest.IsolatedAsyncioTestCase):
                  patch.object(httpx.AsyncClient, 'request', side_effect=AssertionError('raw I/O forbidden')), \
                  patch.object(socket, 'getaddrinfo', side_effect=AssertionError('DNS forbidden')), \
                  patch.object(socket.socket, 'connect', side_effect=AssertionError('connect forbidden')), \
-                 (patch.object(run_inference, 'current', return_value=None) if drop_binding else nullcontext()):
+                 (patch.object(run_inference, 'bind', side_effect=lambda owner, ctx: run_inference.aggregate(owner))
+                  if drop_binding else nullcontext()):
                 tasks = [asyncio.create_task(orch.analyze(
                     HttpExchange(url='http://localhost/' + name, method='GET',
                                  response_status=200, response_body='ordinary'),
@@ -147,7 +148,6 @@ class ActualRunInferenceOwnershipTests(unittest.IsolatedAsyncioTestCase):
         await self.one_orchestrator(action)
 
     async def test_cancellation_releases_aggregate_and_restores_context(self):
-        from harness import run_inference
         async def action(orch, provider):
             aggregate = orch.effort_budget
             task = asyncio.create_task(self.call(orch, 'one'))
@@ -156,7 +156,6 @@ class ActualRunInferenceOwnershipTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(asyncio.CancelledError):
                 await task
             self.assertIs(orch.effort_budget, aggregate)
-            self.assertIsNone(run_inference.current(orch))
             self.assertEqual(aggregate._reserved, 0)
             self.assertEqual(aggregate.spent, 0)
             self.assertEqual(len(aggregate.ledger.records), 1)

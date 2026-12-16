@@ -17,6 +17,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
+import static com.harness.llm.FakeMontoya.csrfChangeShown;
+import static com.harness.llm.FakeMontoya.csrfObs;
 import static com.harness.llm.FakeMontoya.execute;
 import static com.harness.llm.FakeMontoya.headerOf;
 import static com.harness.llm.FakeMontoya.headers;
@@ -81,7 +83,8 @@ final class ValidationExecutorSoundnessTest {
         Run run = execute("csrf_validation",
                 request("POST", "/change", "", headers("X-CSRF-Token", "test", "Authorization", "Bearer synthetic")),
                 Reply.of(200, SAME), always(200, SAME));
-        assertFalse(run.confirmed(), "bearer-only: " + run.status() + " " + run.submission().summary);
+        assertNull(run.submission(), "no Java verdict is submitted");
+        assertFalse(csrfObs(run).cookie_auth_present, "bearer-only: " + describe(run));
         // No ambient cookie means no cookie-CSRF premise: send no forged probe at all.
         assertEquals(0, run.sent().size(), "no state-changing probe without a session cookie; sent " + describe(run));
     }
@@ -92,7 +95,8 @@ final class ValidationExecutorSoundnessTest {
         Run run = execute("csrf_validation",
                 request("POST", "/change", "", headers("X-CSRF-Token", "test", "Cookie", "session=synthetic")),
                 Reply.of(403, SAME), always(403, SAME));
-        assertFalse(run.confirmed(), "403/403: " + run.status() + " " + run.submission().summary);
+        assertEquals(403, csrfObs(run).original_status);
+        assertEquals(-1, csrfObs(run).forged_status, "403 captured: nothing performed to reproduce; sent " + describe(run));
     }
 
     @Test
@@ -100,7 +104,8 @@ final class ValidationExecutorSoundnessTest {
     void csrfGetNegativeControl() throws Exception {
         Run run = execute("csrf_validation", request("GET", "/read", "", headers("X-CSRF-Token", "test")),
                 Reply.of(200, SAME), always(200, SAME));
-        assertFalse(run.confirmed());
+        assertEquals("GET", csrfObs(run).method);
+        assertFalse(csrfChangeShown(run));
     }
 
     /**
@@ -132,7 +137,7 @@ final class ValidationExecutorSoundnessTest {
                         "Cookie", "session=synthetic", "Authorization", "Bearer synthetic",
                         "Referer", FakeMontoya.ORIGIN + "/profile"), Map.of("display_name", "Alice")),
                 Reply.of(200, "{\"changed\":true}"), cookieGatedTokenIgnored());
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary);
+        assertTrue(csrfChangeShown(run), describe(run));
         HttpRequest forged = firstPost(run);
         assertNull(headerOf(forged, "X-CSRF-Token"), "forged request drops the token");
         assertNull(headerOf(forged, "Authorization"), "forged request drops the non-ambient credential");
@@ -145,7 +150,8 @@ final class ValidationExecutorSoundnessTest {
         Run run = execute("csrf_validation",
                 request("POST", "/change", "", headers("X-CSRF-Token", "test", "Cookie", "session=synthetic")),
                 Reply.of(200, SAME), always(200, SAME));
-        assertFalse(run.confirmed(), "public action: " + run.status() + " " + run.submission().summary);
+        assertEquals(200, csrfObs(run).anonymous_status, "public action: " + describe(run));
+        assertFalse(csrfChangeShown(run));
     }
 
     @Test
@@ -155,7 +161,7 @@ final class ValidationExecutorSoundnessTest {
                 request("POST", "/change", "", headers("Cookie", "session=synthetic",
                         "Referer", FakeMontoya.ORIGIN + "/profile"), Map.of("csrf_token", "real", "display_name", "Alice")),
                 Reply.of(200, "{\"changed\":true}"), cookieGatedTokenIgnored());
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary);
+        assertTrue(csrfChangeShown(run), describe(run));
         assertNotEquals("real", paramOf(firstPost(run), "csrf_token"), "forged request does not carry the real token");
     }
 
@@ -425,6 +431,96 @@ final class ValidationExecutorSoundnessTest {
         assertFalse(o.baseline_has_marker);
         assertTrue(o.response_received);
         assertEquals("injected-12345", o.response_marker_value);
+    }
+
+    @Test
+    @DisplayName("Item 12: the open-redirect arm posts the probe's status and Location and judges nothing")
+    void openRedirectArmPostsTheLocation() throws Exception {
+        Run run = execute("open_redirect_validation", request("GET", "/go", "", Map.of(), Map.of("url", "/home")),
+                Reply.of(302, ""), r -> new Reply(302, "", headers("Location", "https://harness-redirect-probe.example/proof")));
+        assertNull(run.submission(), "no Java verdict is submitted");
+        assertEquals(1, run.sent().size(), describe(run));
+        var o = run.observation().open_redirect;
+        assertEquals("url", o.parameter);
+        assertEquals("https://harness-redirect-probe.example/proof", o.injected_url);
+        assertTrue(o.response_received);
+        assertEquals(Integer.valueOf(302), o.status_code);
+        assertEquals("https://harness-redirect-probe.example/proof", o.location);
+    }
+
+    @Test
+    @DisplayName("Item 12: the SSTI arm posts each nonce-wrapped probe and stops at the first clean evaluation")
+    void sstiArmPostsItsProbes() throws Exception {
+        // The fake engine evaluates only the {{...}} syntax, the first payload sent.
+        Run run = execute("ssti_validation", request("GET", "/hello", "", Map.of(), Map.of("name", "bob")),
+                Reply.of(200, "hi bob"), r -> {
+                    String v = paramOf(r, "name");
+                    if (v != null && v.contains("{{89*97}}")) {
+                        String nonce = v.substring(0, 6);
+                        return Reply.of(200, "hi " + nonce + "8633" + nonce);
+                    }
+                    return Reply.of(200, "hi " + v);
+                });
+        assertNull(run.submission(), "no Java verdict is submitted");
+        var probes = run.observation().ssti.probes;
+        assertEquals(1, probes.size(), describe(run));
+        var p = probes.get(0);
+        assertEquals("name", p.parameter);
+        assertTrue(p.payload.matches("[0-9a-f]{6}\\{\\{89\\*97}}[0-9a-f]{6}"), p.payload);
+        assertTrue(p.response_received);
+        assertTrue(p.evaluated_in_response);
+        assertFalse(p.payload_in_response);
+    }
+
+    @Test
+    @DisplayName("Item 12: a reflecting-only SSTI target gets every probe, none evaluated")
+    void sstiArmPostsEveryProbeOfAReflectingTarget() throws Exception {
+        Run run = execute("ssti_validation", request("GET", "/hello", "", Map.of(), Map.of("name", "bob")),
+                Reply.of(200, "hi bob"), r -> Reply.of(200, "hi " + paramOf(r, "name")));
+        assertNull(run.submission(), "no Java verdict is submitted");
+        var probes = run.observation().ssti.probes;
+        assertEquals(6, probes.size(), describe(run));
+        for (var p : probes) {
+            assertFalse(p.evaluated_in_response, p.payload);
+            assertTrue(p.payload_in_response, p.payload);
+        }
+    }
+
+    @Test
+    @DisplayName("Item 12: the NoSQL arm posts the operator probe's status and body and judges nothing")
+    void nosqlArmPostsTheProbe() throws Exception {
+        Run run = execute("nosql_validation", request("GET", "/login", "", Map.of(), Map.of("user", "bob")),
+                Reply.of(401, "denied"), r -> Reply.of(500, "MongoError: unknown operator"));
+        assertNull(run.submission(), "no Java verdict is submitted");
+        assertEquals(1, run.sent().size(), describe(run));
+        var o = run.observation().nosql;
+        assertEquals("user", o.parameter);
+        assertEquals("{\"$ne\":null}", o.payload);
+        assertEquals(401, o.baseline_status);
+        assertTrue(o.response_received);
+        assertEquals(Integer.valueOf(500), o.status_code);
+        assertEquals("MongoError: unknown operator", o.response_body);
+    }
+
+    @Test
+    @DisplayName("Item 12: the command-injection arm posts a baseline and both timings of two payloads")
+    void commandInjectionArmPostsTheTimings() throws Exception {
+        Run run = execute("command_injection_validation",
+                request("GET", "/ping", "", Map.of(), Map.of("host", "example.test")),
+                Reply.of(200, "pong"), always(200, "pong"));
+        assertNull(run.submission(), "no Java verdict is submitted");
+        assertEquals(5, run.sent().size(), describe(run));
+        var o = run.observation().command_injection;
+        assertEquals("host", o.parameter);
+        assertEquals(2, o.short_seconds);
+        assertEquals(6, o.long_seconds);
+        assertTrue(o.baseline_received);
+        assertTrue(o.baseline_ms >= 0);
+        assertEquals(2, o.probes.size());
+        assertEquals("; sleep {N} ;", o.probes.get(0).template);
+        assertTrue(o.probes.get(0).short_received);
+        assertTrue(o.probes.get(1).long_received);
+        assertEquals("; sleep 6 ;", paramOf(run.sent().get(2), "host"));
     }
 
     private static String describe(Run run) {

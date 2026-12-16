@@ -91,7 +91,8 @@ public final class HarnessClientDispatchTest {
             java.util.Map.entry("duplicate_submission", 409), java.util.Map.entry("plan_terminal", 409),
             java.util.Map.entry("dispatch_nonce_required", 422), java.util.Map.entry("wrong_execution_plane", 422),
             java.util.Map.entry("binding_mismatch", 422), java.util.Map.entry("executor_mismatch", 422),
-            java.util.Map.entry("capability_cannot_confirm", 422), java.util.Map.entry("confirmed_status_invalid", 422));
+            java.util.Map.entry("capability_cannot_confirm", 422), java.util.Map.entry("confirmed_status_invalid", 422),
+            java.util.Map.entry("observation_mismatch", 422));
 
     private void refuseWith(String reason) {
         status = STATUS.get(reason);

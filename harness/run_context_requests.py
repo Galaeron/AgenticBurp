@@ -2,9 +2,9 @@
 split from run_context.py (ARC-9). Import these names from harness.run_context.
 """
 from __future__ import annotations
+from typing import cast
 
 import contextlib
-import contextvars
 import re
 from dataclasses import dataclass, field
 
@@ -31,6 +31,9 @@ class TypedRequest:
     url: str
     headers: dict = field(default_factory=dict)
     body: str | None = None
+    # Non-empty when this send IS a cleanup step: the change log records it as a
+    # restore_send with this reference (the cleanup it belongs to).
+    restore_ref: str = ""
 
 
 @dataclass
@@ -85,50 +88,81 @@ class ExecutionOutcome:
                               extensions={"harness_artifact_id": self.artifact_id})
 
 
-# Ticket 6 follow-up: the confirmation case a validator job runs for. The
-# orchestrator enters it around one validator dispatch, so every send that job
-# makes is recorded as a case-bound EXECUTION event (artifact id + redacted
-# request/response blobs) without each validator threading a case_ref. Inside
-# a scope it is the record's case (a validator's finding id is not a case). It
-# binds that field only: the record's finding_ref and the gate's per-finding
-# mutating ceiling (R16) stay keyed on the caller's own case_ref, as before, so
-# per-finding reconstruction is unchanged; a caller with none files under the case.
-_ambient_case_ref: "contextvars.ContextVar[str]" = contextvars.ContextVar(
-    "harness_case_ref_ambient", default="")
+class CaseRun:
+    """One validator dispatch's view of its run (ticket 6 follow-up, batch 02, item 4).
+
+    The orchestrator binds the dispatched validator to this view (`bind_case`), so
+    every send that job makes through its run's transport is recorded as a
+    case-bound EXECUTION event under `case_ref` and counted in `send_counters` --
+    passed explicitly with the run, not through a context variable. The view binds
+    the record's case only: the record's finding_ref and the gate's per-finding
+    mutating ceiling (R16) stay keyed on the caller's own case_ref. Every other read
+    and write goes to the run itself. Nested views keep the outer counters, so each
+    enclosing count sees the sends made inside it."""
+
+    def __init__(self, run, case_ref: str, counter: list | None = None):
+        base = run._run if isinstance(run, CaseRun) else run
+        counters = tuple(getattr(run, "send_counters", ()))
+        object.__setattr__(self, "_run", base)
+        object.__setattr__(self, "case_ref", case_ref or "")
+        object.__setattr__(self, "send_counters",
+                           counters + ((counter,) if counter is not None else ()))
+
+    @property
+    def run(self):
+        """The run this view sends through."""
+        return self._run
+
+    def __getattr__(self, name):
+        return getattr(self._run, name)
+
+    def __setattr__(self, name, value) -> None:
+        setattr(self._run, name, value)
+
+    def target_transport(self) -> "_rc.TargetTransport":
+        return _rc.TargetTransport(cast("_rc.RunContext", self))
+
+    def executor(self) -> "_rc.TargetTransport":
+        return self.target_transport()
 
 
-# Batch 02: answered sends made inside a `count_sends()` block, across every
-# TargetTransport and the tasks the block starts (the counters are shared
-# lists, so a child task's increments reach the caller). Nested blocks each
-# see their own sends.
-_ambient_send_counters: "contextvars.ContextVar[tuple]" = contextvars.ContextVar(
-    "harness_send_counters", default=())
+_CASE_BOUND: dict = {}
 
 
-@contextlib.contextmanager
-def count_sends():
-    """Yield a one-item list holding the answered sends made in this block."""
-    counter = [0]
-    token = _ambient_send_counters.set(_ambient_send_counters.get() + (counter,))
-    try:
-        yield counter
-    finally:
-        _ambient_send_counters.reset(token)
+def _case_bound_class(cls):
+    """`cls` with `run_context` read from a per-instance slot (the dispatch's view)."""
+    sub = _CASE_BOUND.get(cls)
+    if sub is None:
+        def _get(self):
+            return self._case_view
+
+        def _set(self, value) -> None:
+            self._case_view = value
+        sub = type(cls.__name__, (cls,), {
+            "__slots__": ("_case_view",), "__module__": cls.__module__,
+            "__qualname__": cls.__qualname__, "run_context": property(_get, _set)})
+        _CASE_BOUND[cls] = sub
+    return sub
 
 
-def current_case_ref() -> str:
-    """The case id of the enclosing `case_scope`, or "" outside one."""
-    return _ambient_case_ref.get()
+def bind_case(validator, case_ref: str, counter: list | None = None):
+    """`validator` for one dispatch: it sends under `case_ref` (and counts its answered
+    sends in `counter`) through a CaseRun of its run. The returned object shares the
+    validator's own attributes (its __dict__), so state the leg keeps on itself is the
+    same as if it ran unbound; only `run_context` is the dispatch's. A validator with
+    no run, or one without an instance __dict__, is returned as it is."""
+    run = getattr(validator, "run_context", None)
+    if run is None or not hasattr(validator, "__dict__"):
+        return validator
+    bound = object.__new__(_case_bound_class(type(validator)))
+    bound.__dict__ = validator.__dict__
+    bound._case_view = CaseRun(run, case_ref, counter)
+    return bound
 
 
-@contextlib.contextmanager
-def case_scope(case_ref: str):
-    """Bind sends made in this block (and in tasks it starts) to `case_ref`."""
-    token = _ambient_case_ref.set(case_ref or "")
-    try:
-        yield
-    finally:
-        _ambient_case_ref.reset(token)
+def case_ref_of(run) -> str:
+    """The case a run view sends under (CaseRun), or "" for a plain run."""
+    return getattr(run, "case_ref", "") if isinstance(run, CaseRun) else ""
 
 
 # Bound last (run_context imports this module): read only at call time.

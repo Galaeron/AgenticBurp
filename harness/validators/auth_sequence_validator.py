@@ -318,7 +318,7 @@ class AuthSequenceValidator(Validator):
         return last_result or self._not("no auth-mechanism issue confirmed", "broken_authentication")
 
     async def _send(self, client, method, url, headers, body):
-        await global_throttle.acquire()
+        await global_throttle.acquire(self.run_context)
         return await client.request(method, url, headers=headers or None, content=body or None)
 
     # --- session fixation -----------------------------------------------------
@@ -945,7 +945,8 @@ class AuthSequenceValidator(Validator):
             return None
 
         try:
-            found = await fetch_source_form(client, [exchange.url], self._headers(exchange), select)
+            found = await fetch_source_form(client, [exchange.url], self._headers(exchange), select,
+                                            run=self.run_context)
         except Exception:  # boundary: falls back to the captured body
             return exchange.request_body
         if found is None:

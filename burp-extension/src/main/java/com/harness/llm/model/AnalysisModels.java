@@ -112,6 +112,92 @@ public class AnalysisModels {
         public CryptoTransportObservation crypto_transport;
         public WebCachePoisoningObservation web_cache_poisoning;
         public HeaderInjectionObservation header_injection;
+        public OpenRedirectObservation open_redirect;
+        public CsrfObservation csrf;
+        public SstiObservation ssti;
+        public NoSqlObservation nosql;
+        public CommandInjectionObservation command_injection;
+    }
+
+    /** command_injection_validation: a baseline replay, then each sleep payload sent short and long. */
+    public static class CommandInjectionObservation {
+        public String parameter;
+        public int short_seconds;
+        public int long_seconds;
+        public long baseline_ms = -1;
+        public boolean baseline_received;
+        public List<CommandInjectionProbeObservation> probes = new java.util.ArrayList<>();
+    }
+
+    /** One sleep payload `template` ({N} = seconds), timed at both durations. */
+    public static class CommandInjectionProbeObservation {
+        public String template;
+        public long short_ms = -1;
+        public boolean short_received;
+        public long long_ms = -1;
+        public boolean long_received;
+    }
+
+    /** nosql_validation: one operator probe of `parameter`; baseline_status -1 = no captured response. */
+    public static class NoSqlObservation {
+        public String parameter;
+        public String payload;
+        public int baseline_status = -1;
+        public boolean response_received;
+        public Integer status_code;        // null = no response
+        public String response_body = "";  // at most 65536 characters
+    }
+
+    /** ssti_validation: the probes sent, in order; the arm stops after the first clean evaluation. */
+    public static class SstiObservation {
+        public List<SstiProbeObservation> probes = new java.util.ArrayList<>();
+    }
+
+    /** One SSTI probe: `payload` (nonce + template expression + nonce) set as `parameter`. */
+    public static class SstiProbeObservation {
+        public String parameter;
+        public String payload;
+        public boolean response_received;
+        public boolean evaluated_in_response; // the body carried nonce + product + nonce
+        public boolean payload_in_response;   // the body carried the raw payload
+    }
+
+    /** csrf_validation: the forged request, the no-cookie control and the read-back; -1 = not sent. */
+    public static class CsrfObservation {
+        public String method;
+        public String content_type;
+        public boolean cookie_auth_present;
+        public List<String> token_carriers = new java.util.ArrayList<>();
+        public List<String> removed_headers = new java.util.ArrayList<>();
+        public List<String> cross_site_headers = new java.util.ArrayList<>();
+        public List<String> set_cookies = new java.util.ArrayList<>();
+        public int original_status = -1;
+        public int text_plain_status = -1;
+        public int forged_status = -1;
+        public int anonymous_status = -1;
+        public String marked_field;
+        public CsrfReadBackObservation read_back;
+        public String read_back_note = "";
+    }
+
+    /** The page showing the state, read before the forged request and twice after. */
+    public static class CsrfReadBackObservation {
+        public String target;
+        public String field;
+        public int before_status = -1;
+        public boolean before_has_marker;
+        public int after_status = -1;
+        public boolean after_has_marker;
+        public int again_status = -1;
+        public boolean again_has_marker;
+
+    /** open_redirect_validation: one off-origin URL probe of `parameter`, redirects not followed. */
+    public static class OpenRedirectObservation {
+        public String parameter;
+        public String injected_url;
+        public boolean response_received;
+        public Integer status_code; // null = no response
+        public String location;     // null = absent
     }
 
     /** header_injection_validation: one CRLF probe of `parameter` with a marker header. */

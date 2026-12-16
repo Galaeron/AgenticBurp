@@ -267,6 +267,18 @@ class PlaneDispatchRouteTests(unittest.TestCase):
         block = java.split("PLANE_REFUSALS = java.util.Map.ofEntries(", 1)[1].split(");", 1)[0]
         self.assertEqual(set(re.findall(r'Map\.entry\("([a-z_]+)"', block)), set(store.PLANE_REFUSAL_REASONS))
 
+    def test_the_burp_dispatch_test_expects_every_refusal_and_its_status(self):
+        # HarnessClientDispatchTest asserts its STATUS table equals the client's
+        # list; this keeps that table in step with the server without a JDK.
+        import re
+        from pathlib import Path
+        java = (Path(store.__file__).resolve().parent.parent / "burp-extension" / "src" / "test" / "java"
+                / "com" / "harness" / "llm" / "HarnessClientDispatchTest.java").read_text(encoding="utf-8")
+        block = java.split("STATUS = java.util.Map.ofEntries(", 1)[1].split(");", 1)[0]
+        expected = {code: status for code, (status, _) in self.server._PLANE_REFUSALS.items()}
+        self.assertEqual({c: int(s) for c, s in re.findall(r'Map\.entry\("([a-z_]+)", (\d+)\)', block)},
+                         expected)
+
     def test_the_internal_writer_keeps_its_messages(self):
         ok, reason = store.persist_validation_submission(ValidationSubmission(
             plan_id="plane-plan-1", status="rejected", executor="burp:sql_injection_validation",

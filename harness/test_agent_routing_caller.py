@@ -142,7 +142,8 @@ class RoutingIdentityTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(routed.vulnerability_class, "sqli")
             self.assertEqual((routed.finding_id, routed.parameter_name, routed.principal_id),
                              ("original-id", "id", "principal"))
-            self.assertTrue(all(item[2] is context for item in observed))
+            # Each leg ran on its case's view of the run (item 4: case passed explicitly).
+            self.assertTrue(all(item[2].run is context for item in observed))
             self.assertIsNone(original_leg.run_context)
             self.assertIsNone(fallback_leg.run_context)
             self.assertTrue(finding.confirmed)
@@ -235,7 +236,8 @@ class AgentForwardingMutationTests(unittest.TestCase):
         import harness.orchestrator_confirm as confirmation
         source = textwrap.dedent(inspect.getsource(ConfirmMixin._validate_findings))
         mutations = [
-            ("finding, exchange, agent=report.agent)", "finding, exchange)"),
+            ("finding, exchange, agent=report.agent, run_context=run_context)",
+             "finding, exchange, run_context=run_context)"),
             ("self._maybe_replay(validator, routed, exchange)",
              "self._maybe_replay(validator, finding, exchange)"),
             ("validator.plan(routed, exchange)", "validator.plan(finding, exchange)"),

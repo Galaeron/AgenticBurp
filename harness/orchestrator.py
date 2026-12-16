@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import uuid
 
-from harness import config_schema, fast_path, run_inference, store
+from harness import config_schema, fast_path, store
 from harness.agent_manager import AgentManager
 from harness.analysis_pipeline import AnalysisPipeline
 from harness.coordinator import Coordinator
@@ -118,8 +118,9 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
     
     @property
     def effort_budget(self):
-        view = run_inference.current(self)
-        return view.budget if view is not None else self._aggregate_effort_budget
+        # The aggregate operator budget. A run reads its own view through
+        # run_inference.bind(self, run_context), passed down analyze()'s chain.
+        return self._aggregate_effort_budget
 
     @effort_budget.setter
     def effort_budget(self, value):
@@ -127,8 +128,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
 
     @property
     def analysis_pipeline(self):
-        view = run_inference.current(self)
-        return view.pipeline if view is not None else self._analysis_pipeline_template
+        return self._analysis_pipeline_template
 
     @analysis_pipeline.setter
     def analysis_pipeline(self, value):
@@ -460,7 +460,8 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
             if not configured and not engagement_owners and self_observed is None \
                     and not getattr(self, "_managed_ownership", False):
                 return self.validator_registry.ownership  # preserve explicitly injected ledgers
-            identities = identity_headers.identities_for_host(urlsplit(url).hostname or "")
+            identities = identity_headers.identities_for_host(
+                urlsplit(url).hostname or "", lease=identity_headers.lease_of(run_context))
             if run_context is not None:
                 identities += [{"name": session.principal_id} for session in run_context.sessions.identities()]
             ledger = load_ownership(self.config, url, identities, engagement_owners=engagement_owners)

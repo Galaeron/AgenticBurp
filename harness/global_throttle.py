@@ -35,8 +35,6 @@ manifest copies, with who set it ("config", "settings", ...).
 from __future__ import annotations
 import asyncio
 import collections
-import contextlib
-import contextvars
 import math
 import threading
 import time
@@ -52,20 +50,13 @@ BURST_CAPABILITIES = frozenset({"race_condition_validator",
 _MAX_CHANGES = 200      # throttle change events kept for run manifests
 _MAX_ORIGINS = 1024     # origin buckets kept before idle (full) ones are pruned
 
-# Sends inside `unpaced()` skip the origin bucket (the leg self-test's disposable
-# loopback fixture). Context-local, so a concurrent real run is never affected.
-_UNPACED: "contextvars.ContextVar[bool]" = contextvars.ContextVar(
-    "global_throttle_unpaced", default=False)
 
 
-@contextlib.contextmanager
-def unpaced():
-    """Exempt sends made in this context (and tasks it starts) from origin pacing."""
-    token = _UNPACED.set(True)
-    try:
-        yield
-    finally:
-        _UNPACED.reset(token)
+def pacing_exempt(run) -> bool:
+    """True for a run marked `pacing_exempt` (the leg self-test's run against its
+    disposable loopback fixture): its sends skip the shared rate and the origin
+    buckets. A flag on that run only, so a concurrent real run is always paced."""
+    return bool(getattr(run, "pacing_exempt", False))
 
 
 @dataclass
@@ -165,11 +156,11 @@ class GlobalRequestThrottle:
     async def acquire_origin(self, origin: str, *, capability: str = "") -> float:
         """ARC-3: take one send slot from `origin`'s process-wide bucket, waiting
         until it accrues; returns the seconds waited. No-op while the throttle is
-        off, for an empty origin, or inside `unpaced()`. A BURST_CAPABILITIES send
+        off or for an empty origin. A BURST_CAPABILITIES send
         is charged without waiting. The slot is reserved under a threading lock
         (tokens may go negative: each waiter's turn is fixed when it arrives), and
         the wait happens outside it, so concurrent jobs on any loop share one pace."""
-        if self._rate <= 0.0 or not origin or _UNPACED.get():
+        if self._rate <= 0.0 or not origin:
             return 0.0
         charge_only = capability in BURST_CAPABILITIES
         with self._origin_lock:
@@ -235,8 +226,11 @@ class GlobalRequestThrottle:
 throttle = GlobalRequestThrottle()
 
 
-async def acquire() -> None:
-    """Module-level convenience: `await global_throttle.acquire()`."""
+async def acquire(run=None) -> None:
+    """Module-level convenience: `await global_throttle.acquire(run)`. A validator
+    passes its run, so a pacing-exempt run (see `pacing_exempt`) is not paced."""
+    if pacing_exempt(run):
+        return
     await throttle.acquire()
 
 

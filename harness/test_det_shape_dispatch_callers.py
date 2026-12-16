@@ -24,7 +24,7 @@ from harness import store
 from harness.models import HttpExchange
 from harness.orchestrator_chain_support import _ConfirmationCache
 from harness.role_crawl import RoleSession
-from harness.run_context import current_case_ref
+from harness.run_context import case_ref_of
 from harness.test_engagement_transport_callers import _EngagementCallerBase
 from harness.validators.base import ValidationResult
 from harness.chain_stage_patch import chain_patch
@@ -145,7 +145,7 @@ class ConfirmationCacheWiringCallerTests(_EngagementCallerBase, unittest.TestCas
                 built.append(self)
 
         async def confirmed_leg(validator, finding, exchange, *args, **kwargs):
-            legs.append((validator, finding, exchange, current_case_ref()))
+            legs.append((validator, finding, exchange, case_ref_of(validator.run_context)))
             return ValidationResult("jwt_forge", "confirmed", "jwt", confidence=0.9,
                                     summary="stub").with_artifacts(
                 baseline="art-b", attack="art-a", controls=["art-c"])

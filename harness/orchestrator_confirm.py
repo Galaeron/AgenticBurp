@@ -386,7 +386,7 @@ class ConfirmMixin:
 
     def _coverage_case(self, *, identity: str, check, exchange, case_key=None, run_context=None):
         """The case a coverage-driven leg runs for, built before its sends so the
-        leg's exchanges are recorded under it (case_scope)."""
+        leg's exchanges are recorded under it (bind_case)."""
         _template_id = evidence._short(
             (exchange.method or "").upper(), exchange.url or "", exchange.request_body or "")
         from harness.categories import canonicalize as _canon
@@ -489,14 +489,6 @@ class ConfirmMixin:
     # single successful observation can confirm one of these active legs; a
     # flaky one-shot confirmation would not reproduce, inflating precision.
     _CONFIRM_REPLAY_SCOPE = frozenset({"ssrf", "ssti", "command_injection"})
-
-    @staticmethod
-    async def _in_case(case, job):
-        """Run one validator job inside its case's scope, so every send it makes
-        is a case-bound exchange artifact its result can name."""
-        from harness.run_context import case_scope
-        with case_scope(case.case_id):
-            return await job
 
     async def _maybe_replay(self, validator, finding, exchange):
         """ER-4: optional determinism gate wrapping validator.validate().
@@ -722,11 +714,12 @@ class ConfirmMixin:
                 finding_ref=finding_ref,
             )
 
+        from harness.run_context import bind_case
         for report_index, report in enumerate(reports):
             for finding_index, finding in enumerate(report.findings):
                 case = _case_for(finding, report, report_index, finding_index)
                 validators = self.validator_registry.for_finding(
-                    finding, exchange, agent=report.agent)
+                    finding, exchange, agent=report.agent, run_context=run_context)
                 if only_validators is not None:
                     validators = [v for v in validators
                                   if getattr(v, "name", "") in only_validators]
@@ -756,6 +749,9 @@ class ConfirmMixin:
                     except Exception:  # boundary: evidence-ledger bookkeeping; never changes the verdict
                         pass
                 for validator in validators:
+                    # The job's own copy sends under its case, so every send it makes
+                    # is a case-bound exchange artifact its result can name.
+                    validator = bind_case(validator, case.case_id)
                     # Applicability must survive validators' plan/validate rechecks.
                     # Prefer the original label per validator; route only a private
                     # copy, retaining the original evidence and case coordinates.
@@ -776,7 +772,7 @@ class ConfirmMixin:
                         work = registry.run(
                             validator, routed, exchange, case_ref=case.case_id,
                             call=functools.partial(self._maybe_replay, validator, routed, exchange))
-                    jobs.append(self._in_case(case, work))
+                    jobs.append(work)
                     plan = validator.plan(routed, exchange)
                     if plan is not None and routed is not finding:
                         plan = plan.model_copy(update={"finding_class": finding.vulnerability_class})

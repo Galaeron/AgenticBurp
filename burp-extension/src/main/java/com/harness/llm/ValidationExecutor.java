@@ -10,11 +10,10 @@ import burp.api.montoya.http.message.HttpHeader;
 import burp.api.montoya.http.message.params.HttpParameter;
 import burp.api.montoya.http.message.params.HttpParameterType;
 import burp.api.montoya.http.message.requests.HttpRequest;
-import com.harness.llm.logic.CommandInjectionTimingLogic;
+import com.harness.llm.logic.CommandInjectionSleeps;
 import com.harness.llm.logic.CorsMisconfigLogic;
-import com.harness.llm.logic.CsrfLogic;
+import com.harness.llm.logic.CsrfForgery;
 import com.harness.llm.logic.DeserializationFormatLogic;
-import com.harness.llm.logic.NoSqlInjectionLogic;
 import com.harness.llm.logic.OAuthFlowLogic;
 import com.harness.llm.logic.RequestSmugglingLogic;
 import com.harness.llm.logic.SqlInjectionLogic;
@@ -27,13 +26,11 @@ import com.harness.llm.logic.IdentityCompareLogic;
 import com.harness.llm.logic.IdentityLabelResolver;
 import com.harness.llm.logic.JwtForgeryLogic;
 import com.harness.llm.logic.MassAssignmentLogic;
-import com.harness.llm.logic.OpenRedirectLogic;
 import com.harness.llm.logic.PlanePolicy;
 import com.harness.llm.logic.PoolCandidateResolver;
 import com.harness.llm.logic.RaceConditionLogic;
 import com.harness.llm.logic.SessionLifecycleLogic;
 import com.harness.llm.logic.SsrfCallbackLogic;
-import com.harness.llm.logic.SstiPayloadLogic;
 import com.harness.llm.logic.UrlIdentifierDiff;
 import com.harness.llm.logic.WorkflowReplayLogic;
 import com.harness.llm.logic.XssPayloadLogic;
@@ -43,6 +40,14 @@ import com.harness.llm.model.AnalysisModels.ValidationSubmission;
 import com.harness.llm.model.AnalysisModels.CryptoTransportObservation;
 import com.harness.llm.model.AnalysisModels.CspClickjackingObservation;
 import com.harness.llm.model.AnalysisModels.HeaderInjectionObservation;
+import com.harness.llm.model.AnalysisModels.OpenRedirectObservation;
+import com.harness.llm.model.AnalysisModels.CsrfObservation;
+import com.harness.llm.model.AnalysisModels.CsrfReadBackObservation;
+import com.harness.llm.model.AnalysisModels.CommandInjectionObservation;
+import com.harness.llm.model.AnalysisModels.CommandInjectionProbeObservation;
+import com.harness.llm.model.AnalysisModels.NoSqlObservation;
+import com.harness.llm.model.AnalysisModels.SstiObservation;
+import com.harness.llm.model.AnalysisModels.SstiProbeObservation;
 import com.harness.llm.model.AnalysisModels.WebCachePoisoningObservation;
 import com.harness.llm.model.AnalysisModels.InfoDisclosureObservation;
 import com.harness.llm.model.AnalysisModels.ObservationSubmission;
@@ -912,7 +917,7 @@ public final class ValidationExecutor {
     // open_redirect_validation -- reuses SsrfCallbackLogic's URL/redirect
     // -shaped parameter name heuristic (SSRF and open redirect target
     // near-identically-named parameters) rather than duplicating it.
-    // See OpenRedirectLogic.
+    // The harness judges the observation (item 12).
     // ---------------------------------------------------------------
     private static final String OPEN_REDIRECT_PROBE_URL = "https://harness-redirect-probe.example/proof";
 
@@ -930,13 +935,15 @@ public final class ValidationExecutor {
         }
         var rr = send(plan, req.withParameter(HttpParameter.parameter(target.name(), OPEN_REDIRECT_PROBE_URL, target.type())));
         var resp = rr.response();
-        if (resp == null) {
-            statusFor(plan, source, "inconclusive", 0, false, "No response was received for the open redirect probe request.", "");
-            return;
-        }
-        String location = resp.headerValue("Location");
-        OpenRedirectLogic.Evidence ev = OpenRedirectLogic.evaluate(OPEN_REDIRECT_PROBE_URL, resp.statusCode(), location, target.name());
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        OpenRedirectObservation o = new OpenRedirectObservation();
+        o.parameter = target.name();
+        o.injected_url = OPEN_REDIRECT_PROBE_URL;
+        o.response_received = resp != null;
+        o.status_code = resp == null ? null : (int) resp.statusCode();
+        o.location = resp == null ? null : resp.headerValue("Location");
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.open_redirect = o;
+        observe(plan, source, obs);
     }
 
     // ---------------------------------------------------------------
@@ -1178,9 +1185,10 @@ public final class ValidationExecutor {
     }
 
     // nosql_validation -- inject a NoSQL operator value into a candidate
-    // parameter and check for a driver error or an auth/logic flip. See
-    // NoSqlInjectionLogic.
+    // parameter and post the response; the harness looks for a driver error
+    // or an auth/logic flip (item 12).
     private static final String NOSQL_PAYLOAD = "{\"$ne\":null}";
+    private static final int NOSQL_BODY_LIMIT = 65536;
 
     private void nosqlInjection(TestPlan plan, HttpRequestResponse source) {
         HttpRequest req = source.request();
@@ -1195,12 +1203,19 @@ public final class ValidationExecutor {
                     "No non-cookie parameter was available for nosql_validation to inject an operator into.", "");
             return;
         }
-        int baseline = status(source);
         var rr = send(plan, req.withParameter(HttpParameter.parameter(target.name(), NOSQL_PAYLOAD, target.type())));
         var resp = rr.response();
-        String injBody = resp == null ? null : resp.bodyToString();
-        NoSqlInjectionLogic.Evidence ev = NoSqlInjectionLogic.evaluate(baseline, status(rr), injBody);
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        NoSqlObservation o = new NoSqlObservation();
+        o.parameter = target.name();
+        o.payload = NOSQL_PAYLOAD;
+        o.baseline_status = status(source);
+        o.response_received = resp != null;
+        o.status_code = resp == null ? null : (int) resp.statusCode();
+        String body = resp == null ? "" : resp.bodyToString();
+        o.response_body = body.length() > NOSQL_BODY_LIMIT ? body.substring(0, NOSQL_BODY_LIMIT) : body;
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.nosql = o;
+        observe(plan, source, obs);
     }
 
     // oauth_flow_validation -- tamper redirect_uri to an attacker host and check
@@ -1527,7 +1542,7 @@ public final class ValidationExecutor {
     // no header such a page cannot set), a no-cookie control, and reads
     // the state back to see whether the forged request changed it; if
     // no token is found, reports the passive signal without an extra
-    // request. See CsrfLogic for the full scope note (this only
+    // request. See CsrfForgery for the scope note (this only
     // evaluates classic cookie-based session CSRF).
     // ---------------------------------------------------------------
     private static final String CSRF_INVALIDATED_TOKEN = "invalidated-by-harness";
@@ -1548,8 +1563,8 @@ public final class ValidationExecutor {
         List<String> tokenCarriers = new ArrayList<>();
         Set<String> removedHeaders = new LinkedHashSet<>();
         for (HttpHeader h : req.headers()) {
-            if (CsrfLogic.looksLikeCsrfTokenName(h.name())) tokenCarriers.add("header " + h.name());
-            if (!CsrfLogic.isCrossSiteSendableHeader(h.name()) && removedHeaders.add(h.name().toLowerCase(Locale.ROOT))) {
+            if (CsrfForgery.looksLikeCsrfTokenName(h.name())) tokenCarriers.add("header " + h.name());
+            if (!CsrfForgery.isCrossSiteSendableHeader(h.name()) && removedHeaders.add(h.name().toLowerCase(Locale.ROOT))) {
                 forged = forged.withRemovedHeader(h.name());
             }
         }
@@ -1558,7 +1573,7 @@ public final class ValidationExecutor {
         // page's (RV-Q item Q1): a server that checks them refuses the attack.
         boolean capturedFetchMetadata = req.headers().stream()
                 .anyMatch(h -> h.name().toLowerCase(Locale.ROOT).startsWith("sec-fetch-"));
-        Map<String, String> crossSite = CsrfLogic.crossSiteBrowserHeaders(req.url(), capturedFetchMetadata);
+        Map<String, String> crossSite = CsrfForgery.crossSiteBrowserHeaders(req.url(), capturedFetchMetadata);
         List<String> sentAs = new ArrayList<>();
         for (Map.Entry<String, String> h : crossSite.entrySet()) {
             forged = forged.withRemovedHeader(h.getKey());
@@ -1570,28 +1585,34 @@ public final class ValidationExecutor {
         HttpParameter markable = null;
         for (var p : req.parameters()) {
             if (p.type() == HttpParameterType.COOKIE) continue;
-            if (CsrfLogic.looksLikeCsrfTokenName(p.name())) {
+            if (CsrfForgery.looksLikeCsrfTokenName(p.name())) {
                 forged = forged.withParameter(HttpParameter.parameter(p.name(), CSRF_INVALIDATED_TOKEN, p.type()));
                 tokenCarriers.add(p.type().name().toLowerCase(Locale.ROOT) + " parameter " + p.name());
-            } else if (markable == null && CsrfLogic.isMarkableField(p.name(), p.value())) {
+            } else if (markable == null && CsrfForgery.isMarkableField(p.name(), p.value())) {
                 markable = p;
             }
         }
         boolean tokenFound = !tokenCarriers.isEmpty();
         // A form sends only POST with a form enctype; any other request reaches
         // the target from a foreign page only after a CORS preflight (RV-Q item
-        // Q2), so it is at most SUPPORTED -- unless the same body sent as
-        // text/plain, which a no-cors fetch() can send, is accepted.
+        // Q2) -- unless the same body sent as text/plain, which a no-cors
+        // fetch() can send, is accepted. The harness judges which applies.
         String contentType = reqHeader(req, "Content-Type");
-        String preflight = CsrfLogic.preflightReason(req.method(), contentType);
-        boolean textPlainFirst = CsrfLogic.canSendAsTextPlain(req.method(), contentType);
-        String variantNote = null;
-        int originalStatus = status(source);
-        int forgedStatus = -1;
-        int anonymousStatus = -1;
-        CsrfLogic.ReadBack readBack = CsrfLogic.ReadBack.notRun("the forged request was not sent or not answered with a 2xx");
-        if (tokenFound && cookieAuthPresent && !CsrfLogic.isSafeMethod(req.method())
-                && CsrfLogic.isSuccess(originalStatus)) {
+        boolean textPlainFirst = CsrfForgery.canSendAsTextPlain(req.method(), contentType);
+        CsrfObservation o = new CsrfObservation();
+        o.method = req.method();
+        o.content_type = contentType;
+        o.cookie_auth_present = cookieAuthPresent;
+        o.token_carriers = tokenCarriers;
+        o.removed_headers = new ArrayList<>(removedHeaders);
+        o.cross_site_headers = sentAs;
+        o.set_cookies = source.response() == null ? List.of()
+                : source.response().headers().stream().filter(h -> h.name().equalsIgnoreCase("Set-Cookie"))
+                        .map(HttpHeader::value).toList();
+        o.original_status = status(source);
+        o.read_back_note = "the forged request was not sent or not answered with a 2xx";
+        if (tokenFound && cookieAuthPresent && !CsrfForgery.isSafeMethod(req.method())
+                && CsrfForgery.isSuccess(o.original_status)) {
             // A 2xx is not a state change (RV-J residual N1): the forged
             // request appends a unique marker to one submitted field, and the
             // page that shows that state is read once before it and twice after.
@@ -1599,65 +1620,66 @@ public final class ValidationExecutor {
             String readTarget = null;
             HttpRequestResponse before = null;
             if (markable != null) {
-                marker = CsrfLogic.newChangeMarker(java.util.concurrent.ThreadLocalRandom.current());
+                marker = CsrfForgery.newChangeMarker(java.util.concurrent.ThreadLocalRandom.current());
                 forged = forged.withParameter(HttpParameter.parameter(markable.name(), markable.value() + marker, markable.type()));
+                o.marked_field = markable.name();
                 for (String candidate : csrfReadTargets(req)) {
                     before = send(plan, readRequest(req, candidate));
-                    if (CsrfLogic.isSuccess(status(before))) { readTarget = candidate; break; }
+                    if (CsrfForgery.isSuccess(status(before))) { readTarget = candidate; break; }
                 }
             }
             HttpRequest asCaptured = forged;
             if (textPlainFirst) {
-                for (Map.Entry<String, String> h : CsrfLogic.textPlainFetchHeaders(crossSite).entrySet()) {
+                for (Map.Entry<String, String> h : CsrfForgery.textPlainFetchHeaders(crossSite).entrySet()) {
                     forged = forged.withRemovedHeader(h.getKey()).withAddedHeader(h.getKey(), h.getValue());
                 }
             }
-            forgedStatus = status(send(plan, forged));
+            o.forged_status = status(send(plan, forged));
             boolean preflighted = false;
-            if (textPlainFirst && CsrfLogic.isSuccess(forgedStatus)) {
-                preflight = null;
-                variantNote = "the body was sent as text/plain (" + String.join(", ", CsrfLogic.textPlainFetchHeaders(crossSite).values())
-                        + "), as a cross-site no-cors fetch() can send it";
-            } else if (textPlainFirst) {
-                // Refused as text/plain: send it as captured. That can only be
-                // SUPPORTED, so its effect is not read back, which keeps the
-                // probe within six requests.
-                variantNote = "the body sent as text/plain was refused (status " + forgedStatus
-                        + "), so it was sent as captured (Content-Type " + contentType + ")";
-                forged = asCaptured;
-                forgedStatus = status(send(plan, forged));
-                preflighted = true;
+            if (textPlainFirst) {
+                o.text_plain_status = o.forged_status;
+                if (!CsrfForgery.isSuccess(o.forged_status)) {
+                    // Refused as text/plain: send it as captured. That can only be
+                    // SUPPORTED, so its effect is not read back, which keeps the
+                    // probe within six requests.
+                    forged = asCaptured;
+                    o.forged_status = status(send(plan, forged));
+                    preflighted = true;
+                }
             }
-            if (CsrfLogic.isSuccess(forgedStatus)) {
+            if (CsrfForgery.isSuccess(o.forged_status)) {
                 if (preflighted && readTarget != null) {
-                    readBack = CsrfLogic.ReadBack.notRun("only the request as captured, which needs a CORS preflight, succeeded");
+                    o.read_back_note = "only the request as captured, which needs a CORS preflight, succeeded";
                 } else if (readTarget != null) {
                     var after = send(plan, readRequest(req, readTarget));
                     var again = send(plan, readRequest(req, readTarget));
-                    readBack = CsrfLogic.readBack(readTarget, markable.name(), marker,
-                            status(before), responseBody(before), status(after), responseBody(after),
-                            status(again), responseBody(again));
+                    CsrfReadBackObservation rb = new CsrfReadBackObservation();
+                    rb.target = readTarget;
+                    rb.field = markable.name();
+                    rb.before_status = status(before);
+                    rb.before_has_marker = carries(responseBody(before), marker);
+                    rb.after_status = status(after);
+                    rb.after_has_marker = carries(responseBody(after), marker);
+                    rb.again_status = status(again);
+                    rb.again_has_marker = carries(responseBody(again), marker);
+                    o.read_back = rb;
                 } else {
-                    readBack = CsrfLogic.ReadBack.notRun(markable == null
+                    o.read_back_note = markable == null
                             ? "no submitted field could carry a change marker"
-                            : "no page showing the state could be read (tried " + String.join(", ", csrfReadTargets(req)) + ")");
+                            : "no page showing the state could be read (tried " + String.join(", ", csrfReadTargets(req)) + ")";
                 }
                 // Control: the same request without the cookie either. If it
                 // also succeeds, the action is not gated on the session.
-                anonymousStatus = status(send(plan, forged.withRemovedHeader("Cookie")));
+                o.anonymous_status = status(send(plan, forged.withRemovedHeader("Cookie")));
             }
         }
-        CsrfLogic.Evidence ev = CsrfLogic.evaluate(req.method(), cookieAuthPresent, tokenFound,
-                originalStatus, forgedStatus, anonymousStatus, readBack, preflight);
-        String probe = "token carriers: " + (tokenCarriers.isEmpty() ? "none" : String.join(", ", tokenCarriers))
-                + " | removed (a cross-site page cannot send them): "
-                + (removedHeaders.isEmpty() ? "none" : String.join(", ", removedHeaders))
-                + " | sent as a cross-site form from " + crossSite.get("Origin") + ": " + String.join(", ", sentAs)
-                + ", no Referer"
-                + (variantNote == null ? "" : " | " + variantNote)
-                + (markable == null ? "" : " | change marker appended to field '" + markable.name() + "'");
-        String detail = ev.detail() == null || ev.detail().isEmpty() ? probe : ev.detail() + " | " + probe;
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), detail);
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.csrf = o;
+        observe(plan, source, obs);
+    }
+
+    private static boolean carries(String body, String marker) {
+        return body != null && marker != null && !marker.isEmpty() && body.contains(marker);
     }
 
     /**
@@ -1675,10 +1697,19 @@ public final class ValidationExecutor {
     }
 
     // ---------------------------------------------------------------
-    // ssti_validation -- mirrors reflection()'s (XSS) candidate/payload
-    // iteration exactly: all non-cookie parameters, cycling payloads
-    // until CONFIRMED or exhausted. See SstiPayloadLogic.
+    // ssti_validation -- every non-cookie parameter, one probe per template
+    // syntax: a per-probe nonce around 89*97, so an engine that evaluates it
+    // writes nonce + 8633 + nonce, which ordinary content never carries. The
+    // syntaxes match harness/validators/ssti_validator.py. The arm stops at
+    // the first response showing that marker without the raw payload; the
+    // harness judges the probes (item 12).
     // ---------------------------------------------------------------
+    private static final String SSTI_EXPR = "89*97";
+    private static final String SSTI_PRODUCT = "8633";
+    private static final List<String> SSTI_SYNTAXES = List.of(
+            "{{%s}}", "${%s}", "#{%s}", "${{%s}}", "<%%= %s %%>", "{%s}");
+    private static final java.security.SecureRandom SSTI_NONCES = new java.security.SecureRandom();
+
     private void sstiValidation(TestPlan plan, HttpRequestResponse source) {
         HttpRequest req = source.request();
         List<HttpParameter> targets = new ArrayList<>();
@@ -1692,40 +1723,27 @@ public final class ValidationExecutor {
             return;
         }
 
-        String baselineBody = source.response() == null ? null : source.response().bodyToString();
-        SstiPayloadLogic.Verdict best = SstiPayloadLogic.Verdict.REJECTED;
-        String bestDetail = "";
-        HttpParameter bestParam = null;
-
+        SstiObservation o = new SstiObservation();
         outer:
         for (HttpParameter param : targets) {
-            List<String> tried = new ArrayList<>();
-            SstiPayloadLogic.Payload payload;
-            while ((payload = SstiPayloadLogic.nextPayload(tried)) != null) {
-                tried.add(payload.template());
-                var rr = send(plan, req.withParameter(HttpParameter.parameter(param.name(), payload.template(), param.type())));
-                String mutatedBody = rr.response() == null ? null : rr.response().bodyToString();
-                SstiPayloadLogic.Evidence ev = SstiPayloadLogic.classify(payload, baselineBody, mutatedBody);
-                if (ev.verdict() == SstiPayloadLogic.Verdict.CONFIRMED) {
-                    best = ev.verdict(); bestParam = param; bestDetail = "param=" + param.name() + " | " + ev.detail();
-                    break outer;
-                }
-                if (ev.verdict() == SstiPayloadLogic.Verdict.SUPPORTED && best != SstiPayloadLogic.Verdict.SUPPORTED) {
-                    best = ev.verdict(); bestParam = param; bestDetail = "param=" + param.name() + " | " + ev.detail();
-                }
+            for (String syntax : SSTI_SYNTAXES) {
+                String nonce = String.format("%06x", SSTI_NONCES.nextInt(0x1000000));
+                String payload = nonce + String.format(syntax, SSTI_EXPR) + nonce;
+                var rr = send(plan, req.withParameter(HttpParameter.parameter(param.name(), payload, param.type())));
+                String body = rr.response() == null ? null : rr.response().bodyToString();
+                SstiProbeObservation probe = new SstiProbeObservation();
+                probe.parameter = param.name();
+                probe.payload = payload;
+                probe.response_received = body != null;
+                probe.evaluated_in_response = body != null && body.contains(nonce + SSTI_PRODUCT + nonce);
+                probe.payload_in_response = body != null && body.contains(payload);
+                o.probes.add(probe);
+                if (probe.evaluated_in_response && !probe.payload_in_response) break outer;
             }
         }
-
-        switch (best) {
-            case CONFIRMED -> statusFor(plan, source, "confirmed", 0.88, true,
-                    "A template expression was evaluated server-side for parameter '" + bestParam.name() + "'.", bestDetail);
-            case SUPPORTED -> statusFor(plan, source, "supported", 0.5, false,
-                    "A partial SSTI signal was observed for parameter '" + bestParam.name()
-                            + "' across " + SstiPayloadLogic.PAYLOADS.size() + " engine payloads tried -- not confirmed.", bestDetail);
-            default -> statusFor(plan, source, "rejected", 0.72, false,
-                    "No template evaluation was observed for any of " + SstiPayloadLogic.PAYLOADS.size()
-                            + " engine payloads across " + targets.size() + " parameter(s).", "");
-        }
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.ssti = o;
+        observe(plan, source, obs);
     }
 
     // ---------------------------------------------------------------
@@ -1741,16 +1759,16 @@ public final class ValidationExecutor {
     }
 
     // ---------------------------------------------------------------
-    // command_injection_validation -- differential timing probe. See
-    // CommandInjectionTimingLogic for why two different injected delays
-    // are compared against each other rather than one delay against a
-    // noisy baseline. Deliberately bounded to ONE candidate parameter
-    // and 2 payload templates (unlike reflection()/sstiValidation(),
-    // which try every parameter and payload) -- each attempt here costs
-    // several real seconds of wall-clock wait time (SHORT_SECONDS +
-    // LONG_SECONDS of actual sleep, if the injection works), so the
-    // same "try everything" approach that's cheap for XSS/SSTI would
-    // make an analyst wait a genuinely long time for one click.
+    // command_injection_validation -- differential timing probe. Each sleep
+    // payload is sent asking for two different delays; the harness compares
+    // them with each other rather than one delay against a noisy baseline
+    // (item 12: see CommandInjectionSleeps). Deliberately bounded to ONE
+    // candidate parameter and 2 payload templates (unlike reflection()/
+    // sstiValidation(), which try every parameter and payload) -- each
+    // attempt costs several real seconds of wall-clock wait time
+    // (SHORT_SECONDS + LONG_SECONDS of actual sleep, if the injection works),
+    // so "try everything" would make an analyst wait a genuinely long time
+    // for one click.
     // ---------------------------------------------------------------
     private static final int COMMAND_INJECTION_MAX_PAYLOADS = 2;
 
@@ -1768,49 +1786,36 @@ public final class ValidationExecutor {
         }
         HttpParameter target = targets.get(0);
 
+        CommandInjectionObservation o = new CommandInjectionObservation();
+        o.parameter = target.name();
+        o.short_seconds = CommandInjectionSleeps.SHORT_SECONDS;
+        o.long_seconds = CommandInjectionSleeps.LONG_SECONDS;
         long baselineStart = System.nanoTime();
-        send(plan, req);
-        long baselineMs = (System.nanoTime() - baselineStart) / 1_000_000;
+        var baseline = send(plan, req);
+        o.baseline_ms = (System.nanoTime() - baselineStart) / 1_000_000;
+        o.baseline_received = baseline != null && baseline.response() != null;
 
-        CommandInjectionTimingLogic.Verdict best = CommandInjectionTimingLogic.Verdict.REJECTED;
-        String bestDetail = "";
-        int attempts = 0;
-        for (CommandInjectionTimingLogic.Payload payload : CommandInjectionTimingLogic.PAYLOADS) {
-            if (attempts >= COMMAND_INJECTION_MAX_PAYLOADS) break;
-            attempts++;
+        for (CommandInjectionSleeps.Payload payload : CommandInjectionSleeps.PAYLOADS) {
+            if (o.probes.size() >= COMMAND_INJECTION_MAX_PAYLOADS) break;
+            CommandInjectionProbeObservation probe = new CommandInjectionProbeObservation();
+            probe.template = payload.template();
 
-            String shortPayload = payload.render(CommandInjectionTimingLogic.SHORT_SECONDS);
+            String shortPayload = payload.render(CommandInjectionSleeps.SHORT_SECONDS);
             long shortStart = System.nanoTime();
-            send(plan, req.withParameter(HttpParameter.parameter(target.name(), shortPayload, target.type())));
-            long shortMs = (System.nanoTime() - shortStart) / 1_000_000;
+            var shortRr = send(plan, req.withParameter(HttpParameter.parameter(target.name(), shortPayload, target.type())));
+            probe.short_ms = (System.nanoTime() - shortStart) / 1_000_000;
+            probe.short_received = shortRr != null && shortRr.response() != null;
 
-            String longPayload = payload.render(CommandInjectionTimingLogic.LONG_SECONDS);
+            String longPayload = payload.render(CommandInjectionSleeps.LONG_SECONDS);
             long longStart = System.nanoTime();
-            send(plan, req.withParameter(HttpParameter.parameter(target.name(), longPayload, target.type())));
-            long longMs = (System.nanoTime() - longStart) / 1_000_000;
-
-            CommandInjectionTimingLogic.Evidence ev = CommandInjectionTimingLogic.evaluate(payload, baselineMs, shortMs, longMs);
-            if (ev.verdict() == CommandInjectionTimingLogic.Verdict.CONFIRMED) {
-                statusFor(plan, source, "confirmed", ev.confidence(), true,
-                        "Command injection timing signal for parameter '" + target.name() + "'.",
-                        "param=" + target.name() + " | " + ev.detail());
-                return;
-            }
-            if (ev.verdict() == CommandInjectionTimingLogic.Verdict.SUPPORTED && best != CommandInjectionTimingLogic.Verdict.SUPPORTED) {
-                best = ev.verdict();
-                bestDetail = "param=" + target.name() + " | " + ev.detail();
-            }
+            var longRr = send(plan, req.withParameter(HttpParameter.parameter(target.name(), longPayload, target.type())));
+            probe.long_ms = (System.nanoTime() - longStart) / 1_000_000;
+            probe.long_received = longRr != null && longRr.response() != null;
+            o.probes.add(probe);
         }
-
-        if (best == CommandInjectionTimingLogic.Verdict.SUPPORTED) {
-            statusFor(plan, source, "supported", 0.4, false,
-                    "Partial timing signal for parameter '" + target.name() + "' across " + attempts
-                            + " payload(s) tried -- not confirmed.", bestDetail);
-        } else {
-            statusFor(plan, source, "rejected", 0.7, false,
-                    "No timing evidence of command injection for parameter '" + target.name() + "' across "
-                            + attempts + " payload(s) tried.", "");
-        }
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.command_injection = o;
+        observe(plan, source, obs);
     }
 
     // ---------------------------------------------------------------

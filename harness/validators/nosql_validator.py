@@ -78,6 +78,33 @@ _ADMIN_READBACK = re.compile(
     r"(?:username|account|user)[^\n]{0,80}\badmin[a-z0-9_-]*\b)", re.I)
 
 
+# Ported from the Burp plane's NoSqlInjectionLogic (review item 12): text a NoSQL
+# engine or driver emits when an operator value reaches it unsanitised.
+NOSQL_ERROR_SIGNATURES = ("mongoerror", "bson", "$where", "unexpected token", "castfromstring",
+                          "com.mongodb", "e11000", "unknown operator", "couchdb", "n1ql", "cassandra")
+
+
+def nosql_error_signature(body: str | None) -> str:
+    """The first NoSQL engine/driver error signature in `body`, or ""."""
+    low = (body or "").lower()
+    return next((sig for sig in NOSQL_ERROR_SIGNATURES if sig in low), "")
+
+
+def judge_operator_probe(baseline_status: int, injected_status: int | None, body: str | None) -> tuple[str, str]:
+    """One operator-injection probe ({"$ne": null} in one parameter), pure: the
+    Burp plane's judge. ("no_response", ""), ("error", signature) when the
+    response carries a NoSQL error signature, ("flip", "") when a request the
+    baseline denied (401/403/404) succeeded (2xx), else ("rejected", "")."""
+    if injected_status is None or injected_status < 0:
+        return "no_response", ""
+    signature = nosql_error_signature(body)
+    if signature:
+        return "error", signature
+    if baseline_status in (401, 403, 404) and 200 <= injected_status < 300:
+        return "flip", ""
+    return "rejected", ""
+
+
 def _credential_names(body: str) -> tuple[str, str]:
     raw = (body or "").strip()
     if raw.startswith("{"):
@@ -298,7 +325,7 @@ class NosqlValidator(Validator):
         ctx.sessions.register(sid, sid, allowed_origins=[exchange.url],
                               role="anonymous", name="nosql pre-auth", ephemeral=True)
         transport = ctx.target_transport()
-        await global_throttle.acquire()
+        await global_throttle.acquire(self.run_context)
         page = await transport.send(
             "GET", exchange.url, capability=self.name, session_ref=sid,
             max_redirects=2)
@@ -330,7 +357,7 @@ class NosqlValidator(Validator):
                            (f"{pass_name}[$ne]", "harness-impossible-password")))
             body = urlencode(values)
             content_type = "application/x-www-form-urlencoded"
-        await global_throttle.acquire()
+        await global_throttle.acquire(self.run_context)
         return await transport.send(
             (form.method or "POST").upper(), urljoin(page.final_url or exchange.url, form.action),
             capability=self.name, session_ref=sid,
@@ -385,7 +412,7 @@ class NosqlValidator(Validator):
             return await send_raw(*built)
 
         async def send_raw(url, body):
-            await global_throttle.acquire()
+            await global_throttle.acquire(self.run_context)
             out = await ctx.target_transport().execute(
                 TypedRequest(method, url, headers=headers, body=body or None),
                 capability=self.name, session_ref=session_ref,

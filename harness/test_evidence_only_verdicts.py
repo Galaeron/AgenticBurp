@@ -312,7 +312,7 @@ class ObservedPersistenceTests(_Caller):
             confirming = copy.copy(validator)
             confirming.__class__ = type("Forced" + type(validator).__name__,
                                         (type(validator),), {"validate": forced})
-            with patch.object(registry, "for_finding", lambda f, e, agent=None: [confirming]):
+            with patch.object(registry, "for_finding", lambda f, e, agent=None, run_context=None: [confirming]):
                 async def go():
                     async with RunContext.create(allowed_hosts=[HOST], max_requests=50,
                                                  gate_config={"active_enabled": True}) as run:

@@ -218,7 +218,8 @@ class FileUploadValidator(Validator):
 
         try:
             found = await fetch_source_form(client, self._source_page_candidates(exchange),
-                                            headers, select, failures=failures)
+                                            headers, select, failures=failures,
+                                            run=self.run_context)
         except SafetyGateBlocked as e:
             if failures is None:
                 raise
@@ -287,7 +288,7 @@ class FileUploadValidator(Validator):
         form_accept = ""
 
         try:
-            await global_throttle.acquire()
+            await global_throttle.acquire(self.run_context)
             # Every send through the run's executor (its gate, scope, budget,
             # cancellation and change log), as verb_tamper's _request.
             client_cm = GatedAsyncClient(run.gate, self.name, run_context=run,
@@ -316,7 +317,7 @@ class FileUploadValidator(Validator):
                                             data=extra_fields or None, files=files_data)
 
                 async def upload(name: str, data: bytes, mime: str):
-                    await global_throttle.acquire()
+                    await global_throttle.acquire(self.run_context)
                     return await client.request(
                         method, url, headers=read_headers or None, data=extra_fields or None,
                         files={file_field: (name, io.BytesIO(data), mime)})
@@ -397,7 +398,7 @@ class FileUploadValidator(Validator):
         refused, errors, answered = "", [], 0
         for cand in ordered:
             try:
-                await global_throttle.acquire()
+                await global_throttle.acquire(self.run_context)
                 r = await client.request("GET", cand, headers=headers or None)
             except SafetyGateBlocked as e:
                 # Nothing more can send once the gate refuses (budget, scope).
@@ -530,7 +531,7 @@ class FileUploadValidator(Validator):
 
     async def _read_text(self, client, url: str, headers: dict) -> str | None:
         try:
-            await global_throttle.acquire()
+            await global_throttle.acquire(self.run_context)
             r = await client.request("GET", url, headers=headers or None)
         except (SafetyGateBlocked, httpx.HTTPError):
             return None

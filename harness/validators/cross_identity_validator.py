@@ -918,10 +918,11 @@ class CrossIdentityValidator(Validator):
                    {"host", "content-length", "if-match", "if-none-match"}}
         headers["Content-Type"] = "application/json"
 
-        async def send(verb, ident, body=None, cleanup=False):
+        async def send(verb, ident, body=None, cleanup=False, restore_ref=""):
             return await run.executor().execute(
                 TypedRequest(verb, exchange.url, headers=headers,
-                             body=json.dumps(body) if body is not None else None),
+                             body=json.dumps(body) if body is not None else None,
+                             restore_ref=restore_ref),
                 capability=self.name, session_ref=ident["session_ref"],
                 case_ref=case_ref, allow_cancelled_cleanup=cleanup)
 
@@ -1031,9 +1032,8 @@ class CrossIdentityValidator(Validator):
                     need = True   # the attack may have committed; undo it
             if not need:
                 return None, check, False
-            from harness import run_handoff
-            with run_handoff.restore_scope(f"{case_ref}:cross_identity_restore"):
-                undo = await send(restore_method, owner, restore_body, cleanup=True)
+            undo = await send(restore_method, owner, restore_body, cleanup=True,
+                              restore_ref=f"{case_ref}:cross_identity_restore")
             check = await send("GET", owner, cleanup=True)
             return undo, check, True
 

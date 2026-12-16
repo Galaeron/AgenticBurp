@@ -301,7 +301,7 @@ class DomXssValidator(Validator):
             if not self._host_allowed(route_candidates.origin_of(url)):
                 errors.append(f"{url[:120]}: out of scope")
                 continue
-            await global_throttle.acquire()
+            await global_throttle.acquire(self.run_context)
             try:
                 # R25: drive the browser AS the captured identity, not anonymously.
                 obs = await driver.visit(url, wait_ms=self.wait_ms,

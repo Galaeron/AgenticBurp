@@ -239,7 +239,7 @@ class StoredXssValidator(Validator):
         """One throttled send, recorded in `attempts` as ("ok" | "blocked" |
         "error", description). Returns the response, or None when it got none.
         A gate or run refusal is recorded and re-raised: it refuses the rest too."""
-        await global_throttle.acquire()
+        await global_throttle.acquire(self.run_context)
         try:
             resp = await client.request(method, url, **kwargs)
         except SafetyGateBlocked as e:
@@ -442,7 +442,7 @@ class StoredXssValidator(Validator):
                                         follow_redirects=False, verify=False) as client:
                 found = await fetch_source_form(_Recorded(client, attempts, "source page GET"),
                                                 self._source_page_candidates(exchange),
-                                                read_headers, select)
+                                                read_headers, select, run=self.run_context)
                 if found is None:
                     return None  # no discoverable source form -> caller falls back
                 fresh, source_url = found.form, found.source_url

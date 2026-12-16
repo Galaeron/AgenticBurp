@@ -84,11 +84,27 @@ def _destination_host(location: str, request_url: str) -> str:
         return ""
 
 
+def judge_redirect_response(status: int | None, location: str, request_url: str,
+                            sentinel_host: str = _SENTINEL_HOST) -> str:
+    """One probe's outcome, pure (the local validator and the Burp plane judge it
+    alike): "confirmed" for a real redirect whose parsed destination host is the
+    sentinel; "no_location" for a redirect status without a Location (nothing to
+    judge); "candidate" when the sentinel only reached the Location (a non-redirect
+    status, or a destination on the target's own origin); else "rejected"."""
+    location = location or ""
+    is_redirect = status in _REDIRECT_STATUSES
+    if not location.strip():
+        return "no_location" if is_redirect else "rejected"
+    if is_redirect and _destination_host(location, request_url) == sentinel_host.lower():
+        return "confirmed"
+    return "candidate" if sentinel_host.lower() in location.lower() else "rejected"
+
+
 def _redirects_to_sentinel(resp, request_url: str) -> bool:
     """True when this response is a real redirect whose parsed destination host is
     the sentinel: the attack's own test, applied to the proof control."""
-    return (resp.status_code in _REDIRECT_STATUSES
-            and _destination_host(resp.headers.get("location", ""), request_url) == _SENTINEL_HOST)
+    return judge_redirect_response(resp.status_code, resp.headers.get("location", ""),
+                                   request_url) == "confirmed"
 
 
 def _location_of(headers) -> str:
@@ -225,7 +241,7 @@ class OpenRedirectValidator(Validator):
         if self.run_context is None:
             return None
         try:
-            await global_throttle.acquire()
+            await global_throttle.acquire(self.run_context)
             async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 return await client.request(method, url, headers=headers or None, content=body or None)
@@ -266,7 +282,7 @@ class OpenRedirectValidator(Validator):
                 sends += 1
                 bypass_tried += 1 if shape else 0
                 try:
-                    await global_throttle.acquire()
+                    await global_throttle.acquire(self.run_context)
                     async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
                                                 follow_redirects=False, verify=False) as client:
                         resp = await client.request(method, url, headers=headers or None, content=body or None)
@@ -287,7 +303,8 @@ class OpenRedirectValidator(Validator):
                 # sentinel. A relative Location that merely contains the sentinel in
                 # its path, or a Location on a non-redirect status, stays a candidate.
                 is_redirect = resp.status_code in _REDIRECT_STATUSES
-                if is_redirect and _destination_host(location, url) == _SENTINEL_HOST:
+                outcome = judge_redirect_response(resp.status_code, location, url)
+                if outcome == "confirmed":
                     # Proof exchanges: the original request replayed (baseline) and
                     # the same parameter set to an on-origin path (control).
                     baseline = await self._proof_send(method, exchange.url, headers,
@@ -310,7 +327,7 @@ class OpenRedirectValidator(Validator):
                                  f"{_SENTINEL_HOST!r} (Location: {location}).{bypass}",
                         tested_parameters=tested,
                     ).with_artifacts(baseline=baseline, attack=resp, controls=[control])
-                if not candidate and _SENTINEL_HOST in location.lower():
+                if not candidate and outcome == "candidate":
                     why = ("it stays on the target's own origin" if is_redirect
                            else f"HTTP {resp.status_code} is not a redirect status")
                     candidate = (f"Set {loc} param {param!r} to `{payload}`; the response carried "

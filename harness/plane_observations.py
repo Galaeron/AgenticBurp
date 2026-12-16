@@ -73,6 +73,98 @@ class HeaderInjectionObservation(BaseModel):
     response_marker_value: Optional[str] = None
 
 
+class OpenRedirectObservation(BaseModel):
+    """open_redirect_validation: one probe that set `parameter` to `injected_url`
+    (an off-origin URL), sent without following redirects."""
+    parameter: str = Field(default="", max_length=200)
+    injected_url: str = Field(default="", max_length=2048)
+    response_received: bool = False
+    status_code: Optional[int] = None
+    location: Optional[str] = Field(default=None, max_length=8192)
+
+
+class CsrfReadBackObservation(BaseModel):
+    """The page showing the state, read before the forged request and twice after;
+    *_has_marker: whether that read's body carried the change marker."""
+    target: str = Field(default="", max_length=2048)
+    field: str = Field(default="", max_length=200)
+    before_status: int = -1
+    before_has_marker: bool = False
+    after_status: int = -1
+    after_has_marker: bool = False
+    again_status: int = -1
+    again_has_marker: bool = False
+
+
+class CsrfObservation(BaseModel):
+    """csrf_validation: the forged request (token removed or invalidated, headers
+    a cross-site page cannot send removed, a foreign Origin, cookie kept), the
+    no-cookie control and the read-back. A status of -1 = not sent."""
+    method: str = Field(default="", max_length=16)
+    content_type: Optional[str] = Field(default=None, max_length=200)
+    cookie_auth_present: bool = False
+    token_carriers: list[str] = Field(default_factory=list)
+    removed_headers: list[str] = Field(default_factory=list)
+    cross_site_headers: list[str] = Field(default_factory=list)
+    set_cookies: list[str] = Field(default_factory=list)
+    original_status: int = -1
+    text_plain_status: int = -1
+    forged_status: int = -1
+    anonymous_status: int = -1
+    marked_field: Optional[str] = Field(default=None, max_length=200)
+    read_back: Optional[CsrfReadBackObservation] = None
+    read_back_note: str = Field(default="", max_length=1000)
+
+
+class SstiProbeObservation(BaseModel):
+    """One ssti_validation probe: `payload` (nonce + template expression + nonce)
+    set as `parameter`. *_in_response: whether the response body carried the
+    evaluated marker (nonce + product + nonce) and the raw payload."""
+    parameter: str = Field(default="", max_length=200)
+    payload: str = Field(default="", max_length=200)
+    response_received: bool = False
+    evaluated_in_response: bool = False
+    payload_in_response: bool = False
+
+
+class SstiObservation(BaseModel):
+    """ssti_validation: the probes sent, in order (the arm stops after the first
+    probe whose response shows the evaluated marker without the raw payload)."""
+    probes: list[SstiProbeObservation] = Field(default_factory=list)
+
+
+class NoSqlObservation(BaseModel):
+    """nosql_validation: one probe that set `parameter` to `payload` (a NoSQL
+    operator value). baseline_status: the captured response's (-1 = none)."""
+    parameter: str = Field(default="", max_length=200)
+    payload: str = Field(default="", max_length=200)
+    baseline_status: int = -1
+    response_received: bool = False
+    status_code: Optional[int] = None
+    response_body: str = Field(default="", max_length=65536)
+
+
+class CommandInjectionProbeObservation(BaseModel):
+    """One sleep payload `template` ({N} = seconds) sent twice: asking for the
+    short and the long sleep. *_ms: wall-clock time; *_received: a response came."""
+    template: str = Field(default="", max_length=200)
+    short_ms: int = -1
+    short_received: bool = False
+    long_ms: int = -1
+    long_received: bool = False
+
+
+class CommandInjectionObservation(BaseModel):
+    """command_injection_validation: a timing differential on `parameter`, the
+    captured request replayed once as the baseline, then each probe."""
+    parameter: str = Field(default="", max_length=200)
+    short_seconds: int = 0
+    long_seconds: int = 0
+    baseline_ms: int = -1
+    baseline_received: bool = False
+    probes: list[CommandInjectionProbeObservation] = Field(default_factory=list)
+
+
 class PlaneObservationSubmission(BaseModel):
     """POST /test-plans/{plan_id}/observations: what one Burp-plane run of the
     plan observed. `dispatch_nonce`, `executor` and `source_exchange_hash` are
@@ -85,6 +177,11 @@ class PlaneObservationSubmission(BaseModel):
     crypto_transport: Optional[CryptoTransportObservation] = None
     web_cache_poisoning: Optional[WebCachePoisoningObservation] = None
     header_injection: Optional[HeaderInjectionObservation] = None
+    open_redirect: Optional[OpenRedirectObservation] = None
+    csrf: Optional[CsrfObservation] = None
+    ssti: Optional[SstiObservation] = None
+    nosql: Optional[NoSqlObservation] = None
+    command_injection: Optional[CommandInjectionObservation] = None
 
 
 @dataclass(frozen=True)
@@ -189,6 +286,154 @@ def _judge_header_injection(obs: HeaderInjectionObservation, plan: dict, can_con
     return PlaneVerdict("rejected", 0.2, test.detail, f"param={obs.parameter}")
 
 
+def _judge_open_redirect(obs: OpenRedirectObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    from urllib.parse import urlsplit
+    from harness.validators.open_redirect_validator import judge_redirect_response
+    sentinel = (urlsplit(obs.injected_url.strip()).hostname or "").lower()
+    if not sentinel:
+        return PlaneVerdict("inconclusive", 0.0, "No off-origin probe URL was observed for the open redirect check.", "")
+    if not obs.response_received or obs.status_code is None:
+        return PlaneVerdict("inconclusive", 0.0, "No response was received for the open redirect probe.", "")
+    location = obs.location or ""
+    evidence = f"param={obs.parameter} | Injected: {obs.injected_url} | HTTP {obs.status_code} | Location: {location}"
+    outcome = judge_redirect_response(obs.status_code, location, plan.get("url") or "", sentinel)
+    if outcome == "confirmed":
+        return PlaneVerdict("confirmed" if can_confirm else "supported", 0.9,
+                            f"Open redirect confirmed: parameter {obs.parameter!r} controls the Location the server "
+                            f"redirects to (off-origin host {sentinel!r}).", evidence)
+    if outcome == "no_location":
+        return PlaneVerdict("invalid", 0.0, f"HTTP {obs.status_code} is a redirect but carried no Location header: "
+                                            "nothing to judge.", evidence)
+    if outcome == "candidate":
+        # The probe host reached Location, but a browser would not leave the site.
+        return PlaneVerdict("supported", 0.3, "Open-redirect candidate (unconfirmed): the parameter reaches the "
+                                              "Location header, but no redirect to the off-origin host was observed.",
+                            evidence)
+    return PlaneVerdict("rejected", 0.2, f"No off-origin redirect: parameter {obs.parameter!r} does not control the "
+                                         "redirect target.", evidence)
+
+
+def _judge_csrf(obs: CsrfObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    from harness.validators.csrf_validator import (CsrfProbe, CsrfReadBack, judge_csrf_probe, preflight_reason,
+                                                   session_cookie_samesite)
+    rb = obs.read_back
+    # The body went as text/plain (a no-cors fetch() sends that) and was accepted:
+    # no preflight stands between a foreign page and the request.
+    text_plain_accepted = 200 <= obs.text_plain_status < 300
+    probe = CsrfProbe(
+        method=obs.method, cookie_auth_present=obs.cookie_auth_present, token_found=bool(obs.token_carriers),
+        original_status=obs.original_status, forged_status=obs.forged_status,
+        anonymous_status=obs.anonymous_status,
+        read_back=CsrfReadBack(rb.target, rb.field, rb.before_status, rb.before_has_marker, rb.after_status,
+                               rb.after_has_marker, rb.again_status, rb.again_has_marker) if rb else None,
+        read_back_note=obs.read_back_note,
+        preflight=None if text_plain_accepted else preflight_reason(obs.method, obs.content_type),
+        samesite=session_cookie_samesite(obs.set_cookies))
+    judged = judge_csrf_probe(probe)
+    if obs.text_plain_status >= 0:
+        variant = ("the body was sent as text/plain, as a cross-site no-cors fetch() can send it"
+                   if text_plain_accepted else
+                   f"the body sent as text/plain was refused (status {obs.text_plain_status}), so it was sent "
+                   f"as captured (Content-Type {obs.content_type})")
+    else:
+        variant = ""
+    probe_note = " | ".join(part for part in (
+        f"token carriers: {', '.join(obs.token_carriers) or 'none'}",
+        f"removed (a cross-site page cannot send them): {', '.join(obs.removed_headers) or 'none'}",
+        f"sent as a cross-site form: {', '.join(obs.cross_site_headers)}, no Referer",
+        variant,
+        f"change marker appended to field '{obs.marked_field}'" if obs.marked_field else "") if part)
+    status = judged.status
+    if status == "confirmed" and not can_confirm:
+        status = "supported"
+    confidence = 0.0 if status == "invalid" else judged.confidence
+    return PlaneVerdict(status, confidence, judged.summary,
+                        f"{judged.detail} | {probe_note}" if judged.detail else probe_note)
+
+
+def _judge_ssti(obs: SstiObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    from harness.validators.ssti_validator import evaluated_marker, judge_ssti_probe
+    probes = [p for p in obs.probes if evaluated_marker(p.payload)]
+    if not probes:
+        why = ("none of the posted probes has the leg's nonce-wrapped shape" if obs.probes
+               else "no parameter was probed")
+        return PlaneVerdict("invalid", 0.0, f"No SSTI probe to judge: {why}.", "")
+    answered = [p for p in probes if p.response_received]
+    outcomes = [(p, judge_ssti_probe(p.evaluated_in_response, p.payload_in_response)) for p in answered]
+    for wanted, status, confidence, text in (
+            ("confirmed", "confirmed" if can_confirm else "supported", 0.95,
+             "a template expression was evaluated server-side: the response carried the product between the "
+             "probe's nonce boundaries, not the raw expression"),
+            ("candidate", "supported", 0.5,
+             "the evaluated product appeared, but the raw template expression survived too (partial evaluation "
+             "or a coincidence): worth a manual check, not a confirmation")):
+        hit = next((p for p, outcome in outcomes if outcome == wanted), None)
+        if hit is not None:
+            marker = evaluated_marker(hit.payload)
+            return PlaneVerdict(status, confidence, f"SSTI in parameter {hit.parameter!r}: {text}.",
+                                f"param={hit.parameter} | payload={hit.payload} | evaluated={marker}")
+    params = sorted({p.parameter for p in probes})
+    if len(answered) < len(probes):
+        return PlaneVerdict("inconclusive", 0.0,
+                            f"SSTI check incomplete: {len(probes) - len(answered)} of {len(probes)} probe(s) got "
+                            "no response; not a negative result.", f"params={', '.join(params)}")
+    return PlaneVerdict("rejected", 0.7,
+                        f"No template evaluation was observed across {len(probes)} probe(s) of "
+                        f"{len(params)} parameter(s).", f"params={', '.join(params)}")
+
+
+def _judge_nosql(obs: NoSqlObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    from harness.validators.nosql_validator import judge_operator_probe
+    status_code = obs.status_code if obs.response_received else None
+    outcome, signature = judge_operator_probe(obs.baseline_status, status_code, obs.response_body)
+    evidence = (f"param={obs.parameter} | payload={obs.payload} | baseline={obs.baseline_status} "
+                f"injected={status_code if status_code is not None else 'none'}")
+    positive = "confirmed" if can_confirm else "supported"
+    if outcome == "no_response":
+        return PlaneVerdict("inconclusive", 0.0, "No response was received for the NoSQL operator-injection probe.",
+                            evidence)
+    if outcome == "error":
+        return PlaneVerdict(positive, 0.85,
+                            f"A NoSQL operator in parameter {obs.parameter!r} produced a database/driver error "
+                            f"(signature {signature!r}): the value reaches a NoSQL query unsanitised.",
+                            f"{evidence} | signature={signature}")
+    if outcome == "flip":
+        return PlaneVerdict(positive, 0.8,
+                            f"A NoSQL operator in parameter {obs.parameter!r} turned a denied request "
+                            f"({obs.baseline_status}) into a success ({status_code}).", evidence)
+    return PlaneVerdict("rejected", 0.65, f"The NoSQL operator in parameter {obs.parameter!r} produced neither a "
+                                          "database error nor a status flip.", evidence)
+
+
+def _judge_command_injection(obs: CommandInjectionObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    from harness.validators.command_injection_validator import judge_sleep_timing
+    if not 0 < obs.short_seconds < obs.long_seconds or not obs.probes:
+        return PlaneVerdict("invalid", 0.0, "No usable timing probe to judge (no probe, or the short and long "
+                                            "sleeps are not two increasing durations).", "")
+    timings = f"short={obs.short_seconds}s long={obs.long_seconds}s baseline={obs.baseline_ms}ms"
+    # A send with no response (a timeout looks slow) carries no timing evidence.
+    answered = [p for p in obs.probes if p.short_received and p.long_received] if obs.baseline_received else []
+    judged = [(p, judge_sleep_timing(obs.baseline_ms, p.short_ms, p.long_ms, obs.short_seconds, obs.long_seconds))
+              for p in answered]
+    for wanted, confidence, text in (
+            ("timing", 0.75, "the response-time delta tracks the requested sleep difference, consistent with "
+                             "the injected sleep running server-side"),
+            ("slow", 0.4, "both sleep probes were slower than the baseline, but the delta did not track the "
+                          "requested difference: imprecise timing or unrelated slowness")):
+        hit = next((p for p, outcome in judged if outcome == wanted), None)
+        if hit is not None:
+            return PlaneVerdict("confirmed" if can_confirm and wanted == "timing" else "supported", confidence,
+                                f"Command injection timing signal for parameter {obs.parameter!r}: {text}.",
+                                f"param={obs.parameter} | payload={hit.template} | {timings} | "
+                                f"short_ms={hit.short_ms} long_ms={hit.long_ms}")
+    if len(answered) < len(obs.probes):
+        return PlaneVerdict("inconclusive", 0.0, "Command injection timing check incomplete: a send got no "
+                                                 "response, so its timing proves nothing; not a negative result.",
+                            f"param={obs.parameter} | {timings}")
+    return PlaneVerdict("rejected", 0.7, f"No timing evidence of command injection for parameter {obs.parameter!r} "
+                                         f"across {len(obs.probes)} payload(s).", f"param={obs.parameter} | {timings}")
+
+
 # capability -> (body field, judge(observation, plan row, can_confirm)).
 _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "csp_clickjacking_validation": ("csp_clickjacking", _judge_csp),
@@ -196,6 +441,11 @@ _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "crypto_transport_validation": ("crypto_transport", _judge_crypto_transport),
     "web_cache_poisoning_detection": ("web_cache_poisoning", _judge_cache_poisoning),
     "header_injection_validation": ("header_injection", _judge_header_injection),
+    "open_redirect_validation": ("open_redirect", _judge_open_redirect),
+    "csrf_validation": ("csrf", _judge_csrf),
+    "ssti_validation": ("ssti", _judge_ssti),
+    "nosql_validation": ("nosql", _judge_nosql),
+    "command_injection_validation": ("command_injection", _judge_command_injection),
 }
 
 # The body field each migrated capability posts (and the Java arm fills).
