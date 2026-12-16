@@ -22,6 +22,7 @@ import static com.harness.llm.FakeMontoya.request;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -148,7 +149,8 @@ final class ValidationExecutorPlanePolicyTest {
                         "Access-Control-Allow-Credentials", "true")));
         assertEquals(1, run.submissions());
         assertTrue(!run.sent().isEmpty() && run.sent().stream().allMatch(r -> r.method().equals("GET")));
-        assertFalse("error".equals(run.status()), run.submission().summary);
-        assertEquals(FakeMontoya.NONCE, run.submission().dispatch_nonce);
+        assertFalse("error".equals(run.status()), run.outcomeDetail());
+        assertNotNull(run.observation(), "the CORS arm posts its observation (item 12)");
+        assertEquals(FakeMontoya.NONCE, run.observation().dispatch_nonce);
     }
 }

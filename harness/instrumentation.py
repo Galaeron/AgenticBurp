@@ -282,7 +282,7 @@ class RunInstrumentation:
 
     def _routing_stats(self) -> dict | None:
         """The coordinator's fail-open counters: this run's own dict when its run
-        context has one, else the ambient or process-wide counters (TOK-5)."""
+        context has one, else the process-wide counters (TOK-5)."""
         try:
             from harness import coordinator
             counters = getattr(self._run_context, "fail_open_counters", None)

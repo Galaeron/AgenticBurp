@@ -14,6 +14,10 @@ class RunEffortBudget:
         self.parent = parent
         self.local = EffortBudget(parent.mode)
         self.run_id = ''
+        # The run this budget meters (set by bind): its model calls go through the
+        # run's own circuit breaker and fail-open counters (passive_inference,
+        # coordinator), named explicitly instead of read from ambient state.
+        self.run = None
 
     @property
     def ledger(self):
@@ -100,4 +104,5 @@ def bind(owner, run_context):
     if view is None:
         view = owners[owner._inference_owner_id] = InferenceView(owner)
     view.budget.run_id = run_context.run_id
+    view.budget.run = run_context
     return view

@@ -25,7 +25,7 @@ from harness import (
     scope_discovery,
     store,
 )
-from harness.circuit_breaker import current_ollama_breaker
+from harness.circuit_breaker import ollama_breaker_for
 from harness.models import AgentReport, AnalysisResponse, HttpExchange
 from harness.orchestrator_detect_steps import DetectStepsMixin
 from harness.orchestrator_helpers import (
@@ -881,7 +881,7 @@ class DetectMixin(DetectStepsMixin):
         # B2-1: surface the shared ollama circuit breaker's OPEN state on the
         # response itself, so a breaker-starved run is distinguishable from a
         # healthy clean one. Read-only -- never mutates the breaker.
-        _circuit_open = current_ollama_breaker("ollama").is_open
+        _circuit_open = ollama_breaker_for(run_context).is_open
         # R08/PR-7: `degraded` is the single OR of every known health signal a
         # reader would otherwise have to check separately -- any stage that FAILED and shipped its input unreviewed, OR the shared
         # circuit breaker being open (a breaker-starved run is degraded even if
@@ -909,7 +909,7 @@ class DetectMixin(DetectStepsMixin):
             effort_budget_remaining=inference.budget.remaining,
             effort_budget_warning=current_budget_reason,
             tool_recommendations=tool_recs,
-            telemetry=coordinator.fail_open_stats() if hasattr(coordinator, "fail_open_stats") else {},
+            telemetry=coordinator.fail_open_stats(run_context) if hasattr(coordinator, "fail_open_stats") else {},
             # P0.9: surface THIS exchange's routing outcome as a structured flag,
             # not just the process-wide `telemetry` counters above. `in` (not
             # `startswith`) so a cloud-primary reason like "cloud-coordinator
@@ -962,7 +962,7 @@ class DetectMixin(DetectStepsMixin):
                 from harness import evidence_ledger
                 effort_ledger = inference.budget.ledger
                 accounting = inference.budget.accounting()
-                degraded = current_ollama_breaker("ollama").is_open
+                degraded = ollama_breaker_for(run_context).is_open
                 evidence_ledger.emit(
                     evidence_ledger.EventType.RUN_SUMMARY,
                     run_context.run_id,

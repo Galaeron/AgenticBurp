@@ -117,6 +117,63 @@ class CorsTestResult:
         }
 
 
+_NO_GRANT_TEST = "No Origin Grant"
+
+
+def judge_origin_response(probe_origin: str, acao: str | None, acac: str | None) -> CorsTestResult:
+    """The response to one request carrying the foreign Origin `probe_origin`:
+    `acao` / `acac` are its Access-Control-Allow-Origin / -Credentials values
+    (None or "" = absent). Pure; the local probe and the Burp plane's posted
+    observation (plane_observations) are judged by it.
+
+    Vulnerable only when the probe origin itself is reflected (RV-R R2: with or
+    without Allow-Credentials, which the wording names). `*` is informational
+    with or without credentials (RV-D2 V3). Anything else grants nothing
+    (test_name _NO_GRANT_TEST)."""
+    acao = (acao or "").strip()
+    acac = (acac or "").strip()
+    if acao == "*":
+        # A bare `*` WITHOUT `Allow-Credentials: true` is the intended, low-risk
+        # pattern for a public read-only API, and browsers forbid sending
+        # credentials to a wildcard origin. Marking it vulnerable was the single
+        # largest source of false "confirmed" findings in the Juice Shop run (58
+        # of 60 confirmations). Wildcard WITH credentials is no different for an
+        # attacker (RV-D2 V3): browsers fail the CORS check for a credentialed
+        # request answered with `*`, so it is a misconfiguration, informational.
+        if acac.lower() == "true":
+            return CorsTestResult(
+                test_name="Wildcard Origin + Credentials", passed=False, severity="info",
+                detail=_WILDCARD_CREDENTIALS_DETAIL,
+                evidence="Access-Control-Allow-Origin: *, Access-Control-Allow-Credentials: true",
+                vulnerable=False)
+        return CorsTestResult(
+            test_name="Wildcard Origin", passed=True, severity="info",
+            detail="Server returns Access-Control-Allow-Origin: * without Access-Control-Allow-Credentials -- "
+                   "the intended, low-risk pattern for a public read-only API. Informational, not exploitable "
+                   "on its own.",
+            evidence="Response header: Access-Control-Allow-Origin: * (no Allow-Credentials)",
+            vulnerable=False)
+    # RV-R R2 (owner decision 2026-10-21): a reflected origin confirms with or
+    # without Allow-Credentials, but the wording says which: without it the
+    # browser sends no cookies, so a cross-origin page reads only what an
+    # anonymous visitor could.
+    if acao and acao.lower() == probe_origin.strip().lower():
+        grant = f"Origin: {probe_origin} -> Access-Control-Allow-Origin: {acao}"
+        if acac.lower() == "true":
+            detail = _REFLECTION_CREDENTIALED_DETAIL
+            evidence = f"{grant}, Access-Control-Allow-Credentials: {acac}"
+        else:
+            detail = _REFLECTION_UNCREDENTIALED_DETAIL
+            evidence = (f"{grant}, no Access-Control-Allow-Credentials: true (a cross-origin "
+                        f"read is without the user's cookies)")
+        return CorsTestResult(test_name="Origin Reflection", passed=False, severity="medium",
+                              detail=detail, evidence=evidence, vulnerable=True)
+    shown = f"Access-Control-Allow-Origin: {acao}" if acao else "no Access-Control-Allow-Origin"
+    return CorsTestResult(test_name=_NO_GRANT_TEST, passed=True, severity="low",
+                          detail="The foreign origin is not granted access (not reflected, not *)",
+                          evidence=f"Origin: {probe_origin} -> {shown}", vulnerable=False)
+
+
 class CorsValidator(Validator):
     """
     Validator for CORS misconfigurations.
@@ -421,65 +478,14 @@ class CorsValidator(Validator):
             if response is None:
                 continue
             
-            # Check for wildcard
-            acao = response.headers.get("Access-Control-Allow-Origin", "")
-            acac = response.headers.get("Access-Control-Allow-Credentials", "")
+            judged = judge_origin_response(test_origin,
+                                           response.headers.get("Access-Control-Allow-Origin", ""),
+                                           response.headers.get("Access-Control-Allow-Credentials", ""))
+            if judged.vulnerable:
+                judged.artifact_id = artifact_id_of(response)
+            if judged.test_name != _NO_GRANT_TEST:
+                return judged
 
-            if acao == "*":
-                # A bare `Access-Control-Allow-Origin: *` WITHOUT
-                # `Access-Control-Allow-Credentials: true` is NOT a
-                # vulnerability -- it's the intended, low-risk pattern for a
-                # public read-only API, and browsers forbid sending
-                # credentials to a wildcard origin. Marking it vulnerable here
-                # was the single largest source of false "confirmed" findings
-                # in the Juice Shop run (58 of 60 confirmations traced to this
-                # check firing on secure and vulnerable endpoints alike). The
-                # bare case is reported as informational only so it never flips
-                # the finding's `confirmed` flag. Wildcard WITH credentials is no
-                # different for an attacker (RV-D2 V3): browsers fail the CORS
-                # check for a credentialed request answered with `*`, so it is a
-                # misconfiguration, reported informational too.
-                if acac.lower() == "true":
-                    return CorsTestResult(
-                        test_name="Wildcard Origin + Credentials",
-                        passed=False,
-                        severity="info",
-                        detail=_WILDCARD_CREDENTIALS_DETAIL,
-                        evidence="Access-Control-Allow-Origin: *, Access-Control-Allow-Credentials: true",
-                        vulnerable=False,
-                    )
-                return CorsTestResult(
-                    test_name="Wildcard Origin",
-                    passed=True,
-                    severity="info",
-                    detail="Server returns Access-Control-Allow-Origin: * without Access-Control-Allow-Credentials -- the intended, low-risk pattern for a public read-only API. Informational, not exploitable on its own.",
-                    evidence="Response header: Access-Control-Allow-Origin: * (no Allow-Credentials)",
-                    vulnerable=False,
-                )
-
-            # Check if our origin is reflected. RV-R R2 (owner decision
-            # 2026-10-21): it confirms with or without Allow-Credentials, but the
-            # wording says which: without it the browser sends no cookies, so a
-            # cross-origin page reads only what an anonymous visitor could.
-            if acao.lower() == test_origin.lower():
-                grant = f"Origin: {test_origin} -> Access-Control-Allow-Origin: {acao}"
-                if acac.strip().lower() == "true":
-                    detail = _REFLECTION_CREDENTIALED_DETAIL
-                    evidence = f"{grant}, Access-Control-Allow-Credentials: {acac}"
-                else:
-                    detail = _REFLECTION_UNCREDENTIALED_DETAIL
-                    evidence = (f"{grant}, no Access-Control-Allow-Credentials: true (a cross-origin "
-                                f"read is without the user's cookies)")
-                return CorsTestResult(
-                    test_name="Origin Reflection",
-                    passed=False,
-                    severity="medium",
-                    detail=detail,
-                    evidence=evidence,
-                    vulnerable=True,
-                    artifact_id=artifact_id_of(response),
-                )
-        
         return CorsTestResult(
             test_name="Wildcard Origin",
             passed=True,

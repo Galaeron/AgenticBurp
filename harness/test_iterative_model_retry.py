@@ -188,7 +188,7 @@ class _Base(unittest.IsolatedAsyncioTestCase):
 
     @staticmethod
     def breaker():
-        return cb.current_ollama_breaker("ollama")
+        return cb.ollama_breaker_for(None, "ollama")
 
     def open_the_breaker(self, client):
         cb._set_state(self.breaker(), CircuitState.OPEN, 3, 0, 0)

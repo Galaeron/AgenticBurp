@@ -912,18 +912,13 @@ class RunContext:
     _run_restore: object = field(default=None, repr=False, compare=False)
     _run_pushed: bool = field(default=False, repr=False, compare=False)
     # AR-2 (LOOP half): a per-run Ollama circuit breaker + fail-open counter,
-    # pushed ambient alongside the gate in __aenter__ and popped in aclose(),
-    # so concurrent/sequential runs cannot poison each other's model-backend
-    # state. Lazily constructed ONLY inside __aenter__ (never at plain
-    # create()/field-default time) so the ~70 existing tests that build a
-    # RunContext directly and never `async with` it see no new object at all,
-    # matching the same guard the gate push already relies on.
+    # built in __aenter__ and named explicitly by the run's model calls (see
+    # circuit_breaker.ollama_breaker_for, coordinator.counters_for), so
+    # concurrent/sequential runs cannot poison each other's model-backend
+    # state. Only an `async with`-entered run has them; any other run's calls
+    # use the shared breaker and counters.
     _ollama_breaker: object = field(default=None, repr=False, compare=False)
-    _ollama_breaker_restore: object = field(default=None, repr=False, compare=False)
-    _ollama_breaker_pushed: bool = field(default=False, repr=False, compare=False)
     fail_open_counters: object = field(default=None, repr=False, compare=False)
-    _fail_open_restore: object = field(default=None, repr=False, compare=False)
-    _fail_open_pushed: bool = field(default=False, repr=False, compare=False)
     # E4: the run's one validator-execution registry (execution_registry.py), set
     # by the engagement that owns the run; None means every path runs its own checks.
     execution_registry: object = field(default=None, repr=False, compare=False)
@@ -1076,16 +1071,6 @@ class RunContext:
             _ambient_run.set(self._run_restore)
             self._run_pushed = False
             self._run_restore = None
-        if self._ollama_breaker_pushed:
-            from harness.circuit_breaker import pop_ollama_breaker
-            pop_ollama_breaker(self._ollama_breaker_restore)
-            self._ollama_breaker_pushed = False
-            self._ollama_breaker_restore = None
-        if self._fail_open_pushed:
-            from harness.coordinator import pop_fail_open_counters
-            pop_fail_open_counters(self._fail_open_restore)
-            self._fail_open_pushed = False
-            self._fail_open_restore = None
 
     def publish(self) -> "RunContext":
         """Make this run the enclosing one for target sends (current_run_context) and
@@ -1122,18 +1107,13 @@ class RunContext:
         from harness import evidence_ledger
         await asyncio.to_thread(evidence_ledger.take_run_snapshot)
 
-        # AR-2 (LOOP half): install this run's OWN Ollama circuit breaker and
-        # fail-open counters as ambient, alongside the gate above, so model-
-        # backend state cannot leak between concurrent/sequential runs.
-        # Constructed here (not at create()/field-default time) so a
-        # RunContext that is never `async with`-entered -- the ~70 existing
-        # tests that build one directly -- never allocates these at all,
-        # matching the gate's own lazy-push guard.
-        from harness.circuit_breaker import (
-            CircuitBreakerConfig,
-            OllamaCircuitBreaker,
-            push_ollama_breaker,
-        )
+        # AR-2 (LOOP half): this run's OWN Ollama circuit breaker and fail-open
+        # counters, so model-backend state cannot leak between concurrent or
+        # sequential runs. Model calls for the run name it (staged(..., run=),
+        # RunEffortBudget.run -> ollama_client.on_run / coordinator.counters_for).
+        # Constructed here (not at create()/field-default time) so a RunContext
+        # that is never `async with`-entered keeps the shared breaker/counters.
+        from harness.circuit_breaker import CircuitBreakerConfig, OllamaCircuitBreaker
         if self._ollama_breaker is None:
             # Same config OllamaClient.__init__ uses, so a per-run breaker
             # trips/heals identically to the shared singleton, including which
@@ -1150,14 +1130,8 @@ class RunContext:
                     enabled=True,
                 ),
             )
-        self._ollama_breaker_restore = push_ollama_breaker(self._ollama_breaker)
-        self._ollama_breaker_pushed = True
-
-        from harness.coordinator import push_fail_open_counters
         if self.fail_open_counters is None:
             self.fail_open_counters = {"count": 0, "by_reason": {}}
-        self._fail_open_restore = push_fail_open_counters(self.fail_open_counters)
-        self._fail_open_pushed = True
 
         return self
 

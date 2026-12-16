@@ -11,7 +11,6 @@ import burp.api.montoya.http.message.params.HttpParameter;
 import burp.api.montoya.http.message.params.HttpParameterType;
 import burp.api.montoya.http.message.requests.HttpRequest;
 import com.harness.llm.logic.CommandInjectionSleeps;
-import com.harness.llm.logic.CorsMisconfigLogic;
 import com.harness.llm.logic.CsrfForgery;
 import com.harness.llm.logic.DeserializationFormatLogic;
 import com.harness.llm.logic.OAuthFlowLogic;
@@ -24,7 +23,7 @@ import com.harness.llm.logic.FileUploadLogic;
 import com.harness.llm.logic.IdentityCandidateResolver;
 import com.harness.llm.logic.IdentityCompareLogic;
 import com.harness.llm.logic.IdentityLabelResolver;
-import com.harness.llm.logic.JwtForgeryLogic;
+import com.harness.llm.logic.JwtProbes;
 import com.harness.llm.logic.MassAssignmentLogic;
 import com.harness.llm.logic.PlanePolicy;
 import com.harness.llm.logic.PoolCandidateResolver;
@@ -52,6 +51,9 @@ import com.harness.llm.model.AnalysisModels.WebCachePoisoningObservation;
 import com.harness.llm.model.AnalysisModels.InfoDisclosureObservation;
 import com.harness.llm.model.AnalysisModels.ObservationSubmission;
 import com.harness.llm.model.AnalysisModels.ObservationVerdict;
+import com.harness.llm.model.AnalysisModels.CorsObservation;
+import com.harness.llm.model.AnalysisModels.JwtObservation;
+import com.harness.llm.model.AnalysisModels.JwtSendObservation;
 
 import javax.swing.*;
 import java.net.URI;
@@ -894,23 +896,23 @@ public final class ValidationExecutor {
 
     // ---------------------------------------------------------------
     // cors_misconfiguration_detection -- adds a foreign Origin header to
-    // the captured request and resends once; see CorsMisconfigLogic.
+    // the captured request and resends once. The harness judges the
+    // observation (item 12).
     // ---------------------------------------------------------------
     private static final String CORS_PROBE_ORIGIN = "https://evil-harness-probe.example";
 
     private void corsMisconfig(TestPlan plan, HttpRequestResponse source) {
-        HttpRequest req = source.request();
-        HttpRequest probeReq = req.withUpdatedHeader("Origin", CORS_PROBE_ORIGIN);
-        var rr = send(plan, probeReq);
-        var resp = rr.response();
-        if (resp == null) {
-            statusFor(plan, source, "inconclusive", 0, false, "No response was received for the CORS probe request.", "");
-            return;
-        }
-        String acao = resp.headerValue("Access-Control-Allow-Origin");
-        String acac = resp.headerValue("Access-Control-Allow-Credentials");
-        CorsMisconfigLogic.Evidence ev = CorsMisconfigLogic.evaluate(CORS_PROBE_ORIGIN, acao, acac);
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        HttpRequest probeReq = source.request().withUpdatedHeader("Origin", CORS_PROBE_ORIGIN);
+        var resp = send(plan, probeReq).response();
+        CorsObservation o = new CorsObservation();
+        o.probe_origin = CORS_PROBE_ORIGIN;
+        o.response_received = resp != null;
+        o.status_code = resp == null ? null : (int) resp.statusCode();
+        o.access_control_allow_origin = resp == null ? null : resp.headerValue("Access-Control-Allow-Origin");
+        o.access_control_allow_credentials = resp == null ? null : resp.headerValue("Access-Control-Allow-Credentials");
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.cors = o;
+        observe(plan, source, obs);
     }
 
     // ---------------------------------------------------------------
@@ -1351,23 +1353,25 @@ public final class ValidationExecutor {
 
     // ---------------------------------------------------------------
     // jwt_validation -- forges an alg:none variant and a garbled-
-    // signature variant of the Authorization bearer token (if present
-    // and JWT-shaped) and resends each once, comparing against the
-    // original response. See JwtForgeryLogic. Ties directly to the
-    // alg:none finding worked through by hand in testing/test-target/
-    // earlier this project -- this is that same check, now
-    // deterministic instead of requiring a human to reason through it.
+    // signature variant of the request's JWT (Authorization bearer, another
+    // header or a cookie) and resends each with no other credential. Every
+    // send is posted; the harness judges them (item 12,
+    // plane_observations._judge_jwt). The arm decides what to send next
+    // from status codes alone, never from a verdict.
     // ---------------------------------------------------------------
+    private static final int JWT_BODY_LIMIT = 65536;
+
     private void jwtForgery(TestPlan plan, HttpRequestResponse source) {
         HttpRequest req = source.request();
         List<Map.Entry<String, String>> headerList = new ArrayList<>();
         for (HttpHeader h : req.headers()) headerList.add(Map.entry(h.name(), h.value() == null ? "" : h.value()));
-        JwtForgeryLogic.Carrier carrier = JwtForgeryLogic.findCarrier(headerList);
+        JwtProbes.Carrier carrier = JwtProbes.findCarrier(headerList);
+        JwtObservation o = new JwtObservation();
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.jwt = o;
+        o.carrier = carrier == null ? "" : carrier.describe();
         if (carrier == null) {
-            statusFor(plan, source, "invalid", 0, false,
-                    "No JWT was found on this request for jwt_validation to target -- not as an Authorization "
-                            + "bearer token, in another header, or in a cookie. jwt_validation only applies to "
-                            + "JWTs, not opaque tokens.", "");
+            observe(plan, source, obs);
             return;
         }
         String originalToken = carrier.token();
@@ -1380,100 +1384,79 @@ public final class ValidationExecutor {
         HttpRequest bare = req;
         Set<String> removed = new LinkedHashSet<>();
         for (HttpHeader h : req.headers()) {
-            if (JwtForgeryLogic.isCredentialHeader(h.name(), h.value()) && removed.add(h.name().toLowerCase(Locale.ROOT))) {
+            if (JwtProbes.isCredentialHeader(h.name(), h.value()) && removed.add(h.name().toLowerCase(Locale.ROOT))) {
                 bare = bare.withRemovedHeader(h.name());
             }
         }
-        String carried = "token carrier=" + carrier.describe() + " | removed from the probes: "
-                + (removed.isEmpty() ? "none" : String.join(", ", removed));
-
+        o.removed_headers = new ArrayList<>(removed);
         var originalResp = source.response();
-        int originalStatus = originalResp == null ? 0 : originalResp.statusCode();
-        int originalLen = originalResp == null ? 0 : originalResp.bodyToString().length();
+        o.original_status = originalResp == null ? 0 : originalResp.statusCode();
+        o.original_body_length = originalResp == null ? 0 : originalResp.bodyToString().length();
 
-        // Control, sent at most once and only after a forged token got a 2xx:
-        // the same request with no credential at all. If that is answered
-        // too, the resource is public and a forged token proves nothing.
-        int unauthenticatedStatus = -1;
-        boolean controlSent = false;
-
-        String algNone = JwtForgeryLogic.forgeAlgNone(originalToken);
+        // The no-token control (the same request with no credential at all) is
+        // sent at most once, and only after a forged token got a 2xx.
+        String algNone = JwtProbes.forgeAlgNone(originalToken);
         if (algNone != null) {
-            var rr = send(plan, bare.withAddedHeader(carrier.headerName(), carrier.headerValue(algNone)));
-            var resp = rr.response();
-            if (resp != null) {
-                if (JwtForgeryLogic.isSuccess(resp.statusCode())) {
-                    unauthenticatedStatus = status(send(plan, bare));
-                    controlSent = true;
-                }
-                JwtForgeryLogic.Evidence ev = JwtForgeryLogic.evaluate("alg:none", originalStatus, resp.statusCode(), originalLen, resp.bodyToString().length(), unauthenticatedStatus);
-                if (ev.verdict() == JwtForgeryLogic.Verdict.CONFIRMED || ev.verdict() == JwtForgeryLogic.Verdict.SUPPORTED
-                        || JwtForgeryLogic.isSuccess(unauthenticatedStatus)) {
-                    statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail() + " | " + carried);
-                    return;
-                }
-            }
+            o.alg_none = jwtSend("alg:none", send(plan, bare.withAddedHeader(carrier.headerName(), carrier.headerValue(algNone))));
+            if (JwtProbes.isSuccess(o.alg_none.status_code)) o.no_token = jwtSend("no token", send(plan, bare));
         }
-
-        String garbled = JwtForgeryLogic.forgeGarbledSignature(originalToken);
-        var rr2 = send(plan, bare.withAddedHeader(carrier.headerName(), carrier.headerValue(garbled)));
-        var resp2 = rr2.response();
-        if (resp2 == null) {
-            statusFor(plan, source, "inconclusive", 0, false, "No response was received for the garbled-signature probe.", carried);
-            return;
-        }
-        if (JwtForgeryLogic.isSuccess(resp2.statusCode()) && !controlSent) {
-            unauthenticatedStatus = status(send(plan, bare));
-        }
-        JwtForgeryLogic.Evidence ev2 = JwtForgeryLogic.evaluate("garbled signature", originalStatus, resp2.statusCode(), originalLen, resp2.bodyToString().length(), unauthenticatedStatus);
-        if (!JwtForgeryLogic.isSuccess(resp2.statusCode())) {
-            // The probes carried no other credential, so a refusal is about
-            // the token only if the original token alone is accepted. That
-            // request is the captured one unless other credentials were removed.
+        String garbled = JwtProbes.forgeGarbledSignature(originalToken);
+        o.garbled = jwtSend("garbled signature", send(plan, bare.withAddedHeader(carrier.headerName(), carrier.headerValue(garbled))));
+        if (JwtProbes.isSuccess(o.garbled.status_code) && o.no_token == null) o.no_token = jwtSend("no token", send(plan, bare));
+        if (o.garbled.status_code >= 0 && !JwtProbes.isSuccess(o.garbled.status_code)) {
+            // A refusal is about the token only if the original token alone is
+            // accepted. That request is the captured one unless other
+            // credentials were removed.
             HttpRequest tokenAlone = bare.withAddedHeader(carrier.headerName(), carrier.headerValue(originalToken));
-            int tokenAloneStatus = sameHeaders(tokenAlone, req) ? originalStatus : status(send(plan, tokenAlone));
-            ev2 = JwtForgeryLogic.requireTokenAloneAccepted(ev2, tokenAloneStatus);
+            o.token_alone_status = sameHeaders(tokenAlone, req) ? o.original_status : status(send(plan, tokenAlone));
             // Refused alone, the token may need a cookie that is no credential
             // (a tenant, a locale): probe again with only those kept (RV-Q item Q3).
-            String kept = JwtForgeryLogic.nonCredentialCookies(cookieHeaders(req), carrier);
-            if (ev2.verdict() == JwtForgeryLogic.Verdict.INCONCLUSIVE && kept != null) {
-                ev2 = jwtWithKeptCookies(plan, bare, carrier, kept, originalStatus, originalLen, ev2);
-            }
+            String kept = JwtProbes.nonCredentialCookies(cookieHeaders(req), carrier);
+            if (!JwtProbes.isSuccess(o.token_alone_status) && kept != null) jwtWithKeptCookies(plan, bare, carrier, kept, o);
         }
-        statusFor(plan, source, ev2.verdict().name().toLowerCase(Locale.ROOT), ev2.confidence(), ev2.confirmed(), ev2.summary(), ev2.detail() + " | " + carried);
+        observe(plan, source, obs);
     }
 
     /**
      * The original token, then each forged token, sent with the request's
      * non-credential cookies kept; the no-token control, sent only after a
      * forged token got a 2xx, is the kept cookies alone. At most four
-     * requests. See JwtForgeryLogic.withKeptCookies.
+     * requests.
      */
-    private JwtForgeryLogic.Evidence jwtWithKeptCookies(TestPlan plan, HttpRequest bare, JwtForgeryLogic.Carrier carrier, String kept,
-                                                        int originalStatus, int originalLen,
-                                                        JwtForgeryLogic.Evidence tokenAloneRefused) {
+    private void jwtWithKeptCookies(TestPlan plan, HttpRequest bare, JwtProbes.Carrier carrier, String kept, JwtObservation o) {
         String token = carrier.token();
-        int tokenWithKept = status(send(plan, withKeptCookies(bare, carrier, kept, token)));
-        JwtForgeryLogic.Evidence forged = null;
-        if (JwtForgeryLogic.isSuccess(tokenWithKept)) {
-            String[][] variants = {{"alg:none", JwtForgeryLogic.forgeAlgNone(token)},
-                    {"garbled signature", JwtForgeryLogic.forgeGarbledSignature(token)}};
-            for (String[] variant : variants) {
-                if (variant[1] == null) continue;
-                var resp = send(plan, withKeptCookies(bare, carrier, kept, variant[1])).response();
-                if (resp == null) continue;
-                boolean accepted = JwtForgeryLogic.isSuccess(resp.statusCode());
-                int keptAloneStatus = accepted ? status(send(plan, bare.withAddedHeader("Cookie", kept))) : -1;
-                forged = JwtForgeryLogic.evaluate(variant[0] + ", with the kept cookies", originalStatus, resp.statusCode(),
-                        originalLen, resp.bodyToString().length(), keptAloneStatus);
-                if (accepted) break;
+        for (String pair : kept.split(";")) {
+            int eq = pair.indexOf('=');
+            o.kept_cookie_names.add((eq < 0 ? pair : pair.substring(0, eq)).trim());
+        }
+        o.token_with_kept_status = status(send(plan, withKeptCookies(bare, carrier, kept, token)));
+        if (!JwtProbes.isSuccess(o.token_with_kept_status)) return;
+        String[][] variants = {{"alg:none", JwtProbes.forgeAlgNone(token)}, {"garbled signature", JwtProbes.forgeGarbledSignature(token)}};
+        for (String[] variant : variants) {
+            if (variant[1] == null) continue;
+            JwtSendObservation sent = jwtSend(variant[0] + ", with the kept cookies", send(plan, withKeptCookies(bare, carrier, kept, variant[1])));
+            if (sent.status_code < 0) continue;
+            o.kept_forged = sent;
+            if (JwtProbes.isSuccess(sent.status_code)) {
+                o.kept_no_token = jwtSend("kept cookies alone", send(plan, bare.withAddedHeader("Cookie", kept)));
+                break;
             }
         }
-        return JwtForgeryLogic.withKeptCookies(forged, kept, tokenWithKept, tokenAloneRefused);
     }
 
-    private static HttpRequest withKeptCookies(HttpRequest bare, JwtForgeryLogic.Carrier carrier, String kept, String token) {
-        HttpRequest probe = bare.withAddedHeader("Cookie", JwtForgeryLogic.cookieHeaderWith(kept, carrier, token));
+    private static JwtSendObservation jwtSend(String variant, HttpRequestResponse rr) {
+        JwtSendObservation s = new JwtSendObservation();
+        s.variant = variant;
+        s.status_code = status(rr);
+        String body = s.status_code < 0 ? "" : rr.response().bodyToString();
+        if (body == null) body = "";
+        s.body_length = body.length();
+        s.body = body.length() > JWT_BODY_LIMIT ? body.substring(0, JWT_BODY_LIMIT) : body;
+        return s;
+    }
+
+    private static HttpRequest withKeptCookies(HttpRequest bare, JwtProbes.Carrier carrier, String kept, String token) {
+        HttpRequest probe = bare.withAddedHeader("Cookie", JwtProbes.cookieHeaderWith(kept, carrier, token));
         return carrier.cookie() ? probe : probe.withAddedHeader(carrier.headerName(), carrier.headerValue(token));
     }
 

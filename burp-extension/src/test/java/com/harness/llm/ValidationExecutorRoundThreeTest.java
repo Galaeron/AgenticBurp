@@ -24,6 +24,7 @@ import static com.harness.llm.FakeMontoya.csrfObs;
 import static com.harness.llm.FakeMontoya.execute;
 import static com.harness.llm.FakeMontoya.headerOf;
 import static com.harness.llm.FakeMontoya.headers;
+import static com.harness.llm.FakeMontoya.jwtObservation;
 import static com.harness.llm.FakeMontoya.paramOf;
 import static com.harness.llm.FakeMontoya.request;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -270,6 +271,22 @@ final class ValidationExecutorRoundThreeTest {
         return auth != null && auth.startsWith("Bearer ") ? auth.substring(7) : null;
     }
 
+    /** Verdict rejected (the token is the only difference), the harness's: JWT_SCENARIOS "kept cookie, verified". */
+    private static void assertKeptCookieRefusal(com.harness.llm.model.AnalysisModels.JwtObservation o) {
+        assertEquals(401, o.token_alone_status);
+        assertEquals(java.util.List.of("tenant"), o.kept_cookie_names, "the kept cookie is named");
+        assertEquals(200, o.token_with_kept_status);
+        assertEquals(401, o.kept_forged.status_code);
+        assertNull(o.kept_no_token);
+    }
+
+    /** Verdict inconclusive, the harness's: JWT_SCENARIOS "kept cookie, still refused". */
+    private static void assertKeptCookieStillRefused(com.harness.llm.model.AnalysisModels.JwtObservation o) {
+        assertEquals(java.util.List.of("tenant"), o.kept_cookie_names, "only the non-credential cookie is kept");
+        assertEquals(401, o.token_with_kept_status);
+        assertNull(o.kept_forged);
+    }
+
     private static Run jwt(Map<String, String> headers, Predicate<HttpRequest> accepted) throws Exception {
         return execute("jwt_validation", request("GET", "/account", "", headers), Reply.of(200, ACCOUNT),
                 r -> accepted.test(r) ? Reply.of(200, ACCOUNT) : Reply.of(401, "unauthorized"));
@@ -280,9 +297,7 @@ final class ValidationExecutorRoundThreeTest {
     void jwtVerifiedWithRequiredTenantCookieIsRejected() throws Exception {
         Run run = jwt(headers("Authorization", "Bearer " + JWT, "Cookie", "tenant=acme"),
                 r -> "acme".equals(cookieValue(r, "tenant")) && JWT.equals(bearer(r)));
-        assertFalse(run.confirmed(), run.status() + " " + run.submission().summary);
-        assertEquals("rejected", run.status(), run.submission().summary + " | " + run.submission().evidence);
-        assertTrue(run.submission().evidence.contains("tenant"), "the kept cookie is named: " + run.submission().evidence);
+        assertKeptCookieRefusal(jwtObservation(run));
     }
 
     @Test
@@ -290,17 +305,20 @@ final class ValidationExecutorRoundThreeTest {
     void jwtCookieVerifiedWithRequiredTenantCookieIsRejected() throws Exception {
         Run run = jwt(headers("Cookie", "tenant=acme; token=" + JWT),
                 r -> "acme".equals(cookieValue(r, "tenant")) && JWT.equals(cookieValue(r, "token")));
-        assertFalse(run.confirmed(), run.status() + " " + run.submission().summary);
-        assertEquals("rejected", run.status(), run.submission().summary + " | " + run.submission().evidence);
+        assertKeptCookieRefusal(jwtObservation(run));
     }
 
     @Test
     @DisplayName("Q3 control: an unverified JWT accepted only beside a kept cookie is a lead, never a confirmation")
     void jwtUnverifiedWithRequiredTenantCookieIsNotConfirmed() throws Exception {
         Run run = jwt(headers("Authorization", "Bearer " + JWT, "Cookie", "tenant=acme"),
-                r -> "acme".equals(cookieValue(r, "tenant")) && com.harness.llm.logic.JwtForgeryLogic.looksLikeJwt(bearer(r)));
-        assertFalse(run.confirmed(), "a kept cookie could be what authenticates: " + run.status() + " " + run.submission().summary);
-        assertNotEquals("rejected", run.status(), "a forged token was accepted: " + run.submission().summary);
+                r -> "acme".equals(cookieValue(r, "tenant")) && com.harness.llm.logic.JwtProbes.looksLikeJwt(bearer(r)));
+        // Verdict (supported, a lead: a kept cookie could be what authenticates) is the
+        // harness's: JWT_SCENARIOS "kept cookie, unverified".
+        var o = jwtObservation(run);
+        assertEquals(200, o.token_with_kept_status);
+        assertEquals(200, o.kept_forged.status_code, "a forged token was accepted beside the kept cookie");
+        assertEquals(401, o.kept_no_token.status_code, "the kept cookie alone is refused");
     }
 
     @Test
@@ -308,8 +326,7 @@ final class ValidationExecutorRoundThreeTest {
     void jwtCredentialCookieIsNeverKept() throws Exception {
         Run run = jwt(headers("Authorization", "Bearer " + JWT, "Cookie", "session=valid; tenant=acme"),
                 r -> "valid".equals(cookieValue(r, "session")) && "acme".equals(cookieValue(r, "tenant")) && JWT.equals(bearer(r)));
-        assertFalse(run.confirmed());
-        assertEquals("inconclusive", run.status(), run.submission().summary);
+        assertKeptCookieStillRefused(jwtObservation(run));
         for (HttpRequest r : run.sent()) assertNull(cookieValue(r, "session"), "no probe carries the session cookie");
     }
 
@@ -318,8 +335,7 @@ final class ValidationExecutorRoundThreeTest {
     void jwtPhpSessionCookieIsNeverKept() throws Exception {
         Run run = jwt(headers("Authorization", "Bearer " + JWT, "Cookie", "PHPSESSID=abc; tenant=acme"),
                 r -> "abc".equals(cookieValue(r, "PHPSESSID")) && JWT.equals(bearer(r)));
-        assertFalse(run.confirmed());
-        assertEquals("inconclusive", run.status(), run.submission().summary);
+        assertKeptCookieStillRefused(jwtObservation(run));
         for (HttpRequest r : run.sent()) assertNull(cookieValue(r, "PHPSESSID"), "no probe carries the session cookie");
         assertTrue(run.sent().size() <= 3 + 4, "at most four requests more than RV-N's three: " + run.sent().size());
     }
