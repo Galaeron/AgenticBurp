@@ -19,7 +19,7 @@ from harness import evidence_ledger
 from harness import store
 from harness.models import HttpExchange, Finding, PrioritizeResultItem
 from harness.testing_fixtures.polling import wait_until
-from harness.testing_fixtures.server_app import make_app, server_of
+from harness.testing_fixtures.server_app import make_app, server_of, set_section
 
 
 class SuppressionEndpointTests(unittest.TestCase):
@@ -729,8 +729,8 @@ class InvestigateJobEndpointTests(unittest.TestCase):
         store._DB_PATH = Path(self._tmpdir.name) / "test_harness_state.db"
         srv = self.srv = server_of(make_app())
         self.server = srv
-        self.server.config["runs"] = {"output_dir": self._tmpdir.name,
-                                       "cache_namespace": "test-isolated"}
+        set_section(self.server, "runs", {"output_dir": self._tmpdir.name,
+                                          "cache_namespace": "test-isolated"})
         # P1-7: /investigate now enforces pre-authorized scope (it can no
         # longer grant scope just by naming a base_url) and route/base_url
         # host consistency. These tests exercise the positive path, so they
@@ -921,8 +921,8 @@ class InvestigateJobAdmissionAndRetentionTests(unittest.TestCase):
         store._DB_PATH = Path(self._tmpdir.name) / "test_harness_state.db"
         srv = self.srv = server_of(make_app())
         self.server = srv
-        self.server.config["runs"] = {"output_dir": self._tmpdir.name,
-                                       "cache_namespace": "test-isolated"}
+        set_section(self.server, "runs", {"output_dir": self._tmpdir.name,
+                                          "cache_namespace": "test-isolated"})
         self.server.orchestrator.allowed_hosts = ["shop.test"]
         # ARC-1: /investigate needs the master switch; every test patches
         # investigate_engagement, so nothing reaches shop.test.

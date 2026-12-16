@@ -16,7 +16,7 @@ from harness import run_manifest, store
 from harness.job_status import JobStatusStore
 from harness.server_routes_investigate import InvestigateRequest
 from harness.test_pairing_contract import PairingCallerTests
-from harness.testing_fixtures.server_app import endpoint
+from harness.testing_fixtures.server_app import endpoint, set_section
 
 
 class DurableJobCallerTests(unittest.TestCase):
@@ -31,7 +31,7 @@ class DurableJobCallerTests(unittest.TestCase):
         # switch; the stubbed investigation and the I/O guards below keep the jobs inert.
         self.server.orchestrator.validator_registry = SimpleNamespace(active_enabled=True)
         self.server.orchestrator.agent_manager.agents = {}
-        self.server.config['runs'] = {'output_dir': self.fixture.tmp.name}
+        set_section(self.server, 'runs', {'output_dir': self.fixture.tmp.name})
         self.client = self.fixture.client
         self.client.headers.update(self.fixture.auth)
         self.client.__enter__()

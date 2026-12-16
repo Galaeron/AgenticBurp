@@ -21,7 +21,7 @@ from harness.models import HttpExchange
 from harness.ollama_client import OllamaClient, OllamaCloudModelRefusedError, backend_options
 from harness.run_manifest import RunManifest
 from harness.test_ollama_context_window import FakeOllama, _FreshBreaker, _install
-from harness.testing_fixtures.server_app import make_app, server_of
+from harness.testing_fixtures.server_app import make_app, server_of, set_section
 
 _HARNESS = Path(__file__).resolve().parent
 CLOUD = "gpt-oss:120b-cloud"
@@ -231,7 +231,7 @@ class ServerRefusalTests(_FreshBreaker, unittest.TestCase):
         store._DB_PATH = Path(tmp) / "state.db"
         srv = server_of(make_app())
         self.server = srv
-        srv.config["runs"] = {"output_dir": tmp, "cache_namespace": "test-isolated"}
+        set_section(srv, "runs", {"output_dir": tmp, "cache_namespace": "test-isolated"})
         srv.orchestrator.allowed_hosts = ["shop.test"]
         self.fake = FakeOllama(prompt_eval_count=10)
         _install(self, self.fake)

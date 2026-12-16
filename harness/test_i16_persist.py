@@ -37,6 +37,7 @@ from harness import test_protected_routes_rvs as rvs
 from harness.test_i16_wiring import _declaring
 from harness.test_observation_migration import _LEGACY_SQL, _legacy_identity, _schema
 from harness.testing_fixtures.polling import wait_until
+from harness.testing_fixtures.server_app import set_section
 
 _PATHS = ["/reports/*", "GET /api/account/*"]
 _OWNERS = [{"path": "/api/invoices/*", "owner": "alice"},
@@ -207,7 +208,7 @@ class SavedDeclarationsReachTheChainTests(rvs._ChainCase, unittest.TestCase):  #
         # double, and it runs the chain on RV-S's own loopback.
         self.server.orchestrator.validator_registry = SimpleNamespace(active_enabled=True)
         self.server.orchestrator.agent_manager.agents = {}
-        self.server.config["runs"] = {"output_dir": fx.tmp.name}
+        set_section(self.server, "runs", {"output_dir": fx.tmp.name})
         self.client = fx.client
         self.client.headers.update(fx.auth)
         self.client.__enter__()
