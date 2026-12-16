@@ -234,7 +234,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
             try:
                 from harness.run_journal import RunJournal
                 run_context.run_journal = RunJournal(
-                    srv._run_journal_path(), journal_root or job_id, journal_key, roles=roles)
+                    srv._run_journal_path(), journal_root or job_id, journal_key, roles=roles, run_id=job_id)
                 await asyncio.to_thread(run_context.run_journal.prune)
             except Exception as exc:  # boundary: logged
                 run_context.run_journal = None

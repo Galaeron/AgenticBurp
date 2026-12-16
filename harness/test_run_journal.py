@@ -741,6 +741,31 @@ class JournalResumeServerTests(_durable.DurableJobCallerTests, unittest.TestCase
         self.assertEqual(seen, [(self.PRIOR, True)])                 # the prior job's root, with its units
         self.assertEqual(self.server._job_store().get(reply.json()['job_id'])['journal_root'], self.PRIOR)
 
+    def test_a_resumed_jobs_journal_units_name_the_resuming_run(self):
+        """G part 9: journal.unit names the run that writes the unit (a per-run event view
+        shows it); the prior root stays in the payload. Control: a journal opened outside
+        a run (the prior job's units here) names none."""
+        from harness import events
+        seen_events: list = []
+        self.addCleanup(events.tap(seen_events.append))
+        self.server.config['runs']['journal'] = True
+        self._interrupted_job(journal_root=self.PRIOR)
+        self._units()
+
+        async def stub(*args, **kwargs):
+            self.calls += 1
+            kwargs['run_context'].run_journal.put('review:after-resume', {'findings': []})
+            return {'summary': {}}
+        self.server.orchestrator.investigate_engagement = stub
+        reply = self._resume()
+        self.assertEqual(reply.status_code, 200, reply.text)
+        job_id = reply.json()['job_id']
+        self.poll(job_id, 'done')
+        units = [(e.run_id, e.payload['root_job_id'], e.payload['unit'])
+                 for e in seen_events if e.kind == 'journal.unit']
+        self.assertEqual(units, [('', self.PRIOR, 'discovery'),
+                                 (job_id, self.PRIOR, 'review:after-resume')])
+
     def test_the_same_job_with_the_journal_disabled_is_a_409(self):
         self._interrupted_job(journal_root=self.PRIOR)
         self._units()
