@@ -8,7 +8,10 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
- * Forgery + classification logic for jwt_validation. Montoya-free --
+ * Probe construction for jwt_validation: finds the token's carrier, forges
+ * the alg:none and garbled-signature variants and picks the cookies a probe
+ * may keep. No verdict: the harness judges the posted sends (item 12,
+ * plane_observations._judge_jwt). Montoya-free --
  * base64url and a narrow regex substitution on the header segment only
  * (never touching the payload or attempting to forge a valid signature),
  * no JSON library needed for this narrow a task. Ties directly to the
@@ -17,11 +20,7 @@ import java.util.regex.Pattern;
  * harness can run deterministically instead of a human reasoning through
  * it.
  */
-public final class JwtForgeryLogic {
-
-    public enum Verdict { CONFIRMED, SUPPORTED, INVALID, REJECTED, INCONCLUSIVE }
-
-    public record Evidence(Verdict verdict, double confidence, boolean confirmed, String summary, String detail) {}
+public final class JwtProbes {
 
     private static final Pattern ALG_FIELD = Pattern.compile("\"alg\"\\s*:\\s*\"[^\"]*\"");
 
@@ -36,7 +35,7 @@ public final class JwtForgeryLogic {
     /** Session and login cookie names CREDENTIAL_HEADER_NAME misses: PHPSESSID, connect.sid, remember_me. */
     private static final Pattern SESSION_COOKIE_NAME = Pattern.compile("(?i)sess|sid$|remember|login|identity|refresh");
 
-    private JwtForgeryLogic() {}
+    private JwtProbes() {}
 
     /** True if `token` has the three dot-separated segments a JWT needs.
      * Doesn't verify anything about validity, just shape -- deliberately
@@ -186,93 +185,6 @@ public final class JwtForgeryLogic {
     }
 
     /**
-     * A forged token proves a signature bypass only on a resource that is
-     * actually token-gated, so a confirmation needs the unauthenticated
-     * control -- the same request with no token at all -- to have been
-     * refused. A public resource answers a forged token, a garbled token
-     * and no token alike; accepting one there says nothing about signature
-     * verification.
-     *
-     * @param forgedVariant which forgery was attempted, for the summary text
-     * @param originalStatus status code of the original, legitimately-signed request
-     * @param forgedStatus status code of the forged-token request
-     * @param originalBodyLength length of the original response body, for a coarse shape comparison
-     * @param forgedBodyLength length of the forged-token response body
-     * @param unauthenticatedStatus status of the same request with no token, or -1 if that control was not sent
-     */
-    public static Evidence evaluate(String forgedVariant, int originalStatus, int forgedStatus,
-                                     int originalBodyLength, int forgedBodyLength, int unauthenticatedStatus) {
-        boolean sameStatus = originalStatus == forgedStatus;
-        boolean statusLooksAuthenticated = isSuccess(forgedStatus);
-        boolean similarBodyShape = originalBodyLength > 0
-                && Math.abs(originalBodyLength - forgedBodyLength) < Math.max(20, originalBodyLength / 10);
-        String detail = "original status=" + originalStatus + " len=" + originalBodyLength
-                + " | forged status=" + forgedStatus + " len=" + forgedBodyLength
-                + " | no token status=" + unauthenticatedStatus;
-
-        if (!statusLooksAuthenticated) {
-            return new Evidence(Verdict.REJECTED, 0.8, false,
-                    "The forged token (" + forgedVariant + ") was rejected (status " + forgedStatus
-                            + ") -- signature verification appears to be enforced for this bypass attempt.",
-                    detail);
-        }
-        if (unauthenticatedStatus < 0) {
-            return new Evidence(Verdict.SUPPORTED, 0.5, false,
-                    "A forged token (" + forgedVariant + ") received a 2xx status, but the no-token control "
-                            + "was not run, so this cannot be told apart from a resource that is simply public.",
-                    detail);
-        }
-        if (isSuccess(unauthenticatedStatus)) {
-            return new Evidence(Verdict.REJECTED, 0.7, false,
-                    "The resource also answers with no token at all (status " + unauthenticatedStatus
-                            + ") -- it is not token-gated, so the forged token (" + forgedVariant + ") being "
-                            + "accepted says nothing about signature verification.",
-                    detail);
-        }
-        if (unauthenticatedStatus < 300 || unauthenticatedStatus >= 500) {
-            return new Evidence(Verdict.SUPPORTED, 0.5, false,
-                    "A forged token (" + forgedVariant + ") received a 2xx status, but the no-token control "
-                            + "returned " + unauthenticatedStatus + ", which is not a clean authentication "
-                            + "refusal -- worth a manual check rather than treating this as confirmed.",
-                    detail);
-        }
-        if (sameStatus && similarBodyShape) {
-            return new Evidence(Verdict.CONFIRMED, 0.9, true,
-                    "A forged token (" + forgedVariant + ") was accepted with the same status code ("
-                            + forgedStatus + ") and a similarly-shaped response body as the original, "
-                            + "legitimately-signed request, while the same request with no token was refused "
-                            + "(status " + unauthenticatedStatus + ") -- the server is not verifying the "
-                            + "token's signature.",
-                    detail);
-        }
-        return new Evidence(Verdict.SUPPORTED, 0.55, false,
-                "A forged token (" + forgedVariant + ") received a 2xx status on a token-gated resource, but "
-                        + "the response shape differs enough from the original that this may be a different "
-                        + "code path -- worth a manual comparison rather than treating this as confirmed.",
-                detail);
-    }
-
-    /**
-     * A refused forged token shows the signature is checked only if the
-     * original token alone is accepted -- sent in its carrier with the
-     * request's other credentials removed, exactly as the probes are (code
-     * review 02 RV-N, N2). If that is refused too, the request needs more
-     * than the token (a session cookie, a second credential header), and the
-     * forged token's refusal says nothing about signature verification.
-     *
-     * @param refused the evaluation of a forged token that was refused
-     * @param tokenAloneStatus status of the original token alone
-     */
-    public static Evidence requireTokenAloneAccepted(Evidence refused, int tokenAloneStatus) {
-        if (refused.verdict() != Verdict.REJECTED || isSuccess(tokenAloneStatus)) return refused;
-        return new Evidence(Verdict.INCONCLUSIVE, 0.3, false,
-                "The forged token was refused, but so was the original token alone (status " + tokenAloneStatus
-                        + ") once the request's other credentials were removed -- the request needs more than "
-                        + "the token, so the refusal does not show that the signature is verified.",
-                refused.detail() + " | original token alone status=" + tokenAloneStatus);
-    }
-
-    /**
      * The request's cookies that the probes may keep when the token alone is
      * refused (batch RV-Q item Q3): neither the carrier nor credential-like
      * by name or value (see {@link #isCredentialHeader}), nor a session or
@@ -300,53 +212,5 @@ public final class JwtForgeryLogic {
     /** The Cookie header a probe sends: the kept cookies, and the token if the carrier is a cookie. */
     public static String cookieHeaderWith(String keptCookies, Carrier carrier, String token) {
         return carrier.cookie() ? keptCookies + "; " + carrier.headerValue(token) : keptCookies;
-    }
-
-    /**
-     * The verdict once the probes were repeated with the non-credential
-     * cookies kept (see {@link #nonCredentialCookies}), the token alone having
-     * been refused. A forged token refused where the original token with the
-     * same cookies is accepted shows the signature is checked: the token is
-     * the only difference. A forged token accepted there is never confirmed:
-     * a kept cookie may still be what authenticates (a name rule cannot know),
-     * so it is a lead at most.
-     *
-     * @param forged the evaluation of the forged token sent with the kept cookies (the
-     *               no-token control being the kept cookies alone), or null if no forged probe was answered
-     * @param keptCookies the cookies kept, as sent
-     * @param tokenWithKeptStatus status of the original token sent with the kept cookies
-     * @param tokenAloneRefused the inconclusive verdict from {@link #requireTokenAloneAccepted}
-     */
-    public static Evidence withKeptCookies(Evidence forged, String keptCookies, int tokenWithKeptStatus,
-                                           Evidence tokenAloneRefused) {
-        String note = "cookies kept (not credential-like): " + cookieNames(keptCookies)
-                + " | original token with them status=" + tokenWithKeptStatus;
-        if (!isSuccess(tokenWithKeptStatus)) {
-            return new Evidence(Verdict.INCONCLUSIVE, 0.3, false, tokenAloneRefused.summary()
-                    + " With the cookies that do not look like credentials kept, the original token was refused "
-                    + "too (status " + tokenWithKeptStatus + ").", tokenAloneRefused.detail() + " | " + note);
-        }
-        if (forged == null) {
-            return new Evidence(Verdict.INCONCLUSIVE, 0.3, false, "The original token was accepted with the "
-                    + "non-credential cookies kept, but no forged probe with them was answered.",
-                    tokenAloneRefused.detail() + " | " + note);
-        }
-        String detail = forged.detail() + " | " + note;
-        if (forged.verdict() == Verdict.CONFIRMED) {
-            return new Evidence(Verdict.SUPPORTED, 0.6, false,
-                    forged.summary() + " But the probes kept cookies the request needs, and one of them may still "
-                            + "be what authenticates it (a session cookie whose name a rule does not recognise), "
-                            + "so this is a lead to check by hand, not a confirmed signature bypass.", detail);
-        }
-        return new Evidence(forged.verdict(), forged.confidence(), false, forged.summary(), detail);
-    }
-
-    private static String cookieNames(String cookies) {
-        List<String> names = new ArrayList<>();
-        for (String pair : cookies.split(";")) {
-            int eq = pair.indexOf('=');
-            names.add((eq < 0 ? pair : pair.substring(0, eq)).trim());
-        }
-        return String.join(", ", names);
     }
 }

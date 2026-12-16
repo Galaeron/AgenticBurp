@@ -5,7 +5,7 @@ import burp.api.montoya.internal.MontoyaObjectFactory;
 import burp.api.montoya.internal.ObjectFactoryLocator;
 import com.harness.llm.FakeMontoya.Reply;
 import com.harness.llm.FakeMontoya.Run;
-import com.harness.llm.logic.JwtForgeryLogic;
+import com.harness.llm.logic.JwtProbes;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -24,6 +24,7 @@ import static com.harness.llm.FakeMontoya.csrfObs;
 import static com.harness.llm.FakeMontoya.execute;
 import static com.harness.llm.FakeMontoya.headerOf;
 import static com.harness.llm.FakeMontoya.headers;
+import static com.harness.llm.FakeMontoya.jwtObservation;
 import static com.harness.llm.FakeMontoya.paramOf;
 import static com.harness.llm.FakeMontoya.request;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -244,13 +245,16 @@ final class ValidationExecutorResidualsTest {
                 Reply.of(200, ACCOUNT),
                 r -> headerOf(r, "Authorization") != null && "valid".equals(cookieValue(r, "session"))
                         ? Reply.of(200, ACCOUNT) : Reply.of(401, "unauthorized"));
-        assertFalse(run.confirmed(), "cookie-authenticated: " + run.status() + " " + run.submission().summary);
+        var o = jwtObservation(run);
         for (HttpRequest r : run.sent()) assertNull(headerOf(r, "Cookie"), "no probe carries the session cookie");
-        assertTrue(run.submission().evidence.contains("token carrier=header Authorization"), run.submission().evidence);
-        // The original token alone is refused too, so the refusals are not about the token.
-        assertEquals("inconclusive", run.status(), run.submission().summary);
+        assertEquals("header Authorization", o.carrier);
+        assertEquals(java.util.List.of("authorization", "cookie"), o.removed_headers);
+        // The original token alone is refused too, so the refusals are not about the token
+        // (verdict inconclusive, the harness's: JWT_SCENARIOS "needs the session").
+        assertEquals(401, o.token_alone_status);
+        assertTrue(o.kept_cookie_names.isEmpty(), "a session cookie is never kept");
         assertTrue(run.sent().stream().anyMatch(r -> ("Bearer " + JWT).equals(headerOf(r, "Authorization"))),
-                "the original token alone was sent; " + run.submission().evidence);
+                "the original token alone was sent; " + describe(run));
     }
 
     @Test
@@ -260,8 +264,9 @@ final class ValidationExecutorResidualsTest {
                 request("GET", "/account", "", headers("Cookie", "theme=dark; token=" + JWT)),
                 Reply.of(200, ACCOUNT),
                 r -> JWT.equals(cookieValue(r, "token")) ? Reply.of(200, ACCOUNT) : Reply.of(401, "unauthorized"));
-        assertFalse(run.confirmed(), run.status() + " " + run.submission().summary);
-        assertEquals("rejected", run.status(), run.submission().summary);
+        var o = jwtObservation(run);
+        assertEquals(200, o.token_alone_status, "verdict rejected, the harness's: JWT_SCENARIOS \"verified\"");
+        assertEquals(401, o.garbled.status_code);
         assertTrue(run.sent().stream().anyMatch(r -> ("token=" + JWT).equals(headerOf(r, "Cookie"))),
                 "the original token alone was sent; sent " + describe(run));
     }
@@ -272,14 +277,16 @@ final class ValidationExecutorResidualsTest {
         Run run = execute("jwt_validation",
                 request("GET", "/account", "", headers("Cookie", "theme=dark; token=" + JWT)),
                 Reply.of(200, ACCOUNT),
-                r -> JwtForgeryLogic.looksLikeJwt(cookieValue(r, "token")) ? Reply.of(200, ACCOUNT) : Reply.of(401, "unauthorized"));
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary);
+                r -> JwtProbes.looksLikeJwt(cookieValue(r, "token")) ? Reply.of(200, ACCOUNT) : Reply.of(401, "unauthorized"));
+        var o = jwtObservation(run);
+        assertEquals(200, o.alg_none.status_code, "verdict confirmed, the harness's: JWT_SCENARIOS \"token gated\"");
+        assertEquals(401, o.no_token.status_code);
         HttpRequest forged = run.sent().get(0);
         assertNotNull(cookieValue(forged, "token"), "the forged token goes back in its cookie");
         assertNotEquals(JWT, cookieValue(forged, "token"));
         assertNull(cookieValue(forged, "theme"), "no other cookie rides along");
         assertTrue(run.sent().stream().anyMatch(r -> headerOf(r, "Cookie") == null), "a no-token control was sent");
-        assertTrue(run.submission().evidence.contains("token carrier=cookie token"), run.submission().evidence);
+        assertEquals("cookie token", o.carrier);
     }
 
     @Test
@@ -289,8 +296,8 @@ final class ValidationExecutorResidualsTest {
                 request("GET", "/account", "", headers("Cookie", "token=" + JWT)),
                 Reply.of(200, ACCOUNT),
                 r -> JWT.equals(cookieValue(r, "token")) ? Reply.of(200, ACCOUNT) : Reply.of(401, "unauthorized"));
-        assertFalse(run.confirmed(), run.status() + " " + run.submission().summary);
-        assertEquals("rejected", run.status());
+        var o = jwtObservation(run);
+        assertEquals(200, o.token_alone_status, "verdict rejected, the harness's: JWT_SCENARIOS \"verified\"");
         assertTrue(run.sent().stream().noneMatch(r -> JWT.equals(cookieValue(r, "token"))),
                 "the token alone is the captured request, so it is not resent; sent " + describe(run));
     }
@@ -301,7 +308,7 @@ final class ValidationExecutorResidualsTest {
         Run run = execute("jwt_validation",
                 request("GET", "/account", "", headers("Cookie", "host=www.shop.example")),
                 Reply.of(200, ACCOUNT), r -> Reply.of(200, ACCOUNT));
-        assertEquals("invalid", run.status(), run.submission().summary);
+        assertEquals("", jwtObservation(run).carrier, "no carrier: the harness judges it invalid");
         assertEquals(0, run.sent().size(), "nothing to forge, nothing sent");
     }
 
@@ -311,9 +318,11 @@ final class ValidationExecutorResidualsTest {
         Run run = execute("jwt_validation",
                 request("GET", "/account", "", headers("X-Access-Token", JWT, "Cookie", "theme=dark")),
                 Reply.of(200, ACCOUNT),
-                r -> JwtForgeryLogic.looksLikeJwt(headerOf(r, "X-Access-Token")) ? Reply.of(200, ACCOUNT) : Reply.of(401, "unauthorized"));
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary);
-        assertTrue(run.submission().evidence.contains("token carrier=header X-Access-Token"), run.submission().evidence);
+                r -> JwtProbes.looksLikeJwt(headerOf(r, "X-Access-Token")) ? Reply.of(200, ACCOUNT) : Reply.of(401, "unauthorized"));
+        var o = jwtObservation(run);
+        assertEquals("header X-Access-Token", o.carrier);
+        assertEquals(200, o.alg_none.status_code, "verdict confirmed, the harness's: JWT_SCENARIOS \"token gated\"");
+        assertEquals(401, o.no_token.status_code);
     }
 
     // ------------------------------------------------------------------ N3

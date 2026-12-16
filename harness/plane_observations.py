@@ -165,6 +165,50 @@ class CommandInjectionObservation(BaseModel):
     probes: list[CommandInjectionProbeObservation] = Field(default_factory=list)
 
 
+class CorsObservation(BaseModel):
+    """cors_misconfiguration_detection: the captured request resent once with the
+    foreign Origin `probe_origin`; the response's CORS header values (None =
+    absent)."""
+    probe_origin: str = Field(default="", max_length=2048)
+    response_received: bool = False
+    status_code: Optional[int] = None
+    access_control_allow_origin: Optional[str] = Field(default=None, max_length=2048)
+    access_control_allow_credentials: Optional[str] = Field(default=None, max_length=200)
+
+
+class JwtSendObservation(BaseModel):
+    """One jwt_validation send. status_code -1 = no response; body capped at
+    65536 characters, body_length is the full length."""
+    variant: str = Field(default="", max_length=200)
+    status_code: int = -1
+    body_length: int = 0
+    body: str = Field(default="", max_length=65536)
+
+
+class JwtObservation(BaseModel):
+    """jwt_validation: the token's carrier ("" = no JWT on the request) and every
+    send, each with no credential but the token under test (removed_headers).
+    alg_none and garbled carry forged tokens; no_token is the control, sent once
+    a forged token got a 2xx. token_alone_status: the original token alone, sent
+    once the garbled token was refused (the captured status when that is the
+    captured request; -1 = not sent). When that too was refused, the probes are
+    repeated with the non-credential cookies kept (kept_cookie_names):
+    token_with_kept_status, then kept_forged (the last answered forged send) and
+    kept_no_token (the kept cookies alone, sent once kept_forged got a 2xx)."""
+    carrier: str = Field(default="", max_length=300)
+    removed_headers: list[str] = Field(default_factory=list, max_length=50)
+    original_status: int = 0
+    original_body_length: int = 0
+    alg_none: Optional[JwtSendObservation] = None
+    garbled: Optional[JwtSendObservation] = None
+    no_token: Optional[JwtSendObservation] = None
+    token_alone_status: int = -1
+    kept_cookie_names: list[str] = Field(default_factory=list, max_length=50)
+    token_with_kept_status: int = -1
+    kept_forged: Optional[JwtSendObservation] = None
+    kept_no_token: Optional[JwtSendObservation] = None
+
+
 class PlaneObservationSubmission(BaseModel):
     """POST /test-plans/{plan_id}/observations: what one Burp-plane run of the
     plan observed. `dispatch_nonce`, `executor` and `source_exchange_hash` are
@@ -182,6 +226,8 @@ class PlaneObservationSubmission(BaseModel):
     ssti: Optional[SstiObservation] = None
     nosql: Optional[NoSqlObservation] = None
     command_injection: Optional[CommandInjectionObservation] = None
+    cors: Optional[CorsObservation] = None
+    jwt: Optional[JwtObservation] = None
 
 
 @dataclass(frozen=True)
@@ -434,6 +480,95 @@ def _judge_command_injection(obs: CommandInjectionObservation, plan: dict, can_c
                                          f"across {len(obs.probes)} payload(s).", f"param={obs.parameter} | {timings}")
 
 
+def _judge_cors(obs: CorsObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    from harness.validators.cors_validator import judge_origin_response
+    origin = obs.probe_origin.strip()
+    if not origin:
+        return PlaneVerdict("inconclusive", 0.0, "No foreign probe Origin was observed for the CORS check.", "")
+    if not obs.response_received:
+        return PlaneVerdict("inconclusive", 0.0, "No response was received for the CORS probe request.", "")
+    test = judge_origin_response(origin, obs.access_control_allow_origin, obs.access_control_allow_credentials)
+    if test.vulnerable:
+        return PlaneVerdict("confirmed" if can_confirm else "supported", 0.95,
+                            f"CORS misconfiguration CONFIRMED: {test.test_name}: {test.detail}", test.evidence)
+    note = "" if test.passed else f" Informational, unconfirmed: {test.test_name}: {test.detail}."
+    return PlaneVerdict("rejected", 0.2, "No exploitable CORS misconfiguration: the probe origin is not granted "
+                                         f"access (only Origin reflection was probed by the Burp plane).{note}",
+                        test.evidence)
+
+
+def _jwt_send(send: Optional[JwtSendObservation]) -> tuple[int | None, str] | None:
+    if send is None:
+        return None
+    return (send.status_code if send.status_code >= 0 else None, send.body)
+
+
+def _judge_jwt(obs: JwtObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    from harness.validators.jwt_forge_validator import judge_forged_token, token_accepted
+    if not obs.carrier.strip():
+        return PlaneVerdict("invalid", 0.0, "No JWT was found on this request for jwt_validation to target: not as "
+                                            "an Authorization bearer token, in another header, or in a cookie. "
+                                            "jwt_validation only applies to JWTs, not opaque tokens.", "")
+    carried = (f"token carrier={obs.carrier} | removed from the probes: "
+               f"{', '.join(obs.removed_headers) or 'none'}")
+
+    def detail(*sends: Optional[JwtSendObservation]) -> str:
+        parts = [f"original status={obs.original_status} len={obs.original_body_length}"]
+        parts += [f"{s.variant} status={s.status_code} len={s.body_length}" for s in sends if s is not None]
+        return " | ".join(parts + [carried])
+
+    def judged(send: JwtSendObservation, control: Optional[JwtSendObservation]) -> tuple[str, float, str]:
+        return judge_forged_token(send.variant or "forged", obs.original_status, obs.original_body_length,
+                                  (send.status_code if send.status_code >= 0 else None, send.body),
+                                  send.body_length, _jwt_send(control))
+
+    def verdict(outcome: str, confidence: float, summary: str, evidence: str) -> PlaneVerdict:
+        if outcome == "confirmed" and not can_confirm:
+            outcome = "supported"
+        return PlaneVerdict(outcome, 0.0 if outcome == "inconclusive" else confidence, summary, evidence)
+
+    alg = obs.alg_none
+    if alg is not None and token_accepted(alg.status_code, alg.body):
+        return verdict(*judged(alg, obs.no_token), detail(alg, obs.no_token))
+    garbled = obs.garbled
+    if garbled is None or garbled.status_code < 0:
+        return PlaneVerdict("inconclusive", 0.0, "No response was received for the garbled-signature probe.",
+                            carried)
+    outcome, confidence, summary = judged(garbled, obs.no_token)
+    evidence = detail(alg, garbled, obs.no_token)
+    if token_accepted(garbled.status_code, garbled.body):
+        return verdict(outcome, confidence, summary, evidence)
+    # The forged tokens were refused. That shows the signature is checked only
+    # if the original token alone (same carrier, no other credential) is accepted.
+    if 200 <= obs.token_alone_status < 300:
+        return verdict(outcome, confidence, summary, evidence)
+    summary = (f"The forged token was refused, but so was the original token alone (status "
+               f"{obs.token_alone_status}) once the request's other credentials were removed: the request needs "
+               "more than the token, so the refusal does not show that the signature is verified.")
+    evidence = f"{evidence} | original token alone status={obs.token_alone_status}"
+    if not obs.kept_cookie_names:
+        return verdict("inconclusive", 0.3, summary, evidence)
+    # Repeated with the cookies that look like no credential kept (RV-Q Q3).
+    evidence += (f" | cookies kept (not credential-like): {', '.join(obs.kept_cookie_names)} | original token "
+                 f"with them status={obs.token_with_kept_status}")
+    if not 200 <= obs.token_with_kept_status < 300:
+        return verdict("inconclusive", 0.3, f"{summary} With the cookies that do not look like credentials kept, "
+                                            f"the original token was refused too (status "
+                                            f"{obs.token_with_kept_status}).", evidence)
+    kept = obs.kept_forged
+    if kept is None or kept.status_code < 0:
+        return verdict("inconclusive", 0.3, "The original token was accepted with the non-credential cookies "
+                                            "kept, but no forged probe with them was answered.", evidence)
+    outcome, confidence, summary = judged(kept, obs.kept_no_token)
+    evidence = f"{evidence} | {kept.variant} with them status={kept.status_code} len={kept.body_length}"
+    if outcome == "confirmed":
+        # A kept cookie may still be what authenticates (a name rule cannot know).
+        return PlaneVerdict("supported", 0.6, f"{summary} But the probes kept cookies the request needs, and one "
+                                              "of them may still be what authenticates it, so this is a lead to "
+                                              "check by hand, not a confirmed signature bypass.", evidence)
+    return verdict(outcome, confidence, summary, evidence)
+
+
 # capability -> (body field, judge(observation, plan row, can_confirm)).
 _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "csp_clickjacking_validation": ("csp_clickjacking", _judge_csp),
@@ -446,6 +581,8 @@ _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "ssti_validation": ("ssti", _judge_ssti),
     "nosql_validation": ("nosql", _judge_nosql),
     "command_injection_validation": ("command_injection", _judge_command_injection),
+    "cors_misconfiguration_detection": ("cors", _judge_cors),
+    "jwt_validation": ("jwt", _judge_jwt),
 }
 
 # The body field each migrated capability posts (and the Java arm fills).
