@@ -961,6 +961,37 @@
         "title": "DeclarationsRequest",
         "type": "object"
       },
+      "DeserializationObservation": {
+        "description": "deserialization_format_confirmation (passive, nothing sent): the captured\nexchange's request Cookie header, request body and response body (capped).",
+        "properties": {
+          "cookie": {
+            "anyOf": [
+              {
+                "maxLength": 16384,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cookie"
+          },
+          "request_body": {
+            "default": "",
+            "maxLength": 65536,
+            "title": "Request Body",
+            "type": "string"
+          },
+          "response_body": {
+            "default": "",
+            "maxLength": 20000,
+            "title": "Response Body",
+            "type": "string"
+          }
+        },
+        "title": "DeserializationObservation",
+        "type": "object"
+      },
       "EffortStatus": {
         "properties": {
           "breakdown": {
@@ -2559,6 +2590,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/CsrfObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "deserialization": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DeserializationObservation"
               },
               {
                 "type": "null"

@@ -126,6 +126,14 @@ public class AnalysisModels {
         public MassAssignmentObservation mass_assignment;
         public RaceObservation race;
         public FileUploadObservation file_upload;
+        public DeserializationObservation deserialization;
+    }
+
+    /** deserialization_format_confirmation: the captured exchange's Cookie header and bodies (capped). */
+    public static class DeserializationObservation {
+        public String cookie;
+        public String request_body = "";
+        public String response_body = "";
     }
 
     /** file_upload_validation: the EICAR upload and its fetch-back; statuses -1 = no response. */

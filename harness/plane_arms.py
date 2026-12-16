@@ -72,3 +72,27 @@ def judge_file_upload(obs: FileUploadObservation, plan: dict, can_confirm: bool)
     return PlaneVerdict("rejected", 0.4, "OBSERVATION (not confirmed): the upload was stored and served, but as "
                                          f"content-type {obs.fetch_content_type!r}{attachment} -- not an active "
                                          "HTML/script execution context, so not a dangerous upload.", evidence)
+
+
+class DeserializationObservation(BaseModel):
+    """deserialization_format_confirmation (passive, nothing sent): the captured
+    exchange's request Cookie header, request body and response body (capped)."""
+    cookie: Optional[str] = Field(default=None, max_length=16384)
+    request_body: str = Field(default="", max_length=65536)
+    response_body: str = Field(default="", max_length=20000)
+
+
+def judge_deserialization(obs: DeserializationObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    """deserialization_validator's rule: a format signature in a cookie or either
+    body is an informational OBSERVATION, never a confirmation (exploitability is
+    the deserialization_oob leg's): supported 0.2; none found is rejected 0.05;
+    nothing to fingerprint is inconclusive."""
+    from harness.validators.deserialization_validator import candidate_values, format_summary, identify_format
+    candidates = candidate_values(obs.cookie, obs.request_body, obs.response_body)
+    if not candidates:
+        return PlaneVerdict("inconclusive", 0.0, "No cookie or body values in this exchange to fingerprint.", "")
+    matches = [(source, fmt) for source, value in candidates if (fmt := identify_format(value))]
+    evidence = "; ".join(f"{s}: {f}" for s, f in matches)
+    if matches:
+        return PlaneVerdict("supported", 0.2, format_summary(matches), evidence)
+    return PlaneVerdict("rejected", 0.05, format_summary(matches), evidence)

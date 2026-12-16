@@ -12,7 +12,6 @@ import burp.api.montoya.http.message.params.HttpParameterType;
 import burp.api.montoya.http.message.requests.HttpRequest;
 import com.harness.llm.logic.CommandInjectionSleeps;
 import com.harness.llm.logic.CsrfForgery;
-import com.harness.llm.logic.DeserializationFormatLogic;
 import com.harness.llm.logic.OAuthFlowLogic;
 import com.harness.llm.logic.RequestSmugglingLogic;
 import com.harness.llm.logic.SqlInjectionLogic;
@@ -60,6 +59,7 @@ import com.harness.llm.model.AnalysisModels.MassAssignmentSendObservation;
 import com.harness.llm.model.AnalysisModels.RaceObservation;
 import com.harness.llm.model.AnalysisModels.RaceAttemptObservation;
 import com.harness.llm.model.AnalysisModels.FileUploadObservation;
+import com.harness.llm.model.AnalysisModels.DeserializationObservation;
 import com.harness.llm.model.AnalysisModels.JwtObservation;
 import com.harness.llm.model.AnalysisModels.JwtSendObservation;
 
@@ -1745,14 +1745,24 @@ public final class ValidationExecutor {
 
     // ---------------------------------------------------------------
     // deserialization_format_confirmation -- passive, no new request.
-    // Classifies the request body Burp already captured. See
-    // DeserializationFormatLogic for why this is scoped to pure-ASCII
-    // signatures only (no raw magic bytes).
+    // Posts the captured exchange's Cookie header and both bodies; the
+    // harness fingerprints them with deserialization_validator's rule
+    // (item 12): a format signature is an observation, never confirmed.
     // ---------------------------------------------------------------
+    private static final int DESER_REQUEST_LIMIT = 65536;
+    private static final int DESER_RESPONSE_LIMIT = 20000;
+
     private void deserializationFormatScan(TestPlan plan, HttpRequestResponse source) {
-        String body = source.request().bodyToString();
-        DeserializationFormatLogic.Evidence ev = DeserializationFormatLogic.evaluate(body);
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        DeserializationObservation o = new DeserializationObservation();
+        for (HttpHeader h : source.request().headers()) {
+            if (h.name().equalsIgnoreCase("Cookie")) { o.cookie = capText(h.value(), 16384); break; }
+        }
+        o.request_body = capText(source.request().bodyToString(), DESER_REQUEST_LIMIT);
+        o.response_body = source.response() == null ? ""
+                : capText(source.response().bodyToString(), DESER_RESPONSE_LIMIT);
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.deserialization = o;
+        observe(plan, source, obs);
     }
 
     // ---------------------------------------------------------------

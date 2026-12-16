@@ -87,6 +87,42 @@ class FileUploadArmTests(ArmRouteBase):
             self.assertEqual(self._upload(plan_id, **extra)["status"], "invalid", plan_id)
 
 
+class DeserializationArmTests(ArmRouteBase):
+    """deserialization_format_confirmation (evidence-only, passive):
+    deserialization_validator's fingerprint over the cookies and both bodies."""
+    CAP = "deserialization_format_confirmation"
+    JAVA_B64 = "rO0ABXNyABFqYXZhLnV0aWwuSGFzaE1hcA=="
+
+    def _deser(self, plan_id, cookie=None, request_body="", response_body=""):
+        return self._run(plan_id, self.CAP, "Insecure Deserialization", deserialization={
+            "cookie": cookie, "request_body": request_body, "response_body": response_body})
+
+    def test_a_format_signature_is_an_observation_never_confirmed(self):
+        # Former DeserializationFormatLogicTest positives: Java posted confirmed 0.85
+        # (refused by the plane); Python: an informational observation, supported 0.2.
+        body = self._deser("ds-1", request_body='a:2:{i:0;s:3:"foo";i:1;s:3:"bar";}')
+        self.assertEqual((body["status"], body["confirmed"], body["confidence"]), ("supported", False, 0.2))
+        self.assertIn("NOT confirmed", body["summary"])
+        self.assertEqual(_runs("ds-1"), [("supported", 0)])
+        self.assertIn("Cookie:session: java", self._deser("ds-2", cookie=f"session={self.JAVA_B64}")["evidence"])
+        # Python reads the response body too (Java scanned the request body only).
+        self.assertEqual(self._deser("ds-3", response_body='<input name="__VIEWSTATE" value="x">')["status"],
+                         "supported")
+
+    def test_a_signature_inside_other_text_is_not_a_format(self):
+        # FLIP: Java matched `\b[aOs]:\d+:` and `rO0AB...` anywhere in the body; Python
+        # anchors the PHP/Java signatures at the start of a value.
+        for plan_id, request_body in (("ds-4", "note=see a:1: below"),
+                                      ("ds-5", '{"blob":"' + self.JAVA_B64 + '"}')):
+            body = self._deser(plan_id, request_body=request_body)
+            self.assertEqual((body["status"], body["confidence"]), ("rejected", 0.05), plan_id)
+
+    def test_nothing_to_fingerprint_is_inconclusive(self):
+        # Java: rejected 0.7 for an empty body; Python: nothing to fingerprint is no negative.
+        self.assertEqual(self._deser("ds-6")["status"], "inconclusive")
+        self.assertEqual(self._deser("ds-7", cookie="theme=dark")["status"], "rejected")
+
+
 class ServedActiveTests(unittest.TestCase):
     def test_active_types_unless_an_attachment(self):
         from harness.validators.file_upload_validator import served_active

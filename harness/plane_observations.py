@@ -22,7 +22,8 @@ from typing import Callable, Optional
 from pydantic import BaseModel, Field
 
 from harness.models import PlaneValidationSubmission
-from harness.plane_arms import FileUploadObservation, judge_file_upload
+from harness.plane_arms import (DeserializationObservation, FileUploadObservation, judge_deserialization,
+                                judge_file_upload)
 from harness.plane_verdict import PlaneVerdict as PlaneVerdict
 from harness.plane_verdict import from_result as _from_result
 
@@ -324,6 +325,7 @@ class PlaneObservationSubmission(BaseModel):
     mass_assignment: Optional[MassAssignmentObservation] = None
     race: Optional[RaceObservation] = None
     file_upload: Optional[FileUploadObservation] = None
+    deserialization: Optional[DeserializationObservation] = None
 
 
 def _judge_csp(obs: CspClickjackingObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
@@ -869,6 +871,7 @@ _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "api_security_validation": ("mass_assignment", _judge_mass_assignment),
     "race_condition_validation": ("race", _judge_race),
     "file_upload_validation": ("file_upload", judge_file_upload),
+    "deserialization_format_confirmation": ("deserialization", judge_deserialization),
 }
 
 # The body field each migrated capability posts (and the Java arm fills).

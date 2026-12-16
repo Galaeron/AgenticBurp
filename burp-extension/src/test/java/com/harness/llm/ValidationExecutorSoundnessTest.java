@@ -529,6 +529,20 @@ final class ValidationExecutorSoundnessTest {
     }
 
     @Test
+    @DisplayName("Item 12: the deserialization arm posts the cookie and both bodies, sends nothing, judges nothing")
+    void deserializationArmPostsTheCapturedValues() throws Exception {
+        Run run = execute("deserialization_format_confirmation", request("POST", "/cart", "a:1:{i:0;s:1:\"x\";}",
+                        headers("Cookie", "session=rO0ABXNy; theme=dark")),
+                Reply.of(200, "<input name=\"__VIEWSTATE\">"), always(200, "{}"));
+        assertNull(run.submission(), "no Java verdict is submitted (a PHP body used to be posted as confirmed)");
+        assertEquals(0, run.sent().size(), describe(run));
+        var o = run.observation().deserialization;
+        assertEquals("session=rO0ABXNy; theme=dark", o.cookie);
+        assertEquals("a:1:{i:0;s:1:\"x\";}", o.request_body);
+        assertEquals("<input name=\"__VIEWSTATE\">", o.response_body);
+    }
+
+    @Test
     @DisplayName("Item 12: the race arm posts every concurrent attempt and judges nothing")
     void raceArmPostsEveryAttempt() throws Exception {
         java.util.concurrent.atomic.AtomicInteger n = new java.util.concurrent.atomic.AtomicInteger();
