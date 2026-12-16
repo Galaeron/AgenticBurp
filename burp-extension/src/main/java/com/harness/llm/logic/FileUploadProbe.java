@@ -4,8 +4,9 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Classification + payload-construction logic for
- * file_upload_validation. Montoya-free.
+ * Payload construction for file_upload_validation. Montoya-free. The
+ * verdict is the harness's (review item 12): the arm posts what the upload
+ * and its fetch-back returned, file_upload_validator's rule judges it.
  *
  * Deliberately uses the EICAR antivirus test string, not any of the
  * agent's own suggested_test payloads (`<?php system($_GET['cmd']);
@@ -33,16 +34,12 @@ import java.util.regex.Pattern;
  * verifiable without live Burp access -- unlike nosql_validation's
  * HttpParameter JSON-value ambiguity, deliberately deferred instead.
  */
-public final class FileUploadLogic {
+public final class FileUploadProbe {
 
     public static final String EICAR_STRING =
             "X5O!P%@AP[4\\PZX54(P^)7CC)7}$EICAR-STANDARD-ANTIVIRUS-TEST-FILE!$H+H*";
 
-    public enum Verdict { CONFIRMED, SUPPORTED, REJECTED, INVALID }
-
-    public record Evidence(Verdict verdict, double confidence, boolean confirmed, String summary, String detail) {}
-
-    private FileUploadLogic() {}
+    private FileUploadProbe() {}
 
     private static final Pattern BOUNDARY_PATTERN =
             Pattern.compile("boundary=\"?([^\";\\s]+)\"?", Pattern.CASE_INSENSITIVE);
@@ -121,39 +118,5 @@ public final class FileUploadLogic {
         if (uploadResponseBody == null) return null;
         Matcher m = URL_PATTERN.matcher(uploadResponseBody);
         return m.find() ? m.group(0) : null;
-    }
-
-    /**
-     * @param uploadStatusCode status of the upload request itself
-     * @param extractedUrl a URL/path the executor found in the upload response pointing at the file, or null
-     * @param fetchStatusCode status of fetching that URL back (only meaningful if extractedUrl != null)
-     * @param fetchedBodyContainsEicar whether the fetched content contains the EICAR string verbatim
-     */
-    public static Evidence evaluate(int uploadStatusCode, String extractedUrl, int fetchStatusCode, boolean fetchedBodyContainsEicar) {
-        boolean uploadAccepted = uploadStatusCode >= 200 && uploadStatusCode < 300;
-        if (!uploadAccepted) {
-            return new Evidence(Verdict.REJECTED, 0.7, false,
-                    "Upload of a file containing the EICAR antivirus test signature was rejected (status "
-                            + uploadStatusCode + ") -- no evidence of a file-upload vulnerability here.", "");
-        }
-        if (extractedUrl == null) {
-            return new Evidence(Verdict.SUPPORTED, 0.4, false,
-                    "The EICAR test file was accepted (status " + uploadStatusCode + ") but no accessible "
-                            + "URL/path was found in the response to confirm whether the file is retrievable "
-                            + "and unscanned.", "");
-        }
-        if (fetchStatusCode >= 200 && fetchStatusCode < 300 && fetchedBodyContainsEicar) {
-            return new Evidence(Verdict.CONFIRMED, 0.85, true,
-                    "A file containing the industry-standard EICAR antivirus test signature was accepted, "
-                            + "stored, and is retrievable verbatim at a URL/path the server itself returned -- "
-                            + "confirms the upload was not scanned for known-malicious content and that uploaded "
-                            + "files are directly web-accessible. EICAR is inert (plain text, not executable in "
-                            + "any language), so this test carried no risk to the target.",
-                    "url=" + extractedUrl);
-        }
-        return new Evidence(Verdict.SUPPORTED, 0.5, false,
-                "The EICAR test file was accepted and a URL/path was returned, but fetching it back "
-                        + "(status " + fetchStatusCode + ") did not confirm the file is retrievable and "
-                        + "unmodified.", "url=" + extractedUrl);
     }
 }

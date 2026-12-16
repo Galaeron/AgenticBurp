@@ -12,13 +12,9 @@ import burp.api.montoya.http.message.params.HttpParameterType;
 import burp.api.montoya.http.message.requests.HttpRequest;
 import com.harness.llm.logic.CommandInjectionSleeps;
 import com.harness.llm.logic.CsrfForgery;
-import com.harness.llm.logic.DeserializationFormatLogic;
-import com.harness.llm.logic.OAuthFlowLogic;
-import com.harness.llm.logic.RequestSmugglingLogic;
-import com.harness.llm.logic.SqlInjectionLogic;
 import com.harness.llm.logic.SubdomainTakeoverLogic;
 import com.harness.llm.logic.ExchangeFingerprint;
-import com.harness.llm.logic.FileUploadLogic;
+import com.harness.llm.logic.FileUploadProbe;
 import com.harness.llm.logic.IdentityCandidateResolver;
 import com.harness.llm.logic.IdentityCompareLogic;
 import com.harness.llm.logic.IdentityLabelResolver;
@@ -59,6 +55,12 @@ import com.harness.llm.model.AnalysisModels.MassAssignmentObservation;
 import com.harness.llm.model.AnalysisModels.MassAssignmentSendObservation;
 import com.harness.llm.model.AnalysisModels.RaceObservation;
 import com.harness.llm.model.AnalysisModels.RaceAttemptObservation;
+import com.harness.llm.model.AnalysisModels.FileUploadObservation;
+import com.harness.llm.model.AnalysisModels.DeserializationObservation;
+import com.harness.llm.model.AnalysisModels.OAuthObservation;
+import com.harness.llm.model.AnalysisModels.SmugglingObservation;
+import com.harness.llm.model.AnalysisModels.SqlInjectionObservation;
+import com.harness.llm.model.AnalysisModels.SqlProbeObservation;
 import com.harness.llm.model.AnalysisModels.JwtObservation;
 import com.harness.llm.model.AnalysisModels.JwtSendObservation;
 
@@ -929,21 +931,22 @@ public final class ValidationExecutor {
             if (p.type() == HttpParameterType.COOKIE) continue;
             if (SsrfCallbackLogic.isCallbackCandidateParam(p.name())) { target = p; break; }
         }
+        OpenRedirectObservation o = new OpenRedirectObservation();
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.open_redirect = o;
         if (target == null) {
-            statusFor(plan, source, "invalid", 0, false,
-                    "No URL/redirect-shaped parameter was available on this request for open_redirect_validation to target.", "");
+            // Nothing sent: the harness judges "no redirect-shaped parameter" (item 12).
+            o.parameter = "";
+            observe(plan, source, obs);
             return;
         }
         var rr = send(plan, req.withParameter(HttpParameter.parameter(target.name(), OPEN_REDIRECT_PROBE_URL, target.type())));
         var resp = rr.response();
-        OpenRedirectObservation o = new OpenRedirectObservation();
         o.parameter = target.name();
         o.injected_url = OPEN_REDIRECT_PROBE_URL;
         o.response_received = resp != null;
         o.status_code = resp == null ? null : (int) resp.statusCode();
         o.location = resp == null ? null : resp.headerValue("Location");
-        ObservationSubmission obs = new ObservationSubmission();
-        obs.open_redirect = o;
         observe(plan, source, obs);
     }
 
@@ -970,12 +973,15 @@ public final class ValidationExecutor {
             if (p.type() == HttpParameterType.COOKIE) continue;
             if (SsrfCallbackLogic.isCallbackCandidateParam(p.name())) { target = p; break; }
         }
+        HeaderInjectionObservation o = new HeaderInjectionObservation();
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.header_injection = o;
         if (target == null) {
-            statusFor(plan, source, "invalid", 0, false,
-                    "No URL/redirect-shaped parameter was available on this request for header_injection_validation to target.", "");
+            // Nothing sent: the harness judges "no URL/redirect-shaped parameter" (item 12).
+            o.parameter = "";
+            observe(plan, source, obs);
             return;
         }
-        HeaderInjectionObservation o = new HeaderInjectionObservation();
         o.parameter = target.name();
         o.marker_header = HEADER_INJECTION_MARKER_NAME;
         o.marker_value = HEADER_INJECTION_MARKER_VALUE;
@@ -985,8 +991,6 @@ public final class ValidationExecutor {
         var resp = rr.response();
         o.response_received = resp != null;
         o.response_marker_value = resp == null ? null : resp.headerValue(HEADER_INJECTION_MARKER_NAME);
-        ObservationSubmission obs = new ObservationSubmission();
-        obs.header_injection = o;
         observe(plan, source, obs);
     }
 
@@ -1146,12 +1150,6 @@ public final class ValidationExecutor {
         return query < 0 ? path : path.substring(0, query);
     }
 
-    private static int bodyLen(HttpRequestResponse rr) {
-        if (rr == null || rr.response() == null) return 0;
-        String b = rr.response().bodyToString();
-        return b == null ? 0 : b.length();
-    }
-
     private static int status(HttpRequestResponse rr) {
         return (rr == null || rr.response() == null) ? -1 : rr.response().statusCode();
     }
@@ -1185,21 +1183,24 @@ public final class ValidationExecutor {
 
     // http_request_smuggling_detection -- one NON-destructive framing-hygiene
     // probe (adds Transfer-Encoding alongside the existing Content-Length) and
-    // reports how the server framed it. See RequestSmugglingLogic.
+    // posts how the server answered it. The harness judges it with
+    // http_request_smuggling_validator's rule (item 12): an unexpected answer
+    // is a candidate only, never a confirmed desync.
     private void httpRequestSmuggling(TestPlan plan, HttpRequestResponse source) {
         HttpRequest req = source.request();
-        int baseline = status(source);
-        int probeStatus;
-        boolean errored = false;
+        SmugglingObservation o = new SmugglingObservation();
+        o.original_status = source.response() == null ? null : (int) source.response().statusCode();
         try {
             var rr = send(plan, req.withUpdatedHeader("Transfer-Encoding", "chunked"));
-            probeStatus = status(rr);
+            o.status_code = status(rr);
+            o.response_received = rr != null && rr.response() != null;
+            if (o.response_received) o.body = capText(rr.response().bodyToString(), RACE_BODY_LIMIT);
         } catch (Exception e) {
-            probeStatus = -1;
-            errored = true;
+            o.error = capText(e.getClass().getSimpleName() + ": " + e.getMessage(), 500);
         }
-        RequestSmugglingLogic.Evidence ev = RequestSmugglingLogic.evaluate(baseline, probeStatus, errored);
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.smuggling = o;
+        observe(plan, source, obs);
     }
 
     // nosql_validation -- inject a NoSQL operator value into a candidate
@@ -1236,61 +1237,90 @@ public final class ValidationExecutor {
         observe(plan, source, obs);
     }
 
-    // oauth_flow_validation -- tamper redirect_uri to an attacker host and check
-    // whether the authorize endpoint honours it; also flags a missing state
-    // parameter (CSRF). See OAuthFlowLogic.
-    private static final String OAUTH_ATTACKER_REDIRECT = "https://harness-oauth-probe.example/cb";
+    // oauth_flow_validation -- resend the authorize request with an extra path
+    // segment appended to its redirect parameter (a server doing exact-match
+    // validation rejects it; prefix matching still redirects there) and post
+    // the captured URL, the probe and its status + Location. The harness runs
+    // oauth_validator's checks on them (item 12): state, PKCE, token exposure,
+    // and whether the Location starts with the tampered redirect_uri.
+    static final String OAUTH_PROBE_SEGMENT = "/oauth-validator-probe";
 
     private void oauthFlow(TestPlan plan, HttpRequestResponse source) {
         HttpRequest req = source.request();
+        OAuthObservation o = new OAuthObservation();
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.oauth = o;
+        o.request_url = req.url();
         HttpParameter redirectParam = null;
-        boolean hasState = false;
         for (var p : req.parameters()) {
             if (p.type() == HttpParameterType.COOKIE) continue;
             String n = p.name() == null ? "" : p.name().toLowerCase(Locale.ROOT);
             if (n.equals("redirect_uri") || n.equals("redirecturi") || n.equals("redirect")) redirectParam = p;
-            if (n.equals("state")) hasState = true;
         }
-        if (redirectParam == null) {
-            OAuthFlowLogic.Evidence ev = OAuthFlowLogic.evaluate(false, hasState, OAUTH_ATTACKER_REDIRECT, -1, null);
-            statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
-            return;
+        if (redirectParam != null) {
+            String registered = redirectParam.value() == null ? "" : redirectParam.value();
+            o.redirect_parameter = redirectParam.name();
+            o.injected_redirect_uri = registered.replaceAll("/+$", "") + OAUTH_PROBE_SEGMENT;
+            o.probe_sent = true;
+            var rr = send(plan, req.withParameter(
+                    HttpParameter.parameter(redirectParam.name(), o.injected_redirect_uri, redirectParam.type())));
+            var resp = rr == null ? null : rr.response();
+            o.response_received = resp != null;
+            o.status_code = status(rr);
+            o.location = resp == null ? null : resp.headerValue("Location");
         }
-        var rr = send(plan, req.withParameter(
-                HttpParameter.parameter(redirectParam.name(), OAUTH_ATTACKER_REDIRECT, redirectParam.type())));
-        var resp = rr.response();
-        String loc = resp == null ? null : resp.headerValue("Location");
-        OAuthFlowLogic.Evidence ev = OAuthFlowLogic.evaluate(true, hasState, OAUTH_ATTACKER_REDIRECT, status(rr), loc);
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        observe(plan, source, obs);
     }
 
-    // sql_injection_validation -- bounded Burp-plane confirmer (sqlmap runs
-    // harness-side): a quote error-probe plus an AND 1=1 / AND 1=2 boolean pair.
-    // See SqlInjectionLogic.
+    // sql_injection_validation -- bounded Burp-plane probe (sqlmap runs
+    // harness-side): the harness's boolean pair on the first non-cookie
+    // parameter -- a tautology and a contradiction with the same syntax, both
+    // led by a fresh marker -- then the pair repeated in reverse order. Every
+    // answer is posted; the harness judges them with sqlmap's dependency-free
+    // confirmer rule (item 12): only a differential the repeat reproduces
+    // confirms, a database error alone is a candidate.
+    private static final int SQLI_BODY_LIMIT = 65536;
+
+    static String[] sqliPayloads(String marker) {
+        return new String[] {marker + "' OR '1'='1' -- ", marker + "' OR '1'='2' -- "};
+    }
+
+    private SqlProbeObservation sqliProbe(TestPlan plan, HttpRequest req, HttpParameter target, String payload) {
+        SqlProbeObservation probe = new SqlProbeObservation();
+        probe.payload = payload;
+        var rr = send(plan, req.withParameter(HttpParameter.parameter(target.name(), payload, target.type())));
+        probe.status_code = status(rr);
+        if (rr != null && rr.response() != null) {
+            String body = rr.response().bodyToString();
+            body = body == null ? "" : body;
+            probe.length = body.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+            probe.body = capText(body, SQLI_BODY_LIMIT);
+        }
+        return probe;
+    }
+
     private void sqlInjection(TestPlan plan, HttpRequestResponse source) {
         HttpRequest req = source.request();
+        SqlInjectionObservation o = new SqlInjectionObservation();
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.sql_injection = o;
         HttpParameter target = null;
         for (var p : req.parameters()) {
             if (p.type() == HttpParameterType.COOKIE) continue;
             target = p;
             break;
         }
-        if (target == null) {
-            statusFor(plan, source, "invalid", 0, false,
-                    "No non-cookie parameter was available for sql_injection_validation to target.", "");
-            return;
+        if (target != null) {
+            o.parameter = target.name();
+            o.marker = "zq" + String.format("%08x", SSTI_NONCES.nextInt());
+            o.captured_response_body = source.response() == null ? ""
+                    : capText(source.response().bodyToString(), SQLI_BODY_LIMIT);
+            String[] pair = sqliPayloads(o.marker);
+            for (String payload : new String[] {pair[0], pair[1], pair[1], pair[0]}) {
+                o.probes.add(sqliProbe(plan, req, target, payload));
+            }
         }
-        String base = target.value() == null ? "" : target.value();
-        var quoteRr = send(plan, req.withParameter(
-                HttpParameter.parameter(target.name(), base + "'", target.type())));
-        String quoteBody = quoteRr.response() == null ? null : quoteRr.response().bodyToString();
-        var trueRr = send(plan, req.withParameter(
-                HttpParameter.parameter(target.name(), base + "' AND '1'='1", target.type())));
-        var falseRr = send(plan, req.withParameter(
-                HttpParameter.parameter(target.name(), base + "' AND '1'='2", target.type())));
-        SqlInjectionLogic.Evidence ev = SqlInjectionLogic.evaluate(
-                quoteBody, status(trueRr), bodyLen(trueRr), status(falseRr), bodyLen(falseRr));
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        observe(plan, source, obs);
     }
 
     // subdomain_takeover_detection -- passive; matches the captured response body
@@ -1744,14 +1774,24 @@ public final class ValidationExecutor {
 
     // ---------------------------------------------------------------
     // deserialization_format_confirmation -- passive, no new request.
-    // Classifies the request body Burp already captured. See
-    // DeserializationFormatLogic for why this is scoped to pure-ASCII
-    // signatures only (no raw magic bytes).
+    // Posts the captured exchange's Cookie header and both bodies; the
+    // harness fingerprints them with deserialization_validator's rule
+    // (item 12): a format signature is an observation, never confirmed.
     // ---------------------------------------------------------------
+    private static final int DESER_REQUEST_LIMIT = 65536;
+    private static final int DESER_RESPONSE_LIMIT = 20000;
+
     private void deserializationFormatScan(TestPlan plan, HttpRequestResponse source) {
-        String body = source.request().bodyToString();
-        DeserializationFormatLogic.Evidence ev = DeserializationFormatLogic.evaluate(body);
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        DeserializationObservation o = new DeserializationObservation();
+        for (HttpHeader h : source.request().headers()) {
+            if (h.name().equalsIgnoreCase("Cookie")) { o.cookie = capText(h.value(), 16384); break; }
+        }
+        o.request_body = capText(source.request().bodyToString(), DESER_REQUEST_LIMIT);
+        o.response_body = source.response() == null ? ""
+                : capText(source.response().bodyToString(), DESER_RESPONSE_LIMIT);
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.deserialization = o;
+        observe(plan, source, obs);
     }
 
     // ---------------------------------------------------------------
@@ -1879,63 +1919,59 @@ public final class ValidationExecutor {
     // ---------------------------------------------------------------
     // file_upload_validation -- EICAR probe. Replaces the content of an
     // existing multipart file part with the industry-standard EICAR
-    // antivirus test string (see FileUploadLogic's own doc comment for
+    // antivirus test string (see FileUploadProbe's own doc comment for
     // why EICAR specifically, and why this is deliberately narrower
     // than the specialist agent's own suggested_test payloads), resends,
-    // then attempts to fetch the file back from a URL/path found in the
-    // upload response to confirm it's stored unscanned and accessible.
+    // then fetches the file back from a URL/path found in the upload
+    // response. Everything observed is posted; the harness judges it
+    // (item 12): only a copy served back as an active context counts.
     // ---------------------------------------------------------------
     private void fileUploadEicarProbe(TestPlan plan, HttpRequestResponse source) {
         HttpRequest req = source.request();
+        FileUploadObservation o = new FileUploadObservation();
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.file_upload = o;
+        o.method = req.method();
         String contentType = null;
         for (HttpHeader h : req.headers()) {
             if (h.name().equalsIgnoreCase("Content-Type")) { contentType = h.value(); break; }
         }
-        String boundary = FileUploadLogic.extractBoundary(contentType);
-        if (boundary == null) {
-            statusFor(plan, source, "invalid", 0, false,
-                    "This request is not a multipart/form-data upload -- file_upload_validation requires "
-                            + "an existing file-upload request to target.", "");
-            return;
-        }
-        String mutatedBody = FileUploadLogic.replaceFileContent(req.bodyToString(), boundary, FileUploadLogic.EICAR_STRING);
-        if (mutatedBody == null) {
-            statusFor(plan, source, "invalid", 0, false,
-                    "No file part (a Content-Disposition with filename=) was found in this multipart body to replace.", "");
-            return;
-        }
+        String boundary = FileUploadProbe.extractBoundary(contentType);
+        o.multipart = boundary != null;
+        String mutatedBody = boundary == null ? null
+                : FileUploadProbe.replaceFileContent(req.bodyToString(), boundary, FileUploadProbe.EICAR_STRING);
+        o.file_part_found = mutatedBody != null;
+        if (mutatedBody == null) { observe(plan, source, obs); return; }
 
         var rr = send(plan, req.withBody(mutatedBody));
         var resp = rr.response();
-        if (resp == null) {
-            statusFor(plan, source, "inconclusive", 0, false, "No response was received for the file-upload probe request.", "");
-            return;
-        }
-        int uploadStatus = resp.statusCode();
-        String extractedUrl = FileUploadLogic.extractUrl(resp.bodyToString());
-
-        int fetchStatus = -1;
-        boolean fetchedContainsEicar = false;
+        o.upload_status = status(rr);
+        if (resp == null) { observe(plan, source, obs); return; }
+        String extractedUrl = FileUploadProbe.extractUrl(resp.bodyToString());
+        o.fetch_url = extractedUrl;
         if (extractedUrl != null) {
             try {
                 String path = extractedUrl.startsWith("http")
                         ? java.net.URI.create(extractedUrl).getRawPath()
                         : extractedUrl;
                 if (path != null && !path.isEmpty()) {
+                    o.fetch_sent = true;
                     var fetchRr = send(plan, readRequest(req, path));
-                    if (fetchRr.response() != null) {
-                        fetchStatus = fetchRr.response().statusCode();
-                        fetchedContainsEicar = fetchRr.response().bodyToString().contains(FileUploadLogic.EICAR_STRING);
+                    o.fetch_status = status(fetchRr);
+                    if (fetchRr != null && fetchRr.response() != null) {
+                        var fetched = fetchRr.response();
+                        o.fetch_has_marker = fetched.bodyToString().contains(FileUploadProbe.EICAR_STRING);
+                        o.fetch_content_type = fetched.headerValue("Content-Type");
+                        o.fetch_content_disposition = fetched.headerValue("Content-Disposition");
                     }
                 }
             } catch (Exception ignored) {
-                // best-effort fetch-back only; evaluate() below already
-                // reports SUPPORTED (not CONFIRMED) when this stays inconclusive
+                // best-effort fetch-back only: an unparseable URL leaves
+                // fetch_sent false, a failed send leaves fetch_status -1;
+                // the harness judges neither as a negative
             }
         }
-
-        FileUploadLogic.Evidence ev = FileUploadLogic.evaluate(uploadStatus, extractedUrl, fetchStatus, fetchedContainsEicar);
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        observe(plan, source, obs);
     }
 
     /**

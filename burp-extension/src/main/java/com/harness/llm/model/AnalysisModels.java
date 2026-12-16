@@ -125,6 +125,68 @@ public class AnalysisModels {
         public WebsocketObservation websocket;
         public MassAssignmentObservation mass_assignment;
         public RaceObservation race;
+        public FileUploadObservation file_upload;
+        public DeserializationObservation deserialization;
+        public OAuthObservation oauth;
+        public SmugglingObservation smuggling;
+        public SqlInjectionObservation sql_injection;
+    }
+
+    /** sql_injection_validation: one parameter, the boolean pair and its reversed repeat [A, B, B, A]. */
+    public static class SqlInjectionObservation {
+        public String parameter;           // null = no non-cookie parameter
+        public String marker = "";
+        public String captured_response_body = "";
+        public List<SqlProbeObservation> probes = new ArrayList<>();
+    }
+
+    /** One boolean probe: status -1 = no response; length in bytes; body capped. */
+    public static class SqlProbeObservation {
+        public String payload = "";
+        public int status_code = -1;
+        public int length;
+        public String body = "";
+    }
+
+    /** http_request_smuggling_detection: the framing probe's answer; status -1 = no response. */
+    public static class SmugglingObservation {
+        public Integer original_status;   // null = no captured response
+        public boolean response_received;
+        public int status_code = -1;
+        public String body = "";
+        public String error = "";
+    }
+
+    /** oauth_flow_validation: the captured URL and the redirect_uri probe; status -1 = not sent / no response. */
+    public static class OAuthObservation {
+        public String request_url = "";
+        public String redirect_parameter;
+        public String injected_redirect_uri;
+        public boolean probe_sent;
+        public boolean response_received;
+        public int status_code = -1;
+        public String location;
+    }
+
+    /** deserialization_format_confirmation: the captured exchange's Cookie header and bodies (capped). */
+    public static class DeserializationObservation {
+        public String cookie;
+        public String request_body = "";
+        public String response_body = "";
+    }
+
+    /** file_upload_validation: the EICAR upload and its fetch-back; statuses -1 = no response. */
+    public static class FileUploadObservation {
+        public String method;
+        public boolean multipart;
+        public boolean file_part_found;
+        public int upload_status = -1;
+        public String fetch_url;
+        public boolean fetch_sent;
+        public int fetch_status = -1;
+        public boolean fetch_has_marker;
+        public String fetch_content_type;
+        public String fetch_content_disposition;
     }
 
     /** race_condition_validation: the captured request replayed concurrently, every attempt. */
