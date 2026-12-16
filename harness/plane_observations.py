@@ -228,6 +228,21 @@ class XssObservation(BaseModel):
     probes: list[XssProbeObservation] = Field(default_factory=list, max_length=400)
 
 
+class RateLimitSendObservation(BaseModel):
+    """One send of the captured request. status_code -1 = no response; `body` is
+    the response body's first 16384 characters (Python looks for throttle wording)."""
+    status_code: int = -1
+    retry_after_present: bool = False
+    body: str = Field(default="", max_length=16384)
+
+
+class RateLimitObservation(BaseModel):
+    """bounded_rate_limit_probe: the captured request replayed `burst` times
+    back-to-back (Burp's MAX_BURST), every send in order."""
+    burst: int = Field(default=0, ge=0, le=100)
+    sends: list[RateLimitSendObservation] = Field(default_factory=list, max_length=100)
+
+
 class PlaneObservationSubmission(BaseModel):
     """POST /test-plans/{plan_id}/observations: what one Burp-plane run of the
     plan observed. `dispatch_nonce`, `executor` and `source_exchange_hash` are
@@ -248,6 +263,7 @@ class PlaneObservationSubmission(BaseModel):
     cors: Optional[CorsObservation] = None
     jwt: Optional[JwtObservation] = None
     xss: Optional[XssObservation] = None
+    rate_limit: Optional[RateLimitObservation] = None
 
 
 @dataclass(frozen=True)
@@ -635,6 +651,35 @@ def _judge_xss(obs: XssObservation, plan: dict, can_confirm: bool) -> PlaneVerdi
                                           f"{len(params)} parameter(s){note}.", f"params={', '.join(params)}")
 
 
+def _judge_rate_limit(obs: RateLimitObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    """rate_limit_validator's polarity (the hypothesis is a MISSING rate limit): a
+    throttle signal on any send means the endpoint IS limited (rejected); no
+    throttle across the burst is an observation only (supported at most, never
+    confirmed: a valid-request burst cannot establish a missing limit)."""
+    from harness.validators.rate_limit_validator import is_throttle_signal
+    sends = obs.sends
+    statuses = [s.status_code for s in sends]
+    for i, send in enumerate(sends, 1):
+        if send.status_code >= 0 and is_throttle_signal(send.status_code, send.retry_after_present, send.body):
+            return PlaneVerdict("rejected", 0.2, f"Rate limiting engaged after {i} of {len(sends)} request(s) "
+                                                 "-- the endpoint IS limited (429/503, Retry-After or throttle "
+                                                 "wording).", f"statuses={statuses}")
+    answered = [s for s in sends if s.status_code >= 0]
+    if len(answered) < 2:
+        return PlaneVerdict("inconclusive", 0.0, f"Only {len(answered)} of {len(sends)} burst request(s) got a "
+                                                 "response -- too few for any claim.", f"statuses={statuses}")
+    if len(answered) < len(sends):
+        return PlaneVerdict("inconclusive", 0.0, f"Rate-limit check incomplete: {len(sends) - len(answered)} of "
+                                                 f"{len(sends)} request(s) got no response; an unanswered request "
+                                                 "may itself have been throttled or dropped. Not a negative result.",
+                            f"statuses={statuses}")
+    return PlaneVerdict("supported", 0.3 if len(answered) >= 5 else 0.15,
+                        f"OBSERVATION (not confirmed): {len(answered)} back-to-back replays of the captured request "
+                        f"drew no 429/503, Retry-After or throttle wording. A {len(answered)}-request burst is weak evidence: it "
+                        "cannot establish a missing rate limit or lockout (that needs an invalid-credential burst "
+                        "against an explicit policy window).", f"statuses={statuses}")
+
+
 # capability -> (body field, judge(observation, plan row, can_confirm)).
 _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "csp_clickjacking_validation": ("csp_clickjacking", _judge_csp),
@@ -650,6 +695,7 @@ _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "cors_misconfiguration_detection": ("cors", _judge_cors),
     "jwt_validation": ("jwt", _judge_jwt),
     "reflection_context_validation": ("xss", _judge_xss),
+    "bounded_rate_limit_probe": ("rate_limit", _judge_rate_limit),
 }
 
 # The body field each migrated capability posts (and the Java arm fills).

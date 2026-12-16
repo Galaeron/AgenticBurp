@@ -1043,6 +1043,42 @@ class ObservationRouteTests(unittest.TestCase):
         self.assertEqual(body["status"], "supported")
         self.assertIn("body truncated", body["evidence"])
 
+    # -- bounded_rate_limit_probe (evidence-only; Python's polarity) -------------
+    RATE = "bounded_rate_limit_probe"
+
+    def _rate(self, plan_id, sends):
+        return self._run(plan_id, self.RATE, "Missing Rate Limiting",
+                         rate_limit={"burst": len(sends), "sends": sends}).json()
+
+    @staticmethod
+    def _sends(*statuses, **extra):
+        return [{"status_code": code, "retry_after_present": False, "body": "ok", **extra} for code in statuses]
+
+    def test_throttling_seen_means_the_endpoint_is_limited(self):
+        # Flip pinned (item 12, orchestrator 2026-12-16): Java's arm said "supported 0.82"
+        # when it SAW 429/503; the hypothesis is a MISSING limit, so throttling refutes it.
+        body = self._rate("rl-429", self._sends(200, 200, 429, 429, 429))
+        self.assertEqual((body["status"], body["confirmed"]), ("rejected", False))
+        self.assertIn("IS limited", body["summary"])
+        self.assertEqual(self._rate("rl-503", self._sends(200, 503, 200, 200, 200))["status"], "rejected")
+        retry = self._sends(200, 200, 200, 200, 200)
+        retry[3]["retry_after_present"] = True
+        self.assertEqual(self._rate("rl-retry", retry)["status"], "rejected")
+        self.assertEqual(self._rate("rl-text", self._sends(200, 200, body="Too many requests, slow down"))["status"],
+                         "rejected")
+
+    def test_no_throttling_is_weak_evidence_never_confirmed(self):
+        body = self._rate("rl-none", self._sends(200, 200, 200, 200, 200))
+        self.assertEqual((body["status"], body["confirmed"]), ("supported", False))
+        self.assertLessEqual(body["confidence"], 0.3)
+        self.assertIn("5-request burst is weak", body["summary"])
+        self.assertEqual(_runs("rl-none"), [("supported", 0)])
+
+    def test_unanswered_sends_are_not_a_result(self):
+        self.assertEqual(self._rate("rl-drop", self._sends(200, 200, -1, 200, 200))["status"], "inconclusive")
+        self.assertEqual(self._rate("rl-one", self._sends(200, -1, -1, -1, -1))["status"], "inconclusive")
+        self.assertEqual(self._rate("rl-empty", [])["status"], "inconclusive")
+
 
 if __name__ == "__main__":
     unittest.main()

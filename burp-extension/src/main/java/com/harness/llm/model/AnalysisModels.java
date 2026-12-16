@@ -121,6 +121,20 @@ public class AnalysisModels {
         public CorsObservation cors;
         public JwtObservation jwt;
         public XssObservation xss;
+        public RateLimitObservation rate_limit;
+    }
+
+    /** bounded_rate_limit_probe: the captured request replayed `burst` times back-to-back. */
+    public static class RateLimitObservation {
+        public int burst;
+        public List<RateLimitSendObservation> sends = new ArrayList<>();
+    }
+
+    /** One replay: status -1 = no response; body capped (the harness looks for throttle wording). */
+    public static class RateLimitSendObservation {
+        public int status_code = -1;
+        public boolean retry_after_present;
+        public String body = "";
     }
 
     /** reflection_context_validation: every payload sent, per mutable parameter. */

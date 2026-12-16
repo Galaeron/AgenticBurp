@@ -2464,6 +2464,16 @@
               }
             ]
           },
+          "rate_limit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RateLimitObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "source_exchange_hash": {
             "default": "",
             "maxLength": 128,
@@ -2699,6 +2709,51 @@
           "reasoning"
         ],
         "title": "PrioritizeResultItem",
+        "type": "object"
+      },
+      "RateLimitObservation": {
+        "description": "bounded_rate_limit_probe: the captured request replayed `burst` times\nback-to-back (Burp's MAX_BURST), every send in order.",
+        "properties": {
+          "burst": {
+            "default": 0,
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Burst",
+            "type": "integer"
+          },
+          "sends": {
+            "items": {
+              "$ref": "#/components/schemas/RateLimitSendObservation"
+            },
+            "maxItems": 100,
+            "title": "Sends",
+            "type": "array"
+          }
+        },
+        "title": "RateLimitObservation",
+        "type": "object"
+      },
+      "RateLimitSendObservation": {
+        "description": "One send of the captured request. status_code -1 = no response; `body` is\nthe response body's first 16384 characters (Python looks for throttle wording).",
+        "properties": {
+          "body": {
+            "default": "",
+            "maxLength": 16384,
+            "title": "Body",
+            "type": "string"
+          },
+          "retry_after_present": {
+            "default": false,
+            "title": "Retry After Present",
+            "type": "boolean"
+          },
+          "status_code": {
+            "default": -1,
+            "title": "Status Code",
+            "type": "integer"
+          }
+        },
+        "title": "RateLimitSendObservation",
         "type": "object"
       },
       "RetryAgentsRequest": {

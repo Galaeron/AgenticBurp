@@ -70,6 +70,16 @@ _THROTTLE_MARKERS = re.compile(
 )
 
 
+def is_throttle_signal(status_code: int | None, retry_after_present: bool, body: str) -> bool:
+    """Whether one answered attempt shows a rate limit or lockout engaging:
+    429/503, a Retry-After header, or throttle/lockout wording in the body.
+    Pure; the local burst and the Burp plane's posted burst
+    (plane_observations) are judged by it."""
+    if status_code in (429, 503) or retry_after_present:
+        return True
+    return bool(_THROTTLE_MARKERS.search(body or ""))
+
+
 _ANSWER_KEY = re.compile(r"answer", re.I)
 _RESET_PATH = re.compile(r"reset|recover|forgot", re.I)
 _NEW_SECRET_KEY = re.compile(r"pass|new|repeat|confirm", re.I)
@@ -134,12 +144,9 @@ class RateLimitValidator(Validator):
     def _throttled(self, resp) -> bool:
         if resp is None:
             return False
-        if resp.status_code in (429, 503):
-            return True
         headers = getattr(resp, "headers", {}) or {}
-        if any(k.lower() == "retry-after" for k in headers):
-            return True
-        return bool(_THROTTLE_MARKERS.search(resp.text or ""))
+        return is_throttle_signal(resp.status_code, any(k.lower() == "retry-after" for k in headers),
+                                  resp.text or "")
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         host = urlsplit(exchange.url).hostname or ""

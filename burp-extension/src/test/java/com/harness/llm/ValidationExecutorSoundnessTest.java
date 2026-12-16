@@ -471,6 +471,25 @@ final class ValidationExecutorSoundnessTest {
     }
 
     @Test
+    @DisplayName("Item 12: the rate-limit arm posts every send of the burst and judges nothing")
+    void rateLimitArmPostsEverySend() throws Exception {
+        java.util.concurrent.atomic.AtomicInteger n = new java.util.concurrent.atomic.AtomicInteger();
+        Run run = execute("bounded_rate_limit_probe", request("GET", "/api/me", "", Map.of()),
+                Reply.of(200, "{}"), r -> n.incrementAndGet() < 4 ? Reply.of(200, "{}")
+                        : new Reply(429, "Too many requests", headers("Retry-After", "30")));
+        assertNull(run.submission(), "no Java verdict is submitted (a 429 used to be posted as supported 0.82)");
+        assertEquals(5, run.sent().size(), describe(run));
+        var o = run.observation().rate_limit;
+        assertEquals(5, o.burst);
+        assertEquals(5, o.sends.size());
+        assertEquals(200, o.sends.get(0).status_code);
+        assertFalse(o.sends.get(0).retry_after_present);
+        assertEquals(429, o.sends.get(4).status_code);
+        assertTrue(o.sends.get(4).retry_after_present);
+        assertEquals("Too many requests", o.sends.get(4).body);
+    }
+
+    @Test
     @DisplayName("Item 12: the CORS arm posts the foreign-Origin probe's CORS headers and judges nothing")
     void corsArmPostsTheAllowHeaders() throws Exception {
         Run run = execute("cors_misconfiguration_detection", request("GET", "/api/me", "", Map.of()),

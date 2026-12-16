@@ -54,6 +54,8 @@ import com.harness.llm.model.AnalysisModels.InfoDisclosureObservation;
 import com.harness.llm.model.AnalysisModels.ObservationSubmission;
 import com.harness.llm.model.AnalysisModels.ObservationVerdict;
 import com.harness.llm.model.AnalysisModels.CorsObservation;
+import com.harness.llm.model.AnalysisModels.RateLimitObservation;
+import com.harness.llm.model.AnalysisModels.RateLimitSendObservation;
 import com.harness.llm.model.AnalysisModels.JwtObservation;
 import com.harness.llm.model.AnalysisModels.JwtSendObservation;
 
@@ -252,16 +254,30 @@ public final class ValidationExecutor {
         observe(plan, source, obs);
     }
 
+    // ---------------------------------------------------------------
+    // bounded_rate_limit_probe -- replays the captured request MAX_BURST
+    // times and posts every send. The harness judges (item 12): throttling
+    // seen means the endpoint IS limited; none is weak evidence only.
+    // ---------------------------------------------------------------
+    private static final int RATE_LIMIT_BODY_CAP = 16384;
+
     private void rateLimit(TestPlan plan, HttpRequestResponse source) {
-        long start=System.nanoTime(); int throttled=0; List<Integer> statuses=new ArrayList<>();
-        for(int i=0;i<MAX_BURST;i++) {
-            var rr=send(plan, source.request());
-            int code=rr.response()==null?0:rr.response().statusCode(); statuses.add(code);
-            if(code==429 || code==503) throttled++;
+        RateLimitObservation o = new RateLimitObservation();
+        o.burst = MAX_BURST;
+        for (int i = 0; i < MAX_BURST; i++) {
+            var resp = send(plan, source.request()).response();
+            RateLimitSendObservation s = new RateLimitSendObservation();
+            if (resp != null) {
+                s.status_code = resp.statusCode();
+                s.retry_after_present = resp.hasHeader("Retry-After");
+                String body = resp.bodyToString();
+                s.body = body == null ? "" : body.substring(0, Math.min(body.length(), RATE_LIMIT_BODY_CAP));
+            }
+            o.sends.add(s);
         }
-        double sec=(System.nanoTime()-start)/1_000_000_000.0;
-        if(throttled>0) statusFor(plan,source,"supported",0.82,false,"The bounded probe triggered throttling on "+throttled+"/"+MAX_BURST+" requests.","statuses="+statuses+", duration="+String.format(Locale.ROOT,"%.2fs",sec));
-        else statusFor(plan,source,"inconclusive",0.55,false,"No throttling response was observed in the bounded probe.","Absence of throttling in five requests is not proof of a rate-limit vulnerability.");
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.rate_limit = o;
+        observe(plan, source, obs);
     }
 
     /**
