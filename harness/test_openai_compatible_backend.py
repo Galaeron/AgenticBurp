@@ -145,7 +145,7 @@ class _Base(unittest.IsolatedAsyncioTestCase):
 
     @staticmethod
     def _breaker_failures() -> int:
-        return circuit_breaker.current_ollama_breaker("ollama").get_stats().total_failures
+        return circuit_breaker.ollama_breaker_for(None, "ollama").get_stats().total_failures
 
 
 class OpenAIWireTests(_Base):

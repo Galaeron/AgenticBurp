@@ -7,7 +7,7 @@ import time
 import asyncio
 
 from harness.effort import CallKind
-from harness.ollama_client import OllamaError
+from harness.ollama_client import OllamaError, on_run
 
 log = logging.getLogger(__name__)
 
@@ -42,6 +42,7 @@ async def metered_passive_call(client, budget, *, kind=CallKind.AGENT_DISPATCH, 
     if budget is None:
         log.warning("Passive inference has no run-owned budget; run accounting is unmetered")
         return await client.chat_json_metered(**kwargs)
+    client = on_run(client, getattr(budget, "run", None))
 
     reserved = math.ceil(budget.ledger.average_tokens(kind))
     allowed, reason = budget.reserve(reserved)

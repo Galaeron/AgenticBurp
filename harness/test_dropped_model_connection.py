@@ -170,7 +170,7 @@ class _Base(unittest.IsolatedAsyncioTestCase):
 
     @staticmethod
     def breaker_stats():
-        return cb.current_ollama_breaker("ollama").get_stats()
+        return cb.ollama_breaker_for(None, "ollama").get_stats()
 
 
 class OllamaWireDropTests(_Base):

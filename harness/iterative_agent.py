@@ -813,12 +813,12 @@ class IterativeAgent:
         while True:
             try:
                 if effort_budget is not None:
-                    r = await staged(self.ollama, "iterative").chat_json_metered(
+                    r = await staged(self.ollama, "iterative", run=self._run_context).chat_json_metered(
                         model=self.model, system_prompt=system, user_prompt=user, temperature=self.temperature)
                     from harness.effort import CallKind
                     effort_budget.record(CallKind.ESCALATION, self.model, r.prompt_tokens, r.completion_tokens)
                     return r.data
-                return await staged(self.ollama, "iterative").chat_json(
+                return await staged(self.ollama, "iterative", run=self._run_context).chat_json(
                     model=self.model, system_prompt=system, user_prompt=user, temperature=self.temperature)
             except Exception as exc:  # boundary: logged
                 wait = self._retry_wait(exc, retries, effort_budget)
@@ -837,7 +837,7 @@ class IterativeAgent:
         of retries, a quota, the breaker now open (the loop waits that out, see
         _breaker_wait), or the wait not allowed (_may_wait)."""
         if (retries_done >= self.model_error_retries or not isinstance(exc, _TRANSIENT_MODEL_ERRORS)
-                or _is_quota(exc) or circuit_breaker.current_ollama_breaker("ollama").is_open):
+                or _is_quota(exc) or circuit_breaker.ollama_breaker_for(self._run_context).is_open):
             return None
         wait = max(_MODEL_ERROR_BACKOFF_SECONDS, getattr(exc, "retry_after", None) or 0.0)
         return wait if self._may_wait(wait, effort_budget) else None
@@ -849,7 +849,7 @@ class IterativeAgent:
         so the probe's step budget bounds how many it makes; _may_wait keeps each
         inside the run's deadline. The time left is CircuitBreaker.seconds_until_retry
         (PR #29); a breaker without it fails fast, as before."""
-        breaker = circuit_breaker.current_ollama_breaker("ollama")
+        breaker = circuit_breaker.ollama_breaker_for(self._run_context)
         if not (isinstance(exc, circuit_breaker.CircuitOpenError)
                 or (isinstance(exc, _TRANSIENT_MODEL_ERRORS) and not _is_quota(exc) and breaker.is_open)):
             return None

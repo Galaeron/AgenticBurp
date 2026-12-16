@@ -166,7 +166,7 @@ class WaitBoundTests(_VirtualPacer, unittest.IsolatedAsyncioTestCase):
         # The wait is queue time (measured on the real monotonic clock, so small here).
         self.assertIsNotNone(receipt["queue_ms"])
         self.assertEqual(receipt["outcome"], "error")
-        breaker = cb_module.current_ollama_breaker("ollama")
+        breaker = cb_module.ollama_breaker_for(None, "ollama")
         self.assertEqual((breaker.is_open, breaker.get_stats().total_failures), (False, 0),
                          "a pacer timeout is not an outage")
         self.assertEqual(rl.pacer_state()["timed_out"], 1)
@@ -175,7 +175,7 @@ class WaitBoundTests(_VirtualPacer, unittest.IsolatedAsyncioTestCase):
         # NEGATIVE CONTROL for the exclusion: the same timeout, with
         # OllamaPacerTimeoutError dropped from the breaker's exclusions, is a failure.
         client = await self._drain()
-        breaker = cb_module.current_ollama_breaker("ollama")
+        breaker = cb_module.ollama_breaker_for(None, "ollama")
         breaker.config.excluded_exceptions = tuple(
             e for e in breaker.config.excluded_exceptions if e is not OllamaPacerTimeoutError)
         with self.assertRaises(OllamaPacerTimeoutError):

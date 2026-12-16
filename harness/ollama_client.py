@@ -50,31 +50,44 @@ UNLABELLED = "unlabelled"
 
 
 class _StagedClient:
-    """`client` with its chat_json/chat_json_metered calls attributed to `label`;
-    every other attribute is the client's own (counters stay on the client)."""
+    """`client` with its chat_json/chat_json_metered calls attributed to `label` and
+    governed by `breaker` (a run's own, see on_run; None: the shared one); every
+    other attribute is the client's own (counters stay on the client)."""
 
-    def __init__(self, client: "OllamaClient", label: str):
+    def __init__(self, client: "OllamaClient", label: str, breaker=None):
         self._staged_client, self._staged_label = client, str(label or UNLABELLED)
+        self._staged_breaker = breaker
 
     def __getattr__(self, name):
         return getattr(self._staged_client, name)
 
-    def with_stage(self, label: str) -> "_StagedClient":
-        return _StagedClient(self._staged_client, label)
+    def with_stage(self, label: str, breaker=None) -> "_StagedClient":
+        return _StagedClient(self._staged_client, label, breaker or self._staged_breaker)
 
     async def chat_json(self, *args, **kwargs):
-        return await self._staged_client.chat_json(*args, stage=self._staged_label, **kwargs)
+        return await self._staged_client.chat_json(
+            *args, stage=self._staged_label, breaker=self._staged_breaker, **kwargs)
 
     async def chat_json_metered(self, *args, **kwargs):
-        return await self._staged_client.chat_json_metered(*args, stage=self._staged_label, **kwargs)
+        return await self._staged_client.chat_json_metered(
+            *args, stage=self._staged_label, breaker=self._staged_breaker, **kwargs)
 
 
-def staged(client, label: str):
-    """`client` with its model calls attributed to the E9 stage `label`. A client
-    whose class has no `with_stage` (a test fake, a remote provider: they keep no
-    per-stage metrics) is returned unchanged."""
+def staged(client, label: str, run=None):
+    """`client` with its calls attributed to the E9 stage `label` and governed by `run`'s
+    own breaker if it has one (on_run). A client whose class has no `with_stage` (a
+    test fake, a remote provider: no per-stage metrics) is returned unchanged."""
     with_stage = getattr(type(client), "with_stage", None)
-    return with_stage(client, label) if with_stage is not None else client
+    return on_run(with_stage(client, label), run) if with_stage is not None else client
+
+
+def on_run(client, run):
+    """`client` with its model calls governed by `run`'s own Ollama circuit breaker
+    (AR-2), unchanged when the run has none or the client cannot carry one."""
+    breaker = circuit_breaker.run_ollama_breaker(run)
+    if breaker is None or not isinstance(client, (_StagedClient, OllamaClient)):
+        return client
+    return client.with_stage(getattr(client, "_staged_label", UNLABELLED), breaker)
 
 
 # Per-stage counters; the ms fields are floats, the rest ints. The max field is a
@@ -278,9 +291,9 @@ class OllamaClient:
         # Initialize audit logger
         self.audit_logger = audit_logger.get_audit_logger()
 
-    def with_stage(self, label: str) -> _StagedClient:
+    def with_stage(self, label: str, breaker=None) -> _StagedClient:
         """This client with its calls attributed to the E9 stage `label` (see staged)."""
-        return _StagedClient(self, label)
+        return _StagedClient(self, label, breaker)
 
     def _stage_row(self, label: str = UNLABELLED) -> dict:
         """The counters for the stage `label`, created on first use."""
@@ -641,7 +654,7 @@ class OllamaClient:
         raise err
 
     async def _chat(self, model, system_prompt, user_prompt, temperature=0.1, seed=None,
-                    stage: str = UNLABELLED):
+                    stage: str = UNLABELLED, breaker=None):
         """Keep consumption independent of successful JSON parsing."""
         self._refuse_cloud_model(model)
         started = time.monotonic()
@@ -656,8 +669,8 @@ class OllamaClient:
         # a call waiting for the one local slot counts as in flight.
         activity_owner = model_activity.ACTIVITY.begin()
         try:
-            parsed, raw = await self._chat_impl(model, system_prompt, user_prompt,
-                                               temperature, measurement, seed=seed, stage=stage)
+            parsed, raw = await self._chat_impl(model, system_prompt, user_prompt, temperature,
+                                               measurement, seed=seed, stage=stage, breaker=breaker)
             measurement["usable"] = True
             measurement["outcome"] = "ok"
             self.model_call_count += 1
@@ -686,7 +699,7 @@ class OllamaClient:
         temperature: float = 0.1,
         measurement: dict | None = None,
         seed: int | None = None,
-        stage: str = UNLABELLED,
+        stage: str = UNLABELLED, breaker=None,
     ) -> tuple[dict, dict]:
         """Shared implementation. Returns (parsed_json_body, raw_response_dict)
         so callers needing usage fields don't have to make a second call.
@@ -723,7 +736,7 @@ class OllamaClient:
                                            seed if seed is not None else self.seed)
             return await self._send_with_retries(f"{self.base_url}/v1/chat/completions", payload,
                                                  model, measurement, validated_system, validated_user,
-                                                 stage=stage)
+                                                 stage=stage, breaker=breaker)
         think = self._think_for_call(stage)
         if think:
             self.model_think_call_count += 1
@@ -768,8 +781,8 @@ class OllamaClient:
             "think": think,
         }
         url = f"{self.base_url}/api/chat"
-        return await self._send_with_retries(url, payload, model, measurement,
-                                             validated_system, validated_user, stage=stage)
+        return await self._send_with_retries(url, payload, model, measurement, validated_system,
+                                             validated_user, stage=stage, breaker=breaker)
 
     def _openai_payload(self, model, system_prompt, user_prompt, temperature, seed) -> dict:
         """The /v1/chat/completions body. num_ctx is never sent (an OpenAI-compatible
@@ -796,15 +809,12 @@ class OllamaClient:
 
     async def _send_with_retries(self, url, payload, model, measurement,
                                  validated_system, validated_user,
-                                 stage: str = UNLABELLED) -> tuple[dict, dict]:
+                                 stage: str = UNLABELLED, breaker=None) -> tuple[dict, dict]:
         """One logical call: breaker, rate limiter and bounded transient retry
         around _send_once, shared by both wire protocols."""
-        # Use circuit breaker and rate limiter. Resolved AT CALL TIME (not
-        # self.circuit_breaker, cached at __init__) via current_ollama_breaker
-        # (AR-2, LOOP half): when a RunContext has pushed a per-run breaker,
-        # this call is governed by THAT run's isolated breaker; otherwise it
-        # falls back to self.circuit_breaker -- the same process-wide shared
-        # singleton this always used, unchanged for every no-run caller.
+        # Use circuit breaker and rate limiter. `breaker` is the calling run's own
+        # (AR-2; staged(client, label, run=run)); without one, the shared singleton
+        # resolved at call time (not self.circuit_breaker, cached at __init__).
         #
         # E6 bounded transient retry: the retry loop lives INSIDE the breaker
         # context on purpose. The breaker sees one call and records one
@@ -813,7 +823,7 @@ class OllamaClient:
         # breaker failure. The rate limiter is re-entered per attempt so
         # retries still respect it, and is NOT held during the backoff sleep.
         queue_started = time.monotonic()
-        breaker = circuit_breaker.current_ollama_breaker("ollama")
+        breaker = breaker or circuit_breaker.ollama_breaker_for(None, "ollama")
         retries_done = 0
         timeout_retries_done = 0
         capped_retried = False
@@ -1146,7 +1156,7 @@ class OllamaClient:
         user_prompt: str,
         temperature: float = 0.1,
         seed: int | None = None,
-        stage: str = UNLABELLED,
+        stage: str = UNLABELLED, breaker=None,
     ) -> dict:
         """
         Calls the model and requires a JSON object back (Ollama's `format: json`
@@ -1156,10 +1166,10 @@ class OllamaClient:
 
         `seed`, when supplied, is forwarded to Ollama's options.seed (a
         reproducibility control; `seed=0` is honored, not dropped). `stage` is the
-        E9 label the call is counted under (see staged()).
+        E9 label the call is counted under, `breaker` the run's own (see staged()).
         """
         parsed, _raw = await self._chat(model, system_prompt, user_prompt, temperature, seed=seed,
-                                      stage=stage)
+                                      stage=stage, breaker=breaker)
         return parsed
 
     async def chat_json_metered(
@@ -1169,7 +1179,7 @@ class OllamaClient:
         user_prompt: str,
         temperature: float = 0.1,
         seed: int | None = None,
-        stage: str = UNLABELLED,
+        stage: str = UNLABELLED, breaker=None,
     ) -> OllamaResult:
         """
         Same as chat_json, but also returns real token usage
@@ -1183,7 +1193,7 @@ class OllamaClient:
         `seed`, when supplied, is forwarded to Ollama's options.seed.
         """
         parsed, raw = await self._chat(model, system_prompt, user_prompt, temperature, seed=seed,
-                                      stage=stage)
+                                      stage=stage, breaker=breaker)
         measurement = raw["_inference_measurement"]
         return OllamaResult(data=parsed, prompt_tokens=measurement["prompt_tokens"],
                             completion_tokens=measurement["completion_tokens"], measurement=measurement)
