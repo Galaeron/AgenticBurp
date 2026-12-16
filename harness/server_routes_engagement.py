@@ -120,11 +120,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                 "owners": (saved or {}).get("owners", [])}
 
     def _access_matrix_max_questions() -> int:
-        cfg = (srv.orchestrator.config or {}).get("access_matrix") or {}
-        try:
-            return max(1, int(cfg.get("max_questions_per_round", 20)))
-        except (TypeError, ValueError):
-            return 20
+        return max(1, srv.orchestrator.settings.access_matrix.max_questions_per_round)
 
     @router.get("/engagement/{host}/access-matrix")
     async def engagement_access_matrix_view(host: str,

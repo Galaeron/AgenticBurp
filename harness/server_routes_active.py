@@ -198,12 +198,12 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         the knob the investigate job uses; a dedicated default is an owner decision
         (RV-G handoff)."""
         from harness.run_context import RunContext
-        runs_cfg = srv.orchestrator.config.get("runs", {}) or {}
+        runs_cfg = srv.orchestrator.settings.runs
         gate_config = {**srv._live_validators_gate_config(), "allow_mutating_replay": False}
         return RunContext.create(
             allowed_hosts=srv.orchestrator.allowed_hosts, gate_config=gate_config,
-            config=srv.orchestrator.config, max_requests=runs_cfg.get("max_requests"),
-            timeout=float(runs_cfg.get("request_timeout_seconds", 15.0)))
+            config=srv.orchestrator.config, max_requests=runs_cfg.max_requests,
+            timeout=float(runs_cfg.request_timeout_seconds))
 
     @router.post("/crawl", dependencies=_ACTIVE_TRAFFIC)
     async def crawl_endpoint(req: CrawlRequest, authorization: str | None = Header(default=None)):
