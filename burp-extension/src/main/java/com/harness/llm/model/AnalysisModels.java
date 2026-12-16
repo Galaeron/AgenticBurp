@@ -190,6 +190,7 @@ public class AnalysisModels {
         public boolean after_has_marker;
         public int again_status = -1;
         public boolean again_has_marker;
+    }
 
     /** open_redirect_validation: one off-origin URL probe of `parameter`, redirects not followed. */
     public static class OpenRedirectObservation {
