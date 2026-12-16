@@ -869,8 +869,8 @@ def transport_for(run_context, *, allowed_hosts, config: dict | None = None, gat
 # I03: the run whose `async with` block is active, so a send site with no
 # run_context wiring of its own (safety_gate.GatedAsyncClient) still spends THIS
 # run's budget under its scope, cancellation and TLS trust instead of a private
-# client. Same plain get/set discipline as safety_gate.push_gate (a run may be
-# entered in one task and closed in another).
+# client, and safety_gate.get_default_gate() returns its gate. Plain get/set
+# rather than Token.reset: a run may be entered in one task and closed in another.
 _ambient_run: "contextvars.ContextVar[RunContext | None]" = contextvars.ContextVar(
     "harness_run_context_ambient", default=None)
 
@@ -911,11 +911,11 @@ class RunContext:
     # the external targets an endpoint redirected to, and public keys a body served.
     observations: RunObservations = field(default_factory=RunObservations, repr=False,
                                           compare=False)
-    # What safety_gate.push_gate returned when this run installed its gate as
-    # ambient -- the gate (or None) that was ambient before it, to restore on
-    # aclose(). Not a contextvars.Token: see push_gate's docstring for why.
-    _gate_restore: object = field(default=None, repr=False, compare=False)
-    _gate_pushed: bool = field(default=False, repr=False, compare=False)
+    # Item 4 (G part 8): True while this run is published, i.e. its gate is the
+    # ambient default gate (safety_gate.get_default_gate reads it from the
+    # enclosing run). A run made current without publishing (a test fixture)
+    # leaves the default gate to the process-wide fallback.
+    _gate_published: bool = field(default=False, repr=False, compare=False)
     # I03: the run that was ambient before this one entered (restored on aclose).
     _run_restore: object = field(default=None, repr=False, compare=False)
     _run_pushed: bool = field(default=False, repr=False, compare=False)
@@ -1075,26 +1075,20 @@ class RunContext:
         self._fixture_clients.clear()
         await self.sessions.aclose()
         self.experiment_context = None
-        if self._gate_pushed:
-            from harness.safety_gate import pop_gate
-            pop_gate(self._gate_restore)
-            self._gate_pushed = False
-            self._gate_restore = None
+        self._gate_published = False
         if self._run_pushed:
             _ambient_run.set(self._run_restore)
             self._run_pushed = False
             self._run_restore = None
 
     def publish(self) -> "RunContext":
-        """Make this run the enclosing one for target sends (current_run_context) and
-        its gate the ambient default gate (get_default_gate), task-locally, until
-        aclose(). `async with` does this plus the per-run model-plane state; a caller
-        that owns a run but keeps the shared Ollama breaker and fail-open counters --
-        a standalone analyze (I05) -- publishes only."""
-        if not self._gate_pushed:
-            from harness.safety_gate import push_gate
-            self._gate_restore = push_gate(self.gate)
-            self._gate_pushed = True
+        """Make this run the enclosing one for target sends (current_run_context),
+        task-locally, until aclose(); its gate is then the ambient default gate
+        (safety_gate.get_default_gate reads it from the enclosing run). `async
+        with` does this plus the per-run model-plane state; a caller that owns a
+        run but keeps the shared Ollama breaker and fail-open counters -- a
+        standalone analyze (I05) -- publishes only."""
+        self._gate_published = True
         if not self._run_pushed:
             self._run_restore = _ambient_run.get()
             _ambient_run.set(self)
