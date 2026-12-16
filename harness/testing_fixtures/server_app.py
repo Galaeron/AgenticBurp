@@ -14,6 +14,8 @@ database (fake_store.temp_store): the orchestrator opens it on construction.
 """
 from __future__ import annotations
 
+from typing import Any
+
 
 def make_app(config=None, **kwargs):
     """create_app(config, **kwargs); the ephemeral token is not written to the
@@ -58,7 +60,7 @@ def app_server(test, **kwargs):
     return srv
 
 
-def set_section(srv, name: str, values: dict) -> None:
+def set_section(srv, name: str, values: dict[str, Any]) -> None:
     """Set config section `name` on a built server: its config dict and the typed
     settings the routes and the orchestrator read (item 10), parsed strictly from
     the same values (an omitted key takes config.yaml's value). Writing only
