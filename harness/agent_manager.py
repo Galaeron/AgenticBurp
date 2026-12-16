@@ -302,7 +302,8 @@ class AgentManager:
             return agent.run(exchange, max_body_chars, prior_context, effort_budget)
     
     async def run_agent_async(self, name: str, exchange, max_body_chars: int = 6000,
-                              prior_context: str = "", effort_budget=None) -> AgentReport:
+                              prior_context: str = "", effort_budget=None, *,
+                              attribution=None) -> AgentReport:
         """
         Async version of run_agent.
         
@@ -327,11 +328,12 @@ class AgentManager:
             )
         
         # Run the agent
-        return await agent.run(exchange, max_body_chars, prior_context, effort_budget)
+        return await agent.run(exchange, max_body_chars, prior_context, effort_budget,
+                               attribution=attribution)
 
     async def run_multiple_agents(self, agent_names: list[str], exchange,
                                   max_body_chars: int = 6000, prior_context: str = "",
-                                  effort_budget=None) -> list:
+                                  effort_budget=None, *, attribution=None) -> list:
         """
         Run multiple agents on an exchange. With `coordinator.routing_mode`
         "families" (the default since refactor batch I2) dispatched
@@ -348,19 +350,24 @@ class AgentManager:
             max_body_chars: Maximum number of characters to include from request/response bodies
             prior_context: Prior findings context
             effort_budget: Optional effort budget to track token usage
+            attribution: the analysis' evidence_ledger.LedgerAttribution, given to
+                every agent call (None outside an analysis)
 
         Returns:
             List of AgentReport objects
         """
         if self.routing_mode == "families":
             return await self._run_multiple_agents_families(
-                agent_names, exchange, max_body_chars, prior_context, effort_budget)
+                agent_names, exchange, max_body_chars, prior_context, effort_budget,
+                attribution=attribution)
         return await self._run_multiple_agents_default(
-            agent_names, exchange, max_body_chars, prior_context, effort_budget)
+            agent_names, exchange, max_body_chars, prior_context, effort_budget,
+            attribution=attribution)
 
     async def _run_multiple_agents_default(self, agent_names: list[str], exchange,
                                            max_body_chars: int = 6000,
-                                           prior_context: str = "", effort_budget=None) -> list:
+                                           prior_context: str = "", effort_budget=None,
+                                           *, attribution=None) -> list:
         """routing_mode "agents": one model call per dispatched agent,
         bounded by `concurrency.max_parallel_agents` in config (see __init__)
         so a large dispatch doesn't fire every agent's inference request at
@@ -375,11 +382,12 @@ class AgentManager:
             args = (name, exchange, max_body_chars, prior_context)
             if effort_budget is not None:
                 args += (effort_budget,)
+            kwargs = {} if attribution is None else {"attribution": attribution}
             semaphore = self._loop_semaphore()
             if semaphore is not None:
                 async with semaphore:
-                    return await self.run_agent_async(*args)
-            return await self.run_agent_async(*args)
+                    return await self.run_agent_async(*args, **kwargs)
+            return await self.run_agent_async(*args, **kwargs)
 
         for name in agent_names:
             if name in self.agents:
@@ -409,7 +417,8 @@ class AgentManager:
 
     async def _run_multiple_agents_families(self, agent_names: list[str], exchange,
                                             max_body_chars: int = 6000,
-                                            prior_context: str = "", effort_budget=None) -> list:
+                                            prior_context: str = "", effort_budget=None,
+                                            *, attribution=None) -> list:
         """AR-1 families path: group `agent_names` (already filtered to
         agents this manager actually has initialized) into
         `agent_families.DEFAULT_FAMILIES` families -- only members present in
@@ -437,18 +446,21 @@ class AgentManager:
             semaphore = self._loop_semaphore()
             if semaphore is not None:
                 async with semaphore:
-                    return await runner.run(exchange, max_body_chars, prior_context, effort_budget)
-            return await runner.run(exchange, max_body_chars, prior_context, effort_budget)
+                    return await runner.run(exchange, max_body_chars, prior_context, effort_budget,
+                                            attribution=attribution)
+            return await runner.run(exchange, max_body_chars, prior_context, effort_budget,
+                                    attribution=attribution)
 
         async def _run_solo_bounded(name: str):
             args = (name, exchange, max_body_chars, prior_context)
             if effort_budget is not None:
                 args += (effort_budget,)
+            kwargs = {} if attribution is None else {"attribution": attribution}
             semaphore = self._loop_semaphore()
             if semaphore is not None:
                 async with semaphore:
-                    return await self.run_agent_async(*args)
-            return await self.run_agent_async(*args)
+                    return await self.run_agent_async(*args, **kwargs)
+            return await self.run_agent_async(*args, **kwargs)
 
         for family_name, members in families.items():
             tasks.append(asyncio.create_task(_run_family_bounded(family_name, members)))

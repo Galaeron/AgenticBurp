@@ -105,10 +105,7 @@ def _unpublish(run: RunContext) -> None:
     """Undo publish() in THIS (the test's) context: aclose() under asyncio.run
     would restore the ambient run and gate only in the event loop's copy."""
     from harness import run_context
-    from harness.safety_gate import pop_gate
-    if run._gate_pushed:
-        pop_gate(run._gate_restore)
-        run._gate_pushed, run._gate_restore = False, None
+    run._gate_published = False
     if run._run_pushed:
         run_context._ambient_run.set(run._run_restore)
         run._run_pushed, run._run_restore = False, None

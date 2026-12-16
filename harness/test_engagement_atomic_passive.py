@@ -306,10 +306,11 @@ finally: fixture.doCleanups()
                 self.assertEqual(response.status_code, 200)
                 refs.append(response.json()["agent_reports"][0]["findings"][0]["finding_id"])
             self.assertEqual(refs[0], refs[1], "fixture must exercise a shared deterministic finding reference")
-            @store.isolate_engagement_context
             async def record_owned_marker():
-                store.bind_engagement_context("eng-A")
-                evidence_ledger.emit(evidence_ledger.EventType.OBSERVATION, refs[0], "A_ONLY_CONTEXT")
+                # Queued on the store writer from the loop: the owner travels as an argument.
+                evidence_ledger.emit(evidence_ledger.EventType.OBSERVATION, refs[0], "A_ONLY_CONTEXT",
+                                     attribution=evidence_ledger.LedgerAttribution(
+                                         store._engagement_partition("eng-A")))
             asyncio.run(record_owned_marker())
             reads = [self.client.get(f"/findings/{refs[0]}/evidence", headers=self.auth,
                 params={"engagement_id": part}) for part in ["eng-A", "eng-B"]]
@@ -319,7 +320,6 @@ finally: fixture.doCleanups()
             self.assertEqual(self.client.get(f"/findings/{refs[0]}/evidence", headers=self.auth).status_code, 404)
             self.assertEqual(self.client.get(f"/findings/{refs[0]}/evidence", headers=self.auth,
                 params={"engagement_id": "unowned"}).status_code, 404)
-            self.assertEqual(store._CURRENT_ENGAGEMENT.get(), "")
 
     def test_legacy_findings_and_ledger_migrate_without_seeding_owned_context(self):
         from harness.models import Finding
@@ -443,11 +443,10 @@ finally: fixture.doCleanups()
                 contexts.append(response.json()["captured_principal_id"])
                 refs.append(response.json()["agent_reports"][0]["findings"][0]["finding_id"])
             self.assertEqual(refs[0], refs[1])
-            @store.isolate_engagement_context
             async def record_a():
-                store.bind_engagement_context("eng-A")
-                store.bind_captured_principal_context(contexts[0])
-                evidence_ledger.emit(evidence_ledger.EventType.OBSERVATION, refs[0], "PRINCIPAL_A_ONLY_CONTEXT")
+                evidence_ledger.emit(evidence_ledger.EventType.OBSERVATION, refs[0], "PRINCIPAL_A_ONLY_CONTEXT",
+                                     attribution=evidence_ledger.LedgerAttribution(
+                                         store._engagement_partition("eng-A"), contexts[0]))
             asyncio.run(record_a())
             reports = [self.client.get(f"/findings/{refs[0]}/evidence", headers=self.auth,
                 params={"engagement_id": "eng-A", "captured_principal_id": context}) for context in contexts]
@@ -459,7 +458,6 @@ finally: fixture.doCleanups()
                 params={"url": "http://run-summary.test/shared", "engagement_id": "eng-A"})
             for context in contexts:
                 self.assertIn(context, aggregate.text)
-            self.assertEqual(store._CURRENT_CAPTURED_PRINCIPAL.get(), "")
 
 
 class PassiveAnalyzeSnapshotTests(unittest.IsolatedAsyncioTestCase):

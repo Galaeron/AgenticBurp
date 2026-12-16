@@ -119,6 +119,8 @@ class AnalysisPipeline:
         dispatch: list[str],
         prior_context: str,
         max_body_chars: int,
+        *,
+        attribution=None,
     ) -> list[AgentReport]:
         """
         Run the full analysis pipeline.
@@ -128,6 +130,7 @@ class AnalysisPipeline:
             dispatch: List of agent names to dispatch
             prior_context: Prior findings context
             max_body_chars: Maximum body characters to process
+            attribution: the analysis' evidence_ledger.LedgerAttribution (None outside one)
 
         Returns:
             The agent reports after the deterministic precision gates. (The
@@ -137,8 +140,8 @@ class AnalysisPipeline:
         """
         # Run agents
         reports = await self.agent_manager.run_multiple_agents(
-            dispatch, exchange, max_body_chars, prior_context, self.effort_budget
-        )
+            dispatch, exchange, max_body_chars, prior_context, self.effort_budget,
+            attribution=attribution)
 
         # Deterministic access-control precision gate (see
         # access_control_gate.py): cap IDOR/authz findings the response status

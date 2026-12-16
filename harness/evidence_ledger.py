@@ -590,16 +590,30 @@ def reset_default_ledger(max_events: int = DEFAULT_MAX_EVENTS) -> EvidenceLedger
     return _DEFAULT_LEDGER
 
 
+@dataclass(frozen=True)
+class LedgerAttribution:
+    """Who a durable ledger row belongs to: the engagement partition and the
+    captured principal of the ONE analyze() call that emitted it. Built in
+    DetectMixin._analyze_inner and passed down by argument (agents, validation,
+    the confirmation gate) or looked up by case ref on the run (the transport).
+    Concurrent analyze() calls of one engagement share their RunContext, so the
+    principal cannot live on the run itself."""
+    engagement_id: str = ""
+    principal: str = ""
+
+
 def emit(event_type, finding_ref: str, summary: str, *, data: dict | None = None,
           provenance: Provenance | None = None, case_ref: str = "",
-          ledger: "EvidenceLedger | None" = None, run_id: str = "") -> LedgerEvent | None:
+          ledger: "EvidenceLedger | None" = None, run_id: str = "",
+          attribution: LedgerAttribution | None = None) -> LedgerEvent | None:
     """Record one event onto `ledger` (default: the process-wide default
     ledger) AND best-effort persist it to store.py's ledger_events table.
 
     Returns None (recording nothing) when `finding_ref` is empty -- an event
     with no finding to attach to is not useful and would only pollute the
     stream. `run_id` is the run the event belongs to ("" outside one), named by
-    the caller. This is the single seam every pipeline stage (agents, transport,
+    the caller; `attribution` the analysis it belongs to (None outside one, stored
+    as ""). This is the single seam every pipeline stage (agents, transport,
     confirmation, the suppression gate) calls through; it is read/record-only
     and never influences the caller's own decision.
     """
@@ -615,10 +629,10 @@ def emit(event_type, finding_ref: str, summary: str, *, data: dict | None = None
         ev = led.record(event_type, finding_ref, summary, data=payload,
                         provenance=provenance or Provenance.capture(), case_ref=case_ref)
         # Item 17: emit is synchronous but is called from inside coroutines. There the
-        # durable write is queued on the store writer thread (in order, with this
-        # context's engagement binding) instead of blocking the event loop.
+        # durable write is queued on the store writer thread (in order, carrying
+        # its attribution as an argument) instead of blocking the event loop.
         from harness import store
-        store.write_or_defer(_persist_event, ev, led, finding_ref)
+        store.write_or_defer(_persist_event, ev, led, finding_ref, attribution)
         return ev
 
     # Item 19: the evidence stream goes through the one emitter (harness.events);
@@ -629,12 +643,15 @@ def emit(event_type, finding_ref: str, summary: str, *, data: dict | None = None
                         "data": payload}, sink=sink, run_id=run_id)
 
 
-def _persist_event(ev: "LedgerEvent", led: "EvidenceLedger", finding_ref: str) -> None:
+def _persist_event(ev: "LedgerEvent", led: "EvidenceLedger", finding_ref: str,
+                   attribution: LedgerAttribution | None = None) -> None:
     """Persist one recorded event; on failure count it and record a durable marker."""
     global _PERSISTENCE_FAILURES
     from harness import store
+    owner = attribution or LedgerAttribution()
+    owned = {"engagement_id": owner.engagement_id, "captured_principal_id": owner.principal}
     try:
-        store.persist_ledger_event(ev.to_dict())
+        store.persist_ledger_event(ev.to_dict(), **owned)
     except Exception as e:  # boundary: never change a passive verdict on a storage failure
         _PERSISTENCE_FAILURES += 1
         _log.warning("evidence persistence failed (%s); durable evidence incomplete", type(e).__name__)
@@ -647,7 +664,7 @@ def _persist_event(ev: "LedgerEvent", led: "EvidenceLedger", finding_ref: str) -
                             "Durable evidence incomplete: ledger write failed",
                             data={"failure_type": type(e).__name__}, provenance=ev.provenance)
         try:
-            store.persist_ledger_event(marker.to_dict())
+            store.persist_ledger_event(marker.to_dict(), **owned)
         except Exception:  # boundary: best-effort marker after a recorded persistence failure
             pass
 

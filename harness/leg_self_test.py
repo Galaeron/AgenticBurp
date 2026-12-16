@@ -335,7 +335,7 @@ def _is_executed_refutation(result) -> bool:
     return result.status == "not_confirmed" and result.confirmed is not True
 
 
-def _case_outcome(case: LegCase, base_url: str) -> tuple[bool, str]:
+def _case_outcome(case: LegCase, base_url: str, gate=None) -> tuple[bool, str]:
     """A case passes only on the full EXECUTED-PAIR double-check: the
     positive probe genuinely confirmed-true (`_is_executed_confirmation`)
     AND the negative control genuinely EXECUTED and was refuted
@@ -343,36 +343,37 @@ def _case_outcome(case: LegCase, base_url: str) -> tuple[bool, str]:
     from this run, not assumed ones. Returns (passed, reason); the reason
     names the leg that did not hold. Any exception propagates to the
     caller, which treats it as a fail (leave the marker out) -- never as a
-    pass."""
+    pass. `gate` is the self-test's scoped gate for its runs (None: the strict
+    default a standalone run gets)."""
     validator = case.validator_factory()
 
     if case.setup:
         case.setup(base_url)
-    tp = asyncio.run(_validate_in_run(validator, case, case.build_tp(base_url)))
+    tp = asyncio.run(_validate_in_run(validator, case, case.build_tp(base_url), gate=gate))
     if not _is_executed_confirmation(tp):
         return False, f"the positive probe returned {tp.status!r}, not an executed confirmation"
 
     if case.setup:
         case.setup(base_url)
-    neg = asyncio.run(_validate_in_run(validator, case, case.build_neg(base_url)))
+    neg = asyncio.run(_validate_in_run(validator, case, case.build_neg(base_url), gate=gate))
     if not _is_executed_refutation(neg):
         return False, f"the negative control returned {neg.status!r}, not an executed refutation"
 
     return True, "confirmed the vulnerable endpoint and refuted its negative control"
 
 
-async def _validate_in_run(validator, case: LegCase, exchange):
+async def _validate_in_run(validator, case: LegCase, exchange, gate=None):
     """Refactor item 4: an active leg sends only through a run. Every leg is
     validated inside the self-test's own run, scoped to the loopback fixture under
     the self-test's scoped gate and marked `pacing_exempt` (P0-7: the fixture is
     disposable, there is no polite pace to keep with it, and the flag is on this
     run only, so a concurrent real run keeps its throttle). The run is bound to a
     Validator explicitly for the call; a leg object that is not one (a test
-    double) is just run inside it."""
+    double) is just run inside it. The scoped gate is passed by argument and
+    becomes the run's own gate."""
     from harness.run_context import standalone_context
-    from harness.safety_gate import ambient_gate
     from harness.validators.base import Validator
-    run = standalone_context(["127.0.0.1"], gate=ambient_gate())
+    run = standalone_context(["127.0.0.1"], gate=gate)
     run.pacing_exempt = True
     bind = isinstance(validator, Validator)
     prior = validator._bound_run if bind else None
@@ -387,9 +388,9 @@ async def _validate_in_run(validator, case: LegCase, exchange):
         await run.aclose()
 
 
-def _case_passes(case: LegCase, base_url: str) -> bool:
+def _case_passes(case: LegCase, base_url: str, gate=None) -> bool:
     """`_case_outcome` without the reason."""
-    return _case_outcome(case, base_url)[0]
+    return _case_outcome(case, base_url, gate)[0]
 
 
 def _report(report_out: dict | None, marker: str, status: str, reason: str) -> None:
@@ -430,7 +431,6 @@ def run_self_test(*, cases: list[LegCase] | None = None, health_timeout: float =
     thread.start()
     base_url = f"http://127.0.0.1:{port}"
 
-    from harness import safety_gate
     from harness.safety_gate import SafetyGate, SafetyGateConfig
 
     live: set[str] = set()
@@ -454,7 +454,7 @@ def run_self_test(*, cases: list[LegCase] | None = None, health_timeout: float =
         # (_validate_in_run). The shared global_throttle is never reconfigured
         # or replaced, so a concurrent production run keeps its real pace.
         #
-        # A scoped, task-local gate (harness.safety_gate.gate_scope) -- never
+        # A scoped gate, passed to each case's own run by argument -- never
         # touches the process-wide default gate a concurrent/enclosing real
         # run relies on, and never grants anything beyond the loopback
         # fixture (allowed_hosts=["127.0.0.1"]).
@@ -462,26 +462,25 @@ def run_self_test(*, cases: list[LegCase] | None = None, health_timeout: float =
             "active_enabled": True, "allow_mutating_replay": True,
             "allowed_hosts": ["127.0.0.1"],
         }))
-        with safety_gate.gate_scope(scoped_gate):
-            for case in cases:
-                try:
-                    if not case.available():
-                        # fail-safe: unavailable tool -- never counted as live
-                        reason = case.unavailable_reason or "a required tool is unavailable"
-                        log.info("leg self-test: case %r unavailable (%s) -- leaving it "
-                                 "provisional this run", case.marker, reason)
-                        _report(report_out, case.marker, "unavailable", reason)
-                        continue
-                    passed, reason = _case_outcome(case, base_url)
-                    if passed:
-                        live.add(case.marker)
-                    _report(report_out, case.marker, "live" if passed else "failed", reason)
-                except Exception as exc:  # boundary: error outcome recorded
-                    log.debug("leg self-test: case %r errored -- leaving it "
-                              "provisional this run", case.marker, exc_info=True)
-                    _report(report_out, case.marker, "error",
-                            f"the case raised {type(exc).__name__}")
+        for case in cases:
+            try:
+                if not case.available():
+                    # fail-safe: unavailable tool -- never counted as live
+                    reason = case.unavailable_reason or "a required tool is unavailable"
+                    log.info("leg self-test: case %r unavailable (%s) -- leaving it "
+                             "provisional this run", case.marker, reason)
+                    _report(report_out, case.marker, "unavailable", reason)
                     continue
+                passed, reason = _case_outcome(case, base_url, scoped_gate)
+                if passed:
+                    live.add(case.marker)
+                _report(report_out, case.marker, "live" if passed else "failed", reason)
+            except Exception as exc:  # boundary: error outcome recorded
+                log.debug("leg self-test: case %r errored -- leaving it "
+                          "provisional this run", case.marker, exc_info=True)
+                _report(report_out, case.marker, "error",
+                        f"the case raised {type(exc).__name__}")
+                continue
     except Exception:  # boundary: logged
         log.warning("leg self-test crashed -- all confirmable classes fall back "
                     "to provisional this run", exc_info=True)
