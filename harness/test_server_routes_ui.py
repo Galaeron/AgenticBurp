@@ -13,7 +13,8 @@ from unittest.mock import patch
 
 from pathlib import Path
 
-from harness import events, run_manifest, server_app, server_routes_ui, store
+from harness import activity_feed, events, run_manifest, server_app, server_routes_ui, store
+from harness.instrumentation import RunInstrumentation
 from harness.models import Finding, HttpExchange
 from harness.test_pairing_contract import PairingCallerTests
 
@@ -384,6 +385,34 @@ class WebUiRouteTests(unittest.TestCase):
         latest = reply["events"][-1]["seq"]
         # Control: `since` returns only newer events.
         self.assertEqual(self.client.get(f"/ui/api/runs/uirun1/events?since={latest}", headers=self.auth).json()["events"], [])
+
+    def test_a_real_runs_own_writers_reach_its_event_log(self):
+        # The engagement's real writers (the phase recorder, the activity feed) under the
+        # run the job hands it, plus the job store's own events (review item 4, G part 7).
+        async def instrumented(base_url, roles, **kwargs):
+            run = kwargs["run_context"]
+            self.seen_run_ids.append(run.run_id)
+            phases = RunInstrumentation(None, run).phases
+            phases.begin("discovery")
+            phases.finish()
+            activity_feed.publish("note", "UI_RUN_NOTE", run_id=run.run_id)
+            # Control: an in-run write that names no run stays out of the run's log.
+            activity_feed.publish("note", "UI_UNNAMED_NOTE")
+            await self._waiting("server")(base_url, roles, **kwargs)
+
+        self.seen_run_ids: list[str] = []
+        self.server.orchestrator.investigate_engagement = instrumented
+        job = self.start()
+        self.wait_calls(1)
+        self.assertEqual(self.seen_run_ids, [job["job_id"]])
+        rows = self.client.get(f"/ui/api/runs/{job['job_id']}/events", headers=self.auth).json()["events"]
+        kinds = {row["kind"].split(".", 1)[0] for row in rows}
+        self.assertTrue({"phase", "activity", "job"} <= kinds, kinds)
+        messages = [row["payload"].get("message") for row in rows]
+        self.assertIn("UI_RUN_NOTE", messages)
+        self.assertNotIn("UI_UNNAMED_NOTE", messages)
+        self.assertEqual(self.client.post(f"{START}/{job['job_id']}/cancel", headers=self.auth).status_code, 200)
+        self.poll(job["job_id"], "cancelled")
 
     def test_the_event_log_is_bounded(self):
         log = server_routes_ui.RunEventLog(max_runs=2, per_run=3)
