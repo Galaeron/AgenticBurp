@@ -8,8 +8,9 @@ thread and stall every other coroutine for the length of the write.
 A store write that is append-only and whose result the caller does not read
 back at once can instead be queued here: `defer_write` runs it on ONE store
 writer thread, in submission order (the ledger hash chain depends on order),
-against the database that was selected when it was queued, inside a copy of
-the caller's contextvars (engagement/principal bindings). Every reader of the
+against the database that was selected when it was queued. A write takes
+everything it needs by argument (the ledger's LedgerAttribution, G part 8); it
+runs in the writer thread's own context, not the caller's. Every reader of the
 deferred tables calls `drain_deferred_writes()` first, so a reader on any other
 thread sees every write queued before it.
 
@@ -19,7 +20,6 @@ The facade owns the mutable state (`_WRITE_BEHIND*`, `_DB_OVERRIDE`).
 from __future__ import annotations
 import asyncio
 import concurrent.futures
-import contextvars
 import logging
 import threading
 
@@ -75,16 +75,16 @@ def _run_deferred(db_path, fn, args, kwargs, on_error):
 def defer_write(fn, *args, on_error=None, **kwargs) -> concurrent.futures.Future:
     """Queue `fn(*args, **kwargs)` on the store writer thread and return at once.
 
-    The write runs against the database selected now, with the caller's
-    contextvars. A failure is counted and passed to `on_error(exc)` (logged when
-    None); it is never raised to the caller, who has already moved on. Queued
-    from an event loop, the loop does not finish (asyncio.run, a server's
-    shutdown) before the write has run: see _hold_loop_open."""
-    ctx = contextvars.copy_context()
+    The write runs against the database selected now; it gets nothing from the
+    caller's context (no ContextVar is carried), only its arguments. A failure
+    is counted and passed to `on_error(exc)` (logged when None); it is never
+    raised to the caller, who has already moved on. Queued from an event loop,
+    the loop does not finish (asyncio.run, a server's shutdown) before the
+    write has run: see _hold_loop_open."""
     db_path = _store._db_path()
     with _store._STATS_LOCK:
         _store._DEFERRED_WRITE_STATS["queued"] += 1
-    future = _store._writer().submit(ctx.run, _store._run_deferred, db_path, fn, args, kwargs, on_error)
+    future = _store._writer().submit(_store._run_deferred, db_path, fn, args, kwargs, on_error)
     _store._hold_loop_open()
     return future
 
