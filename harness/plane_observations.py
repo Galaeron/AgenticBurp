@@ -165,6 +165,17 @@ class CommandInjectionObservation(BaseModel):
     probes: list[CommandInjectionProbeObservation] = Field(default_factory=list)
 
 
+class CorsObservation(BaseModel):
+    """cors_misconfiguration_detection: the captured request resent once with the
+    foreign Origin `probe_origin`; the response's CORS header values (None =
+    absent)."""
+    probe_origin: str = Field(default="", max_length=2048)
+    response_received: bool = False
+    status_code: Optional[int] = None
+    access_control_allow_origin: Optional[str] = Field(default=None, max_length=2048)
+    access_control_allow_credentials: Optional[str] = Field(default=None, max_length=200)
+
+
 class PlaneObservationSubmission(BaseModel):
     """POST /test-plans/{plan_id}/observations: what one Burp-plane run of the
     plan observed. `dispatch_nonce`, `executor` and `source_exchange_hash` are
@@ -182,6 +193,7 @@ class PlaneObservationSubmission(BaseModel):
     ssti: Optional[SstiObservation] = None
     nosql: Optional[NoSqlObservation] = None
     command_injection: Optional[CommandInjectionObservation] = None
+    cors: Optional[CorsObservation] = None
 
 
 @dataclass(frozen=True)
@@ -434,6 +446,23 @@ def _judge_command_injection(obs: CommandInjectionObservation, plan: dict, can_c
                                          f"across {len(obs.probes)} payload(s).", f"param={obs.parameter} | {timings}")
 
 
+def _judge_cors(obs: CorsObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    from harness.validators.cors_validator import judge_origin_response
+    origin = obs.probe_origin.strip()
+    if not origin:
+        return PlaneVerdict("inconclusive", 0.0, "No foreign probe Origin was observed for the CORS check.", "")
+    if not obs.response_received:
+        return PlaneVerdict("inconclusive", 0.0, "No response was received for the CORS probe request.", "")
+    test = judge_origin_response(origin, obs.access_control_allow_origin, obs.access_control_allow_credentials)
+    if test.vulnerable:
+        return PlaneVerdict("confirmed" if can_confirm else "supported", 0.95,
+                            f"CORS misconfiguration CONFIRMED: {test.test_name}: {test.detail}", test.evidence)
+    note = "" if test.passed else f" Informational, unconfirmed: {test.test_name}: {test.detail}."
+    return PlaneVerdict("rejected", 0.2, "No exploitable CORS misconfiguration: the probe origin is not granted "
+                                         f"access (only Origin reflection was probed by the Burp plane).{note}",
+                        test.evidence)
+
+
 # capability -> (body field, judge(observation, plan row, can_confirm)).
 _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "csp_clickjacking_validation": ("csp_clickjacking", _judge_csp),
@@ -446,6 +475,7 @@ _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "ssti_validation": ("ssti", _judge_ssti),
     "nosql_validation": ("nosql", _judge_nosql),
     "command_injection_validation": ("command_injection", _judge_command_injection),
+    "cors_misconfiguration_detection": ("cors", _judge_cors),
 }
 
 # The body field each migrated capability posts (and the Java arm fills).

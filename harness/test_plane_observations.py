@@ -337,6 +337,28 @@ class SleepTimingJudgeTests(unittest.TestCase):
         self.assertEqual(self.judge(0, 1000, 11001), "slow")            # control: delta > 2.5x
 
 
+class CorsOriginJudgeTests(unittest.TestCase):
+    """cors_validator.judge_origin_response: the one rule the local probe and the plane share."""
+    ORIGIN = "https://probe.example"
+
+    def judge(self, acao, acac=None):
+        from harness.validators.cors_validator import judge_origin_response
+        return judge_origin_response(self.ORIGIN, acao, acac)
+
+    def test_a_reflected_origin_is_vulnerable_with_or_without_credentials(self):
+        self.assertTrue(self.judge(" HTTPS://Probe.Example ", "true").vulnerable)
+        self.assertTrue(self.judge(self.ORIGIN).vulnerable)
+        self.assertFalse(self.judge("https://app.example", "true").vulnerable)   # control: another origin
+        self.assertFalse(self.judge(None, "true").vulnerable)                    # control: absent
+
+    def test_a_wildcard_is_informational_even_with_credentials(self):
+        # Java's CorsMisconfigLogic called *+credentials "supported"; browsers
+        # refuse that combination for credentialed reads (RV-D2 V3).
+        judged = self.judge("*", "true")
+        self.assertEqual((judged.vulnerable, judged.test_name), (False, "Wildcard Origin + Credentials"))
+        self.assertEqual(self.judge("*").test_name, "Wildcard Origin")
+
+
 class ObservationRouteTests(unittest.TestCase):
     def setUp(self):
         from harness.test_pairing_contract import PairingCallerTests
@@ -646,6 +668,33 @@ class ObservationRouteTests(unittest.TestCase):
     def test_sleeps_that_do_not_increase_are_invalid(self):
         self.assertEqual(self._cmdi("cmdi-5", {}, long_seconds=2).json()["status"], "invalid")
         self.assertEqual(self._cmdi("cmdi-6").json()["status"], "invalid")
+
+    # -- cors_misconfiguration_detection (confirm-capable) ----------------------
+    CORS = "cors_misconfiguration_detection"
+
+    def _cors(self, plan_id, **obs):
+        return self._run(plan_id, self.CORS, "CORS Misconfiguration", cors={
+            "probe_origin": "https://evil-harness-probe.example", "response_received": True,
+            "status_code": 200, **obs})
+
+    def test_a_reflected_origin_is_confirmed(self):
+        body = self._cors("cors-1", access_control_allow_origin="https://evil-harness-probe.example",
+                          access_control_allow_credentials="true").json()
+        self.assertEqual((body["status"], body["confirmed"]), ("confirmed", True))
+        self.assertEqual(_runs("cors-1"), [("confirmed", 1)])
+        body = self._cors("cors-2", access_control_allow_origin="https://evil-harness-probe.example").json()
+        self.assertEqual((body["status"], body["confirmed"]), ("confirmed", True))
+        self.assertIn("without the user's cookies", body["evidence"])
+
+    def test_no_grant_and_a_wildcard_are_rejected(self):
+        self.assertEqual(self._cors("cors-3").json()["status"], "rejected")
+        body = self._cors("cors-4", access_control_allow_origin="*", access_control_allow_credentials="true").json()
+        self.assertEqual((body["status"], body["confirmed"]), ("rejected", False))
+        self.assertIn("Informational", body["summary"])
+
+    def test_no_response_or_no_probe_origin_is_inconclusive(self):
+        self.assertEqual(self._cors("cors-5", response_received=False).json()["status"], "inconclusive")
+        self.assertEqual(self._cors("cors-6", probe_origin=" ").json()["status"], "inconclusive")
 
 
 if __name__ == "__main__":

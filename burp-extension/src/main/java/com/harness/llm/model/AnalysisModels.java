@@ -117,6 +117,16 @@ public class AnalysisModels {
         public SstiObservation ssti;
         public NoSqlObservation nosql;
         public CommandInjectionObservation command_injection;
+        public CorsObservation cors;
+    }
+
+    /** cors_misconfiguration_detection: the captured request resent once with a foreign Origin. */
+    public static class CorsObservation {
+        public String probe_origin;
+        public boolean response_received;
+        public Integer status_code;                     // null = no response
+        public String access_control_allow_origin;      // null = absent
+        public String access_control_allow_credentials; // null = absent
     }
 
     /** command_injection_validation: a baseline replay, then each sleep payload sent short and long. */

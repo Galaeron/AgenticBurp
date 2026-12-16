@@ -594,6 +594,59 @@
         "title": "ComponentCandidate",
         "type": "object"
       },
+      "CorsObservation": {
+        "description": "cors_misconfiguration_detection: the captured request resent once with the\nforeign Origin `probe_origin`; the response's CORS header values (None =\nabsent).",
+        "properties": {
+          "access_control_allow_credentials": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Control Allow Credentials"
+          },
+          "access_control_allow_origin": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Access Control Allow Origin"
+          },
+          "probe_origin": {
+            "default": "",
+            "maxLength": 2048,
+            "title": "Probe Origin",
+            "type": "string"
+          },
+          "response_received": {
+            "default": false,
+            "title": "Response Received",
+            "type": "boolean"
+          },
+          "status_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Code"
+          }
+        },
+        "title": "CorsObservation",
+        "type": "object"
+      },
       "CrawlRequest": {
         "properties": {
           "base_url": {
@@ -2175,6 +2228,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/CommandInjectionObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "cors": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CorsObservation"
               },
               {
                 "type": "null"

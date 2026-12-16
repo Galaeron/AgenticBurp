@@ -434,6 +434,22 @@ final class ValidationExecutorSoundnessTest {
     }
 
     @Test
+    @DisplayName("Item 12: the CORS arm posts the foreign-Origin probe's CORS headers and judges nothing")
+    void corsArmPostsTheAllowHeaders() throws Exception {
+        Run run = execute("cors_misconfiguration_detection", request("GET", "/api/me", "", Map.of()),
+                Reply.of(200, "{}"), r -> new Reply(200, "{}", headers(
+                        "Access-Control-Allow-Origin", headerOf(r, "Origin"), "Access-Control-Allow-Credentials", "true")));
+        assertNull(run.submission(), "no Java verdict is submitted");
+        assertEquals(1, run.sent().size(), describe(run));
+        var o = run.observation().cors;
+        assertEquals("https://evil-harness-probe.example", o.probe_origin);
+        assertTrue(o.response_received);
+        assertEquals(Integer.valueOf(200), o.status_code);
+        assertEquals("https://evil-harness-probe.example", o.access_control_allow_origin);
+        assertEquals("true", o.access_control_allow_credentials);
+    }
+
+    @Test
     @DisplayName("Item 12: the open-redirect arm posts the probe's status and Location and judges nothing")
     void openRedirectArmPostsTheLocation() throws Exception {
         Run run = execute("open_redirect_validation", request("GET", "/go", "", Map.of(), Map.of("url", "/home")),

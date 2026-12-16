@@ -11,7 +11,6 @@ import burp.api.montoya.http.message.params.HttpParameter;
 import burp.api.montoya.http.message.params.HttpParameterType;
 import burp.api.montoya.http.message.requests.HttpRequest;
 import com.harness.llm.logic.CommandInjectionSleeps;
-import com.harness.llm.logic.CorsMisconfigLogic;
 import com.harness.llm.logic.CsrfForgery;
 import com.harness.llm.logic.DeserializationFormatLogic;
 import com.harness.llm.logic.OAuthFlowLogic;
@@ -52,6 +51,7 @@ import com.harness.llm.model.AnalysisModels.WebCachePoisoningObservation;
 import com.harness.llm.model.AnalysisModels.InfoDisclosureObservation;
 import com.harness.llm.model.AnalysisModels.ObservationSubmission;
 import com.harness.llm.model.AnalysisModels.ObservationVerdict;
+import com.harness.llm.model.AnalysisModels.CorsObservation;
 
 import javax.swing.*;
 import java.net.URI;
@@ -894,23 +894,23 @@ public final class ValidationExecutor {
 
     // ---------------------------------------------------------------
     // cors_misconfiguration_detection -- adds a foreign Origin header to
-    // the captured request and resends once; see CorsMisconfigLogic.
+    // the captured request and resends once. The harness judges the
+    // observation (item 12).
     // ---------------------------------------------------------------
     private static final String CORS_PROBE_ORIGIN = "https://evil-harness-probe.example";
 
     private void corsMisconfig(TestPlan plan, HttpRequestResponse source) {
-        HttpRequest req = source.request();
-        HttpRequest probeReq = req.withUpdatedHeader("Origin", CORS_PROBE_ORIGIN);
-        var rr = send(plan, probeReq);
-        var resp = rr.response();
-        if (resp == null) {
-            statusFor(plan, source, "inconclusive", 0, false, "No response was received for the CORS probe request.", "");
-            return;
-        }
-        String acao = resp.headerValue("Access-Control-Allow-Origin");
-        String acac = resp.headerValue("Access-Control-Allow-Credentials");
-        CorsMisconfigLogic.Evidence ev = CorsMisconfigLogic.evaluate(CORS_PROBE_ORIGIN, acao, acac);
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        HttpRequest probeReq = source.request().withUpdatedHeader("Origin", CORS_PROBE_ORIGIN);
+        var resp = send(plan, probeReq).response();
+        CorsObservation o = new CorsObservation();
+        o.probe_origin = CORS_PROBE_ORIGIN;
+        o.response_received = resp != null;
+        o.status_code = resp == null ? null : (int) resp.statusCode();
+        o.access_control_allow_origin = resp == null ? null : resp.headerValue("Access-Control-Allow-Origin");
+        o.access_control_allow_credentials = resp == null ? null : resp.headerValue("Access-Control-Allow-Credentials");
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.cors = o;
+        observe(plan, source, obs);
     }
 
     // ---------------------------------------------------------------
