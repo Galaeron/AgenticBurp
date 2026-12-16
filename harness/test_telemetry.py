@@ -117,17 +117,16 @@ class TelemetryInvocationBindingTests(unittest.TestCase):
         telemetry.reset()
 
     def test_concurrent_runs_record_distinct_events(self):
+        """Item 4: each writer names its run; no ambient binding to inherit or lose."""
         async def run_a():
-            telemetry.bind_current_run("run-a")
-            telemetry.record_event("scope_denied")
+            telemetry.record_event("scope_denied", run_id="run-a")
             await asyncio.sleep(0.02)
-            telemetry.record_swallowed_exception("site_a", ValueError())
+            telemetry.record_swallowed_exception("site_a", ValueError(), run_id="run-a")
 
         async def run_b():
-            telemetry.bind_current_run("run-b")
-            telemetry.record_swallowed_exception("site_b", KeyError())
+            telemetry.record_swallowed_exception("site_b", KeyError(), run_id="run-b")
             await asyncio.sleep(0.01)
-            telemetry.record_event("scope_denied", 3)
+            telemetry.record_event("scope_denied", 3, run_id="run-b")
 
         async def run_both():
             await asyncio.gather(run_a(), run_b())
@@ -149,28 +148,31 @@ class TelemetryInvocationBindingTests(unittest.TestCase):
         self.assertNotIn("site_a:ValueError", snap_b["swallowed_exceptions"]["by_site"])
 
     def test_unscoped_snapshot_declares_process_scope_and_run_count(self):
-        telemetry.bind_current_run("run-a")
-        telemetry.record_event("x")
-        telemetry.bind_current_run("run-b")
-        telemetry.record_event("y")
+        telemetry.record_event("x", run_id="run-a")
+        telemetry.record_event("y", run_id="run-b")
         snap = telemetry.snapshot()
         self.assertEqual(snap["scope"], "process")
         self.assertEqual(snap["runs_observed"], 2)
         self.assertIn("note", snap)
 
+    def test_record_names_no_run_lands_unscoped_even_inside_a_run(self):
+        """A record that names no run is "" whatever run is active around it: the
+        old ambient binding put it in the enclosing run's bucket."""
+        telemetry.record_event("ambient")
+        self.assertEqual(telemetry.events(""), {"ambient": 1})
+        self.assertEqual(telemetry.known_run_ids(), [])
+
     def test_reset_one_run_leaves_the_other_intact(self):
-        telemetry.bind_current_run("run-a")
-        telemetry.record_event("x")
-        telemetry.bind_current_run("run-b")
-        telemetry.record_event("y")
+        telemetry.record_event("x", run_id="run-a")
+        telemetry.record_event("y", run_id="run-b")
         telemetry.reset("run-a")
         self.assertEqual(telemetry.events("run-a"), {})
         self.assertEqual(telemetry.events("run-b").get("y"), 1)
 
-    def test_two_overlapping_analyze_calls_bind_distinct_run_ids(self):
+    def test_two_overlapping_analyze_calls_persist_under_distinct_run_ids(self):
         """The real production caller: two top-level Orchestrator.analyze()
-        invocations overlapping must each bind their own run_context.run_id,
-        not a shared/global value."""
+        invocations overlapping each name their own run_context.run_id where they
+        persist findings (item 4: passed, not bound), not a shared/global value."""
         import yaml
         cfg = yaml.safe_load((_HARNESS / "config.yaml").read_text(encoding="utf-8")) or {}
         cfg.setdefault("validators", {})["active_enabled"] = False
@@ -190,13 +192,11 @@ class TelemetryInvocationBindingTests(unittest.TestCase):
         try:
             orch = Orchestrator(cfg)
             agent_names = list(orch.agent_manager.agents)[:1]
-            observed_run_ids = []
-
             async def inert_agent(name, exchange, max_body_chars, prior_context, effort_budget=None):
-                observed_run_ids.append(telemetry.current_run_id())
-                telemetry.record_event("dispatched")
                 await asyncio.sleep(0.02)
-                return AgentReport(agent=name, model="inert", findings=[])
+                return AgentReport(agent=name, model="inert", findings=[Finding(
+                    vulnerability_class="information_disclosure", confidence=0.4, summary="s",
+                    evidence="ok", suggested_test="t", basis="derived")])
 
             orch.agent_manager.run_agent_async = inert_agent
             exchanges = [
@@ -213,15 +213,81 @@ class TelemetryInvocationBindingTests(unittest.TestCase):
 
             asyncio.run(run_both())
 
-            self.assertEqual(len(observed_run_ids), 2)
-            self.assertNotEqual(observed_run_ids[0], observed_run_ids[1])
-            self.assertTrue(all(r for r in observed_run_ids))
-            self.assertEqual(telemetry.events(observed_run_ids[0]).get("dispatched"), 1)
-            self.assertEqual(telemetry.events(observed_run_ids[1]).get("dispatched"), 1)
+            observed_run_ids = [{row["run_id"] for row in store.all_host_findings(ex.url)}
+                                for ex in exchanges]
+            self.assertTrue(all(len(ids) == 1 for ids in observed_run_ids), observed_run_ids)
+            observed = [next(iter(ids)) for ids in observed_run_ids]
+            self.assertNotEqual(observed[0], observed[1])
+            self.assertTrue(all(observed), "a persisted finding lost its run")
         finally:
             store._DB_PATH = orig_db
             cache._cache = orig_cache
             shutil.rmtree(tmp, ignore_errors=True)
+
+
+class AdvisoryLookupRunBucketTests(unittest.TestCase):
+    """Item 4 decision: an external advisory lookup made during a run counts in
+    THAT run's bucket -- the orchestrator threads run_context.run_id down to
+    each lookup client -- not in the unscoped "" bucket. No network: every
+    request answers 404 locally."""
+
+    def setUp(self):
+        telemetry.reset()
+        self.addCleanup(telemetry.reset)
+
+    def _offline(self):
+        import httpx
+        from unittest.mock import AsyncMock, patch
+        reply = httpx.Response(404, request=httpx.Request("GET", "https://lookup.invalid/"))
+        return patch("httpx.AsyncClient.get", AsyncMock(return_value=reply))
+
+    def test_each_lookup_client_counts_in_the_named_run(self):
+        from harness.github_advisories import GitHubAdvisoryClient, EXTERNAL_LOOKUP_EVENT as GHA
+        from harness.kev_check import KevClient, EXTERNAL_LOOKUP_EVENT as KEV
+        from harness.models import ComponentCandidate
+        from harness.package_registry_checks import PackageRegistryClient, EVENT_NPM
+        comp = ComponentCandidate(ecosystem="npm", name="left-pad", version="1.0.0")
+
+        async def go():
+            await GitHubAdvisoryClient(external_lookups=True).lookup(comp, run_id="run-x")
+            await KevClient(external_lookups=True).check("CVE-2021-44228", run_id="run-x")
+            await PackageRegistryClient(external_lookups=True).check(comp, run_id="run-x")
+            # Control: a lookup that names no run stays unscoped.
+            await PackageRegistryClient(external_lookups=True).check(comp)
+        with self._offline():
+            asyncio.run(go())
+        self.assertEqual(telemetry.events("run-x"), {GHA: 1, KEV: 1, EVENT_NPM: 1})
+        self.assertEqual(telemetry.events(""), {EVENT_NPM: 1})
+
+    def test_analyze_steps_hand_the_run_to_the_lookups(self):
+        """The orchestrator steps pass their run_id through to the clients."""
+        from harness.github_advisories import LookupResult
+        from harness.models import ComponentCandidate
+        seen = []
+
+        class Client:
+            minimum_age_days = 0
+
+            async def lookup(self, component, *, run_id=""):
+                seen.append(("gha", run_id))
+                return LookupResult(component=component, status="no_match")
+
+            async def check(self, component, *, run_id=""):
+                seen.append(("registry", run_id))
+                return MagicMock(status="error", age_days=None, detail="x")
+
+        orch = Orchestrator.__new__(Orchestrator)
+        orch.gha_enabled = orch.registry_checks_enabled = True
+        orch.gha_max_lookups = 5
+        orch.gha_client = orch.registry_client = Client()
+        exchange = HttpExchange(url="http://one.test/x", method="GET", response_status=200,
+                                response_headers={"X-Powered-By": "left-pad 1.0.0"},
+                                response_body="left-pad 1.0.0")
+        report = AgentReport(agent="a", model="m", findings=[], components=[
+            ComponentCandidate(ecosystem="npm", name="left-pad", version="1.0.0")])
+        asyncio.run(orch._resolve_known_vulnerabilities(exchange, [report], run_id="run-y"))
+        asyncio.run(orch._check_registry_ages(exchange, [report], run_id="run-y"))
+        self.assertEqual(seen, [("gha", "run-y"), ("registry", "run-y")])
 
 
 class TelemetryEndpointTests(unittest.TestCase):
@@ -258,9 +324,7 @@ class TelemetryEndpointTests(unittest.TestCase):
         self.assertEqual(diag["scope"], "process")
 
     def test_telemetry_endpoint_accepts_run_id_scope(self):
-        telemetry.bind_current_run("scoped-run")
-        telemetry.record_swallowed_exception("scoped_site", ValueError())
-        telemetry.bind_current_run("")  # back to unscoped for the request itself
+        telemetry.record_swallowed_exception("scoped_site", ValueError(), run_id="scoped-run")
         resp = self.client.get("/telemetry", params={"run_id": "scoped-run"}, headers=self._auth())
         self.assertEqual(resp.status_code, 200)
         diag = resp.json()["diagnostics"]

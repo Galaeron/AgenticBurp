@@ -76,7 +76,9 @@ def host_of(url: str) -> str:
 
 
 def persist_findings(exchange: HttpExchange, agent_name: str, findings: list[Finding],
-                      model: str = "", prompt_version: str = "", *, engagement_id: str = "") -> None:
+                      model: str = "", prompt_version: str = "", *, engagement_id: str = "",
+                      run_id: str = "") -> None:
+    """Store `findings` as sightings of run `run_id` ("" = no run named)."""
     if not findings:
         return
     host = _store.host_of(exchange.url)
@@ -95,8 +97,6 @@ def persist_findings(exchange: HttpExchange, agent_name: str, findings: list[Fin
     # I02-C: exchange_identity is shared with record_observation so the two
     # stay joinable; it returns the same id as before for legacy exchanges.
     exchange_id, _ = _store.exchange_identity(exchange)
-    from harness import telemetry as _telemetry
-    run_id = _telemetry.current_run_id() or ""
     conn = _store._connect()
     try:
         rows = []
@@ -151,7 +151,7 @@ def persist_findings(exchange: HttpExchange, agent_name: str, findings: list[Fin
 
 def bind_confirmation_proof(exchange: HttpExchange, finding: Finding, agent_name: str, *,
                             engagement_id: str = "", principal_bound: bool = False,
-                            accepts_class=None, proof_note: str = "") -> int:
+                            accepts_class=None, proof_note: str = "", run_id: str = "") -> int:
     """Bind a persisted confirmation proof to the stored finding(s) it proves.
 
     The engagement graph loop confirms dict findings in engagement state; the
@@ -265,7 +265,8 @@ def bind_confirmation_proof(exchange: HttpExchange, finding: Finding, agent_name
             return 0
     finally:
         conn.close()
-    _store.persist_findings(exchange, agent_name, [finding], engagement_id=engagement_id)
+    _store.persist_findings(exchange, agent_name, [finding], engagement_id=engagement_id,
+                            run_id=run_id)
     return 1
 
 

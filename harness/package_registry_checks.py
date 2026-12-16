@@ -59,9 +59,10 @@ class PackageRegistryClient:
         # configurable the same way github_advisories' behavior is.
         self.minimum_age_days = minimum_age_days
 
-    async def check(self, component: ComponentCandidate) -> RegistryAgeResult:
+    async def check(self, component: ComponentCandidate, *, run_id: str = "") -> RegistryAgeResult:
         """
-        Check package registry age (Safe Chain concept).
+        Check package registry age (Safe Chain concept). A lookup made is counted
+        in run `run_id`'s telemetry ("" = no run named).
         
         This implements the "minimum package age" signal from Safe Chain:
         a component published to its registry only hours or days ago is
@@ -74,9 +75,9 @@ class PackageRegistryClient:
             return self._skipped_external_disabled(component)
 
         if eco in _NPM_LIKE_ECOSYSTEMS:
-            return await self._check_npm(component)
+            return await self._check_npm(component, run_id=run_id)
         if eco in _PYPI_LIKE_ECOSYSTEMS:
-            return await self._check_pypi(component)
+            return await self._check_pypi(component, run_id=run_id)
         return RegistryAgeResult(component=component, status="unsupported_ecosystem",
                                    detail=f"registry-age check only covers npm/PyPI, got '{component.ecosystem}'")
 
@@ -86,7 +87,7 @@ class PackageRegistryClient:
             component=component, status=STATUS_SKIPPED_EXTERNAL_DISABLED,
             detail="privacy.external_lookups is false; no registry lookup was performed")
 
-    async def _check_npm(self, component: ComponentCandidate) -> RegistryAgeResult:
+    async def _check_npm(self, component: ComponentCandidate, *, run_id: str = "") -> RegistryAgeResult:
         # Independent gate at the network site (defence in depth for direct callers).
         if not self.external_lookups:
             return self._skipped_external_disabled(component)
@@ -95,7 +96,7 @@ class PackageRegistryClient:
             resp = None
             for attempt in range(3):
                 try:
-                    telemetry.record_event(EVENT_NPM)
+                    telemetry.record_event(EVENT_NPM, run_id=run_id)
                     resp = await client.get(url)
                 except httpx.RequestError as e:
                     if attempt == 2:
@@ -127,7 +128,7 @@ class PackageRegistryClient:
         return RegistryAgeResult(component=component, status="checked",
                                    published_at=published, age_days=age_days)
 
-    async def _check_pypi(self, component: ComponentCandidate) -> RegistryAgeResult:
+    async def _check_pypi(self, component: ComponentCandidate, *, run_id: str = "") -> RegistryAgeResult:
         # Independent gate at the network site (defence in depth for direct callers).
         if not self.external_lookups:
             return self._skipped_external_disabled(component)
@@ -136,7 +137,7 @@ class PackageRegistryClient:
             resp = None
             for attempt in range(3):
                 try:
-                    telemetry.record_event(EVENT_PYPI)
+                    telemetry.record_event(EVENT_PYPI, run_id=run_id)
                     resp = await client.get(url)
                 except httpx.RequestError as e:
                     if attempt == 2:

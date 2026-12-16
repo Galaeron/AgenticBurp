@@ -161,6 +161,7 @@ async def integrate(
     persist: bool = True,
     model: str = "",
     review=None,
+    run_id: str = "",
 ) -> IntegrationOutcome:
     """Consume an iterative agent's result: hold its findings, build validation
     plans, remember them, then combine + pivot over the host's history.
@@ -221,14 +222,12 @@ async def integrate(
         # A held finding the review left unbound, on an issue this run already
         # proved, joins that issue rather than standing beside it as a duplicate.
         try:
-            from harness import telemetry
             rows = await asyncio.to_thread(store.all_host_findings, exchange.url)
-            outcome.attached = attach_to_proven_issues(
-                held, exchange, rows, run_id=telemetry.current_run_id() or "")
+            outcome.attached = attach_to_proven_issues(held, exchange, rows, run_id=run_id)
         except Exception as e:  # boundary: binding is additive -- never lose the findings
             log.warning("pivot_memory: attaching %s to proven issues failed: %s", outcome.agent, e)
         await asyncio.to_thread(
-            store.persist_findings, exchange, outcome.agent, held, model, "",
+            store.persist_findings, exchange, outcome.agent, held, model, "", run_id=run_id,
         )
         outcome.remembered = True
 
@@ -247,7 +246,8 @@ async def integrate(
             await asyncio.to_thread(store.mark_chain_detected, exchange.url, signature)
         chains.append(f)
     if chains and persist:
-        await asyncio.to_thread(store.persist_findings, exchange, "chain_detector", chains)
+        await asyncio.to_thread(store.persist_findings, exchange, "chain_detector", chains,
+                                run_id=run_id)
     outcome.chains = chains
 
     # Forward pivots: what this finding is now "half of". Computed against the
