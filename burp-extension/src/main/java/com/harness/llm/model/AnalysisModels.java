@@ -122,6 +122,15 @@ public class AnalysisModels {
         public JwtObservation jwt;
         public XssObservation xss;
         public RateLimitObservation rate_limit;
+        public WebsocketObservation websocket;
+    }
+
+    /** websocket_cswsh_validation: the handshake replayed once with a foreign Origin. */
+    public static class WebsocketObservation {
+        public boolean is_websocket_upgrade;
+        public boolean carries_credentials;
+        public String probe_origin;
+        public int status_code = -1;   // -1 = not sent or no response
     }
 
     /** bounded_rate_limit_probe: the captured request replayed `burst` times back-to-back. */

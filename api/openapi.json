@@ -2500,6 +2500,16 @@
               }
             ]
           },
+          "websocket": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WebsocketObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "xss": {
             "anyOf": [
               {
@@ -3776,6 +3786,34 @@
           }
         },
         "title": "WebCachePoisoningObservation",
+        "type": "object"
+      },
+      "WebsocketObservation": {
+        "description": "websocket_cswsh_validation: whether the captured request is a WebSocket\nhandshake (Upgrade: websocket) and carries a Cookie / Authorization; the\nhandshake replayed once with the foreign Origin `probe_origin` (status_code\n-1 = not sent or no response).",
+        "properties": {
+          "carries_credentials": {
+            "default": false,
+            "title": "Carries Credentials",
+            "type": "boolean"
+          },
+          "is_websocket_upgrade": {
+            "default": false,
+            "title": "Is Websocket Upgrade",
+            "type": "boolean"
+          },
+          "probe_origin": {
+            "default": "",
+            "maxLength": 2048,
+            "title": "Probe Origin",
+            "type": "string"
+          },
+          "status_code": {
+            "default": -1,
+            "title": "Status Code",
+            "type": "integer"
+          }
+        },
+        "title": "WebsocketObservation",
         "type": "object"
       },
       "XssObservation": {

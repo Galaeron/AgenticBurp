@@ -1079,6 +1079,36 @@ class ObservationRouteTests(unittest.TestCase):
         self.assertEqual(self._rate("rl-one", self._sends(200, -1, -1, -1, -1))["status"], "inconclusive")
         self.assertEqual(self._rate("rl-empty", [])["status"], "inconclusive")
 
+    # -- websocket_cswsh_validation (evidence-only) -----------------------------
+    WS = "websocket_cswsh_validation"
+
+    def _ws(self, plan_id, status, upgrade=True, creds=True):
+        return self._run(plan_id, self.WS, "Cross-Site WebSocket Hijacking", websocket={
+            "is_websocket_upgrade": upgrade, "carries_credentials": creds,
+            "probe_origin": "https://evil-harness-probe.example", "status_code": status}).json()
+
+    def test_a_foreign_origin_upgrade_is_supported_with_or_without_credentials(self):
+        # Former WebsocketCswshLogicTest cases. Python's rule wins: 101 is the finding
+        # (0.85) with or without credentials (Java: supported 0.55 without); the
+        # capability is evidence-only, so never confirmed (Java posted confirmed=true,
+        # which the plane refused as capability_cannot_confirm).
+        body = self._ws("ws-1", 101)
+        self.assertEqual((body["status"], body["confirmed"], body["confidence"]), ("supported", False, 0.85))
+        self.assertIn("authenticated socket", body["summary"])
+        body = self._ws("ws-2", 101, creds=False)
+        self.assertEqual((body["status"], body["confidence"]), ("supported", 0.85))
+        self.assertIn("carried no Cookie/Authorization", body["summary"])
+        self.assertEqual(_runs("ws-2"), [("supported", 0)])
+
+    def test_an_enforced_origin_is_rejected(self):
+        self.assertEqual(self._ws("ws-3", 403)["status"], "rejected")
+        self.assertEqual(self._ws("ws-4", 200)["status"], "rejected")
+
+    def test_not_a_handshake_or_no_response(self):
+        self.assertEqual(self._ws("ws-5", -1, upgrade=False)["status"], "invalid")
+        # Java said rejected 0.5 for no response; Python: not a negative result.
+        self.assertEqual(self._ws("ws-6", -1)["status"], "inconclusive")
+
 
 if __name__ == "__main__":
     unittest.main()

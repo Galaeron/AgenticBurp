@@ -490,6 +490,26 @@ final class ValidationExecutorSoundnessTest {
     }
 
     @Test
+    @DisplayName("Item 12: the websocket arm posts the foreign-Origin handshake status and judges nothing")
+    void websocketArmPostsTheHandshakeStatus() throws Exception {
+        Run run = execute("websocket_cswsh_validation", request("GET", "/ws", "",
+                        Map.of("Upgrade", "websocket", "Connection", "Upgrade", "Cookie", "sid=1")),
+                Reply.of(101, ""), r -> Reply.of(101, ""));
+        assertNull(run.submission(), "no Java verdict is submitted");
+        assertEquals(1, run.sent().size(), describe(run));
+        assertEquals("https://evil-harness-probe.example", headerOf(run.sent().get(0), "Origin"));
+        var o = run.observation().websocket;
+        assertTrue(o.is_websocket_upgrade);
+        assertTrue(o.carries_credentials);
+        assertEquals(101, o.status_code);
+
+        Run plain = execute("websocket_cswsh_validation", request("GET", "/api", "", Map.of()),
+                Reply.of(200, ""), r -> Reply.of(200, ""));
+        assertEquals(0, plain.sent().size(), "not a handshake: nothing is sent");
+        assertFalse(plain.observation().websocket.is_websocket_upgrade);
+    }
+
+    @Test
     @DisplayName("Item 12: the CORS arm posts the foreign-Origin probe's CORS headers and judges nothing")
     void corsArmPostsTheAllowHeaders() throws Exception {
         Run run = execute("cors_misconfiguration_detection", request("GET", "/api/me", "", Map.of()),

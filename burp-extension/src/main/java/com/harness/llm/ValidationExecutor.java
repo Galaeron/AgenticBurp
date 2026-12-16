@@ -17,7 +17,6 @@ import com.harness.llm.logic.OAuthFlowLogic;
 import com.harness.llm.logic.RequestSmugglingLogic;
 import com.harness.llm.logic.SqlInjectionLogic;
 import com.harness.llm.logic.SubdomainTakeoverLogic;
-import com.harness.llm.logic.WebsocketCswshLogic;
 import com.harness.llm.logic.ExchangeFingerprint;
 import com.harness.llm.logic.FileUploadLogic;
 import com.harness.llm.logic.IdentityCandidateResolver;
@@ -56,6 +55,7 @@ import com.harness.llm.model.AnalysisModels.ObservationVerdict;
 import com.harness.llm.model.AnalysisModels.CorsObservation;
 import com.harness.llm.model.AnalysisModels.RateLimitObservation;
 import com.harness.llm.model.AnalysisModels.RateLimitSendObservation;
+import com.harness.llm.model.AnalysisModels.WebsocketObservation;
 import com.harness.llm.model.AnalysisModels.JwtObservation;
 import com.harness.llm.model.AnalysisModels.JwtSendObservation;
 
@@ -1322,29 +1322,26 @@ public final class ValidationExecutor {
     }
 
     // websocket_cswsh_validation -- replay a WebSocket handshake with a foreign
-    // Origin; a completed handshake (101) on an authenticated connection is
-    // Cross-Site WebSocket Hijacking. See WebsocketCswshLogic.
+    // Origin and post its status. The harness judges (item 12).
     private static final String WS_FOREIGN_ORIGIN = "https://evil-harness-probe.example";
 
     private void websocketCswsh(TestPlan plan, HttpRequestResponse source) {
         HttpRequest req = source.request();
         String upgrade = reqHeader(req, "Upgrade");
-        boolean isWs = upgrade != null && upgrade.toLowerCase(Locale.ROOT).contains("websocket");
-        if (!isWs) {
-            WebsocketCswshLogic.Evidence ev = WebsocketCswshLogic.evaluate(false, false, -1);
-            statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
-            return;
+        WebsocketObservation o = new WebsocketObservation();
+        o.is_websocket_upgrade = upgrade != null && upgrade.toLowerCase(Locale.ROOT).contains("websocket");
+        o.carries_credentials = reqHeader(req, "Authorization") != null || reqHeader(req, "Cookie") != null;
+        o.probe_origin = WS_FOREIGN_ORIGIN;
+        if (o.is_websocket_upgrade) {
+            try {
+                o.status_code = status(send(plan, req.withUpdatedHeader("Origin", WS_FOREIGN_ORIGIN)));
+            } catch (Exception e) {
+                o.status_code = -1;
+            }
         }
-        boolean carriesAuth = reqHeader(req, "Authorization") != null || reqHeader(req, "Cookie") != null;
-        int st;
-        try {
-            var rr = send(plan, req.withUpdatedHeader("Origin", WS_FOREIGN_ORIGIN));
-            st = status(rr);
-        } catch (Exception e) {
-            st = -1;
-        }
-        WebsocketCswshLogic.Evidence ev = WebsocketCswshLogic.evaluate(true, carriesAuth, st);
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.websocket = o;
+        observe(plan, source, obs);
     }
 
     // ---------------------------------------------------------------

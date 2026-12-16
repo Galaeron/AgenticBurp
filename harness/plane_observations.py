@@ -243,6 +243,17 @@ class RateLimitObservation(BaseModel):
     sends: list[RateLimitSendObservation] = Field(default_factory=list, max_length=100)
 
 
+class WebsocketObservation(BaseModel):
+    """websocket_cswsh_validation: whether the captured request is a WebSocket
+    handshake (Upgrade: websocket) and carries a Cookie / Authorization; the
+    handshake replayed once with the foreign Origin `probe_origin` (status_code
+    -1 = not sent or no response)."""
+    is_websocket_upgrade: bool = False
+    carries_credentials: bool = False
+    probe_origin: str = Field(default="", max_length=2048)
+    status_code: int = -1
+
+
 class PlaneObservationSubmission(BaseModel):
     """POST /test-plans/{plan_id}/observations: what one Burp-plane run of the
     plan observed. `dispatch_nonce`, `executor` and `source_exchange_hash` are
@@ -264,6 +275,7 @@ class PlaneObservationSubmission(BaseModel):
     jwt: Optional[JwtObservation] = None
     xss: Optional[XssObservation] = None
     rate_limit: Optional[RateLimitObservation] = None
+    websocket: Optional[WebsocketObservation] = None
 
 
 @dataclass(frozen=True)
@@ -680,6 +692,32 @@ def _judge_rate_limit(obs: RateLimitObservation, plan: dict, can_confirm: bool) 
                         "against an explicit policy window).", f"statuses={statuses}")
 
 
+def _judge_websocket(obs: WebsocketObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    """websocket_validator's rule: a completed upgrade (101) for a spoofed Origin is
+    the CSWSH finding (0.85) whether or not the handshake carried credentials (the
+    summary says which); any other status is rejected (0.2); no response is not a
+    negative result."""
+    if not obs.is_websocket_upgrade:
+        return PlaneVerdict("invalid", 0.0, "This request is not a WebSocket handshake (no Upgrade: websocket) "
+                                            "-- websocket_cswsh_validation does not apply.", "")
+    evidence = f"Origin: {obs.probe_origin} -> status {obs.status_code}; credentials on the handshake: " \
+               f"{'yes' if obs.carries_credentials else 'no'}"
+    if obs.status_code < 0 or not obs.probe_origin.strip():
+        return PlaneVerdict("inconclusive", 0.0, "The foreign-Origin handshake replay got no response; not a "
+                                                 "negative result.", evidence)
+    if obs.status_code == 101:
+        auth = ("on a handshake that carried the captured Cookie/Authorization, so an attacker page can open an "
+                "authenticated socket as the victim (Cross-Site WebSocket Hijacking)" if obs.carries_credentials
+                else "but the captured handshake carried no Cookie/Authorization, so impact depends on whether the "
+                     "socket is authenticated by ambient credentials")
+        return PlaneVerdict("confirmed" if can_confirm else "supported", 0.85,
+                            f"The server completed the WebSocket upgrade (101) despite a spoofed Origin, {auth}.",
+                            evidence)
+    return PlaneVerdict("rejected", 0.2, f"The server did not upgrade the connection for a spoofed Origin (status "
+                                         f"{obs.status_code}) -- consistent with Origin validation, though another "
+                                         "handshake requirement may also be the reason.", evidence)
+
+
 # capability -> (body field, judge(observation, plan row, can_confirm)).
 _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "csp_clickjacking_validation": ("csp_clickjacking", _judge_csp),
@@ -696,6 +734,7 @@ _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "jwt_validation": ("jwt", _judge_jwt),
     "reflection_context_validation": ("xss", _judge_xss),
     "bounded_rate_limit_probe": ("rate_limit", _judge_rate_limit),
+    "websocket_cswsh_validation": ("websocket", _judge_websocket),
 }
 
 # The body field each migrated capability posts (and the Java arm fills).
