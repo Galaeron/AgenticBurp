@@ -5,6 +5,7 @@ facade, which resolved names against one process-wide default app).
     srv = server_of(app)                  # its HarnessServer: srv.orchestrator, srv._job_store() ...
     client = auth_client(app)             # TestClient carrying the app's bearer token
     endpoint(app, "engagement_investigate")   # a route's endpoint function, by name
+    set_section(srv, "runs", {"output_dir": tmp})   # change a config section after build
 
 Patch a dependency on the HarnessServer (`patch.object(srv, "_update_engagement", ...)`)
 or pass it to make_app (`orchestrator=`, `surface_prioritizer=`, ...): the routes read
@@ -12,6 +13,8 @@ every `srv.<name>` at request time. Build the app after pointing the store at a 
 database (fake_store.temp_store): the orchestrator opens it on construction.
 """
 from __future__ import annotations
+
+from typing import Any
 
 
 def make_app(config=None, **kwargs):
@@ -55,3 +58,17 @@ def app_server(test, **kwargs):
         srv = server_of(make_app(**kwargs))
         test._fixture_harness_server = srv
     return srv
+
+
+def set_section(srv, name: str, values: dict[str, Any]) -> None:
+    """Set config section `name` on a built server: its config dict and the typed
+    settings the routes and the orchestrator read (item 10), parsed strictly from
+    the same values (an omitted key takes config.yaml's value). Writing only
+    `srv.config[name]` after build no longer reaches a route that reads settings."""
+    from harness.config_model import build_config
+    section = getattr(build_config({name: values}).typed, name)
+    srv.config[name] = values
+    setattr(srv.settings, name, section)
+    orch_settings = getattr(getattr(srv, "orchestrator", None), "settings", None)
+    if orch_settings is not None and orch_settings is not srv.settings:
+        setattr(orch_settings, name, section)

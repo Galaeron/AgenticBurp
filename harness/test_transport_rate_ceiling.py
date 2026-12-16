@@ -34,6 +34,7 @@ from harness import global_throttle, run_manifest, safety_gate
 from harness.global_throttle import GlobalRequestThrottle
 from harness.run_context import RunContext
 from harness.testing_fixtures.polling import await_until, wait_until
+from harness.testing_fixtures.server_app import set_section
 
 _RATE = 10.0          # requests per second
 _PER_JOB = 6          # sends per job; two jobs
@@ -228,10 +229,7 @@ class DefaultRunCeilingRouteTests(unittest.TestCase):
         orch.investigate_engagement = investigate
 
     def _run(self, runs: dict, *, change_throttle: bool) -> tuple[dict, dict]:
-        self.server.config["runs"] = {**runs, "output_dir": self.fixture.tmp.name}
-        # The investigate route reads the typed config (item 10): set it from the same dict.
-        from harness.config_model import build_config
-        self.server.settings.runs = build_config({"runs": self.server.config["runs"]}).typed.runs
+        set_section(self.server, "runs", {**runs, "output_dir": self.fixture.tmp.name})
         response = self.client.post("/engagement/captured.example/investigate",
                                     json={"base_url": "http://captured.example/item"})
         self.assertEqual(response.status_code, 200, response.text)
