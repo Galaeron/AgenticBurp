@@ -796,6 +796,7 @@ def apply_confirmation_suppression(
     validation_reports: list[ValidationReport] | None = None,
     live_verified_markers: frozenset | None = None,
     config: dict | None = None,
+    run_id: str = "",
 ) -> int:
     """
     Place each unconfirmed finding into an execution-aware, leg-aware state model.
@@ -849,7 +850,7 @@ def apply_confirmation_suppression(
                       "severity": finding.severity, "confidence": finding.confidence,
                       "original_severity": finding.original_severity,
                       "original_confidence": finding.original_confidence},
-                provenance=evidence_ledger.Provenance.capture(config=config))
+                provenance=evidence_ledger.Provenance.capture(config=config), run_id=run_id)
         except Exception:  # boundary: evidence-ledger bookkeeping; never changes the verdict
             pass
 

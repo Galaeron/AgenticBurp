@@ -140,11 +140,11 @@ class JobStatusStore:
         """Atomic admission; the same explicit identity never creates work twice.
 
         Item 19: announced on the one event stream (job id and status only); the
-        jobs table is the sink."""
+        jobs table is the sink. The job id is the run id (server_routes_investigate)."""
         from harness import events
         return events.emit("job_status", "job.create",
                            {"job_id": job.get("job_id"), "status": job.get("status")},
-                           sink=lambda _ev: self._create(job))
+                           run_id=job.get("job_id") or "", sink=lambda _ev: self._create(job))
 
     def _create(self, job):
         with closing(self._connect()) as conn, conn:
@@ -165,7 +165,7 @@ class JobStatusStore:
         from harness import events
         return events.emit("job_status", "job.update",
                            {"job_id": job.get("job_id"), "status": job.get("status")},
-                           sink=lambda _ev: self._update(job))
+                           run_id=job.get("job_id") or "", sink=lambda _ev: self._update(job))
 
     def _update(self, job):
         with closing(self._connect()) as conn, conn:

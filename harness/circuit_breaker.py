@@ -442,13 +442,20 @@ class OllamaCircuitBreaker(CircuitBreaker):
     and error handling.
     """
     
-    def __init__(self, name: str = "ollama", config: CircuitBreakerConfig = None):
-        # Use Ollama-specific defaults
+    def __init__(self, name: str = "ollama", config: CircuitBreakerConfig = None, *, run_id: str = ""):
+        # The run this breaker belongs to ("" for the shared one): a model call governed by
+        # it names that run on the events it emits (the context-window warning).
+        self.run_id = run_id
+        # Use Ollama-specific defaults. A config-level, per-prompt or rate-limit
+        # fault is not an outage (BREAKER_EXCLUDED_ERRORS) even when the first
+        # caller of get_ollama_circuit_breaker passes no config.
+        from harness.ollama_client_errors import BREAKER_EXCLUDED_ERRORS
         ollama_config = CircuitBreakerConfig(
             failure_threshold=3,
             success_threshold=2,
             timeout_seconds=60.0,
             half_open_max_requests=1,
+            excluded_exceptions=BREAKER_EXCLUDED_ERRORS,
             enabled=True,
             # Failure-rate rule (E6): a ~19% steady failure rate never produced
             # 3 CONSECUTIVE failures, so the breaker stayed CLOSED for an hour.

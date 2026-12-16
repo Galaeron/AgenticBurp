@@ -252,7 +252,8 @@ class ConfirmMixin:
                 f"{step.response_status if step.response_status is not None else (step.blocked or '-')}",
                 agent=f"iterative:{specialty}",
                 level="warn" if step.blocked else "info",
-                detail={"n": step.n, "status": step.response_status})
+                detail={"n": step.n, "status": step.response_status},
+                run_id=getattr(probe_ctx, "run_id", "") or "")
             if on_step is not None:
                 on_step(step)
 
@@ -319,7 +320,7 @@ class ConfirmMixin:
         confirmation_gate.apply_confirmation_suppression(
             batch, validation_reports,
             live_verified_markers=await self.get_run_derived_live_markers(),
-            config=getattr(self, "config", {}))
+            config=getattr(self, "config", {}), run_id=getattr(run_context, "run_id", "") or "")
         return summary
 
     async def run_retry_agents(
@@ -441,7 +442,7 @@ class ConfirmMixin:
         finding_ref: str, ledger_summary: str, ledger_data: dict,
         validator_version: str = "", observed_result: str = "",
         expected_invariant: str = "", proof_artifacts: dict | None = None,
-        limitation: str = "",
+        limitation: str = "", run_id: str = "",
     ) -> tuple[bool, dict | None, str]:
         """RB-4/INV-2 shared proof+ledger persistence.
 
@@ -472,7 +473,7 @@ class ConfirmMixin:
                 ledger_summary, data=ledger_data,
                 provenance=evidence_ledger.Provenance.capture(
                     config=getattr(self, "config", {})),
-                case_ref=case.case_id)
+                case_ref=case.case_id, run_id=run_id)
         except Exception:  # boundary: evidence-ledger bookkeeping; never changes the verdict
             pass
         pr = evidence.ProofRecord.from_validation_result(
@@ -583,7 +584,7 @@ class ConfirmMixin:
             report.findings.append(new)
             case = case_for(new, report, len(reports) + len(added), len(report.findings) - 1)
             ok, proof_dict, reason = await self._persist_confirmation_proof(
-                case=case, validator_name=proved.validator,
+                case=case, validator_name=proved.validator, run_id=getattr(run_context, "run_id", "") or "",
                 validator_version=getattr(validator, "version", ""),
                 status=proved.status, confirmed=True,
                 observed_result=observed_result_of(proved),
@@ -746,7 +747,7 @@ class ConfirmMixin:
                                   "reason_code": "no_applicable_leg"},
                             provenance=evidence_ledger.Provenance.capture(
                                 config=getattr(self, "config", {})),
-                            case_ref=case.case_id)
+                            case_ref=case.case_id, run_id=getattr(run_context, "run_id", "") or "")
                     except Exception:  # boundary: evidence-ledger bookkeeping; never changes the verdict
                         pass
                 for validator in validators:
@@ -932,7 +933,7 @@ class ConfirmMixin:
             # issue identity, T06).
             try:
                 ok, proof_dict, reason = await self._persist_confirmation_proof(
-                    case=case, validator_name=result.validator,
+                    case=case, validator_name=result.validator, run_id=getattr(run_context, "run_id", "") or "",
                     validator_version=getattr(validator, "version", ""),
                     status=result.status, confirmed=result.confirmed,
                     observed_result=observed_result_of(result),

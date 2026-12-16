@@ -288,7 +288,7 @@ class FamilyRunner:
             # becomes a Finding. vulnerability_class itself is preserved
             # verbatim -- this only removes fields like confirmed/proof_id.
             findings = [Finding(**sanitize_agent_finding(f)) for f in raw_findings]
-            self._emit_hypotheses(findings)
+            self._emit_hypotheses(findings, getattr(effort_budget, "run_id", "") or "")
             raw_components = parsed.get("components", [])
             components = [ComponentCandidate(**c) for c in raw_components]
             return AgentReport(agent=label, model=agent.model,
@@ -304,7 +304,7 @@ class FamilyRunner:
                 input_body_chars=reported_budget, prompt_fit=prompt_fit,
             )
 
-    def _emit_hypotheses(self, findings: list) -> None:
+    def _emit_hypotheses(self, findings: list, run_id: str = "") -> None:
         """Same instrumentation-only HYPOTHESIS event as
         BaseAgent._emit_hypotheses, attributed to the family label instead
         of a single agent name. Never changes a finding's confidence,
