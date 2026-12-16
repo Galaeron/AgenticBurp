@@ -1,0 +1,74 @@
+"""Burp-plane observations and their Python judges, part 8 (review item 12, batch F2).
+
+Same contract as plane_observations (which routes them): the Burp arm executes
+and posts what it saw; the judge here applies the rule of the capability's own
+Python validator and returns a PlaneVerdict. A judge returns "confirmed" only
+when can_confirm (store.capability_can_confirm) and its validator's rule
+confirms; otherwise a positive judgement is "supported".
+"""
+from __future__ import annotations
+
+from typing import Optional
+
+from pydantic import BaseModel, Field
+
+from harness.plane_verdict import PlaneVerdict
+
+
+class FileUploadObservation(BaseModel):
+    """file_upload_validation: the captured multipart upload resent with its first
+    file part's content replaced by the EICAR test string, then one fetch-back of
+    the URL/path the upload response named. Statuses: -1 = no response."""
+    method: str = Field(default="", max_length=20)
+    multipart: bool = False
+    file_part_found: bool = False
+    upload_status: int = -1
+    fetch_url: Optional[str] = Field(default=None, max_length=2048)
+    fetch_sent: bool = False
+    fetch_status: int = -1
+    fetch_has_marker: bool = False
+    fetch_content_type: Optional[str] = Field(default=None, max_length=500)
+    fetch_content_disposition: Optional[str] = Field(default=None, max_length=500)
+
+
+def judge_file_upload(obs: FileUploadObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    """file_upload_validator's rule: an upload refused (>= 400) is rejected; a stored
+    copy served back with the marker is the finding only as an ACTIVE context
+    (served_active), else a held observation; accepted but not served back is
+    rejected; a fetch-back never sent or never answered is no negative."""
+    from harness.validators.file_upload_validator import served_active
+    if obs.method.upper() not in ("POST", "PUT", "PATCH"):
+        return PlaneVerdict("invalid", 0.0, "Not applicable: the endpoint does not accept file uploads "
+                                            f"(method {obs.method or 'unknown'}).", "")
+    if not obs.multipart:
+        return PlaneVerdict("invalid", 0.0, "This request is not a multipart/form-data upload -- "
+                                            "file_upload_validation requires an existing file-upload request.", "")
+    if not obs.file_part_found:
+        return PlaneVerdict("invalid", 0.0, "No file part (a Content-Disposition with filename=) was found in "
+                                            "this multipart body to replace.", "")
+    if obs.upload_status < 0:
+        return PlaneVerdict("inconclusive", 0.0, "No response was received for the file-upload probe.", "")
+    if obs.upload_status >= 400:
+        return PlaneVerdict("rejected", 0.0, f"Upload rejected with status {obs.upload_status}.",
+                            f"upload status={obs.upload_status}")
+    evidence = (f"upload status={obs.upload_status} | fetch-back={obs.fetch_url or 'none'} "
+                f"status={obs.fetch_status} | content-type={obs.fetch_content_type!r} "
+                f"disposition={obs.fetch_content_disposition!r}")
+    if not obs.fetch_sent:
+        return PlaneVerdict("inconclusive", 0.0, f"File accepted (status {obs.upload_status}) but the upload response "
+                                                 "named no serving URL/path to fetch it back from; not a negative "
+                                                 "result.", evidence)
+    if obs.fetch_status < 0:
+        return PlaneVerdict("inconclusive", 0.0, "File-upload check incomplete: the fetch-back got no response; not "
+                                                 "a negative result.", evidence)
+    if obs.fetch_status >= 400 or not obs.fetch_has_marker:
+        return PlaneVerdict("rejected", 0.3, "File accepted but the stored copy was not retrievable with our "
+                                             "marker.", evidence)
+    if served_active(obs.fetch_content_type, obs.fetch_content_disposition):
+        return PlaneVerdict("confirmed" if can_confirm else "supported", 0.9,
+                            "File upload bypass: the uploaded file was stored and served back as an active context "
+                            f"(content-type: {obs.fetch_content_type}).", evidence)
+    attachment = " (attachment)" if "attachment" in (obs.fetch_content_disposition or "").lower() else ""
+    return PlaneVerdict("rejected", 0.4, "OBSERVATION (not confirmed): the upload was stored and served, but as "
+                                         f"content-type {obs.fetch_content_type!r}{attachment} -- not an active "
+                                         "HTML/script execution context, so not a dangerous upload.", evidence)

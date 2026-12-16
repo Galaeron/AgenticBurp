@@ -1112,6 +1112,85 @@
         "title": "EstimateResponse",
         "type": "object"
       },
+      "FileUploadObservation": {
+        "description": "file_upload_validation: the captured multipart upload resent with its first\nfile part's content replaced by the EICAR test string, then one fetch-back of\nthe URL/path the upload response named. Statuses: -1 = no response.",
+        "properties": {
+          "fetch_content_disposition": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetch Content Disposition"
+          },
+          "fetch_content_type": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetch Content Type"
+          },
+          "fetch_has_marker": {
+            "default": false,
+            "title": "Fetch Has Marker",
+            "type": "boolean"
+          },
+          "fetch_sent": {
+            "default": false,
+            "title": "Fetch Sent",
+            "type": "boolean"
+          },
+          "fetch_status": {
+            "default": -1,
+            "title": "Fetch Status",
+            "type": "integer"
+          },
+          "fetch_url": {
+            "anyOf": [
+              {
+                "maxLength": 2048,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fetch Url"
+          },
+          "file_part_found": {
+            "default": false,
+            "title": "File Part Found",
+            "type": "boolean"
+          },
+          "method": {
+            "default": "",
+            "maxLength": 20,
+            "title": "Method",
+            "type": "string"
+          },
+          "multipart": {
+            "default": false,
+            "title": "Multipart",
+            "type": "boolean"
+          },
+          "upload_status": {
+            "default": -1,
+            "title": "Upload Status",
+            "type": "integer"
+          }
+        },
+        "title": "FileUploadObservation",
+        "type": "object"
+      },
       "Finding": {
         "description": "One structured claim made by a specialist agent.",
         "properties": {
@@ -2497,6 +2576,16 @@
             "maxLength": 200,
             "title": "Executor",
             "type": "string"
+          },
+          "file_upload": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FileUploadObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "header_injection": {
             "anyOf": [

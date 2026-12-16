@@ -17,12 +17,14 @@ Evidence-only capabilities (store.capability_can_confirm is False) never return
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Callable, Optional
 
 from pydantic import BaseModel, Field
 
 from harness.models import PlaneValidationSubmission
+from harness.plane_arms import FileUploadObservation, judge_file_upload
+from harness.plane_verdict import PlaneVerdict as PlaneVerdict
+from harness.plane_verdict import from_result as _from_result
 
 
 class CspClickjackingObservation(BaseModel):
@@ -321,37 +323,7 @@ class PlaneObservationSubmission(BaseModel):
     websocket: Optional[WebsocketObservation] = None
     mass_assignment: Optional[MassAssignmentObservation] = None
     race: Optional[RaceObservation] = None
-
-
-@dataclass(frozen=True)
-class PlaneVerdict:
-    status: str
-    confidence: float
-    summary: str
-    evidence: str
-
-    @property
-    def confirmed(self) -> bool:
-        return self.status == "confirmed"
-
-
-def _plane_status(validator_status: str, summary: str, can_confirm: bool) -> str:
-    """A validator's status word as a plane result status (models.PlaneResultStatus)."""
-    if validator_status == "confirmed":
-        return "confirmed" if can_confirm else "supported"
-    if validator_status == "not_confirmed":
-        return "rejected"
-    if validator_status == "skipped":
-        return "invalid" if summary.startswith("not applicable") else "inconclusive"
-    if validator_status in ("supported", "rejected", "inconclusive", "invalid", "error"):
-        return validator_status
-    return "inconclusive"
-
-
-def _from_result(result, can_confirm: bool) -> PlaneVerdict:
-    status = _plane_status(result.status, result.summary or "", can_confirm)
-    confidence = float(result.confidence or 0.0) if status not in ("inconclusive", "invalid") else 0.0
-    return PlaneVerdict(status, max(0.0, min(1.0, confidence)), result.summary or "", result.evidence or "")
+    file_upload: Optional[FileUploadObservation] = None
 
 
 def _judge_csp(obs: CspClickjackingObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
@@ -896,6 +868,7 @@ _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "websocket_cswsh_validation": ("websocket", _judge_websocket),
     "api_security_validation": ("mass_assignment", _judge_mass_assignment),
     "race_condition_validation": ("race", _judge_race),
+    "file_upload_validation": ("file_upload", judge_file_upload),
 }
 
 # The body field each migrated capability posts (and the Java arm fills).

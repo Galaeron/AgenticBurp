@@ -125,6 +125,21 @@ public class AnalysisModels {
         public WebsocketObservation websocket;
         public MassAssignmentObservation mass_assignment;
         public RaceObservation race;
+        public FileUploadObservation file_upload;
+    }
+
+    /** file_upload_validation: the EICAR upload and its fetch-back; statuses -1 = no response. */
+    public static class FileUploadObservation {
+        public String method;
+        public boolean multipart;
+        public boolean file_part_found;
+        public int upload_status = -1;
+        public String fetch_url;
+        public boolean fetch_sent;
+        public int fetch_status = -1;
+        public boolean fetch_has_marker;
+        public String fetch_content_type;
+        public String fetch_content_disposition;
     }
 
     /** race_condition_validation: the captured request replayed concurrently, every attempt. */

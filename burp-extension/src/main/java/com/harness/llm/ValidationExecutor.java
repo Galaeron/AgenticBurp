@@ -18,7 +18,7 @@ import com.harness.llm.logic.RequestSmugglingLogic;
 import com.harness.llm.logic.SqlInjectionLogic;
 import com.harness.llm.logic.SubdomainTakeoverLogic;
 import com.harness.llm.logic.ExchangeFingerprint;
-import com.harness.llm.logic.FileUploadLogic;
+import com.harness.llm.logic.FileUploadProbe;
 import com.harness.llm.logic.IdentityCandidateResolver;
 import com.harness.llm.logic.IdentityCompareLogic;
 import com.harness.llm.logic.IdentityLabelResolver;
@@ -59,6 +59,7 @@ import com.harness.llm.model.AnalysisModels.MassAssignmentObservation;
 import com.harness.llm.model.AnalysisModels.MassAssignmentSendObservation;
 import com.harness.llm.model.AnalysisModels.RaceObservation;
 import com.harness.llm.model.AnalysisModels.RaceAttemptObservation;
+import com.harness.llm.model.AnalysisModels.FileUploadObservation;
 import com.harness.llm.model.AnalysisModels.JwtObservation;
 import com.harness.llm.model.AnalysisModels.JwtSendObservation;
 
@@ -1879,63 +1880,59 @@ public final class ValidationExecutor {
     // ---------------------------------------------------------------
     // file_upload_validation -- EICAR probe. Replaces the content of an
     // existing multipart file part with the industry-standard EICAR
-    // antivirus test string (see FileUploadLogic's own doc comment for
+    // antivirus test string (see FileUploadProbe's own doc comment for
     // why EICAR specifically, and why this is deliberately narrower
     // than the specialist agent's own suggested_test payloads), resends,
-    // then attempts to fetch the file back from a URL/path found in the
-    // upload response to confirm it's stored unscanned and accessible.
+    // then fetches the file back from a URL/path found in the upload
+    // response. Everything observed is posted; the harness judges it
+    // (item 12): only a copy served back as an active context counts.
     // ---------------------------------------------------------------
     private void fileUploadEicarProbe(TestPlan plan, HttpRequestResponse source) {
         HttpRequest req = source.request();
+        FileUploadObservation o = new FileUploadObservation();
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.file_upload = o;
+        o.method = req.method();
         String contentType = null;
         for (HttpHeader h : req.headers()) {
             if (h.name().equalsIgnoreCase("Content-Type")) { contentType = h.value(); break; }
         }
-        String boundary = FileUploadLogic.extractBoundary(contentType);
-        if (boundary == null) {
-            statusFor(plan, source, "invalid", 0, false,
-                    "This request is not a multipart/form-data upload -- file_upload_validation requires "
-                            + "an existing file-upload request to target.", "");
-            return;
-        }
-        String mutatedBody = FileUploadLogic.replaceFileContent(req.bodyToString(), boundary, FileUploadLogic.EICAR_STRING);
-        if (mutatedBody == null) {
-            statusFor(plan, source, "invalid", 0, false,
-                    "No file part (a Content-Disposition with filename=) was found in this multipart body to replace.", "");
-            return;
-        }
+        String boundary = FileUploadProbe.extractBoundary(contentType);
+        o.multipart = boundary != null;
+        String mutatedBody = boundary == null ? null
+                : FileUploadProbe.replaceFileContent(req.bodyToString(), boundary, FileUploadProbe.EICAR_STRING);
+        o.file_part_found = mutatedBody != null;
+        if (mutatedBody == null) { observe(plan, source, obs); return; }
 
         var rr = send(plan, req.withBody(mutatedBody));
         var resp = rr.response();
-        if (resp == null) {
-            statusFor(plan, source, "inconclusive", 0, false, "No response was received for the file-upload probe request.", "");
-            return;
-        }
-        int uploadStatus = resp.statusCode();
-        String extractedUrl = FileUploadLogic.extractUrl(resp.bodyToString());
-
-        int fetchStatus = -1;
-        boolean fetchedContainsEicar = false;
+        o.upload_status = status(rr);
+        if (resp == null) { observe(plan, source, obs); return; }
+        String extractedUrl = FileUploadProbe.extractUrl(resp.bodyToString());
+        o.fetch_url = extractedUrl;
         if (extractedUrl != null) {
             try {
                 String path = extractedUrl.startsWith("http")
                         ? java.net.URI.create(extractedUrl).getRawPath()
                         : extractedUrl;
                 if (path != null && !path.isEmpty()) {
+                    o.fetch_sent = true;
                     var fetchRr = send(plan, readRequest(req, path));
-                    if (fetchRr.response() != null) {
-                        fetchStatus = fetchRr.response().statusCode();
-                        fetchedContainsEicar = fetchRr.response().bodyToString().contains(FileUploadLogic.EICAR_STRING);
+                    o.fetch_status = status(fetchRr);
+                    if (fetchRr != null && fetchRr.response() != null) {
+                        var fetched = fetchRr.response();
+                        o.fetch_has_marker = fetched.bodyToString().contains(FileUploadProbe.EICAR_STRING);
+                        o.fetch_content_type = fetched.headerValue("Content-Type");
+                        o.fetch_content_disposition = fetched.headerValue("Content-Disposition");
                     }
                 }
             } catch (Exception ignored) {
-                // best-effort fetch-back only; evaluate() below already
-                // reports SUPPORTED (not CONFIRMED) when this stays inconclusive
+                // best-effort fetch-back only: an unparseable URL leaves
+                // fetch_sent false, a failed send leaves fetch_status -1;
+                // the harness judges neither as a negative
             }
         }
-
-        FileUploadLogic.Evidence ev = FileUploadLogic.evaluate(uploadStatus, extractedUrl, fetchStatus, fetchedContainsEicar);
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        observe(plan, source, obs);
     }
 
     /**

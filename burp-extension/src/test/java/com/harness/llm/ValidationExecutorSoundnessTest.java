@@ -6,7 +6,7 @@ import burp.api.montoya.internal.ObjectFactoryLocator;
 import com.harness.llm.FakeMontoya.Reply;
 import com.harness.llm.FakeMontoya.Run;
 import com.harness.llm.logic.XssPayloads;
-import com.harness.llm.logic.FileUploadLogic;
+import com.harness.llm.logic.FileUploadProbe;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -65,20 +65,38 @@ final class ValidationExecutorSoundnessTest {
                 headers("Content-Type", "multipart/form-data; boundary=boundary", "Cookie", "session=synthetic"));
         Run run = execute("file_upload_validation", upload, Reply.of(200, "{\"ok\":true}"), r -> {
             if (r.method().equals("POST") && r.path().equals("/upload")) return Reply.of(200, "{\"url\":\"/uploads/item.txt\"}");
-            if (r.method().equals("GET") && r.path().equals("/uploads/item.txt")) return Reply.of(200, FileUploadLogic.EICAR_STRING);
+            if (r.method().equals("GET") && r.path().equals("/uploads/item.txt")) return Reply.of(200, FileUploadProbe.EICAR_STRING);
             return Reply.of(405, "method not allowed");
         });
         assertEquals(2, run.sent().size(), "upload and fetch-back both exercised; sent " + describe(run));
         HttpRequest uploadLeg = run.sent().get(0);
         HttpRequest fetchBack = run.sent().get(1);
         assertEquals("POST /upload", uploadLeg.method() + " " + uploadLeg.path());
-        assertTrue(uploadLeg.bodyToString().contains(FileUploadLogic.EICAR_STRING), "upload leg carries the test file");
+        assertTrue(uploadLeg.bodyToString().contains(FileUploadProbe.EICAR_STRING), "upload leg carries the test file");
         assertEquals("GET /uploads/item.txt", fetchBack.method() + " " + fetchBack.path(), "fetch-back; sent " + describe(run));
         assertEquals("", fetchBack.bodyToString(), "fetch-back carries no upload body");
         assertNull(headerOf(fetchBack, "Content-Type"), "fetch-back carries no multipart Content-Type");
         assertNull(headerOf(fetchBack, "Content-Length"), "fetch-back carries no upload Content-Length");
         assertEquals("session=synthetic", headerOf(fetchBack, "Cookie"), "fetch-back keeps the session");
-        assertTrue(run.confirmed(), "stored, retrievable test file is still confirmed: " + run.submission().summary);
+        assertNull(run.submission(), "no Java verdict is submitted (a retrievable test file used to be posted as confirmed)");
+        var o = run.observation().file_upload;
+        assertTrue(o.multipart && o.file_part_found && o.fetch_sent && o.fetch_has_marker, describe(run));
+        assertEquals("POST", o.method);
+        assertEquals(200, o.upload_status);
+        assertEquals("/uploads/item.txt", o.fetch_url);
+        assertEquals(200, o.fetch_status);
+    }
+
+    @Test
+    @DisplayName("Item 12: a non-multipart request posts its shape and sends nothing")
+    void uploadArmPostsANonMultipartRequestUnsent() throws Exception {
+        Run run = execute("file_upload_validation", request("POST", "/upload", "{\"a\":1}",
+                headers("Content-Type", "application/json")), Reply.of(200, "{}"), always(200, "{}"));
+        assertNull(run.submission(), describe(run));
+        assertEquals(0, run.sent().size(), describe(run));
+        var o = run.observation().file_upload;
+        assertFalse(o.multipart);
+        assertEquals(-1, o.upload_status);
     }
 
     // ---------------------------------------------------------------- R25
