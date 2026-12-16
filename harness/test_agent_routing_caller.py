@@ -235,7 +235,8 @@ class AgentForwardingMutationTests(unittest.TestCase):
         import harness.orchestrator_confirm as confirmation
         source = textwrap.dedent(inspect.getsource(ConfirmMixin._validate_findings))
         mutations = [
-            ("finding, exchange, agent=report.agent)", "finding, exchange)"),
+            ("finding, exchange, agent=report.agent, run_context=run_context)",
+             "finding, exchange, run_context=run_context)"),
             ("self._maybe_replay(validator, routed, exchange)",
              "self._maybe_replay(validator, finding, exchange)"),
             ("validator.plan(routed, exchange)", "validator.plan(finding, exchange)"),
