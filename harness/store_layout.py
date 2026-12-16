@@ -13,7 +13,6 @@ from __future__ import annotations
 import time
 import hashlib
 import json
-import functools
 import hmac
 import os
 import re
@@ -188,28 +187,6 @@ def select_engagement_store(engagement_id: str) -> Path:
     _store._LEGACY_DB_PATH, _store._DB_PATH, _store._ACTIVE_ENGAGEMENT, _store._ACTIVE_STORE_PATH = legacy, path, engagement_id, path
     _store._HELD_STORE_LOCK = lock
     return path
-
-
-def isolate_engagement_context(fn):
-    """Keep passive record attribution local to one async caller's lifetime."""
-    @functools.wraps(fn)
-    async def wrapped(*args, **kwargs):
-        token = _store._CURRENT_ENGAGEMENT.set("")
-        principal_token = _store._CURRENT_CAPTURED_PRINCIPAL.set("")
-        try:
-            return await fn(*args, **kwargs)
-        finally:
-            _store._CURRENT_ENGAGEMENT.reset(token)
-            _store._CURRENT_CAPTURED_PRINCIPAL.reset(principal_token)
-    return wrapped
-
-
-def bind_engagement_context(engagement_id: str) -> None:
-    _store._CURRENT_ENGAGEMENT.set(_store._engagement_partition(engagement_id))
-
-
-def bind_captured_principal_context(principal: str) -> None:
-    _store._CURRENT_CAPTURED_PRINCIPAL.set(principal)
 
 
 def captured_principal_id(exchange: HttpExchange) -> str:

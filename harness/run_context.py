@@ -125,6 +125,12 @@ def _response_size(resp) -> int:
     return len(content if content is not None else str(getattr(resp, "text", "")).encode("utf-8"))
 
 
+def _case_attribution(ctx, case_ref: str):
+    """The LedgerAttribution registered on the run for `case_ref`, or None (a send
+    outside an analysis' validation, or a run object without the map)."""
+    return (getattr(ctx, "case_attribution", None) or {}).get(case_ref) if case_ref else None
+
+
 def _session_expired_message(session) -> str:
     return (f"session {session.name} is expired: its credentials were rejected by the health "
             "probe; refresh or re-authenticate this identity to resume its tests")
@@ -422,7 +428,8 @@ class TargetTransport:
                     evidence_ledger.EventType.EXECUTION if executed
                     else evidence_ledger.EventType.AUTHORIZATION_DECISION,
                     finding_ref or case_ref, f"{outcome}: {url}"[:500], data=data,
-                    provenance=prov, case_ref=case_ref, run_id=self.ctx.run_id)
+                    provenance=prov, case_ref=case_ref, run_id=self.ctx.run_id,
+                    attribution=_case_attribution(self.ctx, case_ref))
             except Exception:  # boundary: evidence-ledger bookkeeping; never changes the send
                 pass
         return artifact
@@ -504,7 +511,7 @@ class TargetTransport:
                     evidence_ledger.EventType.PLANNED_ACTION, finding_ref,
                     f"{method} {url}"[:500], data={"request": f"{method} {url}", "capability": capability},
                     provenance=evidence_ledger.Provenance.capture(config=ctx.config), case_ref=case_ref,
-                    run_id=ctx.run_id)
+                    run_id=ctx.run_id, attribution=_case_attribution(ctx, case_ref))
             except Exception:  # boundary: evidence-ledger bookkeeping; never changes the send
                 pass
 
@@ -979,6 +986,11 @@ class RunContext:
     # The run's self_ownership.SelfOwnership (authz.self_observed_ownership), or
     # None: ownership facts observed from this run's own exchanges, never a model's.
     self_ownership: object = field(default=None, repr=False, compare=False)
+    # case_ref -> evidence_ledger.LedgerAttribution of the analyze() call that made
+    # the case, registered by _validate_findings before its validators run. The
+    # transport's ledger rows for a case look their owner up here: concurrent
+    # analyze() calls share this run, and a case belongs to exactly one of them.
+    case_attribution: dict = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
     def create(cls, *, run_id: str | None = None, allowed_hosts=None, gate_config: dict | None = None,

@@ -21,7 +21,8 @@ import asyncio
 import unittest
 from unittest import mock
 
-from harness import knowledge, store
+from harness import knowledge
+from harness.evidence_ledger import LedgerAttribution
 from harness.agent_families import DEFAULT_FAMILIES
 from harness.agent_manager import AgentManager
 from harness.models import HttpExchange
@@ -104,10 +105,12 @@ def _note_tagged(tag: str) -> str:
     return matches[0]
 
 
-def _run(routing_mode: str, dispatch: list[str], exchange: HttpExchange | None = None):
+def _run(routing_mode: str, dispatch: list[str], exchange: HttpExchange | None = None,
+         attribution=None):
     stub = RecordingStubOllama()
     manager = AgentManager(_config(routing_mode), stub)
-    reports = asyncio.run(manager.run_multiple_agents(dispatch, exchange or _neutral()))
+    reports = asyncio.run(manager.run_multiple_agents(dispatch, exchange or _neutral(),
+                                                      attribution=attribution))
     return stub, reports
 
 
@@ -276,12 +279,14 @@ class CapturedPrincipalTests(_NoExternalNotes):
         with mock.patch("harness.knowledge._external_notes", return_value=external):
             stub, _ = _run("families", ["sqli"])
             self.assertIn("EXTERNAL item note.", _knowledge_lines(stub.calls[0][1]))
-            token = store._CURRENT_CAPTURED_PRINCIPAL.set("principal-a")
-            try:
-                stub, _ = _run("families", ["sqli"])
-            finally:
-                store._CURRENT_CAPTURED_PRINCIPAL.reset(token)
+            scoped = LedgerAttribution("", "principal-a")
+            stub, _ = _run("families", ["sqli"], attribution=scoped)
             self.assertNotIn("EXTERNAL item note.", _knowledge_lines(stub.calls[0][1]))
+            # The single-agent path reads the same argument.
+            stub, _ = _run("agents", ["sqli"], attribution=scoped)
+            self.assertNotIn("EXTERNAL item note.", _knowledge_lines(stub.calls[0][1]))
+            stub, _ = _run("agents", ["sqli"])
+            self.assertIn("EXTERNAL item note.", _knowledge_lines(stub.calls[0][1]))
 
 
 if __name__ == "__main__":

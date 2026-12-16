@@ -169,8 +169,8 @@ class PassiveBudgetCallerTests(unittest.IsolatedAsyncioTestCase):
         manager = manager_for(provider)
         original = manager.run_multiple_agents
 
-        async def dropped(names, exchange, max_body_chars, prior_context, effort_budget):
-            return await original(names, exchange, max_body_chars, prior_context)
+        async def dropped(names, exchange, max_body_chars, prior_context, effort_budget, **kwargs):
+            return await original(names, exchange, max_body_chars, prior_context, **kwargs)
 
         manager.run_multiple_agents = dropped
         budget = EffortBudget(BudgetMode.HARD)

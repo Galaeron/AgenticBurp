@@ -39,7 +39,6 @@ from harness.orchestrator_helpers import (
 
 
 class DetectMixin(DetectStepsMixin):
-    @store.isolate_engagement_context
     async def analyze(
         self,
         exchange: HttpExchange,
@@ -185,9 +184,11 @@ class DetectMixin(DetectStepsMixin):
         # by test_finding_is_persisted_with_api_shape). An explicit engagement_id
         # still partitions, keeping concurrent engagements isolated.
         engagement_partition = store._engagement_partition(engagement_id or "")
-        store.bind_engagement_context(engagement_partition)
         captured_principal = await asyncio.to_thread(store.captured_principal_id, exchange)
-        store.bind_captured_principal_context(captured_principal)
+        # Item 4: this call's ledger owner, passed down by argument. Concurrent
+        # analyze() calls share the RunContext, so it cannot live on the run.
+        from harness.evidence_ledger import LedgerAttribution
+        ledger_attribution = LedgerAttribution(engagement_partition, captured_principal)
         prior_context_snapshot = await asyncio.to_thread(store.prior_findings_summary,
             exchange.url, exclude_url=exchange.url, engagement_id=engagement_partition,
             captured_principal=captured_principal)
@@ -431,8 +432,8 @@ class DetectMixin(DetectStepsMixin):
 
                 # Run first batch
                 reports = await inference.pipeline.run_full_analysis(
-                    exchange, first_batch, prior_context, self.max_body_chars
-                )
+                    exchange, first_batch, prior_context, self.max_body_chars,
+                    attribution=ledger_attribution)
 
                 # Check for early termination
                 if remaining:
@@ -453,13 +454,13 @@ class DetectMixin(DetectStepsMixin):
                     else:
                         # Run remaining agents
                         remaining_reports = await inference.pipeline.run_full_analysis(
-                            exchange, remaining, prior_context, self.max_body_chars
-                        )
+                            exchange, remaining, prior_context, self.max_body_chars,
+                            attribution=ledger_attribution)
                         reports.extend(remaining_reports)
             else:
                 reports = await inference.pipeline.run_full_analysis(
-                    exchange, dispatch, prior_context, self.max_body_chars
-                )
+                    exchange, dispatch, prior_context, self.max_body_chars,
+                    attribution=ledger_attribution)
 
             self._note_hardening_runs(run_context, _hardening_keys, reports)
             stage_outcomes.extend(_agent_skips)
@@ -472,8 +473,8 @@ class DetectMixin(DetectStepsMixin):
             # deterministic detectors and validation below so any re-spin
             # findings get the same credential-detection/validation treatment.
             respin_reports = await self._maybe_adaptive_respin(
-                exchange, reports, dispatch, prior_context, inference=inference
-            )
+                exchange, reports, dispatch, prior_context, inference=inference,
+                attribution=ledger_attribution)
             if respin_reports:
                 reports.extend(respin_reports)
 
@@ -560,7 +561,7 @@ class DetectMixin(DetectStepsMixin):
 
         # Validate findings
         validation_reports, proof_records = await self._validate_findings(
-            exchange, reports, run_context=run_context)
+            exchange, reports, run_context=run_context, attribution=ledger_attribution)
 
         # Drop shape-precondition legs that no validator confirmed: they are
         # hypotheses justified only by endpoint shape, so an XML endpoint with
@@ -605,7 +606,8 @@ class DetectMixin(DetectStepsMixin):
         _live_markers = await self.get_run_derived_live_markers()
         confirmation_gate.apply_confirmation_suppression(
             reports, validation_reports, live_verified_markers=_live_markers,
-            config=getattr(self, "config", {}), run_id=run_context.run_id)
+            config=getattr(self, "config", {}), run_id=run_context.run_id,
+            attribution=ledger_attribution)
 
         # Category-attribution reliability (Phase 3.5): a confirmed finding's
         # class is authoritative from the leg that proved it (relabel over a wrong
@@ -979,6 +981,7 @@ class DetectMixin(DetectStepsMixin):
                     provenance=evidence_ledger.Provenance.capture(
                         config=self.config, model=self.coordinator_model),
                     case_ref=run_context.run_id, run_id=run_context.run_id,
+                    attribution=ledger_attribution,
                 )
             except Exception as e:  # boundary: best-effort: must never sink a run
                 log.debug("ER-2: run-summary emit failed: %s", e)

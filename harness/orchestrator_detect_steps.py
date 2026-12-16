@@ -179,6 +179,7 @@ class DetectStepsMixin:
         prior_context: str,
         *,
         inference=None,
+        attribution=None,
     ) -> list[AgentReport]:
         """Adaptive "challenge / spin another if it found nothing" loop
         (handover §7). Returns any ADDITIONAL agent reports produced; the
@@ -226,8 +227,8 @@ class DetectStepsMixin:
 
             log.info("Adaptive re-spin round %d dispatching %s (%s)", _round + 1, new_agents, reason)
             round_reports = await inference.pipeline.run_full_analysis(
-                exchange, new_agents, prior_context, self.max_body_chars
-            )
+                exchange, new_agents, prior_context, self.max_body_chars,
+                attribution=attribution)
             extra_reports.extend(round_reports)
             tried.extend(new_agents)
 

@@ -192,7 +192,8 @@ class TelemetryInvocationBindingTests(unittest.TestCase):
         try:
             orch = Orchestrator(cfg)
             agent_names = list(orch.agent_manager.agents)[:1]
-            async def inert_agent(name, exchange, max_body_chars, prior_context, effort_budget=None):
+            async def inert_agent(name, exchange, max_body_chars, prior_context, effort_budget=None,
+                                  attribution=None):
                 await asyncio.sleep(0.02)
                 return AgentReport(agent=name, model="inert", findings=[Finding(
                     vulnerability_class="information_disclosure", confidence=0.4, summary="s",

@@ -442,7 +442,7 @@ class ConfirmMixin:
         finding_ref: str, ledger_summary: str, ledger_data: dict,
         validator_version: str = "", observed_result: str = "",
         expected_invariant: str = "", proof_artifacts: dict | None = None,
-        limitation: str = "", run_id: str = "",
+        limitation: str = "", run_id: str = "", attribution=None,
     ) -> tuple[bool, dict | None, str]:
         """RB-4/INV-2 shared proof+ledger persistence.
 
@@ -473,7 +473,7 @@ class ConfirmMixin:
                 ledger_summary, data=ledger_data,
                 provenance=evidence_ledger.Provenance.capture(
                     config=getattr(self, "config", {})),
-                case_ref=case.case_id, run_id=run_id)
+                case_ref=case.case_id, run_id=run_id, attribution=attribution)
         except Exception:  # boundary: evidence-ledger bookkeeping; never changes the verdict
             pass
         pr = evidence.ProofRecord.from_validation_result(
@@ -539,7 +539,7 @@ class ConfirmMixin:
         )
 
     async def _file_split_offs(self, exchange, reports, split_offs, case_for, run_context,
-                               output, proofs) -> None:
+                               output, proofs, attribution=None) -> None:
         """R11-1: file each proof a validator reached for a finding of another class
         as one finding of the class it proves, in its own report appended to
         `reports` -- once per (validator, class, proof) per run, and not when a
@@ -585,6 +585,7 @@ class ConfirmMixin:
             case = case_for(new, report, len(reports) + len(added), len(report.findings) - 1)
             ok, proof_dict, reason = await self._persist_confirmation_proof(
                 case=case, validator_name=proved.validator, run_id=getattr(run_context, "run_id", "") or "",
+                attribution=attribution,
                 validator_version=getattr(validator, "version", ""),
                 status=proved.status, confirmed=True,
                 observed_result=observed_result_of(proved),
@@ -621,7 +622,7 @@ class ConfirmMixin:
 
     async def _validate_findings(
         self, exchange: HttpExchange, reports: list[AgentReport], *, run_context=None,
-        only_validators=None,
+        only_validators=None, attribution=None,
     ) -> tuple[list[ValidationReport], list[dict]]:
         """Run bounded, opt-in validators against model-generated hypotheses.
 
@@ -632,6 +633,10 @@ class ConfirmMixin:
 
         `only_validators`, a set of Validator.name values, restricts dispatch to
         those validators (plan_dispatch runs one plan's capability this way).
+
+        `attribution` (evidence_ledger.LedgerAttribution) is the calling
+        analysis' ledger owner. Each case is registered with it on the run
+        before its validators run, so the transport's rows for that case carry it.
 
         Each validator's own .plan() is persisted and the result is
         recorded through the same persist_validation_submission gate the
@@ -720,6 +725,8 @@ class ConfirmMixin:
         for report_index, report in enumerate(reports):
             for finding_index, finding in enumerate(report.findings):
                 case = _case_for(finding, report, report_index, finding_index)
+                if attribution is not None:
+                    run_context.case_attribution[case.case_id] = attribution
                 validators = self.validator_registry.for_finding(
                     finding, exchange, agent=report.agent, run_context=run_context)
                 if only_validators is not None:
@@ -747,7 +754,8 @@ class ConfirmMixin:
                                   "reason_code": "no_applicable_leg"},
                             provenance=evidence_ledger.Provenance.capture(
                                 config=getattr(self, "config", {})),
-                            case_ref=case.case_id, run_id=getattr(run_context, "run_id", "") or "")
+                            case_ref=case.case_id, run_id=getattr(run_context, "run_id", "") or "",
+                            attribution=attribution)
                     except Exception:  # boundary: evidence-ledger bookkeeping; never changes the verdict
                         pass
                 for validator in validators:
@@ -934,6 +942,7 @@ class ConfirmMixin:
             try:
                 ok, proof_dict, reason = await self._persist_confirmation_proof(
                     case=case, validator_name=result.validator, run_id=getattr(run_context, "run_id", "") or "",
+                    attribution=attribution,
                     validator_version=getattr(validator, "version", ""),
                     status=result.status, confirmed=result.confirmed,
                     observed_result=observed_result_of(result),
@@ -1035,7 +1044,7 @@ class ConfirmMixin:
 
         if split_offs:
             await self._file_split_offs(exchange, reports, split_offs, _case_for,
-                                        run_context, output, proofs)
+                                        run_context, output, proofs, attribution)
 
         # Deterministic cross-identity REJECT -> downgrade. A validator normally
         # may only CONFIRM (above), never lower a finding -- but an ACTIVE

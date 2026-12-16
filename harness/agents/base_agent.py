@@ -1,5 +1,6 @@
 from __future__ import annotations
 import asyncio
+import functools
 from abc import ABC, abstractmethod
 from typing import NamedTuple
 
@@ -234,28 +235,30 @@ class BaseAgent(ABC):
                            **security.cached_exchange_view("prompt_view", raw, build))
 
     def _knowledge_text(self, exchange: HttpExchange,
-                        knowledge_members: list[str] | None = None) -> str:
+                        knowledge_members: list[str] | None = None, *, principal: str = "") -> str:
         """The raw methodology notes for this agent's prompt (or, with
         `knowledge_members`, for a family call). Reads stored notes from the store,
         so an async caller runs it through fetch_knowledge.
 
         Stored legacy/manual notes have no captured-principal attribution. A scoped
         passive analysis uses only the shared built-in methodology; exact-owned
-        findings arrive through its filtered prior_context."""
-        from harness import store
-        include_external = not bool(store._CURRENT_CAPTURED_PRINCIPAL.get())
+        findings arrive through its filtered prior_context. `principal` is the
+        analysis' captured principal (LedgerAttribution.principal), "" when unscoped."""
+        include_external = not principal
         if knowledge_members is None:
             return knowledge.retrieve(self.name, exchange, include_external=include_external)
         return knowledge.retrieve_for_family(knowledge_members, exchange,
                                              include_external=include_external)
 
     async def fetch_knowledge(self, exchange: HttpExchange,
-                              knowledge_members: list[str] | None = None) -> str:
+                              knowledge_members: list[str] | None = None, *,
+                              principal: str = "") -> str:
         """_knowledge_text read once, in a worker thread (the store is SQLite: a read
         on the event loop blocks every coroutine). Its result is passed to each
         _user_prompt rebuild as `retrieved=`, so prompt fitting reads the store once.
-        to_thread copies the context, so the captured principal is seen there too."""
-        return await asyncio.to_thread(self._knowledge_text, exchange, knowledge_members)
+        The captured principal is passed by argument."""
+        return await asyncio.to_thread(functools.partial(
+            self._knowledge_text, exchange, knowledge_members, principal=principal))
 
     def _user_prompt(self, exchange: HttpExchange, max_body_chars: int, prior_context: str = "",
                      *, include_knowledge: bool = True, context_fit: bool = False,
@@ -382,7 +385,8 @@ class BaseAgent(ABC):
             prompt += prompts.render_section("user_prompt.md", "context_fit_note", omitted="; ".join(omitted))
         return prompt
 
-    def _emit_hypotheses(self, findings: list[Finding], run_id: str = "") -> None:
+    def _emit_hypotheses(self, findings: list[Finding], run_id: str = "",
+                         attribution=None) -> None:
         """P0-1: record a HYPOTHESIS evidence-ledger event for each finding
         this agent just produced -- the "why was this tested" half of a
         finding's audit trail (evidence_ledger.reconstruct's why_tested).
@@ -423,14 +427,18 @@ class BaseAgent(ABC):
                     },
                     provenance=evidence_ledger.Provenance.capture(
                         model=self.model, prompt_version=self._prompt_version()),
-                    run_id=run_id,
+                    run_id=run_id, attribution=attribution,
                 )
         except Exception:  # boundary: evidence-ledger bookkeeping; never changes the finding
             pass
 
     async def run(self, exchange: HttpExchange, max_body_chars: int, prior_context: str = "",
-                  effort_budget=None) -> AgentReport:
+                  effort_budget=None, *, attribution=None) -> AgentReport:
         """
+        `attribution` (evidence_ledger.LedgerAttribution) is the analysis this
+        call serves: its principal scopes the methodology notes and it owns the
+        HYPOTHESIS ledger rows. None outside an analysis.
+
         `effort_budget` is optional (an effort.EffortBudget) so this
         method still works standalone/in tests without one -- when
         supplied, real token usage from this call is recorded into it
@@ -450,7 +458,8 @@ class BaseAgent(ABC):
             # the window the model's server reports; None (an agent built
             # outside AgentManager) still sends the prompts unfitted.
             budget = await prompt_budget.resolve(self.prompt_budget, self.ollama, self.model)
-            retrieved = await self.fetch_knowledge(exchange)
+            retrieved = await self.fetch_knowledge(
+                exchange, principal=getattr(attribution, "principal", "") or "")
             if budget is None:
                 system_prompt = self._system_prompt()
                 user_prompt = self._user_prompt(exchange, body_budget, prior_context,
@@ -478,7 +487,8 @@ class BaseAgent(ABC):
             # the deterministic validator pipeline (orchestrator_confirm) may
             # set confirmed=True, always alongside a linked proof_id/case_id.
             findings = [Finding(**sanitize_agent_finding(f)) for f in raw_findings]
-            self._emit_hypotheses(findings, getattr(effort_budget, "run_id", "") or "")
+            self._emit_hypotheses(findings, getattr(effort_budget, "run_id", "") or "",
+                                  attribution)
             raw_components = parsed.get("components", [])
             components = [ComponentCandidate(**c) for c in raw_components]
             return AgentReport(agent=self.name, model=self.model, findings=findings, components=components,

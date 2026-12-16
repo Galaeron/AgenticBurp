@@ -21,7 +21,8 @@ import json
 # gate decision -- it is purely a record of what already happened.
 # ---------------------------------------------------------------------------
 
-def persist_ledger_event(event: dict) -> None:
+def persist_ledger_event(event: dict, *, engagement_id: str = "",
+                         captured_principal_id: str = "") -> None:
     """Append one harness.evidence_ledger.LedgerEvent.to_dict() to the durable
     stream. INSERT OR IGNORE keyed on event_id keeps this append-only: a
     caller that persists the same event twice (e.g. a retried emit) is a
@@ -34,7 +35,11 @@ def persist_ledger_event(event: dict) -> None:
     happen inside ONE `BEGIN IMMEDIATE` transaction: SQLite grants the write lock to
     one connection at a time, across threads and processes, so two appends can
     never read the same head and fork the chain, and no event is stored without
-    its chain row."""
+    its chain row.
+
+    `engagement_id` and `captured_principal_id` attribute the row to the analysis
+    that emitted it (evidence_ledger.LedgerAttribution, passed by the caller);
+    "" outside an analysis."""
     from harness.evidence_ledger import ledger_row_hash
     fields = {
         "event_id": event.get("event_id", ""), "event_type": event.get("event_type", ""),
@@ -42,8 +47,8 @@ def persist_ledger_event(event: dict) -> None:
         "summary": event.get("summary", ""),
         "data_json": json.dumps(event.get("data", {}) or {}),
         "provenance_json": json.dumps(event.get("provenance", {}) or {}),
-        "engagement_id": _store._CURRENT_ENGAGEMENT.get(),
-        "captured_principal_id": _store._CURRENT_CAPTURED_PRINCIPAL.get(),
+        "engagement_id": engagement_id,
+        "captured_principal_id": captured_principal_id,
         # float() first: the column is REAL, so the hash must cover the value read back.
         "created_at": float(event.get("created_at", time.time())),
     }

@@ -201,14 +201,16 @@ class _FamilyPromptSubject:
 
 
 async def _fitted_prompts(subject: _FamilyPromptSubject, primary: "BaseAgent", exchange,
-                          body_budget: int, prior_context: str) -> tuple[str, str, dict | None]:
+                          body_budget: int, prior_context: str, *,
+                          principal: str = "") -> tuple[str, str, dict | None]:
     """(system, user, prompt_fit) for a family call, as BaseAgent.run builds
     them: fitted when the primary member carries a run budget, unfitted when
     it does not (an agent built outside AgentManager) or fitting fails. The
     members' methodology notes are read once, off the event loop."""
     from harness import prompt_budget
     budget = await prompt_budget.resolve(primary.prompt_budget, primary.ollama, primary.model)
-    retrieved = await primary.fetch_knowledge(exchange, list(subject.member_names))
+    retrieved = await primary.fetch_knowledge(exchange, list(subject.member_names),
+                                              principal=principal)
     if budget is not None:
         try:
             return prompt_budget.fit_agent_prompts(subject, exchange, body_budget,
@@ -257,7 +259,8 @@ class FamilyRunner:
         return max(m._body_budget(max_body_chars) for m in self.members)
 
     async def run(self, exchange: "HttpExchange", max_body_chars: int,
-                  prior_context: str = "", effort_budget=None) -> "AgentReport":
+                  prior_context: str = "", effort_budget=None, *,
+                  attribution=None) -> "AgentReport":
         from harness.agents.base_agent import required_findings
         from harness.models import AgentReport, Finding, ComponentCandidate, sanitize_agent_finding
         from harness.ollama_client import OllamaError
@@ -274,7 +277,8 @@ class FamilyRunner:
             # same way BaseAgent.run fits a single agent's.
             subject = _FamilyPromptSubject(self.family_name, self.members)
             system_prompt, user_prompt, prompt_fit = await _fitted_prompts(
-                subject, agent, exchange, body_budget, prior_context)
+                subject, agent, exchange, body_budget, prior_context,
+                principal=getattr(attribution, "principal", "") or "")
             from harness.passive_inference import passive_chat_json
             from harness.ollama_client import staged
             parsed = await passive_chat_json(
@@ -288,7 +292,8 @@ class FamilyRunner:
             # becomes a Finding. vulnerability_class itself is preserved
             # verbatim -- this only removes fields like confirmed/proof_id.
             findings = [Finding(**sanitize_agent_finding(f)) for f in raw_findings]
-            self._emit_hypotheses(findings, getattr(effort_budget, "run_id", "") or "")
+            self._emit_hypotheses(findings, getattr(effort_budget, "run_id", "") or "",
+                                  attribution)
             raw_components = parsed.get("components", [])
             components = [ComponentCandidate(**c) for c in raw_components]
             return AgentReport(agent=label, model=agent.model,
@@ -304,7 +309,7 @@ class FamilyRunner:
                 input_body_chars=reported_budget, prompt_fit=prompt_fit,
             )
 
-    def _emit_hypotheses(self, findings: list, run_id: str = "") -> None:
+    def _emit_hypotheses(self, findings: list, run_id: str = "", attribution=None) -> None:
         """Same instrumentation-only HYPOTHESIS event as
         BaseAgent._emit_hypotheses, attributed to the family label instead
         of a single agent name. Never changes a finding's confidence,
@@ -331,6 +336,7 @@ class FamilyRunner:
                     },
                     provenance=evidence_ledger.Provenance.capture(
                         model=self._primary.model, prompt_version=label),
+                    run_id=run_id, attribution=attribution,
                 )
         except Exception:  # boundary: evidence-ledger bookkeeping; never changes the finding
             pass
