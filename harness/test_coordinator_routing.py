@@ -13,6 +13,7 @@ import tempfile
 import unittest
 from unittest import mock
 
+from harness.config_model import typed_section
 from harness import coordinator
 from harness.coordinator import Coordinator
 from harness.instrumentation import RunInstrumentation
@@ -56,7 +57,7 @@ def _route(stub, body: str, run=None):
         from harness.run_inference import RunEffortBudget
         budget = RunEffortBudget(EffortBudget(BudgetMode.SOFT))
         budget.run = run
-    return asyncio.run(Coordinator(stub, {"model": "m"}).choose_agents(
+    return asyncio.run(Coordinator(stub, typed_section("coordinator", {"model": "m"})).choose_agents(
         _exchange(body), list(_AVAILABLE), effort_budget=budget))
 
 
@@ -150,8 +151,8 @@ class FailOpenRateTest(unittest.TestCase):
         self.assertIsNone(coordinator.fail_open_stats()["rate"])
 
     def test_cloud_routing_is_counted_too(self):
-        c = Coordinator(_RecordingStub(dispatch=[]), {"model": "m", "cloud_primary": True,
-                                                      "cloud_model": "cloud"})
+        c = Coordinator(_RecordingStub(dispatch=[]), typed_section("coordinator", {"model": "m", "cloud_primary": True,
+                                                      "cloud_model": "cloud"}))
         asyncio.run(c.choose_agents_cloud(_exchange("a"), list(_AVAILABLE)))
         stats = coordinator.fail_open_stats()
         self.assertEqual((stats["count"], stats["calls"], stats["rate"]), (1, 1, 1.0))

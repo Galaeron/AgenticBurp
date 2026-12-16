@@ -165,7 +165,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         # server has finite job capacity and the caller can just retry later.
         srv._evict_expired_jobs()
         coverage_checkpoint = None
-        journal_on = bool((srv.config.get('runs', {}) or {}).get('journal', False))
+        journal_on = srv.settings.runs.journal
         journal_root = None
         journal_key = srv._journal_context_key(srv.config, req) if journal_on else ''
         # The attempts this job continues (oldest first): its accounting counts them all.
@@ -223,12 +223,12 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
 
         roles = _role_sessions(req.roles) or [role_crawl.RoleSession(role="anonymous", headers={})]
         job_id = _uuid.uuid4().hex[:12]
-        runs_cfg = (srv.config.get("runs", {}) or {})
+        runs_cfg = srv.settings.runs
         run_context = RunContext.create(
             run_id=job_id, allowed_hosts=allowed_hosts,
             gate_config=srv._live_validators_gate_config(),
-            max_requests=runs_cfg.get("max_requests"), config=srv.config,
-            timeout=float(runs_cfg.get("request_timeout_seconds", 15.0)))
+            max_requests=runs_cfg.max_requests, config=srv.config,
+            timeout=float(runs_cfg.request_timeout_seconds))
         # E7: the run's journal, rooted at this job, or at the prior job's root when resuming.
         if journal_on:
             try:
@@ -239,7 +239,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
             except Exception as exc:  # boundary: logged
                 run_context.run_journal = None
                 log.warning('run journal unavailable (%s); this job is not journaled', type(exc).__name__)
-        output_dir = Path(runs_cfg.get('output_dir') or srv.harness_dir / 'run-output')
+        output_dir = Path(runs_cfg.output_dir or srv.harness_dir / 'run-output')
         # HU-5: the run's handoff + change log, persisted beside the manifest as it runs.
         from harness import run_handoff
         run_handoff.attach(run_context, host=host, base_url=req.base_url, output_dir=output_dir)
@@ -262,10 +262,10 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         try:
             manifest = _run_manifest.RunManifest.start(
                 run_id=job_id, target_identifier=host, config=security.sanitize_data(srv.config),
-                cache_namespace=run_context.cache_namespace, output_dir=runs_cfg.get("output_dir"),
+                cache_namespace=run_context.cache_namespace, output_dir=runs_cfg.output_dir,
                 model_versions={"coordinator": srv.orchestrator.coordinator_model,
                             "reasoning": __import__("harness.coordinator", fromlist=["reasoning_model"]).reasoning_model(srv.config),
-                            "surface_prioritization": (srv.config.get("surface_prioritization") or {}).get("model", srv.orchestrator.coordinator_model),
+                            "surface_prioritization": srv.settings.surface_prioritization.model,
                             "agents": sorted({getattr(a, "model", "")
                                               for a in srv.orchestrator.agent_manager.agents.values()
                                               if getattr(a, "model", "")}),
@@ -273,11 +273,11 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                             # "ollama" unless config explicitly opted a role into a
                             # remote provider. Read from config, not from a live
                             # provider object, so this never touches an API key.
-                            "coordinator_provider": (srv.config.get("coordinator") or {}).get("provider", "ollama"),
+                            "coordinator_provider": srv.settings.coordinator.provider,
                             # AR-10 P2: whether Ollama calls ran with thinking on
                             # (ollama.think); "off" means no reasoning-mode result.
                             "think": __import__("harness.ollama_client", fromlist=["think_setting"]).think_setting(
-                                (srv.config.get("ollama") or {}).get("think")),
+                                srv.settings.ollama.think),
                             # Which wire protocol served the model calls (ollama.api) and
                             # the output cap / reasoning effort it ran with.
                             "model_backend": __import__("harness.ollama_client", fromlist=["backend_setting"]).backend_setting(

@@ -104,40 +104,43 @@ class EngagementPolicy:
     coverage_identity_substitution: bool = True
 
     @classmethod
-    def from_config(cls, config: dict) -> "EngagementPolicy":
-        """Build the policy from an ALREADY-RESOLVED config dict (i.e. the
-        output of `config_schema.resolve_operating_profile`). Callers must
-        not pass a raw, unresolved config -- do not re-resolve here."""
-        respin_cfg = config.get("adaptive_respin", {}) or {}
-        iter_cfg = config.get("iterative_agent", {}) or {}
-        eng_cfg = config.get("engagement", {}) or {}
+    def from_config(cls, config) -> "EngagementPolicy":
+        """Build the policy from an ALREADY-RESOLVED config (the output of
+        `config_schema.resolve_operating_profile`): a LoadedConfig, or a dict
+        merged over config.yaml and parsed strictly (config_model.build_config).
+        Callers must not pass a raw, unresolved config -- do not re-resolve here."""
+        from harness.config_model import build_config
+        return cls.from_settings(build_config(config).typed)
 
+    @classmethod
+    def from_settings(cls, settings) -> "EngagementPolicy":
+        """Build the policy from the typed config (config_model.Settings). The
+        defaults are config.yaml's (and config_model._DEFAULTED_KEYS'), not here."""
+        respin_cfg = settings.adaptive_respin
+        iter_cfg = settings.iterative_agent
+        eng_cfg = settings.engagement
         return cls(
-            adaptive_respin_enabled=bool(respin_cfg.get("enabled", False)),
-            adaptive_respin_max_rounds=int(respin_cfg.get("max_rounds", 1)),
-            adaptive_respin_min_confidence=float(
-                respin_cfg.get("min_actionable_confidence", 0.4)
-            ),
-            iterative_agent_enabled=bool(iter_cfg.get("enabled", False)),
-            iterative_agent_max_steps=int(iter_cfg.get("max_steps", 250)),
-            engagement_auto_escalate=bool(eng_cfg.get("auto_escalate", False)),
-            engagement_driver_execute=bool(eng_cfg.get("driver_execute", False)),
-            engagement_max_escalations=int(eng_cfg.get("max_auto_escalations", 10)),
-            engagement_feature_crawl=bool(eng_cfg.get("feature_crawl", False)),
-            engagement_coverage_drive=bool(eng_cfg.get("coverage_drive_legs", False)),
-            coverage_leg_budget=int(eng_cfg.get("coverage_leg_budget", 80)),
-            engagement_coverage_case_drive=bool(
-                eng_cfg.get("coverage_drive_cases", False)
-            ),
-            coverage_case_budget=int(eng_cfg.get("coverage_case_budget", 8)),
-            coverage_parameter_field_cap=_field_cap(eng_cfg.get("coverage_parameter_field_cap", 6)),
-            capture_review_limit=int(eng_cfg.get("capture_review_limit", 200)),
-            capture_review_seconds=float(eng_cfg.get("capture_review_seconds", 0)),
-            coverage_request_reserve=int(eng_cfg.get("coverage_request_reserve", 0)),
-            investigation_seconds=float(eng_cfg.get("investigation_seconds", 0)),
-            coverage_drive_seconds=float(eng_cfg.get("coverage_drive_seconds", 0)),
-            coverage_endpoint_check_share=_share(eng_cfg.get("coverage_endpoint_check_share", 0.05)),
-            coverage_identity_substitution=bool(eng_cfg.get("coverage_identity_substitution", True)),
+            adaptive_respin_enabled=respin_cfg.enabled,
+            adaptive_respin_max_rounds=respin_cfg.max_rounds,
+            adaptive_respin_min_confidence=float(respin_cfg.min_actionable_confidence),
+            iterative_agent_enabled=iter_cfg.enabled,
+            iterative_agent_max_steps=iter_cfg.max_steps,
+            engagement_auto_escalate=eng_cfg.auto_escalate,
+            engagement_driver_execute=eng_cfg.driver_execute,
+            engagement_max_escalations=eng_cfg.max_auto_escalations,
+            engagement_feature_crawl=eng_cfg.feature_crawl,
+            engagement_coverage_drive=eng_cfg.coverage_drive_legs,
+            coverage_leg_budget=eng_cfg.coverage_leg_budget,
+            engagement_coverage_case_drive=eng_cfg.coverage_drive_cases,
+            coverage_case_budget=eng_cfg.coverage_case_budget,
+            coverage_parameter_field_cap=_field_cap(eng_cfg.coverage_parameter_field_cap),
+            capture_review_limit=eng_cfg.capture_review_limit,
+            capture_review_seconds=float(eng_cfg.capture_review_seconds),
+            coverage_request_reserve=eng_cfg.coverage_request_reserve,
+            investigation_seconds=float(eng_cfg.investigation_seconds),
+            coverage_drive_seconds=float(eng_cfg.coverage_drive_seconds),
+            coverage_endpoint_check_share=_share(eng_cfg.coverage_endpoint_check_share),
+            coverage_identity_substitution=eng_cfg.coverage_identity_substitution,
         )
 
     def as_dict(self) -> dict:

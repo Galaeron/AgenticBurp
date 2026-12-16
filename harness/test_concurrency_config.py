@@ -25,11 +25,13 @@ class ConcurrencyConfigTests(unittest.TestCase):
         self.assertEqual(orch.max_concurrent_validations, 9)
         self.assertEqual(orch.early_termination_batch_size, 5)
 
-    def test_knobs_floor_at_one(self):
-        orch = Orchestrator(_config(max_concurrent_validations=0,
-                                    early_termination_batch_size=0))
-        self.assertGreaterEqual(orch.max_concurrent_validations, 1)
-        self.assertGreaterEqual(orch.early_termination_batch_size, 1)
+    def test_knobs_below_one_are_a_config_error(self):
+        # G2: the Orchestrator parses its config strictly, as the server does at
+        # startup, so a zero cap is refused instead of being floored to 1.
+        from harness.config_model import ConfigError
+        with self.assertRaises(ConfigError):
+            Orchestrator(_config(max_concurrent_validations=0,
+                                 early_termination_batch_size=0))
 
     def test_bounded_gather_never_exceeds_the_cap(self):
         # asyncio is single-threaded, so a plain counter around the await is a

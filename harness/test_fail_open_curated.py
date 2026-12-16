@@ -8,6 +8,7 @@ miss" core and never comes out empty.
 import asyncio
 import unittest
 
+from harness.config_model import typed_section
 from harness.coordinator import Coordinator, _curated_fallback, fail_open_stats
 from harness.models import HttpExchange
 from harness.ollama_client import OllamaResult
@@ -34,13 +35,13 @@ def _ex():
 
 class FailOpenModeTests(unittest.TestCase):
     def test_default_mode_all_fires_everything(self):
-        c = Coordinator(_StubOllama(dispatch=[]), {"model": "m"})
+        c = Coordinator(_StubOllama(dispatch=[]), typed_section("coordinator", {"model": "m"}))
         agents, reason = asyncio.run(c.choose_agents(_ex(), list(_AGENTS)))
         self.assertEqual(set(agents), set(_AGENTS))
         self.assertIn("fallback", reason)
 
     def test_curated_mode_fires_a_subset(self):
-        c = Coordinator(_StubOllama(dispatch=[]), {"model": "m", "fail_open_mode": "curated"})
+        c = Coordinator(_StubOllama(dispatch=[]), typed_section("coordinator", {"model": "m", "fail_open_mode": "curated"}))
         agents, reason = asyncio.run(c.choose_agents(_ex(), list(_AGENTS)))
         self.assertLess(len(agents), len(_AGENTS), "curated fallback must be smaller than all")
         self.assertTrue(set(agents).issubset(set(_AGENTS)))
@@ -48,7 +49,7 @@ class FailOpenModeTests(unittest.TestCase):
             self.assertIn(core, agents, f"curated fallback dropped high-value core {core!r}")
 
     def test_curated_mode_on_coordinator_error(self):
-        c = Coordinator(_StubOllama(raise_exc=True), {"model": "m", "fail_open_mode": "curated"})
+        c = Coordinator(_StubOllama(raise_exc=True), typed_section("coordinator", {"model": "m", "fail_open_mode": "curated"}))
         agents, reason = asyncio.run(c.choose_agents(_ex(), list(_AGENTS)))
         self.assertLess(len(agents), len(_AGENTS))
         self.assertIn("fallback", reason)
@@ -68,7 +69,7 @@ class RunnerConfigThreadingTests(unittest.TestCase):
         # Mirrors: config["coordinator"]["fail_open_mode"] = "curated"
         # then Orchestrator(config) -> Coordinator(config["coordinator"])
         coordinator_cfg = {"model": "m", "fail_open_mode": "curated"}
-        c = Coordinator(_StubOllama(dispatch=[]), coordinator_cfg)
+        c = Coordinator(_StubOllama(dispatch=[]), typed_section("coordinator", coordinator_cfg))
         agents, reason = asyncio.run(c.choose_agents(_ex(), list(_AGENTS)))
         self.assertLess(len(agents), len(_AGENTS),
                         "runner's curated config must fire a subset, not all agents")
@@ -80,7 +81,7 @@ class RunnerConfigThreadingTests(unittest.TestCase):
         from harness.config_schema import config_fingerprint
 
         reset_fail_open_stats()
-        c = Coordinator(_StubOllama(dispatch=[]), {"model": "m", "fail_open_mode": "curated"})
+        c = Coordinator(_StubOllama(dispatch=[]), typed_section("coordinator", {"model": "m", "fail_open_mode": "curated"}))
         asyncio.run(c.choose_agents(_ex(), list(_AGENTS)))
 
         stats = fail_open_stats()

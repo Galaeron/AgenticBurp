@@ -25,8 +25,6 @@ these cross-field checks.
 from __future__ import annotations
 
 import copy
-import hashlib
-import json
 import logging
 from dataclasses import dataclass, field
 
@@ -35,7 +33,6 @@ from pydantic import BaseModel, ConfigDict, StrictBool
 _log = logging.getLogger("harness.config_schema")
 
 
-_SECRET_KEYS = {"auth_token", "bearer_token", "api_key", "cloud_api_key", "token", "password"}
 _VALID_FAIL_OPEN_MODES = {"all", "curated"}
 # AR-1 (LOOP half): agent-family routing mode. "agents" (default, shipped) is
 # today's per-agent fan-out. "families" collapses dispatched agents into
@@ -239,25 +236,11 @@ def validate_config(cfg: dict, *, strict: bool = False) -> ConfigValidationResul
     return result
 
 
-def _redact(obj):
-    if isinstance(obj, dict):
-        return {k: ("***" if k.lower() in _SECRET_KEYS else _redact(val)) for k, val in obj.items()}
-    if isinstance(obj, list):
-        return [_redact(x) for x in obj]
-    return obj
-
-
-def redacted_effective_config(cfg: dict) -> dict:
-    """The merged config with secret values removed -- for an effective-config dump."""
-    return _redact(cfg or {})
-
-
-def config_fingerprint(cfg: dict) -> str:
-    """Stable sha256 over the redacted effective config -- so a run manifest can
-    record exactly which configuration produced it (W-20). Redacted first so the
-    fingerprint never depends on (or leaks) a secret value."""
-    canonical = json.dumps(redacted_effective_config(cfg), sort_keys=True, default=str)
-    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+# The fingerprint and redaction live in the leaf module config_fingerprint (so a
+# module that only fingerprints a config, such as evidence_ledger, imports no
+# validation code); re-exported here for existing callers.
+from harness.config_fingerprint import (  # noqa: E402,F401
+    _SECRET_KEYS, _redact, config_fingerprint, redacted_effective_config)
 
 
 # ---------------------------------------------------------------------------
@@ -371,6 +354,11 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
 
 # Profiles whose entire purpose is "no active target traffic" and which
 # therefore get the unconditional force-off in guarantee (1) above.
+# The integer knobs among _PASSIVE_FORCE_OFF_KNOBS: forced to 0 rather than False.
+_PASSIVE_FORCE_ZERO_KNOBS: frozenset[str] = frozenset({
+    "engagement.discovery_recursion_depth",
+    "engagement.server_errors.max_lead_confirmations",
+})
 _SAFETY_AUTHORITATIVE_PROFILES: frozenset[str] = frozenset({"passive-only"})
 
 _MISSING = object()
@@ -603,6 +591,9 @@ def resolve_operating_profile(
             # the incoming config, so passive-only can never leave this knob
             # in a state where some other reader's own default would treat
             # missing-as-True.
-            _set_dotted(result, dotted_path, False)
+            # An integer knob is forced to 0 (== False, so every reader sees the
+            # same "off"), keeping the result valid for the typed config (G2).
+            _set_dotted(result, dotted_path,
+                        0 if dotted_path in _PASSIVE_FORCE_ZERO_KNOBS else False)
 
     return result

@@ -731,7 +731,7 @@ class JournalResumeServerTests(_durable.DurableJobCallerTests, unittest.TestCase
         return seen
 
     def test_an_interrupted_job_with_journal_units_resumes(self):
-        self.server.config['runs']['journal'] = True
+        self.server.config['runs']['journal'] = self.server.settings.runs.journal = True
         self._interrupted_job(journal_root=self.PRIOR)
         self._units()
         seen = self._capture_journal()
@@ -775,13 +775,13 @@ class JournalResumeServerTests(_durable.DurableJobCallerTests, unittest.TestCase
         self.assertEqual((seen, self.calls), ([], 0))
 
     def test_journal_on_but_no_units_is_the_old_409(self):
-        self.server.config['runs']['journal'] = True
+        self.server.config['runs']['journal'] = self.server.settings.runs.journal = True
         self._interrupted_job(journal_root=self.PRIOR)
         reply = self._resume()
         self.assertEqual((reply.status_code, reply.json()['detail']), (409, 'prior result is missing or corrupt'))
 
     def test_units_written_for_another_configuration_are_a_409_about_the_configuration(self):
-        self.server.config['runs']['journal'] = True
+        self.server.config['runs']['journal'] = self.server.settings.runs.journal = True
         self._interrupted_job(journal_root=self.PRIOR)
         self._units(context_key='some-other-source-or-config')
         reply = self._resume()
@@ -792,7 +792,7 @@ class JournalResumeServerTests(_durable.DurableJobCallerTests, unittest.TestCase
     _ADMIN = {'role': 'admin', 'name': 'root', 'headers': {'Authorization': 'Bearer old-token'}}
 
     def test_an_added_role_is_a_409_and_never_reuses_the_old_discovery(self):
-        self.server.config['runs']['journal'] = True
+        self.server.config['runs']['journal'] = self.server.settings.runs.journal = True
         self._interrupted_job(journal_root=self.PRIOR)
         self._units()                                         # written by a run with no roles
         seen = self._capture_journal()
@@ -802,7 +802,7 @@ class JournalResumeServerTests(_durable.DurableJobCallerTests, unittest.TestCase
         self.assertEqual((seen, self.calls), ([], 0))
 
     def test_control_the_same_roles_with_a_fresh_credential_resume(self):
-        self.server.config['runs']['journal'] = True
+        self.server.config['runs']['journal'] = self.server.settings.runs.journal = True
         self._interrupted_job(journal_root=self.PRIOR)
         self._units(context_key=self._key(roles=[self._ADMIN]))
         seen = self._capture_journal()
@@ -814,7 +814,7 @@ class JournalResumeServerTests(_durable.DurableJobCallerTests, unittest.TestCase
 
     def test_a_finished_job_with_a_result_does_not_resume_from_its_journal(self):
         from harness.coverage_tracker import resume_context_key
-        self.server.config['runs']['journal'] = True
+        self.server.config['runs']['journal'] = self.server.settings.runs.journal = True
         self._interrupted_job(journal_root=self.PRIOR, result={'coverage': {'checkpoint': {
             'context_key': resume_context_key(self.server.config)}}})
         self._units()
@@ -826,13 +826,13 @@ class JournalResumeServerTests(_durable.DurableJobCallerTests, unittest.TestCase
         self.assertEqual(seen, [(job_id, False)])             # its own fresh root, not the prior one
 
     def test_a_job_started_without_a_journal_has_no_root_to_resume(self):
-        self.server.config['runs']['journal'] = True
+        self.server.config['runs']['journal'] = self.server.settings.runs.journal = True
         self._interrupted_job(journal_root=None)             # started with the journal off
         reply = self._resume()
         self.assertEqual(reply.status_code, 409)
 
     def test_a_resumed_job_with_a_result_keeps_the_existing_checkpoint_path(self):
-        self.server.config['runs']['journal'] = True
+        self.server.config['runs']['journal'] = self.server.settings.runs.journal = True
         self._interrupted_job(with_result=True)
         reply = self._resume()
         self.assertEqual((reply.status_code, reply.json()['detail']),
@@ -843,7 +843,7 @@ class JournalResumeServerTests(_durable.DurableJobCallerTests, unittest.TestCase
         job_id = self.start()
         self.poll(job_id, 'done')
         self.assertEqual(seen, [None])                       # runs.journal is off by default
-        self.server.config['runs']['journal'] = True
+        self.server.config['runs']['journal'] = self.server.settings.runs.journal = True
         job_id = self.start()
         self.poll(job_id, 'done')
         self.assertEqual(seen[1], (job_id, False))

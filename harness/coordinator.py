@@ -185,23 +185,28 @@ class Coordinator:
     # System prompt for agent routing (text: harness/prompts/coordinator.md)
     _ROUTING_SYSTEM_PROMPT = prompts.section("coordinator.md", "routing_system")
 
-    def __init__(self, ollama: OllamaClient, config: dict):
+    def __init__(self, ollama: OllamaClient, config):
         """
         Initialize the coordinator.
         
         Args:
             ollama: Ollama client for LLM access
-            config: Coordinator configuration
+            config: the typed `coordinator` section of the config model
+                (`settings.coordinator`; a test or tool builds one with
+                config_model.typed_section("coordinator", {...}))
         """
+        if isinstance(config, dict):  # a plain dict would bypass validation
+            raise TypeError("Coordinator takes the typed coordinator section; build one "
+                            "with config_model.typed_section('coordinator', {...})")
         self.ollama = ollama
-        self.model = config.get("model")
-        self.temperature = config.get("temperature", 0.1)
+        self.model = config.model
+        self.temperature = config.temperature
         # Optional reproducibility control: a fixed Ollama seed for this run's
         # routing calls. `config.get("seed")` is None unless explicitly set, and
         # None means "omit options.seed" downstream (seed=0 is a valid seed, so
         # the gate is `is not None`, never truthiness).
-        self.seed = config.get("seed")
-        self.max_body_chars = config.get("max_body_chars", 6000)
+        self.seed = config.seed
+        self.max_body_chars = config.max_body_chars
 
         # Cloud-primary routing (handover §7). Default OFF: when False the
         # orchestrator keeps the legacy fast-path-first behavior and never
@@ -210,15 +215,15 @@ class Coordinator:
         # becomes a deterministic union floor. cloud_model falls back to the
         # local model if unset, so turning the flag on without a cloud tag
         # simply routes-on-projection with the local model rather than erroring.
-        self.cloud_primary = bool(config.get("cloud_primary", False))
-        self.cloud_model = config.get("cloud_model") or self.model
+        self.cloud_primary = config.cloud_primary
+        self.cloud_model = config.cloud_model or self.model
 
         # W-14: how routing fails open. "all" (default) fires every available
         # agent -- recall-safe but the most expensive, least predictable path.
         # "curated" fires a high-value, shape-keyed subset instead (see
         # _curated_fallback). Kept default "all" so this is a deliberate,
         # eval-gated (W-23) opt-in rather than a silent recall change.
-        self.fail_open_mode = str(config.get("fail_open_mode", "all")).lower()
+        self.fail_open_mode = config.fail_open_mode.lower()
 
         # Import security module for header redaction
         from harness import security
