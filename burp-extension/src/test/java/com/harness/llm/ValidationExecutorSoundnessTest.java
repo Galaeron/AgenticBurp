@@ -541,6 +541,21 @@ final class ValidationExecutorSoundnessTest {
     }
 
     @Test
+    @DisplayName("Item 12: the smuggling arm posts the framing probe's answer and judges nothing")
+    void smugglingArmPostsTheProbeAnswer() throws Exception {
+        Run run = execute("http_request_smuggling_detection", request("POST", "/api", "a=1",
+                        headers("Content-Length", "3")), Reply.of(200, "ok"), always(400, "Bad chunk"));
+        assertNull(run.submission(), "no Java verdict is submitted (a 400 used to be posted as rejected)");
+        assertEquals(1, run.sent().size(), describe(run));
+        assertEquals("chunked", headerOf(run.sent().get(0), "Transfer-Encoding"));
+        var o = run.observation().smuggling;
+        assertEquals(Integer.valueOf(200), o.original_status);
+        assertTrue(o.response_received);
+        assertEquals(400, o.status_code);
+        assertEquals("Bad chunk", o.body);
+    }
+
+    @Test
     @DisplayName("Item 12: the race arm posts every concurrent attempt and judges nothing")
     void raceArmPostsEveryAttempt() throws Exception {
         java.util.concurrent.atomic.AtomicInteger n = new java.util.concurrent.atomic.AtomicInteger();

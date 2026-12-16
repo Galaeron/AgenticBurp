@@ -45,6 +45,43 @@ class SmugglingTestResult:
         }
 
 
+def is_unexpected_response(status: int, body: str | None, original_status: int | None) -> bool:
+    """Whether a probe's response is unexpected (a potential smuggling anomaly, a
+    CANDIDATE only): a status other than the captured exchange's, a 404 (the
+    smuggled request's target), a 5xx, or error wording in the body. Pure: the
+    leg and the Burp-plane judge use it."""
+    # Compare with the original exchange
+    if status != original_status:
+        return True
+
+    # Check for 404 (our smuggled request target)
+    if status == 404:
+        return True
+
+    # Check for 500 errors (might indicate smuggling)
+    if status >= 500:
+        return True
+
+    # Check if response content is different from expected
+    # (This is a simple check; in practice, you'd need baseline comparison)
+    if body:
+        # Look for error messages or unexpected content
+        error_patterns = [
+            r'error',
+            r'exception',
+            r'traceback',
+            r'internal server error',
+            r'500',
+            r'404',
+        ]
+        text_lower = body.lower()
+        for pattern in error_patterns:
+            if re.search(pattern, text_lower):
+                return True
+
+    return False
+
+
 class HttpRequestSmugglingValidator(Validator):
     """
     Validator for HTTP Request Smuggling vulnerabilities.
@@ -571,37 +608,8 @@ class HttpRequestSmugglingValidator(Validator):
     
     def _is_unexpected_response(self, response: httpx.Response, exchange: HttpExchange) -> bool:
         """Check if a response is unexpected (indicating potential smuggling)."""
-        # Compare with the original exchange
-        if response.status_code != exchange.response_status:
-            return True
-        
-        # Check for 404 (our smuggled request target)
-        if response.status_code == 404:
-            return True
-        
-        # Check for 500 errors (might indicate smuggling)
-        if response.status_code >= 500:
-            return True
-        
-        # Check if response content is different from expected
-        # (This is a simple check; in practice, you'd need baseline comparison)
-        if response.text and len(response.text) > 0:
-            # Look for error messages or unexpected content
-            error_patterns = [
-                r'error',
-                r'exception',
-                r'traceback',
-                r'internal server error',
-                r'500',
-                r'404',
-            ]
-            text_lower = response.text.lower()
-            for pattern in error_patterns:
-                if re.search(pattern, text_lower):
-                    return True
-        
-        return False
-    
+        return is_unexpected_response(response.status_code, response.text, exchange.response_status)
+
     def _build_evidence(self, tests: list[SmugglingTestResult]) -> str:
         """Build evidence string from test results."""
         vulnerable = [t for t in tests if t.vulnerable]

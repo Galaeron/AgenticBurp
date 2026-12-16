@@ -92,6 +92,7 @@ class ApiContractDriftTest {
         SCHEMA_OF.put(AnalysisModels.FileUploadObservation.class, "FileUploadObservation");
         SCHEMA_OF.put(AnalysisModels.DeserializationObservation.class, "DeserializationObservation");
         SCHEMA_OF.put(AnalysisModels.OAuthObservation.class, "OAuthObservation");
+        SCHEMA_OF.put(AnalysisModels.SmugglingObservation.class, "SmugglingObservation");
         SCHEMA_OF.put(AnalysisModels.ObservationVerdict.class, "ObservationVerdict");
     }
 
@@ -114,7 +115,8 @@ class ApiContractDriftTest {
             AnalysisModels.WebsocketObservation.class, AnalysisModels.MassAssignmentObservation.class,
             AnalysisModels.MassAssignmentSendObservation.class, AnalysisModels.RaceObservation.class,
             AnalysisModels.RaceAttemptObservation.class, AnalysisModels.FileUploadObservation.class,
-            AnalysisModels.DeserializationObservation.class, AnalysisModels.OAuthObservation.class);
+            AnalysisModels.DeserializationObservation.class, AnalysisModels.OAuthObservation.class,
+            AnalysisModels.SmugglingObservation.class);
 
     /** Wire classes with no schema: ErrorBody reads the {"error": ...} body of a 500. */
     static final Set<Class<?>> NOT_IN_CONTRACT = Set.of(AnalysisModels.ErrorBody.class);

@@ -2782,6 +2782,16 @@
               }
             ]
           },
+          "smuggling": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SmugglingObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "source_exchange_hash": {
             "default": "",
             "maxLength": 128,
@@ -3474,6 +3484,46 @@
           }
         },
         "title": "SettingsRequest",
+        "type": "object"
+      },
+      "SmugglingObservation": {
+        "description": "http_request_smuggling_detection: the captured request resent once with\nTransfer-Encoding: chunked alongside its Content-Length (non-destructive\nframing probe). original_status: the captured response's (null = none);\nstatus_code -1 = no response (`error` names the transport failure).",
+        "properties": {
+          "body": {
+            "default": "",
+            "maxLength": 16384,
+            "title": "Body",
+            "type": "string"
+          },
+          "error": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Error",
+            "type": "string"
+          },
+          "original_status": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Status"
+          },
+          "response_received": {
+            "default": false,
+            "title": "Response Received",
+            "type": "boolean"
+          },
+          "status_code": {
+            "default": -1,
+            "title": "Status Code",
+            "type": "integer"
+          }
+        },
+        "title": "SmugglingObservation",
         "type": "object"
       },
       "SstiObservation": {

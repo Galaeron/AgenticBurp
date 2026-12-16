@@ -128,6 +128,16 @@ public class AnalysisModels {
         public FileUploadObservation file_upload;
         public DeserializationObservation deserialization;
         public OAuthObservation oauth;
+        public SmugglingObservation smuggling;
+    }
+
+    /** http_request_smuggling_detection: the framing probe's answer; status -1 = no response. */
+    public static class SmugglingObservation {
+        public Integer original_status;   // null = no captured response
+        public boolean response_received;
+        public int status_code = -1;
+        public String body = "";
+        public String error = "";
     }
 
     /** oauth_flow_validation: the captured URL and the redirect_uri probe; status -1 = not sent / no response. */

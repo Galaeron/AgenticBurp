@@ -179,6 +179,39 @@ class OAuthArmTests(ArmRouteBase):
         self.assertEqual(self._oauth("oa-13", status=-1, **nothing)["status"], "rejected")
 
 
+class SmugglingArmTests(ArmRouteBase):
+    """http_request_smuggling_detection (evidence-only): http_request_smuggling_validator's
+    anomaly rule. POLARITY FLIP against Java (Python's rule wins)."""
+    CAP = "http_request_smuggling_detection"
+
+    def _smuggle(self, plan_id, status, body="ok", original=200, **extra):
+        return self._run(plan_id, self.CAP, "HTTP Request Smuggling", smuggling={
+            "original_status": original, "response_received": status >= 0, "status_code": status,
+            "body": body, **extra})
+
+    def test_an_unexpected_answer_is_a_candidate_never_confirmed(self):
+        # FLIP: Java rejected a clean 400/501 at 0.7 ("good hygiene"); Python: a status other
+        # than the captured one is an anomaly -> a candidate, supported 0.4.
+        body = self._smuggle("hrs-1", 400, "Bad Request")
+        self.assertEqual((body["status"], body["confirmed"], body["confidence"]), ("supported", False, 0.4))
+        self.assertIn("CANDIDATE (not confirmed)", body["summary"])
+        self.assertEqual(_runs("hrs-1"), [("supported", 0)])
+        self.assertEqual(self._smuggle("hrs-2", 500, "")["status"], "supported")
+        self.assertEqual(self._smuggle("hrs-3", 200, "Unhandled exception")["status"], "supported")
+
+    def test_a_clean_answer_is_rejected(self):
+        # FLIP: Java called silent acceptance supported 0.45; Python: same status, clean
+        # body -> no anomaly, rejected 0.1.
+        body = self._smuggle("hrs-4", 200, "welcome")
+        self.assertEqual((body["status"], body["confidence"]), ("rejected", 0.1))
+
+    def test_no_response_is_no_negative(self):
+        # Java: a transport error was supported 0.5; Python: a send failure is inconclusive.
+        body = self._smuggle("hrs-5", -1, "", error="TimeoutException: read timed out")
+        self.assertEqual(body["status"], "inconclusive")
+        self.assertIn("TimeoutException", body["summary"])
+
+
 class ServedActiveTests(unittest.TestCase):
     def test_active_types_unless_an_attachment(self):
         from harness.validators.file_upload_validator import served_active

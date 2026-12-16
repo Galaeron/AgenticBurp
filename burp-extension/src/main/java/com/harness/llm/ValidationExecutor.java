@@ -12,7 +12,6 @@ import burp.api.montoya.http.message.params.HttpParameterType;
 import burp.api.montoya.http.message.requests.HttpRequest;
 import com.harness.llm.logic.CommandInjectionSleeps;
 import com.harness.llm.logic.CsrfForgery;
-import com.harness.llm.logic.RequestSmugglingLogic;
 import com.harness.llm.logic.SqlInjectionLogic;
 import com.harness.llm.logic.SubdomainTakeoverLogic;
 import com.harness.llm.logic.ExchangeFingerprint;
@@ -60,6 +59,7 @@ import com.harness.llm.model.AnalysisModels.RaceAttemptObservation;
 import com.harness.llm.model.AnalysisModels.FileUploadObservation;
 import com.harness.llm.model.AnalysisModels.DeserializationObservation;
 import com.harness.llm.model.AnalysisModels.OAuthObservation;
+import com.harness.llm.model.AnalysisModels.SmugglingObservation;
 import com.harness.llm.model.AnalysisModels.JwtObservation;
 import com.harness.llm.model.AnalysisModels.JwtSendObservation;
 
@@ -1186,21 +1186,24 @@ public final class ValidationExecutor {
 
     // http_request_smuggling_detection -- one NON-destructive framing-hygiene
     // probe (adds Transfer-Encoding alongside the existing Content-Length) and
-    // reports how the server framed it. See RequestSmugglingLogic.
+    // posts how the server answered it. The harness judges it with
+    // http_request_smuggling_validator's rule (item 12): an unexpected answer
+    // is a candidate only, never a confirmed desync.
     private void httpRequestSmuggling(TestPlan plan, HttpRequestResponse source) {
         HttpRequest req = source.request();
-        int baseline = status(source);
-        int probeStatus;
-        boolean errored = false;
+        SmugglingObservation o = new SmugglingObservation();
+        o.original_status = source.response() == null ? null : (int) source.response().statusCode();
         try {
             var rr = send(plan, req.withUpdatedHeader("Transfer-Encoding", "chunked"));
-            probeStatus = status(rr);
+            o.status_code = status(rr);
+            o.response_received = rr != null && rr.response() != null;
+            if (o.response_received) o.body = capText(rr.response().bodyToString(), RACE_BODY_LIMIT);
         } catch (Exception e) {
-            probeStatus = -1;
-            errored = true;
+            o.error = capText(e.getClass().getSimpleName() + ": " + e.getMessage(), 500);
         }
-        RequestSmugglingLogic.Evidence ev = RequestSmugglingLogic.evaluate(baseline, probeStatus, errored);
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.smuggling = o;
+        observe(plan, source, obs);
     }
 
     // nosql_validation -- inject a NoSQL operator value into a candidate

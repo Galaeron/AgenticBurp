@@ -138,3 +138,36 @@ def judge_oauth(obs: OAuthObservation, plan: dict, can_confirm: bool) -> PlaneVe
         return PlaneVerdict("confirmed" if can_confirm else "supported", 0.75, oauth_summary(checked),
                             oauth_evidence(checked))
     return PlaneVerdict("rejected", 0.2, oauth_summary(checked), oauth_evidence(checked))
+
+
+class SmugglingObservation(BaseModel):
+    """http_request_smuggling_detection: the captured request resent once with
+    Transfer-Encoding: chunked alongside its Content-Length (non-destructive
+    framing probe). original_status: the captured response's (null = none);
+    status_code -1 = no response (`error` names the transport failure)."""
+    original_status: Optional[int] = None
+    response_received: bool = False
+    status_code: int = -1
+    body: str = Field(default="", max_length=16384)
+    error: str = Field(default="", max_length=500)
+
+
+def judge_smuggling(obs: SmugglingObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    """http_request_smuggling_validator's rule: an unexpected response (a status
+    other than the captured one, a 404, a 5xx, error wording) is a CANDIDATE only,
+    never confirmed (a framing probe cannot prove a desync): supported 0.4; none is
+    rejected 0.1; no response is no negative."""
+    from harness.validators.http_request_smuggling_validator import is_unexpected_response
+    evidence = (f"probe (Transfer-Encoding: chunked + Content-Length): status {obs.status_code}, "
+                f"captured status {obs.original_status}")
+    if not obs.response_received:
+        why = f" ({obs.error})" if obs.error else ""
+        return PlaneVerdict("inconclusive", 0.0, f"HTTP smuggling check incomplete: the framing probe got no "
+                                                 f"response{why}; not a negative result.", evidence)
+    if is_unexpected_response(obs.status_code, obs.body, obs.original_status):
+        return PlaneVerdict("supported", 0.4, "HTTP Request Smuggling CANDIDATE (not confirmed): the ambiguous-"
+                                              "framing probe got an unexpected response (status differs from the "
+                                              "captured one, a 404/5xx, or error wording) -- a framing probe cannot "
+                                              "prove a desync; confirm with a deliberate CL.TE/TE.CL timing test.",
+                            evidence)
+    return PlaneVerdict("rejected", 0.1, "No HTTP Request Smuggling anomalies detected.", evidence)
