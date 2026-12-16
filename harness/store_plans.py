@@ -139,7 +139,7 @@ def get_lineage_attempts(category: str, source_exchange_hash: str) -> list[dict]
 #   run produced 10 genuine CORS confirmations (foreign Origin
 #   replayed, ACAO reflection + credentials checked in the real
 #   response) that this allowlist was silently discarding.
-# - reflection_context_validation (XSS): XssPayloadLogic.classify()
+# - reflection_context_validation (XSS): validators.reflection_context.classify()
 #   requires the exact random canary string to survive unescaped in
 #   a live replayed response -- a real proof of execution context.
 # - open_redirect_validation: requires an exact Location header

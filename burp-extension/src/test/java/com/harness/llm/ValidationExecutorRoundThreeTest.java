@@ -5,6 +5,7 @@ import burp.api.montoya.internal.MontoyaObjectFactory;
 import burp.api.montoya.internal.ObjectFactoryLocator;
 import com.harness.llm.FakeMontoya.Reply;
 import com.harness.llm.FakeMontoya.Run;
+import com.harness.llm.logic.XssPayloads;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -27,6 +28,8 @@ import static com.harness.llm.FakeMontoya.headers;
 import static com.harness.llm.FakeMontoya.jwtObservation;
 import static com.harness.llm.FakeMontoya.paramOf;
 import static com.harness.llm.FakeMontoya.request;
+import static com.harness.llm.FakeMontoya.xssProbe;
+import static com.harness.llm.FakeMontoya.xssRawReflected;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -455,6 +458,15 @@ final class ValidationExecutorRoundThreeTest {
         return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
     }
 
+    /** The JS-string probe came back raw (the page leaves ' unescaped); the tag breakout came back encoded. */
+    private static void assertJsStringProbeReflected(Run run) {
+        var js = xssProbe(run, XssPayloads.TEMPLATES.get(1));
+        assertTrue(js.canary_in_body && xssRawReflected(js), js.body);
+        var tag = xssProbe(run, XssPayloads.TEMPLATES.get(0));
+        assertTrue(tag.canary_in_body, tag.body);
+        assertFalse(xssRawReflected(tag), "the page encodes \" < >: " + tag.body);
+    }
+
     private static Run xss(String before, String after) throws Exception {
         return execute("reflection_context_validation",
                 request("GET", "/search", "", Map.of(), Map.of("q", "ordinary")),
@@ -466,55 +478,63 @@ final class ValidationExecutorRoundThreeTest {
     @DisplayName("Q5 repro: a <script> with a non-JavaScript type is a data block, not script -> not confirmed")
     void xssTemplateScriptTypeIsNotConfirmed() throws Exception {
         Run run = xss("<script type=\"text/template\">var q='", "';</script>");
-        assertFalse(run.confirmed(), run.status() + " " + run.submission().summary);
+        // Verdict (supported) is the harness's: test_plane_observations XSS_SCENARIOS "template script type".
+        assertJsStringProbeReflected(run);
     }
 
     @Test
     @DisplayName("Q5 repro: a <script type=application/json> data block is not script -> not confirmed")
     void xssJsonScriptTypeIsNotConfirmed() throws Exception {
         Run run = xss("<script type='application/json'>{\"q\": '", "'}</script>");
-        assertFalse(run.confirmed(), run.status() + " " + run.submission().summary);
+        // Verdict (supported) is the harness's: test_plane_observations XSS_SCENARIOS "json script type".
+        assertJsStringProbeReflected(run);
     }
 
     @Test
     @DisplayName("Q5 repro: a <script> inside <template> content is inert -> not confirmed")
     void xssScriptInsideTemplateIsNotConfirmed() throws Exception {
         Run run = xss("<template><script>var q='", "';</script></template>");
-        assertFalse(run.confirmed(), run.status() + " " + run.submission().summary);
+        // Verdict (supported) is the harness's: test_plane_observations XSS_SCENARIOS "script inside template".
+        assertJsStringProbeReflected(run);
     }
 
     @Test
     @DisplayName("Q5 repro: an event handler inside <template> content is inert -> not confirmed")
     void xssHandlerInsideTemplateIsNotConfirmed() throws Exception {
         Run run = xss("<template><button onclick=\"track('", "')\">Go</button></template>");
-        assertFalse(run.confirmed(), run.status() + " " + run.submission().summary);
+        // Verdict (supported) is the harness's: test_plane_observations XSS_SCENARIOS "handler inside template".
+        assertJsStringProbeReflected(run);
     }
 
     @Test
     @DisplayName("Q5 positive control: a plain <script> still confirms")
     void xssPlainScriptIsConfirmed() throws Exception {
         Run run = xss("<script>var q='", "';</script>");
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary);
+        // Verdict (confirmed) is the harness's: test_plane_observations XSS_SCENARIOS "plain script".
+        assertJsStringProbeReflected(run);
     }
 
     @Test
     @DisplayName("Q5 positive control: type=text/javascript still confirms")
     void xssTextJavascriptTypeIsConfirmed() throws Exception {
         Run run = xss("<script type=\"text/javascript\">var q='", "';</script>");
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary);
+        // Verdict (confirmed) is the harness's: test_plane_observations XSS_SCENARIOS "text/javascript type".
+        assertJsStringProbeReflected(run);
     }
 
     @Test
     @DisplayName("Q5 positive control: type=module still confirms")
     void xssModuleTypeIsConfirmed() throws Exception {
         Run run = xss("<script type=module>var q='", "';</script>");
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary);
+        // Verdict (confirmed) is the harness's: test_plane_observations XSS_SCENARIOS "module type".
+        assertJsStringProbeReflected(run);
     }
 
     @Test
     @DisplayName("Q5 positive control: a <script> after a closed <template> is live again")
     void xssScriptAfterTemplateIsConfirmed() throws Exception {
         Run run = xss("<template><p>row</p></template><script>var q='", "';</script>");
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary);
+        // Verdict (confirmed) is the harness's: test_plane_observations XSS_SCENARIOS "script after template".
+        assertJsStringProbeReflected(run);
     }
 }

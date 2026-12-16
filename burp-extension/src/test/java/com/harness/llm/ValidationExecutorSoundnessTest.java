@@ -5,6 +5,7 @@ import burp.api.montoya.internal.MontoyaObjectFactory;
 import burp.api.montoya.internal.ObjectFactoryLocator;
 import com.harness.llm.FakeMontoya.Reply;
 import com.harness.llm.FakeMontoya.Run;
+import com.harness.llm.logic.XssPayloads;
 import com.harness.llm.logic.FileUploadLogic;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -25,6 +26,8 @@ import static com.harness.llm.FakeMontoya.headers;
 import static com.harness.llm.FakeMontoya.jwtObservation;
 import static com.harness.llm.FakeMontoya.paramOf;
 import static com.harness.llm.FakeMontoya.request;
+import static com.harness.llm.FakeMontoya.xssProbe;
+import static com.harness.llm.FakeMontoya.xssRawReflected;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -272,13 +275,25 @@ final class ValidationExecutorSoundnessTest {
         return r -> Reply.of(200, "<html><body>" + before + paramOf(r, "q") + after + "</body></html>");
     }
 
+    /** Every template was sent once to q, answered, and none of the canaries came back. */
+    private static void assertNoReflection(Run run) {
+        assertEquals(XssPayloads.TEMPLATES.size(), run.observation().xss.probes.size(), "every template was sent");
+        for (String t : XssPayloads.TEMPLATES) {
+            var probe = xssProbe(run, t);
+            assertTrue(probe.response_received, t);
+            assertFalse(probe.canary_in_body, t);
+            assertEquals("", probe.body, "no body is posted without its canary");
+        }
+    }
+
     @Test
     @DisplayName("R28: an ordinary script without the injected canary is not XSS")
     void xssOrdinaryScriptIsNotConfirmed() throws Exception {
         String page = "<script>console.log('ordinary application script');</script>";
         Run run = execute("reflection_context_validation",
                 request("GET", "/search", "", Map.of(), Map.of("q", "ordinary")), Reply.of(200, page), always(200, page));
-        assertFalse(run.confirmed(), "ordinary script: " + run.status() + " " + run.submission().summary);
+        // Verdict (rejected) is the harness's: test_plane_observations XSS_SCENARIOS "ordinary script".
+        assertNoReflection(run);
     }
 
     @Test
@@ -286,7 +301,8 @@ final class ValidationExecutorSoundnessTest {
     void xssPlainPageControl() throws Exception {
         Run run = execute("reflection_context_validation",
                 request("GET", "/search", "", Map.of(), Map.of("q", "ordinary")), Reply.of(403, SAME), always(403, SAME));
-        assertFalse(run.confirmed());
+        // Verdict (rejected) is the harness's: XSS_SCENARIOS "plain page".
+        assertNoReflection(run);
     }
 
     @Test
@@ -295,7 +311,12 @@ final class ValidationExecutorSoundnessTest {
         Run run = execute("reflection_context_validation",
                 request("GET", "/search", "", Map.of(), Map.of("q", "ordinary")),
                 Reply.of(200, "<html></html>"), echoQuery("<p>Results for ", "</p>"));
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary);
+        // Verdict (confirmed) is the harness's: XSS_SCENARIOS "raw in html text".
+        var probe = xssProbe(run, XssPayloads.TEMPLATES.get(0));
+        assertEquals("q", probe.parameter);
+        assertTrue(probe.canary.startsWith("LLMHARNESS_"), probe.canary);
+        assertTrue(xssRawReflected(probe), probe.body);
+        assertTrue(probe.body.startsWith("<html><body><p>Results for \"><script>LLMHARNESS_"), probe.body);
     }
 
     @Test
@@ -304,7 +325,10 @@ final class ValidationExecutorSoundnessTest {
         Run run = execute("reflection_context_validation",
                 request("GET", "/search", "", Map.of(), Map.of("q", "ordinary")),
                 Reply.of(200, "<html></html>"), echoQuery("<textarea>", "</textarea>"));
-        assertFalse(run.confirmed(), "textarea: " + run.status() + " " + run.submission().summary);
+        // Verdict (supported: echoed, not executable) is the harness's: XSS_SCENARIOS "raw in textarea".
+        var probe = xssProbe(run, XssPayloads.TEMPLATES.get(0));
+        assertTrue(xssRawReflected(probe), probe.body);
+        assertTrue(probe.body.contains("<textarea>\"><script>"), probe.body);
     }
 
     // ---------------------------------------------------------------- R29

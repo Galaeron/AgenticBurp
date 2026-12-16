@@ -96,6 +96,19 @@ final class FakeMontoya {
         return run.observation().jwt;
     }
 
+    /** The reflection probe a run posted for this template (item 12: the harness judges it, Java posts no verdict). */
+    static com.harness.llm.model.AnalysisModels.XssProbeObservation xssProbe(Run run, String template) {
+        if (run.submission() != null) throw new AssertionError("a Java verdict was submitted: " + run.submission().status);
+        if (run.observation() == null || run.observation().xss == null) throw new AssertionError("no xss observation posted");
+        for (var probe : run.observation().xss.probes) if (template.equals(probe.template)) return probe;
+        throw new AssertionError("no probe posted for " + template);
+    }
+
+    /** Whether a reflection probe's posted body carries its rendered payload raw (unescaped). */
+    static boolean xssRawReflected(com.harness.llm.model.AnalysisModels.XssProbeObservation probe) {
+        return probe.body.contains(com.harness.llm.logic.XssPayloads.render(probe.template, probe.canary));
+    }
+
     /** Whether the CSRF probe observed what csrf_validator.judge_csrf_probe confirms, before its
      * preflight cap: the forged request answered 2xx, the no-cookie control refused with a 4xx,
      * and the marker absent before the forged request and read back twice after it. */
