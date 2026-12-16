@@ -171,3 +171,69 @@ def judge_smuggling(obs: SmugglingObservation, plan: dict, can_confirm: bool) ->
                                               "prove a desync; confirm with a deliberate CL.TE/TE.CL timing test.",
                             evidence)
     return PlaneVerdict("rejected", 0.1, "No HTTP Request Smuggling anomalies detected.", evidence)
+
+
+class SqlProbeObservation(BaseModel):
+    """One boolean probe: the parameter set to `payload`. status_code -1 = no
+    response; length = the body's size in bytes; body capped at 65536."""
+    payload: str = Field(default="", max_length=500)
+    status_code: int = -1
+    length: int = 0
+    body: str = Field(default="", max_length=65536)
+
+
+class SqlInjectionObservation(BaseModel):
+    """sql_injection_validation: one parameter, probed with the boolean pair
+    (tautology A, contradiction B, both led by `marker`), then the pair repeated in
+    reverse order (B, A): probes = [A, B, B, A]. captured_response_body: the
+    captured response's body (capped), the baseline a DB error is judged against."""
+    parameter: Optional[str] = Field(default=None, max_length=200)
+    marker: str = Field(default="", max_length=64)
+    captured_response_body: str = Field(default="", max_length=65536)
+    probes: list[SqlProbeObservation] = Field(default_factory=list, max_length=4)
+
+
+def judge_sql_injection(obs: SqlInjectionObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    """sqlmap's dependency-free confirmer (_boolean_probe_fallback) for one
+    parameter: the tautology and the contradiction answer differently (status, or a
+    length delta), not both with a DB error, and the reversed repeat reproduces it:
+    confirmed 0.85 (BM-2). A DB error without that differential is a candidate,
+    inconclusive 0.3; otherwise rejected 0.1. A probe unanswered is no negative."""
+    from harness.validators.sqlmap_params import answers_differ, boolean_probe_payloads
+    from harness.validators.sqlmap_signals import _text_has_db_error_markers as db_error
+    if not obs.parameter:
+        return PlaneVerdict("invalid", 0.0, "No non-cookie parameter was available for sql_injection_validation "
+                                            "to target.", "")
+    true_payload, false_payload = boolean_probe_payloads(obs.marker)
+    if (not obs.marker or len(obs.probes) != 4
+            or [p.payload for p in obs.probes] != [true_payload, false_payload, false_payload, true_payload]):
+        return PlaneVerdict("invalid", 0.0, "No SQL injection probe to judge: the posted probes are not the "
+                                            "marker-led boolean pair and its reversed repeat.", "")
+    a, b, b2, a2 = obs.probes
+
+    def differ(x: SqlProbeObservation, y: SqlProbeObservation) -> bool:
+        return answers_differ(x.status_code, x.length, y.status_code, y.length)
+
+    label = f"param={obs.parameter}"
+    if a.status_code < 0 or b.status_code < 0:
+        return PlaneVerdict("inconclusive", 0.0, f"Boolean-probe check incomplete for {obs.parameter!r}: a probe got "
+                                                 "no response; not a negative result.", label)
+    evidence = (f"{label}: tautology ({true_payload}) -> HTTP {a.status_code} ({a.length}b); contradiction "
+                f"({false_payload}) -> HTTP {b.status_code} ({b.length}b)")
+    both_db_errors = db_error(a.body) and db_error(b.body)
+    if differ(a, b) and not both_db_errors:
+        if a2.status_code < 0 or b2.status_code < 0:
+            return PlaneVerdict("inconclusive", 0.0, f"Boolean-probe check incomplete for {obs.parameter!r}: the "
+                                                     "repeated pair got no response; not a negative result.", evidence)
+        if not differ(a, a2) and not differ(b, b2) and differ(a2, b2):
+            return PlaneVerdict("confirmed" if can_confirm else "supported", 0.85,
+                                f"Boolean-differential probe confirmed SQL injection via the {obs.parameter} "
+                                "parameter: flipping the injected predicate's truth value (same syntax, true vs. "
+                                "false) changed the response, and the reversed repeat reproduced it.", evidence)
+        evidence += "; the repeated pair did not reproduce it (unstable endpoint)"
+    if not db_error(obs.captured_response_body) and (db_error(a.body) or db_error(b.body)):
+        return PlaneVerdict("inconclusive", 0.3, "SQL injection candidate: payloads produced database errors without "
+                                                 "an independent truth-value differential; independent controlled "
+                                                 "evidence is required.", evidence)
+    return PlaneVerdict("rejected", 0.1, "Boolean-differential probe did not establish SQL injection (no truth-value-"
+                                         f"dependent response difference observed on {obs.parameter!r}).", evidence)

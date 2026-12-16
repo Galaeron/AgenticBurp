@@ -12,7 +12,6 @@ import burp.api.montoya.http.message.params.HttpParameterType;
 import burp.api.montoya.http.message.requests.HttpRequest;
 import com.harness.llm.logic.CommandInjectionSleeps;
 import com.harness.llm.logic.CsrfForgery;
-import com.harness.llm.logic.SqlInjectionLogic;
 import com.harness.llm.logic.SubdomainTakeoverLogic;
 import com.harness.llm.logic.ExchangeFingerprint;
 import com.harness.llm.logic.FileUploadProbe;
@@ -60,6 +59,8 @@ import com.harness.llm.model.AnalysisModels.FileUploadObservation;
 import com.harness.llm.model.AnalysisModels.DeserializationObservation;
 import com.harness.llm.model.AnalysisModels.OAuthObservation;
 import com.harness.llm.model.AnalysisModels.SmugglingObservation;
+import com.harness.llm.model.AnalysisModels.SqlInjectionObservation;
+import com.harness.llm.model.AnalysisModels.SqlProbeObservation;
 import com.harness.llm.model.AnalysisModels.JwtObservation;
 import com.harness.llm.model.AnalysisModels.JwtSendObservation;
 
@@ -1147,12 +1148,6 @@ public final class ValidationExecutor {
         return query < 0 ? path : path.substring(0, query);
     }
 
-    private static int bodyLen(HttpRequestResponse rr) {
-        if (rr == null || rr.response() == null) return 0;
-        String b = rr.response().bodyToString();
-        return b == null ? 0 : b.length();
-    }
-
     private static int status(HttpRequestResponse rr) {
         return (rr == null || rr.response() == null) ? -1 : rr.response().statusCode();
     }
@@ -1275,33 +1270,55 @@ public final class ValidationExecutor {
         observe(plan, source, obs);
     }
 
-    // sql_injection_validation -- bounded Burp-plane confirmer (sqlmap runs
-    // harness-side): a quote error-probe plus an AND 1=1 / AND 1=2 boolean pair.
-    // See SqlInjectionLogic.
+    // sql_injection_validation -- bounded Burp-plane probe (sqlmap runs
+    // harness-side): the harness's boolean pair on the first non-cookie
+    // parameter -- a tautology and a contradiction with the same syntax, both
+    // led by a fresh marker -- then the pair repeated in reverse order. Every
+    // answer is posted; the harness judges them with sqlmap's dependency-free
+    // confirmer rule (item 12): only a differential the repeat reproduces
+    // confirms, a database error alone is a candidate.
+    private static final int SQLI_BODY_LIMIT = 65536;
+
+    static String[] sqliPayloads(String marker) {
+        return new String[] {marker + "' OR '1'='1' -- ", marker + "' OR '1'='2' -- "};
+    }
+
+    private SqlProbeObservation sqliProbe(TestPlan plan, HttpRequest req, HttpParameter target, String payload) {
+        SqlProbeObservation probe = new SqlProbeObservation();
+        probe.payload = payload;
+        var rr = send(plan, req.withParameter(HttpParameter.parameter(target.name(), payload, target.type())));
+        probe.status_code = status(rr);
+        if (rr != null && rr.response() != null) {
+            String body = rr.response().bodyToString();
+            body = body == null ? "" : body;
+            probe.length = body.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
+            probe.body = capText(body, SQLI_BODY_LIMIT);
+        }
+        return probe;
+    }
+
     private void sqlInjection(TestPlan plan, HttpRequestResponse source) {
         HttpRequest req = source.request();
+        SqlInjectionObservation o = new SqlInjectionObservation();
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.sql_injection = o;
         HttpParameter target = null;
         for (var p : req.parameters()) {
             if (p.type() == HttpParameterType.COOKIE) continue;
             target = p;
             break;
         }
-        if (target == null) {
-            statusFor(plan, source, "invalid", 0, false,
-                    "No non-cookie parameter was available for sql_injection_validation to target.", "");
-            return;
+        if (target != null) {
+            o.parameter = target.name();
+            o.marker = "zq" + String.format("%08x", SSTI_NONCES.nextInt());
+            o.captured_response_body = source.response() == null ? ""
+                    : capText(source.response().bodyToString(), SQLI_BODY_LIMIT);
+            String[] pair = sqliPayloads(o.marker);
+            for (String payload : new String[] {pair[0], pair[1], pair[1], pair[0]}) {
+                o.probes.add(sqliProbe(plan, req, target, payload));
+            }
         }
-        String base = target.value() == null ? "" : target.value();
-        var quoteRr = send(plan, req.withParameter(
-                HttpParameter.parameter(target.name(), base + "'", target.type())));
-        String quoteBody = quoteRr.response() == null ? null : quoteRr.response().bodyToString();
-        var trueRr = send(plan, req.withParameter(
-                HttpParameter.parameter(target.name(), base + "' AND '1'='1", target.type())));
-        var falseRr = send(plan, req.withParameter(
-                HttpParameter.parameter(target.name(), base + "' AND '1'='2", target.type())));
-        SqlInjectionLogic.Evidence ev = SqlInjectionLogic.evaluate(
-                quoteBody, status(trueRr), bodyLen(trueRr), status(falseRr), bodyLen(falseRr));
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        observe(plan, source, obs);
     }
 
     // subdomain_takeover_detection -- passive; matches the captured response body

@@ -189,9 +189,21 @@ def _responses_differ(resp_a: httpx.Response, resp_b: httpx.Response) -> bool:
     flagging noise (a timestamp, a nonce) on very small responses as a
     false differential.
     """
-    if resp_a.status_code != resp_b.status_code:
+    return answers_differ(resp_a.status_code, len(resp_a.content), resp_b.status_code, len(resp_b.content))
+
+
+def boolean_probe_payloads(marker: str) -> tuple[str, str]:
+    """The boolean-probe pair: a tautology and a contradiction with the same syntax,
+    both led by a fresh marker (without it the contradiction reduces to `field = ''`,
+    which a stored empty value matches)."""
+    return f"{marker}' OR '1'='1' -- ", f"{marker}' OR '1'='2' -- "
+
+
+def answers_differ(status_a: int, len_a: int, status_b: int, len_b: int) -> bool:
+    """_responses_differ over (status, body length in bytes) pairs. Pure: the
+    boolean-probe fallback and the Burp-plane judge use it."""
+    if status_a != status_b:
         return True
-    len_a, len_b = len(resp_a.content), len(resp_b.content)
     if len_a == 0 and len_b == 0:
         return False
     delta = abs(len_a - len_b)

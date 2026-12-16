@@ -23,8 +23,8 @@ from pydantic import BaseModel, Field
 
 from harness.models import PlaneValidationSubmission
 from harness.plane_arms import (DeserializationObservation, FileUploadObservation, OAuthObservation,
-                                SmugglingObservation, judge_deserialization, judge_file_upload, judge_oauth,
-                                judge_smuggling)
+                                SmugglingObservation, SqlInjectionObservation, judge_deserialization,
+                                judge_file_upload, judge_oauth, judge_smuggling, judge_sql_injection)
 from harness.plane_verdict import PlaneVerdict as PlaneVerdict
 from harness.plane_verdict import from_result as _from_result
 
@@ -329,6 +329,7 @@ class PlaneObservationSubmission(BaseModel):
     deserialization: Optional[DeserializationObservation] = None
     oauth: Optional[OAuthObservation] = None
     smuggling: Optional[SmugglingObservation] = None
+    sql_injection: Optional[SqlInjectionObservation] = None
 
 
 def _judge_csp(obs: CspClickjackingObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
@@ -877,6 +878,7 @@ _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "deserialization_format_confirmation": ("deserialization", judge_deserialization),
     "oauth_flow_validation": ("oauth", judge_oauth),
     "http_request_smuggling_detection": ("smuggling", judge_smuggling),
+    "sql_injection_validation": ("sql_injection", judge_sql_injection),
 }
 
 # The body field each migrated capability posts (and the Java arm fills).

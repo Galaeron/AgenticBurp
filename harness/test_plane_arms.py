@@ -212,6 +212,70 @@ class SmugglingArmTests(ArmRouteBase):
         self.assertIn("TimeoutException", body["summary"])
 
 
+class SqlInjectionArmTests(ArmRouteBase):
+    """sql_injection_validation (CONFIRM-CAPABLE): sqlmap's dependency-free boolean
+    confirmer. Confirmed only when Python's rule confirms."""
+    CAP = "sql_injection_validation"
+    MARKER = "zq0badc0de"
+    MANY, NONE = "<ul>" + "<li>item</li>" * 20 + "</ul>", "<ul></ul>"
+
+    def _sqli(self, plan_id, a, b, b2=None, a2=None, captured="item 7", **extra):
+        t, f = f"{self.MARKER}' OR '1'='1' -- ", f"{self.MARKER}' OR '1'='2' -- "
+        b2, a2 = b2 or b, a2 or a
+
+        def probe(payload, answer):
+            status, body = answer
+            return {"payload": payload, "status_code": status, "length": len(body.encode()), "body": body}
+        obs = {"parameter": "id", "marker": self.MARKER, "captured_response_body": captured,
+               "probes": [probe(t, a), probe(f, b), probe(f, b2), probe(t, a2)], **extra}
+        return self._run(plan_id, self.CAP, "SQL Injection", sql_injection=obs)
+
+    def test_a_reproduced_boolean_differential_is_confirmed(self):
+        # Former SqlInjectionLogicTest boolean positive (Java: confirmed 0.82 on one pair).
+        body = self._sqli("sq-1", (200, self.MANY), (200, self.NONE))
+        self.assertEqual((body["status"], body["confirmed"], body["confidence"]), ("confirmed", True, 0.85))
+        self.assertEqual(_runs("sq-1"), [("confirmed", 1)])
+        self.assertEqual(self._sqli("sq-2", (200, "welcome"), (401, "no"))["status"], "confirmed")
+
+    def test_an_unreproduced_differential_is_not_confirmed(self):
+        # BM-2 (Python's rule; Java confirmed on the first pair): the reversed repeat must
+        # answer as the first pair did and still differ.
+        body = self._sqli("sq-3", (200, self.MANY), (200, self.NONE), b2=(200, self.MANY))
+        self.assertEqual((body["status"], body["confirmed"]), ("rejected", False))
+        self.assertIn("unstable endpoint", body["evidence"])
+        # Both answers carrying a DB error is no differential.
+        err = "You have an error in your SQL syntax near"
+        self.assertNotEqual(self._sqli("sq-4", (500, err), (200, err + " x" * 40))["status"], "confirmed")
+
+    def test_a_database_error_alone_is_a_candidate(self):
+        # FLIP: Java confirmed 0.9 on a quote probe's DB error; Python: an error without a
+        # truth-value differential is a candidate, inconclusive 0.3 -- unless the captured
+        # response already carried one (then nothing changed: rejected).
+        err = "Warning: you have an error in your SQL syntax"
+        body = self._sqli("sq-5", (200, err), (200, err))
+        self.assertEqual((body["status"], body["confirmed"], body["confidence"]), ("inconclusive", False, 0.3))
+        self.assertIn("SQL injection candidate", body["summary"])
+        body = self._sqli("sq-6", (200, err + "!"), (200, "Unclosed quotation mark after the character string"))
+        self.assertEqual((body["status"], body["confidence"]), ("inconclusive", 0.3))
+        self.assertEqual(self._sqli("sq-7", (200, err + "!"), (200, "unclosed quotation mark after the string"),
+                                    captured="sqlstate[42000]")["status"], "rejected")
+
+    def test_no_signal_is_rejected(self):
+        body = self._sqli("sq-8", (200, "item 7"), (200, "item 7"))
+        self.assertEqual((body["status"], body["confidence"]), ("rejected", 0.1))
+        # Java's > 32-char rule; Python's: > 20 bytes AND > 5% relative.
+        self.assertEqual(self._sqli("sq-9", (200, "x" * 1000), (200, "x" * 1030))["status"], "rejected")
+
+    def test_unanswered_or_wrong_probes(self):
+        self.assertEqual(self._sqli("sq-10", (-1, ""), (200, "x"))["status"], "inconclusive")
+        self.assertEqual(self._sqli("sq-11", (200, self.MANY), (200, self.NONE), a2=(-1, ""))["status"],
+                         "inconclusive")
+        self.assertEqual(self._sqli("sq-12", (200, "x"), (200, "x"), parameter=None, probes=[])["status"], "invalid")
+        # A probe that is not Python's marker-led pair is not judged (no confirmation by shape).
+        self.assertEqual(self._sqli("sq-13", (200, self.MANY), (200, self.NONE), marker="other")["status"],
+                         "invalid")
+
+
 class ServedActiveTests(unittest.TestCase):
     def test_active_types_unless_an_attachment(self):
         from harness.validators.file_upload_validator import served_active

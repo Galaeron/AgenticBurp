@@ -24,7 +24,7 @@ from .sqlmap_policy import (
     _UNION_PROBE_MIN_SENDS, WRITE_ENDPOINT_MAX_REQUESTS, WRITE_METHODS,
 )
 from .sqlmap_params import (
-    _addressable_params, _AUTH_REJECTION_CODES, _content_type_of, _csrf_field_name,
+    _addressable_params, _AUTH_REJECTION_CODES, boolean_probe_payloads, _content_type_of, _csrf_field_name,
     _error_probe_values, _extract_token, _form_top_level_params, _inferred_content_type_for_body,
     _json_top_level_params, _looks_like_auth_request, _looks_like_json, _marked_path_url,
     _mutate_form_param, _mutate_json_param, _mutate_query_param, _named_input,
@@ -999,7 +999,7 @@ class SqlmapValidator(Validator):
         errors: list[str] = []
         had_clean_comparison = False
         marker = "zq" + secrets.token_hex(4)
-        true_payload, false_payload = f"{marker}' OR '1'='1' -- ", f"{marker}' OR '1'='2' -- "
+        true_payload, false_payload = boolean_probe_payloads(marker)
 
         for location, param in candidates:
             if location == "query":

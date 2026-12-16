@@ -2798,6 +2798,16 @@
             "title": "Source Exchange Hash",
             "type": "string"
           },
+          "sql_injection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SqlInjectionObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "ssti": {
             "anyOf": [
               {
@@ -3524,6 +3534,74 @@
           }
         },
         "title": "SmugglingObservation",
+        "type": "object"
+      },
+      "SqlInjectionObservation": {
+        "description": "sql_injection_validation: one parameter, probed with the boolean pair\n(tautology A, contradiction B, both led by `marker`), then the pair repeated in\nreverse order (B, A): probes = [A, B, B, A]. captured_response_body: the\ncaptured response's body (capped), the baseline a DB error is judged against.",
+        "properties": {
+          "captured_response_body": {
+            "default": "",
+            "maxLength": 65536,
+            "title": "Captured Response Body",
+            "type": "string"
+          },
+          "marker": {
+            "default": "",
+            "maxLength": 64,
+            "title": "Marker",
+            "type": "string"
+          },
+          "parameter": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parameter"
+          },
+          "probes": {
+            "items": {
+              "$ref": "#/components/schemas/SqlProbeObservation"
+            },
+            "maxItems": 4,
+            "title": "Probes",
+            "type": "array"
+          }
+        },
+        "title": "SqlInjectionObservation",
+        "type": "object"
+      },
+      "SqlProbeObservation": {
+        "description": "One boolean probe: the parameter set to `payload`. status_code -1 = no\nresponse; length = the body's size in bytes; body capped at 65536.",
+        "properties": {
+          "body": {
+            "default": "",
+            "maxLength": 65536,
+            "title": "Body",
+            "type": "string"
+          },
+          "length": {
+            "default": 0,
+            "title": "Length",
+            "type": "integer"
+          },
+          "payload": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Payload",
+            "type": "string"
+          },
+          "status_code": {
+            "default": -1,
+            "title": "Status Code",
+            "type": "integer"
+          }
+        },
+        "title": "SqlProbeObservation",
         "type": "object"
       },
       "SstiObservation": {

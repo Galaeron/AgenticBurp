@@ -12,6 +12,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
@@ -553,6 +554,34 @@ final class ValidationExecutorSoundnessTest {
         assertTrue(o.response_received);
         assertEquals(400, o.status_code);
         assertEquals("Bad chunk", o.body);
+    }
+
+    @Test
+    @DisplayName("Item 12: the SQLi arm posts the boolean pair and its reversed repeat, judges nothing")
+    void sqliArmPostsTheBooleanPairTwice() throws Exception {
+        Run run = execute("sql_injection_validation", request("GET", "/items", "", Map.of(), Map.of("id", "7")),
+                Reply.of(200, "item 7"), r -> paramOf(r, "id").contains("'1'='1'") ? Reply.of(200, "many items here")
+                        : Reply.of(200, "none"));
+        assertNull(run.submission(), "no Java verdict is submitted (a single quote error used to be posted as confirmed)");
+        assertEquals(4, run.sent().size(), describe(run));
+        var o = run.observation().sql_injection;
+        assertEquals("id", o.parameter);
+        assertTrue(o.marker.startsWith("zq") && o.marker.length() == 10, o.marker);
+        assertEquals("item 7", o.captured_response_body);
+        String t = o.marker + "' OR '1'='1' -- ", f = o.marker + "' OR '1'='2' -- ";
+        assertEquals(List.of(t, f, f, t), o.probes.stream().map(p -> p.payload).toList());
+        assertEquals(List.of(15, 4, 4, 15), o.probes.stream().map(p -> p.length).toList());
+        assertEquals(t, paramOf(run.sent().get(0), "id"));
+    }
+
+    @Test
+    @DisplayName("Item 12: with no non-cookie parameter the SQLi arm sends nothing")
+    void sqliArmWithoutParameterSendsNothing() throws Exception {
+        Run run = execute("sql_injection_validation", request("GET", "/items", "", Map.of()),
+                Reply.of(200, "x"), always(200, "x"));
+        assertNull(run.submission(), describe(run));
+        assertEquals(0, run.sent().size(), describe(run));
+        assertNull(run.observation().sql_injection.parameter);
     }
 
     @Test

@@ -129,6 +129,23 @@ public class AnalysisModels {
         public DeserializationObservation deserialization;
         public OAuthObservation oauth;
         public SmugglingObservation smuggling;
+        public SqlInjectionObservation sql_injection;
+    }
+
+    /** sql_injection_validation: one parameter, the boolean pair and its reversed repeat [A, B, B, A]. */
+    public static class SqlInjectionObservation {
+        public String parameter;           // null = no non-cookie parameter
+        public String marker = "";
+        public String captured_response_body = "";
+        public List<SqlProbeObservation> probes = new ArrayList<>();
+    }
+
+    /** One boolean probe: status -1 = no response; length in bytes; body capped. */
+    public static class SqlProbeObservation {
+        public String payload = "";
+        public int status_code = -1;
+        public int length;
+        public String body = "";
     }
 
     /** http_request_smuggling_detection: the framing probe's answer; status -1 = no response. */
