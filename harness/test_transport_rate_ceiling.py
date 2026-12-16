@@ -12,7 +12,7 @@ The ceiling and the manifest are checked through the real investigate route
 config.yaml `runs` block: the run reaches runs.max_requests, its next send is
 budget_exhausted, and the manifest records stop_reason, the request_ceiling block
 and the throttle change made through /settings while the job ran. Negative
-control: without runs.max_requests the same run is unbounded and records no stop.
+control: with runs.max_requests null the same run is unbounded and records no stop.
 """
 from __future__ import annotations
 
@@ -229,6 +229,9 @@ class DefaultRunCeilingRouteTests(unittest.TestCase):
 
     def _run(self, runs: dict, *, change_throttle: bool) -> tuple[dict, dict]:
         self.server.config["runs"] = {**runs, "output_dir": self.fixture.tmp.name}
+        # The investigate route reads the typed config (item 10): set it from the same dict.
+        from harness.config_model import build_config
+        self.server.settings.runs = build_config({"runs": self.server.config["runs"]}).typed.runs
         response = self.client.post("/engagement/captured.example/investigate",
                                     json={"base_url": "http://captured.example/item"})
         self.assertEqual(response.status_code, 200, response.text)
@@ -270,7 +273,8 @@ class DefaultRunCeilingRouteTests(unittest.TestCase):
                           for c in throttle["changes"]], [("settings", 40.0, 0.0)])
 
     def test_negative_control_without_a_ceiling_the_run_is_unbounded(self):
-        runs = {k: v for k, v in self.shipped_runs.items() if k != "max_requests"}
+        # An omitted key takes config.yaml's value (item 10); None states "no ceiling".
+        runs = {**self.shipped_runs, "max_requests": None}
         result, manifest = self._run(runs, change_throttle=False)
         self.assertEqual(result["outcomes"], ["ok", "ok"])
         self.assertEqual(len(self.target.arrivals), 2)

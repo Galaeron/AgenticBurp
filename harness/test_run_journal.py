@@ -748,7 +748,7 @@ class JournalResumeServerTests(_durable.DurableJobCallerTests, unittest.TestCase
         from harness import events
         seen_events: list = []
         self.addCleanup(events.tap(seen_events.append))
-        self.server.config['runs']['journal'] = True
+        self.server.config['runs']['journal'] = self.server.settings.runs.journal = True
         self._interrupted_job(journal_root=self.PRIOR)
         self._units()
 

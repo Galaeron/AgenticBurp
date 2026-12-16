@@ -51,7 +51,8 @@ class _PlaneRouteFixture(unittest.TestCase):
         self.client.headers.update(fixture.auth)
         self.registry = SimpleNamespace(active_enabled=False)
         self.server.orchestrator.validator_registry = self.registry
-        self.server.orchestrator.config = {"runs": {"max_requests": 7}}
+        # The route reads the typed config (item 10): the run ceiling lives on settings.
+        self.server.orchestrator.settings.runs.max_requests = 7
         store.persist_retry_plan(_plan())
 
     # -- helpers ------------------------------------------------------------
@@ -100,17 +101,23 @@ class PlaneDispatchRouteTests(_PlaneRouteFixture):
 
         self.registry.active_enabled = True
         self.server.config["validators"] = {"allow_mutating_replay": True}
-        self.server.orchestrator.config = {"runs": {}}
+        self.server.orchestrator.settings.runs.max_requests = None   # no ceiling
         body = self._dispatch().json()
         self.assertEqual(body["policy"], {"active_enabled": True, "allow_mutating_replay": True})
         self.assertIsNone(body["request_budget"])
 
     def test_a_malformed_ceiling_fails_closed(self):
-        for runs in ([], "100", {"max_requests": "100"}, {"max_requests": True}, {"max_requests": -1}):
-            self.server.orchestrator.config = {"runs": runs}
-            reply = self._dispatch()
-            self.assertEqual(reply.status_code, 200, f"{runs!r}: {reply.text}")
-            self.assertEqual(reply.json()["request_budget"], 0, repr(runs))
+        # A wrongly typed ceiling never reaches the route: the strict config refuses
+        # it at startup (item 10), as the server refuses its own config.
+        from harness.config_model import ConfigError, build_config
+        for runs in ([], "100", {"max_requests": "100"}, {"max_requests": True}):
+            with self.assertRaises(ConfigError, msg=repr(runs)):
+                build_config({"runs": runs})
+        # A negative ceiling parses (an int) and refuses every send rather than lifting the limit.
+        self.server.orchestrator.settings.runs.max_requests = -1
+        reply = self._dispatch()
+        self.assertEqual(reply.status_code, 200, reply.text)
+        self.assertEqual(reply.json()["request_budget"], 0)
 
     def test_a_quoted_flag_is_parsed_strictly(self):
         self.registry.active_enabled = True
