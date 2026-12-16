@@ -346,7 +346,8 @@ class ChainLegsMixin:
                                         + (f" -- {res.summary}" if res.summary else "")),
                         ledger_data={"validator": validator_name, "status": res.status,
                                      "confirmed": True, "confidence": res.confidence,
-                                     "evidence": (res.evidence or "")[:1000]})
+                                     "evidence": (res.evidence or "")[:1000]},
+                        run_id=_run_id(args.run_context))
                     if ok:
                         confirmation_gate.confirm_finding(
                             finding, {**proof_dict, "case_id": case.case_id}, leg=validator_name)
@@ -370,7 +371,7 @@ class ChainLegsMixin:
                                   "response": (res.evidence or res.summary or "")[:1000]},
                             provenance=evidence_ledger.Provenance.capture(
                                 config=getattr(self, "config", {})),
-                            case_ref=case.case_id)
+                            case_ref=case.case_id, run_id=_run_id(args.run_context))
                     else:
                         log.debug("RB-4: engagement-path proof persistence failed for "
                                  "%s leg on %s: %s", validator_name, exchange.url, reason)

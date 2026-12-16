@@ -592,13 +592,14 @@ def reset_default_ledger(max_events: int = DEFAULT_MAX_EVENTS) -> EvidenceLedger
 
 def emit(event_type, finding_ref: str, summary: str, *, data: dict | None = None,
           provenance: Provenance | None = None, case_ref: str = "",
-          ledger: "EvidenceLedger | None" = None) -> LedgerEvent | None:
+          ledger: "EvidenceLedger | None" = None, run_id: str = "") -> LedgerEvent | None:
     """Record one event onto `ledger` (default: the process-wide default
     ledger) AND best-effort persist it to store.py's ledger_events table.
 
     Returns None (recording nothing) when `finding_ref` is empty -- an event
     with no finding to attach to is not useful and would only pollute the
-    stream. This is the single seam every pipeline stage (agents, transport,
+    stream. `run_id` is the run the event belongs to ("" outside one), named by
+    the caller. This is the single seam every pipeline stage (agents, transport,
     confirmation, the suppression gate) calls through; it is read/record-only
     and never influences the caller's own decision.
     """
@@ -625,7 +626,7 @@ def emit(event_type, finding_ref: str, summary: str, *, data: dict | None = None
     from harness import events
     return events.emit("evidence_ledger", f"evidence.{getattr(event_type, 'value', event_type)}",
                        {"finding_ref": finding_ref, "case_ref": case_ref, "summary": summary,
-                        "data": payload}, sink=sink)
+                        "data": payload}, sink=sink, run_id=run_id)
 
 
 def _persist_event(ev: "LedgerEvent", led: "EvidenceLedger", finding_ref: str) -> None:

@@ -413,7 +413,7 @@ class DetectMixin(DetectStepsMixin):
             # a UI can render it in real time. Never fails into the analysis.
             activity_feed.publish("dispatch", f"{exchange.method} {exchange.url}: dispatching {len(dispatch)} agent(s)",
                                   detail={"agents": dispatch, "reason": reason, "url": exchange.url,
-                                          "method": exchange.method})
+                                          "method": exchange.method}, run_id=run_context.run_id)
 
             # Get prior context (findings from same host)
             prior_context = prior_context_snapshot
@@ -605,7 +605,7 @@ class DetectMixin(DetectStepsMixin):
         _live_markers = await self.get_run_derived_live_markers()
         confirmation_gate.apply_confirmation_suppression(
             reports, validation_reports, live_verified_markers=_live_markers,
-            config=getattr(self, "config", {}))
+            config=getattr(self, "config", {}), run_id=run_context.run_id)
 
         # Category-attribution reliability (Phase 3.5): a confirmed finding's
         # class is authoritative from the leg that proved it (relabel over a wrong
@@ -929,7 +929,7 @@ class DetectMixin(DetectStepsMixin):
             f"{len(validation_reports)} validation(s)",
             detail={"url": exchange.url, "findings": len(all_findings),
                     "agents": [r.agent for r in reports],
-                    "top": top.vulnerability_class if top else None})
+                    "top": top.vulnerability_class if top else None}, run_id=run_context.run_id)
 
         # Cache the result if this was a normal analysis
         if (not bypass_cache and not force_agents and not cache_hit and not response.degraded
@@ -978,7 +978,7 @@ class DetectMixin(DetectStepsMixin):
                     },
                     provenance=evidence_ledger.Provenance.capture(
                         config=self.config, model=self.coordinator_model),
-                    case_ref=run_context.run_id,
+                    case_ref=run_context.run_id, run_id=run_context.run_id,
                 )
             except Exception as e:  # boundary: best-effort: must never sink a run
                 log.debug("ER-2: run-summary emit failed: %s", e)

@@ -23,6 +23,7 @@ import java.util.regex.Pattern;
 import static com.harness.llm.FakeMontoya.csrfChangeShown;
 import static com.harness.llm.FakeMontoya.csrfObs;
 import static com.harness.llm.FakeMontoya.execute;
+import static com.harness.llm.FakeMontoya.maChange;
 import static com.harness.llm.FakeMontoya.headerOf;
 import static com.harness.llm.FakeMontoya.headers;
 import static com.harness.llm.FakeMontoya.jwtObservation;
@@ -367,7 +368,7 @@ final class ValidationExecutorResidualsTest {
         Map<String, String> roles = new java.util.concurrent.ConcurrentHashMap<>(Map.of("43", "user"));
         Run run = execute("api_security_validation", createUser(),
                 new Reply(201, "{\"id\":43,\"name\":\"sample\"}", Map.of("Location", "/users/43")), usersServer(roles, true));
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary + " | " + run.submission().evidence);
+        assertTrue(maChange(run), describe(run));
         assertEquals("GET /users/43; POST /users; GET /users/44; ", describe(run),
                 "read the captured object, write, read the created object");
     }
@@ -378,7 +379,7 @@ final class ValidationExecutorResidualsTest {
         Map<String, String> roles = new java.util.concurrent.ConcurrentHashMap<>(Map.of("43", "user"));
         Run run = execute("api_security_validation", createUser(),
                 new Reply(201, "{\"id\":43,\"name\":\"sample\"}", Map.of("Location", "/users/43")), usersServer(roles, false));
-        assertFalse(run.confirmed(), "allowlisted: " + run.status() + " " + run.submission().summary);
+        assertFalse(maChange(run), "allowlisted: " + describe(run));
         assertEquals("user", roles.get("44"));
     }
 
@@ -388,7 +389,7 @@ final class ValidationExecutorResidualsTest {
         Map<String, String> roles = new java.util.concurrent.ConcurrentHashMap<>(Map.of("43", "admin"));
         Run run = execute("api_security_validation", createUser(),
                 new Reply(201, "{\"id\":43,\"name\":\"sample\"}", Map.of("Location", "/users/43")), usersServer(roles, true));
-        assertFalse(run.confirmed(), "already admin: " + run.status() + " " + run.submission().summary);
+        assertFalse(maChange(run), "already admin: " + describe(run));
     }
 
     @Test
@@ -398,7 +399,7 @@ final class ValidationExecutorResidualsTest {
         Run run = execute("api_security_validation", createUser(),
                 new Reply(201, "{\"name\":\"sample\"}", Map.of("Location", "https://other.example/users/43")),
                 usersServer(roles, true));
-        assertFalse(run.confirmed(), "cross-origin: " + run.status() + " " + run.submission().summary);
+        assertFalse(maChange(run), "cross-origin: " + describe(run));
         assertTrue(run.sent().stream().noneMatch(r -> r.path().equals("/users/43")), "sent " + describe(run));
     }
 

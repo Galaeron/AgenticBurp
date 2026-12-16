@@ -228,6 +228,75 @@ class XssObservation(BaseModel):
     probes: list[XssProbeObservation] = Field(default_factory=list, max_length=400)
 
 
+class RateLimitSendObservation(BaseModel):
+    """One send of the captured request. status_code -1 = no response; `body` is
+    the response body's first 16384 characters (Python looks for throttle wording)."""
+    status_code: int = -1
+    retry_after_present: bool = False
+    body: str = Field(default="", max_length=16384)
+
+
+class RateLimitObservation(BaseModel):
+    """bounded_rate_limit_probe: the captured request replayed `burst` times
+    back-to-back (Burp's MAX_BURST), every send in order."""
+    burst: int = Field(default=0, ge=0, le=100)
+    sends: list[RateLimitSendObservation] = Field(default_factory=list, max_length=100)
+
+
+class WebsocketObservation(BaseModel):
+    """websocket_cswsh_validation: whether the captured request is a WebSocket
+    handshake (Upgrade: websocket) and carries a Cookie / Authorization; the
+    handshake replayed once with the foreign Origin `probe_origin` (status_code
+    -1 = not sent or no response)."""
+    is_websocket_upgrade: bool = False
+    carries_credentials: bool = False
+    probe_origin: str = Field(default="", max_length=2048)
+    status_code: int = -1
+
+
+class MassAssignmentSendObservation(BaseModel):
+    """One api_security_validation send. status_code -1 = not sent or no
+    response; body capped at 65536 characters."""
+    sent: bool = False
+    status_code: int = -1
+    body: str = Field(default="", max_length=65536)
+
+
+class MassAssignmentObservation(BaseModel):
+    """api_security_validation (mass assignment): the captured write resent with
+    `"field_name": field_value_json` added to its JSON object body, with a read
+    of the resource before and after it. A create-style write (a POST whose
+    captured response named the object it created) reads the captured object
+    before and the probe's created object after (`read_targets` says which)."""
+    method: str = Field(default="", max_length=20)
+    body_is_json_object: bool = False
+    field_name: str = Field(default="", max_length=200)
+    field_value_json: str = Field(default="", max_length=200)
+    field_already_in_request: bool = False
+    captured_response_body: str = Field(default="", max_length=65536)
+    create_style: bool = False
+    read_targets: str = Field(default="", max_length=2048)
+    before: MassAssignmentSendObservation = Field(default_factory=MassAssignmentSendObservation)
+    write: MassAssignmentSendObservation = Field(default_factory=MassAssignmentSendObservation)
+    after: MassAssignmentSendObservation = Field(default_factory=MassAssignmentSendObservation)
+
+
+class RaceAttemptObservation(BaseModel):
+    """One concurrent replay: status_code -1 = no response; body capped at 16384."""
+    status_code: int = -1
+    body: str = Field(default="", max_length=16384)
+
+
+class RaceObservation(BaseModel):
+    """race_condition_validation: the captured request (its method, its body
+    capped at 16384, its captured response status) replayed concurrently, every
+    attempt."""
+    method: str = Field(default="", max_length=20)
+    request_body: str = Field(default="", max_length=16384)
+    original_status: Optional[int] = None
+    attempts: list[RaceAttemptObservation] = Field(default_factory=list, max_length=100)
+
+
 class PlaneObservationSubmission(BaseModel):
     """POST /test-plans/{plan_id}/observations: what one Burp-plane run of the
     plan observed. `dispatch_nonce`, `executor` and `source_exchange_hash` are
@@ -248,6 +317,10 @@ class PlaneObservationSubmission(BaseModel):
     cors: Optional[CorsObservation] = None
     jwt: Optional[JwtObservation] = None
     xss: Optional[XssObservation] = None
+    rate_limit: Optional[RateLimitObservation] = None
+    websocket: Optional[WebsocketObservation] = None
+    mass_assignment: Optional[MassAssignmentObservation] = None
+    race: Optional[RaceObservation] = None
 
 
 @dataclass(frozen=True)
@@ -635,6 +708,175 @@ def _judge_xss(obs: XssObservation, plan: dict, can_confirm: bool) -> PlaneVerdi
                                           f"{len(params)} parameter(s){note}.", f"params={', '.join(params)}")
 
 
+def _judge_rate_limit(obs: RateLimitObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    """rate_limit_validator's polarity (the hypothesis is a MISSING rate limit): a
+    throttle signal on any send means the endpoint IS limited (rejected); no
+    throttle across the burst is an observation only (supported at most, never
+    confirmed: a valid-request burst cannot establish a missing limit)."""
+    from harness.validators.rate_limit_validator import is_throttle_signal
+    sends = obs.sends
+    statuses = [s.status_code for s in sends]
+    for i, send in enumerate(sends, 1):
+        if send.status_code >= 0 and is_throttle_signal(send.status_code, send.retry_after_present, send.body):
+            return PlaneVerdict("rejected", 0.2, f"Rate limiting engaged after {i} of {len(sends)} request(s) "
+                                                 "-- the endpoint IS limited (429/503, Retry-After or throttle "
+                                                 "wording).", f"statuses={statuses}")
+    answered = [s for s in sends if s.status_code >= 0]
+    if len(answered) < 2:
+        return PlaneVerdict("inconclusive", 0.0, f"Only {len(answered)} of {len(sends)} burst request(s) got a "
+                                                 "response -- too few for any claim.", f"statuses={statuses}")
+    if len(answered) < len(sends):
+        return PlaneVerdict("inconclusive", 0.0, f"Rate-limit check incomplete: {len(sends) - len(answered)} of "
+                                                 f"{len(sends)} request(s) got no response; an unanswered request "
+                                                 "may itself have been throttled or dropped. Not a negative result.",
+                            f"statuses={statuses}")
+    return PlaneVerdict("supported", 0.3 if len(answered) >= 5 else 0.15,
+                        f"OBSERVATION (not confirmed): {len(answered)} back-to-back replays of the captured request "
+                        f"drew no 429/503, Retry-After or throttle wording. A {len(answered)}-request burst is weak evidence: it "
+                        "cannot establish a missing rate limit or lockout (that needs an invalid-credential burst "
+                        "against an explicit policy window).", f"statuses={statuses}")
+
+
+def _judge_websocket(obs: WebsocketObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    """websocket_validator's rule: a completed upgrade (101) for a spoofed Origin is
+    the CSWSH finding (0.85) whether or not the handshake carried credentials (the
+    summary says which); any other status is rejected (0.2); no response is not a
+    negative result."""
+    if not obs.is_websocket_upgrade:
+        return PlaneVerdict("invalid", 0.0, "This request is not a WebSocket handshake (no Upgrade: websocket) "
+                                            "-- websocket_cswsh_validation does not apply.", "")
+    evidence = f"Origin: {obs.probe_origin} -> status {obs.status_code}; credentials on the handshake: " \
+               f"{'yes' if obs.carries_credentials else 'no'}"
+    if obs.status_code < 0 or not obs.probe_origin.strip():
+        return PlaneVerdict("inconclusive", 0.0, "The foreign-Origin handshake replay got no response; not a "
+                                                 "negative result.", evidence)
+    if obs.status_code == 101:
+        auth = ("on a handshake that carried the captured Cookie/Authorization, so an attacker page can open an "
+                "authenticated socket as the victim (Cross-Site WebSocket Hijacking)" if obs.carries_credentials
+                else "but the captured handshake carried no Cookie/Authorization, so impact depends on whether the "
+                     "socket is authenticated by ambient credentials")
+        return PlaneVerdict("confirmed" if can_confirm else "supported", 0.85,
+                            f"The server completed the WebSocket upgrade (101) despite a spoofed Origin, {auth}.",
+                            evidence)
+    return PlaneVerdict("rejected", 0.2, f"The server did not upgrade the connection for a spoofed Origin (status "
+                                         f"{obs.status_code}) -- consistent with Origin validation, though another "
+                                         "handshake requirement may also be the reason.", evidence)
+
+
+def _json_or_none(text: str):
+    import json
+    try:
+        return json.loads(text)
+    except (ValueError, TypeError):
+        return None
+
+
+def _judge_mass_assignment(obs: MassAssignmentObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    """api_security_validator's mass-assignment rule over the posted reads: only a
+    controlled change (a 2xx read before the write without the value, an accepted
+    write, a 2xx read after it with the value) is the finding; a stored value with
+    no clean baseline, an echo or a value already set is a candidate
+    (inconclusive); an accepted write whose read-back got no response is
+    incomplete; anything else is no evidence (rejected 0.2). Java's extra guard
+    stays: the captured response already carrying the value counts as "already
+    set". Values compare as parsed JSON, type included (1 is not true)."""
+    from harness.validators.api_security_validator import field_values
+    method = obs.method.upper()
+    if method not in ("POST", "PUT", "PATCH"):
+        return PlaneVerdict("invalid", 0.0, "api_security_validation's mass-assignment probe only applies to "
+                                            f"create/update requests (POST/PUT/PATCH); this request is {method}.", "")
+    if not obs.body_is_json_object:
+        return PlaneVerdict("invalid", 0.0, "Request body is not a JSON object ({...}) -- the mass-assignment "
+                                            "probe requires an object-shaped body to inject a field into.", "")
+    field = obs.field_name
+    if obs.field_already_in_request:
+        return PlaneVerdict("invalid", 0.0, f"The field {field!r} was already present in the original request body "
+                                            "-- not a useful probe for blind mass assignment.", "")
+    value = _json_or_none(obs.field_value_json)
+    if not field or value is None:
+        return PlaneVerdict("invalid", 0.0, "The posted probe names no field or no JSON value.", "")
+
+    def holds(body: str) -> bool:
+        return any(type(v) is type(value) and v == value for v in field_values(_json_or_none(body), field))
+
+    def ok(send: MassAssignmentSendObservation) -> bool:
+        return 200 <= send.status_code < 300
+
+    before, write, after = obs.before, obs.write, obs.after
+    shown = f"{field}={obs.field_value_json}"
+    evidence = (f"read before status={before.status_code} | write status={write.status_code} | read after "
+                f"status={after.status_code}" + (f" | {obs.read_targets}" if obs.read_targets else ""))
+    if write.status_code < 0:
+        return PlaneVerdict("inconclusive", 0.0, "No response was received for the mass-assignment probe request.",
+                            evidence)
+    already = (ok(before) and holds(before.body)) or holds(obs.captured_response_body)
+    stored = ok(after) and holds(after.body)
+    baseline = ok(before) and _json_or_none(before.body) is not None   # a readable JSON baseline
+    candidate = "Candidate only, not confirmed: "
+    if stored and baseline and not already:
+        return PlaneVerdict("confirmed" if can_confirm else "supported", 0.75,
+                            f"An unexpected field ({shown}), absent from a baseline read, was sent in an accepted "
+                            f"write (status {write.status_code}), and an independent read-back shows the submitted "
+                            "value -- the endpoint binds request-body fields it does not expect into the stored "
+                            "object, without an allowlist of settable fields.", evidence)
+    if stored:
+        why = "the value was already set before the write" if already else "no JSON baseline could be read"
+        return PlaneVerdict("inconclusive", 0.0, f"{candidate}the read-back shows {shown} after an accepted write, "
+                                                 f"but {why}, so no controlled change was shown.", evidence)
+    if holds(write.body):
+        return PlaneVerdict("inconclusive", 0.0, f"{candidate}the write's response (status {write.status_code}) "
+                                                 f"echoed {shown}, but no independent read-back showed it stored -- "
+                                                 "an echo alone is not mass assignment (a validation error naming "
+                                                 "the field echoes it too).", evidence)
+    if already:
+        return PlaneVerdict("inconclusive", 0.0, f"{candidate}{shown} was already set before the write, and the "
+                                                 "write did not show the field being bound.", evidence)
+    if ok(write) and after.sent and after.status_code < 0:
+        return PlaneVerdict("inconclusive", 0.0, f"The write was accepted (status {write.status_code}) but its "
+                                                 f"read-back got no response, so whether {field} was stored is "
+                                                 "unknown; not a negative result.", evidence)
+    return PlaneVerdict("rejected", 0.2, f"Unexpected field {shown} not reflected back (status {write.status_code}) "
+                                         "and not seen persisted -- no evidence of mass assignment from this probe.",
+                        evidence)
+
+
+def _judge_race(obs: RaceObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    """race_condition_validator's generic burst rule: GET and session/token-issuing
+    requests do not apply; two or more clean successes are a LEAD only (repeated
+    success does not show a one-time limit was exceeded, and the plane has no state
+    read-back): supported 0.3 at most, never confirmed; fewer is no evidence."""
+    from types import SimpleNamespace
+    from harness.validators.race_condition_validator import is_session_issuing, looks_clean
+    method = obs.method.upper()
+    if method == "GET":
+        return PlaneVerdict("invalid", 0.0, "GET requests are (should be) idempotent -- no check-then-act state "
+                                            "change to race.", "")
+    if is_session_issuing(SimpleNamespace(url=plan.get("url") or "", request_body=obs.request_body)):
+        return PlaneVerdict("invalid", 0.0, "Not applicable: this endpoint issues a session or token; repeated "
+                                            "concurrent logins/token grants are expected to succeed.", "")
+    answered = [a for a in obs.attempts if a.status_code >= 0]
+    counts: dict[int, int] = {}
+    for a in answered:
+        counts[a.status_code] = counts.get(a.status_code, 0) + 1
+    evidence = f"Status code distribution across the burst of {len(obs.attempts)}: {counts}"
+    if len(answered) < 2:
+        return PlaneVerdict("inconclusive", 0.0, f"Only {len(answered)}/{len(obs.attempts)} burst requests got a "
+                                                 "response -- too few to draw a conclusion.", evidence)
+    clean = sum(1 for a in answered if looks_clean(a.status_code, a.body, obs.original_status))
+    if clean >= 2:
+        return PlaneVerdict("supported", 0.3, f"Lead, not confirmed (no state read-back): {clean} of {len(answered)} "
+                                              "concurrent requests came back looking like a clean success (status "
+                                              "matching the original, no rejection wording). Repeated success does "
+                                              "not show a one-time limit was exceeded: read back the operation's "
+                                              "effect (balance, use count, stock) to confirm.", evidence)
+    if len(answered) < len(obs.attempts):
+        return PlaneVerdict("inconclusive", 0.0, f"Race burst incomplete: {len(obs.attempts) - len(answered)} of "
+                                                 f"{len(obs.attempts)} send(s) got no response; not a negative "
+                                                 "result.", evidence)
+    return PlaneVerdict("rejected", 0.2, f"{clean} of {len(answered)} concurrent requests looked like clean "
+                                         "successes -- no evidence of a race condition from this burst.", evidence)
+
+
 # capability -> (body field, judge(observation, plan row, can_confirm)).
 _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "csp_clickjacking_validation": ("csp_clickjacking", _judge_csp),
@@ -650,6 +892,10 @@ _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "cors_misconfiguration_detection": ("cors", _judge_cors),
     "jwt_validation": ("jwt", _judge_jwt),
     "reflection_context_validation": ("xss", _judge_xss),
+    "bounded_rate_limit_probe": ("rate_limit", _judge_rate_limit),
+    "websocket_cswsh_validation": ("websocket", _judge_websocket),
+    "api_security_validation": ("mass_assignment", _judge_mass_assignment),
+    "race_condition_validation": ("race", _judge_race),
 }
 
 # The body field each migrated capability posts (and the Java arm fills).

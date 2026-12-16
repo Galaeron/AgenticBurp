@@ -182,7 +182,8 @@ class ChangeLog:
                 log.error(msg)
                 try:
                     from harness import activity_feed
-                    activity_feed.publish("note", msg, level="error", change=entry)
+                    activity_feed.publish("note", msg, level="error", change=entry,
+                                          run_id=self.run_id)
                 except Exception:  # boundary: handoff bookkeeping; never decides a result
                     pass
         if changed:

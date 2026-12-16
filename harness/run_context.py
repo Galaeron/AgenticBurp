@@ -422,7 +422,7 @@ class TargetTransport:
                     evidence_ledger.EventType.EXECUTION if executed
                     else evidence_ledger.EventType.AUTHORIZATION_DECISION,
                     finding_ref or case_ref, f"{outcome}: {url}"[:500], data=data,
-                    provenance=prov, case_ref=case_ref)
+                    provenance=prov, case_ref=case_ref, run_id=self.ctx.run_id)
             except Exception:  # boundary: evidence-ledger bookkeeping; never changes the send
                 pass
         return artifact
@@ -503,7 +503,8 @@ class TargetTransport:
                 evidence_ledger.emit(
                     evidence_ledger.EventType.PLANNED_ACTION, finding_ref,
                     f"{method} {url}"[:500], data={"request": f"{method} {url}", "capability": capability},
-                    provenance=evidence_ledger.Provenance.capture(config=ctx.config), case_ref=case_ref)
+                    provenance=evidence_ledger.Provenance.capture(config=ctx.config), case_ref=case_ref,
+                    run_id=ctx.run_id)
             except Exception:  # boundary: evidence-ledger bookkeeping; never changes the send
                 pass
 
@@ -728,7 +729,7 @@ class TargetTransport:
                                          session_id=session.session_id, **detail)
         events.emit("run_context", f"session.{kind}",
                     {"session": session.name, "session_id": session.session_id, **detail},
-                    sink=sink)
+                    run_id=self.ctx.run_id, sink=sink)
 
     def _probe_for(self, session: ManagedSession, url: str) -> "HealthProbe | None":
         """The session's registered probe, else the one `transport.session_probe.path`
@@ -1129,6 +1130,7 @@ class RunContext:
                     excluded_exceptions=BREAKER_EXCLUDED_ERRORS,
                     enabled=True,
                 ),
+                run_id=self.run_id,
             )
         if self.fail_open_counters is None:
             self.fail_open_counters = {"count": 0, "by_reason": {}}

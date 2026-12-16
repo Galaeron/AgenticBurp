@@ -17,17 +17,15 @@ import com.harness.llm.logic.OAuthFlowLogic;
 import com.harness.llm.logic.RequestSmugglingLogic;
 import com.harness.llm.logic.SqlInjectionLogic;
 import com.harness.llm.logic.SubdomainTakeoverLogic;
-import com.harness.llm.logic.WebsocketCswshLogic;
 import com.harness.llm.logic.ExchangeFingerprint;
 import com.harness.llm.logic.FileUploadLogic;
 import com.harness.llm.logic.IdentityCandidateResolver;
 import com.harness.llm.logic.IdentityCompareLogic;
 import com.harness.llm.logic.IdentityLabelResolver;
 import com.harness.llm.logic.JwtProbes;
-import com.harness.llm.logic.MassAssignmentLogic;
+import com.harness.llm.logic.MassAssignmentProbe;
 import com.harness.llm.logic.PlanePolicy;
 import com.harness.llm.logic.PoolCandidateResolver;
-import com.harness.llm.logic.RaceConditionLogic;
 import com.harness.llm.logic.SessionLifecycleLogic;
 import com.harness.llm.logic.SsrfCallbackLogic;
 import com.harness.llm.logic.UrlIdentifierDiff;
@@ -54,6 +52,13 @@ import com.harness.llm.model.AnalysisModels.InfoDisclosureObservation;
 import com.harness.llm.model.AnalysisModels.ObservationSubmission;
 import com.harness.llm.model.AnalysisModels.ObservationVerdict;
 import com.harness.llm.model.AnalysisModels.CorsObservation;
+import com.harness.llm.model.AnalysisModels.RateLimitObservation;
+import com.harness.llm.model.AnalysisModels.RateLimitSendObservation;
+import com.harness.llm.model.AnalysisModels.WebsocketObservation;
+import com.harness.llm.model.AnalysisModels.MassAssignmentObservation;
+import com.harness.llm.model.AnalysisModels.MassAssignmentSendObservation;
+import com.harness.llm.model.AnalysisModels.RaceObservation;
+import com.harness.llm.model.AnalysisModels.RaceAttemptObservation;
 import com.harness.llm.model.AnalysisModels.JwtObservation;
 import com.harness.llm.model.AnalysisModels.JwtSendObservation;
 
@@ -252,16 +257,30 @@ public final class ValidationExecutor {
         observe(plan, source, obs);
     }
 
+    // ---------------------------------------------------------------
+    // bounded_rate_limit_probe -- replays the captured request MAX_BURST
+    // times and posts every send. The harness judges (item 12): throttling
+    // seen means the endpoint IS limited; none is weak evidence only.
+    // ---------------------------------------------------------------
+    private static final int RATE_LIMIT_BODY_CAP = 16384;
+
     private void rateLimit(TestPlan plan, HttpRequestResponse source) {
-        long start=System.nanoTime(); int throttled=0; List<Integer> statuses=new ArrayList<>();
-        for(int i=0;i<MAX_BURST;i++) {
-            var rr=send(plan, source.request());
-            int code=rr.response()==null?0:rr.response().statusCode(); statuses.add(code);
-            if(code==429 || code==503) throttled++;
+        RateLimitObservation o = new RateLimitObservation();
+        o.burst = MAX_BURST;
+        for (int i = 0; i < MAX_BURST; i++) {
+            var resp = send(plan, source.request()).response();
+            RateLimitSendObservation s = new RateLimitSendObservation();
+            if (resp != null) {
+                s.status_code = resp.statusCode();
+                s.retry_after_present = resp.hasHeader("Retry-After");
+                String body = resp.bodyToString();
+                s.body = body == null ? "" : body.substring(0, Math.min(body.length(), RATE_LIMIT_BODY_CAP));
+            }
+            o.sends.add(s);
         }
-        double sec=(System.nanoTime()-start)/1_000_000_000.0;
-        if(throttled>0) statusFor(plan,source,"supported",0.82,false,"The bounded probe triggered throttling on "+throttled+"/"+MAX_BURST+" requests.","statuses="+statuses+", duration="+String.format(Locale.ROOT,"%.2fs",sec));
-        else statusFor(plan,source,"inconclusive",0.55,false,"No throttling response was observed in the bounded probe.","Absence of throttling in five requests is not proof of a rate-limit vulnerability.");
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.rate_limit = o;
+        observe(plan, source, obs);
     }
 
     /**
@@ -976,7 +995,7 @@ public final class ValidationExecutor {
     // implements the api_security agent's own suggested_test: resend a
     // create/update request with an extra unrequested field ("role":
     // "admin") added to the JSON body, then read the resource back to
-    // see whether the field was stored. See MassAssignmentLogic.
+    // see whether the field was stored. See MassAssignmentProbe.
     // ---------------------------------------------------------------
     private static final String MASS_ASSIGNMENT_FIELD_NAME = "role";
     private static final String MASS_ASSIGNMENT_FIELD_VALUE_JSON = "\"admin\"";
@@ -984,19 +1003,19 @@ public final class ValidationExecutor {
     private void apiSecurityMassAssignment(TestPlan plan, HttpRequestResponse source) {
         HttpRequest req = source.request();
         String method = req.method();
-        if (!"POST".equalsIgnoreCase(method) && !"PUT".equalsIgnoreCase(method) && !"PATCH".equalsIgnoreCase(method)) {
-            statusFor(plan, source, "invalid", 0, false,
-                    "api_security_validation's mass-assignment probe only applies to create/update requests "
-                            + "(POST/PUT/PATCH); this request is " + method + ".", "");
-            return;
-        }
+        MassAssignmentObservation o = new MassAssignmentObservation();
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.mass_assignment = o;
+        o.method = method;
+        o.field_name = MASS_ASSIGNMENT_FIELD_NAME;
+        o.field_value_json = MASS_ASSIGNMENT_FIELD_VALUE_JSON;
         String originalBody = req.bodyToString();
-        boolean fieldAlreadyPresent = originalBody != null && originalBody.contains("\"" + MASS_ASSIGNMENT_FIELD_NAME + "\"");
-        String mutatedBody = MassAssignmentLogic.injectField(originalBody, MASS_ASSIGNMENT_FIELD_NAME, MASS_ASSIGNMENT_FIELD_VALUE_JSON);
-        if (mutatedBody == null) {
-            statusFor(plan, source, "invalid", 0, false,
-                    "Request body is not a JSON object ({...}) -- api_security_validation's mass-assignment "
-                            + "probe requires an object-shaped body to inject a field into.", "");
+        o.field_already_in_request = originalBody != null && originalBody.contains("\"" + MASS_ASSIGNMENT_FIELD_NAME + "\"");
+        String mutatedBody = MassAssignmentProbe.injectField(originalBody, MASS_ASSIGNMENT_FIELD_NAME, MASS_ASSIGNMENT_FIELD_VALUE_JSON);
+        o.body_is_json_object = mutatedBody != null;
+        boolean writeMethod = "POST".equalsIgnoreCase(method) || "PUT".equalsIgnoreCase(method) || "PATCH".equalsIgnoreCase(method);
+        if (!writeMethod || mutatedBody == null || o.field_already_in_request) {
+            observe(plan, source, obs);   // not applicable: nothing is sent
             return;
         }
         // Persistence evidence: read the resource before and after the write.
@@ -1009,8 +1028,8 @@ public final class ValidationExecutor {
         String writePath = pathOnly(req.path());
         String capturedObject = null;
         if ("POST".equalsIgnoreCase(method) && source.response() != null
-                && MassAssignmentLogic.isSuccess(source.response().statusCode())) {
-            capturedObject = sameOriginPath(req.url(), MassAssignmentLogic.createdObjectReference(
+                && MassAssignmentProbe.isSuccess(source.response().statusCode())) {
+            capturedObject = sameOriginPath(req.url(), MassAssignmentProbe.createdObjectReference(
                     writePath, source.response().headerValue("Location"), source.response().bodyToString()));
             if (capturedObject != null && pathOnly(capturedObject).equals(writePath)) capturedObject = null;
         }
@@ -1018,19 +1037,23 @@ public final class ValidationExecutor {
         boolean createStyle = false;
         if (capturedObject != null) {
             before = send(plan, readRequest(req, capturedObject));
-            createStyle = MassAssignmentLogic.isSuccess(status(before));
+            createStyle = MassAssignmentProbe.isSuccess(status(before));
         }
         if (!createStyle) before = send(plan, readRequest(req, req.path()));
         var rr = send(plan, req.withBody(mutatedBody));
         var resp = rr.response();
+        o.captured_response_body = maBody(source.response() == null ? null : source.response().bodyToString());
+        o.create_style = createStyle;
+        o.before = maSend(before);
+        o.write = maSend(rr);
         if (resp == null) {
-            statusFor(plan, source, "inconclusive", 0, false, "No response was received for the mass-assignment probe request.", "");
+            observe(plan, source, obs);
             return;
         }
         String afterPath = null;
-        if (MassAssignmentLogic.isSuccess(resp.statusCode())) {
+        if (MassAssignmentProbe.isSuccess(resp.statusCode())) {
             afterPath = createStyle
-                    ? sameOriginPath(req.url(), MassAssignmentLogic.createdObjectReference(
+                    ? sameOriginPath(req.url(), MassAssignmentProbe.createdObjectReference(
                             writePath, resp.headerValue("Location"), resp.bodyToString()))
                     : req.path();
         }
@@ -1040,12 +1063,25 @@ public final class ValidationExecutor {
                         + (afterPath == null ? "not sent (the probe's response named no same-origin object)"
                                              : "GET " + afterPath + " (object the probe created)")
                 : "read before/after GET " + req.path();
-        String baselineResponseBody = source.response() == null ? null : source.response().bodyToString();
-        MassAssignmentLogic.Evidence ev = MassAssignmentLogic.evaluate(
-                MASS_ASSIGNMENT_FIELD_NAME, MASS_ASSIGNMENT_FIELD_VALUE_JSON, fieldAlreadyPresent,
-                baselineResponseBody, resp.statusCode(), resp.bodyToString(),
-                status(before), responseBody(before), status(after), responseBody(after), readTargets);
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        o.read_targets = readTargets;
+        o.after = maSend(after);
+        observe(plan, source, obs);
+    }
+
+    private static final int MASS_ASSIGNMENT_BODY_LIMIT = 65536;
+
+    private static String maBody(String body) {
+        if (body == null) return "";
+        return body.length() <= MASS_ASSIGNMENT_BODY_LIMIT ? body : body.substring(0, MASS_ASSIGNMENT_BODY_LIMIT);
+    }
+
+    /** One mass-assignment send as posted; null = not sent. */
+    private static MassAssignmentSendObservation maSend(HttpRequestResponse rr) {
+        MassAssignmentSendObservation s = new MassAssignmentSendObservation();
+        s.sent = rr != null;
+        s.status_code = status(rr);
+        s.body = rr == null || rr.response() == null ? "" : maBody(rr.response().bodyToString());
+        return s;
     }
 
     // ===============================================================
@@ -1306,29 +1342,26 @@ public final class ValidationExecutor {
     }
 
     // websocket_cswsh_validation -- replay a WebSocket handshake with a foreign
-    // Origin; a completed handshake (101) on an authenticated connection is
-    // Cross-Site WebSocket Hijacking. See WebsocketCswshLogic.
+    // Origin and post its status. The harness judges (item 12).
     private static final String WS_FOREIGN_ORIGIN = "https://evil-harness-probe.example";
 
     private void websocketCswsh(TestPlan plan, HttpRequestResponse source) {
         HttpRequest req = source.request();
         String upgrade = reqHeader(req, "Upgrade");
-        boolean isWs = upgrade != null && upgrade.toLowerCase(Locale.ROOT).contains("websocket");
-        if (!isWs) {
-            WebsocketCswshLogic.Evidence ev = WebsocketCswshLogic.evaluate(false, false, -1);
-            statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
-            return;
+        WebsocketObservation o = new WebsocketObservation();
+        o.is_websocket_upgrade = upgrade != null && upgrade.toLowerCase(Locale.ROOT).contains("websocket");
+        o.carries_credentials = reqHeader(req, "Authorization") != null || reqHeader(req, "Cookie") != null;
+        o.probe_origin = WS_FOREIGN_ORIGIN;
+        if (o.is_websocket_upgrade) {
+            try {
+                o.status_code = status(send(plan, req.withUpdatedHeader("Origin", WS_FOREIGN_ORIGIN)));
+            } catch (Exception e) {
+                o.status_code = -1;
+            }
         }
-        boolean carriesAuth = reqHeader(req, "Authorization") != null || reqHeader(req, "Cookie") != null;
-        int st;
-        try {
-            var rr = send(plan, req.withUpdatedHeader("Origin", WS_FOREIGN_ORIGIN));
-            st = status(rr);
-        } catch (Exception e) {
-            st = -1;
-        }
-        WebsocketCswshLogic.Evidence ev = WebsocketCswshLogic.evaluate(true, carriesAuth, st);
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.websocket = o;
+        observe(plan, source, obs);
     }
 
     // ---------------------------------------------------------------
@@ -1792,41 +1825,52 @@ public final class ValidationExecutor {
     // worker thread signals "ready" and then blocks on "go", so none of
     // them fires until all of them are lined up to fire together,
     // rather than however the JVM happens to schedule a simple loop.
-    // See RaceConditionLogic for how the resulting status codes are
-    // interpreted.
+    // Every attempt is posted; the harness judges them (item 12):
+    // repeated success is a lead only, never a confirmation.
     // ---------------------------------------------------------------
+    private static final int RACE_BODY_LIMIT = 16384;
+
+    private static String capText(String text, int limit) {
+        if (text == null) return "";
+        return text.length() <= limit ? text : text.substring(0, limit);
+    }
+
+    private static RaceAttemptObservation raceAttempt(HttpRequestResponse rr) {
+        RaceAttemptObservation a = new RaceAttemptObservation();
+        a.status_code = status(rr);
+        a.body = rr == null || rr.response() == null ? "" : capText(rr.response().bodyToString(), RACE_BODY_LIMIT);
+        return a;
+    }
+
     private void raceConditionBurst(TestPlan plan, HttpRequestResponse source) {
         HttpRequest req = source.request();
         int n = MAX_BURST;
         ExecutorService pool = Executors.newFixedThreadPool(n);
         CountDownLatch ready = new CountDownLatch(n);
         CountDownLatch go = new CountDownLatch(1);
-        List<Future<Integer>> futures = new ArrayList<>();
+        List<Future<RaceAttemptObservation>> futures = new ArrayList<>();
         try {
             for (int i = 0; i < n; i++) {
                 futures.add(pool.submit(() -> {
                     ready.countDown();
                     try { go.await(); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
-                    var rr = send(plan, req);
-                    return rr.response() == null ? 0 : (int) rr.response().statusCode();
+                    return raceAttempt(send(plan, req));
                 }));
             }
             try { ready.await(2, TimeUnit.SECONDS); } catch (InterruptedException ignored) {}
             go.countDown();
 
-            List<RaceConditionLogic.AttemptResult> results = new ArrayList<>();
-            for (Future<Integer> f : futures) {
-                try { results.add(new RaceConditionLogic.AttemptResult(f.get(30, TimeUnit.SECONDS))); }
-                catch (Exception e) { results.add(new RaceConditionLogic.AttemptResult(0)); }
+            RaceObservation o = new RaceObservation();
+            o.method = req.method();
+            o.request_body = capText(req.bodyToString(), RACE_BODY_LIMIT);
+            o.original_status = source.response() == null ? null : (int) source.response().statusCode();
+            for (Future<RaceAttemptObservation> f : futures) {
+                try { o.attempts.add(f.get(30, TimeUnit.SECONDS)); }
+                catch (Exception e) { o.attempts.add(new RaceAttemptObservation()); }
             }
-
-            RaceConditionLogic.Evidence ev = RaceConditionLogic.evaluate(results);
-            String status = switch (ev.verdict()) {
-                case CONFIRMED -> "confirmed";
-                case SUPPORTED -> "supported";
-                case REJECTED -> "rejected";
-            };
-            statusFor(plan, source, status, ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+            ObservationSubmission obs = new ObservationSubmission();
+            obs.race = o;
+            observe(plan, source, obs);
         } finally {
             pool.shutdownNow();
         }

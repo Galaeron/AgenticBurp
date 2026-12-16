@@ -85,10 +85,10 @@ class ChainDiscoveryMixin:
         # instrumentation: it runs either way and asks Ollama, never the target.
         # The report rides in the instrumentation block.
         from harness.instrumentation import ollama_models
-        from harness.ollama_client import (context_truncated_count, context_window_error,
-                                           run_context_preflight)
+        from harness.ollama_client import context_truncated_count, context_window_error, run_context_preflight
         disc._truncated_before = context_truncated_count(self.ollama)
-        disc._instr.context_preflight = await run_context_preflight(self.ollama, ollama_models(self))
+        disc._instr.context_preflight = await run_context_preflight(
+            self.ollama, ollama_models(self), run_id=getattr(_instr_run, "run_id", "") or "")
         disc._instr.phases.begin("discovery")
 
         # E7: with a journal on the run, each finished unit is written as it completes, and

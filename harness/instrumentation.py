@@ -54,10 +54,12 @@ class PhaseRecorder:
     Each finished phase is announced on the activity feed ("phase X finished in Ns")."""
 
     def __init__(self, *, requests=None, model_calls=None, announce=True, clock=time.monotonic,
-                 on_event=None):
+                 on_event=None, run_id=""):
         # HU-5: on_event(event, name) with event "begin", "end" or "abort" (the
         # phase was left by an exception, e.g. a cancellation). Observation only.
+        # run_id: the run whose phases these are; every phase event names it.
         self._on_event = on_event
+        self._run_id = run_id
         self._requests = requests
         self._model_calls = model_calls
         self._announce = announce
@@ -115,7 +117,7 @@ class PhaseRecorder:
             payload["elapsed_s"] = round(elapsed, 3)
         try:
             from harness import events
-            events.emit("instrumentation", f"phase.{event}", payload,
+            events.emit("instrumentation", f"phase.{event}", payload, run_id=self._run_id,
                         sink=lambda _ev: self._deliver(event, name, extra, elapsed))
         except Exception:  # boundary: bookkeeping never sinks the run
             log.debug("phase event failed", exc_info=True)
@@ -130,7 +132,7 @@ class PhaseRecorder:
             try:
                 from harness import activity_feed
                 activity_feed.publish("note", f"phase {name} finished in {elapsed:.1f}s",
-                                      phase=name, elapsed_s=round(elapsed, 3))
+                                      phase=name, elapsed_s=round(elapsed, 3), run_id=self._run_id)
             except Exception:  # boundary: the feed is observability; it never sinks the run
                 log.debug("phase announcement failed", exc_info=True)
 
@@ -264,7 +266,7 @@ class RunInstrumentation:
         self.phases = PhaseRecorder(
             requests=(lambda: budget.used) if budget is not None else None,
             model_calls=(lambda: self._client.model_completed_count) if self._client is not None else None,
-            on_event=self._phase_event)
+            on_event=self._phase_event, run_id=getattr(run_context, "run_id", "") or "")
 
     def _phase_event(self, event: str, name: str, reason: str | None = None) -> None:
         """HU-5: forward a phase boundary to the run's handoff, when it has one."""
