@@ -18,7 +18,7 @@ from harness.models import HttpExchange
 # investigate_engagement has a `run_context` parameter that would shadow the module;
 # `transport_for(run_context, ...)` then reads as "use this run's transport, or a
 # standalone one when it is None".
-from harness.run_context import ExecutionOutcome, case_scope, count_sends
+from harness.run_context import ExecutionOutcome, bind_case
 from harness.security import is_credential_header
 from harness.validators.base import binds_routed_class, mechanism_class_of
 
@@ -105,9 +105,10 @@ class _ConfirmationCache:
         async def run_it():
             # Answered run-transport sends of this dispatch (batch 02). Kept apart
             # from sent_count, whose absence still means "decide from status"
-            # for validators that send through a host tool.
-            with case_scope(case_ref), count_sends() as sent:
-                result = await validator.validate(finding_obj, exchange)
+            # for validators that send through a host tool. The dispatch's copy of
+            # the validator sends under its case and counts into `sent`.
+            sent = [0]
+            result = await bind_case(validator, case_ref, sent).validate(finding_obj, exchange)
             if result is not None:
                 result.observed_sends = sent[0]
             if result is not None and not getattr(result, "attempt_id", ""):

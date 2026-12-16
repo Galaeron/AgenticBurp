@@ -86,7 +86,7 @@ class _NoopRegistry:
     def __init__(self, validator):
         self._validator = validator
 
-    def for_finding(self, finding, exchange, agent=None):
+    def for_finding(self, finding, exchange, agent=None, *, run_context=None):
         if finding.vulnerability_class == "idor":
             return [self._validator]
         return []

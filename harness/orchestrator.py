@@ -460,7 +460,8 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
             if not configured and not engagement_owners and self_observed is None \
                     and not getattr(self, "_managed_ownership", False):
                 return self.validator_registry.ownership  # preserve explicitly injected ledgers
-            identities = identity_headers.identities_for_host(urlsplit(url).hostname or "")
+            identities = identity_headers.identities_for_host(
+                urlsplit(url).hostname or "", lease=identity_headers.lease_of(run_context))
             if run_context is not None:
                 identities += [{"name": session.principal_id} for session in run_context.sessions.identities()]
             ledger = load_ownership(self.config, url, identities, engagement_owners=engagement_owners)

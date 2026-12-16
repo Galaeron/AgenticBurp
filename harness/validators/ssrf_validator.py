@@ -151,8 +151,7 @@ class SsrfValidator(Validator):
         perspective -- it never posts to a destructive path, only swaps a URL value."""
         try:
             await global_throttle.acquire(self.run_context)
-            from harness.run_context import current_run_context
-            run = current_run_context()
+            run = self.run_context
             if run is not None:
                 return await self._send_in_run(run, method, url, headers, body, unsent, label)
             async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,

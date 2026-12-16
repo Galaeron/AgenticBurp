@@ -121,7 +121,8 @@ def register_identities(run: RunContext, url: str) -> None:
     from harness import identity_headers
     from harness.run_context import ScopePolicy
     origin = ScopePolicy.origin_of(url)
-    for ident in identity_headers.identities_for_host(urlsplit(url).hostname or ""):
+    for ident in identity_headers.identities_for_host(urlsplit(url).hostname or "",
+                                                     lease=identity_headers.lease_of(run)):
         name = ident.get("name") or "identity"
         if run.sessions.get(f"identity:{name}") is None:
             run.sessions.register(f"identity:{name}", name, dict(ident.get("headers") or {}),

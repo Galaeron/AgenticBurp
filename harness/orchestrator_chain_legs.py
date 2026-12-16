@@ -189,7 +189,8 @@ class ChainLegsMixin:
                 # Register under a DISTINCT principal id (R10): two same-role users
                 # with different credentials must not overwrite each other under a
                 # shared `role` key. Role is still carried for privilege checks.
-                identity_headers.set_identity(host, r.principal_id(), dict(r.headers), r.role)
+                identity_headers.set_identity(host, r.principal_id(), dict(r.headers), r.role,
+                                              lease=args.identity_lease)
         legs.ownership = self._configure_ownership(args.base_url, engagement_owners=getattr(disc.state, "owners", None),
                                                  run_context=args.run_context, install=False)
         if args.run_context is not None:

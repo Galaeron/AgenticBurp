@@ -195,7 +195,7 @@ class ValidatorRegistry:
             return decision(*verdict)
         return decision("ready", "ready", "exact procedure and known inputs are available")
 
-    def for_finding(self, finding, exchange, agent=None):
+    def for_finding(self, finding, exchange, agent=None, *, run_context=None):
         if not self.enabled:
             return []
         # Phase 2.2 route-by-agent: the producing agent (AgentReport.agent) is set
@@ -237,7 +237,7 @@ class ValidatorRegistry:
             host = urlsplit(exchange.url).hostname or ""
             xid = self._auto_cross_identity()
             applies_xid = any(xid.applies(c, exchange) for c in candidates)
-            if identity_headers.has_identities(host):
+            if identity_headers.has_identities(host, lease=identity_headers.lease_of(run_context)):
                 if applies_xid:
                     matched.append(xid)
             elif applies_xid:

@@ -315,8 +315,8 @@ class SqlmapValidator(Validator):
             if run is not None:
                 # Every proxied write is counted against the case's mutating ceiling,
                 # so the scan's cap is also what that ceiling has left.
-                from harness.run_context import current_case_ref
-                write_case = finding.finding_id or current_case_ref()
+                from harness.run_context import case_ref_of
+                write_case = finding.finding_id or case_ref_of(self.run_context)
                 left = (run.gate.mutating_headroom(write_case, _TOOL_CAPABILITY)[0]
                         if write_case else 0)
                 if left <= 0:
@@ -801,9 +801,9 @@ class SqlmapValidator(Validator):
         # case's mutating ceiling (SafetyGate._reserve_mutating, keyed by the case).
         # Without the whole minimum sequence's headroom nothing is sent; a refusal
         # part-way is a transport refusal below (the tool-reported lead stays).
-        from harness.run_context import current_case_ref
+        from harness.run_context import case_ref_of
         from harness.safety_gate import ActionRiskTier
-        case_key = finding.finding_id or current_case_ref()
+        case_key = finding.finding_id or case_ref_of(self.run_context)
         gate = self.run_context.gate
         if gate.classify(method) == ActionRiskTier.MUTATING:
             if not case_key:

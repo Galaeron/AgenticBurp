@@ -124,7 +124,7 @@ class FakeValidatorRegistry:
     def __init__(self, validator):
         self._validator = validator
 
-    def for_finding(self, finding, exchange, agent=None):
+    def for_finding(self, finding, exchange, agent=None, *, run_context=None):
         return [self._validator]
 
     def bind_run_context(self, validators, run_context):
