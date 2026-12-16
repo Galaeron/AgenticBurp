@@ -1353,20 +1353,22 @@ public final class ValidationExecutor {
         var probe = send(plan, req.withUpdatedHeader("X-Forwarded-Host", CACHE_POISON_HOST));
         // 2) clean follow-up (does NOT carry the header) -- did the marker persist?
         var rr = send(plan, req);
-        var resp = rr.response();
-        if (resp == null) {
-            statusFor(plan, source, "inconclusive", 0, false, "No response was received for the cache-poisoning follow-up.", "");
-            return;
-        }
+        var resp = rr == null ? null : rr.response();
         WebCachePoisoningObservation o = new WebCachePoisoningObservation();
         o.marker = CACHE_POISON_HOST;
+        o.probe_received = probe != null && probe.response() != null;
         o.probe_reflected = reflectsMarker(probe);
+        // No follow-up response: posted as not received; the harness judges
+        // the probe's reflection alone (item 12).
+        o.followup_received = resp != null;
         o.followup_reflected = reflectsMarker(rr);
-        String cacheStatus = resp.headerValue("X-Cache");
-        if (cacheStatus == null) cacheStatus = resp.headerValue("CF-Cache-Status");
-        if (cacheStatus == null) cacheStatus = resp.headerValue("X-Cache-Status");
-        o.followup_cache_status = cacheStatus;
-        o.followup_age = resp.headerValue("Age");
+        if (resp != null) {
+            String cacheStatus = resp.headerValue("X-Cache");
+            if (cacheStatus == null) cacheStatus = resp.headerValue("CF-Cache-Status");
+            if (cacheStatus == null) cacheStatus = resp.headerValue("X-Cache-Status");
+            o.followup_cache_status = cacheStatus;
+            o.followup_age = resp.headerValue("Age");
+        }
         ObservationSubmission obs = new ObservationSubmission();
         obs.web_cache_poisoning = o;
         observe(plan, source, obs);

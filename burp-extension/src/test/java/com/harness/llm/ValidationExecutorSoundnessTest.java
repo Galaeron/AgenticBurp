@@ -472,6 +472,24 @@ final class ValidationExecutorSoundnessTest {
         assertFalse(o.followup_reflected);
         assertEquals("MISS", o.followup_cache_status);
         assertEquals("0", o.followup_age);
+        assertTrue(o.probe_received);
+        assertTrue(o.followup_received);
+    }
+
+    @Test
+    @DisplayName("Item 12: a cache-poisoning follow-up with no response is posted, not judged inconclusive in Java")
+    void cachePoisoningArmPostsAnUnansweredFollowUp() throws Exception {
+        Run run = execute("web_cache_poisoning_detection", request("GET", "/home", "", Map.of()),
+                Reply.of(200, "<html></html>"),
+                r -> headerOf(r, "X-Forwarded-Host") != null ? Reply.of(200, "harness-cache-probe.example") : null);
+        assertNull(run.submission(), "no Java verdict (\"inconclusive\" used to be posted)");
+        assertEquals(2, run.sent().size(), describe(run));
+        var o = run.observation().web_cache_poisoning;
+        assertTrue(o.probe_received);
+        assertTrue(o.probe_reflected);
+        assertFalse(o.followup_received);
+        assertFalse(o.followup_reflected);
+        assertNull(o.followup_cache_status);
     }
 
     @Test

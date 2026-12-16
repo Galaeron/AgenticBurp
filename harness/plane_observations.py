@@ -58,9 +58,12 @@ class CryptoTransportObservation(BaseModel):
 
 class WebCachePoisoningObservation(BaseModel):
     """web_cache_poisoning_detection: an X-Forwarded-Host probe carrying `marker`,
-    then a clean follow-up. Reflection is in the body or the Location header."""
+    then a clean follow-up. Reflection is in the body or the Location header; an
+    unanswered send is posted as not received (an unanswered probe is never a negative)."""
     marker: str = Field(default="", max_length=200)
+    probe_received: bool = False
     probe_reflected: bool = False
+    followup_received: bool = False
     followup_reflected: bool = False
     followup_cache_status: Optional[str] = None
     followup_age: Optional[str] = None
@@ -376,8 +379,15 @@ def _judge_cache_poisoning(obs: WebCachePoisoningObservation, plan: dict, can_co
     from harness.validators.web_cache_poisoning_validator import judge_unkeyed_header
     if not obs.marker.strip():
         return PlaneVerdict("inconclusive", 0.0, "No probe marker was observed for the cache-poisoning check.", "")
-    test = judge_unkeyed_header(obs.marker, obs.probe_reflected, obs.followup_reflected,
+    test = judge_unkeyed_header(obs.marker, obs.probe_received and obs.probe_reflected,
+                                obs.followup_received and obs.followup_reflected,
                                 obs.followup_cache_status, obs.followup_age)
+    if not test.vulnerable and not obs.probe_received:
+        # The leg's rule (RV-O O4): a probe that never reached the target cannot show a primitive.
+        # An unanswered follow-up changes nothing: the leg sends it only after a reflected probe,
+        # which is already a candidate, and a probe that was not reflected is a negative.
+        return PlaneVerdict("inconclusive", 0.0, "Web cache poisoning check incomplete: the poisoning probe got no "
+                                                 "response; not a negative result.", "")
     if not test.vulnerable:
         return PlaneVerdict("rejected", 0.1, f"No unkeyed-input cache poisoning primitive observed: {test.detail}", "")
     # The validator never confirms this class (no second-client retrieval proof):

@@ -4236,7 +4236,7 @@
         "type": "object"
       },
       "WebCachePoisoningObservation": {
-        "description": "web_cache_poisoning_detection: an X-Forwarded-Host probe carrying `marker`,\nthen a clean follow-up. Reflection is in the body or the Location header.",
+        "description": "web_cache_poisoning_detection: an X-Forwarded-Host probe carrying `marker`,\nthen a clean follow-up. Reflection is in the body or the Location header; an\nunanswered send is posted as not received (an unanswered probe is never a negative).",
         "properties": {
           "followup_age": {
             "anyOf": [
@@ -4260,6 +4260,11 @@
             ],
             "title": "Followup Cache Status"
           },
+          "followup_received": {
+            "default": false,
+            "title": "Followup Received",
+            "type": "boolean"
+          },
           "followup_reflected": {
             "default": false,
             "title": "Followup Reflected",
@@ -4270,6 +4275,11 @@
             "maxLength": 200,
             "title": "Marker",
             "type": "string"
+          },
+          "probe_received": {
+            "default": false,
+            "title": "Probe Received",
+            "type": "boolean"
           },
           "probe_reflected": {
             "default": false,
