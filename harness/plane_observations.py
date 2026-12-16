@@ -477,10 +477,12 @@ def _judge_csrf(obs: CsrfObservation, plan: dict, can_confirm: bool) -> PlaneVer
 def _judge_ssti(obs: SstiObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
     from harness.validators.ssti_validator import evaluated_marker, judge_ssti_probe
     probes = [p for p in obs.probes if evaluated_marker(p.payload)]
+    if not obs.probes:
+        return PlaneVerdict("invalid", 0.0, "Not applicable: no mutable URL/body parameter on this request to "
+                                            "carry a template probe.", "")
     if not probes:
-        why = ("none of the posted probes has the leg's nonce-wrapped shape" if obs.probes
-               else "no parameter was probed")
-        return PlaneVerdict("invalid", 0.0, f"No SSTI probe to judge: {why}.", "")
+        return PlaneVerdict("invalid", 0.0, "No SSTI probe to judge: none of the posted probes has the leg's "
+                                            "nonce-wrapped shape.", "")
     answered = [p for p in probes if p.response_received]
     outcomes = [(p, judge_ssti_probe(p.evaluated_in_response, p.payload_in_response)) for p in answered]
     for wanted, status, confidence, text in (
@@ -507,6 +509,9 @@ def _judge_ssti(obs: SstiObservation, plan: dict, can_confirm: bool) -> PlaneVer
 
 def _judge_nosql(obs: NoSqlObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
     from harness.validators.nosql_validator import judge_operator_probe
+    if not obs.parameter:
+        return PlaneVerdict("invalid", 0.0, "Not applicable: no non-cookie parameter on this request to carry a "
+                                            "NoSQL operator.", "")
     status_code = obs.status_code if obs.response_received else None
     outcome, signature = judge_operator_probe(obs.baseline_status, status_code, obs.response_body)
     evidence = (f"param={obs.parameter} | payload={obs.payload} | baseline={obs.baseline_status} "
@@ -530,6 +535,9 @@ def _judge_nosql(obs: NoSqlObservation, plan: dict, can_confirm: bool) -> PlaneV
 
 def _judge_command_injection(obs: CommandInjectionObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
     from harness.validators.command_injection_validator import judge_sleep_timing
+    if not obs.parameter:
+        return PlaneVerdict("invalid", 0.0, "Not applicable: no mutable URL/body parameter on this request to "
+                                            "carry a sleep payload.", "")
     if not 0 < obs.short_seconds < obs.long_seconds or not obs.probes:
         return PlaneVerdict("invalid", 0.0, "No usable timing probe to judge (no probe, or the short and long "
                                             "sleeps are not two increasing durations).", "")

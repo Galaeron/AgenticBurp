@@ -1217,14 +1217,17 @@ public final class ValidationExecutor {
             target = p;
             break;
         }
+        NoSqlObservation o = new NoSqlObservation();
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.nosql = o;
         if (target == null) {
-            statusFor(plan, source, "invalid", 0, false,
-                    "No non-cookie parameter was available for nosql_validation to inject an operator into.", "");
+            // Nothing sent: the harness judges "no parameter" (item 12).
+            o.parameter = "";
+            observe(plan, source, obs);
             return;
         }
         var rr = send(plan, req.withParameter(HttpParameter.parameter(target.name(), NOSQL_PAYLOAD, target.type())));
         var resp = rr.response();
-        NoSqlObservation o = new NoSqlObservation();
         o.parameter = target.name();
         o.payload = NOSQL_PAYLOAD;
         o.baseline_status = status(source);
@@ -1232,8 +1235,6 @@ public final class ValidationExecutor {
         o.status_code = resp == null ? null : (int) resp.statusCode();
         String body = resp == null ? "" : resp.bodyToString();
         o.response_body = body.length() > NOSQL_BODY_LIMIT ? body.substring(0, NOSQL_BODY_LIMIT) : body;
-        ObservationSubmission obs = new ObservationSubmission();
-        obs.nosql = o;
         observe(plan, source, obs);
     }
 
@@ -1743,13 +1744,9 @@ public final class ValidationExecutor {
             if (p.type() == HttpParameterType.COOKIE) continue;
             targets.add(p);
         }
-        if (targets.isEmpty()) {
-            statusFor(plan, source, "invalid", 0, false,
-                    "No mutable URL/body parameter was available for ssti_validation to target.", "");
-            return;
-        }
-
         SstiObservation o = new SstiObservation();
+        // No parameter: nothing is sent and no probe is posted; the harness
+        // judges "no parameter" (item 12).
         outer:
         for (HttpParameter param : targets) {
             for (String syntax : SSTI_SYNTAXES) {
@@ -1815,14 +1812,16 @@ public final class ValidationExecutor {
             if (p.type() == HttpParameterType.COOKIE) continue;
             targets.add(p);
         }
+        CommandInjectionObservation o = new CommandInjectionObservation();
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.command_injection = o;
         if (targets.isEmpty()) {
-            statusFor(plan, source, "invalid", 0, false,
-                    "No mutable URL/body parameter was available for command_injection_validation to target.", "");
+            // Nothing sent: the harness judges "no parameter" (item 12).
+            o.parameter = "";
+            observe(plan, source, obs);
             return;
         }
         HttpParameter target = targets.get(0);
-
-        CommandInjectionObservation o = new CommandInjectionObservation();
         o.parameter = target.name();
         o.short_seconds = CommandInjectionSleeps.SHORT_SECONDS;
         o.long_seconds = CommandInjectionSleeps.LONG_SECONDS;
@@ -1849,8 +1848,6 @@ public final class ValidationExecutor {
             probe.long_received = longRr != null && longRr.response() != null;
             o.probes.add(probe);
         }
-        ObservationSubmission obs = new ObservationSubmission();
-        obs.command_injection = o;
         observe(plan, source, obs);
     }
 

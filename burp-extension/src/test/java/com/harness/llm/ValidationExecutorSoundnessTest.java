@@ -599,6 +599,22 @@ final class ValidationExecutorSoundnessTest {
     }
 
     @Test
+    @DisplayName("Item 12: with no parameter the nosql, ssti and command-injection arms post, send nothing")
+    void parameterArmsWithoutParameterPostAnEmptyObservation() throws Exception {
+        for (String capability : List.of("nosql_validation", "ssti_validation", "command_injection_validation")) {
+            Run run = execute(capability, request("GET", "/page", "", Map.of()),
+                    Reply.of(200, "ok"), always(200, "ok"));
+            assertNull(run.submission(), capability + ": no Java verdict (\"invalid\" used to be posted)");
+            assertEquals(0, run.sent().size(), describe(run));
+            switch (capability) {
+                case "nosql_validation" -> assertEquals("", run.observation().nosql.parameter);
+                case "ssti_validation" -> assertTrue(run.observation().ssti.probes.isEmpty());
+                default -> assertEquals("", run.observation().command_injection.parameter);
+            }
+        }
+    }
+
+    @Test
     @DisplayName("Item 12: the race arm posts every concurrent attempt and judges nothing")
     void raceArmPostsEveryAttempt() throws Exception {
         java.util.concurrent.atomic.AtomicInteger n = new java.util.concurrent.atomic.AtomicInteger();
