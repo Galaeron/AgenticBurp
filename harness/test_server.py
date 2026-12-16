@@ -343,9 +343,10 @@ class PrioritizeEndpointTests(unittest.TestCase):
     def test_items_are_chunked_by_max_items_per_call(self):
         from unittest.mock import AsyncMock, patch
 
-        self.srv.config["surface_prioritization"] = {
+        from harness.config_model import typed_section
+        self.srv.settings.surface_prioritization = typed_section("surface_prioritization", {
             "enabled": True, "max_items_per_call": 2, "model": "m", "temperature": 0.1,
-        }
+        })
         items = [{"method": "GET", "url": f"https://x.test/{i}", "param_names": []} for i in range(5)]
 
         async def side_effect(chunk, ollama, model, temperature):
@@ -363,7 +364,9 @@ class PrioritizeEndpointTests(unittest.TestCase):
         self.assertEqual(mock_mod.prioritize.await_count, 3)
 
     def test_disabled_returns_403(self):
-        self.srv.config["surface_prioritization"] = {"enabled": False}
+        from harness.config_model import typed_section
+        self.srv.settings.surface_prioritization = typed_section(
+            "surface_prioritization", {"enabled": False})
         response = self.client.post("/prioritize", json={"items": [
             {"method": "GET", "url": "https://x.test/a", "param_names": []}
         ]})

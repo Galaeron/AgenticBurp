@@ -9,6 +9,7 @@ firing every agent on every exchange is observable.
 import asyncio
 import unittest
 
+from harness.config_model import typed_section
 from harness import coordinator
 from harness.coordinator import Coordinator
 from harness.models import HttpExchange
@@ -43,7 +44,7 @@ class FailOpenTelemetryTest(unittest.TestCase):
         coordinator.reset_fail_open_stats()
 
     def test_empty_routing_counts_fail_open(self):
-        c = Coordinator(_EmptyRoutingStub(), {"model": "m"})
+        c = Coordinator(_EmptyRoutingStub(), typed_section("coordinator", {"model": "m"}))
         dispatch, _reason = asyncio.run(c.choose_agents(_EXCHANGE, list(_AVAILABLE)))
         self.assertEqual(set(dispatch), set(_AVAILABLE), "should fail open to all agents")
         stats = coordinator.fail_open_stats()
@@ -51,7 +52,7 @@ class FailOpenTelemetryTest(unittest.TestCase):
         self.assertIn("local:no-valid-targets", stats["by_reason"])
 
     def test_routing_error_counts_fail_open(self):
-        c = Coordinator(_RaisingRoutingStub(), {"model": "m"})
+        c = Coordinator(_RaisingRoutingStub(), typed_section("coordinator", {"model": "m"}))
         dispatch, _reason = asyncio.run(c.choose_agents(_EXCHANGE, list(_AVAILABLE)))
         self.assertEqual(set(dispatch), set(_AVAILABLE), "should fail open to all agents")
         stats = coordinator.fail_open_stats()

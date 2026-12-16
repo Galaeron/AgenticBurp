@@ -91,11 +91,9 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         (runs.max_requests; None = no ceiling, as for RunContext)."""
         from harness.config_schema import parse_validators_flags
         flags = parse_validators_flags(srv._live_validators_gate_config())
-        runs = srv.orchestrator.config.get("runs", {})
-        runs = {} if runs is None else runs
-        budget = runs.get("max_requests") if isinstance(runs, dict) else 0
-        if budget is not None and (isinstance(budget, bool) or not isinstance(budget, int) or budget < 0):
-            budget = 0  # a malformed ceiling refuses every send rather than lifting the limit
+        budget = srv.orchestrator.settings.runs.max_requests  # an int or None (config_model)
+        if budget is not None and budget < 0:
+            budget = 0  # a negative ceiling refuses every send rather than lifting the limit
         return ({"active_enabled": bool(flags["active_enabled"]),
                  "allow_mutating_replay": bool(flags["allow_mutating_replay"])}, budget)
 
@@ -132,6 +130,18 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         # It cannot change a plan's target or turn a model assertion into a
         # confirmation; the server accepts the result as evidence for the plan,
         # once, under the nonce POST /test-plans/{plan_id}/dispatch issued (ARC-4).
+        # Item 12: a verdict only from the arms still waiting on an owner decision;
+        # every other capability posts its observations and Python judges them.
+        from harness import plane_observations
+        from harness.evidence_ledger import EventType
+        plan = await asyncio.to_thread(store.get_test_plan, submission.plan_id)
+        if plan is not None and not plane_observations.accepts_verdict(
+                plan.get("capability") or "", submission.status, submission.confirmed):
+            await _plane_ledger(EventType.AUTHORIZATION_DECISION, submission.plan_id,
+                                "Burp result refused: observations_required",
+                                {"stage": "submission", "decision": "refused",
+                                 "reason": "observations_required", "status": submission.status})
+            raise srv._plane_refusal("observations_required")
         return await _accept_plane_result(submission)
 
     @router.post("/test-plans/{plan_id}/observations", responses=documented(ObservationVerdict))
@@ -252,18 +262,18 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         per endpoint.
         """
         srv._require_auth(authorization)
-        cfg = srv.config.get("surface_prioritization", {})
-        if not cfg.get("enabled", True):
+        cfg = srv.settings.surface_prioritization
+        if not cfg.enabled:
             raise HTTPException(status_code=403, detail="surface_prioritization is disabled in config.yaml")
         engagement_partition = req.engagement_id or f"prioritize:{_uuid.uuid4().hex}"
         if not req.items:
             return PrioritizeResponse(results=[], engagement_id=engagement_partition)
 
-        chunk_size = max(1, cfg.get("max_items_per_call", 40))
+        chunk_size = max(1, cfg.max_items_per_call)
         chunks = [req.items[i:i + chunk_size] for i in range(0, len(req.items), chunk_size)]
-        model = cfg.get("model") or srv.orchestrator.coordinator_model
+        model = cfg.model or srv.orchestrator.coordinator_model
         chunk_results = await asyncio.gather(*[
-            srv.surface_prioritizer.prioritize(chunk, srv.orchestrator.ollama, model, cfg.get("temperature", 0.1))
+            srv.surface_prioritizer.prioritize(chunk, srv.orchestrator.ollama, model, cfg.temperature)
             for chunk in chunks
         ])
         results: list[PrioritizeResultItem] = [r for chunk in chunk_results for r in chunk]

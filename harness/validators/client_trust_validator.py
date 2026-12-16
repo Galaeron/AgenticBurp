@@ -412,6 +412,31 @@ def _discounts(obj) -> dict:
             and isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0}
 
 
+def response_doc(text):
+    """The object a write's JSON response is about (the leg's echo), or None."""
+    return _unwrap(_json(text))
+
+
+def negative_amount(doc) -> str | None:
+    """Strong evidence that a quantity tamper took hold: the server computed a
+    negative amount (total, price, ...) in `doc`. Pure; item 12 (the Burp plane's
+    workflow_replay_compare judge) shares it with the leg."""
+    neg = {p: v for p, v in _money(doc).items() if v < 0}
+    if not neg:
+        return None
+    p, v = next(iter(neg.items()))
+    return f"the server computed a negative amount ({p}={v})"
+
+
+def echoed(echo, path: tuple, key: str, value) -> str | None:
+    """Weak evidence: the write's own response echoed the tampered value (no
+    independent read showed it stored). Pure; shared with the Burp plane's judge."""
+    found, got = _leaf(echo, path)
+    if found and _same(got, value):
+        return f"the response echoed {key}={got!r}, but no independent read showed it stored"
+    return None
+
+
 def _created_id(obj) -> str:
     if isinstance(obj, dict):
         for k, v in obj.items():
@@ -705,7 +730,7 @@ class ClientTrustValidator(Validator):
                 errors.append(obs.error)
                 return
             obs.resp, obs.status = resp, resp.status_code
-            obs.echo = _unwrap(_json(resp.text))
+            obs.echo = response_doc(resp.text)
             obs.claims = _claims_in([resp.text or ""] + [v for k, v in resp.headers.multi_items()
                                                          if k.lower() in ("set-cookie", "authorization")])
             if not obs.ok:
@@ -832,12 +857,9 @@ class ClientTrustValidator(Validator):
                     strong.append(f"the read-back shows a changed standing ({'; '.join(el[:3])})")
         # A changed total: a negative amount after a quantity tamper.
         if cand.family == "quantity":
-            for src in (t.obj, t.echo):
-                neg = {p: v for p, v in _money(src).items() if v < 0}
-                if neg:
-                    p, v = next(iter(neg.items()))
-                    strong.append(f"the server computed a negative amount ({p}={v})")
-                    break
+            neg = negative_amount(t.obj) or negative_amount(t.echo)
+            if neg:
+                strong.append(neg)
         # A discount for a code that does not exist, or a total below the control's.
         if cand.family == "coupon":
             disc = _discounts(t.obj) or _discounts(t.echo)
@@ -850,9 +872,9 @@ class ClientTrustValidator(Validator):
                 strong.append(f"the total fell below the control's ({lower[0]}: "
                               f"{m_c[lower[0]]} -> {m_t[lower[0]]})")
         if not strong and not weak and cand.family != "payment" and t.echo is not None:
-            found, echoed = _leaf(t.echo, cand.path)
-            if found and _same(echoed, value):
-                weak.append(f"the response echoed {key}={echoed!r}, but no independent read showed it stored")
+            echo = echoed(t.echo, cand.path, key, value)
+            if echo:
+                weak.append(echo)
         return list(dict.fromkeys(strong)), list(dict.fromkeys(weak))
 
     def _state_verdict(self, exchange, cand, label, ctl, tries, leftovers, restored, errors,

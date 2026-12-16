@@ -7,8 +7,8 @@ import java.util.regex.Pattern;
  * Decision logic for the {@code controlled_callback_probe} capability
  * (category: {@code ssrf}).
  *
- * Montoya-free for the same reason as IdentityCompareLogic and
- * WorkflowReplayLogic: ValidationExecutor gathers the observations (via
+ * Montoya-free for the same reason as IdentityCompareLogic:
+ * ValidationExecutor gathers the observations (via
  * Burp Collaborator), this class decides what they mean.
  *
  * How this is meant to be used

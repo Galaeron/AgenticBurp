@@ -66,7 +66,8 @@ class CommittedContractTests(unittest.TestCase):
 
 def _plan():
     # category "cors" is not retryable, so the ack carries no follow-up plan.
-    return TestPlan(id="contract-plan-1", capability="reflection_context_validation",
+    # Item 12: cross_identity_compare still posts its own verdict to /validation-results.
+    return TestPlan(id="contract-plan-1", capability="cross_identity_compare",
                     finding_class="cors", category="cors",
                     source_exchange_url="https://contract.invalid/account",
                     execution_plane="burp", source_exchange_hash="hash-contract")
@@ -102,7 +103,7 @@ class DocumentedReplyShapeTests(unittest.TestCase):
                             api_models.PlaneDispatch)
         ack = self._ok(self.client.post("/validation-results", json={
             "plan_id": "contract-plan-1", "status": "rejected", "confirmed": False,
-            "confidence": 0.0, "executor": "burp:reflection_context_validation",
+            "confidence": 0.0, "executor": "burp:cross_identity_compare",
             "source_exchange_hash": "hash-contract",
             "dispatch_nonce": dispatch["dispatch_nonce"]}), api_models.ValidationResultAck)
         self.assertTrue(ack["accepted"])

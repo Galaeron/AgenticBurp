@@ -98,8 +98,8 @@ class Provenance:
         fp = config_fingerprint
         if not fp and config is not None:
             try:
-                from harness import config_schema
-                fp = config_schema.config_fingerprint(config)
+                from harness import config_fingerprint as _cfp
+                fp = _cfp.config_fingerprint(config)
             except Exception:  # boundary: provenance: config fingerprint unknown
                 fp = ""
         return cls(code_version=_code_version(), config_fingerprint=fp,

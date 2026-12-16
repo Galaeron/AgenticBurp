@@ -180,12 +180,12 @@ class ParityTests(unittest.TestCase):
                 "coverage_drive_cases": True,
                 "coverage_case_budget": 3,
                 "coverage_parameter_field_cap": 2,
-                "capture_review_limit": "40",
-                "capture_review_seconds": "1800",
-                "coverage_request_reserve": "1500",
-                "investigation_seconds": "3600",
-                "coverage_drive_seconds": "900",
-                "coverage_endpoint_check_share": "0.1",
+                "capture_review_limit": 40,
+                "capture_review_seconds": 1800,
+                "coverage_request_reserve": 1500,
+                "investigation_seconds": 3600,
+                "coverage_drive_seconds": 900,
+                "coverage_endpoint_check_share": 0.1,
             },
         }
         policy = EngagementPolicy.from_config(config)
@@ -203,14 +203,20 @@ class ParityTests(unittest.TestCase):
         self.assertEqual(policy.investigation_seconds, 3600.0)
         self.assertEqual(policy.coverage_drive_seconds, 900.0)
 
-    def test_parity_missing_engagement_section_entirely(self):
-        """engagement: (present but empty/None) must behave like the old
-        `(config.get("engagement", {}) or {}).get(...)` pattern -- not
-        raise, and fall back to defaults."""
+    def test_null_section_or_quoted_number_is_a_config_error(self):
+        """G2 (item 10): the policy is built from the strict typed config. A
+        null section or a quoted number is a ConfigError (as at server startup),
+        where the old `(config.get("engagement", {}) or {}).get(...)` reads
+        silently fell back to defaults / coerced the string (negative control)."""
+        from harness.config_model import ConfigError
         config = {"engagement": None, "adaptive_respin": None, "iterative_agent": None}
-        policy = EngagementPolicy.from_config(config)
-        self.assertEqual(policy.as_dict(), self._old_inline_reads(config))
-        self.assertFalse(policy.engagement_auto_escalate)
+        self.assertFalse(self._old_inline_reads(config)["engagement_auto_escalate"])
+        with self.assertRaises(ConfigError):
+            EngagementPolicy.from_config(config)
+        quoted = {"engagement": {"capture_review_limit": "40"}}
+        self.assertEqual(self._old_inline_reads(quoted)["capture_review_limit"], 40)
+        with self.assertRaises(ConfigError):
+            EngagementPolicy.from_config(quoted)
 
 
 class ParameterFieldCapTests(unittest.TestCase):

@@ -46,7 +46,7 @@ def _config(host: str, *, feature_crawl: bool = False,
     engagement["driver_execute"] = True
     engagement["feature_crawl"] = feature_crawl
     engagement["coverage_drive_legs"] = False
-    engagement["coverage_case_drive"] = False
+    engagement["coverage_drive_cases"] = False
     config.setdefault("business_context", {})["enabled"] = False
     config.setdefault("autonomous_discovery", {})["enabled"] = True
     return config

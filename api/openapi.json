@@ -2838,6 +2838,16 @@
               }
             ]
           },
+          "workflow_replay": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowReplayObservation"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "xss": {
             "anyOf": [
               {
@@ -4341,7 +4351,7 @@
         "type": "object"
       },
       "WebCachePoisoningObservation": {
-        "description": "web_cache_poisoning_detection: an X-Forwarded-Host probe carrying `marker`,\nthen a clean follow-up. Reflection is in the body or the Location header.",
+        "description": "web_cache_poisoning_detection: an X-Forwarded-Host probe carrying `marker`,\nthen a clean follow-up. Reflection is in the body or the Location header; an\nunanswered send is posted as not received (an unanswered probe is never a negative).",
         "properties": {
           "followup_age": {
             "anyOf": [
@@ -4365,6 +4375,11 @@
             ],
             "title": "Followup Cache Status"
           },
+          "followup_received": {
+            "default": false,
+            "title": "Followup Received",
+            "type": "boolean"
+          },
           "followup_reflected": {
             "default": false,
             "title": "Followup Reflected",
@@ -4375,6 +4390,11 @@
             "maxLength": 200,
             "title": "Marker",
             "type": "string"
+          },
+          "probe_received": {
+            "default": false,
+            "title": "Probe Received",
+            "type": "boolean"
           },
           "probe_reflected": {
             "default": false,
@@ -4411,6 +4431,47 @@
           }
         },
         "title": "WebsocketObservation",
+        "type": "object"
+      },
+      "WorkflowReplayObservation": {
+        "description": "workflow_replay_compare: the captured request replayed untampered (the\ncontrol), then with one numeric quantity/amount-shaped parameter set to a\nnegative value (the tamper). Empty `parameter`: no positive numeric parameter of\nthat shape, nothing sent. Statuses: -1 = no response.",
+        "properties": {
+          "control_status": {
+            "default": -1,
+            "title": "Control Status",
+            "type": "integer"
+          },
+          "original_value": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Original Value",
+            "type": "string"
+          },
+          "parameter": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Parameter",
+            "type": "string"
+          },
+          "tamper_body": {
+            "default": "",
+            "maxLength": 65536,
+            "title": "Tamper Body",
+            "type": "string"
+          },
+          "tamper_status": {
+            "default": -1,
+            "title": "Tamper Status",
+            "type": "integer"
+          },
+          "tampered_value": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Tampered Value",
+            "type": "string"
+          }
+        },
+        "title": "WorkflowReplayObservation",
         "type": "object"
       },
       "XssObservation": {

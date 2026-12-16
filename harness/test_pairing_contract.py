@@ -18,6 +18,9 @@ from harness.models import AnalysisResponse, Finding
 class FakePassiveOrchestrator:
     def __init__(self, config, **kwargs):
         self.calls = 0
+        from harness.config_model import build_config
+        loaded = build_config(config)
+        self.config, self.settings = loaded.data, loaded.typed
         self.coordinator_model = "synthetic-provider"
         self.agent_manager = SimpleNamespace(get_enabled_agents=lambda: ["synthetic-passive"], agents={})
         async def synthetic_health():

@@ -25,7 +25,6 @@ import com.harness.llm.logic.PoolCandidateResolver;
 import com.harness.llm.logic.SessionLifecycleLogic;
 import com.harness.llm.logic.SsrfCallbackLogic;
 import com.harness.llm.logic.UrlIdentifierDiff;
-import com.harness.llm.logic.WorkflowReplayLogic;
 import com.harness.llm.logic.XssPayloads;
 import com.harness.llm.logic.XxeCollaboratorLogic;
 import com.harness.llm.model.AnalysisModels.TestPlan;
@@ -60,6 +59,7 @@ import com.harness.llm.model.AnalysisModels.DeserializationObservation;
 import com.harness.llm.model.AnalysisModels.OAuthObservation;
 import com.harness.llm.model.AnalysisModels.SmugglingObservation;
 import com.harness.llm.model.AnalysisModels.SqlInjectionObservation;
+import com.harness.llm.model.AnalysisModels.WorkflowReplayObservation;
 import com.harness.llm.model.AnalysisModels.SqlProbeObservation;
 import com.harness.llm.model.AnalysisModels.JwtObservation;
 import com.harness.llm.model.AnalysisModels.JwtSendObservation;
@@ -669,78 +669,62 @@ public final class ValidationExecutor {
     }
 
     /**
-     * v4.9. Replaces the previous placeholder, which called baselineCompare()
-     * and always returned "inconclusive" regardless of what happened --
-     * see WorkflowReplayLogic's class doc for the full rationale and scope
-     * disclosure. This method's job is only to gather the three HTTP
-     * observations that logic needs (baseline / boundary / malformed) and
-     * hand off the decision to it, matching identityCompare()'s pattern.
-     *
-     * Targets the first numeric business-logic-shaped parameter found
-     * (price/amount/quantity/qty/discount/count/total/balance/value --
-     * see WorkflowReplayLogic.isNumericBoundaryCandidateParam). Cookies
-     * are skipped, same reasoning as reflection(): mutating session state
-     * isn't the point here and risks breaking the request entirely.
+     * workflow_replay_compare -- replay the captured request untampered (the
+     * control), then with the first numeric quantity/amount-shaped parameter
+     * (price/amount/quantity/qty/discount/count/total/balance/value) holding a
+     * positive value set to a negative one, and post both statuses and the
+     * tamper's response body. The harness judges with client_trust_validator's
+     * quantity-tamper rule (item 12): a 2xx alone never confirms. Cookies are
+     * skipped, same reasoning as reflection().
      */
+    private static final java.util.regex.Pattern WORKFLOW_QUANTITY_PARAM = java.util.regex.Pattern.compile(
+            "(?i)^(price|amount|quantity|qty|discount|count|total|balance|value)$");
+    private static final int WORKFLOW_BODY_LIMIT = 65536;
+
     private void workflowReplay(TestPlan plan, HttpRequestResponse source) {
         HttpRequest req = source.request();
         HttpParameter target = null;
         for (var p : req.parameters()) {
             if (p.type() == HttpParameterType.COOKIE) continue;
-            if (WorkflowReplayLogic.isNumericBoundaryCandidateParam(p.name()) && isNumeric(p.value())) {
+            if (p.name() != null && WORKFLOW_QUANTITY_PARAM.matcher(p.name()).matches() && isPositive(p.value())) {
                 target = p;
                 break;
             }
         }
+        WorkflowReplayObservation o = new WorkflowReplayObservation();
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.workflow_replay = o;
         if (target == null) {
-            statusFor(plan, source, "inconclusive", 0, false,
-                    "No numeric business-logic-shaped parameter (price/amount/quantity/qty/discount/count/total/"
-                            + "balance/value) with a numeric value was available on this request for "
-                            + "workflow_replay_compare.", "");
+            // Nothing sent: the harness judges "no quantity-shaped parameter" (item 12).
+            observe(plan, source, obs);
             return;
         }
-
-        String originalValue = target.value();
-        String boundaryValue = boundaryViolationValue(originalValue);
-        String malformedValue = "not_a_number";
-
-        var baselineResp = send(plan, req);
-        var boundaryResp = send(plan, 
-                req.withParameter(HttpParameter.parameter(target.name(), boundaryValue, target.type())));
-        var malformedResp = send(plan, 
-                req.withParameter(HttpParameter.parameter(target.name(), malformedValue, target.type())));
-
-        IdentityCompareLogic.Probe baselineProbe = baselineResp.response() == null ? null : toProbe(baselineResp);
-        IdentityCompareLogic.Probe boundaryProbe = boundaryResp.response() == null ? null : toProbe(boundaryResp);
-        IdentityCompareLogic.Probe malformedProbe = malformedResp.response() == null ? null : toProbe(malformedResp);
-
-        WorkflowReplayLogic.Evidence ev = WorkflowReplayLogic.evaluate(
-                target.name(), originalValue, boundaryValue, baselineProbe, boundaryProbe, malformedProbe);
-
-        String status = ev.confirmed ? "confirmed" : ev.verdict.name().toLowerCase(Locale.ROOT);
-        statusFor(plan, source, status, ev.confidence, ev.confirmed, ev.summary, ev.detail);
-    }
-
-    private static boolean isNumeric(String s) {
-        if (s == null) return false;
-        try { Double.parseDouble(s.trim()); return true; } catch (Exception e) { return false; }
-    }
-
-    /**
-     * Builds a value that WorkflowReplayLogic.isGenuineBoundaryViolation
-     * will accept as a real boundary case: negate non-negative values
-     * (scaled up so a zero/near-zero original doesn't produce -0.0, which
-     * is not "< 0" in Java -- see the isGenuineBoundaryViolation test for
-     * this exact edge case), or jump three orders of magnitude for values
-     * that are already negative.
-     */
-    private static String boundaryViolationValue(String originalValue) {
-        double v = Double.parseDouble(originalValue.trim());
-        double boundary = (v >= 0) ? -Math.max(Math.abs(v), 1.0) * 100 : v * 1000.0;
-        if (!Double.isInfinite(boundary) && boundary == Math.rint(boundary) && Math.abs(boundary) < 1e15) {
-            return Long.toString((long) boundary);
+        o.parameter = target.name();
+        o.original_value = target.value();
+        o.tampered_value = negativeOf(target.value());
+        o.control_status = status(send(plan, req));
+        var tamper = send(plan, req.withParameter(HttpParameter.parameter(target.name(), o.tampered_value, target.type())));
+        o.tamper_status = status(tamper);
+        if (tamper != null && tamper.response() != null) {
+            o.tamper_body = capText(tamper.response().bodyToString(), WORKFLOW_BODY_LIMIT);
         }
-        return Double.toString(boundary);
+        observe(plan, source, obs);
+    }
+
+    static boolean isPositive(String s) {
+        if (s == null) return false;
+        try { double v = Double.parseDouble(s.trim()); return v > 0 && !Double.isInfinite(v); }
+        catch (Exception e) { return false; }
+    }
+
+    /** A positive value negated and scaled up (x100, at least -100), as an integer when it is one. */
+    static String negativeOf(String originalValue) {
+        double v = Double.parseDouble(originalValue.trim());
+        double tampered = -Math.max(v, 1.0) * 100;
+        if (tampered == Math.rint(tampered) && Math.abs(tampered) < 1e15) {
+            return Long.toString((long) tampered);
+        }
+        return Double.toString(tampered);
     }
 
     /**
@@ -1217,14 +1201,17 @@ public final class ValidationExecutor {
             target = p;
             break;
         }
+        NoSqlObservation o = new NoSqlObservation();
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.nosql = o;
         if (target == null) {
-            statusFor(plan, source, "invalid", 0, false,
-                    "No non-cookie parameter was available for nosql_validation to inject an operator into.", "");
+            // Nothing sent: the harness judges "no parameter" (item 12).
+            o.parameter = "";
+            observe(plan, source, obs);
             return;
         }
         var rr = send(plan, req.withParameter(HttpParameter.parameter(target.name(), NOSQL_PAYLOAD, target.type())));
         var resp = rr.response();
-        NoSqlObservation o = new NoSqlObservation();
         o.parameter = target.name();
         o.payload = NOSQL_PAYLOAD;
         o.baseline_status = status(source);
@@ -1232,8 +1219,6 @@ public final class ValidationExecutor {
         o.status_code = resp == null ? null : (int) resp.statusCode();
         String body = resp == null ? "" : resp.bodyToString();
         o.response_body = body.length() > NOSQL_BODY_LIMIT ? body.substring(0, NOSQL_BODY_LIMIT) : body;
-        ObservationSubmission obs = new ObservationSubmission();
-        obs.nosql = o;
         observe(plan, source, obs);
     }
 
@@ -1352,20 +1337,22 @@ public final class ValidationExecutor {
         var probe = send(plan, req.withUpdatedHeader("X-Forwarded-Host", CACHE_POISON_HOST));
         // 2) clean follow-up (does NOT carry the header) -- did the marker persist?
         var rr = send(plan, req);
-        var resp = rr.response();
-        if (resp == null) {
-            statusFor(plan, source, "inconclusive", 0, false, "No response was received for the cache-poisoning follow-up.", "");
-            return;
-        }
+        var resp = rr == null ? null : rr.response();
         WebCachePoisoningObservation o = new WebCachePoisoningObservation();
         o.marker = CACHE_POISON_HOST;
+        o.probe_received = probe != null && probe.response() != null;
         o.probe_reflected = reflectsMarker(probe);
+        // No follow-up response: posted as not received; the harness judges
+        // the probe's reflection alone (item 12).
+        o.followup_received = resp != null;
         o.followup_reflected = reflectsMarker(rr);
-        String cacheStatus = resp.headerValue("X-Cache");
-        if (cacheStatus == null) cacheStatus = resp.headerValue("CF-Cache-Status");
-        if (cacheStatus == null) cacheStatus = resp.headerValue("X-Cache-Status");
-        o.followup_cache_status = cacheStatus;
-        o.followup_age = resp.headerValue("Age");
+        if (resp != null) {
+            String cacheStatus = resp.headerValue("X-Cache");
+            if (cacheStatus == null) cacheStatus = resp.headerValue("CF-Cache-Status");
+            if (cacheStatus == null) cacheStatus = resp.headerValue("X-Cache-Status");
+            o.followup_cache_status = cacheStatus;
+            o.followup_age = resp.headerValue("Age");
+        }
         ObservationSubmission obs = new ObservationSubmission();
         obs.web_cache_poisoning = o;
         observe(plan, source, obs);
@@ -1743,13 +1730,9 @@ public final class ValidationExecutor {
             if (p.type() == HttpParameterType.COOKIE) continue;
             targets.add(p);
         }
-        if (targets.isEmpty()) {
-            statusFor(plan, source, "invalid", 0, false,
-                    "No mutable URL/body parameter was available for ssti_validation to target.", "");
-            return;
-        }
-
         SstiObservation o = new SstiObservation();
+        // No parameter: nothing is sent and no probe is posted; the harness
+        // judges "no parameter" (item 12).
         outer:
         for (HttpParameter param : targets) {
             for (String syntax : SSTI_SYNTAXES) {
@@ -1815,14 +1798,16 @@ public final class ValidationExecutor {
             if (p.type() == HttpParameterType.COOKIE) continue;
             targets.add(p);
         }
+        CommandInjectionObservation o = new CommandInjectionObservation();
+        ObservationSubmission obs = new ObservationSubmission();
+        obs.command_injection = o;
         if (targets.isEmpty()) {
-            statusFor(plan, source, "invalid", 0, false,
-                    "No mutable URL/body parameter was available for command_injection_validation to target.", "");
+            // Nothing sent: the harness judges "no parameter" (item 12).
+            o.parameter = "";
+            observe(plan, source, obs);
             return;
         }
         HttpParameter target = targets.get(0);
-
-        CommandInjectionObservation o = new CommandInjectionObservation();
         o.parameter = target.name();
         o.short_seconds = CommandInjectionSleeps.SHORT_SECONDS;
         o.long_seconds = CommandInjectionSleeps.LONG_SECONDS;
@@ -1849,8 +1834,6 @@ public final class ValidationExecutor {
             probe.long_received = longRr != null && longRr.response() != null;
             o.probes.add(probe);
         }
-        ObservationSubmission obs = new ObservationSubmission();
-        obs.command_injection = o;
         observe(plan, source, obs);
     }
 

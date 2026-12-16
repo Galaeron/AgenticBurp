@@ -67,7 +67,7 @@ class ResumedAccountingServerTests(_durable.DurableJobCallerTests, unittest.Test
         self.server._job_store().create(job)
 
     def _earlier_attempts(self, **extra):
-        self.server.config['runs']['journal'] = True
+        self.server.config['runs']['journal'] = self.server.settings.runs.journal = True
         self._prior_job(**extra)
         self._units(root=self.ROOT)
         _confirm(self.ROOT, "/api/items", "q")

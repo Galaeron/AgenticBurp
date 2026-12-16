@@ -157,6 +157,9 @@ class ReportMixin:
         knowingly. In-memory (mutates self.config, shared with the analysis
         pipeline); not persisted -- gone on restart, like the validator toggles."""
         self.config.setdefault("coordinator", {})["cloud_reasoning"] = bool(enabled)
+        settings = getattr(self, "settings", None)
+        if settings is not None:  # the typed view stays in step with the dict
+            settings.coordinator.cloud_reasoning = bool(enabled)
         log.info("Cloud-reasoning seam %s (reasoning model -> %s)",
                  "ENABLED" if enabled else "disabled", self.reasoning_model())
         return self.cloud_reasoning_state()

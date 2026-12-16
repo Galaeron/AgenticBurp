@@ -128,6 +128,37 @@ class WriteBehindTests(_TempStore):
         chain = [row for row in store.iter_ledger_chain_rows(self.db)]
         self.assertEqual(len(chain), 20)
 
+    def test_a_write_queued_inside_a_published_run_carries_its_owner_not_the_run(self):
+        """G part 9 slice D: defer_write carries no ContextVar. A ledger write queued
+        inside a published run lands with the attribution it was given, and the write
+        itself sees no ambient run. Control: the caller, on the loop, does see the run."""
+        from harness import run_context as rc
+        seen = {}
+
+        def probe():
+            seen["writer"] = rc.current_run_context()
+
+        async def pipeline():
+            async with rc.RunContext.create(allowed_hosts=["a.test"], config={}) as run:
+                run.publish()
+                seen["caller"] = rc.current_run_context()
+                store.defer_write(probe)
+                evidence_ledger.emit(evidence_ledger.EventType.EXECUTION, "f-run", "send",
+                                     ledger=evidence_ledger.EvidenceLedger(),
+                                     attribution=evidence_ledger.LedgerAttribution("eng-R", "alice"))
+                return run
+
+        run = asyncio.run(pipeline())
+        self.assertIs(seen["caller"], run)
+        self.assertIsNone(seen["writer"])
+        conn = sqlite3.connect(self.db)
+        try:
+            rows = conn.execute("SELECT engagement_id, captured_principal_id FROM ledger_events "
+                                "WHERE finding_ref = 'f-run'").fetchall()
+        finally:
+            conn.close()
+        self.assertEqual(rows, [("eng-R", "alice")])
+
     def test_control_without_deferral_the_same_pipeline_trips_the_guard(self):
         self.guard()
         before = evidence_ledger._PERSISTENCE_FAILURES

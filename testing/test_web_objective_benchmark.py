@@ -52,7 +52,7 @@ class ManifestTests(unittest.TestCase):
         engagement = cfg["engagement"]
         self.assertFalse(engagement["feature_crawl"])
         self.assertFalse(engagement["coverage_drive_legs"])
-        self.assertFalse(engagement["coverage_case_drive"])
+        self.assertFalse(engagement["coverage_drive_cases"])
         self.assertFalse(cfg["business_context"]["enabled"])
 
     def test_repository_manifest_has_30_academy_cases_and_10_complete_pairs(self):

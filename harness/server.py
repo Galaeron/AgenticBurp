@@ -83,7 +83,8 @@ def create_app(config: LoadedConfig | dict | None = None, *, explicit_keys=None,
                surface_prioritizer=None, routers: tuple | None = None):
     """Build and return a new app with its own HarnessServer (`app.state.harness_server`).
 
-    config: a LoadedConfig, a full merged config dict (parsed strictly as well), or
+    config: a LoadedConfig, a config dict (merged over config.yaml and parsed
+    strictly by config_model.build_config), or
     None to load config.yaml + config.local.yaml. Any config error raises
     ConfigError before anything is built. The other arguments replace a dependency
     (the orchestrator, the token publisher, ...); unset ones are built as in a
@@ -92,14 +93,10 @@ def create_app(config: LoadedConfig | dict | None = None, *, explicit_keys=None,
     security.install_privacy_log_filters()
     if config is None:
         config = load_typed_config()
-    if isinstance(config, LoadedConfig):
-        data, typed = config.data, config.typed
-        keys = config.explicit_keys if explicit_keys is None else explicit_keys
-    else:
-        data, typed = config, config_model.parse_config(config)
-        keys = explicit_keys or frozenset()
+    loaded = config_model.build_config(config, explicit_keys=explicit_keys)
+    keys = loaded.explicit_keys if explicit_keys is None else frozenset(explicit_keys)
     srv = HarnessServer(
-        data, explicit_keys=keys, typed_config=typed, orchestrator=orchestrator,
+        loaded, explicit_keys=keys, orchestrator=orchestrator,
         bearer_token=bearer_token,
         publish_token=_write_token_lockfile if publish_token is None else publish_token,
         startup_source=startup_source, dependency_lock=dependency_lock,

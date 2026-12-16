@@ -57,9 +57,14 @@ class RunJournal:
     `roles` (role_crawl.RoleSession) are the identities of the run: their credential
     header values are withheld from every payload."""
 
-    def __init__(self, path, root_job_id: str, context_key: str, *, roles=()):
+    def __init__(self, path, root_job_id: str, context_key: str, *, roles=(), run_id: str = ""):
         self.path = Path(path)
         self.root_job_id = str(root_job_id)
+        # The run that writes through this journal: its journal.unit events name it. A
+        # resumed job writes under the prior root (root_job_id, in the payload) but is its
+        # own run, so a per-run event view shows what that run journaled. "" for a
+        # read-only journal (the resume check), which never writes.
+        self.run_id = str(run_id or "")
         self.context_key = str(context_key)
         self._roles = tuple(roles or ())
         secrets = {str(value) for role in roles or ()
@@ -115,7 +120,7 @@ class RunJournal:
         only -- never the payload -- and written by this journal as the sink."""
         from harness import events
         events.emit("run_journal", "journal.unit", {"root_job_id": self.root_job_id, "unit": unit},
-                    sink=lambda _ev: self._put(unit, payload))
+                    run_id=self.run_id, sink=lambda _ev: self._put(unit, payload))
 
     def _put(self, unit: str, payload: dict) -> None:
         text = self._withhold_credentials(json.dumps(payload, sort_keys=True, default=str))

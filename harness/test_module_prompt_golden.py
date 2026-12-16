@@ -21,6 +21,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from harness.config_model import typed_section
 from harness.models import HttpExchange, PLACEHOLDER_BODY_NOTE
 
 FIXTURE = Path(__file__).parent / "testing_fixtures" / "module_prompt_golden.json"
@@ -87,7 +88,7 @@ async def _render_async() -> dict[str, tuple[str, str]]:
     agents = ["sqli", "xss", "idor", "info_disclosure", "business_logic"]
     for label, exchange in _exchanges().items():
         rec = _Recorder({"dispatch": ["sqli"], "reason": "r"})
-        coord = Coordinator(rec, {"model": "m", "cloud_model": "c"})
+        coord = Coordinator(rec, typed_section("coordinator", {"model": "m", "cloud_model": "c"}))
         await coord.choose_agents(exchange, agents)
         await coord.choose_agents_cloud(exchange, agents)
         await coord.suggest_followup_agents(exchange, agents, ["sqli", "xss"])
