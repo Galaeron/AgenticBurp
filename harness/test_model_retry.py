@@ -131,7 +131,7 @@ class RetryTestBase(unittest.IsolatedAsyncioTestCase):
 
     @staticmethod
     def breaker() -> OllamaCircuitBreaker:
-        return cb.current_ollama_breaker("ollama")
+        return cb.ollama_breaker_for(None, "ollama")
 
     async def call(self, client):
         return await client.chat_json("m", "system text", "user text")

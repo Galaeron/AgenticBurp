@@ -654,7 +654,7 @@ class ChainMixin(
         local_model = ((self.config.get("agent_defaults") or {}).get("model") or "")
         if cfg.get("planner", False) and local_model:
             planner = experiment_planner.ExperimentPlanner(
-                experiment_planner.ollama_propose_fn(self.ollama, local_model),
+                experiment_planner.ollama_propose_fn(self.ollama, local_model, run=run_context),
                 captures=captured)
         ledger = ownership if ownership is not None else self._experiment_ownership(
             state, run_context, base_url)

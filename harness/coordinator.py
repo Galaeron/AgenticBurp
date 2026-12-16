@@ -7,7 +7,6 @@ This module handles the coordination of agents, including:
 - Handling agent routing decisions
 """
 from __future__ import annotations
-import contextvars
 import json
 import logging
 import secrets
@@ -30,45 +29,21 @@ log = logging.getLogger("harness.coordinator")
 # to the activity feed so that state is observable, never silent.
 #
 # TOK-5: `calls` counts every routing decision (fail-open or not), so a run can
-# report the fail-open RATE (count / calls), not just a bare count. A per-run dict
-# pushed by a RunContext may lack "calls"; every reader and writer tolerates that.
+# report the fail-open RATE (count / calls), not just a bare count. A run's own dict
+# (RunContext.fail_open_counters) may lack "calls"; every reader and writer tolerates that.
 _FAIL_OPEN = {"count": 0, "calls": 0, "by_reason": {}}
 
-# AR-2 (LOOP half): ambient per-run fail-open counters, mirroring
-# circuit_breaker.py's _ollama_breaker_ctx pattern exactly. A RunContext MAY
-# push its own {"count": 0, "by_reason": {}} dict here in __aenter__; when it
-# does, _record_fail_open/fail_open_stats operate on THAT dict instead of the
-# module-global _FAIL_OPEN, so concurrent/sequential runs get independent
-# counters. OFF by default: no ambient run -> resolves to _FAIL_OPEN exactly
-# as before, same object identity.
-_fail_open_ctx: "contextvars.ContextVar[dict | None]" = contextvars.ContextVar(
-    "harness_fail_open_ambient", default=None
-)
-
-
-def push_fail_open_counters(counters: dict) -> "dict | None":
-    """Make `counters` the ambient per-run fail-open counters for the
-    dynamic extent of the current invocation, until `pop_fail_open_counters`
-    is called with the returned handle. Mirrors
-    circuit_breaker.push_ollama_breaker / safety_gate.push_gate."""
-    previous = _fail_open_ctx.get()
-    _fail_open_ctx.set(counters)
-    return previous
-
-
-def pop_fail_open_counters(previous: "dict | None") -> None:
-    """Undo a `push_fail_open_counters`, restoring whatever counters (or
-    none) were ambient before it."""
-    _fail_open_ctx.set(previous)
-
-
-def _current_counters() -> dict:
-    """The counters dict that should record/report THIS invocation's
-    fail-opens: the ambient per-run dict if a RunContext pushed one, else
-    the process-wide module global -- identical object identity to today's
-    behavior when no run is active."""
-    ambient = _fail_open_ctx.get()
-    return ambient if ambient is not None else _FAIL_OPEN
+# AR-2 (LOOP half): per-run fail-open counters. A RunContext entered with
+# `async with` owns its own {"count": 0, "by_reason": {}} dict
+# (RunContext.fail_open_counters); routing for that run names the run -- the run
+# its effort budget meters (RunEffortBudget.run) -- and records there, so
+# concurrent/sequential runs get independent counters. No run, or a run without
+# counters: the module-global _FAIL_OPEN, as before.
+def counters_for(run=None) -> dict:
+    """The counters dict that records/reports `run`'s fail-opens: the run's own
+    dict when it has one, else the process-wide module global."""
+    own = getattr(run, "fail_open_counters", None) if run is not None else None
+    return own if isinstance(own, dict) else _FAIL_OPEN
 
 
 def stats_of(counters: dict) -> dict:
@@ -81,10 +56,10 @@ def stats_of(counters: dict) -> dict:
             "by_reason": dict(counters.get("by_reason") or {})}
 
 
-def fail_open_stats() -> dict:
-    """Snapshot of the current invocation's coordinator fail-open telemetry
-    (per-run if a RunContext is active, else process-wide)."""
-    return stats_of(_current_counters())
+def fail_open_stats(run=None) -> dict:
+    """Snapshot of `run`'s coordinator fail-open telemetry (its own counters when
+    it has them, else the process-wide ones)."""
+    return stats_of(counters_for(run))
 
 
 def reset_fail_open_stats() -> None:
@@ -94,9 +69,9 @@ def reset_fail_open_stats() -> None:
     _FAIL_OPEN["by_reason"].clear()
 
 
-def _record_routing_call() -> None:
-    """Count one routing decision: the denominator of the fail-open rate."""
-    counters = _current_counters()
+def _record_routing_call(run=None) -> None:
+    """Count one routing decision for `run`: the denominator of the fail-open rate."""
+    counters = counters_for(run)
     counters["calls"] = counters.get("calls", 0) + 1
 
 
@@ -110,8 +85,8 @@ def is_fallback_reason(reason: str) -> bool:
     return "fallback (" in (reason or "")
 
 
-def _record_fail_open(mode: str, reason: str, n_agents: int) -> None:
-    counters = _current_counters()
+def _record_fail_open(mode: str, reason: str, n_agents: int, run=None) -> None:
+    counters = counters_for(run)
     counters["count"] += 1
     key = f"{mode}:{reason}"
     counters["by_reason"][key] = counters["by_reason"].get(key, 0) + 1
@@ -270,7 +245,8 @@ class Coordinator:
         Returns:
             Tuple of (dispatch_list, reason)
         """
-        _record_routing_call()
+        run = getattr(effort_budget, "run", None)
+        _record_routing_call(run)
         try:
             # TOK-6: the sanitised view every routed agent shares (headers redacted, bodies
             # and URL secret-scrubbed). Sanitise first, THEN cut to 1000 characters: a
@@ -308,14 +284,14 @@ class Coordinator:
                 # doing nothing -- a false negative here is worse than a
                 # few wasted agent calls. Counted, never silent (T4.1).
                 agents = self._fail_open_agents(exchange, available_agents)
-                _record_fail_open("local", "no-valid-targets", len(agents))
+                _record_fail_open("local", "no-valid-targets", len(agents), run)
                 return agents, f"fallback ({self.fail_open_mode}): coordinator returned no valid targets"
 
             return dispatch, reason
 
         except Exception as e:  # boundary: error recorded
             agents = self._fail_open_agents(exchange, available_agents)
-            _record_fail_open("local", f"error:{type(e).__name__}", len(agents))
+            _record_fail_open("local", f"error:{type(e).__name__}", len(agents), run)
             from harness.security import safe_error_summary
             return agents, f"fallback ({self.fail_open_mode}): coordinator error ({safe_error_summary(e)})"
 
@@ -341,7 +317,8 @@ class Coordinator:
         """
         from harness.feature_projection import project_exchange
 
-        _record_routing_call()
+        run = getattr(effort_budget, "run", None)
+        _record_routing_call(run)
         projection = project_exchange(exchange)
 
         user_prompt = prompts.render_section(
@@ -366,14 +343,14 @@ class Coordinator:
 
             if not dispatch:
                 agents = self._fail_open_agents(exchange, available_agents)
-                _record_fail_open("cloud", "no-valid-targets", len(agents))
+                _record_fail_open("cloud", "no-valid-targets", len(agents), run)
                 return agents, f"fallback ({self.fail_open_mode}): cloud coordinator returned no valid targets"
 
             return dispatch, reason
 
         except Exception as e:  # boundary: error recorded
             agents = self._fail_open_agents(exchange, available_agents)
-            _record_fail_open("cloud", f"error:{type(e).__name__}", len(agents))
+            _record_fail_open("cloud", f"error:{type(e).__name__}", len(agents), run)
             from harness.security import safe_error_summary
             return agents, f"fallback ({self.fail_open_mode}): cloud coordinator error ({safe_error_summary(e)})"
 
@@ -384,6 +361,8 @@ class Coordinator:
         exchange: HttpExchange,
         available_agents: list[str],
         already_tried: list[str],
+        *,
+        run_context=None,
     ) -> tuple[list[str], str, int, int]:
         """
         Adaptive re-spin: after a first agent pass found nothing actionable,
@@ -413,7 +392,7 @@ class Coordinator:
 
         try:
             from harness.ollama_client import staged
-            result = await staged(self.ollama, "respin").chat_json_metered(
+            result = await staged(self.ollama, "respin", run=run_context).chat_json_metered(
                 model=self.cloud_model,
                 system_prompt=self._RESPIN_SYSTEM_PROMPT,
                 user_prompt=user_prompt,

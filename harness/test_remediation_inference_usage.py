@@ -41,7 +41,7 @@ class UsageCallerTests(unittest.IsolatedAsyncioTestCase):
                         side_effect=lambda **kw: real_client(transport=transport, **kw))
         patcher.start()
         self.addCleanup(patcher.stop)
-        breaker = patch("harness.ollama_client.circuit_breaker.current_ollama_breaker",
+        breaker = patch("harness.ollama_client.circuit_breaker.ollama_breaker_for",
                         return_value=Gate())
         breaker.start()
         self.addCleanup(breaker.stop)
