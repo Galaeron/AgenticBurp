@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import yaml
-from pydantic import (BaseModel, ConfigDict, StrictBool, StrictFloat, StrictInt, StrictStr,
+from pydantic import (BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr,
                       ValidationError, create_model)
 
 log = logging.getLogger("harness.config_model")
@@ -136,6 +136,9 @@ _OPTIONAL_KEYS: dict[str, Any] = {
     "ollama.reasoning_effort": StrictStr,
     # The standalone /analyze run's request ceiling (orchestrator_detect: unset = 1000).
     "analyze.max_requests": StrictInt,
+    # The iterative agent's standalone request ceiling (orchestrator_confirm:
+    # unset = 2 * the step budget + 10).
+    "iterative_agent.max_requests": StrictInt,
     "validators.business_flow.coupons": _Mapping,
 }
 
@@ -149,6 +152,13 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     "engagement.coverage_drive_cases": (StrictBool, False),
     "engagement.coverage_case_budget": (StrictInt, 8),
     "coordinator.max_body_chars": (StrictInt, 6000),
+    # Sections config.yaml does not ship (G2 part 2): consumers read them with
+    # these defaults, but the strict parse refused the section, so an operator
+    # could not turn them on at all.
+    "leg_self_test.enabled": (StrictBool, False),
+    "oracle.enabled": (StrictBool, False),
+    "oracle.safe_passive_default": (StrictBool, True),
+    "oracle.n_required": (StrictInt, 3),
 }
 
 # Sections whose keys are the operator's names: section path -> value type.
@@ -258,8 +268,13 @@ def _model_for(path: str, shipped: dict, model_name: str) -> type[BaseModel]:
         if isinstance(annotation, dict):  # a section config.yaml does not ship at all
             dotted = f"{path}.{key}" if path else key
             sub = create_model(f"{model_name}_{key}", __base__=_Strict,
-                               **{k: (Optional[t], None) for k, t in annotation.items()})
-            fields[key] = (Optional[sub], None)
+                               **{k: t if isinstance(t, tuple) else (Optional[t], None)
+                                  for k, t in annotation.items()})
+            if any(isinstance(t, tuple) for t in annotation.values()):
+                # A section of _DEFAULTED_KEYS: present (with its defaults) when unset.
+                fields[key] = (sub, Field(default_factory=sub))
+            else:
+                fields[key] = (Optional[sub], None)
         elif isinstance(annotation, tuple):  # _DEFAULTED_KEYS: (type, default)
             fields[key] = annotation
         else:
@@ -430,6 +445,26 @@ def typed_section(name: str, values: dict | None = None) -> Settings:
     values for the section with `values` merged over them, parsed strictly. For a
     component built from one section (Coordinator) in a test or a tool."""
     return getattr(build_config({name: values or {}}).typed, name)
+
+
+def attach_settings(host: Any, config: dict | None = None) -> Any:
+    """Give `host` -- an object built without its __init__ (`object.__new__`, a
+    test's stub host for an orchestrator mixin) -- the config attributes the
+    Orchestrator sets: `config` (the dict, as given) and `settings` (the typed
+    model, build_config(config).typed: parsed strictly, config.yaml's values for
+    omitted keys). The one way such a host gets settings. Returns `host`."""
+    host.config = {} if config is None else config
+    host.settings = build_config(host.config).typed
+    return host
+
+
+def refresh_settings(owner: Any) -> Any:
+    """Re-parse `owner.config` (an Orchestrator's or stub host's dict, changed in
+    place after build by a test or tool) into `owner.settings`, strictly. Writing
+    the dict alone no longer reaches code that reads `settings` (item 10).
+    Returns the new settings."""
+    owner.settings = build_config(owner.config).typed
+    return owner.settings
 
 
 def build_config(cfg: LoadedConfig | dict | None = None, *,

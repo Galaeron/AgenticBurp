@@ -13,6 +13,7 @@ from harness.run_context import RunContext
 from harness.test_experiment_cycle import (_CycleCase, _asm, _note_expectation,
                                            _comment_expectation, _register_sessions)
 from harness.test_iterative_agent import _ScriptedOllama
+from harness.config_model import refresh_settings
 
 VALID={'action':'experiment','kind':'cross_account_private_object','hypothesis':'bch:note-idor'}
 STOP={'action':'stop','verdict':'gave_up'}
@@ -27,6 +28,7 @@ class IterativeExperimentCallerTests(_CycleCase):
         eng=orch.config.setdefault('engagement',{})
         eng['experiments']={'enabled':enabled,'max_runs':max_runs}
         eng['access_expectations']=([_note_expectation(),_comment_expectation()] if comments else [_note_expectation()]) if declaration else []
+        refresh_settings(orch)  # the mixins read the typed settings (item 10)
         state=EngagementState('127.0.0.1');asm=_asm(comments=comments);state.apply_semantic_model(asm)
         ctx=RunContext.create(allowed_hosts=['127.0.0.1'] if scope else ['denied.invalid'],max_requests=50,
             config=orch.config,gate_config={'active_enabled':True,'allow_mutating_replay':True, 'mutating_ceiling_by_check':{'cross_account_experiment':2}})
@@ -116,7 +118,7 @@ class IterativeExperimentCallerTests(_CycleCase):
         self.assertTrue(set(attempts)<=set(task.meta.get('attempt_ids',[])))
 
     def test_removed_declaration_cannot_reuse_previous_confirmation(self):
-        def withdraw(ctx,state,orch):orch.config['engagement']['access_expectations']=[]
+        def withdraw(ctx,state,orch):orch.config['engagement']['access_expectations']=[];refresh_settings(orch)
         bundle=self.probe([VALID,VALID],hook=withdraw)
         records=self.assert_completed(bundle)
         self.assertEqual(records[1]['status'],'needs_prerequisite')
@@ -181,6 +183,7 @@ class OuterWorkerHandoffTests(_CycleCase):
         orch.iterative_agent_enabled=True;orch.iterative_agent_max_steps=3;orch.business_context_enabled=True
         eng=orch.config.setdefault('engagement',{})
         eng['experiments']={'enabled':True,'max_runs':2};eng['access_expectations']=[_note_expectation()]
+        refresh_settings(orch)  # the mixins read the typed settings (item 10)
         class Model(_ScriptedOllama):
             async def chat_json_metered(script,**kwargs):
                 from harness.ollama_client import OllamaResult

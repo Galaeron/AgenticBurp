@@ -43,6 +43,7 @@ from harness.validators.header_injection_validator import HeaderInjectionValidat
 from harness.validators.ssrf_validator import SsrfValidator
 from harness.validators.stored_xss_validator import StoredXssValidator
 from harness.validators.web_cache_poisoning_validator import WebCachePoisoningValidator
+from harness.config_model import refresh_settings
 
 
 def _connect_error(method, url):
@@ -557,6 +558,7 @@ class LiveMarkerReportTests(_RvoBase):
     def _markers(self, fake):
         orch = self._orch()
         orch.config["leg_self_test"] = {"enabled": True}
+        refresh_settings(orch)  # the mixins read the typed settings (item 10)
         with patch.object(leg_self_test, "run_self_test", fake):
             return orch, asyncio.run(orch.get_run_derived_live_markers())
 

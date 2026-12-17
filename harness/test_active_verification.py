@@ -17,11 +17,12 @@ from harness import store
 from harness import active_verification
 from harness.models import TestPlan, ValidationSubmission
 from harness.ollama_client import OllamaError
+from harness.config_model import build_config
 
 
 # Escalation needs a model that the operator configured; there is no built-in
 # fallback model name (see active_verification._resolve_escalation_model).
-_ESCALATION_CONFIG = {"coordinator": {"model": "test-reasoning-model"}}
+_ESCALATION_CONFIG = build_config({"coordinator": {"model": "test-reasoning-model"}}).typed
 
 
 def _make_plan(category="xss", severity="high", confidence=0.7, escalated=False,

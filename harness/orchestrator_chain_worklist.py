@@ -283,9 +283,9 @@ class ChainWorklistMixin:
                 disc._errors.append(_context_error)
             return {
                 "experiment_preflight": task_dispositions(disc.state,args.run_context,
-                    enabled=bool(self._experiments_config().get('enabled',False)),
-                    max_runs=int(self._experiments_config().get('max_runs',4)),
-                    planner_enabled=bool(self._experiments_config().get('planner',False))),
+                    enabled=self._experiments_config().enabled,
+                    max_runs=self._experiments_config().max_runs,
+                    planner_enabled=self._experiments_config().planner),
                 **_resume_report(),
                 "summary": disc.state.summary(),
                 "worklist": disc.state.result_worklist(50),

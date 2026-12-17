@@ -95,11 +95,31 @@ def _collect_spa_routes(routes, crawl) -> None:
 def _probe_kwargs(capture_config) -> dict:
     """crawl_spa's `route_probes`, passed only when on (0, the default, keeps the
     call as it was)."""
-    try:
-        probes = max(0, int(capture_config.get("route_probes", 0) or 0))
-    except (TypeError, ValueError):
-        probes = 0
+    probes = max(0, capture_config.route_probes)
     return {"route_probes": probes} if probes else {}
+
+
+def _typed_capture_config(value):
+    """The typed driver_capture section: a dict (a test, a tool) is merged over
+    config.yaml's values and parsed strictly, so a misspelt or wrong-typed key
+    raises ConfigError (item 10); a typed section is used as is; None is off."""
+    from harness import config_model
+    if value is None:
+        return None
+    if isinstance(value, dict):
+        return config_model.typed_section("driver_capture", value)
+    return value
+
+
+def _typed_form_config(value):
+    """The typed engagement.form_templates section, as _typed_capture_config."""
+    from harness import config_model
+    if value is None:
+        return None
+    if isinstance(value, dict):
+        return config_model.build_config(
+            {"engagement": {"form_templates": value}}).typed.engagement.form_templates
+    return value
 
 
 def _mine_capture_routes(routes, exchange) -> None:
@@ -127,8 +147,8 @@ async def _add_form_templates(state, result, base_url, form_config, run_context,
     try:
         capture = form_capture.mine_templates(
             result.captured, base_url=base_url, in_scope=scope.in_scope,
-            max_forms=max(0, int(form_config.get("max_forms", 40))))
-        if form_config.get("baseline", False):
+            max_forms=max(0, form_config.max_forms))
+        if form_config.baseline:
             if run_context is None:
                 capture.baselines.append({"form": "*", "outcome": "skipped",
                                           "reason": "owning RunContext required"})
@@ -188,21 +208,21 @@ async def build_engagement(
     # browser crawl's views, links and per-view calls, the HTML and scripts the
     # crawler fetched, and HTML or script captures supplied as seeds.
     client_routes = ClientRouteMap()
-    capture_config = driver_capture_config or {}
+    capture_config = _typed_capture_config(driver_capture_config)
     supplied = list(seed_exchanges or [])[:200]
-    if capture_config.get("enabled", False):
+    if capture_config is not None and capture_config.enabled:
         if run_context is None:
             seed_errors.append("browser capture skipped: owning RunContext required")
         else:
             from harness import driver_capture
-            spa = bool(capture_config.get("spa_navigation", False))
+            spa = capture_config.spa_navigation
             for role in role_crawl.crawl_roles_for(roles, per_principal):
                 if run_context.cancel.cancelled or len(supplied) >= 200:
                     break
                 try:
-                    wait_ms = min(10000, max(0, int(capture_config.get("wait_ms", 1500))))
+                    wait_ms = min(10000, max(0, capture_config.wait_ms))
                     room = min(200 - len(supplied),
-                               max(0, int(capture_config.get("max_captured", 50))))
+                               max(0, capture_config.max_captured))
                     if spa:
                         # Follow the app's client-side routes, recording each view's
                         # XHR/fetch calls (spa_navigation; off by default).
@@ -210,16 +230,16 @@ async def build_engagement(
                             base_url, headers=role.norm_headers(), scope=run_context.scope,
                             gate=run_context.gate, budget=run_context.budget,
                             cancel=run_context.cancel, wait_ms=wait_ms, max_captured=room,
-                            max_views=max(1, int(capture_config.get("max_views", 30))),
-                            max_depth=max(0, int(capture_config.get("max_depth", 4))),
-                            declared_views=max(0, int(capture_config.get("declared_views", 0))),
+                            max_views=max(1, capture_config.max_views),
+                            max_depth=max(0, capture_config.max_depth),
+                            declared_views=max(0, capture_config.declared_views),
                             extra_views=extra_views,
                             **_probe_kwargs(capture_config),
                             # File inputs: a benign file attached, the upload held
                             # and captured (driver_capture.file_uploads; off).
                             **({"file_uploads": True, "max_uploads": max(
-                                0, int(capture_config.get("max_uploads", 4)))}
-                               if capture_config.get("file_uploads", False) else {}))
+                                0, capture_config.max_uploads)}
+                               if capture_config.file_uploads else {}))
                         supplied.extend(crawl.exchanges[:200 - len(supplied)])
                         _collect_spa_routes(client_routes, crawl)
                         spa_views.append({"principal": role.principal_id(),
@@ -231,7 +251,7 @@ async def build_engagement(
                                           "probes": [{"view": p.get("view"), "names": p.get("names")}
                                                      for p in getattr(crawl, "probes", None) or []],
                                           **({"uploads": list(getattr(crawl, "uploads", []) or [])}
-                                             if capture_config.get("file_uploads", False) else {}),
+                                             if capture_config.file_uploads else {}),
                                           "stopped_by": crawl.stopped_by})
                         seed_errors.extend("browser spa crawl: " + e for e in crawl.errors)
                         continue
@@ -363,8 +383,8 @@ async def build_engagement(
     # Forms on the HTML documents the run fetched, as request templates
     # (engagement.form_templates; off by default). Mining is passive; the
     # baseline submit is a gated, restore-checked write (form_capture.py).
-    form_config = form_templates_config or {}
-    if form_config.get("enabled", False):
+    form_config = _typed_form_config(form_templates_config)
+    if form_config is not None and form_config.enabled:
         await _add_form_templates(state, result, base_url, form_config, run_context, scope)
     # E5b: every probe the crawl sent is a replayable request AS the identity that
     # sent it, so a check on an identity whose body (or 401) was not kept as a

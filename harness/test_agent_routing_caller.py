@@ -9,6 +9,7 @@ from harness.models import AgentReport, Finding, HttpExchange
 from harness.orchestrator_confirm import ConfirmMixin
 from harness.run_context import RunContext
 from harness.validators.registry import ValidatorRegistry
+from harness.config_model import attach_settings
 
 class AgentRoutingCallerTests(unittest.TestCase):
     def exercise(self, label, agent, active=True, scoped=True, method="GET", validator_name="sqlmap"):
@@ -16,7 +17,7 @@ class AgentRoutingCallerTests(unittest.TestCase):
             config = {"server": {"allowed_hosts": ["routing.invalid"]},
                       "validators": {"enabled": True, "active_enabled": active}}
             caller = ConfirmMixin()
-            caller.config = config
+            attach_settings(caller, config)
             caller.allowed_hosts = ["routing.invalid"] if scoped else ["outside.invalid"]
             caller.validator_registry = ValidatorRegistry(config)
             caller.validator_registry.validators = {validator_name: caller.validator_registry.validators[validator_name]}
@@ -212,7 +213,7 @@ class RoutingIdentityTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_oracle_uses_routed_category_and_stamps_original_passively(self):
         caller = ConfirmMixin()
-        caller.config = {}
+        attach_settings(caller, {})
         caller.validator_registry = ValidatorRegistry({})
         finding = Finding(vulnerability_class="database_query_manipulation", confidence=0.6, severity="medium",
                           summary="hypothesis", evidence="original", suggested_test="test", basis="derived", finding_id="id")

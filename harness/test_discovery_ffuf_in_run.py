@@ -297,8 +297,9 @@ class DiscoveryFfufConfigTests(unittest.TestCase):
 
     def _kw(self, engagement):
         from types import SimpleNamespace
+        from harness.config_model import attach_settings
         from harness.orchestrator_chain import ChainMixin
-        return ChainMixin._discovery_ffuf_kw(SimpleNamespace(config={"engagement": engagement}))
+        return ChainMixin._discovery_ffuf_kw(attach_settings(SimpleNamespace(), {"engagement": engagement}))
 
     def test_off_passes_nothing_even_with_a_wordlist(self):
         self.assertEqual(self._kw({}), {})

@@ -138,7 +138,7 @@ class ChainMixin(
             plan["note"] = "execution refused: engagement.driver_execute is disabled in config.yaml"
             return plan
 
-        driver_ceiling = (self.config.get("engagement", {}) or {}).get("driver_max_requests")
+        driver_ceiling = self.settings.engagement.driver_max_requests
         if driver_ceiling is not None and (type(driver_ceiling) is not int or driver_ceiling < 0):
             raise ValueError("engagement.driver_max_requests must be a nonnegative integer")
         enclosing = _run_context_mod.current_run_context()
@@ -186,10 +186,11 @@ class ChainMixin(
         """The run an executing run_engagement owns when no run encloses it: runs.max_requests,
         else analyze.max_requests, else 1000; the live gate with mutating replay off."""
         cfg = self.config if isinstance(self.config, dict) else {}
-        runs_cfg = cfg.get("runs", {}) or {}
-        ceiling = runs_cfg.get("max_requests")
+        runs = self.settings.runs
+        analyze = self.settings.analyze
+        ceiling = runs.max_requests
         if ceiling is None:
-            ceiling = (cfg.get("analyze", {}) or {}).get("max_requests")
+            ceiling = analyze.max_requests if analyze is not None else None
         ceiling = 1000 if ceiling is None else ceiling
         if isinstance(ceiling, bool) or not isinstance(ceiling, int) or ceiling < 0:
             raise ValueError("the engagement run ceiling (runs.max_requests, else "
@@ -198,7 +199,7 @@ class ChainMixin(
             allowed_hosts=self.allowed_hosts, config=cfg, max_requests=ceiling,
             gate_config={**per_run_gate_config(cfg, getattr(self, "validator_registry", None)),
                          "allow_mutating_replay": False},
-            timeout=float(runs_cfg.get("request_timeout_seconds", 15.0)))
+            timeout=float(runs.request_timeout_seconds))
 
     async def _driver_execute_targets(self, run, _tt, funded, origin, seen_urls) -> list[dict]:
         """One re-planning round's EXECUTE step: GET and analyze each funded target once,
@@ -475,9 +476,9 @@ class ChainMixin(
         state.apply_semantic_model(asm, run_id=run_id)
         return asm
 
-    def _experiments_config(self) -> dict:
-        eng = (getattr(self, "config", {}) or {}).get("engagement", {}) or {}
-        return eng.get("experiments", {}) or {}
+    def _experiments_config(self):
+        """The typed engagement.experiments section (enabled / max_runs / planner)."""
+        return self.settings.engagement.experiments
 
     def _experiment_ownership(self, state, run_context, base_url):
         """The engagement's ownership ledger for the experiment cycle: the one
@@ -521,7 +522,7 @@ class ChainMixin(
             return disposition(status, reason), None
         if set(action) != {"action", "kind", "hypothesis"}:
             return refuse("rejected", "selection fields must be action, kind, hypothesis")
-        if not self._experiments_config().get("enabled", False):
+        if not self._experiments_config().enabled:
             return refuse("disabled", "experiments disabled")
         context = getattr(run_context, "experiment_context", None)
         if not context:
@@ -541,7 +542,7 @@ class ChainMixin(
         gate = run_context.gate.config
         if not gate.active_enabled or (action["kind"] != experiment.BROWSER_HASH and not gate.allow_mutating_replay):
             return refuse("blocked", "active and mutating permissions required")
-        expectations = (self.config.get("engagement", {}) or {}).get("access_expectations", [])
+        expectations = self.settings.engagement.access_expectations
         sessions = experiment.run_sessions(run_context)
         plan = (experiment.translate_browser(hid, asm, run_context, check_cost=False) if action['kind'] in experiment.BROWSER_KINDS else
                 experiment.translate_cross_account(hyp, asm, expectations, sessions,
@@ -567,7 +568,7 @@ class ChainMixin(
         candidate that does not, with its typed reason. Pure: nothing is sent."""
         from harness import experiment, security
         context = getattr(run_context, "experiment_context", None)
-        if not context or not self._experiments_config().get("enabled", False):
+        if not context or not self._experiments_config().enabled:
             return {"ready": [], "unavailable": []}
         candidates = [(experiment.KIND, h.id) for h in getattr(context["asm"], "chaining_hypotheses", [])
                       if experiment.supports(h)]
@@ -611,12 +612,12 @@ class ChainMixin(
                     out['referenced_attempt_ids'] = [task.evidence_ref]
                     return out
             if task.status == task_graph.FAILED and task.meta.get("applicability") == fingerprint:
-                if run_context.experiment_runs >= int(self._experiments_config().get("max_runs", 4)):
+                if run_context.experiment_runs >= self._experiments_config().max_runs:
                     return disposition("deferred", "engagement experiment max_runs exhausted")
                 return disposition("inconclusive", "unchanged failed attempt requires new evidence")
             if task.status in (task_graph.DONE, task_graph.FAILED):
                 state.graph.mark(task.id, task_graph.READY)
-        if run_context.experiment_runs >= int(self._experiments_config().get("max_runs", 4)):
+        if run_context.experiment_runs >= self._experiments_config().max_runs:
             return disposition("deferred", "engagement experiment max_runs exhausted")
         before = run_context.budget.used
         outcome = await self._run_experiments(state, asm, run_context,
@@ -643,25 +644,25 @@ class ChainMixin(
 
         Split out of investigate_engagement so the caller-level test can disable
         this one connection and prove the cycle depends on it."""
-        eng = (getattr(self, "config", {}) or {}).get("engagement", {}) or {}
+        eng = self.settings.engagement
         cfg = self._experiments_config()
-        if run_context is None or not cfg.get("enabled", False):
+        if run_context is None or not cfg.enabled:
             return None
         from harness import experiment, experiment_planner
         planner = None
         # The planner reasons with the LOCAL agent model on the local client --
         # never the coordinator's cloud settings. No local model configured: no planner.
-        local_model = ((self.config.get("agent_defaults") or {}).get("model") or "")
-        if cfg.get("planner", False) and local_model:
+        local_model = self.settings.agent_defaults.model or ""
+        if cfg.planner and local_model:
             planner = experiment_planner.ExperimentPlanner(
                 experiment_planner.ollama_propose_fn(self.ollama, local_model, run=run_context),
                 captures=captured)
         ledger = ownership if ownership is not None else self._experiment_ownership(
             state, run_context, base_url)
-        remaining = max(0, int(cfg.get("max_runs", 4)) - run_context.experiment_runs)
+        remaining = max(0, cfg.max_runs - run_context.experiment_runs)
         result = await experiment.run_experiment_loop(
             state, run_context, ledger=ledger,
-            expectations=eng.get("access_expectations", []) or [],
+            expectations=eng.access_expectations,
             sessions=experiment.run_sessions(run_context),
             max_runs=remaining, planner=planner, asm=asm, base_url=base_url,
             **({"hypothesis_ids": hypothesis_ids} if hypothesis_ids is not None else {}),
@@ -687,11 +688,10 @@ class ChainMixin(
         nothing is sent. Split out of investigate_engagement so a test can unplug it
         (the RB-5 `_relink_chains` precedent)."""
         cfg = self._experiments_config()
-        if run_context is None or asm is None or not cfg.get("enabled", False):
+        if run_context is None or asm is None or not cfg.enabled:
             return None
         from harness import experiment, task_graph
-        eng = (getattr(self, "config", {}) or {}).get("engagement", {}) or {}
-        expectations = eng.get("access_expectations", []) or []
+        expectations = self.settings.engagement.access_expectations
         sessions = experiment.run_sessions(run_context)
         experiment._evaluate_browser(state, asm, run_context)
         experiment.evaluate_experiments(state, asm, expectations, sessions, base_url=base_url)
@@ -712,7 +712,7 @@ class ChainMixin(
                                            "reason": "unchanged failed attempt requires new evidence"}
                 unchanged.append(task.id)
         ready = [t.id for t in experiment.experiment_tasks(state) if t.status == task_graph.READY]
-        max_runs = int(cfg.get("max_runs", 4))
+        max_runs = cfg.max_runs
         stopped_by = ("owning run cancelled" if run_context.cancel.cancelled else
                       "engagement experiment max_runs exhausted"
                       if run_context.experiment_runs >= max_runs else
@@ -740,12 +740,11 @@ class ChainMixin(
         """engagement.discovery_ffuf (default off) and, when it is on, a non-default
         engagement.discovery_ffuf_wordlist / discovery_ffuf_image; passed on only
         when they differ."""
-        cfg = self.config if isinstance(self.config, dict) else {}
-        eng = cfg.get("engagement") or {}
-        if not eng.get("discovery_ffuf"):
+        eng = self.settings.engagement
+        if not eng.discovery_ffuf:
             return {}
-        wordlist = str(eng.get("discovery_ffuf_wordlist") or "harness")
-        image = str(eng.get("discovery_ffuf_image") or "")
+        wordlist = eng.discovery_ffuf_wordlist or "harness"
+        image = eng.discovery_ffuf_image or ""
         return {"discovery_ffuf": True,
                 **({"discovery_ffuf_wordlist": wordlist} if wordlist != "harness" else {}),
                 **({"discovery_ffuf_image": image} if image else {})}
@@ -754,19 +753,10 @@ class ChainMixin(
         """engagement.discovery_recursion_depth (default 0: off) with its request
         cap engagement.discovery_recursion_max_requests; passed on only when both
         are positive integers, so the default sends nothing new."""
-        cfg = self.config if isinstance(self.config, dict) else {}
-        eng = cfg.get("engagement") or {}
-
-        def count(key: str) -> int:
-            value = eng.get(key)
-            if isinstance(value, bool):        # passive-only forces the knob to False
-                return 0
-            try:
-                return max(0, int(value or 0))
-            except (TypeError, ValueError):
-                return 0
-        depth = count("discovery_recursion_depth")
-        cap = count("discovery_recursion_max_requests")
+        eng = self.settings.engagement
+        # Typed StrictInt (passive-only forces the depth to 0); a negative is off.
+        depth = max(0, eng.discovery_recursion_depth)
+        cap = max(0, eng.discovery_recursion_max_requests)
         if not depth or not cap:
             return {}
         return {"discovery_recursion_depth": depth, "discovery_recursion_max_requests": cap}

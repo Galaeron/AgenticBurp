@@ -24,6 +24,7 @@ from harness.run_context import RunContext
 from harness.validators.registry import ValidatorRegistry
 from harness.chain_stage_patch import chain_patch
 from harness.testing_fixtures.fake_run import enclosed_case
+from harness.config_model import attach_settings
 
 # Refactor item 4: an active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['127.0.0.1'])
@@ -619,7 +620,7 @@ class ConfirmationCallerTests(_Fixture):
         from harness.orchestrator_confirm import ConfirmMixin
         reg, run = self.build(registry_writes=registry_writes)
         caller = ConfirmMixin()
-        caller.config = {"validators": {"active_enabled": True}}
+        attach_settings(caller, {"validators": {"active_enabled": True}})
         caller.allowed_hosts = ["127.0.0.1"]
         caller.validator_registry = reg
         reg.validators = {"write_integrity": reg.validators["write_integrity"]}

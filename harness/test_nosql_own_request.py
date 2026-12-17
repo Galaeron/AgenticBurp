@@ -24,6 +24,7 @@ from harness.models import AgentReport, Finding, HttpExchange
 from harness.orchestrator_confirm import ConfirmMixin
 from harness.run_context import RunContext
 from harness.validators.registry import ValidatorRegistry
+from harness.config_model import attach_settings
 
 _ROWS = [{"id": 1, "city": "Springfield", "owner": "a"}, {"id": 2, "city": "Shelbyville", "owner": "b"}]
 
@@ -98,7 +99,7 @@ class NosqlOwnRequestCallerTests(unittest.TestCase):
             config = {"server": {"allowed_hosts": hosts},
                       "validators": {"enabled": True, "active_enabled": True}}
             caller = ConfirmMixin()
-            caller.config = config
+            attach_settings(caller, config)
             caller.allowed_hosts = hosts
             caller.validator_registry = ValidatorRegistry(config)
             caller.validator_registry.validators = {

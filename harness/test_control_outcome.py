@@ -26,6 +26,7 @@ from harness.run_context import RunContext
 from harness.validators.base import ValidationResult
 from harness.validators.injection_targets import NAMED_PARAMETER_UNTESTED, PARTIAL_COVERAGE
 from harness.validators.registry import ValidatorRegistry
+from harness.config_model import attach_settings
 
 _NOT_HELD = ("", None, CONTROL_FAILED, CONTROL_NOT_RUN, "inconclusive",
              NAMED_PARAMETER_UNTESTED, PARTIAL_COVERAGE, "unrecognised-value")
@@ -105,7 +106,7 @@ class ConfirmationCallerTests(unittest.TestCase):
             config = {"server": {"allowed_hosts": hosts},
                       "validators": {"enabled": True, "active_enabled": True}}
             caller = ConfirmMixin()
-            caller.config = config
+            attach_settings(caller, config)
             caller.allowed_hosts = hosts
             caller.validator_registry = ValidatorRegistry(config)
             leg = caller.validator_registry.validators["ssti"]

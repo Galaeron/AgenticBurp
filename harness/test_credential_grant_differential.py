@@ -16,6 +16,7 @@ from harness import orchestrator_chain as oc
 from harness.run_context import ExecutionOutcome
 from harness.chain_stage_patch import chain_patch
 from harness import orchestrator_chain_support as ocs
+from harness.config_model import attach_settings
 
 
 class _FakeTransport:
@@ -60,7 +61,7 @@ class _DummyOrch(oc.ChainMixin):
 
     def __init__(self, allowed_hosts=("shop.test",)):
         self.allowed_hosts = list(allowed_hosts)
-        self.config = {}
+        attach_settings(self, {})
 
 
 def _run_grant(fake_transport, *, url="http://shop.test/secret", headers=None, allowed_hosts=("shop.test",)):

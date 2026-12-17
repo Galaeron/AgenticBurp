@@ -199,7 +199,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         if plan is not None:
             step = await active_verification.decide_next_step(
                 plan, submission, ollama_client=srv.orchestrator.ollama,
-                config=srv.orchestrator.config,
+                config=srv.orchestrator.settings,
             )
             if step.next_plan is not None:
                 await __import__("asyncio").to_thread(store.persist_retry_plan, step.next_plan)

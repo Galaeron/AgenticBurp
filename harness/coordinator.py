@@ -138,7 +138,7 @@ def _curated_fallback(exchange, available_agents: list[str]) -> list[str]:
     return sorted(picks) if picks else list(available_agents)
 
 
-def reasoning_model(config: dict) -> str:
+def reasoning_model(coord) -> str:
     """The model for REASONING-heavy work -- the iterative agent's investigation
     -- selected by the cloud-coordinator seam
     (Phase 4).
@@ -151,11 +151,12 @@ def reasoning_model(config: dict) -> str:
     sends the REAL exchange content the reasoning needs off-host to a stronger
     model -- a deliberate privacy trade-off the operator toggles on knowingly (via
     /settings), never a silent default. Reads config live so the /settings toggle
-    takes effect without a restart."""
-    coord = (config or {}).get("coordinator", {}) or {}
-    if coord.get("cloud_reasoning") and coord.get("cloud_model"):
-        return coord["cloud_model"]
-    return coord.get("model", "")
+    takes effect without a restart.
+
+    `coord` is the typed coordinator section (`settings.coordinator`, item 10)."""
+    if coord.cloud_reasoning and coord.cloud_model:
+        return coord.cloud_model
+    return coord.model or ""
 
 
 def fence_response_body(text: str) -> tuple[str, str]:
