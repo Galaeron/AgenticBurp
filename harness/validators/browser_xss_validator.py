@@ -289,8 +289,7 @@ class BrowserXssValidator(Validator):
         # fake driver in the test suite, which doesn't accept these kwargs)
         # sees byte-identical behavior to before this wiring existed.
         # I03: fall back to the enclosing run when this instance was not bound.
-        from harness.run_context import current_run_context
-        rc = self.run_context or current_run_context()
+        rc = self.run_context
         # Item 17: the stored route map is read off the event loop, here.
         routes = await route_candidates.resolve_routes(exchange, rc)
         candidates = self._candidates(exchange, a, b, only, location, rc, routes)

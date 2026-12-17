@@ -102,9 +102,6 @@ class ChainCoverageMixin:
                     "nosql": val._nosql,
                     "file_upload": _factory.build("file_upload", run_context=args.run_context),
                 }
-                _sqlmap_inst = self.validator_registry.validators.get("sqlmap")
-                if _sqlmap_inst is not None:
-                    _val_by_conf["sqlmap"] = _sqlmap_inst
                 # These registered validators have check-specific oracles. Do not
                 # wire generic recon/crypto here: their aggregate verdict cannot
                 # establish each individual header, metadata, method or TLS check.
@@ -113,7 +110,7 @@ class ChainCoverageMixin:
                 # metrics_exposure, sensitive_file and well_known send GETs (exposure_leads).
                 # client_trust (BUSL-02), websocket (CLNT-10) and oauth (ATHZ-05) each
                 # answer one row; capability_for_check holds their gates and shapes.
-                for name in ("csp", "cors", "header_injection", "http_request_smuggling",
+                for name in ("sqlmap", "csp", "cors", "header_injection", "http_request_smuggling",
                              "race_condition", "security_headers", "error_handling",
                              "content_exposure", "listing_exposure", "filter_bypass",
                              "metrics_exposure", "sensitive_file", "well_known",

@@ -333,8 +333,7 @@ class IdorReadValidator(Validator):
         session that owns them, else the capture's credential alias (provisional)."""
         import asyncio
         from harness import principals, store
-        from harness.run_context import current_run_context
-        ctx = self.run_context or current_run_context()
+        ctx = self.run_context
         if ctx is not None:
             ref, _ = ctx.sessions.bind_headers(exchange.request_headers or {})
             session = ctx.sessions.get(ref)
@@ -350,14 +349,13 @@ class IdorReadValidator(Validator):
     async def _ownership_of(self, exchange: HttpExchange, url: str):
         """(decision, source, provenance) for the captured principal reading `url`."""
         from harness import principals
-        from harness.run_context import current_run_context
         unknown = (principals.AuthzDecision.UNKNOWN, "none", "")
         if self.ownership is None or not hasattr(self.ownership, "authorization_source"):
             return unknown
         reader = await self._reader(exchange)
         if reader is None or reader.is_anonymous:
             return unknown
-        ctx = self.run_context or current_run_context()
+        ctx = self.run_context
         ref = principals.object_reference(url, run_id=getattr(ctx, "run_id", "") or "")
         decision, source, provenance = self.ownership.authorization_source(reader, ref, "GET")
         if decision == principals.AuthzDecision.UNAUTHORIZED and reader.provisional \
@@ -370,8 +368,7 @@ class IdorReadValidator(Validator):
         """"" when a two-principal ownership check can run, else why not. It needs
         the run's self-observed ownership opt-in (authz.self_observed_ownership,
         the owner decision of 2026-11-03) and a second run identity."""
-        from harness.run_context import current_run_context
-        ctx = self.run_context or current_run_context()
+        ctx = self.run_context
         if ctx is None or getattr(ctx, "self_ownership", None) is None:
             return ("authz.self_observed_ownership is off, so ownership the harness observes for "
                     "its own identities is not used")
@@ -389,9 +386,8 @@ class IdorReadValidator(Validator):
         accounts of the same kind; (c) B's own session reads the same object.
         Returns ({"b": principal, "field": path, "kind": kind, "status": s}, "")
         or (None, the missing evidence). Values are compared, never reported."""
-        from harness.run_context import current_run_context
         from harness.security import is_identity_credential_header
-        ctx = self.run_context or current_run_context()
+        ctx = self.run_context
         so = getattr(ctx, "self_ownership", None)
         ref, _ = ctx.sessions.bind_headers(exchange.request_headers or {})
         reader = ctx.sessions.get(ref)
