@@ -20,6 +20,7 @@ from harness.self_ownership import SelfOwnership, enabled
 from harness.validators.cross_identity_validator import CrossIdentityValidator
 from harness.validators.idor_read_validator import IdorReadValidator
 from harness.testing_fixtures.fake_run import enclosed_case, register_identities
+from harness.config_model import attach_settings
 
 # Refactor item 4: an active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['t.test'])
@@ -197,7 +198,7 @@ class AnalyzeHookTests(_RunCase, unittest.TestCase):
         ctx.self_ownership.persist = False
         ctx.sessions.register("a", ALICE, {"Authorization": "Bearer a"}, allowed_origins=[APP])
         ctx.sessions.register("b", BOB, {"Authorization": "Bearer b"}, allowed_origins=[APP])
-        me = SimpleNamespace(config=config, ollama=Ollama())
+        me = attach_settings(SimpleNamespace(ollama=Ollama()), config)
         for token, card in (("a", 101), ("b", 102)):
             ex = HttpExchange(url=f"{APP}/api/cards/mine", method="GET",
                               request_headers={"Authorization": f"Bearer {token}"}, response_status=200,
@@ -211,7 +212,7 @@ class AnalyzeHookTests(_RunCase, unittest.TestCase):
         self.assertIsNotNone(so.fact_for(APP + "/api/cards/101"))
 
     def test_no_local_model_means_no_agent_call(self):
-        so, calls = self._run({})
+        so, calls = self._run({"agent_defaults": {"model": ""}})  # unset = config.yaml's model
         self.assertEqual(calls, [])
         self.assertIsNone(so.fact_for(APP + "/api/cards/101"))
 

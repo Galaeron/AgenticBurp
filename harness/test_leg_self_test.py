@@ -26,6 +26,7 @@ from harness.leg_self_test import LegCase, run_self_test
 from harness.models import AgentReport, Finding
 from harness.validators.base import ValidationResult
 from harness.testing_fixtures.fake_run import enclosed_case
+from harness.config_model import attach_settings
 
 # Refactor item 4: an active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['127.0.0.1'])
@@ -157,7 +158,7 @@ class GetRunDerivedLiveMarkersTest(_RunCase, unittest.TestCase):
 
         class _Bare(ConfirmMixin):
             def __init__(self, cfg):
-                self.config = cfg
+                attach_settings(self, cfg)
 
         return _Bare(config)
 

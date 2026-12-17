@@ -97,8 +97,7 @@ class ConfirmMixin:
         The per-case report (`run_self_test(report_out=...)`) is kept on
         `self.leg_self_test_report`, so a class left out because its tool is
         unavailable says so (RV-O O6); it never changes the markers."""
-        cfg = (getattr(self, "config", {}) or {}).get("leg_self_test", {}) or {}
-        if not cfg.get("enabled", False):
+        if not self.settings.leg_self_test.enabled:
             return None  # override absent -- confirmation_gate uses its static offline default
         cached = getattr(self, "_leg_self_test_cache", None)
         if cached is not None:
@@ -134,15 +133,15 @@ class ConfirmMixin:
         3. `enabled=true`: full oracle -- all applicable validators, including
            active ones (3x+ probes per finding). Must be explicitly opted in."""
         from harness import oracle_framework
-        cfg = (getattr(self, "config", {}) or {}).get("oracle", {}) or {}
-        enabled = cfg.get("enabled", False)
-        safe_passive_default = cfg.get("safe_passive_default", True)
+        cfg = self.settings.oracle
+        enabled = cfg.enabled
+        safe_passive_default = cfg.safe_passive_default
 
         if not enabled and not safe_passive_default:
             oracle_framework.stamp_finding(finding, None)
             return
 
-        n_required = int(cfg.get("n_required", 3) or 3)
+        n_required = cfg.n_required or 3
         registry = oracle_framework.OracleRegistry(
             self.validator_registry, n_required=n_required)
 
@@ -219,12 +218,12 @@ class ConfirmMixin:
         # config iterative_agent.max_requests.
         owned_ctx = None
         probe_ctx = run_context
-        _ia_cfg = (self.config or {}).get("iterative_agent", {}) or {}
+        _ia_cfg = self.settings.iterative_agent
         if probe_ctx is None:
             # ARC-2: no owning run means no run scope to inherit; refuse before
             # building the context or calling the model.
             _require_standalone_probe_scope(exchange.url, self.allowed_hosts)
-            _cfg_max = _ia_cfg.get("max_requests")
+            _cfg_max = _ia_cfg.max_requests
             ceiling = effective_budget * 2 + 10 if _cfg_max is None else _cfg_max
             if isinstance(ceiling, bool) or not isinstance(ceiling, int) or ceiling < 0:
                 raise ValueError("iterative_agent.max_requests must be a nonnegative integer")
@@ -239,8 +238,8 @@ class ConfirmMixin:
             max_steps=self.iterative_agent_max_steps, run_context=probe_ctx,
             experiment_handoff=experiment_handoff,
             experiment_catalog=lambda: self._experiment_catalog(probe_ctx),
-            model_error_retries=_ia_cfg.get("model_error_retries"), deadline=deadline,
-            history_window=_ia_cfg.get("history_window"),  # TOK-3
+            model_error_retries=_ia_cfg.model_error_retries, deadline=deadline,
+            history_window=_ia_cfg.history_window,  # TOK-3
         )
 
         # Publish each step to the live feed (V1), and still call any caller-

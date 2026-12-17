@@ -81,8 +81,8 @@ class DetectMixin(DetectStepsMixin):
             # max_requests is an EXPLICIT per-run ceiling so a standalone active
             # analysis cannot issue unbounded target traffic; generous by default,
             # overridable via config analyze.max_requests.
-            _acfg = self.config.get("analyze", {}) if isinstance(self.config, dict) else {}
-            _ceiling = (_acfg or {}).get("max_requests")
+            _acfg = self.settings.analyze
+            _ceiling = _acfg.max_requests if _acfg is not None else None
             _ceiling = 1000 if _ceiling is None else _ceiling
             if isinstance(_ceiling, bool) or not isinstance(_ceiling, int) or _ceiling < 0:
                 raise ValueError("analyze.max_requests must be a nonnegative integer")
@@ -340,8 +340,8 @@ class DetectMixin(DetectStepsMixin):
         # below still runs and mints FRESH proof/case identifiers for THIS
         # run; nothing proof-shaped is ever read from or written to this
         # cache (see cache.HypothesisCacheEntry/get_hypothesis/put_hypothesis).
-        _hyp_cfg = (self.config.get("runs", {}) or {}).get("hypothesis_cache", {}) or {}
-        _hyp_enabled = bool(_hyp_cfg.get("enabled", False)) and not bypass_cache and not force_agents
+        _hyp_enabled = (self.settings.runs.hypothesis_cache.enabled
+                        and not bypass_cache and not force_agents)
         _hyp_hit = None
         if _hyp_enabled:
             from harness import config_schema
@@ -387,10 +387,10 @@ class DetectMixin(DetectStepsMixin):
                 # override a routing decision. Default off (pattern_memory.enabled)
                 # so no test/deployment writes or reads harness/pattern_memory.jsonl
                 # unless explicitly opted in.
-                pm_cfg = (self.config.get("pattern_memory", {}) or {})
-                if pm_cfg.get("enabled", False):
+                pm_cfg = self.settings.pattern_memory
+                if pm_cfg.enabled:
                     from harness import pattern_memory
-                    pm_path = pm_cfg.get("path", pattern_memory.DEFAULT_PATH)
+                    pm_path = pm_cfg.path or pattern_memory.DEFAULT_PATH
                     suggested_classes = pattern_memory.suggest_classes_for_exchange(exchange, path=pm_path)
                     if suggested_classes:
                         from harness.categories import canonicalize
@@ -734,10 +734,10 @@ class DetectMixin(DetectStepsMixin):
         # P2.5: remember a CONFIRMED finding's structural shape (never its
         # host, values, or evidence) for future cross-host recognition.
         # Default off, same flag as the read side above.
-        pm_cfg = (self.config.get("pattern_memory", {}) or {})
-        if pm_cfg.get("enabled", False):
+        pm_cfg = self.settings.pattern_memory
+        if pm_cfg.enabled:
             from harness import pattern_memory
-            pm_path = pm_cfg.get("path", pattern_memory.DEFAULT_PATH)
+            pm_path = pm_cfg.path or pattern_memory.DEFAULT_PATH
             for f in all_findings:
                 if f.confirmed:
                     sig = pattern_memory.signature_for_finding(f.model_dump(), exchange)

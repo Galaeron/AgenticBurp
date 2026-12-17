@@ -39,8 +39,8 @@ class _ServerErrorPass:
 
     def __init__(self, orch, args, disc, legs, wl):
         self.args, self.disc, self.legs, self.wl = args, disc, legs, wl
-        self.cfg = ((orch.config.get("engagement") or {}).get("server_errors") or {})
-        self.report: dict = {"enabled": bool(self.cfg.get("enabled", True)),
+        self.cfg = orch.settings.engagement.server_errors
+        self.report: dict = {"enabled": self.cfg.enabled,
                              "findings": 0, "leads": 0, "leads_dispatched": 0,
                              "leads_confirmed": 0, "leads_not_dispatched": {}}
         self.done: dict = {}   # finding key -> confirmed, as ingested
@@ -69,7 +69,7 @@ class _ServerErrorPass:
 
     def _skip_reason(self) -> str:
         args, disc = self.args, self.disc
-        if self.report["leads_dispatched"] >= int(self.cfg.get("max_lead_confirmations", 0) or 0):
+        if self.report["leads_dispatched"] >= self.cfg.max_lead_confirmations:
             return "max_lead_confirmations"
         if _cancelled(args):
             return "cancelled"
@@ -429,9 +429,9 @@ class ChainFinishMixin:
         # (gate policy or path guard), so they are listed rather than omitted.
         fin.coverage["withheld_operations"] = list(getattr(disc.rc, "withheld_operations", None) or [])
         _experiment_dispositions = task_dispositions(disc.state, args.run_context,
-            enabled=bool(self._experiments_config().get('enabled', False)),
-            max_runs=int(self._experiments_config().get('max_runs', 4)),
-            planner_enabled=bool(self._experiments_config().get('planner',False)))
+            enabled=self._experiments_config().enabled,
+            max_runs=self._experiments_config().max_runs,
+            planner_enabled=self._experiments_config().planner)
         disc._instr.phases.begin("finalise")
         # RB-5/INV-3: re-link chains over the FINAL findings set. The chain rounds linked
         # `all_findings` before the second-order and coverage phases appended confirmed

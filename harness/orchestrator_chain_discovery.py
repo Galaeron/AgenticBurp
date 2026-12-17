@@ -46,8 +46,7 @@ class ChainDiscoveryMixin:
         disc._investigation_deadline = (time.monotonic() + self.investigation_seconds
                                       if self.investigation_seconds > 0 else None)
         if disc.discovery_max_endpoints is None:
-            disc.discovery_max_endpoints = (self.config.get("engagement") or {}).get(
-                "discovery_max_endpoints", 0)
+            disc.discovery_max_endpoints = self.settings.engagement.discovery_max_endpoints
         disc.discovery_max_endpoints = max(0, int(disc.discovery_max_endpoints or 0))
         # Crawl loop (all off by default): per-principal crawls, route feedback with
         # re-crawl rounds, and per-phase time-slices of the deadline above.
@@ -64,7 +63,7 @@ class ChainDiscoveryMixin:
             return None if deadline is None else max(0.0, deadline - time.monotonic())
         disc._budget_left = _budget_left
         disc._recrawl_cfg = RecrawlConfig.from_config(self.config)
-        disc._per_principal = bool((self.config.get("engagement") or {}).get("crawl_per_principal", False))
+        disc._per_principal = self.settings.engagement.crawl_per_principal
         disc._coverage_hold, disc._run_budget = run_queue.reserve_requests(
             disc._queue, args.run_context or _run_context_mod.current_run_context(), "coverage",
             self.coverage_request_reserve)
@@ -133,8 +132,8 @@ class ChainDiscoveryMixin:
                             "discovering again", type(e).__name__)
         if not disc._resumed_units["discovery"]:
             # Forms on fetched HTML documents as request templates (form_capture.py).
-            _form_templates_cfg = ((self.config.get("engagement") or {})
-                                   .get("form_templates") or {})
+            _form_templates = self.settings.engagement.form_templates
+            _driver_capture = self.settings.driver_capture
             disc.state, disc.rc = await engagement_builder.build_engagement(
                 args.base_url, args.roles, allowed_hosts=self.allowed_hosts,
                 crawl_max_pages=args.discovery_max_pages,
@@ -145,10 +144,10 @@ class ChainDiscoveryMixin:
                 **self._discovery_recursion_kw(),
                 **({"per_principal": True} if disc._per_principal else {}),
                 **({"seed_exchanges": args.seed_exchanges} if args.seed_exchanges else {}),
-                **({"driver_capture_config": self.config["driver_capture"]}
-                   if (self.config.get("driver_capture") or {}).get("enabled") else {}),
-                **({"form_templates_config": _form_templates_cfg}
-                   if _form_templates_cfg.get("enabled") else {}))
+                **({"driver_capture_config": _driver_capture}
+                   if _driver_capture.enabled else {}),
+                **({"form_templates_config": _form_templates}
+                   if _form_templates.enabled else {}))
             if disc._journal is not None:
                 try:
                     _journal_put("discovery", run_journal.discovery_payload(disc.state, disc.rc, args.roles))
@@ -200,7 +199,7 @@ class ChainDiscoveryMixin:
         # The shape-driven legs one sweep may attempt: by default no count bound when
         # the run is time-boxed (its deadline bounds them), else 24.
         disc._max_precondition_legs = worklist_investigator.resolve_precondition_legs(
-            (self.config.get("engagement") or {}).get("max_precondition_legs"),
+            self.settings.engagement.max_precondition_legs,
             time_boxed=disc._investigation_deadline is not None)
 
         # Operator/capture supplied shapes (for example the runner's successful

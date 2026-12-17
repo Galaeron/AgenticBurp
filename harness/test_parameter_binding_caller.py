@@ -27,6 +27,7 @@ from harness.validators.injection_targets import (
     NAMED_PARAMETER_UNTESTED, PARTIAL_COVERAGE, select_targets)
 from harness.validators.base import ValidationResult
 from harness.validators.registry import ValidatorRegistry
+from harness.config_model import attach_settings
 
 _JINJA_MUL = re.compile(r"\{\{(\d+)\*(\d+)\}\}")
 
@@ -156,7 +157,7 @@ class ParameterBindingCallerTests(unittest.TestCase):
             config = {"server": {"allowed_hosts": hosts},
                       "validators": {"enabled": True, "active_enabled": True}}
             caller = ConfirmMixin()
-            caller.config = config
+            attach_settings(caller, config)
             caller.allowed_hosts = hosts
             caller.validator_registry = ValidatorRegistry(config)
             caller.validator_registry.validators = {

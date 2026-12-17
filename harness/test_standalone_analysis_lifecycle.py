@@ -12,6 +12,7 @@ from unittest.mock import patch, AsyncMock, Mock
 
 from harness.orchestrator_detect import DetectMixin
 from harness.models import HttpExchange
+from harness.config_model import attach_settings
 
 
 def _exchange():
@@ -24,7 +25,7 @@ class _Host(DetectMixin):
     """Minimal attribute surface for DetectMixin.analyze's ownership wrapper."""
     def __init__(self, config=None):
         self.allowed_hosts = ["a.test"]
-        self.config = {} if config is None else config
+        attach_settings(self, {} if config is None else config)
         self.validator_registry = None
 
 
@@ -97,12 +98,15 @@ class StandaloneAnalyzeLifecycleTests(unittest.IsolatedAsyncioTestCase):
         host._analyze_inner.assert_not_awaited()
 
     async def test_invalid_ceiling_is_rejected_before_context_creation(self):
-        for value in (-1, True, 1.5, "bad"):
-            with self.subTest(value=value):
-                host = _Host(config={"analyze": {"max_requests": value}})
-                with self.assertRaises(ValueError):
-                    await host.analyze(_exchange())
-                self.assertEqual(self.created, {})
+        host = _Host(config={"analyze": {"max_requests": -1}})
+        with self.assertRaises(ValueError):
+            await host.analyze(_exchange())
+        self.assertEqual(self.created, {})
+        # G2 (item 10): a wrong-typed ceiling is refused when the config is parsed.
+        from harness.config_model import ConfigError
+        for value in (True, 1.5, "bad"):
+            with self.subTest(value=value), self.assertRaises(ConfigError):
+                _Host(config={"analyze": {"max_requests": value}})
 
     async def test_borrowed_engagement_context_is_neither_created_nor_closed(self):
         host = _Host()

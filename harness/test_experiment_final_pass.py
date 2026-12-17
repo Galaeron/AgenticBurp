@@ -27,6 +27,7 @@ from harness.run_context import RunContext
 from harness.test_experiment_cycle import (_COMMENT_ID_BASE, _GATE, _NOTE_ID_BASE, _CycleCase,
                                            _asm, _comment_expectation, _note_expectation)
 from harness.test_iterative_agent import _ScriptedOllama
+from harness.config_model import refresh_settings
 
 _SELECT_NOTE = {"action": "experiment", "kind": "cross_account_private_object",
                 "hypothesis": "bch:note-idor"}
@@ -57,6 +58,7 @@ class FinalExperimentPassTests(_CycleCase):
         engagement = orch.config.setdefault("engagement", {})
         engagement["experiments"] = {"enabled": enabled, "max_runs": max_runs}
         engagement["access_expectations"] = [_note_expectation(), _comment_expectation()]
+        refresh_settings(orch)  # the mixins read the typed settings (item 10)
         asm = _asm(comments=True)
         if profile:
             _with_profile(asm)

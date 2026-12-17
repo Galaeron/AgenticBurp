@@ -67,7 +67,7 @@ def _to_attempt(row: dict) -> Attempt:
     )
 
 
-def _resolve_escalation_model(escalation_model: str, config: dict | None) -> str:
+def _resolve_escalation_model(escalation_model: str, config) -> str:
     """The model for the escalation LLM call: the caller's explicit choice, else
     the configured reasoning model (coordinator.reasoning_model). Returns "" when
     neither is available -- the caller then skips the escalation. Never a
@@ -75,8 +75,8 @@ def _resolve_escalation_model(escalation_model: str, config: dict | None) -> str
     silently sending payload requests to a model the operator never selected."""
     if escalation_model:
         return escalation_model
-    if config:
-        return coordinator.reasoning_model(config) or ""
+    if config is not None:  # the typed settings (item 10)
+        return coordinator.reasoning_model(config.coordinator) or ""
     return ""
 
 
@@ -109,7 +109,7 @@ async def decide_next_step(
     submission: ValidationSubmission,
     ollama_client: OllamaClient | None = None,
     escalation_model: str = "",
-    config: dict | None = None,
+    config=None,
 ) -> NextStep:
     """
     `plan` is the row for submission.plan_id (store.get_test_plan's
@@ -117,7 +117,7 @@ async def decide_next_step(
     only decides what, if anything, comes next.
 
     Escalation model: `escalation_model` if given, else the configured
-    reasoning model from `config` (coordinator.reasoning_model). With neither,
+    reasoning model from `config`, the typed settings (coordinator.reasoning_model). With neither,
     the escalation is skipped with a logged reason rather than guessing a model.
     """
     if submission.confirmed or submission.status == "confirmed":

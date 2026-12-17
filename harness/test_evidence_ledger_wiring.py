@@ -39,6 +39,7 @@ from harness.run_context import RunContext, TypedRequest
 from harness.orchestrator_confirm import ConfirmMixin
 from harness.validators.base import Validator, ValidationResult
 from harness import confirmation_gate
+from harness.config_model import attach_settings
 
 
 class _DummyAgent(BaseAgent):
@@ -97,7 +98,7 @@ class _FakeOrchestrator(ConfirmMixin):
     ConfirmMixin._validate_findings to run for real."""
 
     def __init__(self, config, allowed_hosts, validator_registry):
-        self.config = config
+        attach_settings(self, config)
         self.allowed_hosts = allowed_hosts
         self.validator_registry = validator_registry
         self.max_concurrent_validations = 4

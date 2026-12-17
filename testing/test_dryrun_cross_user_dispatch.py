@@ -31,6 +31,7 @@ from harness import identity_headers  # noqa: E402
 from harness.models import Finding, HttpExchange  # noqa: E402
 from harness.validators.cross_identity_validator import has_object_identifier, is_admin_namespaced  # noqa: E402
 from harness.validators.registry import ValidatorRegistry  # noqa: E402
+from harness.config_model import attach_settings
 
 _FIXTURE = _HERE / "fixtures" / "crapi_object_scoped_exchanges.json"
 
@@ -158,7 +159,7 @@ class DryRunCrossUserDispatchTest(unittest.TestCase):
             if registered:
                 self._register_two()
             caller = ConfirmMixin()
-            caller.config = {"validators": {"active_enabled": active}}
+            attach_settings(caller, {"validators": {"active_enabled": active}})
             caller.allowed_hosts = list(self.hosts) if scoped else ["outside.invalid"]
             caller.validator_registry = _armed_registry()
             caller.validator_registry.set_active_enabled(active)

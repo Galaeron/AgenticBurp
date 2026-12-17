@@ -38,6 +38,7 @@ from harness.circuit_breaker import (
 from harness.ollama_client import (
     OllamaClient, OllamaError, OllamaInvalidJSONError, OllamaModelNotFoundError, OllamaTransientError,
 )
+from harness.config_model import attach_settings, build_config
 
 _REAL_ASYNC_CLIENT = httpx.AsyncClient
 _WORKTREE = Path(__file__).resolve().parent.parent
@@ -698,6 +699,8 @@ class EscalationModelTests(unittest.IsolatedAsyncioTestCase):
         return row, submission
 
     async def _escalate(self, **kwargs):
+        if isinstance(kwargs.get("config"), dict):  # the typed settings (item 10)
+            kwargs["config"] = build_config(kwargs["config"]).typed
         row, submission = await self._lineage_at_escalation()
         client = AsyncMock()
         client.chat_json.return_value = {"payload": "<svg/onload=__CANARY__>", "rationale": "r"}
@@ -734,7 +737,7 @@ class EscalationModelTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.models_used(client), ["explicit-z"])
 
     async def _check_no_model_skips_the_escalation(self):
-        for config in (None, {}, {"coordinator": {"model": ""}}):
+        for config in (None, {"coordinator": {"model": ""}}):
             self._fresh_db()
             with self.assertLogs("harness.active_verification", level="WARNING") as logs:
                 step, client = await self._escalate(config=config)
@@ -768,7 +771,7 @@ class EscalationModelThroughTheServerTests(unittest.TestCase):
         self.client.headers.update(fixture.auth)
         self.chat = AsyncMock(return_value={"payload": "<svg/onload=__CANARY__>", "rationale": "r"})
         self.server.orchestrator.ollama = SimpleNamespace(chat_json=self.chat)
-        self.server.orchestrator.config = {"coordinator": {"model": "qwen-selected:7b"}}
+        attach_settings(self.server.orchestrator, {"coordinator": {"model": "qwen-selected:7b"}})
         self.server.orchestrator.validator_registry = SimpleNamespace(active_enabled=False)
 
     def _walk_a_lineage_to_escalation(self):

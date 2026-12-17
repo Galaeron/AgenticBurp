@@ -264,7 +264,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                 run_id=job_id, target_identifier=host, config=security.sanitize_data(srv.config),
                 cache_namespace=run_context.cache_namespace, output_dir=runs_cfg.output_dir,
                 model_versions={"coordinator": srv.orchestrator.coordinator_model,
-                            "reasoning": __import__("harness.coordinator", fromlist=["reasoning_model"]).reasoning_model(srv.config),
+                            "reasoning": __import__("harness.coordinator", fromlist=["reasoning_model"]).reasoning_model(srv.settings.coordinator),
                             "surface_prioritization": srv.settings.surface_prioritization.model,
                             "agents": sorted({getattr(a, "model", "")
                                               for a in srv.orchestrator.agent_manager.agents.values()
