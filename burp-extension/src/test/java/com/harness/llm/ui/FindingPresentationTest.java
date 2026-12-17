@@ -11,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * EFF-4: the panel shows a finding's evidence tier first and its numeric confidence only as an
+ * The panel shows a finding's evidence tier first and its numeric confidence only as an
  * uncalibrated model score, never as a probability or likelihood.
  */
 public final class FindingPresentationTest {

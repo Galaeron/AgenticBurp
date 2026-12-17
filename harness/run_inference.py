@@ -1,17 +1,7 @@
 """Task/run-local usage views with one unchanged aggregate admission budget."""
-from contextvars import ContextVar
 from copy import copy
-from functools import wraps
-import inspect
 
 from harness.effort import EffortBudget
-
-_CURRENT = ContextVar('run_inference_owner', default=None)
-
-
-def current(owner):
-    binding = _CURRENT.get()
-    return binding[1] if binding and binding[0] is owner else None
 
 
 class RunEffortBudget:
@@ -24,6 +14,10 @@ class RunEffortBudget:
         self.parent = parent
         self.local = EffortBudget(parent.mode)
         self.run_id = ''
+        # The run this budget meters (set by bind): its model calls go through the
+        # run's own circuit breaker and fail-open counters (passive_inference,
+        # coordinator), named explicitly instead of read from ambient state.
+        self.run = None
 
     @property
     def ledger(self):
@@ -78,39 +72,37 @@ class InferenceView:
         self.pipeline.effort_budget = self.budget
 
 
-def attach(owner, context):
-    """Associate the already-bound view with the actual context before dispatch."""
-    view = current(owner)
-    if view is None:
-        return
-    owners = getattr(context, '_inference_owners', None)
+class AggregateView:
+    """The owner's own aggregate budget and pipeline: what a call outside any
+    analyze run (or a legacy mixin test double) reads."""
+    def __init__(self, owner):
+        self._owner = owner
+
+    @property
+    def budget(self):
+        return self._owner.effort_budget
+
+    @property
+    def pipeline(self):
+        return self._owner.analysis_pipeline
+
+
+def aggregate(owner):
+    return AggregateView(owner)
+
+
+def bind(owner, run_context):
+    """The owner's inference view for this run, created on first use and kept on
+    the run context, so repeated calls with one context share one view."""
+    # Legacy mixin test doubles have no production ownership assembly.
+    if not hasattr(owner, '_aggregate_effort_budget'):
+        return AggregateView(owner)
+    owners = getattr(run_context, '_inference_owners', None)
     if owners is None:
-        owners = context._inference_owners = {}
-    owners[owner._inference_owner_id] = view
-    view.budget.run_id = context.run_id
-
-
-def isolate_inference(fn):
-    signature = inspect.signature(fn)
-    @wraps(fn)
-    async def wrapped(self, *args, **kwargs):
-        # Legacy mixin test doubles have no production ownership assembly.
-        if not hasattr(self, '_aggregate_effort_budget'):
-            return await fn(self, *args, **kwargs)
-        supplied = signature.bind(self, *args, **kwargs).arguments.get('run_context')
-        view = (getattr(supplied, '_inference_owners', {}).get(self._inference_owner_id)
-                if supplied is not None else None)
-        if view is None:
-            view = InferenceView(self)
-            if supplied is not None:
-                owners = getattr(supplied, '_inference_owners', None)
-                if owners is None:
-                    owners = supplied._inference_owners = {}
-                owners[self._inference_owner_id] = view
-                view.budget.run_id = supplied.run_id
-        token = _CURRENT.set((self, view))
-        try:
-            return await fn(self, *args, **kwargs)
-        finally:
-            _CURRENT.reset(token)
-    return wrapped
+        owners = run_context._inference_owners = {}
+    view = owners.get(owner._inference_owner_id)
+    if view is None:
+        view = owners[owner._inference_owner_id] = InferenceView(owner)
+    view.budget.run_id = run_context.run_id
+    view.budget.run = run_context
+    return view

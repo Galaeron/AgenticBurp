@@ -54,7 +54,7 @@ import httpx
 from harness import access_control_gate, global_throttle
 from harness.missing_auth_probe import _AUTH_HEADERS
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .base import Validator, ValidationResult
 from .send_failures import SendFailures
 
@@ -263,7 +263,7 @@ def _session_accounts(session, self_owned) -> dict[str, set[str]]:
     if self_owned is not None:
         try:
             keys["id"] |= {str(i).lower() for i in self_owned.account_ids(session.principal_id)}
-        except Exception:
+        except Exception:  # boundary: own ids unknown: nothing excluded as self-owned
             pass
     return keys
 
@@ -281,6 +281,7 @@ def _distinct(sa, ba: str, sb, bb: str) -> bool:
 
 class IdorReadValidator(Validator):
     name = "idor_read"
+    takes_ownership = True
     finding_classes = {"idor", "bola", "broken_object_level_authorization",
                        "insecure_direct_object_reference"}
     active = True
@@ -316,8 +317,8 @@ class IdorReadValidator(Validator):
         if failures is not None:
             failures.attempted += 1
         try:
-            await global_throttle.acquire()
-            async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+            await global_throttle.acquire(self.run_context)
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 resp = await client.request("GET", url, headers=headers or None)
             location = (getattr(resp, "headers", None) or {}).get("location", "") or ""
@@ -332,8 +333,7 @@ class IdorReadValidator(Validator):
         session that owns them, else the capture's credential alias (provisional)."""
         import asyncio
         from harness import principals, store
-        from harness.run_context import current_run_context
-        ctx = self.run_context or current_run_context()
+        ctx = self.run_context
         if ctx is not None:
             ref, _ = ctx.sessions.bind_headers(exchange.request_headers or {})
             session = ctx.sessions.get(ref)
@@ -342,21 +342,20 @@ class IdorReadValidator(Validator):
                     id=session.principal_id, role=session.role or "user", provisional=True)
         try:
             pid = await asyncio.to_thread(store.captured_principal_id, exchange)
-        except Exception:
+        except Exception:  # boundary: captured principal unknown
             return None
         return principals.Principal(id=pid, provisional=True)
 
     async def _ownership_of(self, exchange: HttpExchange, url: str):
         """(decision, source, provenance) for the captured principal reading `url`."""
         from harness import principals
-        from harness.run_context import current_run_context
         unknown = (principals.AuthzDecision.UNKNOWN, "none", "")
         if self.ownership is None or not hasattr(self.ownership, "authorization_source"):
             return unknown
         reader = await self._reader(exchange)
         if reader is None or reader.is_anonymous:
             return unknown
-        ctx = self.run_context or current_run_context()
+        ctx = self.run_context
         ref = principals.object_reference(url, run_id=getattr(ctx, "run_id", "") or "")
         decision, source, provenance = self.ownership.authorization_source(reader, ref, "GET")
         if decision == principals.AuthzDecision.UNAUTHORIZED and reader.provisional \
@@ -369,8 +368,7 @@ class IdorReadValidator(Validator):
         """"" when a two-principal ownership check can run, else why not. It needs
         the run's self-observed ownership opt-in (authz.self_observed_ownership,
         the owner decision of 2026-11-03) and a second run identity."""
-        from harness.run_context import current_run_context
-        ctx = self.run_context or current_run_context()
+        ctx = self.run_context
         if ctx is None or getattr(ctx, "self_ownership", None) is None:
             return ("authz.self_observed_ownership is off, so ownership the harness observes for "
                     "its own identities is not used")
@@ -388,9 +386,8 @@ class IdorReadValidator(Validator):
         accounts of the same kind; (c) B's own session reads the same object.
         Returns ({"b": principal, "field": path, "kind": kind, "status": s}, "")
         or (None, the missing evidence). Values are compared, never reported."""
-        from harness.run_context import current_run_context
         from harness.security import is_identity_credential_header
-        ctx = self.run_context or current_run_context()
+        ctx = self.run_context
         so = getattr(ctx, "self_ownership", None)
         ref, _ = ctx.sessions.bind_headers(exchange.request_headers or {})
         reader = ctx.sessions.get(ref)
@@ -465,7 +462,7 @@ class IdorReadValidator(Validator):
         foreigns = _foreign_ids(value, self.candidate_ids)
         if not foreigns:
             return ValidationResult(
-                self.name, "inconclusive", "idor", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "idor", confidence=0.0,
                 summary="object-scoped endpoint, but no foreign id available to test",
                 evidence=(f"{exchange.method} {exchange.url} is object-scoped on the {kind} id "
                           f"{key!r}, but no numeric neighbour or supplied candidate id was available "
@@ -536,7 +533,7 @@ class IdorReadValidator(Validator):
             if decision == AuthzDecision.UNAUTHORIZED:
                 kind_label = "Self-observed" if source == "self_observed" else "Declared"
                 return ValidationResult(
-                    self.name, "confirmed", "idor", confidence=0.9, confirmed=True,
+                    self.name, "confirmed", "idor", confidence=0.9,
                     summary=(f"IDOR confirmed: changing the {kind} id {key!r} returned another "
                              f"account's protected object to this session"),
                     evidence=(f"As the captured principal, {exchange.method} with the {kind} id "
@@ -560,7 +557,7 @@ class IdorReadValidator(Validator):
                     anon_headers)
                 if shown:
                     return ValidationResult(
-                        self.name, "confirmed", "idor", confidence=0.9, confirmed=True,
+                        self.name, "confirmed", "idor", confidence=0.9,
                         summary=(f"IDOR confirmed: changing the {kind} id {key!r} returned another "
                                  f"account's protected object to this session (two principals)"),
                         evidence=(f"As the captured principal ({shown['a']}), {exchange.method} with the "
@@ -605,14 +602,14 @@ class IdorReadValidator(Validator):
                 f"contents are redacted; the probe was read-only (no write or delete).")
         if protected:
             return ValidationResult(
-                self.name, "inconclusive", "idor", confidence=0.5, confirmed=False,
+                self.name, "inconclusive", "idor", confidence=0.5,
                 summary=(f"IDOR candidate (unconfirmed): changing the {kind} id {key!r} returned "
                          f"another protected object to this session, but a single principal cannot "
                          f"show it belongs to someone else; a second identity is needed to confirm"),
                 evidence=protected)
         if candidate:
             return ValidationResult(
-                self.name, "inconclusive", "idor", confidence=0.3, confirmed=False,
+                self.name, "inconclusive", "idor", confidence=0.3,
                 summary="IDOR candidate (unconfirmed): another object was readable, but it was not "
                         "shown to be protected from this principal",
                 evidence=(f"On the {kind} id {key!r}, a foreign id returned a different object, but "
@@ -621,6 +618,6 @@ class IdorReadValidator(Validator):
         if failures.failures:
             return failures.result(self.name, "idor", "IDOR foreign reads")
         return ValidationResult(
-            self.name, "not_confirmed", "idor", confidence=0.0, confirmed=False,
+            self.name, "not_confirmed", "idor", confidence=0.0,
             summary="No cross-object read: foreign ids were denied or returned no distinct object",
             evidence=f"Tried {len(foreigns)} foreign id(s) on the {kind} id {key!r}; access control held.")

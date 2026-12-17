@@ -1,5 +1,5 @@
 """
-Driver-based request capture (LB-2) -- a discovery mode that loads a page in a
+Driver-based request capture -- a discovery mode that loads a page in a
 real headless browser and records the actual HTTP requests the page's own
 JavaScript issues (XHR/fetch), not just the request the harness itself sent.
 

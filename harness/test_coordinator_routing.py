@@ -1,4 +1,4 @@
-"""TOK-5: the coordinator's routing fence carries a per-call nonce, and each run reports
+"""The coordinator's routing fence carries a per-call nonce, and each run reports
 its fail-open count and rate.
 
 Caller-level: every case drives `Coordinator.choose_agents` (and the run's
@@ -6,12 +6,14 @@ Caller-level: every case drives `Coordinator.choose_agents` (and the run's
 Negative controls are named in each docstring.
 """
 import asyncio
+import types
 import json
 import re
 import tempfile
 import unittest
 from unittest import mock
 
+from harness.config_model import typed_section
 from harness import coordinator
 from harness.coordinator import Coordinator
 from harness.instrumentation import RunInstrumentation
@@ -47,8 +49,16 @@ class _RaisingStub:
         raise RuntimeError("boom")
 
 
-def _route(stub, body: str):
-    return asyncio.run(Coordinator(stub, {"model": "m"}).choose_agents(_exchange(body), list(_AVAILABLE)))
+def _route(stub, body: str, run=None):
+    """Route one exchange; with `run`, under an effort budget that meters that run."""
+    budget = None
+    if run is not None:
+        from harness.effort import BudgetMode, EffortBudget
+        from harness.run_inference import RunEffortBudget
+        budget = RunEffortBudget(EffortBudget(BudgetMode.SOFT))
+        budget.run = run
+    return asyncio.run(Coordinator(stub, typed_section("coordinator", {"model": "m"})).choose_agents(
+        _exchange(body), list(_AVAILABLE), effort_budget=budget))
 
 
 def _legacy_fence(_text: str):
@@ -141,22 +151,19 @@ class FailOpenRateTest(unittest.TestCase):
         self.assertIsNone(coordinator.fail_open_stats()["rate"])
 
     def test_cloud_routing_is_counted_too(self):
-        c = Coordinator(_RecordingStub(dispatch=[]), {"model": "m", "cloud_primary": True,
-                                                      "cloud_model": "cloud"})
+        c = Coordinator(_RecordingStub(dispatch=[]), typed_section("coordinator", {"model": "m", "cloud_primary": True,
+                                                      "cloud_model": "cloud"}))
         asyncio.run(c.choose_agents_cloud(_exchange("a"), list(_AVAILABLE)))
         stats = coordinator.fail_open_stats()
         self.assertEqual((stats["count"], stats["calls"], stats["rate"]), (1, 1, 1.0))
 
     def test_per_run_dict_without_a_calls_key_is_counted_in_isolation(self):
-        """RunContext pushes {"count": 0, "by_reason": {}} (no "calls"); routing inside
-        it must count there and leave the process-wide counters alone."""
+        """A RunContext's own counters are {"count": 0, "by_reason": {}} (no "calls");
+        routing for that run must count there and leave the process-wide counters alone."""
         run_counters = {"count": 0, "by_reason": {}}
-        previous = coordinator.push_fail_open_counters(run_counters)
-        try:
-            _route(_RecordingStub(dispatch=[]), "a")
-            _route(_RecordingStub(), "a")
-        finally:
-            coordinator.pop_fail_open_counters(previous)
+        run = types.SimpleNamespace(fail_open_counters=run_counters)
+        _route(_RecordingStub(dispatch=[]), "a", run=run)
+        _route(_RecordingStub(), "a", run=run)
         self.assertEqual(coordinator.stats_of(run_counters)["rate"], 0.5)
         self.assertEqual(coordinator.fail_open_stats()["calls"], 0)
 
@@ -166,13 +173,9 @@ class FailOpenRateTest(unittest.TestCase):
 
         ctx = _Ctx()
         instr = RunInstrumentation(run_context=ctx)             # baseline: 4 of 10 before the run
-        previous = coordinator.push_fail_open_counters(ctx.fail_open_counters)
-        try:
-            _route(_RecordingStub(), "a")
-            _route(_RecordingStub(dispatch=[]), "a")
-            _route(_RaisingStub(), "a")
-        finally:
-            coordinator.pop_fail_open_counters(previous)
+        _route(_RecordingStub(), "a", run=ctx)
+        _route(_RecordingStub(dispatch=[]), "a", run=ctx)
+        _route(_RaisingStub(), "a", run=ctx)
         block = instr.result_blocks()["instrumentation"]
         routing = block["coordinator_routing"]
         self.assertEqual((routing["calls"], routing["fail_opens"]), (3, 2))
@@ -199,7 +202,7 @@ class FailOpenRateTest(unittest.TestCase):
     def test_rate_disappears_when_the_call_counter_is_forced_off(self):
         """Negative control: with the denominator counter disabled the run reports no
         calls and no rate, so the assertions above depend on _record_routing_call."""
-        with mock.patch.object(coordinator, "_record_routing_call", lambda: None):
+        with mock.patch.object(coordinator, "_record_routing_call", lambda run=None: None):
             _route(_RecordingStub(dispatch=[]), "a")
         stats = coordinator.fail_open_stats()
         self.assertEqual((stats["count"], stats["calls"]), (1, 0))

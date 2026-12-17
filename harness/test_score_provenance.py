@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from harness.score_provenance import (
+from evaluation.score_provenance import (
     ScoreProvenance, freshness_label, compute_inputs_hash,
     LABEL_FRESH, LABEL_HISTORICAL, LABEL_INVALID,
 )

@@ -129,7 +129,7 @@ reports `unavailable`, distinguishable from a genuine zero.
 
 Roadmap: P0-D. Mode: **offline**. Depends on: PR-3. Files:
 `testing/blind-target-2/run_blind_eval.py`, `testing/test-target/run_ablation_live.py`,
-`harness/ablation_harness.py`, `harness/score_provenance.py`, new shared CLI under
+`evaluation/ablation_harness.py`, `evaluation/score_provenance.py`, new shared CLI under
 `testing/`. Effort: M/L. Impact: High.
 
 One shared adapter/schema for both drivers. Attribute findings by exchange

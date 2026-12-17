@@ -1,4 +1,4 @@
-"""Batch RV-S (I10): the operator declares which routes are protected.
+"""The operator declares which routes are protected.
 
 RV-M stopped the engagement chain from treating a model label or a privileged-looking
 path as a protection declaration, so the chain could no longer confirm missing
@@ -99,7 +99,6 @@ class _Loopback:
 def _chain_config() -> dict:
     cfg = yaml.safe_load((_HARNESS / "config.yaml").read_text(encoding="utf-8")) or {}
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
-    cfg.setdefault("critique", {})["enabled"] = False
     cfg.setdefault("validators", {})["active_enabled"] = True
     cfg["validators"]["allow_mutating_replay"] = False
     cfg.setdefault("iterative_agent", {})["enabled"] = True
@@ -439,9 +438,19 @@ class MalformedEntriesTests(_ChainCase):
             7: ["/admin/report"]}),
     }
 
+    # Structural type errors: since G2 the typed config refuses these
+    # when the orchestrator is built, as the server already did at startup.
+    _TYPE_ERRORS = frozenset({"host value not a list", "protected_paths not a mapping",
+                              "authz not a mapping", "malformed host key"})
+
     def test_malformed_entries_never_confirm_and_are_warned_about(self):
+        from harness.config_model import ConfigError
         for name, authz in self._CASES.items():
             with self.subTest(name):
+                if name in self._TYPE_ERRORS:
+                    with self.assertRaises(ConfigError):
+                        self._run_chain(_leak, ["/admin/report"], authz=authz)
+                    continue
                 with self.assertLogs("harness.protected_routes", "WARNING") as logs:
                     found, server = self._run_chain(_leak, ["/admin/report"], authz=authz)
                 self.assertEqual(found["/admin/report"], [])

@@ -10,7 +10,7 @@ The tool never learns the real origin, so it has no address to bypass the proxy
 with. Redirects are handed back origin-relative -- the same path on the proxy
 (same origin) or a refusal path (another origin) -- so the tool follows them on
 the proxy address it actually used: 127.0.0.1 on the host, host.docker.internal
-from a container (R34).
+from a container.
 
 When the run refuses a request because its budget is exhausted or it was
 cancelled, `stop_requested` turns true; the tool runner polls it with the run's
@@ -20,7 +20,7 @@ HTTP/1.1, one request per connection (`Connection: close`), text bodies only (th
 transport carries text); a body that is not UTF-8 is refused, never sent. A client
 must send its request, and accept the response, within `client_timeout`; close()
 ends every accepted connection within a bound, so a stalled or half-open client
-cannot hold the tool's caller (R35).
+cannot hold the tool's caller.
 """
 from __future__ import annotations
 
@@ -99,7 +99,7 @@ class ToolProxy:
     async def close(self) -> None:
         """Stop listening, then end every accepted connection within a bound: a
         handler still reading or forwarding is cancelled and its socket aborted.
-        Server.wait_closed() alone waits for each client to finish (R35)."""
+        Server.wait_closed() alone waits for each client to finish."""
         server, self._server = self._server, None
         if server is None:
             return
@@ -152,7 +152,7 @@ class ToolProxy:
                 return                  # accepted as close() began: never read or forward
             try:
                 status, headers, body = await self._serve(reader)
-            except Exception as exc:   # never let one bad request take the proxy down
+            except Exception as exc:  # boundary: never let one bad request take the proxy down
                 log.debug("tool proxy request failed: %s", type(exc).__name__)
                 status, headers, body = 502, {}, b"harness tool proxy: request failed"
             head = [f"HTTP/1.1 {status} {_REASONS.get(status, 'Response')}"]
@@ -168,7 +168,7 @@ class ToolProxy:
             writer.close()
             try:
                 await writer.wait_closed()
-            except Exception:
+            except Exception:  # boundary: cleanup
                 pass
             self._writers.discard(writer)
             self._handlers.discard(task)

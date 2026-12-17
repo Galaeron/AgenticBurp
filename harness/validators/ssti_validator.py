@@ -33,7 +33,8 @@ import httpx
 
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
+from .routing import LabelRule
 from .base import Validator, ValidationResult, artifact_id_of
 from .injection_targets import (param_targets, mutate, replay_headers, select_targets,
                                 coverage_note, tested_inputs)
@@ -54,6 +55,29 @@ def _payloads(nonce: str) -> list[str]:
     return [f"{nonce}{syn % _EXPR}{nonce}" for syn in _SYNTAXES]
 
 
+def evaluated_marker(payload: str) -> str | None:
+    """What an engine that evaluated `payload` writes: the product between the
+    payload's own nonce boundaries. None when `payload` is not one of this leg's
+    probes (a 6-character nonce, one of _SYNTAXES around _EXPR, the same nonce),
+    so a probe of any other shape proves nothing."""
+    nonce = payload[:6]
+    if len(nonce) < 6 or not nonce.isalnum() or payload[-6:] != nonce:
+        return None
+    if payload[6:-6] not in {syn % _EXPR for syn in _SYNTAXES}:
+        return None
+    return f"{nonce}{_PRODUCT}{nonce}"
+
+
+def judge_ssti_probe(evaluated_seen: bool, payload_seen: bool) -> str:
+    """One probe's outcome, pure (the Burp plane's judge): "confirmed" when the
+    response carries the evaluated marker and not the raw payload; "candidate"
+    when both survived (partial evaluation, or the marker reached the page some
+    other way: worth a manual check, never a confirmation); else "rejected"."""
+    if evaluated_seen and not payload_seen:
+        return "confirmed"
+    return "candidate" if evaluated_seen else "rejected"
+
+
 def _restore_succeeded(outcome) -> tuple[bool, str]:
     """Whether the restore send reached the target and was accepted (R12). A send the
     gate or budget refused, one that errored, and one the target rejected (HTTP 4xx/5xx)
@@ -72,6 +96,9 @@ def _restore_succeeded(outcome) -> tuple[bool, str]:
 
 class SstiValidator(Validator):
     name = "ssti"
+    polling_excluded = True
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("ssti", "template injection"))
     finding_classes = {"ssti", "template injection", "server-side template injection",
                        "server side template injection"}
     active = True
@@ -112,7 +139,7 @@ class SstiValidator(Validator):
             # answer refuses the plant (fail closed).
             try:
                 left, used, ceiling = run.gate.mutating_headroom(finding_id, self.name)
-            except Exception:
+            except Exception:  # boundary: fails closed: refuses with the reason
                 return ("the safety gate's mutating-send accounting cannot be read, so the "
                         "restore cannot be guaranteed")
             if left < 2:
@@ -130,40 +157,23 @@ class SstiValidator(Validator):
             return self._skip("no parameter to inject a template expression into")
         method = (exchange.method or "GET").upper()
         headers = replay_headers(exchange)
-        session_ref = None
-        request_headers = headers
-        if self.run_context is not None:
-            from .transport import bind_session
-            session_ref, request_headers = bind_session(self.run_context, headers)
+        from .transport import bind_session
+        session_ref, request_headers = bind_session(self.run_context, headers)
         async def _send(send_method: str, send_url: str, *, send_body=None,
                         send_headers=None, redirects=0):
-            if self.run_context is not None:
-                from harness.run_context import TypedRequest
-                return await self.run_context.executor().execute(
-                    TypedRequest(send_method, send_url, headers=send_headers or {}, body=send_body),
-                    capability=self.name, session_ref=session_ref,
-                    case_ref=finding.finding_id or "", max_redirects=redirects)
-            await global_throttle.acquire()
-            async with GatedAsyncClient(get_default_gate(), self.name,
-                                        timeout=self.timeout, follow_redirects=False,
-                                        verify=False) as client:
-                resp = await client.request(send_method, send_url,
-                                            headers=send_headers or None,
-                                            content=send_body)
-            class _Outcome:
-                executed = True
-                ok = True
-                outcome = "ok"
-                body = resp.text
-                artifact_id = artifact_id_of(resp)
-            return _Outcome()
+            # Refactor item 4: only through the run (Validator's no-run guard).
+            from harness.run_context import TypedRequest
+            return await self.run_context.executor().execute(
+                TypedRequest(send_method, send_url, headers=send_headers or {}, body=send_body),
+                capability=self.name, session_ref=session_ref,
+                case_ref=finding.finding_id or "", max_redirects=redirects)
 
         # A stored template setting can be written at one endpoint and evaluated
         # only when a different page renders.  Establish a negative control before
         # changing state, then require the product to appear on the same page after
         # the write.  Credential binding and scope checks remain in RunContext.
         readbacks = []
-        if self.run_context is not None and method in ("POST", "PUT", "PATCH"):
+        if method in ("POST", "PUT", "PATCH"):
             origin = f"{urlsplit(exchange.url).scheme}://{urlsplit(exchange.url).netloc}"
             readbacks = [u for u in self.readback_urls
                          if u.startswith(origin + "/") and u != exchange.url][:_MAX_READBACKS]
@@ -239,7 +249,7 @@ class SstiValidator(Validator):
                     if unaffordable:
                         return _finish(ValidationResult(
                             self.name, "inconclusive" if answered else "blocked", "ssti",
-                            confidence=0.0, confirmed=False,
+                            confidence=0.0,
                             summary=f"Stored SSTI check NOT completed: {unaffordable}, so the plant "
                                     f"would be written without a guaranteed restore and was refused. "
                                     f"This is not a negative result.",
@@ -259,7 +269,7 @@ class SstiValidator(Validator):
                         # Refused after answered sends (e.g. the mutating ceiling):
                         # the payloads not yet sent are untested, so no negative.
                         return _finish(ValidationResult(
-                            self.name, "inconclusive", "ssti", confidence=0.0, confirmed=False,
+                            self.name, "inconclusive", "ssti", confidence=0.0,
                             summary=f"SSTI check incomplete: {declined}; not a negative result",
                             evidence=f"{answered} answered send(s) showed no evaluated product "
                                      f"before the rest were refused."))
@@ -287,7 +297,7 @@ class SstiValidator(Validator):
                     proof_control = proof_baseline = None
                     if restore:
                         proof_baseline = restores[-1] if restore[0] else None
-                    elif self.run_context is not None:
+                    else:
                         # Control: the nonce-wrapped expression without template
                         # syntax, named only when it was not evaluated. Baseline: the
                         # original request replayed, sent last. Outside a run they
@@ -305,7 +315,7 @@ class SstiValidator(Validator):
                                 not proof_control.ok or evaluated in (proof_control.body or "")):
                             proof_control = None
                     return _finish(ValidationResult(
-                        self.name, "confirmed", "ssti", confidence=0.95, confirmed=True,
+                        self.name, "confirmed", "ssti", confidence=0.95,
                         summary=f"SSTI confirmed: a template expression in the {loc} parameter {param!r} "
                                 f"was evaluated server-side.",
                         evidence=f"Injected `{payload}`; the response contained the evaluated product "
@@ -328,7 +338,6 @@ class SstiValidator(Validator):
                                             f"{f' ({restore[1]})' if restore else ''}.")
                             return _finish(ValidationResult(
                                 self.name, "confirmed", "ssti", confidence=0.95,
-                                confirmed=True,
                                 summary=(f"Stored SSTI confirmed: the {loc} parameter {param!r} "
                                          "was evaluated on a separate rendered page."),
                                 evidence=(f"Baseline `{read_url}` lacked `{_PRODUCT}`; after saving "
@@ -341,13 +350,13 @@ class SstiValidator(Validator):
                 await _restore_original()
         if failed:
             return _finish(ValidationResult(
-                self.name, "inconclusive", "ssti", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "ssti", confidence=0.0,
                 summary=f"SSTI check incomplete: {len(failed)} of {sends} send(s) got no response "
                         f"({'; '.join(dict.fromkeys(failed[:3]))}); not a negative result",
                 evidence=f"{answered} answered send(s) showed no evaluated product, but a send that "
                          f"never reached the target cannot show one."))
         return _finish(ValidationResult(
-            self.name, "not_confirmed", "ssti", confidence=0.0, confirmed=False,
+            self.name, "not_confirmed", "ssti", confidence=0.0,
             summary="No template expression was evaluated -- parameters are reflected literally, if at all",
             evidence=f"Tried {len(targets)} parameter(s) across {len(_SYNTAXES)} engine syntaxes; "
                      f"the arithmetic product never appeared between the nonce boundaries."

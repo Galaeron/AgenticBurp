@@ -1,11 +1,11 @@
 """Engagement state routes: the engagement view, the I16 declarations (protected paths,
 owners) and the access-matrix questions.
 
-ARC-9: split out of harness/server.py. build_router(srv, router) adds these
-routes to `router` (harness.server passes app.router) and reads per-process
-state and the helpers tests patch through server module `srv`
-(srv.orchestrator, srv._require_auth, ...) at request time, so each server
-module gets its own state."""
+Split out of harness/server.py. build_router(srv, router) adds these
+routes to `router` (harness.server_app.build_app passes app.router) and reads per-process
+state and the helpers tests patch through the HarnessServer `srv`
+(srv.orchestrator, srv._require_auth, ...) at request time, so each app
+gets its own state."""
 from __future__ import annotations
 
 import asyncio
@@ -65,7 +65,7 @@ class AccessMatrixAnswersRequest(_BaseModel):
 
 
 def build_router(srv, router: APIRouter | None = None) -> APIRouter:
-    """The engagement routes, bound to server module `srv`, added to `router`
+    """The engagement routes, bound to the HarnessServer `srv`, added to `router`
     (a new APIRouter when none is given)."""
     router = APIRouter() if router is None else router
 
@@ -92,7 +92,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
     async def engagement_declarations_save(host: str, req: DeclarationsRequest,
                                            authorization: str | None = Header(default=None)):
         """Explicitly save (replace) the operator's protected_paths and owners for one
-        target (I16). Saving applies them to nothing: an investigation uses them only
+        target. Saving applies them to nothing: an investigation uses them only
         with use_saved_declarations. Empty lists for both clear the saved entry."""
         srv._require_auth(authorization)
         target = _declarations_target(host, req.base_url)
@@ -120,11 +120,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                 "owners": (saved or {}).get("owners", [])}
 
     def _access_matrix_max_questions() -> int:
-        cfg = (srv.orchestrator.config or {}).get("access_matrix") or {}
-        try:
-            return max(1, int(cfg.get("max_questions_per_round", 20)))
-        except (TypeError, ValueError):
-            return 20
+        return max(1, srv.orchestrator.settings.access_matrix.max_questions_per_round)
 
     @router.get("/engagement/{host}/access-matrix")
     async def engagement_access_matrix_view(host: str,

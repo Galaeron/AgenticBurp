@@ -16,7 +16,7 @@ The spine of the coverage engine (I1–I5 from the operator's expanded goal):
 Every check declares WHY it applies or doesn't (the predicate's `reason`), so
 "what was NOT tested and why" (I2/I5) is always answerable.
 
-The module is split by seam (ARC-9). This module stays the import path and holds the
+The module is split by seam. This module stays the import path and holds the
 check-id aliases and import guard (they read `REUSED_LEGACY_IDS` and
 `is_current_wstg_id`, which tests patch here) and the CoverageMatrix; it re-exports
 every name of its siblings:
@@ -39,6 +39,7 @@ from harness.coverage_model_cells import (  # noqa: F401
     _CAPTURED_INPUT_LOCATIONS, _CONCLUSIVE_STATUSES, _NON_INPUT_HEADERS, _NOT_TESTED_REASONS,
     _NOT_TESTED_STATUSES, _OPEN_STATUSES, _json_pointers, _merge_facts, captured_parameter_names,
     derive_input_cases, derive_input_cases_from_template,
+    EVENT_CELL_STATUS, RESULT_CELL_STATUS, cell_status_of, status_word,
 )
 from harness.coverage_model_checks import (  # noqa: F401
     ApplicabilityPredicate, Check, ExternalRef, _CLIENT_VALUE_FIELD, _CLIENT_VALUE_PATH,
@@ -99,7 +100,7 @@ def shared_class_specificity_problems(checks=None) -> list[str]:
                                 f"not the row class {row_cls!r}")
     return problems
 
-# WG-1: the ONE table of pre-WG-1 check ids (WSTG v4.2 numbering, plus the old
+# The ONE table of pre-WG-1 check ids (WSTG v4.2 numbering, plus the old
 # internal mass-assignment id) -> the current catalog id. Coverage cells, evidence
 # files and event ledgers written by r9, r10 and earlier carry these; every reader
 # resolves them through `resolve_check_id`. An id in neither CHECKS_BY_ID nor this
@@ -213,7 +214,7 @@ _check_catalog_ids()
 
 
 # ---------------------------------------------------------------------------
-# WG-2: confirmation kinds <-> registered validators
+# Confirmation kinds <-> registered validators
 # ---------------------------------------------------------------------------
 
 # Confirmation kinds that deliberately name no `validators/registry.py` validator.
@@ -301,7 +302,7 @@ class CoverageMatrix:
 
     def __init__(self) -> None:
         self._cells: dict[tuple[str, str, str], CellResult] = {}
-        # T05: child cases UNDER a cell -- {(identity, ep, check): {coord_id: (CaseKey, CellResult)}}.
+        # Child cases UNDER a cell -- {(identity, ep, check): {coord_id: (CaseKey, CellResult)}}.
         # A cell with child cases derives its status by aggregation; a cell with
         # none behaves exactly as before (leaf cell), so every existing caller,
         # test, and serialized matrix is unaffected.
@@ -345,7 +346,7 @@ class CoverageMatrix:
                attempts=(), referenced_attempts=()) -> CellResult:
         """Record a check result. Does NOT overwrite a CONFIRMED cell.
 
-        `executed` (R07) must be True only when a deterministic leg actually
+        `executed` must be True only when a deterministic leg actually
         dispatched a request/comparison for this cell -- callers recording a
         purely agent-attributed result (no leg ran) must leave it False.
         Attempt facts (batch 02) are merged even where the verdict is locked,
@@ -370,12 +371,12 @@ class CoverageMatrix:
         self._cells[key] = result
         return result
 
-    # --- child cases (T05/R26): concrete inputs/states under a cell ---
+    # --- child cases: concrete inputs/states under a cell ---
 
     def expand_cases(self, identity: str, endpoint_key: str, check_id: str,
                      case_keys, *, budget_remaining: int | None = None) -> dict:
         """Register concrete child cases under an applicable cell, LAZILY within a
-        budget (T05). Each case starts PENDING; once `budget_remaining` is spent the
+        budget. Each case starts PENDING; once `budget_remaining` is spent the
         rest are registered SKIPPED with an explicit "budget exhausted" reason so
         they stay VISIBLE and are never counted as executed. Returns
         {added, budget_skipped}. Already-registered cases are left untouched.
@@ -455,7 +456,7 @@ class CoverageMatrix:
         return out
 
     def _aggregate_cell(self, key: tuple[str, str, str]) -> None:
-        """Roll the child-case statuses up into the parent cell (T05).
+        """Roll the child-case statuses up into the parent cell.
 
         Rule: a CONFIRMED child marks the cell CONFIRMED (endpoint risk), but the
         cell may claim completion (not_detected/controlled_negative) ONLY when
@@ -476,7 +477,7 @@ class CoverageMatrix:
         confirmed = sum(1 for _c, r in bucket.values() if r.status == CellStatus.CONFIRMED)
         # Completion (not_detected / controlled_negative) requires EVERY child to be
         # a conclusive negative. An errored, blocked, inconclusive, or still-open
-        # child forbids the cell from claiming the endpoint was fully tested (R06):
+        # child forbids the cell from claiming the endpoint was fully tested:
         # a negative sibling next to an errored one is NOT "all tested".
         _NEG = {CellStatus.NOT_DETECTED, CellStatus.CONTROLLED_NEGATIVE}
         if CellStatus.CONFIRMED in statuses:
@@ -507,7 +508,7 @@ class CoverageMatrix:
             prior.executed = prior.executed or any(r.executed for _ck, r in bucket.values())
             prior.attempts, prior.referenced_attempts = attempts, referenced
             return
-        # R07: carry the representative child's executed/validator signal into
+        # Carry the representative child's executed/validator signal into
         # the rolled-up parent cell, so a matrix reader iterating top-level
         # cells (coverage_summary.py) sees whether the aggregate verdict
         # actually came from an executed leg -- never defaulting to
@@ -532,18 +533,6 @@ class CoverageMatrix:
     def cells(self) -> dict[tuple[str, str, str], CellResult]:
         return dict(self._cells)
 
-    def for_endpoint(self, endpoint_key: str) -> dict[tuple[str, str], CellResult]:
-        """All (identity, check_id) → result for one endpoint."""
-        return {(i, c): r for (i, e, c), r in self._cells.items() if e == endpoint_key}
-
-    def for_identity(self, identity: str) -> dict[tuple[str, str], CellResult]:
-        """All (endpoint_key, check_id) → result for one identity."""
-        return {(e, c): r for (i, e, c), r in self._cells.items() if i == identity}
-
-    def for_check(self, check_id: str) -> dict[tuple[str, str], CellResult]:
-        """All (identity, endpoint_key) → result for one check."""
-        return {(i, e): r for (i, e, c), r in self._cells.items() if c == check_id}
-
     def summary(self) -> dict:
         """Aggregate counts by status, phase, and check."""
         by_status: dict[str, int] = {}
@@ -560,7 +549,7 @@ class CoverageMatrix:
                 by_check.setdefault(check_id, {})
                 by_check[check_id][s] = by_check[check_id].get(s, 0) + 1
         total = len(self._cells)
-        # Honest, separated counts (R02). Only cells where a leg was actually
+        # Honest, separated counts. Only cells where a leg was actually
         # executed count as an attempt. SKIPPED, PENDING, RUNNING and
         # NOT_APPLICABLE are NOT attempts and must never inflate a "tested"
         # number -- that is exactly what made 3,633 skipped cells look tested.
@@ -594,13 +583,13 @@ class CoverageMatrix:
             "by_status": by_status,
             "by_phase": by_phase,
             "by_check": by_check,
-            # T05: aggregate child-case counts, so the coverage report shows the
+            # Aggregate child-case counts, so the coverage report shows the
             # finer parameter/state granularity WITHOUT changing the cell counts.
             "cases": self.case_summary(),
         }
 
     def case_summary(self) -> dict:
-        """Aggregate counts over all child cases (T05). Same honest accounting as
+        """Aggregate counts over all child cases. Same honest accounting as
         the cell summary: only real verdicts count as attempted/conclusive."""
         by_status: dict[str, int] = {}
         total = 0
@@ -645,10 +634,10 @@ class CoverageMatrix:
 
     def not_tested(self) -> list[dict]:
         """Cells that were NOT tested, with the reason (I2/I5). A leg that was
-        blocked, gave no verdict or errored is listed too (RV-M M2, after R11),
+        blocked, gave no verdict or errored is listed too (RV-M M2),
         and so is a cell still pending or running (RV-O O6): only an executed
         verdict is tested, so the list must name those cells. A pending parent
-        whose detail lives in child cases (T05) is left to `cases_not_tested`,
+        whose detail lives in child cases is left to `cases_not_tested`,
         which names each open case, as finalize_pending_reasons leaves it."""
         result = []
         for (identity, ep_key, check_id), cell in self._cells.items():
@@ -667,14 +656,14 @@ class CoverageMatrix:
 
     def to_dict(self) -> dict:
         out: dict = {
-            # WG-2: the id scheme the keys below use; an unmarked dict is scheme 1.
+            # The id scheme the keys below use; an unmarked dict is scheme 1.
             "check_id_scheme": CHECK_ID_SCHEME,
             "cells": {
                 f"{i}|{e}|{c}": r.to_dict()
                 for (i, e, c), r in self._cells.items()
             },
         }
-        # T05: child cases, additive -- an older reader ignores the key and a
+        # Child cases, additive -- an older reader ignores the key and a
         # matrix with no cases omits it, so round-tripping stays compatible.
         if self._cases:
             out["cases"] = {
@@ -692,7 +681,7 @@ class CoverageMatrix:
 
     @classmethod
     def from_dict(cls, d: dict) -> "CoverageMatrix":
-        """WG-1: a cell or case stored under a legacy check id (pre-WG-1 WSTG v4.2
+        """A cell or case stored under a legacy check id (pre-WG-1 WSTG v4.2
         numbering) loads under its current id. When a matrix holds BOTH spellings of
         one cell, the entry already under the current id wins. An id that is neither
         current nor a known alias is kept verbatim -- never mapped onto a neighbour.

@@ -12,11 +12,15 @@ from harness import global_throttle
 from harness import safety_gate
 from harness.models import Finding, HttpExchange
 from harness.validators.sequence_validator import SequenceValidator, _is_priv
+from harness.testing_fixtures.fake_run import enclosed_case, use_policy
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['target.test'])
 
 
 class _Resp:
     def __init__(self, status, text):
-        self.status_code, self.text = status, text
+        self.status_code, self.text, self.headers = status, text, {}
 
 
 def _fake_request(state):
@@ -44,19 +48,13 @@ _EXCHANGE = HttpExchange(
     response_status=200, response_headers={}, response_body='{"name":"alice"}')
 
 
-class SequenceValidatorTests(unittest.TestCase):
+class SequenceValidatorTests(_RunCase, unittest.TestCase):
     def setUp(self):
         global_throttle.configure(0)
-        safety_gate.reset_default_gate()
-
-    def tearDown(self):
-        safety_gate.reset_default_gate()
 
     def _run(self, vulnerable, *, allow_mutating=True):
-        # Seed scope so the write/verify sequence clears the fail-closed gate
-        # (3c622c3) instead of being refused out-of-scope before the leg runs.
-        safety_gate.get_default_gate({"active_enabled": True, "allow_mutating_replay": allow_mutating,
-                                      "allowed_hosts": ["target.test"]})
+        # The run's gate (scope: target.test) decides the write step.
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": allow_mutating})
         state = {"written": False, "vulnerable": vulnerable}
         v = SequenceValidator(allowed_hosts=["target.test"])
         with patch.object(httpx.AsyncClient, "request", _fake_request(state)):
@@ -94,13 +92,13 @@ class SequenceValidatorTests(unittest.TestCase):
         self.assertIn("mutating replay not authorized", res.summary)
 
     def test_out_of_scope_host_skipped(self):
-        safety_gate.get_default_gate({"active_enabled": True, "allow_mutating_replay": True})
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
         v = SequenceValidator(allowed_hosts=["other.test"])
         res = asyncio.run(v.validate(_FINDING, _EXCHANGE))
         self.assertEqual(res.status, "skipped")
 
 
-class IsPrivTests(unittest.TestCase):
+class IsPrivTests(_RunCase, unittest.TestCase):
     def test_bool_field(self):
         self.assertTrue(_is_priv(True, True))
         self.assertTrue(_is_priv("true", True))

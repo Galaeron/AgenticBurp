@@ -35,7 +35,8 @@ import httpx
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from harness.run_observations import allowed_redirect_targets
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
+from .routing import LabelRule
 from .base import Validator, ValidationResult
 from .injection_targets import (param_targets, mutate, replay_headers, select_targets,
                                 coverage_note, tested_inputs, NAMED_PARAMETER_UNTESTED)
@@ -83,11 +84,27 @@ def _destination_host(location: str, request_url: str) -> str:
         return ""
 
 
+def judge_redirect_response(status: int | None, location: str, request_url: str,
+                            sentinel_host: str = _SENTINEL_HOST) -> str:
+    """One probe's outcome, pure (the local validator and the Burp plane judge it
+    alike): "confirmed" for a real redirect whose parsed destination host is the
+    sentinel; "no_location" for a redirect status without a Location (nothing to
+    judge); "candidate" when the sentinel only reached the Location (a non-redirect
+    status, or a destination on the target's own origin); else "rejected"."""
+    location = location or ""
+    is_redirect = status in _REDIRECT_STATUSES
+    if not location.strip():
+        return "no_location" if is_redirect else "rejected"
+    if is_redirect and _destination_host(location, request_url) == sentinel_host.lower():
+        return "confirmed"
+    return "candidate" if sentinel_host.lower() in location.lower() else "rejected"
+
+
 def _redirects_to_sentinel(resp, request_url: str) -> bool:
     """True when this response is a real redirect whose parsed destination host is
     the sentinel: the attack's own test, applied to the proof control."""
-    return (resp.status_code in _REDIRECT_STATUSES
-            and _destination_host(resp.headers.get("location", ""), request_url) == _SENTINEL_HOST)
+    return judge_redirect_response(resp.status_code, resp.headers.get("location", ""),
+                                   request_url) == "confirmed"
 
 
 def _location_of(headers) -> str:
@@ -144,6 +161,9 @@ def _redirect_params(exchange: HttpExchange) -> list[tuple[str, str]]:
 
 class OpenRedirectValidator(Validator):
     name = "open_redirect"
+    polling_excluded = True
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("redirect",))
     finding_classes = {"open_redirect", "open redirect", "url redirect"}
     active = True
 
@@ -190,7 +210,7 @@ class OpenRedirectValidator(Validator):
         if observations is not None:
             try:
                 add((param, v) for v in observations.redirect_targets(exchange.url, param))
-            except Exception:
+            except Exception:  # boundary: observed targets are optional extra payloads
                 pass
         context = getattr(run, "experiment_context", None)
         captured = (context.get("captured") if isinstance(context, dict) else None) or ()
@@ -221,8 +241,8 @@ class OpenRedirectValidator(Validator):
         if self.run_context is None:
             return None
         try:
-            await global_throttle.acquire()
-            async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+            await global_throttle.acquire(self.run_context)
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 return await client.request(method, url, headers=headers or None, content=body or None)
         except (SafetyGateBlocked, httpx.HTTPError):
@@ -262,8 +282,8 @@ class OpenRedirectValidator(Validator):
                 sends += 1
                 bypass_tried += 1 if shape else 0
                 try:
-                    await global_throttle.acquire()
-                    async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+                    await global_throttle.acquire(self.run_context)
+                    async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                                 follow_redirects=False, verify=False) as client:
                         resp = await client.request(method, url, headers=headers or None, content=body or None)
                 except SafetyGateBlocked as e:
@@ -275,7 +295,7 @@ class OpenRedirectValidator(Validator):
                 location = ""
                 try:
                     location = resp.headers.get("location", "") or resp.headers.get("Location", "")
-                except Exception:
+                except AttributeError:
                     location = ""
                 if not location:
                     continue
@@ -283,7 +303,8 @@ class OpenRedirectValidator(Validator):
                 # sentinel. A relative Location that merely contains the sentinel in
                 # its path, or a Location on a non-redirect status, stays a candidate.
                 is_redirect = resp.status_code in _REDIRECT_STATUSES
-                if is_redirect and _destination_host(location, url) == _SENTINEL_HOST:
+                outcome = judge_redirect_response(resp.status_code, location, url)
+                if outcome == "confirmed":
                     # Proof exchanges: the original request replayed (baseline) and
                     # the same parameter set to an on-origin path (control).
                     baseline = await self._proof_send(method, exchange.url, headers,
@@ -298,7 +319,7 @@ class OpenRedirectValidator(Validator):
                               f"matches the allowed URL as text, not the parsed host."
                               if shape else "")
                     return ValidationResult(
-                        self.name, "confirmed", "open_redirect", confidence=0.9, confirmed=True,
+                        self.name, "confirmed", "open_redirect", confidence=0.9,
                         summary=f"Open redirect confirmed: the {loc} parameter {param!r} controls the "
                                 f"Location the server redirects to.",
                         evidence=f"Set {param!r} to `{payload}`; the server responded with HTTP "
@@ -306,14 +327,14 @@ class OpenRedirectValidator(Validator):
                                  f"{_SENTINEL_HOST!r} (Location: {location}).{bypass}",
                         tested_parameters=tested,
                     ).with_artifacts(baseline=baseline, attack=resp, controls=[control])
-                if not candidate and _SENTINEL_HOST in location.lower():
+                if not candidate and outcome == "candidate":
                     why = ("it stays on the target's own origin" if is_redirect
                            else f"HTTP {resp.status_code} is not a redirect status")
                     candidate = (f"Set {loc} param {param!r} to `{payload}`; the response carried "
                                  f"Location: {location}, but {why}.")
         if candidate:
             return ValidationResult(
-                self.name, "inconclusive", "open_redirect", confidence=0.3, confirmed=False,
+                self.name, "inconclusive", "open_redirect", confidence=0.3,
                 summary="Open-redirect candidate (unconfirmed): the parameter reaches the Location "
                         "header, but no redirect to an off-origin host was observed",
                 evidence=candidate + " A browser would not leave the site, so this is not proof of "
@@ -324,14 +345,14 @@ class OpenRedirectValidator(Validator):
             why = "; ".join(([f"refused by the safety gate ({refused})"] if refused else []) + errors[:3])
             return ValidationResult(
                 self.name, "blocked" if refused and not answered else "inconclusive", "open_redirect",
-                confidence=0.0, confirmed=False,
+                confidence=0.0,
                 summary=f"Open-redirect check incomplete: {unanswered} of {sends} send(s) got no "
                         f"response ({why}); not a negative result",
                 evidence=f"Tried {len(targets)} redirect-shaped parameter(s); {answered} answered "
                          f"send(s) carried no Location pointing at the sentinel host, but a send that "
                          f"never reached the target cannot show one.")
         return ValidationResult(
-            self.name, "not_confirmed", "open_redirect", confidence=0.0, confirmed=False,
+            self.name, "not_confirmed", "open_redirect", confidence=0.0,
             summary="No off-origin redirect observed -- the redirect target is not attacker-controlled",
             evidence=f"Tried {len(targets)} parameter(s) "
                      f"({', '.join(repr(p) for _l, p in targets)}); no Location pointed at the sentinel host."

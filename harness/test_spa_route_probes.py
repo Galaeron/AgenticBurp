@@ -132,7 +132,6 @@ def _config(enabled=("browser_xss", "dom_xss")) -> dict:
     with open(_HARNESS / "config.yaml") as f:
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
-    cfg.setdefault("critique", {})["enabled"] = False
     validators = cfg.setdefault("validators", {})
     validators["active_enabled"] = True
     for name, leg in list(validators.items()):

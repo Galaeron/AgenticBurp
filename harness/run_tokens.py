@@ -1,4 +1,4 @@
-"""R11-6 (a): resolve a capture's credentials to the run identity that was issued them.
+"""Resolve a capture's credentials to the run identity that was issued them.
 
 A capture made with a run identity's session token is that identity's request, even
 when its credential headers are not byte-equal to the session's: a browser or crawl

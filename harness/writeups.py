@@ -46,11 +46,14 @@ _MAX_BODY = 2000
 _MAX_FIELDS = 25
 
 
-def settings(config: dict | None) -> dict:
-    raw = (config or {}).get("writeups") or {}
-    return {"export_markdown": bool(raw.get("export_markdown", False)),
-            "model_phrasing": bool(raw.get("model_phrasing", False)),
-            "model": str(raw.get("model") or "")}
+def settings(config) -> dict:
+    """writeups.{export_markdown, model_phrasing, model} from typed settings, a
+    LoadedConfig or a config dict (merged over config.yaml's values and parsed
+    strictly: a misspelt or wrong-typed key raises ConfigError)."""
+    from harness import config_model
+    raw = config_model.settings_from(config).writeups
+    return {"export_markdown": raw.export_markdown, "model_phrasing": raw.model_phrasing,
+            "model": raw.model}
 
 
 # --------------------------------------------------------------------------- #
@@ -92,7 +95,7 @@ def _attributed_principal(captured_id: str, engagement_id: str) -> str:
             "AND o.engagement_id = ? AND a.revision = (SELECT MAX(b.revision) FROM "
             "observation_attributions b WHERE b.observation_id = a.observation_id)",
             (captured_id, engagement_id or "")).fetchall()
-    except Exception:
+    except Exception:  # boundary: write-up is a convenience; never break the export
         return ""
     finally:
         conn.close()
@@ -302,7 +305,7 @@ def _proof_facts(export: dict, proof: dict, *, engagement_id: str = "",
         try:
             recipe = evidence_ledger.reproduction_recipe_persisted(
                 ref, engagement_id=engagement_id or None, captured_principal=captured_principal)
-        except Exception:
+        except Exception:  # boundary: write-up is a convenience; never break the export
             continue
         for i, step in enumerate(recipe.get("steps") or []):
             if step.get("request"):
@@ -638,13 +641,15 @@ def _run(coro):
         return pool.submit(asyncio.run, coro).result()
 
 
-def _model_rephrase(facts: dict, impact: str, remediation: str, config: dict) -> dict | None:
+def _model_rephrase(facts: dict, impact: str, remediation: str, config) -> dict | None:
     """{"impact", "remediation"} from the configured loopback model, or None."""
+    from harness import config_model
     from harness.ollama_client import OllamaClient, backend_options
-    base_url = ((config or {}).get("ollama") or {}).get("base_url") or "http://localhost:11434"
+    typed = config_model.settings_from(config)
+    base_url = typed.ollama.base_url
     if not _loopback(base_url):
         return None   # nothing goes off-host
-    model = settings(config)["model"] or ((config or {}).get("agent_defaults") or {}).get("model") or ""
+    model = typed.writeups.model or typed.agent_defaults.model or ""
     if not model:
         return None
     user = json.dumps({"facts": {k: facts[k] for k in (
@@ -652,9 +657,9 @@ def _model_rephrase(facts: dict, impact: str, remediation: str, config: dict) ->
         "principals", "fields", "sensitive_fields", "parameter", "attack_status")},
         "impact": impact, "remediation": remediation})
     try:
-        client = OllamaClient(base_url, **backend_options((config or {}).get("ollama")))
+        client = OllamaClient(base_url, **backend_options(typed.ollama))
         reply = _run(client.chat_json(model, _SYSTEM, user, temperature=0.1))
-    except Exception:
+    except Exception:  # boundary: write-up is a convenience; never break the export
         return None
     if not isinstance(reply, dict):
         return None
@@ -679,7 +684,7 @@ def draft(facts: dict, *, config: dict | None = None) -> dict:
                 "note": "template failed the fact-binding check; no write-up emitted"}
     result = {"markdown": template, "source": TEMPLATE, "rejected": []}
     if settings(config)["model_phrasing"]:
-        phrased = _model_rephrase(facts, _impact(facts), _specific_remediation(facts), config or {})
+        phrased = _model_rephrase(facts, _impact(facts), _specific_remediation(facts), config)
         if phrased:
             candidate = render(facts, impact=phrased["impact"], remediation=phrased["remediation"])
             problems = fact_binding_violations(candidate, facts, allowed_text=hint)
@@ -718,7 +723,7 @@ def attach_to_exports(exports: list[dict], proofs_by_case: dict | None, *, confi
         try:
             w = writeup_for(export, proofs_by_case, config=config, engagement_id=engagement_id,
                             captured_principal=captured_principal)
-        except Exception:
+        except Exception:  # boundary: write-up is a convenience; never break the export
             w = None   # a write-up is a convenience; never break the export
         if w is not None:
             export["writeup"] = w

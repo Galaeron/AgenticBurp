@@ -17,7 +17,7 @@ Tests performed:
 from __future__ import annotations
 from harness import scope_lock
 import asyncio
-import contextvars
+import copy
 import logging
 import secrets
 from dataclasses import dataclass, field
@@ -26,7 +26,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .base import Validator, ValidationResult, artifact_id_of, header_fingerprint
 
 if TYPE_CHECKING:
@@ -59,39 +59,38 @@ _REFLECTION_UNCREDENTIALED_DETAIL = (
     "Limited impact: a cross-origin page can read the response only as a visitor without the "
     "user's cookies, so the impact is limited to data the server returns without credentials "
     "(for example on an intranet or IP-allowlisted host)")
-# Per-validate() record of each probe's fate ("ok", "blocked", "error"), so a
-# probe that never ran is not read as a pass (R08). A ContextVar rather than
-# instance state: one validator instance serves concurrent validations.
-_PROBES: contextvars.ContextVar[list | None] = contextvars.ContextVar("cors_probes", default=None)
+@dataclass
+class _ProbeNotes:
+    """One validate()'s record, held by that validation's own probe copy of the
+    validator (one instance serves concurrent validations):
+    - `probes`: each probe's fate ("ok", "blocked", "error"), so a probe that never
+      ran is not read as a pass (R08);
+    - `policies`: the CORS policy each Origin probe was answered with (E2):
+      (grant, Allow-Credentials, Vary). A grant equal to the probe's own origin is
+      written "<reflected>", so a server that echoes the origin has one policy
+      however many origins were tried."""
+    probes: list = field(default_factory=list)
+    policies: list = field(default_factory=list)
 
 
-def _note_probe(outcome: str) -> None:
-    probes = _PROBES.get()
-    if probes is not None:
-        probes.append(outcome)
+def _note_probe(notes: "_ProbeNotes | None", outcome: str) -> None:
+    if notes is not None:
+        notes.probes.append(outcome)
 
 
-# Per-validate() record of the CORS policy each Origin probe was answered with
-# (E2): (grant, Allow-Credentials, Vary). A grant equal to the probe's own origin is
-# written "<reflected>", so a server that echoes the origin has one policy however
-# many origins were tried.
-_POLICIES: contextvars.ContextVar[list | None] = contextvars.ContextVar("cors_policies", default=None)
-
-
-def _note_policy(sent: dict, received) -> None:
-    policies = _POLICIES.get()
+def _note_policy(notes: "_ProbeNotes | None", sent: dict, received) -> None:
     origin = next((v for k, v in (sent or {}).items() if k.lower() == "origin"), None)
-    if policies is None or origin is None:
+    if notes is None or origin is None:
         return
     got = {str(k).lower(): v for k, v in received.items()}
     grant = got.get("access-control-allow-origin", "")
-    policies.append((("<reflected>" if grant and grant == origin else grant),
-                     got.get("access-control-allow-credentials", ""), got.get("vary", "")))
+    notes.policies.append((("<reflected>" if grant and grant == origin else grant),
+                           got.get("access-control-allow-credentials", ""), got.get("vary", "")))
 
 
-def _policy_fingerprint() -> str:
+def _policy_fingerprint(notes: _ProbeNotes) -> str:
     """header_fingerprint of the distinct policies this validate() saw ("" if none)."""
-    seen = sorted(set(_POLICIES.get() or ()))
+    seen = sorted(set(notes.policies))
     return header_fingerprint(*(f"{g}|{c}|{v}" for g, c, v in seen)) if seen else ""
 
 
@@ -118,6 +117,63 @@ class CorsTestResult:
         }
 
 
+_NO_GRANT_TEST = "No Origin Grant"
+
+
+def judge_origin_response(probe_origin: str, acao: str | None, acac: str | None) -> CorsTestResult:
+    """The response to one request carrying the foreign Origin `probe_origin`:
+    `acao` / `acac` are its Access-Control-Allow-Origin / -Credentials values
+    (None or "" = absent). Pure; the local probe and the Burp plane's posted
+    observation (plane_observations) are judged by it.
+
+    Vulnerable only when the probe origin itself is reflected (RV-R R2: with or
+    without Allow-Credentials, which the wording names). `*` is informational
+    with or without credentials (RV-D2 V3). Anything else grants nothing
+    (test_name _NO_GRANT_TEST)."""
+    acao = (acao or "").strip()
+    acac = (acac or "").strip()
+    if acao == "*":
+        # A bare `*` WITHOUT `Allow-Credentials: true` is the intended, low-risk
+        # pattern for a public read-only API, and browsers forbid sending
+        # credentials to a wildcard origin. Marking it vulnerable was the single
+        # largest source of false "confirmed" findings in the Juice Shop run (58
+        # of 60 confirmations). Wildcard WITH credentials is no different for an
+        # attacker (RV-D2 V3): browsers fail the CORS check for a credentialed
+        # request answered with `*`, so it is a misconfiguration, informational.
+        if acac.lower() == "true":
+            return CorsTestResult(
+                test_name="Wildcard Origin + Credentials", passed=False, severity="info",
+                detail=_WILDCARD_CREDENTIALS_DETAIL,
+                evidence="Access-Control-Allow-Origin: *, Access-Control-Allow-Credentials: true",
+                vulnerable=False)
+        return CorsTestResult(
+            test_name="Wildcard Origin", passed=True, severity="info",
+            detail="Server returns Access-Control-Allow-Origin: * without Access-Control-Allow-Credentials -- "
+                   "the intended, low-risk pattern for a public read-only API. Informational, not exploitable "
+                   "on its own.",
+            evidence="Response header: Access-Control-Allow-Origin: * (no Allow-Credentials)",
+            vulnerable=False)
+    # RV-R R2 (owner decision 2026-10-21): a reflected origin confirms with or
+    # without Allow-Credentials, but the wording says which: without it the
+    # browser sends no cookies, so a cross-origin page reads only what an
+    # anonymous visitor could.
+    if acao and acao.lower() == probe_origin.strip().lower():
+        grant = f"Origin: {probe_origin} -> Access-Control-Allow-Origin: {acao}"
+        if acac.lower() == "true":
+            detail = _REFLECTION_CREDENTIALED_DETAIL
+            evidence = f"{grant}, Access-Control-Allow-Credentials: {acac}"
+        else:
+            detail = _REFLECTION_UNCREDENTIALED_DETAIL
+            evidence = (f"{grant}, no Access-Control-Allow-Credentials: true (a cross-origin "
+                        f"read is without the user's cookies)")
+        return CorsTestResult(test_name="Origin Reflection", passed=False, severity="medium",
+                              detail=detail, evidence=evidence, vulnerable=True)
+    shown = f"Access-Control-Allow-Origin: {acao}" if acao else "no Access-Control-Allow-Origin"
+    return CorsTestResult(test_name=_NO_GRANT_TEST, passed=True, severity="low",
+                          detail="The foreign origin is not granted access (not reflected, not *)",
+                          evidence=f"Origin: {probe_origin} -> {shown}", vulnerable=False)
+
+
 class CorsValidator(Validator):
     """
     Validator for CORS misconfigurations.
@@ -127,9 +183,12 @@ class CorsValidator(Validator):
     """
     
     name = "cors_validator"
+    header_audit = True
     finding_classes = {"cors", "cors misconfiguration", "cross-origin resource sharing"}
     active = True
-    
+    # Set only on a validate()'s own probe copy (see validate); None records nothing.
+    _notes: "_ProbeNotes | None" = None
+
     def __init__(self, timeout: float = 10.0, max_redirects: int = 5,
                  run_context=None, allowed_hosts: list[str] | None = None):
         self.timeout = timeout
@@ -148,7 +207,7 @@ class CorsValidator(Validator):
     def _skip(self, why: str) -> ValidationResult:
         return ValidationResult(
             validator=self.get_name(), status="skipped",
-            finding_class="cors", confidence=0.0, confirmed=False,
+            finding_class="cors", confidence=0.0,
             summary=why, evidence="", raw_output="",
         )
 
@@ -200,10 +259,6 @@ class CorsValidator(Validator):
         
         Performs multiple CORS tests against the target endpoint.
         """
-        
-        tests = []
-        vulnerable = False
-
         # Scope guard (defense-in-depth with the central backstop): never send
         # crafted-Origin probes to a host outside the configured engagement.
         host = urlparse(exchange.url).hostname or ""
@@ -218,16 +273,24 @@ class CorsValidator(Validator):
                 status="error",
                 finding_class=finding.vulnerability_class,
                 confidence=0.0,
-                confirmed=False,
                 summary="Could not determine base URL for testing",
                 evidence="",
                 raw_output="",
             )
         
         # Run all CORS tests
-        probes: list[str] = []
-        probe_scope = _PROBES.set(probes)
-        policy_scope = _POLICIES.set([])
+        # This validation's probes run on its own shallow copy carrying its notes,
+        # so concurrent validations through one instance never share a record.
+        notes = _ProbeNotes()
+        probe = copy.copy(self)
+        probe._notes = notes
+        return await probe._run_tests(finding, exchange, base_url, notes)
+
+    async def _run_tests(self, finding: Finding, exchange: HttpExchange, base_url: str,
+                         notes: _ProbeNotes) -> Any:
+        tests: list = []
+        vulnerable = False
+        probes = notes.probes
         try:
             tests.append(await self._test_wildcard_origin(base_url, exchange))
             tests.append(await self._test_null_origin(base_url, exchange))
@@ -265,7 +328,6 @@ class CorsValidator(Validator):
                     status="blocked" if blocked and not answered else "inconclusive",
                     finding_class=finding.vulnerability_class,
                     confidence=0.0,
-                    confirmed=False,
                     summary=(f"CORS check incomplete: {len(unanswered)} of {len(probes)} probe(s) "
                              f"got no response ({', '.join(sorted(set(unanswered))) or 'none sent'}); "
                              f"not a negative result"),
@@ -311,28 +373,23 @@ class CorsValidator(Validator):
                 status="confirmed" if vulnerable else "safe",
                 finding_class=finding.vulnerability_class,
                 confidence=0.95 if vulnerable else 0.1,
-                confirmed=vulnerable,
                 summary=" ".join(summary_parts),
                 evidence=self._build_evidence(tests),
                 raw_output=self._build_raw_output(tests),
-                header_fingerprint=_policy_fingerprint(),
+                header_fingerprint=_policy_fingerprint(notes),
             ).with_artifacts(**(await self._proof_exchanges(exchange, tests) if vulnerable else {}))
             
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"CORS validation error: {e}")
             return ValidationResult(
                 validator=self.get_name(),
                 status="error",
                 finding_class=finding.vulnerability_class,
                 confidence=0.0,
-                confirmed=False,
                 summary=f"CORS validation failed: {e}",
                 evidence="",
                 raw_output=str(e),
             )
-        finally:
-            _PROBES.reset(probe_scope)
-            _POLICIES.reset(policy_scope)
 
     async def _proof_exchanges(self, exchange: HttpExchange, tests: list) -> dict:
         """Ticket 6: the exchanges a confirmed origin grant rests on. Attack: the
@@ -379,43 +436,26 @@ class CorsValidator(Validator):
         headers["User-Agent"] = self.user_agent
 
         try:
-            if self.run_context is not None:
-                from harness.run_context import TypedRequest
-                outcome = await self.run_context.executor().execute(
-                    TypedRequest(method, url, headers=headers),
-                    capability=self.get_name(),
-                    max_redirects=self.max_redirects if follow_redirects else 0)
-                if not outcome.ok:
-                    _note_probe("error" if outcome.outcome == "error" else "blocked")
-                    return None
-                response = outcome.to_httpx_response(method, url)
-                _note_policy(headers, outcome.headers or {})
-                _note_probe("ok")
-                return response
-            from harness import global_throttle
-            await global_throttle.acquire()
-            # No run_context (e.g. the header-audit or a standalone path): route
-            # through the SafetyGate rather than a raw client, so this validator
-            # can never send an ungated request when active mode is on. CORS
-            # probes are GET/OPTIONS only (see _test_preflight_bypass), so the
-            # gate admits them without allow_mutating_replay.
-            async with GatedAsyncClient(
-                get_default_gate(), self.get_name(),
-                timeout=self.timeout,
-                follow_redirects=follow_redirects,
-                max_redirects=self.max_redirects,
-            ) as client:
-                response = await client.request(method, url, headers=headers)
-            _note_policy(headers, response.headers)
-            _note_probe("ok")
+            # Refactor item 4: only through the run (Validator's no-run guard).
+            from harness.run_context import TypedRequest
+            outcome = await self.run_context.executor().execute(
+                TypedRequest(method, url, headers=headers),
+                capability=self.get_name(),
+                max_redirects=self.max_redirects if follow_redirects else 0)
+            if not outcome.ok:
+                _note_probe(self._notes, "error" if outcome.outcome == "error" else "blocked")
+                return None
+            response = outcome.to_httpx_response(method, url)
+            _note_policy(self._notes, headers, outcome.headers or {})
+            _note_probe(self._notes, "ok")
             return response
         except SafetyGateBlocked as e:
             log.debug(f"CORS request blocked by safety gate: {e}")
-            _note_probe("blocked")
+            _note_probe(self._notes, "blocked")
             return None
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.debug(f"Request failed: {e}")
-            _note_probe("error")
+            _note_probe(self._notes, "error")
             return None
     
     async def _test_wildcard_origin(self, base_url: str, exchange: HttpExchange) -> CorsTestResult:
@@ -438,65 +478,14 @@ class CorsValidator(Validator):
             if response is None:
                 continue
             
-            # Check for wildcard
-            acao = response.headers.get("Access-Control-Allow-Origin", "")
-            acac = response.headers.get("Access-Control-Allow-Credentials", "")
+            judged = judge_origin_response(test_origin,
+                                           response.headers.get("Access-Control-Allow-Origin", ""),
+                                           response.headers.get("Access-Control-Allow-Credentials", ""))
+            if judged.vulnerable:
+                judged.artifact_id = artifact_id_of(response)
+            if judged.test_name != _NO_GRANT_TEST:
+                return judged
 
-            if acao == "*":
-                # A bare `Access-Control-Allow-Origin: *` WITHOUT
-                # `Access-Control-Allow-Credentials: true` is NOT a
-                # vulnerability -- it's the intended, low-risk pattern for a
-                # public read-only API, and browsers forbid sending
-                # credentials to a wildcard origin. Marking it vulnerable here
-                # was the single largest source of false "confirmed" findings
-                # in the Juice Shop run (58 of 60 confirmations traced to this
-                # check firing on secure and vulnerable endpoints alike). The
-                # bare case is reported as informational only so it never flips
-                # the finding's `confirmed` flag. Wildcard WITH credentials is no
-                # different for an attacker (RV-D2 V3): browsers fail the CORS
-                # check for a credentialed request answered with `*`, so it is a
-                # misconfiguration, reported informational too.
-                if acac.lower() == "true":
-                    return CorsTestResult(
-                        test_name="Wildcard Origin + Credentials",
-                        passed=False,
-                        severity="info",
-                        detail=_WILDCARD_CREDENTIALS_DETAIL,
-                        evidence="Access-Control-Allow-Origin: *, Access-Control-Allow-Credentials: true",
-                        vulnerable=False,
-                    )
-                return CorsTestResult(
-                    test_name="Wildcard Origin",
-                    passed=True,
-                    severity="info",
-                    detail="Server returns Access-Control-Allow-Origin: * without Access-Control-Allow-Credentials -- the intended, low-risk pattern for a public read-only API. Informational, not exploitable on its own.",
-                    evidence="Response header: Access-Control-Allow-Origin: * (no Allow-Credentials)",
-                    vulnerable=False,
-                )
-
-            # Check if our origin is reflected. RV-R R2 (owner decision
-            # 2026-10-21): it confirms with or without Allow-Credentials, but the
-            # wording says which: without it the browser sends no cookies, so a
-            # cross-origin page reads only what an anonymous visitor could.
-            if acao.lower() == test_origin.lower():
-                grant = f"Origin: {test_origin} -> Access-Control-Allow-Origin: {acao}"
-                if acac.strip().lower() == "true":
-                    detail = _REFLECTION_CREDENTIALED_DETAIL
-                    evidence = f"{grant}, Access-Control-Allow-Credentials: {acac}"
-                else:
-                    detail = _REFLECTION_UNCREDENTIALED_DETAIL
-                    evidence = (f"{grant}, no Access-Control-Allow-Credentials: true (a cross-origin "
-                                f"read is without the user's cookies)")
-                return CorsTestResult(
-                    test_name="Origin Reflection",
-                    passed=False,
-                    severity="medium",
-                    detail=detail,
-                    evidence=evidence,
-                    vulnerable=True,
-                    artifact_id=artifact_id_of(response),
-                )
-        
         return CorsTestResult(
             test_name="Wildcard Origin",
             passed=True,

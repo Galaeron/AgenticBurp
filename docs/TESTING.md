@@ -105,13 +105,17 @@ behaviour. A verification snapshot (`docs/VERIFICATION_SNAPSHOTS.md`) generates 
 ## CI and live evidence
 
 Read from `.github/workflows/ci.yml`. Smoke is a local fast subset; CI does not run it.
+Triggers: pull requests (every commit; a newer commit on the same PR cancels the run judging
+the older one), pushes to `main` and `v*` tags, the nightly schedule and manual dispatch. A
+pushed branch without a pull request is not run.
 No job below has been run by the change that wrote this section: a workflow is only
 verified by its own runs.
 
 | Job | Runs on | What it runs | What a pass establishes |
 |---|---|---|---|
-| `full` | every push and pull request, the nightly schedule (07:00 UTC) and manual dispatch; windows-latest, Python 3.14 | `pip install -r harness/requirements.lock`, Playwright 1.63.0 and Chromium; full unittest discovery (`python -m unittest discover -t . -s harness -p "test_*.py"`), `harness.suite native`, the requirement-coverage gate (`harness.coverage_manifest --check`), then `harness.suite evaluation` | Every commit is judged by the whole suite on a clean checkout, not a subset |
-| `burp-extension-build` | every push and pull request; ubuntu-latest, JDK 17 | `./gradlew test shadowJar` from `burp-extension/` (Gradle 8.7 wrapper, distribution checksum pinned, Java 17 toolchain), after validating the wrapper jar | The Java sources compile and their unit tests pass; loading the jar into Burp is not exercised |
+| `full` | every pull request and push to `main`, the nightly schedule (07:00 UTC) and manual dispatch; windows-latest, Python 3.14 | `pip install -r harness/requirements.lock`, setuptools (so `test_wheel_contents` builds a real wheel), Playwright 1.63.0 and Chromium; full unittest discovery (`python -m unittest discover -t . -s harness -p "test_*.py"`), `harness.suite native`, the requirement-coverage gate (`harness.coverage_manifest --check`), then `harness.suite evaluation` | Every commit is judged by the whole suite on a clean checkout, not a subset |
+| `static-checks` | every pull request and push to `main`; windows-latest, Python 3.14 | The lock plus `requirements-lint.txt`; `ruff check .` (`ruff.toml`), `python -m mypy` (`mypy.ini`: lenient on `harness/` source, strict on run_queue, store_writer, events, events_audit_chain, config_model and `testing_fixtures/`), and `python tools/import_rules.py` (layer rules plus import-cycle and `harness.validators.base` load-count ceilings) | No new lint, type or import-layer violation: violations that existed when the checks were added are recorded as baselines in those files, so a pass does not mean the code is clean |
+| `burp-extension-build` | every pull request and push to `main`; ubuntu-latest, JDK 17 | `./gradlew test shadowJar` from `burp-extension/` (Gradle 8.7 wrapper, distribution checksum pinned, Java 17 toolchain), after validating the wrapper jar | The Java sources compile and their unit tests pass; loading the jar into Burp is not exercised |
 | `dependency-audit` | every trigger; ubuntu-latest | CycloneDX SBOM, base-image digest report, ffuf wordlist hashes, and `pip-audit` on the lock | Advisory only: the `pip-audit` step has `continue-on-error`, so a published CVE never fails a pull request |
 | `dependency-audit-blocking` | pushes to `main` and `v*` tags only | `python -m harness.audit_allowlist check`, then `pip-audit` on the lock ignoring only the ids in `.github/pip-audit-allowlist.toml`; on a tag it also emits the SBOM artifact | Fails on any known vulnerability that is not allowlisted, and on an allowlist entry that is expired or lacks an owner, reason or expiry date |
 | `nightly-precision` | schedule and manual dispatch only; windows-latest | Score-math self-test and a CPU-only, model-stubbed corpus run that writes `SCORECARD.md` | The scoring plumbing is wired end to end; it says nothing about model accuracy |

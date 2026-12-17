@@ -25,6 +25,11 @@ from harness.confirmation_gate import apply_confirmation_suppression, leg_tier
 from harness.leg_self_test import LegCase, run_self_test
 from harness.models import AgentReport, Finding
 from harness.validators.base import ValidationResult
+from harness.testing_fixtures.fake_run import enclosed_case
+from harness.config_model import attach_settings
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1'])
 
 
 def _finding(vc, severity="high", confidence=0.85):
@@ -48,10 +53,10 @@ class _AlwaysNotConfirmedValidator:
 
     async def validate(self, finding, exchange) -> ValidationResult:
         return ValidationResult("broken_leg", "not_confirmed", finding.vulnerability_class,
-                                confidence=0.0, confirmed=False, summary="broken leg: never confirms")
+                                confidence=0.0, summary="broken leg: never confirms")
 
 
-class LegSelfTestFixtureTest(unittest.TestCase):
+class LegSelfTestFixtureTest(_RunCase, unittest.TestCase):
     """Runs the real self-test against the real loopback fixture."""
 
     def test_healthy_leg_confirms_true_and_refutes_false_stays_live(self):
@@ -105,7 +110,7 @@ class LegSelfTestFixtureTest(unittest.TestCase):
                          "not raise and not silently keep the static table")
 
 
-class LegSelfTestDefectInjectionTest(unittest.TestCase):
+class LegSelfTestDefectInjectionTest(_RunCase, unittest.TestCase):
     """Runs one healthy leg (open_redirect) alongside one deliberately BROKEN
     stand-in for ssti's own vulnerable-endpoint pair, proving the broken
     leg's class is excluded while the healthy one's is not."""
@@ -143,7 +148,7 @@ class LegSelfTestDefectInjectionTest(unittest.TestCase):
         self.assertLessEqual(broken_finding.confidence, 0.5)
 
 
-class GetRunDerivedLiveMarkersTest(unittest.TestCase):
+class GetRunDerivedLiveMarkersTest(_RunCase, unittest.TestCase):
     """Exercises the ConfirmMixin caching/fail-safe wrapper without spinning
     up a full Orchestrator -- the mixin only reads self.config and caches on
     self, both of which a bare object supports."""
@@ -153,7 +158,7 @@ class GetRunDerivedLiveMarkersTest(unittest.TestCase):
 
         class _Bare(ConfirmMixin):
             def __init__(self, cfg):
-                self.config = cfg
+                attach_settings(self, cfg)
 
         return _Bare(config)
 
@@ -201,7 +206,7 @@ class GetRunDerivedLiveMarkersTest(unittest.TestCase):
 
 
 def _confirmed_result(vc):
-    return ValidationResult("fake", "confirmed", vc, confidence=0.9, confirmed=True,
+    return ValidationResult("fake", "confirmed", vc, confidence=0.9,
                             summary="positive probe confirmed")
 
 
@@ -227,7 +232,7 @@ class _NegativeOutcomeValidator:
         if self._neg_raises:
             raise RuntimeError("negative control blew up mid-run")
         return ValidationResult("fake", self._neg_status, finding.vulnerability_class,
-                                confidence=0.0, confirmed=self._neg_confirmed,
+                                confidence=0.0,
                                 summary="negative control did not reach a decisive executed verdict")
 
 
@@ -235,7 +240,7 @@ def _noop_exchange(base_url):
     return None
 
 
-class ExecutedNegativeControlRequiredTest(unittest.TestCase):
+class ExecutedNegativeControlRequiredTest(_RunCase, unittest.TestCase):
     """P0-7 core: a leg must NOT qualify unless the negative control
     genuinely EXECUTED and was refuted (status == "not_confirmed" and not
     confirmed). A positive probe that confirms is not enough on its own --
@@ -291,7 +296,7 @@ class ExecutedNegativeControlRequiredTest(unittest.TestCase):
                          "a genuinely executed positive-confirm/negative-refute pair must still qualify")
 
 
-class ThrottleIsolationTest(unittest.TestCase):
+class ThrottleIsolationTest(_RunCase, unittest.TestCase):
     """P0-7: the self-test's fixture-only rate policy must not clobber a
     concurrent production run's throttle -- neither during self-test
     execution nor after its cleanup."""
@@ -317,8 +322,7 @@ class ThrottleIsolationTest(unittest.TestCase):
 
     def test_concurrent_thread_keeps_using_the_real_throttle_during_self_test(self):
         # Simulates a genuinely concurrent production caller: a different OS
-        # thread (its own default contextvars.Context, so it never observes
-        # the self-test's `_SCOPED_THROTTLE` override) calling
+        # thread (no run of the self-test's, so never pacing-exempt) calling
         # global_throttle.acquire() WHILE the self-test is still running.
         # It must go through the real, unmodified shared throttle the whole
         # time -- not the fixture's local unlimited one.
@@ -348,7 +352,7 @@ class ThrottleIsolationTest(unittest.TestCase):
                 if self._calls == 1:
                     return _confirmed_result(finding.vulnerability_class)
                 return ValidationResult("fake", "not_confirmed", finding.vulnerability_class,
-                                        confidence=0.0, confirmed=False, summary="refuted")
+                                        confidence=0.0, summary="refuted")
 
         case = LegCase(marker="ssti", finding_class="ssti",
                        validator_factory=lambda: _SpawnsConcurrentCaller(),
@@ -364,5 +368,71 @@ class ThrottleIsolationTest(unittest.TestCase):
                            "shared throttle (its stats must reflect it)")
 
 
+    def _paced_counts_after_open_redirect_self_test(self):
+        from harness import global_throttle
+        global_throttle.configure(1000, burst=1000)
+        self.addCleanup(lambda: global_throttle.configure(0))
+        before = global_throttle.throttle.stats()
+        cases = [c for c in leg_self_test._default_cases() if c.marker == "open_redirect"]
+        self.assertEqual(run_self_test(cases=cases), frozenset({"open_redirect"}))
+        after = global_throttle.throttle.stats()
+        return (after["acquired"] - before["acquired"],
+                after["per_origin"]["acquired"] - before["per_origin"]["acquired"])
+
+    def test_self_test_run_is_pacing_exempt_through_the_real_leg(self):
+        # Refactor item 4: the exemption is the self-test run's own pacing_exempt
+        # flag, read by the leg's global_throttle.acquire(self.run_context) and by
+        # TargetTransport's per-origin pace: neither is charged.
+        self.assertEqual(self._paced_counts_after_open_redirect_self_test(), (0, 0))
+
+    def test_negative_control_without_the_flag_the_same_leg_is_paced(self):
+        from unittest.mock import patch
+        from harness import global_throttle
+        with patch.object(global_throttle, "pacing_exempt", return_value=False):
+            shared, per_origin = self._paced_counts_after_open_redirect_self_test()
+        self.assertGreater(shared, 0, "the leg's own acquire() was not charged")
+        self.assertGreater(per_origin, 0, "the transport's origin pace was not charged")
+
 if __name__ == "__main__":
     unittest.main()
+
+
+class _GateRecordingValidator:
+    """A leg with no run wiring at its send site: it reads the bare
+    get_default_gate(), as SQLMap's and CSRF's fallbacks do, and confirms the
+    positive probe / refutes the negative so the case completes."""
+
+    def __init__(self, seen: list):
+        self._seen = seen
+
+    async def validate(self, finding, exchange) -> ValidationResult:
+        from harness.safety_gate import get_default_gate
+        self._seen.append(get_default_gate())
+        status = "confirmed" if len(self._seen) % 2 else "not_confirmed"
+        return ValidationResult("gate_probe", status, finding.vulnerability_class,
+                                confidence=0.9 if status == "confirmed" else 0.0, summary=status)
+
+
+class SelfTestScopedGateTest(_RunCase, unittest.TestCase):
+    """Item 4 (G part 8, slice B): the self-test's scoped gate reaches its legs by
+    argument (each case's own run carries it), not through an ambient gate var."""
+
+    def _case(self, seen):
+        return LegCase(marker="ssti", finding_class="ssti",
+                       validator_factory=lambda: _GateRecordingValidator(seen),
+                       build_tp=_noop_exchange, build_neg=_noop_exchange)
+
+    def test_legs_see_the_scoped_loopback_gate(self):
+        seen: list = []
+        self.assertEqual(run_self_test(cases=[self._case(seen)]), frozenset({"ssti"}))
+        self.assertEqual(len(seen), 2)
+        for gate in seen:
+            self.assertTrue(gate.config.active_enabled)
+            self.assertTrue(gate.config.allow_mutating_replay)
+            self.assertEqual(set(gate.config.allowed_hosts), {"127.0.0.1"})
+
+    def test_control_no_gate_passed_legs_get_the_strict_default(self):
+        seen: list = []
+        leg_self_test._case_outcome(self._case(seen), "http://127.0.0.1:1")
+        self.assertEqual(len(seen), 2)
+        self.assertTrue(all(not gate.config.allow_mutating_replay for gate in seen))

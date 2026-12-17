@@ -1,6 +1,6 @@
 """
 reconcile_benchmark.py -- read-only benchmark reconciliation + config-drift
-manifest (PR-6, BP-3).
+manifest.
 
 The 2026-09-23 five-app benchmark (`reviews/2026-09-23/benchmark/`) is
 committed, historical evidence -- this module never re-runs a model, never

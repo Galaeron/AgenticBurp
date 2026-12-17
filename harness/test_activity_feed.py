@@ -2,6 +2,7 @@
 import unittest
 
 from harness.activity_feed import ActivityFeed
+from harness.testing_fixtures.server_app import make_app, server_of
 
 
 class ActivityFeedTests(unittest.TestCase):
@@ -60,15 +61,15 @@ class ActivityFeedTests(unittest.TestCase):
 
 class ActivityEndpointTests(unittest.TestCase):
     def setUp(self):
-        import harness.server as server_module
+        srv = server_of(make_app())
         from harness import activity_feed
         activity_feed.feed.clear()
         self.af = activity_feed
         from fastapi.testclient import TestClient
         # /activity is a sensitive-read endpoint requiring the effective bearer
         # token even over loopback; attach it like the other server tests.
-        self.client = TestClient(server_module.app, base_url="http://localhost",
-                                 headers={"Authorization": f"Bearer {server_module._mutation_token()}"})
+        self.client = TestClient(srv.app, base_url="http://localhost",
+                                 headers={"Authorization": f"Bearer {srv._mutation_token()}"})
 
     def test_endpoint_snapshot_and_since(self):
         self.af.publish("dispatch", "hello", detail={"agents": ["sqli"]})

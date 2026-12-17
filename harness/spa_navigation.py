@@ -166,7 +166,7 @@ def _budget_spent(budget: Any) -> bool:
     remaining = getattr(budget, "remaining", None)
     try:
         value = remaining() if callable(remaining) else remaining
-    except Exception:
+    except Exception:  # boundary: budget unknown: other crawl bounds still apply
         return False
     return value is not None and value <= 0
 
@@ -258,7 +258,7 @@ async def _try_uploads(adapter, current: str, result: SpaCrawlResult, keys: set,
     view = view_key(current)
     try:
         inputs = await adapter.file_inputs()
-    except Exception as exc:
+    except Exception as exc:  # boundary: error recorded in the result's errors
         result.errors.append(f"file inputs {view}: {describe_error(exc)}")
         return room
     for desc in inputs or ():
@@ -285,7 +285,7 @@ async def _try_uploads(adapter, current: str, result: SpaCrawlResult, keys: set,
         try:
             exchange, reason = await adapter.upload(
                 dict(desc, case_ref=upload_case_ref(scope_key, input_key)))
-        except Exception as exc:
+        except Exception as exc:  # boundary: failure reason is recorded on the upload entry
             exchange, reason = None, f"upload attempt failed: {describe_error(exc)}"
         if exchange is None:
             entry.update(outcome="skipped", reason=reason or "no upload request observed")
@@ -403,7 +403,7 @@ async def crawl_views(adapter: ViewAdapter, start_url: str, *, in_scope, max_vie
         from harness.client_routes import declared_views as declared_of, read_names_of
         try:
             bodies = await adapter.scripts()
-        except Exception as exc:
+        except Exception as exc:  # boundary: error recorded in the result's errors
             result.errors.append(f"scripts {view_key(current)}: {describe_error(exc)}")
             return
         for body in bodies or ():
@@ -439,7 +439,7 @@ async def crawl_views(adapter: ViewAdapter, start_url: str, *, in_scope, max_vie
             result.skip("refused_redirect")
             result.refused.append(f"probe {key}: {exc}")
             return
-        except Exception as exc:
+        except Exception as exc:  # boundary: error recorded in the result's errors
             result.errors.append(f"probe {key}: {describe_error(exc)}")
             return
         stayed = _same_view(adapter.current_url() or target, target)
@@ -448,11 +448,11 @@ async def crawl_views(adapter: ViewAdapter, start_url: str, *, in_scope, max_vie
         if stayed and callable(text_of):
             try:
                 text = (await text_of() or "").lower()
-            except Exception as exc:
+            except Exception as exc:  # boundary: error recorded in the result's errors
                 result.errors.append(f"probe text {key}: {describe_error(exc)}")
         try:
             fired = await adapter.drain()
-        except Exception as exc:
+        except Exception as exc:  # boundary: error recorded in the result's errors
             fired = []
             result.errors.append(f"probe capture {key}: {describe_error(exc)}")
         calls = []
@@ -504,7 +504,7 @@ async def crawl_views(adapter: ViewAdapter, start_url: str, *, in_scope, max_vie
             result.skip("refused_redirect")
             result.refused.append(f"view {view_key(url)}: {exc}")
             continue
-        except Exception as exc:
+        except Exception as exc:  # boundary: error recorded in the result's errors
             result.errors.append(f"view {view_key(url)}: {describe_error(exc)}")
             continue
         current = adapter.current_url() or url
@@ -513,7 +513,7 @@ async def crawl_views(adapter: ViewAdapter, start_url: str, *, in_scope, max_vie
         if baseline_text is None and not declared and declared_room > 0 and callable(text_of):
             try:
                 baseline_text = (await text_of() or "").lower()
-            except Exception as exc:
+            except Exception as exc:  # boundary: error recorded in the result's errors
                 baseline_text = ""
                 result.errors.append(f"text {view_key(url)}: {describe_error(exc)}")
         if declared:
@@ -526,7 +526,7 @@ async def crawl_views(adapter: ViewAdapter, start_url: str, *, in_scope, max_vie
             elif callable(text_of):
                 try:
                     denial = _denial_in_place(await text_of() or "", baseline_text or "")
-                except Exception as exc:
+                except Exception as exc:  # boundary: error recorded in the result's errors
                     denial = ""
                     result.errors.append(f"text {view_key(url)}: {describe_error(exc)}")
                 if denial:
@@ -541,7 +541,7 @@ async def crawl_views(adapter: ViewAdapter, start_url: str, *, in_scope, max_vie
                 linked_views += 1
         try:
             fired = await adapter.drain()
-        except Exception as exc:
+        except Exception as exc:  # boundary: error recorded in the result's errors
             fired = []
             result.errors.append(f"capture {view_key(url)}: {describe_error(exc)}")
         for exchange in fired:
@@ -552,7 +552,7 @@ async def crawl_views(adapter: ViewAdapter, start_url: str, *, in_scope, max_vie
         if depth < max_depth and not guarded:
             try:
                 targets = await adapter.links()
-            except Exception as exc:
+            except Exception as exc:  # boundary: error recorded in the result's errors
                 targets = []
                 result.errors.append(f"links {view_key(url)}: {describe_error(exc)}")
             for raw in targets:

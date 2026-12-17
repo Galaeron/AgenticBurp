@@ -25,6 +25,13 @@ import time
 
 __all__ = ["ACTIVITY", "ModelActivity", "owned_by", "current_owner"]
 
+# context: the owner attributes every model call -- at any depth, from any agent,
+# coordinator or validator, and from tasks the owner starts -- to the background
+# review that made it, while that review shares the same agent and client objects
+# with the run's foreground work at the same time. No object on the call path is
+# the review's own, so an explicit owner would have to be a parameter of every
+# model call in the harness; the reader (OllamaClient._chat) is process-wide
+# bookkeeping that changes no call. Set only by RunQueue's review job (owned_by).
 _OWNER: contextvars.ContextVar[object | None] = contextvars.ContextVar(
     "model_activity_owner", default=None)
 _NOBODY = object()   # "exclude no owner"; None is the foreground's owner

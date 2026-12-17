@@ -114,7 +114,6 @@ def _config(*, runs_max=None, analyze_max=None, driver_execute=True) -> dict:
     with open(_HARNESS / "config.yaml") as f:
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
-    cfg.setdefault("critique", {})["enabled"] = False
     cfg.setdefault("validators", {})["active_enabled"] = False
     for k in ("autonomous_discovery", "github_advisories", "kev_check", "package_registry_checks"):
         cfg.setdefault(k, {})["enabled"] = False
@@ -288,7 +287,7 @@ class RunEngagementRunBoundTests(unittest.TestCase):
     def test_ceiling_falls_back_to_the_standalone_analysis_ceiling(self):
         # ARC-3 ships runs.max_requests; the fallback applies only when it is unset.
         cfg = _config(analyze_max=3)
-        cfg["runs"].pop("max_requests", None)
+        cfg["runs"]["max_requests"] = None  # unset (G2: a dropped key takes config.yaml's value)
         result = self._drive(cfg)
         self.assertEqual(len(self.target.requests), 3)
         self.assertEqual(result["run"]["max_requests"], 3)

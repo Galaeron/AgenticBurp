@@ -1,7 +1,7 @@
 """
-evidence_grade.py -- evidence-supported grading tier adapter (PR-4, BP-1b).
+evidence_grade.py -- evidence-supported grading tier adapter.
 
-Populates ``strict_score.py``'s (PR-3) ``evidence_supported`` metric family
+Populates ``strict_score.py``'s ``evidence_supported`` metric family
 from REAL evidence grading, by adapting
 ``evaluation_integrity/evidence_audit.py``'s ``audit_findings`` (the
 confirmation-claim auditor) into ``strict_score``'s ``EvidenceGradeHook``
@@ -16,25 +16,24 @@ reader). It only:
 
   1. Calls ``audit_findings(findings, proofs, cases, artifacts)`` once per
      run and maps EACH of its per-finding ``support`` diagnostics onto one
-     of FOUR PR-4 tiers (see ``grade_findings`` / the mapping table below).
+     of FOUR evidence tiers (see ``grade_findings`` / the mapping table below).
   2. Folds those four tiers into the two-valued vocabulary
      ``score_evidence_supported`` actually branches on (``"supported"`` vs
-     everything else), so the existing PR-3 hook contract does not need to
-     change shape for PR-4 to plug into it.
+     everything else), so the hook contract keeps its two-valued shape.
   3. Distinguishes "no evidence instrumentation for this run" (the
-     ``evidence_grade_hook`` PR-3 documents as staying ``unavailable`` when
+     ``evidence_grade_hook`` documented as staying ``unavailable`` when
      absent) from "evidence instrumentation ran and genuinely supported
      nothing" (a real 0), which a hook that is merely *always constructed*
      could not do -- see ``build_evidence_grade_hook``.
 
-Tier mapping (``audit_findings`` support level -> PR-4 tier), the exact
+Tier mapping (``audit_findings`` support level -> evidence tier), the exact
 rule ``grade_findings`` implements:
 
   * ``support == "supported"`` (a resolvable, case-matched, executed,
     non-legacy proof whose verdict is ``confirmed`` and whose referenced
     exchange artifacts all resolve with a successful transport outcome --
     the FULL set of checks ``audit_findings`` already performs) is split
-    into the two POSITIVE PR-4 tiers by inspecting the SAME proof object
+    into the two POSITIVE evidence tiers by inspecting the SAME proof object
     ``audit_findings`` already resolved by ``proof_id`` (never re-deriving
     support/verdict/case-matching -- purely a refinement of an
     already-"supported" grade):
@@ -70,17 +69,16 @@ rule ``grade_findings`` implements:
         ambiguous proof or case id, a proof resolving to a DIFFERENT case,
         a non-``confirmed`` verdict, a non-executed or legacy proof, a
         missing invariant/observed result, or a validator-name mismatch.
-        This matches the PR-4 acceptance language verbatim: a bare-true
-        no-proof finding and a wrong-case proof are BOTH described there
-        as "unsupported"/"unverifiable", not as "insufficient".
+        A bare-true no-proof finding and a wrong-case proof are BOTH
+        described as "unsupported"/"unverifiable", not as "insufficient".
   * ``support == "not_claimed"`` (the finding never claimed confirmation)
     or ``"unknown_claim"`` (a ``confirmed`` field present but not a
-    boolean) -- neither is one of PR-4's four named tiers, and there is no
+    boolean) -- neither is one of the four named tiers, and there is no
     claim here to grade "insufficient" (that tier presumes a claim WAS
     made). Both fold conservatively into ``unsupported``: absence of a
     confirmation claim can never be evidence-backed.
 
-``unavailable`` (the PR-3 sentinel, never a fabricated 0) is emitted at the
+``unavailable`` (the sentinel, never a fabricated 0) is emitted at the
 WHOLE-RUN level, not per finding, by ``build_evidence_grade_hook`` --
 see its docstring.
 
@@ -169,7 +167,7 @@ def grade_findings(findings: list[dict[str, Any]], proofs: list[dict[str, Any]],
                    cases: list[dict[str, Any]], artifacts: list[dict[str, Any]],
                    ) -> dict[str, dict[str, Any]]:
     """Run `audit_findings` ONCE and grade each finding into one of the four
-    PR-4 tiers. Returns ``{finding_id: {"tier", "support", "reasons"}}`` --
+    evidence tiers. Returns ``{finding_id: {"tier", "support", "reasons"}}`` --
     every finding present in `findings` gets exactly one entry, keyed by its
     own `finding_id` (as `audit_findings`' diagnostics already are)."""
     audit = audit_findings(findings, proofs, cases, artifacts)
@@ -220,7 +218,7 @@ def build_evidence_grade_hook(
     all (``proofs``, ``cases`` AND ``artifacts`` are all empty) -- callers
     MUST pass that straight through as
     ``strict_score.score(..., evidence_grade_hook=None)``, which is exactly
-    the PR-3 scaffold's existing "no hook" branch: the `evidence_supported`
+    strict_score's "no hook" branch: the `evidence_supported`
     family reports the explicit ``"unavailable"`` sentinel, never a
     fabricated zero. If ANY of `proofs`/`cases`/`artifacts` is non-empty,
     instrumentation IS considered present for this run (even if grading
@@ -295,10 +293,9 @@ def score_with_evidence(manifest, findings: list[dict[str, Any]],
     This is the ONLY function in this module that imports/calls
     `strict_score.score` -- `strict_score.py` itself is never modified;
     wiring happens entirely on this side, which is what keeps
-    `strict_score.py` "a pure scorer" as the task brief asks (it does not
+    `strict_score.py` a pure scorer (it does not
     need to know anything about tiers, audits, or evidence artifact
-    shapes -- only about the two-valued hook contract it already had from
-    PR-3)."""
+    shapes -- only about the two-valued hook contract)."""
     if predictions is None:
         predictions = predictions_from_findings(findings)
     hook, tier_report = build_evidence_grade_hook(findings, proofs, cases, artifacts)

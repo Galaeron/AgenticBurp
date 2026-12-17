@@ -1,4 +1,4 @@
-"""Code review 02, batch RV-F (I10), finding R12: a stored-SSTI plant whose restore the
+"""Code review 02, batch RV-F, finding R12: a stored-SSTI plant whose restore the
 mutation ceiling (or the request budget) cannot afford is refused, and a restore that
 did not happen is never reported as one.
 
@@ -60,9 +60,9 @@ class _CallerBase(unittest.TestCase):
         return orch
 
 
-# ------------------------------------------------------------------ R12
+# ----------------------------------------------------------------
 class StoredSstiRestoreTests(_CallerBase):
-    """R12: the mutation ceiling allows the plant but refuses the restore, while the
+    """The mutation ceiling allows the plant but refuses the restore, while the
     result claimed restoration succeeded."""
 
     PAGE = ORIGIN + "/page"

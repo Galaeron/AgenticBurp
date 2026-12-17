@@ -6,7 +6,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * ARC-4: the live policy one dispatched plan runs under on the Burp plane.
+ * The live policy one dispatched plan runs under on the Burp plane.
  *
  * The harness hands it out per dispatch (POST /test-plans/{id}/dispatch), so
  * the plane follows the same two flags as the Python SafetyGate: GET, HEAD,

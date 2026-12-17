@@ -58,9 +58,9 @@ from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlsplit
 
 import httpx
 
+from .routing import LabelRule
 from .base import Validator, ValidationResult
 from .send_failures import SendFailures
-from harness.safety_gate import get_default_gate
 
 if TYPE_CHECKING:
     from harness.models import Finding, HttpExchange
@@ -75,6 +75,14 @@ _REJECTION_MARKERS = re.compile(
 )
 
 _BURST_SIZE = 12
+
+
+def looks_clean(status_code: int, body: str, original_status: int | None) -> bool:
+    """One burst answer that looks like a clean success: the captured response's
+    status (when known), below 400, no rejection wording. Pure; the Burp plane's
+    posted burst (plane_observations) is judged with it."""
+    return ((original_status is None or status_code == original_status) and status_code < 400
+            and not _REJECTION_MARKERS.search(body or ""))
 
 # Path segments of endpoints that ISSUE a session or token. Logging in (or
 # minting a token) N times concurrently and getting N successes is the designed
@@ -208,7 +216,7 @@ def reader_candidates(exchange, refs, captured=()) -> list[str]:
             method, curl, status, body = _capture(item)
             if status is not None and not 200 <= int(status) < 300:
                 continue
-        except Exception:
+        except Exception:  # boundary: malformed capture is not a burst candidate
             continue
         if method != "GET" or not curl or _origin_key(curl) != _origin_key(url):
             continue
@@ -394,6 +402,8 @@ class RaceConditionValidator(Validator):
     """Validator for check-then-act race conditions via a concurrent request burst."""
 
     name = "race_condition_validator"
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("race_condition", "race condition"))
     finding_classes = {"race_condition", "race condition", "toctou", "time of check to time of use"}
     active = True
 
@@ -459,7 +469,7 @@ class RaceConditionValidator(Validator):
             if exchange.method.upper() == "GET":
                 return ValidationResult(
                     validator=self.get_name(), status="skipped",
-                    finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                    finding_class=finding.vulnerability_class, confidence=0.0,
                     summary="GET requests are (should be) idempotent -- no check-then-act state "
                             "change to race. This validator only tests mutating methods.",
                     evidence="", raw_output="[]",
@@ -468,7 +478,7 @@ class RaceConditionValidator(Validator):
             if is_session_issuing(exchange):
                 return ValidationResult(
                     validator=self.get_name(), status="skipped",
-                    finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                    finding_class=finding.vulnerability_class, confidence=0.0,
                     summary="Not applicable: this endpoint issues a session or token. Repeated "
                             "concurrent logins/token grants are expected to succeed; they are not "
                             "a single-use operation whose limit a race could exceed.",
@@ -482,7 +492,7 @@ class RaceConditionValidator(Validator):
                        if k.lower() not in ("content-length", "host")}
             headers.setdefault("User-Agent", self.user_agent)
 
-            gate = self.run_context.gate if self.run_context is not None else get_default_gate()
+            gate = self.run_context.gate
             gate_decision = gate.authorize_burst(
                 validator_name=self.get_name(), method=exchange.method, url=exchange.url,
                 requested_burst_size=self.burst_size, body=exchange.request_body,
@@ -490,7 +500,7 @@ class RaceConditionValidator(Validator):
             if not gate_decision.allowed:
                 return ValidationResult(
                     validator=self.get_name(), status="blocked",
-                    finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                    finding_class=finding.vulnerability_class, confidence=0.0,
                     summary=f"Blocked by safety gate: {gate_decision.reason}",
                     evidence="", raw_output="[]",
                 )
@@ -498,9 +508,7 @@ class RaceConditionValidator(Validator):
             # Read the named object back before the burst; when a reader exists, one
             # copy of the authorized allowance is kept for the sequential repeat
             # (the control), so the leg never sends more than the gate allowed.
-            readback = None
-            if self.run_context is not None:
-                readback = await self._open_readback(exchange, headers)
+            readback = await self._open_readback(exchange, headers)
             burst_copies = effective_burst_size
             if readback is not None and effective_burst_size >= 3:
                 burst_copies = effective_burst_size - 1
@@ -519,55 +527,36 @@ class RaceConditionValidator(Validator):
             # genuinely in flight together. effective_burst_size, not
             # self.burst_size: the gate may have clamped it down to the
             # operator's or the hard ceiling.
-            body_bytes = exchange.request_body.encode() if exchange.request_body else None
-            if self.run_context is not None:
-                from types import SimpleNamespace
-                from harness.run_context import TypedRequest
-                from .transport import bind_session
-                executor = self.run_context.executor()
+            # Refactor item 4: only through the run (Validator's no-run guard).
+            from types import SimpleNamespace
+            from harness.run_context import TypedRequest
+            from .transport import bind_session
+            executor = self.run_context.executor()
 
-                def prepare_one():
-                    failures.attempted += 1
-                    try:
-                        session_ref, request_headers = bind_session(self.run_context, headers)
-                        typed = TypedRequest(exchange.method, exchange.url,
-                                             headers=request_headers,
-                                             body=exchange.request_body or None)
-                    except Exception as e:
-                        failures.exception(label, e)
-                        log.debug(f"Burst request preparation failed: {e}")
+            def prepare_one():
+                failures.attempted += 1
+                try:
+                    session_ref, request_headers = bind_session(self.run_context, headers)
+                    typed = TypedRequest(exchange.method, exchange.url,
+                                         headers=request_headers,
+                                         body=exchange.request_body or None)
+                except Exception as e:  # boundary: logged at debug
+                    failures.exception(label, e)
+                    log.debug(f"Burst request preparation failed: {e}")
+                    return None
+
+                async def send():
+                    result = await executor.execute(
+                        typed, capability=self.get_name(), session_ref=session_ref)
+                    if not result.ok:
+                        failures.outcome(label, result)
                         return None
+                    return SimpleNamespace(status_code=result.status, text=result.body,
+                                           headers=result.headers)
+                return send
 
-                    async def send():
-                        result = await executor.execute(
-                            typed, capability=self.get_name(), session_ref=session_ref)
-                        if not result.ok:
-                            failures.outcome(label, result)
-                            return None
-                        return SimpleNamespace(status_code=result.status, text=result.body,
-                                               headers=result.headers)
-                    return send
-
-                sends = [prepare_one() for _ in range(burst_copies)]
-                raw_responses, dispatch = await self._fire_together(sends, on_error=send_failed)
-            else:
-                # One shared client sized for the whole burst instead of a
-                # fresh client (and connection pool) per copy.
-                limit = max(1, effective_burst_size)
-                async with httpx.AsyncClient(
-                    timeout=self.timeout, follow_redirects=False, max_redirects=self.max_redirects,
-                    limits=httpx.Limits(max_connections=limit, max_keepalive_connections=limit),
-                ) as client:
-                    def prepare_fallback():
-                        failures.attempted += 1
-
-                        async def send():
-                            return await client.request(
-                                exchange.method, exchange.url,
-                                headers=headers, content=body_bytes)
-                        return send
-                    sends = [prepare_fallback() for _ in range(burst_copies)]
-                    raw_responses, dispatch = await self._fire_together(sends, on_error=send_failed)
+            sends = [prepare_one() for _ in range(burst_copies)]
+            raw_responses, dispatch = await self._fire_together(sends, on_error=send_failed)
             responses = [r for r in raw_responses if r is not None]
             dispatch_note = self._dispatch_note(dispatch)
 
@@ -576,7 +565,7 @@ class RaceConditionValidator(Validator):
                     return failures.result(self.get_name(), finding.vulnerability_class, "Race burst")
                 return ValidationResult(
                     validator=self.get_name(), status="error",
-                    finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                    finding_class=finding.vulnerability_class, confidence=0.0,
                     summary=f"Only {len(responses)}/{burst_copies} burst requests completed -- "
                             "too few to draw a conclusion, target may be rate-limiting the burst itself",
                     evidence=dispatch_note, raw_output="[]",
@@ -587,13 +576,7 @@ class RaceConditionValidator(Validator):
             status_counts: dict[int, int] = {}
             for r in responses:
                 status_counts[r.status_code] = status_counts.get(r.status_code, 0) + 1
-                body = r.text or ""
-                looks_clean = (
-                    (original_status is None or r.status_code == original_status)
-                    and r.status_code < 400
-                    and not _REJECTION_MARKERS.search(body)
-                )
-                if looks_clean:
+                if looks_clean(r.status_code, r.text or "", original_status):
                     clean_successes += 1
 
             # Repeated success is only a LEAD: many operations are legitimately
@@ -640,7 +623,6 @@ class RaceConditionValidator(Validator):
                 status="not_confirmed",
                 finding_class=finding.vulnerability_class,
                 confidence=0.3 if repeated else 0.2,
-                confirmed=False,
                 summary=(f"Lead, not confirmed ("
                          f"{'state read-back not decisive' if readback_note else 'no state read-back'}"
                          f"): {detail}" if repeated else detail),
@@ -657,11 +639,11 @@ class RaceConditionValidator(Validator):
                                  "dispatch": dispatch}
                                | ({"readback": readback.where} if readback is not None else {})),
             )
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"Race condition validation error: {e}")
             return ValidationResult(
                 validator=self.get_name(), status="error",
-                finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                finding_class=finding.vulnerability_class, confidence=0.0,
                 summary=f"Race condition validation failed: {e}", evidence="", raw_output=str(e),
             )
 
@@ -681,7 +663,7 @@ class RaceConditionValidator(Validator):
         try:
             session_ref, bound = bind_session(self.run_context, headers)
             executor = self.run_context.executor()
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             log.debug(f"Read-back preparation failed: {e}")
             return None
         read_headers = {k: v for k, v in bound.items() if k.lower() not in ("content-type", "accept")}
@@ -691,7 +673,7 @@ class RaceConditionValidator(Validator):
             try:
                 result = await executor.execute(TypedRequest("GET", url, headers=read_headers),
                                                 capability=self.get_name(), session_ref=session_ref)
-            except Exception as e:
+            except Exception as e:  # boundary: logged at debug
                 log.debug(f"Read-back GET failed: {e}")
                 return None, None
             if not getattr(result, "ok", False) or not 200 <= (result.status or 0) < 300:
@@ -749,7 +731,7 @@ class RaceConditionValidator(Validator):
         if n == 1:
             return ValidationResult(
                 validator=self.get_name(), status="not_confirmed",
-                finding_class=finding.vulnerability_class, confidence=0.2, confirmed=False,
+                finding_class=finding.vulnerability_class, confidence=0.2,
                 summary=(f"{clean} of {completed} concurrent copies looked successful, but the object "
                          f"read back from {where} recorded the effect once ({change}): no more "
                          f"effects than a single request makes, so no limit was exceeded."),
@@ -764,7 +746,7 @@ class RaceConditionValidator(Validator):
                 TypedRequest(exchange.method, exchange.url, headers=bound,
                              body=exchange.request_body or None),
                 capability=self.get_name(), session_ref=session_ref)
-        except Exception as e:
+        except Exception as e:  # boundary: returns the failure in the summary; not a negative
             return (f"the object recorded the effect {n} times ({change}), but the sequential "
                     f"repeat failed ({e.__class__.__name__})")
         status = getattr(control, "status", None) or 0
@@ -800,7 +782,6 @@ class RaceConditionValidator(Validator):
         result = ValidationResult(
             validator=self.get_name(), status="confirmed",
             finding_class=finding.vulnerability_class, confidence=0.9 if dups else 0.8,
-            confirmed=True,
             summary=(f"Race condition confirmed by state read-back: {clean} of {completed} concurrent "
                      f"copies looked successful and the object read back from {where} recorded the "
                      f"effect {n} times ({change}), while one sequential repeat afterwards {how}. "
@@ -850,7 +831,7 @@ class RaceConditionValidator(Validator):
             starts[i] = clock()
             try:
                 return await send()
-            except Exception as e:
+            except Exception as e:  # boundary: logged at debug
                 if on_error is not None:
                     on_error(e)
                 log.debug(f"Burst request failed: {e}")
@@ -920,7 +901,7 @@ class RaceConditionValidator(Validator):
             return ValidationResult(
                 validator=self.get_name(), status="skipped",
                 finding_class=finding.vulnerability_class, confidence=0.0,
-                confirmed=False, summary="No email field was present in the request.",
+                summary="No email field was present in the request.",
                 evidence="", raw_output="[]")
 
         gate = self.run_context.gate
@@ -931,7 +912,6 @@ class RaceConditionValidator(Validator):
             return ValidationResult(
                 validator=self.get_name(), status="blocked",
                 finding_class=finding.vulnerability_class, confidence=0.0,
-                confirmed=False,
                 summary=f"Blocked by safety gate: {decision.reason}",
                 evidence="", raw_output="[]")
 
@@ -964,7 +944,7 @@ class RaceConditionValidator(Validator):
             label = SendFailures.label(request.method, request.url)
             try:
                 result = await executor.execute(request, **kwargs)
-            except Exception as e:
+            except Exception as e:  # boundary: error recorded in failures; answer ok=False
                 failures.exception(label, e)
                 from types import SimpleNamespace
                 return SimpleNamespace(ok=False, body="")
@@ -1051,7 +1031,6 @@ class RaceConditionValidator(Validator):
                     return ValidationResult(
                         validator=self.get_name(), status="confirmed",
                         finding_class=finding.vulnerability_class, confidence=0.95,
-                        confirmed=True,
                         summary=("Concurrent email changes crossed their validation state: "
                                  "a link delivered to the controlled mailbox changed the "
                                  "authenticated account to the independently declared target address."),
@@ -1067,7 +1046,6 @@ class RaceConditionValidator(Validator):
         return ValidationResult(
             validator=self.get_name(), status="not_confirmed",
             finding_class=finding.vulnerability_class, confidence=0.1,
-            confirmed=False,
             summary=("Bounded concurrent email changes did not produce a controlled-mailbox "
                      "confirmation whose account readback contained the target address."),
             evidence=(f"Tried {sent_pairs} request pair(s); no target-address readback."

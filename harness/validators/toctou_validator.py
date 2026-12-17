@@ -40,7 +40,7 @@ import httpx
 
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import get_default_gate
+from .routing import LabelRule
 from .base import Validator, ValidationResult
 # reuse the sequence leg's authority-field machinery so routing/detection agree
 from .sequence_validator import _PRIV_FIELDS, _AUTHORITY_RE, _walk, _is_priv, _present_privileged
@@ -76,6 +76,10 @@ def _unanswered(result) -> str:
 
 class ToctouValidator(Validator):
     name = "toctou"
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(
+        phrases=("toctou", "time-of-check", "time of check", "check-then-act", "check then act"),
+        together=(("privilege", "race"), ("race", "escalat")))
     finding_classes = {"toctou", "time-of-check", "time of check", "toctou_privilege_escalation",
                        "time-of-check to time-of-use", "time of check to time of use",
                        "privilege escalation race", "race privilege escalation",
@@ -106,30 +110,22 @@ class ToctouValidator(Validator):
 
     def _not_confirmed(self, why: str) -> ValidationResult:
         return ValidationResult(self.name, "not_confirmed", "toctou", confidence=0.2,
-                                confirmed=False, summary=why)
+                                summary=why)
 
     async def _get_json(self, url, headers):
-        if self.run_context is not None:
-            from harness.run_context import TypedRequest
-            from .transport import bind_session
-            session_ref, request_headers = bind_session(self.run_context, headers)
-            result = await self.run_context.executor().execute(
-                TypedRequest("GET", url, headers=request_headers),
-                capability=self.name, session_ref=session_ref)
-            if not result.ok:
-                raise _NoResponse(_unanswered(result), refused=not result.executed)
-            try:
-                return result.status, json.loads(result.body or "")
-            except (ValueError, TypeError):
-                return result.status, None
-        await global_throttle.acquire()
-        async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=False,
-                                     verify=False) as client:
-            resp = await client.request("GET", url, headers=headers or None)
+        # Refactor item 4: only through the run (Validator's no-run guard).
+        from harness.run_context import TypedRequest
+        from .transport import bind_session
+        session_ref, request_headers = bind_session(self.run_context, headers)
+        result = await self.run_context.executor().execute(
+            TypedRequest("GET", url, headers=request_headers),
+            capability=self.name, session_ref=session_ref)
+        if not result.ok:
+            raise _NoResponse(_unanswered(result), refused=not result.executed)
         try:
-            return resp.status_code, json.loads(resp.text or "")
+            return result.status, json.loads(result.body or "")
         except (ValueError, TypeError):
-            return resp.status_code, None
+            return result.status, None
 
     def _escalation_candidates(self, baseline: dict, base_body: dict) -> dict:
         """Privileged fields to attempt to set via the racing write: the canonical
@@ -162,7 +158,7 @@ class ToctouValidator(Validator):
         except _NoResponse as e:
             if e.refused:
                 return ValidationResult(
-                    self.name, "blocked", "toctou", confidence=0.0, confirmed=False,
+                    self.name, "blocked", "toctou", confidence=0.0,
                     summary=f"TOCTOU check incomplete: the baseline read was {e}; "
                             f"not a negative result")
             return self._skip(f"baseline read failed: {e}")
@@ -190,7 +186,7 @@ class ToctouValidator(Validator):
             content = urlencode(merged)
 
         # 2. authorise + fire the concurrent burst.
-        gate = self.run_context.gate if self.run_context is not None else get_default_gate()
+        gate = self.run_context.gate
         decision = gate.authorize_burst(
             validator_name=self.name, method=method, url=exchange.url,
             requested_burst_size=self.burst_size, body=content)
@@ -209,26 +205,21 @@ class ToctouValidator(Validator):
 
         async def fire_one(i):
             try:
-                if self.run_context is not None:
-                    from types import SimpleNamespace
-                    from harness.run_context import TypedRequest
-                    from .transport import bind_session
-                    session_ref, request_headers = bind_session(self.run_context, headers)
-                    result = await self.run_context.executor().execute(
-                        TypedRequest(method, exchange.url, headers=request_headers, body=content),
-                        capability=self.name, session_ref=session_ref)
-                    if not result.ok:
-                        (unanswered if result.executed else refusals).append(
-                            f"{method} #{i}: {_unanswered(result)}")
-                        return None
-                    return SimpleNamespace(status_code=result.status, text=result.body,
-                                           headers=result.headers)
-                await global_throttle.acquire()
-                async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=False,
-                                             verify=False) as client:
-                    return await client.request(method, exchange.url, headers=headers,
-                                                content=content.encode())
-            except Exception as e:
+                # Refactor item 4: only through the run (Validator's no-run guard).
+                from types import SimpleNamespace
+                from harness.run_context import TypedRequest
+                from .transport import bind_session
+                session_ref, request_headers = bind_session(self.run_context, headers)
+                result = await self.run_context.executor().execute(
+                    TypedRequest(method, exchange.url, headers=request_headers, body=content),
+                    capability=self.name, session_ref=session_ref)
+                if not result.ok:
+                    (unanswered if result.executed else refusals).append(
+                        f"{method} #{i}: {_unanswered(result)}")
+                    return None
+                return SimpleNamespace(status_code=result.status, text=result.body,
+                                       headers=result.headers)
+            except Exception as e:  # boundary: error recorded in `unanswered`
                 unanswered.append(f"{method} #{i}: {e.__class__.__name__}")
                 return None
 
@@ -246,7 +237,7 @@ class ToctouValidator(Validator):
         if not answered:
             return ValidationResult(
                 self.name, "blocked" if not unanswered else "inconclusive", "toctou",
-                confidence=0.0, confirmed=False,
+                confidence=0.0,
                 summary=f"TOCTOU check incomplete: {len(failed)} of {n} burst send(s) got no "
                         f"response ({'; '.join(failed[:3])}); not a negative result")
 
@@ -256,7 +247,7 @@ class ToctouValidator(Validator):
         except (_NoResponse, httpx.HTTPError) as e:
             why = str(e) if isinstance(e, _NoResponse) else e.__class__.__name__
             return ValidationResult(
-                self.name, "inconclusive", "toctou", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "toctou", confidence=0.0,
                 summary=f"TOCTOU check incomplete: the verify read got no response ({why}), so a "
                         f"flip under the {n}-way burst could not be read back; not a negative result")
         if not isinstance(after, dict):
@@ -267,7 +258,7 @@ class ToctouValidator(Validator):
 
         if flipped and clean >= 2:
             return ValidationResult(
-                self.name, "confirmed", "toctou", confidence=0.85, confirmed=True,
+                self.name, "confirmed", "toctou", confidence=0.85,
                 summary=f"TOCTOU privilege escalation: field(s) {flipped} became privileged under a "
                         f"{n}-way concurrent burst ({clean} clean successes), confirmed by an "
                         f"independent re-read.",
@@ -278,7 +269,7 @@ class ToctouValidator(Validator):
                          f"check-then-write atomicity failure on a privilege boundary.")
         if failed:
             return ValidationResult(
-                self.name, "inconclusive", "toctou", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "toctou", confidence=0.0,
                 summary=f"TOCTOU check incomplete: {len(failed)} of {n} burst send(s) got no "
                         f"response ({'; '.join(failed[:3])}); not a negative result",
                 evidence=f"{clean} of {answered} answered send(s) succeeded cleanly; authority "

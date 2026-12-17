@@ -32,27 +32,18 @@ def _findings():
                 evidence="e", suggested_test="t", basis="derived")]
 
 
-def _run(url, *, critique=None):
+def _run(url):
     manager = MagicMock()
     findings = _findings()
     manager.run_multiple_agents = AsyncMock(
         return_value=[AgentReport(agent="crypto", model="m", findings=findings)])
     pipeline = AnalysisPipeline(manager, effort_budget=None, store=None, ollama_client=MagicMock(),
-                                config={"critique": {"enabled": False}})
+                                config={})
     exchange = HttpExchange(url=url, method="POST", request_headers={}, request_body="u=a&p=b",
                             response_status=200, response_headers={}, response_body="ok")
-    with patch.object(AnalysisPipeline, "_critique", critique) if critique else _noop():
-        reports, *_ = asyncio.run(pipeline.run_full_analysis(exchange, ["crypto"], "", 4000))
+    reports = asyncio.run(pipeline.run_full_analysis(exchange, ["crypto"], "", 4000))
     apply_confirmation_suppression(reports, [])
     return reports[0].findings
-
-
-class _noop:
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *a):
-        return False
 
 
 class LocalCleartextEnvironmentTests(unittest.TestCase):
@@ -82,15 +73,6 @@ class LocalCleartextEnvironmentTests(unittest.TestCase):
                     self.assertNotEqual(f.review_verdict, ENVIRONMENT_VERDICT)
                     self.assertEqual(f.severity, "medium")
                     self.assertEqual(finding_lifecycle_state(f), STATE_SUSPECTED)
-
-    def test_critique_survival_does_not_overwrite_the_classification(self):
-        async def survived(self, exchange, reports):
-            for r in reports:
-                for f in r.findings:
-                    f.review_verdict = "survived"
-            return StageOutcome(name="critique", status="completed"), 5, 0
-        transport = _run("http://127.0.0.1:3000/login", critique=survived)[:4]
-        self.assertTrue(all(f.review_verdict == ENVIRONMENT_VERDICT for f in transport))
 
     def test_host_predicate(self):
         self.assertEqual(local_plain_http_host("http://127.8.0.1/"), "127.8.0.1")

@@ -44,7 +44,7 @@ def _get(url: str, headers=None) -> HttpExchange:
 
 def _confirmed(name: str, cls: str):
     async def validate(self, finding, exchange):
-        return ValidationResult(name, "confirmed", cls, confidence=0.9, confirmed=True,
+        return ValidationResult(name, "confirmed", cls, confidence=0.9,
                                 summary=f"{name} confirmed")
     return validate
 
@@ -103,36 +103,6 @@ class OwnClassBindingTests(_StoreCase):
         # pre-validation critique; the unproven one keeps its demotion.
         self.assertEqual(idor.review_verdict, "validator-confirmed")
         self.assertEqual(xss.review_verdict, "downgraded")
-
-
-class CritiqueAnnotatesProvenTests(unittest.IsolatedAsyncioTestCase):
-    """Defect 2 at the critique stage: annotate a proven finding, never demote it."""
-
-    async def test_critique_cannot_demote_or_reject_a_proven_finding(self):
-        from harness.analysis_pipeline import AnalysisPipeline
-        from harness.effort import BudgetMode, EffortBudget
-        client = MagicMock()
-        result = MagicMock()
-        result.data = {"reviews": [
-            {"index": 0, "verdict": "rejected", "note": "looks benign", "adjusted_confidence": 0.1},
-            {"index": 1, "verdict": "downgraded", "note": "weak", "adjusted_confidence": 0.2}]}
-        client.chat_json_metered = AsyncMock(return_value=result)
-        pipeline = AnalysisPipeline(MagicMock(), EffortBudget(BudgetMode.HARD), MagicMock(),
-                                    {"critique": {"enabled": True, "confidence_threshold": 0.5},
-                                     "coordinator": {"model": "m"}}, ollama_client=client)
-        proven = _finding("jwt", confidence=0.95, confirmed=True, proof_id="p1",
-                          case_id="c1", confirmed_by_leg="jwt_forge",
-                          verdict="validator-confirmed")
-        unproven = _finding("Cross-Site Scripting (XSS)", confidence=0.9)
-        report = AgentReport(agent="jwt", model="m", findings=[proven, unproven])
-        await pipeline._critique(HttpExchange(url="http://shop.invalid/x", method="GET"), [report])
-        self.assertIn(proven, report.findings)
-        self.assertEqual(proven.review_verdict, "validator-confirmed")
-        self.assertEqual(proven.confidence, 0.95)
-        self.assertIn("looks benign", proven.review_note or "")
-        # Negative control: an unproven finding is still demoted by review.
-        self.assertEqual(unproven.review_verdict, "downgraded")
-        self.assertEqual(unproven.confidence, 0.2)
 
 
 class StoredProofBindingTests(_StoreCase):

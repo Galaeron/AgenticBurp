@@ -45,6 +45,16 @@ class NightlyPrecisionPlumbingTest(unittest.TestCase):
         TPs but script the model to return nothing -- if the pipeline ever
         fabricated a finding with no model output, fp would be > 0 here."""
         import asyncio
+        import os
+
+        from harness import cache
+        from harness.testing_fixtures.fake_store import temp_store
+        # main() gives the corpus its own store and cache; calling _run_corpus()
+        # directly must too, or it uses whatever store path an earlier test left.
+        db_path = temp_store(self)
+        orig_cache = cache._cache
+        self.addCleanup(setattr, cache, "_cache", orig_cache)
+        cache.init_cache(db_path=os.path.join(db_path.parent, "cache.db"))
         labeled = asyncio.run(nightly_precision._run_corpus())
         self.assertEqual(labeled["TN-sqli-1"], [])
         self.assertEqual(labeled["TN-idor-1"], [])

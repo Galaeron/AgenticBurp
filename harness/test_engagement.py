@@ -4,6 +4,7 @@ import unittest
 from harness import engagement
 from harness.engagement import EngagementState, SurfaceEndpoint, normalize_path, template_from_exchange
 from harness.models import HttpExchange
+from harness.testing_fixtures.server_app import make_app, server_of
 
 
 class NormalizeTests(unittest.TestCase):
@@ -272,9 +273,9 @@ class StoreAndEndpointTests(unittest.TestCase):
         self.assertIsNone(self.store.load_engagement("nope.test"))
 
     def test_engagement_endpoint(self):
-        import harness.server as server_module
+        srv = server_of(make_app())
         from fastapi.testclient import TestClient
-        client = TestClient(server_module.app, base_url="http://localhost")
+        client = TestClient(srv.app, base_url="http://localhost")
         st = EngagementState(host="shop.test")
         st.ingest_role_crawl({"endpoints": [
             {"method": "GET", "path": "/rest/admin", "by_role": {"anonymous": 200},
@@ -282,7 +283,7 @@ class StoreAndEndpointTests(unittest.TestCase):
         self.store.save_engagement("shop.test", st.to_dict())
         self.assertEqual(client.get("/engagement/shop.test").status_code, 401)
         resp = client.get("/engagement/shop.test", headers={
-            "Authorization": f"Bearer {server_module._mutation_token()}"})
+            "Authorization": f"Bearer {srv._mutation_token()}"})
         self.assertEqual(resp.status_code, 200)
         body = resp.json()
         self.assertTrue(body["worklist"])
@@ -290,7 +291,7 @@ class StoreAndEndpointTests(unittest.TestCase):
 
 
 class MergeStateTests(unittest.TestCase):
-    """R19: derived-identity discoveries must be merged into the primary state."""
+    """derived-identity discoveries must be merged into the primary state."""
 
     def test_merge_adds_new_endpoints_findings_identities(self):
         primary = EngagementState(host="t")
@@ -316,12 +317,12 @@ class MergeStateTests(unittest.TestCase):
         derived._ep("GET", "/api/x").add_finding(
             {"vulnerability_class": "idor", "confirmed": False, "severity": "high", "confidence": 0.99})
         primary.merge_from(derived)
-        # the confirmed proof survives an unconfirmed higher-confidence merge (R07)
+        # the confirmed proof survives an unconfirmed higher-confidence merge
         self.assertTrue(primary.endpoints["GET /api/x"].findings[0]["confirmed"])
 
 
 class RequestTemplateTests(unittest.TestCase):
-    """R05: capture and preserve the real request shape so replay isn't fabricated."""
+    """Capture and preserve the real request shape so replay isn't fabricated."""
 
     def test_record_template_captures_shape(self):
         st = EngagementState(host="t")

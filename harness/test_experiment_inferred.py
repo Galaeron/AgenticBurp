@@ -30,6 +30,7 @@ from harness.engagement import EngagementState
 from harness.run_context import RunContext
 from harness.self_ownership import SelfOwnership
 from harness.test_experiment_cycle import _GATE, _CycleCase, _note_expectation
+from harness.config_model import refresh_settings
 
 
 def _asm() -> ApplicationSemanticModel:
@@ -50,6 +51,7 @@ class InferredExpectationTests(_CycleCase):
         engagement = orch.config.setdefault("engagement", {})
         engagement["experiments"] = {"enabled": True, "max_runs": 4, "planner": False}
         engagement["access_expectations"] = list(expectations)
+        refresh_settings(orch)  # the mixins read the typed settings
         asm, state = _asm(), EngagementState(host="127.0.0.1")
         out = SimpleNamespace(app=app, state=state)
 

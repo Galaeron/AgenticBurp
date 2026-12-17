@@ -5,7 +5,8 @@ import burp.api.montoya.internal.MontoyaObjectFactory;
 import burp.api.montoya.internal.ObjectFactoryLocator;
 import com.harness.llm.FakeMontoya.Reply;
 import com.harness.llm.FakeMontoya.Run;
-import com.harness.llm.logic.JwtForgeryLogic;
+import com.harness.llm.logic.XssPayloads;
+import com.harness.llm.logic.JwtProbes;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -19,11 +20,17 @@ import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import static com.harness.llm.FakeMontoya.csrfChangeShown;
+import static com.harness.llm.FakeMontoya.csrfObs;
 import static com.harness.llm.FakeMontoya.execute;
+import static com.harness.llm.FakeMontoya.maChange;
 import static com.harness.llm.FakeMontoya.headerOf;
 import static com.harness.llm.FakeMontoya.headers;
+import static com.harness.llm.FakeMontoya.jwtObservation;
 import static com.harness.llm.FakeMontoya.paramOf;
 import static com.harness.llm.FakeMontoya.request;
+import static com.harness.llm.FakeMontoya.xssProbe;
+import static com.harness.llm.FakeMontoya.xssRawReflected;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -32,7 +39,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The four residuals RV-J recorded (batch RV-N, items N1-N4), driven through
+ * Four executor soundness cases (N1-N4), driven through
  * the public ValidationExecutor.execute() path like ValidationExecutorSoundnessTest.
  * Each item has the reproduction (what the tip got wrong), a positive control
  * (the check still confirms a real case) and negative controls.
@@ -100,8 +107,8 @@ final class ValidationExecutorResidualsTest {
             return profileServer(name, ValidationExecutorResidualsTest::hasSession, Reply.of(403, "login required")).apply(r);
         };
         Run run = execute("csrf_validation", profileUpdate(Map.of()), Reply.of(200, "{\"saved\":true}"), server);
-        assertFalse(run.confirmed(), "200 error page: " + run.status() + " " + run.submission().summary);
-        assertEquals("supported", run.status(), "still a lead: token-less request answered 2xx; sent " + describe(run));
+        assertFalse(csrfChangeShown(run), "200 error page: " + describe(run));
+        assertEquals(200, csrfObs(run).forged_status, "still a lead: token-less request answered 2xx; sent " + describe(run));
         assertEquals("Alice", name.get(), "nothing was stored");
     }
 
@@ -122,9 +129,10 @@ final class ValidationExecutorResidualsTest {
             return profileServer(name, ValidationExecutorResidualsTest::hasSession, Reply.of(403, "login required")).apply(r);
         };
         Run run = execute("csrf_validation", profileUpdate(Map.of()), Reply.of(200, "{\"saved\":true}"), server);
-        assertFalse(run.confirmed(), "flashed input: " + run.status() + " " + run.submission().summary);
-        assertTrue(run.submission().evidence.contains("again status=200 (marker absent)"),
-                "the second read is what tells flash from storage: " + run.submission().evidence);
+        assertFalse(csrfChangeShown(run), "flashed input: " + describe(run));
+        var rb = csrfObs(run).read_back;
+        assertTrue(rb.after_has_marker && rb.again_status == 200 && !rb.again_has_marker,
+                "the second read is what tells flash from storage: " + describe(run));
     }
 
     @Test
@@ -135,8 +143,9 @@ final class ValidationExecutorResidualsTest {
                         Map.of("item", "42", "qty", "2", "csrf_token", "real")),
                 Reply.of(200, "{\"ok\":true}"),
                 r -> hasSession(r) ? Reply.of(200, "{\"ok\":true}") : Reply.of(403, "login required"));
-        assertFalse(run.confirmed(), "no read-back: " + run.status() + " " + run.submission().summary);
-        assertEquals("supported", run.status());
+        assertNull(csrfObs(run).read_back, "no field can carry a marker: " + describe(run));
+        assertEquals(200, csrfObs(run).forged_status);
+        assertEquals(403, csrfObs(run).anonymous_status);
     }
 
     @Test
@@ -145,7 +154,8 @@ final class ValidationExecutorResidualsTest {
         AtomicReference<String> name = new AtomicReference<>("Alice");
         Run run = execute("csrf_validation", profileUpdate(Map.of()), Reply.of(200, "{\"saved\":true}"),
                 profileServer(name, ValidationExecutorResidualsTest::hasSession, Reply.of(403, "login required")));
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary + " | " + run.submission().evidence);
+        assertTrue(csrfChangeShown(run), describe(run));
+        assertNull(run.submission(), "no Java verdict is submitted");
         assertEquals("GET /profile; POST /profile/update; GET /profile; GET /profile; POST /profile/update; ", describe(run),
                 "read before, forged write, two reads after, then the no-cookie control");
         HttpRequest forged = posts(run).get(0);
@@ -164,8 +174,8 @@ final class ValidationExecutorResidualsTest {
             return profileServer(name, x -> true, Reply.of(403, "")).apply(r);
         };
         Run run = execute("csrf_validation", profileUpdate(Map.of()), Reply.of(200, "{\"saved\":true}"), server);
-        assertFalse(run.confirmed(), "public action: " + run.status() + " " + run.submission().summary);
-        assertEquals("rejected", run.status());
+        assertFalse(csrfChangeShown(run), "public action: " + describe(run));
+        assertEquals(200, csrfObs(run).anonymous_status, "the action works without the cookie");
         assertTrue(run.sent().stream().anyMatch(r -> r.method().equals("POST") && headerOf(r, "Cookie") == null),
                 "the no-cookie control was sent; sent " + describe(run));
     }
@@ -179,11 +189,11 @@ final class ValidationExecutorResidualsTest {
         Predicate<HttpRequest> needsHeaderAndCookie = r -> hasSession(r) && "secret".equals(headerOf(r, "X-Auth-Token"));
         Run run = execute("csrf_validation", profileUpdate(Map.of("X-Auth-Token", "secret")),
                 Reply.of(200, "{\"saved\":true}"), profileServer(name, needsHeaderAndCookie, Reply.of(401, "unauthorized")));
-        assertFalse(run.confirmed(), "custom-header credential: " + run.status() + " " + run.submission().summary);
+        assertFalse(csrfChangeShown(run), "custom-header credential: " + describe(run));
         HttpRequest forged = posts(run).get(0);
         assertNull(headerOf(forged, "X-Auth-Token"), "forged request drops the custom credential header");
         assertEquals("session=synthetic", headerOf(forged, "Cookie"), "forged request keeps the ambient cookie");
-        assertTrue(run.submission().evidence.contains("x-auth-token"), "the stripped carrier is recorded: " + run.submission().evidence);
+        assertTrue(csrfObs(run).removed_headers.contains("x-auth-token"), "the stripped carrier is recorded: " + csrfObs(run).removed_headers);
         assertEquals("Alice", name.get(), "the cross-site request changed nothing");
     }
 
@@ -194,13 +204,13 @@ final class ValidationExecutorResidualsTest {
         Predicate<HttpRequest> paramTokenChecked = r -> hasSession(r) && "real".equals(paramOf(r, "csrf_token"));
         Run run = execute("csrf_validation", profileUpdate(Map.of("X-CSRF-Token", "real")),
                 Reply.of(200, "{\"saved\":true}"), profileServer(name, paramTokenChecked, Reply.of(403, "bad token")));
-        assertFalse(run.confirmed(), "form token enforced: " + run.status() + " " + run.submission().summary);
+        assertFalse(csrfChangeShown(run), "form token enforced: " + describe(run));
         HttpRequest forged = posts(run).get(0);
         assertNull(headerOf(forged, "X-CSRF-Token"), "header token removed");
         assertNotEquals("real", paramOf(forged, "csrf_token"), "form token invalidated too");
-        assertTrue(run.submission().evidence.contains("header X-CSRF-Token")
-                && run.submission().evidence.contains("url parameter csrf_token"),
-                "both carriers are recorded: " + run.submission().evidence);
+        assertTrue(csrfObs(run).token_carriers.contains("header X-CSRF-Token")
+                && csrfObs(run).token_carriers.contains("url parameter csrf_token"),
+                "both carriers are recorded: " + csrfObs(run).token_carriers);
     }
 
     @Test
@@ -210,13 +220,13 @@ final class ValidationExecutorResidualsTest {
         Run run = execute("csrf_validation", profileUpdate(Map.of("X-CSRF-Token", "real", "X-Requested-With", "XMLHttpRequest")),
                 Reply.of(200, "{\"saved\":true}"),
                 profileServer(name, ValidationExecutorResidualsTest::hasSession, Reply.of(403, "login required")));
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary + " | " + run.submission().evidence);
+        assertTrue(csrfChangeShown(run), describe(run));
         HttpRequest forged = posts(run).get(0);
         assertNull(headerOf(forged, "X-Requested-With"), "a script-set header is not sent cross-site");
-        // RV-Q item Q1: this asserted the captured same-origin Referer was kept,
-        // which a cross-site page cannot send; the browser sets its own.
+        // A cross-site page cannot send the captured same-origin Referer; the
+        // browser sets its own.
         assertNull(headerOf(forged, "Referer"), "a cross-site form sent with rel=noreferrer carries no Referer");
-        assertEquals("https://" + com.harness.llm.logic.CsrfLogic.CROSS_SITE_PAGE_HOST, headerOf(forged, "Origin"),
+        assertEquals("https://" + com.harness.llm.logic.CsrfForgery.CROSS_SITE_PAGE_HOST, headerOf(forged, "Origin"),
                 "the browser sets the foreign page's Origin");
     }
 
@@ -239,13 +249,16 @@ final class ValidationExecutorResidualsTest {
                 Reply.of(200, ACCOUNT),
                 r -> headerOf(r, "Authorization") != null && "valid".equals(cookieValue(r, "session"))
                         ? Reply.of(200, ACCOUNT) : Reply.of(401, "unauthorized"));
-        assertFalse(run.confirmed(), "cookie-authenticated: " + run.status() + " " + run.submission().summary);
+        var o = jwtObservation(run);
         for (HttpRequest r : run.sent()) assertNull(headerOf(r, "Cookie"), "no probe carries the session cookie");
-        assertTrue(run.submission().evidence.contains("token carrier=header Authorization"), run.submission().evidence);
-        // The original token alone is refused too, so the refusals are not about the token.
-        assertEquals("inconclusive", run.status(), run.submission().summary);
+        assertEquals("header Authorization", o.carrier);
+        assertEquals(java.util.List.of("authorization", "cookie"), o.removed_headers);
+        // The original token alone is refused too, so the refusals are not about the token
+        // (verdict inconclusive, the harness's: JWT_SCENARIOS "needs the session").
+        assertEquals(401, o.token_alone_status);
+        assertTrue(o.kept_cookie_names.isEmpty(), "a session cookie is never kept");
         assertTrue(run.sent().stream().anyMatch(r -> ("Bearer " + JWT).equals(headerOf(r, "Authorization"))),
-                "the original token alone was sent; " + run.submission().evidence);
+                "the original token alone was sent; " + describe(run));
     }
 
     @Test
@@ -255,8 +268,9 @@ final class ValidationExecutorResidualsTest {
                 request("GET", "/account", "", headers("Cookie", "theme=dark; token=" + JWT)),
                 Reply.of(200, ACCOUNT),
                 r -> JWT.equals(cookieValue(r, "token")) ? Reply.of(200, ACCOUNT) : Reply.of(401, "unauthorized"));
-        assertFalse(run.confirmed(), run.status() + " " + run.submission().summary);
-        assertEquals("rejected", run.status(), run.submission().summary);
+        var o = jwtObservation(run);
+        assertEquals(200, o.token_alone_status, "verdict rejected, the harness's: JWT_SCENARIOS \"verified\"");
+        assertEquals(401, o.garbled.status_code);
         assertTrue(run.sent().stream().anyMatch(r -> ("token=" + JWT).equals(headerOf(r, "Cookie"))),
                 "the original token alone was sent; sent " + describe(run));
     }
@@ -267,14 +281,16 @@ final class ValidationExecutorResidualsTest {
         Run run = execute("jwt_validation",
                 request("GET", "/account", "", headers("Cookie", "theme=dark; token=" + JWT)),
                 Reply.of(200, ACCOUNT),
-                r -> JwtForgeryLogic.looksLikeJwt(cookieValue(r, "token")) ? Reply.of(200, ACCOUNT) : Reply.of(401, "unauthorized"));
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary);
+                r -> JwtProbes.looksLikeJwt(cookieValue(r, "token")) ? Reply.of(200, ACCOUNT) : Reply.of(401, "unauthorized"));
+        var o = jwtObservation(run);
+        assertEquals(200, o.alg_none.status_code, "verdict confirmed, the harness's: JWT_SCENARIOS \"token gated\"");
+        assertEquals(401, o.no_token.status_code);
         HttpRequest forged = run.sent().get(0);
         assertNotNull(cookieValue(forged, "token"), "the forged token goes back in its cookie");
         assertNotEquals(JWT, cookieValue(forged, "token"));
         assertNull(cookieValue(forged, "theme"), "no other cookie rides along");
         assertTrue(run.sent().stream().anyMatch(r -> headerOf(r, "Cookie") == null), "a no-token control was sent");
-        assertTrue(run.submission().evidence.contains("token carrier=cookie token"), run.submission().evidence);
+        assertEquals("cookie token", o.carrier);
     }
 
     @Test
@@ -284,8 +300,8 @@ final class ValidationExecutorResidualsTest {
                 request("GET", "/account", "", headers("Cookie", "token=" + JWT)),
                 Reply.of(200, ACCOUNT),
                 r -> JWT.equals(cookieValue(r, "token")) ? Reply.of(200, ACCOUNT) : Reply.of(401, "unauthorized"));
-        assertFalse(run.confirmed(), run.status() + " " + run.submission().summary);
-        assertEquals("rejected", run.status());
+        var o = jwtObservation(run);
+        assertEquals(200, o.token_alone_status, "verdict rejected, the harness's: JWT_SCENARIOS \"verified\"");
         assertTrue(run.sent().stream().noneMatch(r -> JWT.equals(cookieValue(r, "token"))),
                 "the token alone is the captured request, so it is not resent; sent " + describe(run));
     }
@@ -296,7 +312,7 @@ final class ValidationExecutorResidualsTest {
         Run run = execute("jwt_validation",
                 request("GET", "/account", "", headers("Cookie", "host=www.shop.example")),
                 Reply.of(200, ACCOUNT), r -> Reply.of(200, ACCOUNT));
-        assertEquals("invalid", run.status(), run.submission().summary);
+        assertEquals("", jwtObservation(run).carrier, "no carrier: the harness judges it invalid");
         assertEquals(0, run.sent().size(), "nothing to forge, nothing sent");
     }
 
@@ -306,9 +322,11 @@ final class ValidationExecutorResidualsTest {
         Run run = execute("jwt_validation",
                 request("GET", "/account", "", headers("X-Access-Token", JWT, "Cookie", "theme=dark")),
                 Reply.of(200, ACCOUNT),
-                r -> JwtForgeryLogic.looksLikeJwt(headerOf(r, "X-Access-Token")) ? Reply.of(200, ACCOUNT) : Reply.of(401, "unauthorized"));
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary);
-        assertTrue(run.submission().evidence.contains("token carrier=header X-Access-Token"), run.submission().evidence);
+                r -> JwtProbes.looksLikeJwt(headerOf(r, "X-Access-Token")) ? Reply.of(200, ACCOUNT) : Reply.of(401, "unauthorized"));
+        var o = jwtObservation(run);
+        assertEquals("header X-Access-Token", o.carrier);
+        assertEquals(200, o.alg_none.status_code, "verdict confirmed, the harness's: JWT_SCENARIOS \"token gated\"");
+        assertEquals(401, o.no_token.status_code);
     }
 
     // ------------------------------------------------------------------ N3
@@ -350,7 +368,7 @@ final class ValidationExecutorResidualsTest {
         Map<String, String> roles = new java.util.concurrent.ConcurrentHashMap<>(Map.of("43", "user"));
         Run run = execute("api_security_validation", createUser(),
                 new Reply(201, "{\"id\":43,\"name\":\"sample\"}", Map.of("Location", "/users/43")), usersServer(roles, true));
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary + " | " + run.submission().evidence);
+        assertTrue(maChange(run), describe(run));
         assertEquals("GET /users/43; POST /users; GET /users/44; ", describe(run),
                 "read the captured object, write, read the created object");
     }
@@ -361,7 +379,7 @@ final class ValidationExecutorResidualsTest {
         Map<String, String> roles = new java.util.concurrent.ConcurrentHashMap<>(Map.of("43", "user"));
         Run run = execute("api_security_validation", createUser(),
                 new Reply(201, "{\"id\":43,\"name\":\"sample\"}", Map.of("Location", "/users/43")), usersServer(roles, false));
-        assertFalse(run.confirmed(), "allowlisted: " + run.status() + " " + run.submission().summary);
+        assertFalse(maChange(run), "allowlisted: " + describe(run));
         assertEquals("user", roles.get("44"));
     }
 
@@ -371,7 +389,7 @@ final class ValidationExecutorResidualsTest {
         Map<String, String> roles = new java.util.concurrent.ConcurrentHashMap<>(Map.of("43", "admin"));
         Run run = execute("api_security_validation", createUser(),
                 new Reply(201, "{\"id\":43,\"name\":\"sample\"}", Map.of("Location", "/users/43")), usersServer(roles, true));
-        assertFalse(run.confirmed(), "already admin: " + run.status() + " " + run.submission().summary);
+        assertFalse(maChange(run), "already admin: " + describe(run));
     }
 
     @Test
@@ -381,7 +399,7 @@ final class ValidationExecutorResidualsTest {
         Run run = execute("api_security_validation", createUser(),
                 new Reply(201, "{\"name\":\"sample\"}", Map.of("Location", "https://other.example/users/43")),
                 usersServer(roles, true));
-        assertFalse(run.confirmed(), "cross-origin: " + run.status() + " " + run.submission().summary);
+        assertFalse(maChange(run), "cross-origin: " + describe(run));
         assertTrue(run.sent().stream().noneMatch(r -> r.path().equals("/users/43")), "sent " + describe(run));
     }
 
@@ -411,6 +429,15 @@ final class ValidationExecutorResidualsTest {
         return r -> Reply.of(200, "<html><body>" + before + encodeNoApostrophe(paramOf(r, "q")) + after + "</body></html>");
     }
 
+    /** The JS-string probe came back raw (the page leaves ' unescaped); the tag breakout came back encoded. */
+    private static void assertJsStringProbeReflected(Run run) {
+        var js = xssProbe(run, XssPayloads.TEMPLATES.get(1));
+        assertTrue(js.canary_in_body && xssRawReflected(js), js.body);
+        var tag = xssProbe(run, XssPayloads.TEMPLATES.get(0));
+        assertTrue(tag.canary_in_body, tag.body);
+        assertFalse(xssRawReflected(tag), "the page encodes \" < >: " + tag.body);
+    }
+
     private static Run xss(String before, String after) throws Exception {
         return execute("reflection_context_validation",
                 request("GET", "/search", "", Map.of(), Map.of("q", "ordinary")),
@@ -421,43 +448,47 @@ final class ValidationExecutorResidualsTest {
     @DisplayName("N4 repro (recall): the quote closes a string in an event-handler attribute -> confirmed")
     void xssEventHandlerStringIsConfirmed() throws Exception {
         Run run = xss("<button onclick=\"track('", "')\">Go</button>");
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary);
-        assertTrue(run.submission().summary.contains("JS_SINGLE_QUOTED_STRING"), run.submission().summary);
+        // Verdict (confirmed) is the harness's: test_plane_observations XSS_SCENARIOS "event handler string".
+        assertJsStringProbeReflected(run);
     }
 
     @Test
     @DisplayName("N4 repro (recall): the quote closes a string in a javascript: URL -> confirmed")
     void xssJavascriptUrlStringIsConfirmed() throws Exception {
         Run run = xss("<a href=\"javascript:go('", "')\">Go</a>");
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary);
+        // Verdict (confirmed) is the harness's: test_plane_observations XSS_SCENARIOS "javascript url string".
+        assertJsStringProbeReflected(run);
     }
 
     @Test
     @DisplayName("N4 control: the same reflection in a text node is inert")
     void xssTextNodeIsNotConfirmed() throws Exception {
         Run run = xss("<p>Results for ", "</p>");
-        assertFalse(run.confirmed(), run.status() + " " + run.submission().summary);
-        assertEquals("supported", run.status());
+        // Verdict (supported) is the harness's: test_plane_observations XSS_SCENARIOS "text node".
+        assertJsStringProbeReflected(run);
     }
 
     @Test
     @DisplayName("N4 control: the same reflection in an ordinary attribute value is inert")
     void xssPlainAttributeIsNotConfirmed() throws Exception {
         Run run = xss("<input name=\"q\" value=\"", "\">");
-        assertFalse(run.confirmed(), run.status() + " " + run.submission().summary);
+        // Verdict (supported) is the harness's: test_plane_observations XSS_SCENARIOS "plain attribute".
+        assertJsStringProbeReflected(run);
     }
 
     @Test
     @DisplayName("N4 control: a single-quoted handler the quote only closes is not a string breakout")
     void xssSingleQuotedHandlerIsNotConfirmed() throws Exception {
         Run run = xss("<button onclick='track(\"", "\")'>Go</button>");
-        assertFalse(run.confirmed(), run.status() + " " + run.submission().summary);
+        // Verdict (supported) is the harness's: test_plane_observations XSS_SCENARIOS "single-quoted handler".
+        assertJsStringProbeReflected(run);
     }
 
     @Test
     @DisplayName("N4 control: a link that is not a javascript: URL is inert")
     void xssOrdinaryLinkIsNotConfirmed() throws Exception {
         Run run = xss("<a href=\"/go?q='", "'\">Go</a>");
-        assertFalse(run.confirmed(), run.status() + " " + run.submission().summary);
+        // Verdict (supported) is the harness's: test_plane_observations XSS_SCENARIOS "ordinary link".
+        assertJsStringProbeReflected(run);
     }
 }

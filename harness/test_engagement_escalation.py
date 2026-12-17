@@ -6,13 +6,14 @@ from unittest.mock import patch
 from harness import global_throttle
 from harness import task_graph
 from harness.engagement import EngagementState
+from harness.testing_fixtures.server_app import make_app, server_of
 
 
 class _Resp:
     def __init__(self, status, text=""):
         self.status_code = status
         self.text = text
-        # W-16: the credential probe now sends via run_context.TargetTransport, which
+        # The credential probe now sends via run_context.TargetTransport, which
         # inspects response headers (redirect handling), so the mock must carry them.
         self.headers = {}
 
@@ -31,8 +32,8 @@ class _FakeCrawlResult:
 class AutoEscalateGuardTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        import harness.server as server_module
-        cls.orch = server_module.orchestrator
+        srv = server_of(make_app())
+        cls.orch = srv.orchestrator
 
     def setUp(self):
         global_throttle.configure(0)
@@ -46,8 +47,8 @@ class AutoEscalateGuardTests(unittest.TestCase):
                 crawl_spy.append(True)
             return _FakeCrawlResult()
 
-        async def fake_request(self, method, url, headers=None, **kw):  # W-16: transport uses .request
-            # FR-6: _credential_grants_access now sends credentialed + anonymous +
+        async def fake_request(self, method, url, headers=None, **kw):  # Transport uses .request
+            # _credential_grants_access now sends credentialed + anonymous +
             # invalid-token probes and requires a differential, so the mock must
             # distinguish the genuine, uncorrupted credential from everything else
             # (no credential at all, or the FR-6-corrupted invalid-token control).

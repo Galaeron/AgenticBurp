@@ -7,13 +7,16 @@ import subprocess
 import sys
 import time
 import unittest
+import uuid
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from harness import store
+from harness import run_manifest, store
 from harness.job_status import JobStatusStore
+from harness.server_routes_investigate import InvestigateRequest
 from harness.test_pairing_contract import PairingCallerTests
+from harness.testing_fixtures.server_app import endpoint, set_section
 
 
 class DurableJobCallerTests(unittest.TestCase):
@@ -24,11 +27,11 @@ class DurableJobCallerTests(unittest.TestCase):
         self.server = self.fixture.server
         self.server.orchestrator.allowed_hosts = ['captured.example']
         self.server.orchestrator.config = self.server.config
-        # ARC-1: /investigate is an active-traffic route, so admission needs the master
+        # /investigate is an active-traffic route, so admission needs the master
         # switch; the stubbed investigation and the I/O guards below keep the jobs inert.
         self.server.orchestrator.validator_registry = SimpleNamespace(active_enabled=True)
         self.server.orchestrator.agent_manager.agents = {}
-        self.server.config['runs'] = {'output_dir': self.fixture.tmp.name}
+        set_section(self.server, 'runs', {'output_dir': self.fixture.tmp.name})
         self.client = self.fixture.client
         self.client.headers.update(self.fixture.auth)
         self.client.__enter__()
@@ -38,7 +41,7 @@ class DurableJobCallerTests(unittest.TestCase):
             guard = patch(target, side_effect=AssertionError('no target or provider I/O'))
             guard.start()
             self.addCleanup(guard.stop)
-        git = patch.object(self.server._run_manifest, '_git_state', return_value=(None, None))
+        git = patch.object(run_manifest, '_git_state', return_value=(None, None))
         git.start()
         self.addCleanup(git.stop)
         self.calls = 0
@@ -54,14 +57,20 @@ class DurableJobCallerTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         return response.json()['job_id']
 
+    # Deadline, not a step count: a job finishes through thread hops (off-loop store reads),
+    # so under a loaded test process it can take longer than half a second.
+    POLL_SECONDS = 15.0
+
     def poll(self, job_id, expected):
-        for _ in range(50):
+        deadline = time.monotonic() + self.POLL_SECONDS
+        while True:
             reply = self.client.get(f'/engagement/captured.example/investigate/{job_id}')
             self.assertEqual(reply.status_code, 200, reply.text)
             if reply.json()['status'] == expected:
                 return reply.json()
+            if time.monotonic() >= deadline:
+                self.fail(f'job did not reach {expected}: {reply.text}')
             time.sleep(0.01)
-        self.fail(f'job did not reach {expected}: {reply.text}')
 
     def test_export_retains_child_execution_without_parent_completion(self):
         from harness.coverage_model import CoverageMatrix, CaseKey, NO_PARAMETER_CASE, CellStatus
@@ -155,7 +164,7 @@ class DurableJobCallerTests(unittest.TestCase):
         completed = self.poll(job_id, 'done')
         artifact = Path(completed['manifest_path'])
         original = artifact.read_bytes()
-        with patch.object(self.server._uuid, 'uuid4', return_value=SimpleNamespace(hex=job_id)):
+        with patch.object(uuid, 'uuid4', return_value=SimpleNamespace(hex=job_id)):
             denied = self.client.post('/engagement/captured.example/investigate',
                                      json={'base_url': 'https://captured.example/ordinary'})
         self.assertEqual(denied.status_code, 503)
@@ -231,7 +240,7 @@ finally: fixture.doCleanups()
         self.assertEqual(self.client.get(ref).status_code, 503)
 
     def test_manifest_initialization_failure_releases_admission_without_work(self):
-        with patch.object(self.server._run_manifest.RunManifest, 'start', side_effect=OSError('synthetic')):
+        with patch.object(run_manifest.RunManifest, 'start', side_effect=OSError('synthetic')):
             denied = self.client.post('/engagement/captured.example/investigate',
                                      json={'base_url': 'https://captured.example/ordinary'})
         self.assertEqual(denied.status_code, 503)
@@ -245,8 +254,8 @@ finally: fixture.doCleanups()
 
     def test_manifest_terminal_failure_is_visible_without_task_exception_detail(self):
         async def caller():
-            started = await self.server.engagement_investigate('captured.example',
-                self.server.InvestigateRequest(base_url='https://captured.example'),
+            started = await endpoint(self.server.app, 'engagement_investigate')('captured.example',
+                InvestigateRequest(base_url='https://captured.example'),
                 authorization=self.fixture.auth['Authorization'])
             job_id = started['job_id']
             task = self.server._INVESTIGATE_JOBS[job_id]['task']
@@ -255,7 +264,7 @@ finally: fixture.doCleanups()
             self.assertEqual(job['status'], 'done')
             self.assertIn('manifest persistence failed', job['delivery_error'])
             self.assertNotIn('ARBITRARY_MANIFEST_SECRET_SENTINEL', json.dumps(job))
-        with patch.object(self.server._run_manifest.RunManifest, 'finish',
+        with patch.object(run_manifest.RunManifest, 'finish',
                           side_effect=OSError('ARBITRARY_MANIFEST_SECRET_SENTINEL')):
             asyncio.run(caller())
         self.assertEqual(self.calls, 1)
@@ -348,13 +357,13 @@ started_at=time.time(),manifest_path=sys.argv[2],result=None))
             store.persist_findings(HttpExchange(url='https://captured.example/partial', method='GET'),
                 'synthetic', [Finding(vulnerability_class='information_disclosure', severity='info',
                     confidence=0.7, summary='PARTIAL_CAPTURE', evidence='ordinary',
-                    suggested_test='Review captured metadata', basis='derived')])
+                    suggested_test='Review captured metadata', basis='derived')],
+                run_id=kwargs['run_context'].run_id)  # the job's run, named (review item 4: no ambient run)
             await asyncio.Event().wait()
         self.server.orchestrator.investigate_engagement = waiting
         job_id = self.start()
-        for _ in range(50):
-            if store.all_host_findings('https://captured.example/'):
-                break
+        deadline = time.monotonic() + self.POLL_SECONDS
+        while not store.all_host_findings('https://captured.example/') and time.monotonic() < deadline:
             time.sleep(0.01)
         reply = self.client.post(f'/engagement/captured.example/investigate/{job_id}/cancel')
         self.assertEqual(reply.status_code, 200)
@@ -463,12 +472,12 @@ started_at=time.time(),manifest_path=sys.argv[2],result=None))
 
     def test_cancel_before_coroutine_first_step_is_terminal(self):
         async def caller():
-            started = await self.server.engagement_investigate('captured.example',
-                self.server.InvestigateRequest(base_url='https://captured.example'),
+            started = await endpoint(self.server.app, 'engagement_investigate')('captured.example',
+                InvestigateRequest(base_url='https://captured.example'),
                 authorization=self.fixture.auth['Authorization'])
             job_id = started['job_id']
             task = self.server._INVESTIGATE_JOBS[job_id]['task']
-            await self.server.engagement_investigate_cancel('captured.example', job_id,
+            await endpoint(self.server.app, 'engagement_investigate_cancel')('captured.example', job_id,
                 authorization=self.fixture.auth['Authorization'])
             try:
                 await task

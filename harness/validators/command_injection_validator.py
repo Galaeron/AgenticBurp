@@ -25,7 +25,8 @@ import httpx
 import harness.collaborator as _collab
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
+from .routing import LabelRule
 from .base import SentAnswer, Validator, ValidationResult, artifact_id_of
 from .injection_targets import (param_targets, mutate, replay_headers, select_targets,
                                 coverage_note, tested_inputs)
@@ -58,6 +59,25 @@ _INBAND = (";whoami;printf {a}%s {b}", "|whoami;printf {a}%s {b}",
 _INBAND_CONTROL = {_INBAND[0]: "{a}%s {b}", _INBAND[1]: "{a}%s {b}", _INBAND[2]: "{a}^{b}"}
 
 
+def judge_sleep_timing(baseline_ms: int, short_ms: int, long_ms: int,
+                       short_seconds: int, long_seconds: int) -> str:
+    """One differential sleep probe (the Burp plane's timing check, ported from
+    CommandInjectionTimingLogic), pure. The same injected sleep asked for
+    `short_seconds` and `long_seconds`: "timing" when both responses are slower
+    than the baseline by at least 40% of their requested sleep AND the long-minus-
+    short delta is 0.5x-2.5x the requested difference (ordinary jitter does not
+    scale with a number in the payload); "slow" when only both are slower;
+    else "rejected". Timing is weaker evidence than a callback or an in-band
+    marker, so the plane records it as evidence, never as a confirmation."""
+    expected_delta = (long_seconds - short_seconds) * 1000
+    both_slower = (short_ms > baseline_ms + short_seconds * 1000 * 0.4
+                   and long_ms > baseline_ms + long_seconds * 1000 * 0.4)
+    tracks = expected_delta * 0.5 <= long_ms - short_ms <= expected_delta * 2.5
+    if both_slower and tracks:
+        return "timing"
+    return "slow" if both_slower else "rejected"
+
+
 async def _wait_for_any(collab, tokens: list[str], timeout: float) -> str | None:
     """The first of `tokens` the listener saw a callback for, after ONE wait of at
     most `timeout` seconds. A listener without `wait_for_any` is polled token by
@@ -78,6 +98,10 @@ async def _wait_for_any(collab, tokens: list[str], timeout: float) -> str | None
 
 class CommandInjectionValidator(Validator):
     name = "command_injection"
+    polling_excluded = True
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("command",), exact=frozenset({
+        "rce", "remote code execution", "code injection", "shell injection"}))
     finding_classes = {"command_injection", "command injection", "os command injection",
                        "rce", "remote code execution", "code injection", "shell injection"}
     active = True
@@ -109,11 +133,8 @@ class CommandInjectionValidator(Validator):
         collab = self.collab() if self.oob_callbacks_enabled else None
         method = (exchange.method or "GET").upper()
         headers = replay_headers(exchange)
-        session_ref = None
-        request_headers = headers
-        if self.run_context is not None:
-            from .transport import bind_session
-            session_ref, request_headers = bind_session(self.run_context, headers)
+        from .transport import bind_session
+        session_ref, request_headers = bind_session(self.run_context, headers)
 
         # Every send that got no response, as ("blocked" | "error", description):
         # a check that never reached the target is not a negative (RV-L rule).
@@ -127,35 +148,22 @@ class CommandInjectionValidator(Validator):
             so the out-of-band wait still runs) or "failed" (a standalone one)."""
             nonlocal sends
             sends += 1
-            if self.run_context is not None:
-                from harness.run_context import TypedRequest
-                outcome = await self.run_context.executor().execute(
-                    TypedRequest(method, url, headers=request_headers, body=body or None),
-                    capability=self.name, session_ref=session_ref,
-                    case_ref=finding.finding_id or "", max_redirects=0)
-                if not outcome.executed:
-                    unsent.append(("blocked", f"{label}: refused ({outcome.outcome}"
-                                   + (f": {outcome.error})" if outcome.error else ")")))
-                    return "refused", ""
-                if outcome.outcome == "error":
-                    failure = (getattr(outcome.artifact, "transport_outcome", "")
-                               .partition(":")[2] or outcome.error or "transport error")
-                    unsent.append(("error", f"{label}: {failure}"))
-                    return "error", ""
-                return SentAnswer(("ok", outcome.body or ""), outcome.artifact_id)
-            try:
-                await global_throttle.acquire()
-                async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
-                                            follow_redirects=False, verify=False) as client:
-                    resp = await client.request(method, url, headers=headers or None,
-                                                content=body or None)
-            except SafetyGateBlocked as e:
-                unsent.append(("blocked", f"{label}: refused ({e.decision.reason})"))
+            # Refactor item 4: only through the run (Validator's no-run guard).
+            from harness.run_context import TypedRequest
+            outcome = await self.run_context.executor().execute(
+                TypedRequest(method, url, headers=request_headers, body=body or None),
+                capability=self.name, session_ref=session_ref,
+                case_ref=finding.finding_id or "", max_redirects=0)
+            if not outcome.executed:
+                unsent.append(("blocked", f"{label}: refused ({outcome.outcome}"
+                               + (f": {outcome.error})" if outcome.error else ")")))
                 return "refused", ""
-            except httpx.HTTPError as e:
-                unsent.append(("error", f"{label}: {e.__class__.__name__}"))
-                return "failed", ""
-            return SentAnswer(("ok", resp.text), artifact_id_of(resp))
+            if outcome.outcome == "error":
+                failure = (getattr(outcome.artifact, "transport_outcome", "")
+                           .partition(":")[2] or outcome.error or "transport error")
+                unsent.append(("error", f"{label}: {failure}"))
+                return "error", ""
+            return SentAnswer(("ok", outcome.body or ""), outcome.artifact_id)
 
         async def proof_exchanges(loc: str, param: str, attack, marker_a: str, marker_b: str,
                                   control=None) -> dict:
@@ -181,7 +189,7 @@ class CommandInjectionValidator(Validator):
             failed = "; ".join(w for _, w in unsent[:4])
             return ValidationResult(
                 self.name, "blocked" if refused and not answered else "inconclusive",
-                "command_injection", confidence=0.0, confirmed=False,
+                "command_injection", confidence=0.0,
                 summary=f"Command-injection check incomplete: {len(unsent)} of {sends} send(s) got "
                         f"no response ({failed}); not a negative result",
                 evidence=f"Tried {len(targets)} parameter(s); {answered} answered send(s) showed no "
@@ -214,7 +222,6 @@ class CommandInjectionValidator(Validator):
                     proof = await proof_exchanges(loc, param, sent, marker_a, marker_b, control)
                     return ValidationResult(
                         self.name, "confirmed", "command_injection", confidence=0.95,
-                        confirmed=True,
                         summary=f"OS command injection confirmed: the {loc} parameter {param!r} "
                                 "executed a shell command.",
                         evidence=f"Injected `{tmpl.format(a='<nonce-a>', b='<nonce-b>')}` "
@@ -238,7 +245,6 @@ class CommandInjectionValidator(Validator):
                 return incomplete()
             return ValidationResult(
                 self.name, "inconclusive", "command_injection", confidence=0.0,
-                confirmed=False,
                 summary="Command-injection check incomplete: no in-band marker and the callback "
                         "listener is unreachable; not a negative result",
                 evidence=f"Tried {len(targets)} parameter(s) across {len(_INBAND)} "
@@ -278,7 +284,7 @@ class CommandInjectionValidator(Validator):
             nonce = secrets.token_hex(6)
             proof = await proof_exchanges(loc, param, sent, f"HV{nonce[:6]}", nonce[6:])
             return ValidationResult(
-                self.name, "confirmed", "command_injection", confidence=0.95, confirmed=True,
+                self.name, "confirmed", "command_injection", confidence=0.95,
                 summary=f"OS command injection confirmed: a shell payload placed in the {loc} "
                         f"parameter {param!r} executed on the server.",
                 evidence=f"Injected a metacharacter-prefixed fetch (`{tmpl.format(u='<collaborator>')}`) "
@@ -291,7 +297,7 @@ class CommandInjectionValidator(Validator):
         if unavailable is not None:
             return unavailable
         return ValidationResult(
-            self.name, "not_confirmed", "command_injection", confidence=0.0, confirmed=False,
+            self.name, "not_confirmed", "command_injection", confidence=0.0,
             summary="No out-of-band callback observed -- parameters do not appear to reach a shell",
             evidence=f"Tried {len(targets)} parameter(s) x {len(_TEMPLATES)} shell payloads; "
                      f"no collaborator hit within the window. Waited once for {len(probes)} "

@@ -29,14 +29,14 @@ class _ReportMixin:
         'not tested + why' audit is complete (I5). A leg-backed check on an
         endpoint the worklist DID investigate, but for which no execution was
         recorded, is skipped with an honest "attempt not tracked" reason -- it is
-        NEVER inferred as tested (R01). Everything else is either "endpoint not
+        NEVER inferred as tested. Everything else is either "endpoint not
         reached" or "needs agent/manual review"."""
         investigated_keys = investigated_keys or set()
         n = 0
         for (ident, ep_key, check_id), cell in list(self.matrix.cells().items()):
             if cell.status != CellStatus.PENDING:
                 continue
-            # A cell whose detail lives in child cases (T05) is left to aggregate
+            # A cell whose detail lives in child cases is left to aggregate
             # from them; the honest per-case reasons are in `cases_not_tested`.
             if self.matrix.has_cases(ident, ep_key, check_id):
                 continue
@@ -189,7 +189,7 @@ class _ReportMixin:
             if conclusive:
                 reason = "conclusive"
             elif credit is not None:
-                # R11-10: not this identity's gap and not its send (see credit_caller_independent).
+                # Not this identity's gap and not its send (see credit_caller_independent).
                 reason = credit["outcome"]
             elif disposition and not ready:
                 code = disposition.get("reason_code", "prerequisite_unmet")
@@ -263,7 +263,7 @@ class _ReportMixin:
     def report(self, *, compact: bool = True) -> dict:
         self.credit_caller_independent()
         s = self.matrix.summary()
-        # R11-10: a credited cell is listed under credited_by_identity, not as a gap.
+        # A credited cell is listed under credited_by_identity, not as a gap.
         s["not_tested"] = [row for row in self.matrix.not_tested()
                            if (row["identity"], row["endpoint"], row["check"]) not in self.credited]
         s["credited_by_identity"] = self.credited_summary()
@@ -279,12 +279,12 @@ class _ReportMixin:
                     reasons[row["reason"]] = reasons.get(row["reason"], 0) + 1
             s["not_tested"] = [row for row in s["not_tested"] if row["status"] != na_value]
             s["not_tested_not_applicable"] = aggregated
-        # T05: the case-granular "not tested + why" (pending/budget-skipped/blocked
+        # The case-granular "not tested + why" (pending/budget-skipped/blocked
         # child cases). Empty when no case layer was populated -- fully additive.
         s["cases_not_tested"] = [row for row in self.matrix.cases_not_tested()
                                  if (row["identity"], row["endpoint"], row["check"])
                                  not in self.credited]
-        # R01/R07: the auditable executed-vs-inferred breakdown, additive
+        # The auditable executed-vs-inferred breakdown, additive
         # alongside the matrix's own (coarser) summary -- coverage_summary.py's
         # real production consumer, reached by every live investigate_engagement
         # run through build_coverage/build_coverage_driven/build_coverage_cases_driven.
@@ -310,7 +310,7 @@ class _ReportMixin:
             return
         try:
             self.on_checkpoint(self.checkpoint())
-        except Exception as e:
+        except Exception as e:  # boundary: logged
             _ct.log.warning("coverage checkpoint callback failed: %s", e)
 
 

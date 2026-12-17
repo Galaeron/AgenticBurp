@@ -1,4 +1,4 @@
-"""I11: classify requirement-coverage gaps against validators and tracked tests.
+"""Classify requirement-coverage gaps against validators and tracked tests.
 
 Run from the repository root: python testing/classify_coverage_gaps.py
 Name-based heuristic; see docs/COVERAGE_GAP_CLASSIFICATION_2026-10-17.md.

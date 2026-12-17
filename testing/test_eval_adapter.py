@@ -1,5 +1,5 @@
 """
-Caller-level + negative-control tests for testing/eval_adapter.py (PR-5, BP-2).
+Caller-level + negative-control tests for testing/eval_adapter.py.
 
 Discovered both via `python -m unittest discover -s testing -p test_*.py`
 (harness.suite's smoke/full tiers) and directly via
@@ -150,7 +150,6 @@ def _build_config() -> dict:
     with open(_HARNESS_DIR / "config.yaml") as f:
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
-    cfg.setdefault("critique", {})["enabled"] = False
     for k in ("autonomous_discovery", "github_advisories", "kev_check", "package_registry_checks"):
         cfg.setdefault(k, {})["enabled"] = False
     return cfg
@@ -238,7 +237,7 @@ class BuildEvalArtifactCallerLevelTests(unittest.TestCase):
         self.assertEqual(overall["fp"], 0, artifact["metrics"])
         self.assertEqual(overall["recall"], 1.0)
 
-        # ScoreProvenance, reused verbatim from harness.score_provenance.
+        # ScoreProvenance, reused verbatim from evaluation.score_provenance.
         prov = artifact["provenance"]
         self.assertEqual(prov["git_revision"], "deadbeef")
         self.assertEqual(prov["run_id"], "run-1")
@@ -588,7 +587,7 @@ class RescoreSavedRunTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# R41: a rescore carries the SOURCE run's completion status; it never promotes
+# A rescore carries the SOURCE run's completion status; it never promotes
 # an incomplete capture to complete. Synthetic saved runs only.
 # ---------------------------------------------------------------------------
 
@@ -612,7 +611,7 @@ def _source_provenance(**over):
 
 
 class RescorePreservesCompletionTests(unittest.TestCase):
-    """R41. `rescore_saved_run` used to pass complete=True unconditionally."""
+    """`rescore_saved_run` used to pass complete=True unconditionally."""
 
     def _rescore(self, provenance):
         manifest = _manifest([_record("ex-0", expected=("idor",))])
@@ -651,7 +650,7 @@ class RescorePreservesCompletionTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# R43: one case record per case identity, every proof attempt retained. The
+# One case record per case identity, every proof attempt retained. The
 # adapter used to emit one (identical) case record per proof attempt, which the
 # evidence auditor then rejected as an ambiguous duplicate case id.
 # ---------------------------------------------------------------------------

@@ -37,6 +37,7 @@ from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
+from .routing import LabelRule
 from .base import Validator, ValidationResult
 from harness.client_routes import PAGE, ROUTE, SEGMENT, fragment_route
 from . import route_candidates
@@ -98,6 +99,8 @@ def _unmatched_signal(obs) -> tuple[str, str]:
 
 class BrowserXssValidator(Validator):
     name = "browser_xss"
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("xss", "cross-site scripting", "cross_site"))
     finding_classes = {"xss"}
     active = True  # executes payloads in a real browser -- gated by active_enabled
 
@@ -171,7 +174,8 @@ class BrowserXssValidator(Validator):
         return [c.url for c in self._query_candidates(exchange, a, b, only)][: self.max_visits]
 
     def _candidates(self, exchange: HttpExchange, a: int, b: int, only: str | None,
-                    location: str, run_context) -> list[Candidate]:
+                    location: str, run_context,
+                    routes=route_candidates.UNRESOLVED) -> list[Candidate]:
         """Every URL this validation loads, bounded by max_visits.
 
         A per-parameter dispatch tests its one input: a query parameter as before,
@@ -187,7 +191,7 @@ class BrowserXssValidator(Validator):
             return route_candidates.per_parameter(exchange.url, location, only, dom)[: self.max_visits]
         groups = [self._query_candidates(exchange, a, b)]
         groups += route_candidates.own_route(exchange.url, dom)
-        groups += route_candidates.mapped_routes(exchange, dom, run_context)
+        groups += route_candidates.mapped_routes(exchange, dom, run_context, routes)
         return route_candidates.interleave(groups, self.max_visits)
 
     @staticmethod
@@ -285,9 +289,10 @@ class BrowserXssValidator(Validator):
         # fake driver in the test suite, which doesn't accept these kwargs)
         # sees byte-identical behavior to before this wiring existed.
         # I03: fall back to the enclosing run when this instance was not bound.
-        from harness.run_context import current_run_context
-        rc = self.run_context or current_run_context()
-        candidates = self._candidates(exchange, a, b, only, location, rc)
+        rc = self.run_context
+        # Item 17: the stored route map is read off the event loop, here.
+        routes = await route_candidates.resolve_routes(exchange, rc)
+        candidates = self._candidates(exchange, a, b, only, location, rc, routes)
         if not candidates:
             return ValidationResult(
                 validator=self.name, status="skipped", finding_class="xss",
@@ -304,13 +309,13 @@ class BrowserXssValidator(Validator):
                 # page is checked again all the same.
                 errors.append(f"{url[:120]}: out of scope")
                 continue
-            await global_throttle.acquire()
+            await global_throttle.acquire(self.run_context)
             try:
                 # R25: drive the browser AS the captured identity (auth headers +
                 # cookies), so an AUTHENTICATED reflected-XSS sink is reachable.
                 obs = await driver.visit(url, wait_ms=self.wait_ms,
                                          headers=exchange.request_headers, **visit_kw)
-            except Exception as e:  # a driver blowing up must not kill the whole pass
+            except Exception as e:  # boundary: a driver blowing up must not kill the whole pass
                 errors.append(f"{url[:120]}: {e.__class__.__name__}")
                 continue
             if obs.load_error:
@@ -325,7 +330,7 @@ class BrowserXssValidator(Validator):
                 summary, evidence = self._executed(c, obs, how, expected, a, b)
                 return ValidationResult(
                     validator=self.name, status="confirmed", finding_class="xss",
-                    confidence=0.95, confirmed=True, summary=summary, evidence=evidence,
+                    confidence=0.95, summary=summary, evidence=evidence,
                     raw_output=obs.all_text()[:800], tested_parameters=tested)
             note, detail = _unmatched_signal(obs)
             if note and signal is None:
@@ -336,7 +341,7 @@ class BrowserXssValidator(Validator):
             url, note, detail = signal
             return ValidationResult(
                 validator=self.name, status="inconclusive", finding_class="xss",
-                confidence=0.0, confirmed=False,
+                confidence=0.0,
                 summary=f"Reflected XSS candidate, not confirmed: {note}",
                 evidence=(f"Tried {n} candidate URL(s); neither the console nor a dialog "
                           f"showed the computed product {expected}. Loading {url[:300]}: {note} "
@@ -345,7 +350,7 @@ class BrowserXssValidator(Validator):
         status = "not_confirmed" if not errors or len(errors) < n else "error"
         return ValidationResult(
             validator=self.name, status=status, finding_class="xss",
-            confidence=0.0, confirmed=False,
+            confidence=0.0,
             summary="No script execution observed in a headless browser",
             evidence=(f"Tried {n} candidate URL(s){route_candidates.kinds(candidates)}; neither "
                       f"the console nor a dialog showed the computed product {expected}."

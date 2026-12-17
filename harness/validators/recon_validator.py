@@ -126,6 +126,11 @@ class ReconValidator(Validator):
     """
     
     name = "recon_validator"
+    unbound_checks = {
+        "WSTG-CONF-06": "method enumeration is not a security verdict",
+        "WSTG-INFO-02": "fingerprinting is reconnaissance, without this check adapter",
+        "WSTG-INFO-05": "comments alone do not establish sensitive disclosure",
+    }
     finding_classes = {"recon", "reconnaissance", "attack surface mapping", "attack map"}
     active = True
     
@@ -143,22 +148,14 @@ class ReconValidator(Validator):
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
             "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         )
-        self.client: httpx.AsyncClient | None = None
         self.visited_urls: set[str] = set()
         self.discovered_urls: set[str] = set()
-    
+
     async def __aenter__(self):
-        if self.run_context is None:
-            self.client = httpx.AsyncClient(
-                timeout=self.timeout,
-                follow_redirects=False,
-                max_redirects=self.max_redirects,
-            )
         return self
-    
+
     async def __aexit__(self, *args):
-        if self.client:
-            await self.client.aclose()
+        return None
     
     def get_name(self) -> str:
         return self.name
@@ -217,7 +214,7 @@ class ReconValidator(Validator):
         if not kinds:
             return ValidationResult(
                 validator=self.name, status="skipped",
-                finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                finding_class=finding.vulnerability_class, confidence=0.0,
                 summary=f"not supported: reconnaissance cannot confirm {finding.vulnerability_class}")
         try:
             # Initialize
@@ -228,7 +225,6 @@ class ReconValidator(Validator):
                     status="error",
                     finding_class=finding.vulnerability_class,
                     confidence=0.0,
-                    confirmed=False,
                     summary=f"Could not determine base URL from {exchange.url}",
                     evidence="",
                     raw_output="",
@@ -278,13 +274,12 @@ class ReconValidator(Validator):
                 status=status,
                 finding_class=finding.vulnerability_class,
                 confidence=confidence,
-                confirmed=confirmed,
                 summary=" | ".join(summary_parts),
                 evidence=evidence,
                 raw_output=self._build_raw_output(recon_result),
             )
             
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"Recon validation error: {e}")
             import traceback
             return ValidationResult(
@@ -292,7 +287,6 @@ class ReconValidator(Validator):
                 status="error",
                 finding_class=finding.vulnerability_class,
                 confidence=0.0,
-                confirmed=False,
                 summary=f"Recon validation failed: {e}",
                 evidence="",
                 raw_output=traceback.format_exc(),
@@ -566,7 +560,7 @@ class ReconValidator(Validator):
                         continue
                     await self._crawl(base_url, link, depth + 1, max_depth, result)
             
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             log.debug(f"Error crawling {url}: {e}")
     
     def _may_follow(self, link: str) -> bool:
@@ -594,28 +588,17 @@ class ReconValidator(Validator):
             failures.attempted += 1
         
         try:
-            if self.run_context is not None:
-                from harness.run_context import TypedRequest
-                outcome = await self.run_context.executor().execute(
-                    TypedRequest(method, url, headers=headers),
-                    capability=self.get_name(), max_redirects=self.max_redirects)
-                if not outcome.ok:
-                    if failures is not None:
-                        failures.outcome(SendFailures.label(method, url), outcome)
-                    return None
-                return outcome.to_httpx_response(method, url)
-            if not self.client:
-                self.client = httpx.AsyncClient(
-                    timeout=self.timeout,
-                    follow_redirects=False,
-                    max_redirects=self.max_redirects,
-                )
-            
-            from harness import global_throttle
-            await global_throttle.acquire()
-            response = await self.client.request(method, url, headers=headers)
-            return response
-        except Exception as e:
+            # Refactor item 4: only through the run (Validator's no-run guard).
+            from harness.run_context import TypedRequest
+            outcome = await self.run_context.executor().execute(
+                TypedRequest(method, url, headers=headers),
+                capability=self.get_name(), max_redirects=self.max_redirects)
+            if not outcome.ok:
+                if failures is not None:
+                    failures.outcome(SendFailures.label(method, url), outcome)
+                return None
+            return outcome.to_httpx_response(method, url)
+        except Exception as e:  # boundary: logged at debug
             if failures is not None:
                 failures.exception(SendFailures.label(method, url), e)
             log.debug(f"Request to {url} failed: {e}")

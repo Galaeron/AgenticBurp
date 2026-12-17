@@ -1,8 +1,8 @@
 """Multi-provider / BYO-LLM abstraction (P1.1).
 
-Ollama stays the default for everything. This lets the COORDINATOR and
-CRITIQUE roles optionally point at a stronger remote model per config,
-while the 36 specialist agents always stay on local Ollama (unchanged --
+Ollama stays the default for everything. This lets the COORDINATOR role
+optionally point at a stronger remote model per config, while the
+specialist agents always stay on local Ollama (unchanged --
 nothing here touches `agent_manager`/`base_agent`). There is no silent
 provider switch: a remote provider is only ever constructed when the
 config explicitly names it AND the matching API-key environment variable
@@ -12,8 +12,8 @@ a specific remote model and got local qwen3:8b without being told).
 
 `Provider.chat_json` is the one abstraction method, matching
 `OllamaClient.chat_json_metered`'s real signature and return type
-(`OllamaResult`) since that is what every existing caller (coordinator.py,
-critique's client) actually calls. `OllamaProvider` also answers to
+(`OllamaResult`) since that is what every existing caller (coordinator.py)
+actually calls. `OllamaProvider` also answers to
 `.chat_json_metered(...)` (an alias), so it is a drop-in replacement for
 `self.ollama` at every existing call site with ZERO call-site edits.
 """
@@ -32,7 +32,7 @@ log = logging.getLogger("harness.llm_provider")
 class Provider(Protocol):
     """One method: send a system/user prompt pair to a model, get JSON back
     plus real token usage. Every provider (local or remote) implements
-    exactly this, so a caller (coordinator.py, critique) never branches on
+    exactly this, so a caller (coordinator.py) never branches on
     which provider it holds."""
 
     async def chat_json(
@@ -57,6 +57,11 @@ class OllamaProvider:
     def __init__(self, client: OllamaClient):
         self._client = client
 
+    def with_stage(self, label: str) -> "OllamaProvider":
+        """This provider with its calls attributed to the E9 stage `label`."""
+        from harness.ollama_client import staged
+        return OllamaProvider(staged(self._client, label))
+
     async def chat_json(
         self, model: str, system_prompt: str, user_prompt: str,
         temperature: float = 0.1, **kw,
@@ -69,7 +74,7 @@ class OllamaProvider:
             model, system_prompt, user_prompt, temperature=temperature, **options)
 
     # Back-compat alias: every existing caller (coordinator.py's three call
-    # sites, critique) calls `.chat_json_metered(...)` on what used to be a
+    # sites) calls `.chat_json_metered(...)` on what used to be a
     # bare OllamaClient. Aliasing means this class is a drop-in replacement
     # with no call-site edits required.
     chat_json_metered = chat_json
@@ -88,27 +93,36 @@ def _require_env(var_name: str, provider_name: str) -> str:
 _API_KEY_ENV_VAR = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
 
 
-def provider_diagnostics(role_config: dict) -> dict:
+def _role(role_config):
+    """The typed coordinator section: a dict is merged over config.yaml's values
+    and parsed strictly (a misspelt or wrong-typed key raises ConfigError)."""
+    from harness import config_model
+    return config_model.section_from("coordinator", role_config)
+
+
+def provider_diagnostics(role_config) -> dict:
     """Redacted, safe-to-expose diagnostics for one role's provider config
     (P2.2) -- for a `/settings`-style operator surface. NEVER includes an
     API key value, only whether the env var it would read is present. Pure:
     reads `role_config` and `os.environ` presence only, makes no network call,
-    and never raises (unlike build_provider, this must be safe to call just
-    to render a status panel even when a key is missing or misconfigured)."""
-    provider_name = str((role_config or {}).get("provider", "ollama") or "ollama").lower()
+    and, given typed settings, never raises (unlike build_provider, this must be
+    safe to call just to render a status panel even when a key is missing). A
+    dict is parsed strictly, so a misspelt key raises ConfigError."""
+    role = _role(role_config)
+    provider_name = str(role.provider or "ollama").lower()
     env_var = _API_KEY_ENV_VAR.get(provider_name, "")
     return security.sanitize_data({
         "provider": provider_name,
-        "model": (role_config or {}).get("model", ""),
+        "model": role.model,
         "remote": provider_name != "ollama",
         "api_key_env_var": env_var,
         "api_key_present": bool(env_var and os.environ.get(env_var)),
     })
 
 
-def build_provider(role_config: dict, *, ollama_client: OllamaClient) -> Provider:
-    """Build the Provider for one role (coordinator or critique) from its own
-    config block, e.g. `config.get("coordinator", {})`.
+def build_provider(role_config, *, ollama_client: OllamaClient) -> Provider:
+    """Build the Provider for one role (the coordinator) from its typed config
+    section (`settings.coordinator`; a dict is parsed strictly).
 
     - No `provider` key, or `provider: ollama` (the default): OllamaProvider
       wrapping `ollama_client` -- exactly today's behavior, zero config
@@ -118,7 +132,8 @@ def build_provider(role_config: dict, *, ollama_client: OllamaClient) -> Provide
     - `provider: anthropic`: requires $ANTHROPIC_API_KEY, same contract.
     - Anything else: ProviderConfigError (unknown provider name).
     """
-    provider_name = str((role_config or {}).get("provider", "ollama") or "ollama").lower()
+    role = _role(role_config)
+    provider_name = str(role.provider or "ollama").lower()
 
     if provider_name == "ollama":
         return OllamaProvider(ollama_client)
@@ -126,12 +141,12 @@ def build_provider(role_config: dict, *, ollama_client: OllamaClient) -> Provide
     if provider_name == "openai":
         from harness.openai_provider import OpenAiProvider
         api_key = _require_env("OPENAI_API_KEY", "openai")
-        return OpenAiProvider(api_key=api_key, base_url=role_config.get("base_url", ""))
+        return OpenAiProvider(api_key=api_key, base_url=role.base_url)
 
     if provider_name == "anthropic":
         from harness.anthropic_provider import AnthropicProvider
         api_key = _require_env("ANTHROPIC_API_KEY", "anthropic")
-        return AnthropicProvider(api_key=api_key, base_url=role_config.get("base_url", ""))
+        return AnthropicProvider(api_key=api_key, base_url=role.base_url)
 
     raise ProviderConfigError(
         f"unknown provider {provider_name!r} -- expected 'ollama', 'openai', or 'anthropic'")

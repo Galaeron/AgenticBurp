@@ -28,7 +28,7 @@ from harness.ollama_client import (
     OllamaContextTruncatedError,
     context_overflow,
     is_cloud_model,
-    model_stage,
+    staged,
     recommended_num_ctx,
 )
 
@@ -158,10 +158,9 @@ class GuardCallerTests(_FreshBreaker, unittest.IsolatedAsyncioTestCase):
     async def test_r3_shaped_cut_prompt_is_counted_and_not_returned(self):
         fake = FakeOllama(prompt_eval_count=2051, eval_count=600, loaded={"qwen3:8b": 4096})
         client = self._client(fake)
-        with model_stage("critique"):
-            with self.assertRaises(OllamaContextTruncatedError) as ctx:
-                await client.chat_json_metered(model="qwen3:8b", system_prompt="s",
-                                               user_prompt=LONG_PROMPT)
+        with self.assertRaises(OllamaContextTruncatedError) as ctx:
+            await staged(client, "critique").chat_json_metered(model="qwen3:8b", system_prompt="s",
+                                           user_prompt=LONG_PROMPT)
         err = ctx.exception
         self.assertEqual((err.kind, err.window, err.window_source), ("prompt", 4096, "api_ps"))
         self.assertIn("ollama.num_ctx: 16384", str(err))
@@ -226,7 +225,7 @@ class GuardCallerTests(_FreshBreaker, unittest.IsolatedAsyncioTestCase):
             with self.subTest(num_ctx=num_ctx):
                 fake = FakeOllama(prompt_eval_count=9000, eval_count=4000,
                                   loaded={"qwen3:8b": 4096})
-                # SEC-1: a cloud model is refused unless the client opts in.
+                # A cloud model is refused unless the client opts in.
                 client = self._client(fake, num_ctx=num_ctx, allow_cloud_models=True)
                 result = await client.chat_json_metered(model="gemma4:31b-cloud", system_prompt="s",
                                                         user_prompt=LONG_PROMPT)
@@ -521,8 +520,7 @@ class InvestigateEngagementTests(_FreshBreaker, unittest.TestCase):
         fake = FakeOllama(prompt_eval_count=4090 if cut else 3000, eval_count=6)
         _install(self, fake)
         orch = Orchestrator(smoke._test_config())
-        # A configured window: the smoke fixture patches AsyncClient.get, so the
-        # /api/ps lookup is not what this test exercises.
+        # A configured window: the /api/ps lookup is not what this test exercises.
         orch.ollama.num_ctx = 4096
         orch.run_active_probe = AsyncMock(return_value={
             "iterative_result": {"stop_reason": "gave_up", "findings": []}, "integration": {}})
@@ -541,8 +539,8 @@ class InvestigateEngagementTests(_FreshBreaker, unittest.TestCase):
             return report
 
         orch.ollama.context_preflight = preflight_then_call
-        with patch("harness.engagement_builder.build_engagement", side_effect=smoke._canned_engagement), \
-             patch("httpx.AsyncClient.get", new_callable=AsyncMock, side_effect=smoke._responder(True)):
+        smoke._target(self, True)
+        with patch("harness.engagement_builder.build_engagement", side_effect=smoke._canned_engagement):
             result = asyncio.run(orch.investigate_engagement(
                 smoke.BASE_URL, smoke.ROLES, max_nodes=4, step_budget=4, max_chain_rounds=0))
         self.assertEqual(len(calls), 1, "the preflight runs once, at engagement start")

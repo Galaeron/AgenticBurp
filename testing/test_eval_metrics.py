@@ -16,7 +16,7 @@ Layout:
   * ``AblationHarnessAgreementTests`` -- builds a synthetic
     ``ablation_harness.VariantResult`` and asserts ``aggregate()``'s
     precision/recall/tp/fp/fn output agrees with BOTH pinned hand-computed
-    numbers AND a direct call into ``eval_metrics`` (item 2). If
+    numbers AND a direct call into ``eval_metrics``. If
     ``ablation_harness`` ever grows a divergent private copy of this
     arithmetic again, its output will stop matching the hand-computed
     numbers pinned here and this test fails.
@@ -39,7 +39,7 @@ if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from testing import eval_metrics  # noqa: E402
-from harness import ablation_harness as ah  # noqa: E402
+from evaluation import ablation_harness as ah  # noqa: E402
 
 _RUNNER_PATH = _ROOT / "testing" / "blind-target-2" / "run_blind_eval.py"
 
@@ -152,7 +152,7 @@ class PrimitiveTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# Agreement test: harness/ablation_harness.py's aggregate() must produce the
+# Agreement test: evaluation/ablation_harness.py's aggregate() must produce the
 # SAME numbers a direct eval_metrics call (and hand computation) would.
 # ---------------------------------------------------------------------------
 

@@ -42,6 +42,10 @@ from harness import browser_driver
 from harness import driver_capture
 from harness.testing_fixtures.leg_fault import bound_test_names, outcomes_with_leg_severed
 from harness.testing_fixtures.loopback_port import bind_browser_safe
+from harness.testing_fixtures.fake_run import enclosed_case, use_policy
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1'])
 
 _FIXTURE = (Path(__file__).resolve().parent.parent
             / "testing" / "leg-verification" / "vuln_fixture.py")
@@ -123,7 +127,7 @@ class _RequestCounter:
     the fixture binds exactly one ephemeral port, so a counted request is proof
     the leg reached THIS fixture on THAT exact port. The production gate scope is
     deliberately exact-host-only and port-agnostic -- scope_lock.parse_scope_entry
-    rejects any port-bearing entry (W-17), so '127.0.0.1:<port>' cannot be
+    rejects any port-bearing entry, so '127.0.0.1:<port>' cannot be
     configured there without exercising a non-production parse path.
     """
 
@@ -136,7 +140,7 @@ class _RequestCounter:
         return self._app(environ, start_response)  # the validate() call settles
 
 
-class LiveLegVerificationTest(EvidenceCase):
+class LiveLegVerificationTest(_RunCase, EvidenceCase):
     @classmethod
     def setUpClass(cls):
         import logging
@@ -173,20 +177,17 @@ class LiveLegVerificationTest(EvidenceCase):
             response.read()
         if not listener.record_preflight(preflight, cls._base):
             raise RuntimeError("leg-verification fixture cannot reach the callback listener")
-        safety_gate.reset_default_gate()
-        # Seed the gate's SCOPE too, not just the mode flags: the scope lock
-        # (3c622c3) fails closed on an empty active scope, so without the
-        # fixture host here every mutating leg is refused at authorize() and
-        # skips ("not authorized") before it can confirm. The per-validator
-        # allowed_hosts is a separate check and does not arm the gate.
-        safety_gate.get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
-                                      "allowed_hosts": ["127.0.0.1"]})
+
+    def setUp(self):
+        super().setUp()
+        # The run's gate admits active and mutating legs inside its scope (the
+        # fixture host), or every mutating leg skips "not authorized".
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
 
     @classmethod
     def tearDownClass(cls):
         cls._server.shutdown()
         cls._thread.join(timeout=5.0)
-        safety_gate.reset_default_gate()
 
     @classmethod
     def _sent_count(cls):
@@ -493,7 +494,7 @@ class LiveLegVerificationTest(EvidenceCase):
         self._assert_controlled_negative(res)
 
     # --- Stored / second-order XSS (plant -> independent HTML render) ---------
-    # R19: the leg confirms only on execution of its payload's nonce, so each
+    # The leg confirms only on execution of its payload's nonce, so each
     # stored-XSS case is given a browser: real Chromium when Playwright is
     # installed, else the parse-level boundary double below (CI has no browser).
     def _stored_reset(self):
@@ -707,7 +708,7 @@ class LiveLegVerificationTest(EvidenceCase):
         self.assertNotEqual(res.status, "confirmed")
         self._assert_controlled_negative(res)
 
-    # --- Driver-based request capture -> XXE confirm (LB-2) --------------------
+    # --- Driver-based request capture -> XXE confirm --------------------
     # /xxe/js-form has NO <form> and NO server-rendered link to /xxe/parse --
     # only a fetch() call inside its inline <script> POSTs the XML body. A
     # passive/HTML-only crawl has nothing to discover this shape from; only a
@@ -806,7 +807,7 @@ class LiveLegVerificationTest(EvidenceCase):
         self.assertNotEqual(res.status, "confirmed",
                             "browser_xss leg FALSELY confirmed on an escaped (safe) endpoint")
 
-    # --- Cross-site browser PoC for CSRF (LB-5) --------------------------------
+    # --- Cross-site browser PoC for CSRF --------------------------------
     # ONE no-defense positive + the FOUR controls (SameSite=Strict,
     # SameSite=Lax, Origin/Referer-enforced, bearer-only). The SameSite
     # controls are exercised directly against the PlaywrightDriver mechanism
@@ -833,6 +834,18 @@ class LiveLegVerificationTest(EvidenceCase):
         return HttpExchange(url=f"{self._base}{path}", method="POST",
                             request_headers=hdrs, request_body="note=seed")
 
+    def _register_capture_session(self, exchange):
+        """As the engagement does before a leg runs on a credentialed capture
+        (orchestrator_detect_steps registers its "captured" alias): the capture's
+        Cookie/Authorization become a run session, so the leg's replay sends as it.
+        Without one the run fails closed (test_csrf_replay_with_unregistered_...)."""
+        from harness.run_context import ScopePolicy
+        from harness.security import is_credential_header
+        creds = {k: v for k, v in exchange.request_headers.items() if is_credential_header(k)}
+        self.enclosed_run.sessions.register(
+            "captured", "captured", creds,
+            allowed_origins=[ScopePolicy.origin_of(exchange.url)], name="captured")
+
     @unittest.skipUnless(browser_driver.playwright_available(),
                          "playwright not installed")
     def test_csrf_cross_site_poc_confirms_no_defense_ambient_cookie(self):
@@ -842,7 +855,9 @@ class LiveLegVerificationTest(EvidenceCase):
         self._csrf_poc_reset()
         v = CsrfValidator(allowed_hosts=["127.0.0.1"], cross_site_poc_enabled=True,
                           cross_site_readback_url=lambda u: u.replace("/transfer", "/state"))
-        res = self._run_ex(v, self._csrf_poc_exchange("/csrf-poc/transfer"), "csrf")
+        ex = self._csrf_poc_exchange("/csrf-poc/transfer")
+        self._register_capture_session(ex)
+        res = self._run_ex(v, ex, "csrf")
         self.assertEqual(res.status, "confirmed",
                          f"csrf leg did not confirm the real cross-site browser PoC against a "
                          f"no-defense ambient-cookie victim: {res.summary}")
@@ -856,7 +871,9 @@ class LiveLegVerificationTest(EvidenceCase):
         self._csrf_poc_reset()
         v = CsrfValidator(allowed_hosts=["127.0.0.1"], cross_site_poc_enabled=True,
                           cross_site_readback_url=lambda u: u.replace("/transfer", "/state"))
-        res = self._run_ex(v, self._csrf_poc_exchange("/csrf-poc/transfer-origin"), "csrf")
+        ex = self._csrf_poc_exchange("/csrf-poc/transfer-origin")
+        self._register_capture_session(ex)
+        res = self._run_ex(v, ex, "csrf")
         self.assertNotEqual(res.status, "confirmed",
                             "csrf leg FALSELY confirmed against an Origin/Referer-enforced "
                             "victim despite the ambient cookie being present")
@@ -873,10 +890,25 @@ class LiveLegVerificationTest(EvidenceCase):
         ex = self._csrf_poc_exchange(
             "/csrf-poc/transfer-bearer", cookie=None,
             headers={"Authorization": "Bearer csrf-poc-fixture-bearer-token"})
+        self._register_capture_session(ex)
         res = self._run_ex(v, ex, "csrf")
         self.assertNotEqual(res.status, "confirmed",
                             "csrf leg FALSELY confirmed a bearer-only (non-ambient) victim -- "
                             "the browser's cookie jar can never supply an Authorization header")
+
+    def test_csrf_replay_with_unregistered_cookie_skips_without_sending(self):
+        # Inside a run a credentialed send needs the session that
+        # owns the credentials. A capture whose Cookie no run session owns is not
+        # replayed with that cookie attached by hand: the run refuses it and the
+        # leg skips, saying why, with nothing sent to the fixture.
+        self._csrf_poc_reset()
+        v = CsrfValidator(allowed_hosts=["127.0.0.1"], cross_site_poc_enabled=True,
+                          cross_site_readback_url=lambda u: u.replace("/transfer", "/state"))
+        res = self._run_ex(v, self._csrf_poc_exchange("/csrf-poc/transfer"), "csrf",
+                           expect_sent=False)
+        self.assertEqual(res.status, "skipped", res.summary)
+        self.assertIn("CSRF replay declined: blocked", res.summary)
+        self.assertFalse(res.confirmed)
 
     @unittest.skipUnless(browser_driver.playwright_available(),
                          "playwright not installed")

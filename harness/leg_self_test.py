@@ -69,7 +69,6 @@ not a standing fact recorded anywhere.
 from __future__ import annotations
 
 import asyncio
-import contextvars
 import importlib.util
 import logging
 import shutil
@@ -80,19 +79,6 @@ from pathlib import Path
 from typing import Callable, NamedTuple
 
 log = logging.getLogger("harness.leg_self_test")
-
-# P0-7 throttle isolation: a context-local override for global_throttle's
-# effective throttle instance. Unset (None) for everyone except code running
-# inside the self-test's own execution context -- see run_self_test() and
-# `_scoped_acquire` below. Using a contextvars.ContextVar (rather than
-# mutating the shared global_throttle.throttle singleton in place) means a
-# concurrent caller in a different context -- a different thread, or a
-# different asyncio Task not spawned from inside the self-test -- never
-# observes the self-test's fixture-only rate policy: it keeps resolving to
-# the real, unmodified global_throttle.throttle for the whole duration of
-# the self-test's execution, not just before/after it.
-_SCOPED_THROTTLE: "contextvars.ContextVar[object | None]" = contextvars.ContextVar(
-    "leg_self_test_scoped_throttle", default=None)
 
 _FIXTURE = (Path(__file__).resolve().parent.parent
             / "testing" / "leg-verification" / "vuln_fixture.py")
@@ -155,7 +141,7 @@ def _cross_site_poc_enabled() -> bool:
         from harness.server import load_config
         cfg, _ = load_config()
         return bool((cfg.get("cross_site_poc", {}) or {}).get("enabled", False))
-    except Exception:
+    except Exception:  # boundary: fails safe: unreadable config = PoC not enabled
         return False
 
 
@@ -167,16 +153,6 @@ def _default_cases() -> list[LegCase]:
     provisional, same as any other unverified class (fail-safe default, not
     an oversight to special-case)."""
     from harness.models import HttpExchange
-    from harness.validators.ssti_validator import SstiValidator
-    from harness.validators.open_redirect_validator import OpenRedirectValidator
-    from harness.validators.ssrf_validator import SsrfValidator
-    from harness.validators.sequence_validator import SequenceValidator
-    from harness.validators.command_injection_validator import CommandInjectionValidator
-    from harness.validators.deserialization_oob_validator import DeserializationOobValidator
-    from harness.validators.auth_sequence_validator import AuthSequenceValidator
-    from harness.validators.stored_xss_validator import StoredXssValidator
-    from harness.validators.jwt_forge_validator import JwtForgeValidator
-    from harness.validators.csrf_validator import CsrfValidator
     from harness import browser_driver
 
     def _get(base_url, path):
@@ -230,51 +206,57 @@ def _default_cases() -> list[LegCase]:
         return HttpExchange(url=f"{base_url}{path}", method="GET",
                             request_headers={"Authorization": f"Bearer {seed}"}, request_body="")
 
+    def _leg(name, **overrides):
+        # Refactor item 1: the self-test builds each leg through the one factory,
+        # scoped to the loopback fixture, with the shared OOB listener.
+        from harness.validators.factory import build_validator
+        return build_validator(name, allowed_hosts=["127.0.0.1"], collaborator=None, **overrides)
+
     return [
         LegCase("ssti", "ssti",
-                lambda: SstiValidator(allowed_hosts=["127.0.0.1"]),
+                lambda: _leg("ssti"),
                 lambda b: _get(b, "/ssti/render?q=seed"), lambda b: _get(b, "/ssti/echo?q=seed")),
 
         LegCase("open_redirect", "open_redirect",
-                lambda: OpenRedirectValidator(allowed_hosts=["127.0.0.1"]),
+                lambda: _leg("open_redirect"),
                 lambda b: _get(b, "/redirect/open?url=/seed"), lambda b: _get(b, "/redirect/safe?url=/seed")),
 
         LegCase("ssrf", "ssrf",
-                lambda: SsrfValidator(allowed_hosts=["127.0.0.1"], timeout=1.0),
+                lambda: _leg("ssrf", timeout=1.0),
                 lambda b: _get(b, "/ssrf/fetch?url=http://example.invalid/x"),
                 lambda b: _get(b, "/ssrf/safe?url=http://example.invalid/x")),
 
         LegCase("mass_assignment", "mass_assignment",
-                lambda: SequenceValidator(allowed_hosts=["127.0.0.1"]),
+                lambda: _leg("sequence"),
                 lambda b: _profile_patch(b, "/account/profile"), lambda b: _profile_patch(b, "/account/profile-safe"),
                 setup=_reset("/account/reset")),
 
         LegCase("privilege escalation", "privilege_escalation",
-                lambda: SequenceValidator(allowed_hosts=["127.0.0.1"]),
+                lambda: _leg("sequence"),
                 lambda b: _profile_patch(b, "/account/profile"), lambda b: _profile_patch(b, "/account/profile-safe"),
                 setup=_reset("/account/reset")),
 
         LegCase("command_injection", "command_injection",
-                lambda: CommandInjectionValidator(allowed_hosts=["127.0.0.1"], timeout=1.0),
+                lambda: _leg("command_injection", timeout=1.0),
                 lambda b: _get(b, "/cmdi/ping?host=seed"), lambda b: _get(b, "/cmdi/safe?host=seed"),
                 available=lambda: shutil.which("curl") is not None),
 
         LegCase("deserialization", "deserialization",
-                lambda: DeserializationOobValidator(allowed_hosts=["127.0.0.1"], timeout=2.0),
+                lambda: _leg("deserialization_oob", timeout=2.0),
                 lambda b: _pickle_cookie(b, "/deser/load"), lambda b: _pickle_cookie(b, "/deser/safe")),
 
         LegCase("session_fixation", "session_fixation",
-                lambda: AuthSequenceValidator(allowed_hosts=["127.0.0.1"]),
+                lambda: _leg("auth_sequence"),
                 lambda b: _auth_post(b, "/auth/login-fixation", '{"username": "alice", "password": "x"}'),
                 lambda b: _auth_post(b, "/auth/login-rotate", '{"username": "alice", "password": "x"}')),
 
         LegCase("weak_password", "weak_password",
-                lambda: AuthSequenceValidator(allowed_hosts=["127.0.0.1"]),
+                lambda: _leg("auth_sequence"),
                 lambda b: _auth_post(b, "/auth/register-weak", '{"username": "alice", "password": "alicepw123"}'),
                 lambda b: _auth_post(b, "/auth/register-strong", '{"username": "alice", "password": "alicepw123"}')),
 
         LegCase("username_enumeration", "username_enumeration",
-                lambda: AuthSequenceValidator(allowed_hosts=["127.0.0.1"]),
+                lambda: _leg("auth_sequence"),
                 lambda b: _auth_post(b, "/auth/login-enum", '{"username": "alice", "password": "alicepw"}'),
                 lambda b: _auth_post(b, "/auth/login-uniform", '{"username": "alice", "password": "alicepw"}')),
 
@@ -282,7 +264,7 @@ def _default_cases() -> list[LegCase]:
         # browser (RV-E R19, RV-E2 E2), so without Playwright the case cannot
         # pass and is reported unavailable instead of run (RV-M M4).
         LegCase("xss", "xss",
-                lambda: StoredXssValidator(allowed_hosts=["127.0.0.1"]),
+                lambda: _leg("stored_xss"),
                 lambda b: _comment_post(b, "/stored/comments"), lambda b: _comment_post(b, "/stored/comments-safe"),
                 setup=_reset("/stored/reset"),
                 available=lambda: browser_driver.playwright_available(),
@@ -290,7 +272,7 @@ def _default_cases() -> list[LegCase]:
                                    "planted payload executes in a browser"),
 
         LegCase("jwt", "jwt",
-                lambda: JwtForgeValidator(allowed_hosts=["127.0.0.1"]),
+                lambda: _leg("jwt_forge"),
                 lambda b: _jwt_get(b, "/jwt/kid"), lambda b: _jwt_get(b, "/jwt/kid-safe")),
 
         # LB-5: cross-site browser PoC for CSRF -- gated on BOTH Playwright
@@ -306,8 +288,8 @@ def _default_cases() -> list[LegCase]:
         # against the mechanism/validator in
         # harness/test_leg_live_verification.py, not via this TP/NEG pairing.
         LegCase("csrf", "csrf",
-                lambda: CsrfValidator(
-                    allowed_hosts=["127.0.0.1"], cross_site_poc_enabled=True,
+                lambda: _leg(
+                    "csrf", cross_site_poc_enabled=True,
                     cross_site_readback_url=lambda u: u.replace("/transfer", "/state")),
                 lambda b: _csrf_poc_exchange(b, "/csrf-poc/transfer"),
                 lambda b: _csrf_poc_exchange(b, "/csrf-poc/transfer-origin"),
@@ -353,7 +335,7 @@ def _is_executed_refutation(result) -> bool:
     return result.status == "not_confirmed" and result.confirmed is not True
 
 
-def _case_outcome(case: LegCase, base_url: str) -> tuple[bool, str]:
+def _case_outcome(case: LegCase, base_url: str, gate=None) -> tuple[bool, str]:
     """A case passes only on the full EXECUTED-PAIR double-check: the
     positive probe genuinely confirmed-true (`_is_executed_confirmation`)
     AND the negative control genuinely EXECUTED and was refuted
@@ -361,27 +343,54 @@ def _case_outcome(case: LegCase, base_url: str) -> tuple[bool, str]:
     from this run, not assumed ones. Returns (passed, reason); the reason
     names the leg that did not hold. Any exception propagates to the
     caller, which treats it as a fail (leave the marker out) -- never as a
-    pass."""
+    pass. `gate` is the self-test's scoped gate for its runs (None: the strict
+    default a standalone run gets)."""
     validator = case.validator_factory()
 
     if case.setup:
         case.setup(base_url)
-    tp = asyncio.run(validator.validate(_finding(case.finding_class), case.build_tp(base_url)))
+    tp = asyncio.run(_validate_in_run(validator, case, case.build_tp(base_url), gate=gate))
     if not _is_executed_confirmation(tp):
         return False, f"the positive probe returned {tp.status!r}, not an executed confirmation"
 
     if case.setup:
         case.setup(base_url)
-    neg = asyncio.run(validator.validate(_finding(case.finding_class), case.build_neg(base_url)))
+    neg = asyncio.run(_validate_in_run(validator, case, case.build_neg(base_url), gate=gate))
     if not _is_executed_refutation(neg):
         return False, f"the negative control returned {neg.status!r}, not an executed refutation"
 
     return True, "confirmed the vulnerable endpoint and refuted its negative control"
 
 
-def _case_passes(case: LegCase, base_url: str) -> bool:
+async def _validate_in_run(validator, case: LegCase, exchange, gate=None):
+    """Refactor item 4: an active leg sends only through a run. Every leg is
+    validated inside the self-test's own run, scoped to the loopback fixture under
+    the self-test's scoped gate and marked `pacing_exempt` (P0-7: the fixture is
+    disposable, there is no polite pace to keep with it, and the flag is on this
+    run only, so a concurrent real run keeps its throttle). The run is bound to a
+    Validator explicitly for the call; a leg object that is not one (a test
+    double) is just run inside it. The scoped gate is passed by argument and
+    becomes the run's own gate."""
+    from harness.run_context import standalone_context
+    from harness.validators.base import Validator
+    run = standalone_context(["127.0.0.1"], gate=gate)
+    run.pacing_exempt = True
+    bind = isinstance(validator, Validator)
+    prior = validator._bound_run if bind else None
+    if bind:
+        validator.run_context = run
+    try:
+        async with run:
+            return await validator.validate(_finding(case.finding_class), exchange)
+    finally:
+        if bind:
+            validator.run_context = prior
+        await run.aclose()
+
+
+def _case_passes(case: LegCase, base_url: str, gate=None) -> bool:
     """`_case_outcome` without the reason."""
-    return _case_outcome(case, base_url)[0]
+    return _case_outcome(case, base_url, gate)[0]
 
 
 def _report(report_out: dict | None, marker: str, status: str, reason: str) -> None:
@@ -410,7 +419,7 @@ def run_self_test(*, cases: list[LegCase] | None = None, health_timeout: float =
 
     try:
         app = _load_make_app()()
-    except Exception:
+    except Exception:  # boundary: logged
         log.warning("leg self-test: fixture failed to load -- all confirmable "
                     "classes fall back to provisional this run", exc_info=True)
         return frozenset()
@@ -422,8 +431,6 @@ def run_self_test(*, cases: list[LegCase] | None = None, health_timeout: float =
     thread.start()
     base_url = f"http://127.0.0.1:{port}"
 
-    from harness import global_throttle, safety_gate
-    from harness.global_throttle import GlobalRequestThrottle
     from harness.safety_gate import SafetyGate, SafetyGateConfig
 
     live: set[str] = set()
@@ -442,43 +449,12 @@ def run_self_test(*, cases: list[LegCase] | None = None, health_timeout: float =
                         "classes fall back to provisional this run")
             return frozenset()
 
-        # P0-7 throttle isolation: the fixture probes must not be rate-limited
-        # (it's a loopback, disposable fixture -- there's no "polite pace"
-        # to keep with it), but that must NOT come at the cost of a
-        # concurrent production engagement's real throttle policy. The old
-        # approach called global_throttle.configure(0), which mutated the
-        # single process-wide throttle singleton in place: for the whole
-        # duration of the self-test, ANY concurrent caller going through
-        # global_throttle.acquire() -- a real, enclosing engagement hitting
-        # a live target -- would also see "unlimited" until the finally
-        # block restored it. That is a real blast-radius hazard, not just a
-        # cosmetic one.
+        # P0-7 throttle isolation: the fixture probes are not paced, but only
+        # because each runs in the self-test's own pacing_exempt run
+        # (_validate_in_run). The shared global_throttle is never reconfigured
+        # or replaced, so a concurrent production run keeps its real pace.
         #
-        # Instead: build a throwaway, unconfigured GlobalRequestThrottle
-        # (rate 0 == unlimited == acquire() is a no-op) that is used ONLY by
-        # code running inside this self-test's own execution context, via
-        # the `_SCOPED_THROTTLE` contextvar + a dispatching replacement for
-        # the module-level `global_throttle.acquire` free function (the one
-        # every validator/send-site actually calls). The shared
-        # `global_throttle.throttle` singleton's rate/burst/tokens are never
-        # read or written here at all -- there is nothing to "restore"
-        # because nothing shared was ever mutated. A concurrent caller whose
-        # context does not have `_SCOPED_THROTTLE` set (a different thread,
-        # or a different asyncio Task not spawned from inside this call)
-        # keeps resolving straight through to the real, unmodified
-        # `global_throttle.throttle` for the entire self-test run, not only
-        # before/after it.
-        local_throttle = GlobalRequestThrottle()
-        real_acquire = global_throttle.acquire
-
-        async def _scoped_acquire() -> None:
-            scoped = _SCOPED_THROTTLE.get()
-            if scoped is not None:
-                await scoped.acquire()
-            else:
-                await real_acquire()
-
-        # A scoped, task-local gate (harness.safety_gate.gate_scope) -- never
+        # A scoped gate, passed to each case's own run by argument -- never
         # touches the process-wide default gate a concurrent/enclosing real
         # run relies on, and never grants anything beyond the loopback
         # fixture (allowed_hosts=["127.0.0.1"]).
@@ -486,40 +462,26 @@ def run_self_test(*, cases: list[LegCase] | None = None, health_timeout: float =
             "active_enabled": True, "allow_mutating_replay": True,
             "allowed_hosts": ["127.0.0.1"],
         }))
-        token = _SCOPED_THROTTLE.set(local_throttle)
-        global_throttle.acquire = _scoped_acquire
-        try:
-            # ARC-3: the disposable loopback fixture is also exempt from the shared
-            # per-origin bucket (context-local, so a concurrent real run is still paced).
-            with safety_gate.gate_scope(scoped_gate), global_throttle.unpaced():
-                for case in cases:
-                    try:
-                        if not case.available():
-                            # fail-safe: unavailable tool -- never counted as live
-                            reason = case.unavailable_reason or "a required tool is unavailable"
-                            log.info("leg self-test: case %r unavailable (%s) -- leaving it "
-                                     "provisional this run", case.marker, reason)
-                            _report(report_out, case.marker, "unavailable", reason)
-                            continue
-                        passed, reason = _case_outcome(case, base_url)
-                        if passed:
-                            live.add(case.marker)
-                        _report(report_out, case.marker, "live" if passed else "failed", reason)
-                    except Exception as exc:
-                        log.debug("leg self-test: case %r errored -- leaving it "
-                                  "provisional this run", case.marker, exc_info=True)
-                        _report(report_out, case.marker, "error",
-                                f"the case raised {type(exc).__name__}")
-                        continue
-        finally:
-            # Restore BOTH the contextvar and the module-level free function
-            # to their exact prior state, regardless of outcome -- a
-            # concurrent caller must never observe the scoped dispatch or
-            # the fixture-only throttle after (or, per the contextvar scope,
-            # during any interleaving outside this context) this call.
-            _SCOPED_THROTTLE.reset(token)
-            global_throttle.acquire = real_acquire
-    except Exception:
+        for case in cases:
+            try:
+                if not case.available():
+                    # fail-safe: unavailable tool -- never counted as live
+                    reason = case.unavailable_reason or "a required tool is unavailable"
+                    log.info("leg self-test: case %r unavailable (%s) -- leaving it "
+                             "provisional this run", case.marker, reason)
+                    _report(report_out, case.marker, "unavailable", reason)
+                    continue
+                passed, reason = _case_outcome(case, base_url, scoped_gate)
+                if passed:
+                    live.add(case.marker)
+                _report(report_out, case.marker, "live" if passed else "failed", reason)
+            except Exception as exc:  # boundary: error outcome recorded
+                log.debug("leg self-test: case %r errored -- leaving it "
+                          "provisional this run", case.marker, exc_info=True)
+                _report(report_out, case.marker, "error",
+                        f"the case raised {type(exc).__name__}")
+                continue
+    except Exception:  # boundary: logged
         log.warning("leg self-test crashed -- all confirmable classes fall back "
                     "to provisional this run", exc_info=True)
         return frozenset()
@@ -527,7 +489,7 @@ def run_self_test(*, cases: list[LegCase] | None = None, health_timeout: float =
         try:
             server.shutdown()
             thread.join(timeout=5.0)
-        except Exception:
+        except Exception:  # boundary: cleanup
             pass
 
     return frozenset(live)

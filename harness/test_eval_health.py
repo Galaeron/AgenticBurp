@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import unittest
 
-from harness.eval_health import evaluate_health
+from evaluation.eval_health import evaluate_health
 
 
 def _healthy_job(**overrides) -> dict:

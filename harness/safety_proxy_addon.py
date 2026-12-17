@@ -318,7 +318,7 @@ class SafetyProxyAddon:
                 getattr(client, "sni", None), getattr(client, "address", None),
                 getattr(client, "error", None),
             )
-        except Exception:
+        except Exception:  # boundary: logged
             # Even the diagnostic path fails closed in spirit: an error
             # while logging must never propagate and must never be
             # treated as license to do anything except leave the
@@ -336,7 +336,7 @@ class SafetyProxyAddon:
         """
         try:
             self._handle_request(flow)
-        except Exception:
+        except Exception:  # boundary: logged
             log.critical(
                 "safety_proxy: unhandled exception while evaluating a request -- "
                 "killing the flow rather than allowing it through by default. "

@@ -1,4 +1,4 @@
-"""AR-08b: route-independent issue identity through the real report path.
+"""route-independent issue identity through the real report path.
 
 Caller-level: the real JwtForgeValidator confirms against an owned loopback API
 through Orchestrator._validate_findings inside one entered RunContext, and the
@@ -62,9 +62,7 @@ class RouteIndependentIssueIdentityTests(_CallerBase, unittest.TestCase):
                         run_context=run)
                     self.assertEqual([r.status for r in reports], ["confirmed"])
                     out.extend(proofs)
-                    telemetry.bind_current_run(run.run_id)
-                    store.persist_findings(exchange, "jwt_forge", [findings[-1]])
-                telemetry.bind_current_run(None)
+                    store.persist_findings(exchange, "jwt_forge", [findings[-1]], run_id=run.run_id)
             return out
         return asyncio.run(go())
 

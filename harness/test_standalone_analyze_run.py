@@ -1,4 +1,4 @@
-"""I05, owner decision 2026-10-19: a standalone analyze() publishes its own run.
+"""Owner decision 2026-10-19: a standalone analyze() publishes its own run.
 
 analyze() always created a run with an explicit request ceiling
 (analyze.max_requests), but never published it as the enclosing run. Validators that send through
@@ -107,11 +107,28 @@ class StandaloneAnalyzeRunTests(_IsolatedStateBase, unittest.TestCase):
         self.assertTrue(self._limit_probes(target), "trusting the fixture did not restore the probe")
         self.assertEqual(len(target.requests), run.budget.used, target.requests)
 
-    def test_not_publishing_the_run_is_detected(self):
-        """Fault injection: analyze() creates its run but does not publish it."""
+    def test_bound_run_carries_the_gated_client_without_publishing(self):
+        """A validator bound to analyze()'s run hands that run to its
+        gated client, so even an unpublished (never entered) run is not bypassed:
+        at a zero ceiling the gated limit probe is refused, not sent privately."""
         target = self._target()
         self._analyze(target, ceiling=0, extra_patches=[
             patch.object(RunContext, "publish", lambda self: self)])
+        self.assertEqual(self._limit_probes(target), [])
+
+    def test_not_publishing_the_run_is_detected(self):
+        """Fault injection: analyze() creates its run but does not publish it, and the
+        gated client is built without the validator's bound run (as before refactor
+        When the bound run alone did not carry it)."""
+        from harness.safety_gate import GatedAsyncClient
+        real_init = GatedAsyncClient.__init__
+
+        def without_run(client, gate, name, *, run_context=None, **kw):
+            real_init(client, gate, name, **kw)
+        target = self._target()
+        self._analyze(target, ceiling=0, extra_patches=[
+            patch.object(RunContext, "publish", lambda self: self),
+            patch.object(GatedAsyncClient, "__init__", without_run)])
         self.assertTrue(self._limit_probes(target),
                         "not publishing the run no longer leaks -- the control is vacuous")
 

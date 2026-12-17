@@ -23,6 +23,11 @@ from harness.models import AgentReport, Finding, HttpExchange
 from harness.run_context import RunContext
 from harness.validators.registry import ValidatorRegistry
 from harness.chain_stage_patch import chain_patch
+from harness.testing_fixtures.fake_run import enclosed_case
+from harness.config_model import attach_settings
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1'])
 
 _EMAIL = {"Bearer a": "alice@example.test", "Bearer b": "bob@example.test"}
 _ALLOWED_ACCOUNT_FIELDS = {"email", "password", "name"}
@@ -159,7 +164,7 @@ class _Store(BaseHTTPRequestHandler):
 _RESTORE_ROUTES = ["DELETE /api/items/{id}", "DELETE /api/notes/{id}", "DELETE /api/accounts/{id}"]
 
 
-class _Fixture(unittest.IsolatedAsyncioTestCase):
+class _Fixture(_RunCase, unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), _Store)
         self.server.data, self.server.next_id = _seed(), 100
@@ -487,7 +492,7 @@ class CapabilityTests(_Fixture):
         self.assertEqual(denied["status"], "policy_denied")
 
 
-class ChainRoutingTests(unittest.TestCase):
+class ChainRoutingTests(_RunCase, unittest.TestCase):
     def ex(self, method, path, body):
         return HttpExchange(url="http://127.0.0.1:1" + path, method=method,
                             request_body=json.dumps(body))
@@ -585,7 +590,8 @@ class ChainCallerTests(_Fixture):
                 await orch.investigate_engagement(
                     self.origin + "/", [RoleSession("anonymous", {})], max_nodes=1,
                     max_chain_rounds=0, discovery_max_probes=1, run_context=run)
-        return [(v, r) for v, r in seen if v.run_context is run], run
+        # Each leg runs on its case's view of the run (CaseRun.run is the run itself).
+        return [(v, r) for v, r in seen if getattr(v.run_context, "run", None) is run], run
 
     async def test_chain_confirms_mass_assignment_at_create_and_deletes(self):
         seen, run = await self.run_chain("mass_assignment_create", writes=True)
@@ -614,7 +620,7 @@ class ConfirmationCallerTests(_Fixture):
         from harness.orchestrator_confirm import ConfirmMixin
         reg, run = self.build(registry_writes=registry_writes)
         caller = ConfirmMixin()
-        caller.config = {"validators": {"active_enabled": True}}
+        attach_settings(caller, {"validators": {"active_enabled": True}})
         caller.allowed_hosts = ["127.0.0.1"]
         caller.validator_registry = reg
         reg.validators = {"write_integrity": reg.validators["write_integrity"]}

@@ -22,9 +22,10 @@ import ssl
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 from .base import Validator, ValidationResult
+from .readiness import Refusal
 from .send_failures import SendFailures
 
 if TYPE_CHECKING:
@@ -67,6 +68,20 @@ class CryptoValidator(Validator):
     """
 
     name = "crypto_validator"
+    unbound_checks = {"WSTG-CONF-07": "HTTP absence does not prove HTTPS HSTS policy"}
+
+    @classmethod
+    def check_precondition(cls, q):
+        plain_http = q.exchange is not None and urlsplit(q.exchange.url).scheme == "http"
+        if q.check_id == "WSTG-CRYP-01":
+            if plain_http:
+                return Refusal("unsupported", "protocol_inapplicable", "no TLS surface on this HTTP target")
+            return Refusal("unsupported", "check_adapter_missing", "no TLS configuration adapter is bound")
+        if q.check_id == "WSTG-CONF-07" and plain_http:
+            # RFC 6797 8.1: a browser ignores Strict-Transport-Security over plain HTTP.
+            return Refusal("unsupported", "protocol_inapplicable",
+                           "HSTS applies to HTTPS responses; this target is plain HTTP")
+        return super().check_precondition(q)
     finding_classes = {"crypto", "cryptography", "weak crypto", "weak_crypto", "tls", "ssl"}
     active = True
 
@@ -120,22 +135,21 @@ class CryptoValidator(Validator):
         if not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
             return ValidationResult(
                 validator=self.get_name(), status="skipped",
-                finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                finding_class=finding.vulnerability_class, confidence=0.0,
                 summary=scope_lock.out_of_scope_reason(exchange.url, self.allowed_hosts),
                 evidence="", raw_output="")
         tests: list[CryptoTestResult] = []
         try:
             parsed = urlparse(exchange.url)
+            headers_lower = {k.lower(): v for k, v in (exchange.response_headers or {}).items()}
+            cookies = split_set_cookie(headers_lower.get("set-cookie", ""))
             if parsed.scheme == "https":
                 tests.append(self._check_tls(parsed.hostname, parsed.port or 443))
             else:
-                tests.append(CryptoTestResult(
-                    "TLS Configuration", False, "high",
-                    "This exchange used plain HTTP, not HTTPS -- transport is unencrypted by definition",
-                    f"URL scheme: {parsed.scheme}", vulnerable=True,
-                ))
-            tests.append(self._check_hsts(exchange))
-            tests.append(self._check_cookie_attributes(exchange))
+                tests.append(check_cleartext(parsed.scheme,
+                                             request_carries_credentials(exchange.request_headers) or bool(cookies)))
+            tests.append(check_hsts(parsed.scheme, headers_lower.get("strict-transport-security")))
+            tests.append(check_cookies(cookies))
 
             checked = [t for t in tests if t.checked]
             vulnerable = any(t.vulnerable for t in checked)
@@ -146,33 +160,12 @@ class CryptoValidator(Validator):
                     failures=[t.failure for t in failed], refused=sum(t.refused for t in failed))
                 return sends.result(self.get_name(), finding.vulnerability_class, "crypto")
 
-            severities = [t.severity for t in checked if t.vulnerable]
-            severity = "critical" if "critical" in severities else ("high" if "high" in severities else "medium")
-
-            vulnerable_tests = [t for t in checked if t.vulnerable]
-            summary_parts = []
-            if vulnerable_tests:
-                summary_parts.append(f"Cryptography/transport issue(s) confirmed: {len(vulnerable_tests)}")
-                for t in vulnerable_tests:
-                    summary_parts.append(f"  - {t.test_name}: {t.detail}")
-            else:
-                summary_parts.append("No transport/crypto issue confirmed by these checks")
-
-            return ValidationResult(
-                validator=self.get_name(),
-                status="confirmed" if vulnerable else "not_confirmed",
-                finding_class=finding.vulnerability_class,
-                confidence=0.9 if vulnerable else 0.2,
-                confirmed=vulnerable,
-                summary=" ".join(summary_parts),
-                evidence=self._build_evidence(checked),
-                raw_output=self._build_raw_output(tests),
-            )
-        except Exception as e:
+            return judge_transport(tests, finding.vulnerability_class, self.get_name())
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"Crypto validation error: {e}")
             return ValidationResult(
                 validator=self.get_name(), status="error",
-                finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                finding_class=finding.vulnerability_class, confidence=0.0,
                 summary=f"Crypto validation failed: {e}", evidence="", raw_output=str(e),
             )
 
@@ -193,7 +186,7 @@ class CryptoValidator(Validator):
                 f"Certificate verification failed: {e}",
                 str(e), vulnerable=True,
             )
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             log.debug(f"TLS check failed for {hostname}:{port}: {e}")
             return CryptoTestResult("TLS Configuration", True, "low",
                                      f"Could not establish TLS connection to verify: {e}", "", checked=False,
@@ -225,51 +218,100 @@ class CryptoValidator(Validator):
             f"Protocol: {version}", vulnerable=False,
         )
 
-    def _check_hsts(self, exchange: HttpExchange) -> CryptoTestResult:
-        parsed = urlparse(exchange.url)
-        if parsed.scheme != "https":
-            return CryptoTestResult("HSTS Header", True, "low", "Not an HTTPS exchange", "", checked=False)
 
-        headers_lower = {k.lower(): v for k, v in (exchange.response_headers or {}).items()}
-        if "strict-transport-security" not in headers_lower:
-            return CryptoTestResult(
-                "HSTS Header", False, "medium",
-                "No Strict-Transport-Security header on this HTTPS response -- a user who is ever "
-                "downgraded to http:// (or clicks an old http:// link/bookmark) is not protected "
-                "from SSL-stripping on that first request",
-                "Strict-Transport-Security header absent", vulnerable=True,
-            )
-        return CryptoTestResult("HSTS Header", True, "low",
-                                 f"HSTS present: {headers_lower['strict-transport-security']}", "", vulnerable=False)
+# Item 12: the pure checks below are also the judge of the Burp plane's
+# crypto_transport_validation observations (harness/plane_observations.py);
+# the rules marked "ported" come from its deleted CryptoTransportLogic.
 
-    def _check_cookie_attributes(self, exchange: HttpExchange) -> CryptoTestResult:
-        headers_lower = {k.lower(): v for k, v in (exchange.response_headers or {}).items()}
-        set_cookie = headers_lower.get("set-cookie", "")
-        if not set_cookie:
-            return CryptoTestResult("Cookie Attributes", True, "low", "No Set-Cookie header in this exchange", "", checked=False)
+_CREDENTIAL_HEADERS = ("authorization", "cookie")
 
-        missing = []
-        if "secure" not in set_cookie.lower():
-            missing.append("Secure")
-        if "httponly" not in set_cookie.lower():
-            missing.append("HttpOnly")
-        if "samesite" not in set_cookie.lower():
-            missing.append("SameSite")
 
+def request_carries_credentials(request_headers: dict | None) -> bool:
+    """Whether a request sent an Authorization or Cookie header."""
+    return any(k.lower() in _CREDENTIAL_HEADERS and str(v).strip() for k, v in (request_headers or {}).items())
+
+
+def split_set_cookie(value: str | None) -> list[str]:
+    """Set-Cookie values; the capture joins same-name headers with a newline."""
+    return [c.strip() for c in (value or "").split("\n") if c.strip()]
+
+
+def check_cleartext(scheme: str, carries_credentials: bool) -> CryptoTestResult:
+    """A plain-HTTP exchange. Ported: credentials or session cookies on it make
+    the exposure direct (high); without them it is medium."""
+    if carries_credentials:
+        return CryptoTestResult(
+            "TLS Configuration", False, "high",
+            "This exchange used plain HTTP, not HTTPS, and carried credentials or session cookies "
+            "-- anyone on the network path can read or replay them",
+            f"URL scheme: {scheme}; credentials or Set-Cookie present", vulnerable=True,
+        )
+    return CryptoTestResult(
+        "TLS Configuration", False, "medium",
+        "This exchange used plain HTTP, not HTTPS -- transport is unencrypted by definition "
+        "(no credentials were observed on this exchange)",
+        f"URL scheme: {scheme}", vulnerable=True,
+    )
+
+
+def check_hsts(scheme: str, hsts: str | None) -> CryptoTestResult:
+    """HSTS on an HTTPS response. Ported: a blank header value is no policy."""
+    if scheme != "https":
+        return CryptoTestResult("HSTS Header", True, "low", "Not an HTTPS exchange", "", checked=False)
+    if hsts is None or not hsts.strip():
+        return CryptoTestResult(
+            "HSTS Header", False, "medium",
+            "No Strict-Transport-Security header on this HTTPS response -- a user who is ever "
+            "downgraded to http:// (or clicks an old http:// link/bookmark) is not protected "
+            "from SSL-stripping on that first request",
+            "Strict-Transport-Security header absent" if hsts is None else "Strict-Transport-Security header empty",
+            vulnerable=True,
+        )
+    return CryptoTestResult("HSTS Header", True, "low", f"HSTS present: {hsts}", "", vulnerable=False)
+
+
+def check_cookies(set_cookies: list[str]) -> CryptoTestResult:
+    """Secure / HttpOnly / SameSite on each Set-Cookie. Ported: each cookie is
+    checked on its own, so one hardened cookie no longer hides another."""
+    if not set_cookies:
+        return CryptoTestResult("Cookie Attributes", True, "low", "No Set-Cookie header in this exchange", "",
+                                checked=False)
+    gaps = []
+    for cookie in set_cookies:
+        low = cookie.lower()
+        missing = [attr for attr, token in (("Secure", "secure"), ("HttpOnly", "httponly"),
+                                            ("SameSite", "samesite")) if token not in low]
         if missing:
-            return CryptoTestResult(
-                "Cookie Attributes", False, "medium",
-                f"Set-Cookie is missing: {', '.join(missing)}",
-                f"Set-Cookie: {set_cookie[:200]}", vulnerable=True,
-            )
-        return CryptoTestResult("Cookie Attributes", True, "low", "Cookie carries Secure/HttpOnly/SameSite", "", vulnerable=False)
+            gaps.append(f"{cookie.split('=', 1)[0].strip() or '(unnamed)'} is missing {', '.join(missing)}")
+    if gaps:
+        return CryptoTestResult(
+            "Cookie Attributes", False, "medium",
+            "Set-Cookie: " + "; ".join(gaps),
+            "Set-Cookie: " + " | ".join(c[:200] for c in set_cookies), vulnerable=True,
+        )
+    return CryptoTestResult("Cookie Attributes", True, "low", "Cookie carries Secure/HttpOnly/SameSite", "",
+                            vulnerable=False)
 
-    def _build_evidence(self, tests: list[CryptoTestResult]) -> str:
-        vulnerable = [t for t in tests if t.vulnerable]
-        if not vulnerable:
-            return "No transport/crypto issue confirmed"
-        return " | ".join(f"{t.test_name}: {t.detail} ({t.severity})" for t in vulnerable)
 
-    def _build_raw_output(self, tests: list[CryptoTestResult]) -> str:
-        import json
-        return json.dumps([t.to_dict() for t in tests], indent=2)
+def judge_transport(tests: list[CryptoTestResult], finding_class: str,
+                    validator: str = "crypto_validator") -> ValidationResult:
+    """The verdict over the transport checks that ran (pure)."""
+    import json
+    checked = [t for t in tests if t.checked]
+    vulnerable_tests = [t for t in checked if t.vulnerable]
+    if vulnerable_tests:
+        summary_parts = [f"Cryptography/transport issue(s) confirmed: {len(vulnerable_tests)}"]
+        summary_parts += [f"  - {t.test_name}: {t.detail}" for t in vulnerable_tests]
+        evidence = " | ".join(f"{t.test_name}: {t.detail} ({t.severity})" for t in vulnerable_tests)
+    else:
+        summary_parts = ["No transport/crypto issue confirmed by these checks"]
+        evidence = "No transport/crypto issue confirmed"
+    return ValidationResult(
+        validator=validator,
+        status="confirmed" if vulnerable_tests else "not_confirmed",
+        finding_class=finding_class,
+        confidence=0.9 if vulnerable_tests else 0.2,
+        summary=" ".join(summary_parts),
+        evidence=evidence,
+        raw_output=json.dumps([t.to_dict() for t in tests], indent=2),
+    )

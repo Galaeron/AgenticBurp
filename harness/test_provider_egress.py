@@ -131,14 +131,16 @@ class TestSettingsEndpointExposesRedactedDiagnostics(_EnvVarSandbox):
     def test_get_settings_includes_llm_providers_without_key_values(self):
         import asyncio as _asyncio
         os.environ["OPENAI_API_KEY"] = "sk-should-never-appear"
-        from harness import server
+        from harness.testing_fixtures.server_app import endpoint, make_app, server_of
+        app = make_app()
 
         # /settings is a sensitive-read endpoint: it now requires the effective
         # bearer token even when get_settings() is called directly.
-        result = _asyncio.run(server.get_settings(authorization=f"Bearer {server._mutation_token()}"))
+        result = _asyncio.run(endpoint(app, "get_settings")(
+            authorization=f"Bearer {server_of(app)._mutation_token()}"))
         self.assertIn("llm_providers", result)
         self.assertIn("coordinator", result["llm_providers"])
-        self.assertIn("critique", result["llm_providers"])
+        self.assertNotIn("critique", result["llm_providers"])  # removed in batch I2
         self.assertNotIn("sk-should-never-appear", repr(result))
 
 

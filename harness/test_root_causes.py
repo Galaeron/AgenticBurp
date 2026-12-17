@@ -1,4 +1,4 @@
-"""EFF-3: occurrences, issues and root causes are three counts, each with its unit.
+"""Occurrences, issues and root causes are three counts, each with its unit.
 
 r11 reported "117 unique" vulnerabilities: one group per proof-bound case. By root cause
 it had about 16-18 (r11-postmortem.md). One CSP policy was 135 records, and 15 groups

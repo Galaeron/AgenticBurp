@@ -1,4 +1,4 @@
-"""Caller-level coverage for AnalysisResponse.agents_circuit_open (B2-1).
+"""Caller-level coverage for AnalysisResponse.agents_circuit_open.
 
 orchestrator_detect.py's analyze() stamps agents_circuit_open on the response
 it builds by reading the shared ollama circuit breaker's `.is_open` via
@@ -81,7 +81,7 @@ def _build(ollama) -> Orchestrator:
 
 
 class CircuitOpenResponseFlagTests(unittest.IsolatedAsyncioTestCase):
-    """B2-1: the shared ollama circuit breaker being OPEN during a run must be
+    """The shared ollama circuit breaker being OPEN during a run must be
     observable on the AnalysisResponse itself (agents_circuit_open), not just
     inferred from silence/telemetry."""
 

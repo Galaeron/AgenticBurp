@@ -1,4 +1,4 @@
-"""W-12: cross-identity confirmation is auto-armed for applicable object-scoped
+"""cross-identity confirmation is auto-armed for applicable object-scoped
 requests WITHIN an active, scoped engagement that has registered identities --
 and only then. Applicability is automatic; authorization to send stays explicit
 (active_enabled AND identities for the host)."""
@@ -8,6 +8,7 @@ import unittest
 from harness import identity_headers
 from harness.validators.registry import ValidatorRegistry
 from harness.models import Finding, HttpExchange
+from harness.config_model import attach_settings
 
 
 def _reg(active=True):
@@ -86,7 +87,7 @@ class SeedIdentitiesFromStoreTests(unittest.TestCase):
         from harness.orchestrator_detect import DetectMixin
         stub = DetectMixin.__new__(DetectMixin)
         stub.validator_registry = _reg(active=active)
-        stub.config = {"validators": {"active_enabled": active}}
+        attach_settings(stub, {"validators": {"active_enabled": active}})
         stub.allowed_hosts = ["shop.test"]
         return stub
 

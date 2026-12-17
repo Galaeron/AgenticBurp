@@ -223,10 +223,10 @@ class PassivePersistenceTests(unittest.TestCase):
             el.emit(el.EventType.FINDING_REVISION, ref, "passive review concluded")
             self.assertTrue(el.reconstruct_persisted(ref)["complete"])
         persist = store.persist_ledger_event
-        def reject_observations(event):
+        def reject_observations(event, **owner):
             if event["event_type"] == "observation":
                 raise OSError("synthetic rejected event")
-            return persist(event)
+            return persist(event, **owner)
         with patch.object(store, "persist_ledger_event", side_effect=reject_observations):
             with self.assertLogs("harness.evidence_ledger", level="WARNING"):
                 for ref in ("first", "second"):

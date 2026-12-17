@@ -40,6 +40,10 @@ from harness.validators.base import ValidationResult
 from harness.test_engagement_transport_callers import (
     _ROLES, _Model, _Target, _canned, _config, _install_model)
 from harness.chain_stage_patch import chain_patch
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1'])
 
 # Reachable and captured by both identities. These coverage caller tests suppress
 # earlier shape dispatch so a cached worklist result cannot replace the SQL leg.
@@ -74,7 +78,7 @@ def _is_sqli_preflight(request) -> bool:
     return "' OR '1'='" in unquote_plus(request[1])
 
 
-class _IsolatedStateBase(unittest.TestCase):
+class _IsolatedStateBase(_RunCase, unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.mkdtemp(prefix="i05a_escape_")
         self._orig = (store._DB_PATH, cache._cache)
@@ -161,13 +165,18 @@ class CoverageDriveSqlmapLegTests(_IsolatedStateBase, unittest.TestCase):
         target, rc, _ = self._run(max_requests=200, run_hosts=("other.test",))
         self.assertEqual(target.requests, [])
 
-    def test_disabling_the_validator_run_fallback_is_detected(self):
-        """Fault injection: without the Validator base's enclosing-run fallback the
-        unbound registry sqlmap sends past the exhausted budget again."""
-        target, _, _ = self._run(max_requests=0, extra_patches=[
+    def test_the_drive_binds_its_leg_without_the_enclosing_run_fallback(self):
+        """Fault injection: with the Validator base's enclosing-run fallback
+        removed, the coverage drive's sqlmap still sends only through the owning
+        run (every send counted by its budget): the drive binds its legs to the run
+        itself. (Before refactor item 4 the unbound leg then sent past the budget
+        on a plain client; now a leg with no run sends nothing at all --
+        test_validator_no_run_guard.)"""
+        target, rc, _ = self._run(max_requests=200, extra_patches=[
             patch("harness.validators.base._enclosing_run", return_value=None)])
         self.assertTrue([r for r in target.requests if _is_sqli_preflight(r)],
-                        "removing the fallback no longer leaks -- the control is vacuous")
+                        "the coverage drive never reached the sqlmap preflight")
+        self.assertEqual(len(target.requests), rc.budget.used, target.requests)
 
 
 # --- A2: auto-escalation inside analyze() ------------------------------------------
@@ -381,7 +390,9 @@ class ApiSecurityLimitProbeTests(_IsolatedStateBase, unittest.TestCase):
 
 
 # --- A3: the class-level guards at their seams --------------------------------------
-class EnclosingRunSeamTests(unittest.TestCase):
+class EnclosingRunSeamTests(_RunCase, unittest.TestCase):
+    enclosed_hosts = None   # these tests enter (and leave) their own runs
+
     def _registry_validators(self):
         cfg = _config(mutating=False)
         orch = Orchestrator(cfg)

@@ -31,6 +31,10 @@ from harness.test_engagement_transport_callers import _EngagementCallerBase, _co
 from harness.test_execution_registry import _Counting, _ex, _finding_of, _Target
 from harness.validators.base import ValidationResult, Validator
 from harness.validators.sqlmap import SqlmapValidator
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['127.0.0.1'])
 
 
 def _drive_config(*, mutating):
@@ -80,7 +84,7 @@ class PerParameterCaseTests(_EngagementCallerBase, unittest.TestCase):
         self.assertEqual([c[c.index("-p") + 1] for c in scans if "-p" in c], ["q"])
 
 
-class FullScanCoverPredicateTests(unittest.TestCase):
+class FullScanCoverPredicateTests(_RunCase, unittest.TestCase):
     """full_scan_covers names only an input a full scan reaches as `-p` would."""
 
     def _finding(self, loc, name, only=True):
@@ -126,7 +130,7 @@ class FullScanCoverPredicateTests(unittest.TestCase):
         self.assertTrue(result.confirmed)
 
 
-class ClassFreeKeyTests(unittest.TestCase):
+class ClassFreeKeyTests(_RunCase, unittest.TestCase):
     """Findings filing one shape under different classes share one scan."""
 
     CLASSES = ("sqli", "sql_injection", "insecure_direct_object_reference")
@@ -168,12 +172,13 @@ class _Sending(Validator):
     active = True
 
     def __init__(self, ctx, sends, *, name="sqlmap", transient=False):
-        self.name, self.ctx, self.sends, self.transient = name, ctx, sends, transient
+        self.name, self.sends, self.transient = name, sends, transient
+        self.run_context = ctx
         self.calls = 0
 
     async def validate(self, finding, exchange):
         self.calls += 1
-        ex = self.ctx.executor()
+        ex = self.run_context.executor()   # the dispatch's case view of the run
         for i in range(self.sends):
             await ex.execute(TypedRequest("GET", f"{exchange.url}&n={i}"), capability="sqlmap")
         return ValidationResult(self.name, "error", "sqli",
@@ -181,7 +186,7 @@ class _Sending(Validator):
                                 transient_stop=self.transient)
 
 
-class AnsweredRetryTests(unittest.TestCase):
+class AnsweredRetryTests(_RunCase, unittest.TestCase):
 
     def _three_cases(self, sends, **kw):
         target = _Target()
@@ -211,6 +216,15 @@ class AnsweredRetryTests(unittest.TestCase):
         for ref in results[1:]:
             self.assertEqual(ref.sent_count, 0)
             self.assertIn("answered 45 times", ref.summary)
+
+    def test_control_unbound_dispatch_counts_no_sends(self):
+        """Item 4 control: the count reaches the result only through the dispatch's
+        case view (bind_case); a dispatch that does not bind one counts nothing."""
+        with patch("harness.orchestrator_chain_support.bind_case",
+                   new=lambda validator, case_ref, counter=None: validator):
+            results, _validator, requests = self._three_cases(45)
+        self.assertEqual(requests, 45)
+        self.assertEqual(results[0].observed_sends, 0)
 
     def test_control_a_scan_with_few_answers_keeps_its_retry(self):
         _results, validator, _ = self._three_cases(5)

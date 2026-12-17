@@ -10,7 +10,9 @@ import functools
 import hashlib
 import time
 
+from harness import evidence
 from harness.models import Finding, HttpExchange
+from harness.telemetry import record_error
 from harness.orchestrator_helpers import log
 
 
@@ -130,12 +132,11 @@ async def review_captured_exchanges(orch, state, captured, *, max_reviews: int =
 
     `model_failed`, when given a set, gets the observation key of each capture whose
     analysis raised, had an agent report a `raw_error` (a model call that failed or
-    was cut short by the circuit breaker), or had a stage fail (a failed critique
-    ships its findings unreviewed). The capture stays in `seen`; a retry round
+    was cut short by the circuit breaker), or had a stage fail. The capture stays in `seen`; a retry round
     discards it from there to review it again.
 
     `should_stop()`, when given, is asked before each capture is taken; a reason it
-    returns ends the review like a bound does (harness/review_overlap.py stops a
+    returns ends the review like a bound does (harness/run_queue.py ReviewOverlap stops a
     background review this way). A cancellation is a bound too: the capture being
     analyzed when it lands, and the captures grouped under it, are put back as
     unreviewed (out of `seen`, out of the counts), the leftovers are reported as
@@ -143,7 +144,7 @@ async def review_captured_exchanges(orch, state, captured, *, max_reviews: int =
     {stopped_by, reviewed, produced, remaining} for this call.
 
     `groups`, when given a dict, carries `group_identical` across calls that share it
-    (harness/review_overlap.py's IdleReview and the capture_review pass after it): each
+    (harness/run_queue.py IdleReview and the capture_review pass after it): each
     representative whose review finished is kept under its content key, and a later
     call groups an unseen capture with that content under it, as one call over all the
     captures would, instead of reviewing the same content again. `report_left=False`
@@ -161,7 +162,7 @@ async def review_captured_exchanges(orch, state, captured, *, max_reviews: int =
             model_failed=model_failed, journal_key=journal_key,
             should_stop=should_stop, outcome_out=outcome_out, groups=groups,
             report_left=report_left)
-    # HU-5: whatever ends the review (a bound, an error, a cancellation), the handoff
+    # Whatever ends the review (a bound, an error, a cancellation), the handoff
     # gets the captures it left unreviewed. Bookkeeping only.
     seen = seen if seen is not None else set()
     _handoff.attach_state(state)
@@ -176,7 +177,7 @@ async def review_captured_exchanges(orch, state, captured, *, max_reviews: int =
     finally:
         try:
             _handoff.note_captures(captured, seen)
-        except Exception:
+        except Exception:  # boundary: logged at debug
             log.debug("handoff capture bookkeeping failed", exc_info=True)
 
 
@@ -209,7 +210,7 @@ async def _review_captured_exchanges(orch, state, captured, *, max_reviews, run_
         for cap in captured or []:
             try:
                 ex = cap if isinstance(cap, HttpExchange) else HttpExchange(**cap)
-            except Exception:
+            except (TypeError, ValueError):
                 continue
             key = assessment_health.observation_key(ex)
             if key in seen:
@@ -242,24 +243,24 @@ async def _review_captured_exchanges(orch, state, captured, *, max_reviews, run_
                 break
             try:
                 ex = cap if isinstance(cap, HttpExchange) else HttpExchange(**cap)
-            except Exception:
+            except (TypeError, ValueError):
                 continue
             reviewed += 1
             tier = assessment_health.TIER_NAMES[assessment_health.capture_tier(ex)]
             tier_counts[tier] += 1
-            # R05: record the captured request template on its endpoint so the graph +
+            # Record the captured request template on its endpoint so the graph +
             # coverage replay the real body/query/content-type/object-id, not an empty
             # fabricated shape. Cheap and additive; failure must not sink the review.
             try:
                 state.record_template(ex.url, ex.method, ex)
-            except Exception:
+            except Exception:  # boundary: template bookkeeping; the review continues
                 pass
             key = assessment_health.observation_key(ex)
             unit_key = key
             if journal_key is not None and (resumed is not None or on_review is not None):
                 try:
                     unit_key = journal_key(ex)
-                except Exception:   # a key that cannot be built is a journal miss, never an error
+                except Exception:  # boundary: journal key bookkeeping; falls back to the plain key
                     unit_key = key
             if resumed is not None and unit_key in resumed:
                 findings = list(resumed[unit_key].get("findings") or [])
@@ -269,7 +270,7 @@ async def _review_captured_exchanges(orch, state, captured, *, max_reviews, run_
                 in_flight = (key, tier, grouped_before)
                 try:
                     resp = await orch.analyze(ex, _from_discovery=True, run_context=run_context)
-                except Exception as e:  # one capture's failure must not sink the rest
+                except Exception as e:  # boundary: one capture's failure must not sink the rest
                     in_flight = None
                     # Captures grouped under this representative were not actually reviewed:
                     # unmark them, so a later review round (a chain round) can still take them.
@@ -285,8 +286,8 @@ async def _review_captured_exchanges(orch, state, captured, *, max_reviews, run_
                               getattr(ex, "url", "?"), e)
                     continue
                 in_flight = None
-                # A failed stage (today: the critique, which then ships its findings
-                # unreviewed) is a failed model call too, so a retry round reviews it again.
+                # A failed stage (none records one since the critique pass was removed)
+                # is a failed model call too, so a retry round reviews it again.
                 if model_failed is not None and (
                         any(getattr(r, "raw_error", None) for r in resp.agent_reports)
                         or any(getattr(o, "status", None) == "failed"
@@ -345,7 +346,7 @@ async def universal_header_audit(orch, state, captured, *, max_exchanges: int = 
     if not hasattr(orch, 'validator_registry') or orch.validator_registry is None:
         return 0
 
-    # HU-5: every capture starts out unreviewed in the run's handoff, so a run that
+    # Every capture starts out unreviewed in the run's handoff, so a run that
     # stops before capture review still names them. Bookkeeping only.
     try:
         from harness import run_handoff
@@ -353,14 +354,14 @@ async def universal_header_audit(orch, state, captured, *, max_exchanges: int = 
         if _handoff is not None:
             _handoff.attach_state(state)
             _handoff.note_captures(captured, ())
-    except Exception:
+    except Exception:  # boundary: logged at debug
         log.debug("handoff capture bookkeeping failed", exc_info=True)
 
     audit_validators = orch.validator_registry.header_audit_validators()
     if not audit_validators:
         return 0
     if run_context is not None:
-        # I03: the audit's active probes spend the owning run's transport.
+        # The audit's active probes spend the owning run's transport.
         audit_validators = orch.validator_registry.bind_run_context(audit_validators, run_context)
 
     from harness.validators.verbose_error_validator import (
@@ -376,10 +377,12 @@ async def universal_header_audit(orch, state, captured, *, max_exchanges: int = 
     registry = getattr(run_context, "execution_registry", None)
     if not callable(getattr(registry, "run_audit", None)):
         registry = None
+    run_id = getattr(run_context, "run_id", "") or ""   # this run's telemetry bucket
     for cap in islice(review_frontier(captured), max_exchanges):
         try:
             ex = cap if isinstance(cap, HttpExchange) else HttpExchange(**cap)
-        except Exception:
+        except (TypeError, ValueError) as e:   # a malformed capture: not audited, and the run says so
+            record_error("universal_header_audit.malformed_capture", e, logger=log, run_id=run_id)
             continue
 
         exchange_findings = []
@@ -424,7 +427,7 @@ async def universal_header_audit(orch, state, captured, *, max_exchanges: int = 
                             call=functools.partial(v.validate, dummy_finding, ex))]
                 for result in results:
                     if result.confirmed:
-                        exchange_findings.append(Finding(
+                        header_finding = Finding(
                             vulnerability_class=result.finding_class,
                             severity="medium",
                             confidence=result.confidence,
@@ -432,13 +435,14 @@ async def universal_header_audit(orch, state, captured, *, max_exchanges: int = 
                             evidence=result.evidence,
                             suggested_test="",
                             basis="derived",
-                            confirmed=True,
                             confirmation_method=v.get_name(),
                             header_fingerprint=getattr(result, "header_fingerprint", "") or "",
-                        ))
-            except Exception as e:
-                log.debug("universal_header_audit: %s failed on %s: %s",
-                          v.get_name(), getattr(ex, "url", "?"), e)
+                        )
+                        evidence.confirm_finding(header_finding, leg=v.get_name())
+                        exchange_findings.append(header_finding)
+            except Exception as e:  # boundary: one validator's error is recorded, never "no finding"
+                record_error(f"universal_header_audit.{v.get_name()}", e, logger=log,
+                             detail=getattr(ex, "url", "?"), run_id=run_id)
 
         if exchange_findings:
             state.ingest_findings(

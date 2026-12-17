@@ -7,6 +7,7 @@ harness.coverage_tracker, the facade, not from this module.
 from __future__ import annotations
 
 from harness.categories import canonicalize
+from harness.coverage_model_cells import EVENT_CELL_STATUS, cell_status_of
 from harness.coverage_model import (
     CHECKS_BY_ID, CHECK_ID_SCHEME, CellResult, CellStatus, check_id_scheme_of, is_legacy_check_id,
     resolve_check_id, specific_class_token,
@@ -93,7 +94,7 @@ class _MatrixMixin:
     def build(self, endpoints: dict[str, dict], identities: list[str],
               identity_roles: dict[str, str] | None = None) -> dict:
         """Fill applicability across identities × endpoints × checks, then mark
-        reachability skips. `identities` are durable principal ids (R02);
+        reachability skips. `identities` are durable principal ids;
         `identity_roles` maps each to its role for reachability (reachable_roles is
         role-based) -- defaulting a principal to itself when unmapped. `endpoints`
         maps endpoint_key -> a dict carrying path/methods/access/reachable_roles/
@@ -196,7 +197,7 @@ class _MatrixMixin:
         return n
 
     def record_execution_events(self, events) -> int:
-        """Record REAL leg executions into the matrix (R01).
+        """Record REAL leg executions into the matrix.
 
         Each event is a mapping identifying a cell (`identity`, `endpoint_key`, and
         either a `check_id` or a `confirmation` leg name) plus the observed
@@ -210,20 +211,15 @@ class _MatrixMixin:
         identity/check. No event => no attempt recorded; the cell stays pending and
         `finalize_pending_reasons` marks it skipped with an explicit reason. Returns
         the number of cells updated."""
-        _STATUS = {
-            "confirmed": CellStatus.CONFIRMED, "detected": CellStatus.DETECTED,
-            "not_detected": CellStatus.NOT_DETECTED, "not_confirmed": CellStatus.NOT_DETECTED,
-            "error": CellStatus.ERROR, "skipped": CellStatus.SKIPPED,
-        }
         n = 0
         for ev in events or []:
             ident = ev.get("identity")
             ep_key = ev.get("endpoint_key")
-            status = _STATUS.get((ev.get("status") or "").lower())
+            status = cell_status_of(ev.get("status"), EVENT_CELL_STATUS, None)
             if not ident or not ep_key or status is None:
                 continue
             if ev.get("check_id"):
-                # WG-1: an event naming a legacy (pre-WG-1) id lands on its current
+                # An event naming a legacy (pre-WG-1) id lands on its current
                 # cell; an unknown id matches no cell and is skipped below. Events
                 # come from this run's legs (no persisted ledger is replayed), so an
                 # unmarked event uses the current id scheme; one stamped

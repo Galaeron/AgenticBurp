@@ -1,10 +1,9 @@
 """
-eval_adapter.py -- shared eval artifact adapter (PR-5, BP-2).
+eval_adapter.py -- shared eval artifact adapter.
 
 `testing/blind-target-2/run_blind_eval.py` and `testing/test-target/
 run_ablation_live.py` are two independent drivers that each hand-roll their
-own scoring/visibility bookkeeping (R14: they diverge; a repro driver
-referenced by an old note does not exist in this repo). This module is the
+own scoring/visibility bookkeeping, and they diverge. This module is the
 shared adapter a future driver migration can consume instead of
 reimplementing that bookkeeping a third time -- it does NOT rewrite either
 driver (that migration is a documented follow-on; see the module docstring
@@ -13,7 +12,7 @@ end).
 Two entry points:
 
   * `build_eval_artifact(...)` -- from a REAL run's persisted findings (store
-    rows) + the REAL report decision + a PR-2 label `Manifest`, produce one
+    rows) + the REAL report decision + a label `Manifest`, produce one
     canonical, JSON-serializable eval artifact: finding ids/classes at the
     raw/surfaced/lead(quarantined) stages, per-exchange attribution, a
     `ScoreProvenance` block, and strict metrics (exact-class, any-alert,
@@ -25,11 +24,11 @@ Two entry points:
     either: pure recomputation over what is already in `saved`.
 
 REUSE (not reimplemented here):
-  * `harness.score_provenance.ScoreProvenance`             -- run provenance.
+  * `evaluation.score_provenance.ScoreProvenance`             -- run provenance.
   * `testing.strict_score` / `testing.evidence_grade`      -- all scoring.
   * `testing.labels.manifest.Manifest`                     -- ground truth.
   * `harness.store.finding_observations` / `all_host_findings` -- exact
-    per-exchange attribution (AR-3) and the store's own raw findings.
+    per-exchange attribution and the store's own raw findings.
   * `harness.confirmation_gate.should_quarantine_as_lead` /
     `is_low_confidence_generic_guess` / `is_uncorroborated_catchall_guess` --
     the SAME three predicates `harness.report_generator.generate_markdown_report`
@@ -59,7 +58,7 @@ Offline, deterministic. Never reads `*ANSWER_KEY*` or a blind target's
 caller's `stored_findings` against what is actually persisted);
 `rescore_saved_run` touches nothing but its own arguments.
 
-Follow-on (explicitly OUT of scope for PR-5): migrate
+Follow-on: migrate
 `testing/blind-target-2/run_blind_eval.py` and
 `testing/test-target/run_ablation_live.py` to build their scorecards by
 calling `build_eval_artifact` instead of each hand-rolling this bookkeeping.
@@ -82,7 +81,7 @@ from labels.manifest import Manifest  # noqa: E402
 from strict_score import Predictions  # noqa: E402
 import evidence_grade as _evidence_grade  # noqa: E402
 
-from harness.score_provenance import ScoreProvenance  # noqa: E402
+from evaluation.score_provenance import ScoreProvenance  # noqa: E402
 from harness.confirmation_gate import (  # noqa: E402
     should_quarantine_as_lead, is_low_confidence_generic_guess,
     is_uncorroborated_catchall_guess,
@@ -121,7 +120,7 @@ def _slim(f: dict) -> dict:
 
 
 def _dedupe_cases(cases: list[dict]) -> list[dict]:
-    """One case record per case identity (R43), preserving first-seen order.
+    """One case record per case identity, preserving first-seen order.
 
     `build_eval_artifact` gathers `cases` from the proof rows, and every proof
     row embeds its own copy of its case -- so a case with a retest history
@@ -207,7 +206,7 @@ def attribute_findings(
 ) -> tuple[Predictions, dict[str, Any]]:
     """Attribute each finding to the exchange(s) that actually produced it.
 
-    Prefers AR-3 `harness.store.finding_observations` (exact: the exchange_id
+    Prefers `harness.store.finding_observations` (exact: the exchange_id
     was stamped at persist time by the exchange that was actually analyzed).
     Falls back to a (method, url) match against `exchanges` ONLY when no
     observation data exists for that finding's fingerprint at all (legacy
@@ -272,7 +271,7 @@ def attribute_findings(
 def _resolve_instrumentation(instrumentation: dict | None) -> dict:
     """calls/tokens/model identity: any field the caller did not supply is
     recorded as the explicit `UNAVAILABLE` sentinel, never a fabricated 0 --
-    same discipline as harness/score_provenance.py's freshness labels and
+    same discipline as evaluation/score_provenance.py's freshness labels and
     testing/strict_score.py's evidence_supported sentinel."""
     fields = ("model_calls", "prompt_tokens", "completion_tokens", "total_tokens", "model")
     src = instrumentation or {}
@@ -338,7 +337,7 @@ def build_eval_artifact(
     store to validate against (should not happen for the live path; use
     `rescore_saved_run` for offline/historical data instead).
 
-    `proofs`/`cases`/`artifacts` (all optional): evidence for PR-4 grading.
+    `proofs`/`cases`/`artifacts` (all optional): evidence for evidence grading.
     When omitted, this best-effort-gathers `proofs`/`cases` via
     `harness.store.proofs_for_case` for every distinct `case_id` among
     `stored_findings` (each proof row already embeds its own `case` dict --
@@ -468,14 +467,14 @@ def _finalize_artifact(
 # ---------------------------------------------------------------------------
 
 def _source_complete(saved: dict) -> bool:
-    """Completion status of the SOURCE run, exactly as it recorded it (R41).
+    """Completion status of the SOURCE run, exactly as it recorded it.
 
     A rescore recomputes numbers; it cannot make an interrupted capture
     complete, so it carries this forward. Anything the source does not state
     as a real boolean (no provenance block, no `complete` key, null, a number,
     a quoted string other than "true"/"false") is treated as NOT complete --
     a rescore may only assert completion the source itself asserted. The
-    parsing is `ScoreProvenance`'s own, so the R05 rule that the string
+    parsing is `ScoreProvenance`'s own, so the rule that the string
     "false" is never truthy holds here too."""
     provenance = saved.get("provenance")
     if not isinstance(provenance, dict):
@@ -509,7 +508,7 @@ def rescore_saved_run(
 
     Marked `historical`/rescored in the return value's `kind` and
     `provenance` -- never presented as a fresh run. `provenance.complete` is
-    the source run's own completion status (R41), never promoted. Invokes no model, no
+    the source run's own completion status, never promoted. Invokes no model, no
     target, no network -- and, unlike `build_eval_artifact`, no
     `harness.store` either: everything comes out of `saved` and `manifest`.
     """

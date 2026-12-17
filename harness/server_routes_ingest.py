@@ -3,11 +3,11 @@ prioritisation), confidential-data scan, Burp-plane test plans and validation re
 agent retries, plan allocation, knowledge notes and the tool catalog. None is an ARC-1
 active-traffic route; /analyze owns a run that stays passive (PASSIVE_RUN_ROUTES).
 
-ARC-9: split out of harness/server.py. build_router(srv, router) adds these
-routes to `router` (harness.server passes app.router) and reads per-process
-state and the helpers tests patch through server module `srv`
-(srv.orchestrator, srv._require_auth, ...) at request time, so each server
-module gets its own state."""
+Split out of harness/server.py. build_router(srv, router) adds these
+routes to `router` (harness.server_app.build_app passes app.router) and reads per-process
+state and the helpers tests patch through the HarnessServer `srv`
+(srv.orchestrator, srv._require_auth, ...) at request time, so each app
+gets its own state."""
 from __future__ import annotations
 
 import asyncio
@@ -18,9 +18,12 @@ from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel as _BaseModel
 
+from harness.api_models import (EstimateResponse, ObservationVerdict, PlaneDispatch, StoredTestPlan,
+                                 ToolRecommendations, ValidationResultAck, documented)
 from harness import active_verification, security, store
 from harness.models import (AnalysisRequest, AnalysisResponse, EstimateRequest, HttpExchange, PlanDispatchRequest, PlaneValidationSubmission, PrioritizeRequest, PrioritizeResponse, PrioritizeResultItem)
 from harness.ollama_client import OllamaCloudModelRefusedError
+from harness.plane_observations import PlaneObservationSubmission
 
 log = logging.getLogger("harness.server")
 
@@ -68,11 +71,11 @@ class ToolRecommendRequest(_BaseModel):
 
 
 def build_router(srv, router: APIRouter | None = None) -> APIRouter:
-    """The ingest routes, bound to server module `srv`, added to `router`
+    """The ingest routes, bound to the HarnessServer `srv`, added to `router`
     (a new APIRouter when none is given)."""
     router = APIRouter() if router is None else router
 
-    @router.get("/test-plans/{plan_id}")
+    @router.get("/test-plans/{plan_id}", responses=documented(StoredTestPlan))
     async def test_plan(plan_id: str, authorization: str | None = Header(default=None)):
         srv._require_auth(authorization)
         srv._require_read_auth(authorization)
@@ -88,18 +91,16 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         (runs.max_requests; None = no ceiling, as for RunContext)."""
         from harness.config_schema import parse_validators_flags
         flags = parse_validators_flags(srv._live_validators_gate_config())
-        runs = srv.orchestrator.config.get("runs", {})
-        runs = {} if runs is None else runs
-        budget = runs.get("max_requests") if isinstance(runs, dict) else 0
-        if budget is not None and (isinstance(budget, bool) or not isinstance(budget, int) or budget < 0):
-            budget = 0  # a malformed ceiling refuses every send rather than lifting the limit
+        budget = srv.orchestrator.settings.runs.max_requests  # an int or None (config_model)
+        if budget is not None and budget < 0:
+            budget = 0  # a negative ceiling refuses every send rather than lifting the limit
         return ({"active_enabled": bool(flags["active_enabled"]),
                  "allow_mutating_replay": bool(flags["allow_mutating_replay"])}, budget)
 
-    @router.post("/test-plans/{plan_id}/dispatch")
+    @router.post("/test-plans/{plan_id}/dispatch", responses=documented(PlaneDispatch))
     async def dispatch_test_plan(plan_id: str, req: PlanDispatchRequest,
                                  authorization: str | None = Header(default=None)):
-        """Issue the single-use nonce and live policy for one Burp-plane run (ARC-4).
+        """Issue the single-use nonce and live policy for one Burp-plane run.
 
         The plane reads the policy here rather than trusting its own copy: a
         mutating arm runs only when active_enabled and allow_mutating_replay are
@@ -122,13 +123,55 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         log.info("Burp dispatch issued plan=%s policy=%s budget=%s", plan_id, policy, budget)
         return {"plan_id": plan_id, "dispatch_nonce": nonce, "policy": policy, "request_budget": budget}
 
-    @router.post("/validation-results")
+    @router.post("/validation-results", responses=documented(ValidationResultAck))
     async def validation_result(submission: PlaneValidationSubmission, authorization: str | None = Header(default=None)):
         srv._require_auth(authorization)
         # The execution plane (normally Burp) posts only the observed result.
         # It cannot change a plan's target or turn a model assertion into a
         # confirmation; the server accepts the result as evidence for the plan,
-        # once, under the nonce POST /test-plans/{plan_id}/dispatch issued (ARC-4).
+        # once, under the nonce POST /test-plans/{plan_id}/dispatch issued.
+        # A verdict only from the arms still waiting on an owner decision;
+        # every other capability posts its observations and Python judges them.
+        from harness import plane_observations
+        from harness.evidence_ledger import EventType
+        plan = await asyncio.to_thread(store.get_test_plan, submission.plan_id)
+        if plan is not None and not plane_observations.accepts_verdict(
+                plan.get("capability") or "", submission.status, submission.confirmed):
+            await _plane_ledger(EventType.AUTHORIZATION_DECISION, submission.plan_id,
+                                "Burp result refused: observations_required",
+                                {"stage": "submission", "decision": "refused",
+                                 "reason": "observations_required", "status": submission.status})
+            raise srv._plane_refusal("observations_required")
+        return await _accept_plane_result(submission)
+
+    @router.post("/test-plans/{plan_id}/observations", responses=documented(ObservationVerdict))
+    async def plan_observations(plan_id: str, submission: PlaneObservationSubmission,
+                                authorization: str | None = Header(default=None)):
+        """The Burp plane posts what it observed; the harness judges it
+        with its own validator's judge, records the verdict under the dispatch
+        nonce (as /validation-results does) and returns it."""
+        srv._require_auth(authorization)
+        from harness import plane_observations
+        from harness.evidence_ledger import EventType
+        plan = await asyncio.to_thread(store.get_test_plan, plan_id)
+        if plan is None:
+            raise srv._plane_refusal("unknown_plan")
+        verdict = plane_observations.judge(plan, submission)
+        if verdict is None:
+            await _plane_ledger(EventType.AUTHORIZATION_DECISION, plan_id,
+                                "Burp observation refused: observation_mismatch",
+                                {"stage": "observation", "decision": "refused",
+                                 "reason": "observation_mismatch"})
+            raise srv._plane_refusal("observation_mismatch")
+        response = await _accept_plane_result(
+            plane_observations.as_plane_submission(plan_id, submission, verdict))
+        return {**response, "status": verdict.status, "confidence": verdict.confidence,
+                "confirmed": verdict.confirmed, "summary": verdict.summary,
+                "evidence": verdict.evidence}
+
+    async def _accept_plane_result(submission: PlaneValidationSubmission) -> dict:
+        """Record one Burp-plane result under its dispatch nonce, or raise its
+        refusal; then decide whether a retryable capability gets another attempt."""
         from harness.evidence_ledger import EventType
         accepted, reason = await asyncio.to_thread(store.persist_plane_submission, submission)
         if not accepted:
@@ -156,7 +199,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         if plan is not None:
             step = await active_verification.decide_next_step(
                 plan, submission, ollama_client=srv.orchestrator.ollama,
-                config=srv.orchestrator.config,
+                config=srv.orchestrator.settings,
             )
             if step.next_plan is not None:
                 await __import__("asyncio").to_thread(store.persist_retry_plan, step.next_plan)
@@ -185,11 +228,11 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                                               **partition)
         except OllamaCloudModelRefusedError as e:
             raise srv._cloud_run_refused(e)
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error("Unhandled error during analysis: %s", security.safe_error_summary(e))
             return JSONResponse(status_code=500, content={"error": security.safe_error_summary(e)})
 
-    @router.post("/estimate")
+    @router.post("/estimate", responses=documented(EstimateResponse))
     async def estimate(req: EstimateRequest, authorization: str | None = Header(default=None)):
         """
         Projects total token cost for running the full assessment across the
@@ -219,18 +262,18 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         per endpoint.
         """
         srv._require_auth(authorization)
-        cfg = srv.config.get("surface_prioritization", {})
-        if not cfg.get("enabled", True):
+        cfg = srv.settings.surface_prioritization
+        if not cfg.enabled:
             raise HTTPException(status_code=403, detail="surface_prioritization is disabled in config.yaml")
         engagement_partition = req.engagement_id or f"prioritize:{_uuid.uuid4().hex}"
         if not req.items:
             return PrioritizeResponse(results=[], engagement_id=engagement_partition)
 
-        chunk_size = max(1, cfg.get("max_items_per_call", 40))
+        chunk_size = max(1, cfg.max_items_per_call)
         chunks = [req.items[i:i + chunk_size] for i in range(0, len(req.items), chunk_size)]
-        model = cfg.get("model") or srv.orchestrator.coordinator_model
+        model = cfg.model or srv.orchestrator.coordinator_model
         chunk_results = await asyncio.gather(*[
-            srv.surface_prioritizer.prioritize(chunk, srv.orchestrator.ollama, model, cfg.get("temperature", 0.1))
+            srv.surface_prioritizer.prioritize(chunk, srv.orchestrator.ollama, model, cfg.temperature)
             for chunk in chunks
         ])
         results: list[PrioritizeResultItem] = [r for chunk in chunk_results for r in chunk]
@@ -262,7 +305,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
             )
         except ValueError as e:
             raise HTTPException(status_code=400, detail=security.safe_error_summary(e))
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error("Unhandled error during retry-agents: %s", security.safe_error_summary(e))
             return JSONResponse(status_code=500, content={"error": security.safe_error_summary(e)})
 
@@ -334,7 +377,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
             return {"tools": [t.to_dict() for t in grouped.get(category, [])]}
         return {"by_category": {c: [t.to_dict() for t in ts] for c, ts in grouped.items()}}
 
-    @router.post("/tools/recommend")
+    @router.post("/tools/recommend", responses=documented(ToolRecommendations))
     async def tools_recommend(req: ToolRecommendRequest, authorization: str | None = Header(default=None)):
         """Recommend tools for a finding (or batch): which external tool to reach
         for, why, and a command templated to the target -- the 'agent needs a tool,

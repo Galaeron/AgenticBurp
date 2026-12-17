@@ -6,6 +6,7 @@ from dataclasses import dataclass, field
 
 from harness.models import Finding, HttpExchange, TestPlan
 from harness.categories import canonicalize, distinctive_token
+from harness.evidence import status_confirms
 
 # ValidationResult.evidence_source / ProofRecord.evidence_source: an external tool's
 # detection that the harness did not reproduce with its own exchanges.
@@ -18,7 +19,9 @@ class ValidationResult:
     status: str  # confirmed | not_confirmed | skipped | error
     finding_class: str
     confidence: float = 0.0
-    confirmed: bool = False
+    # Derived from `status` (evidence.status_confirms), never set on its own (batch
+    # H): not a constructor argument, and assigning it is refused unless it agrees.
+    confirmed: bool = field(init=False, default=False)
     summary: str = ""
     evidence: str = ""
     raw_output: str = ""
@@ -84,6 +87,29 @@ class ValidationResult:
     # R11-1 (b): an observation ("not a vulnerability", severity info) never
     # confirms a vulnerability-class finding, whatever routed it.
     observation: bool = False
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "confirmed", status_confirms(self.status))
+
+    def __setattr__(self, name, value) -> None:
+        if name == "confirmed" and "confirmed" in self.__dict__:
+            if bool(value) != status_confirms(self.status):
+                raise AttributeError(
+                    "ValidationResult.confirmed is derived from status; use "
+                    "unconfirmed_copy() or dataclasses.replace(status=...)")
+            return
+        object.__setattr__(self, name, value)
+        if name == "status" and "confirmed" in self.__dict__:
+            object.__setattr__(self, "confirmed", status_confirms(value))
+
+    def unconfirmed_copy(self) -> "ValidationResult":
+        """A shallow copy that confirms nothing: a confirmed status becomes
+        "inconclusive" (the copy is not this case's proof), any other status stays."""
+        import copy as _copy
+        dup = _copy.copy(self)
+        if dup.confirmed:
+            dup.status = "inconclusive"
+        return dup
 
     def with_artifacts(self, *, baseline=None, attack=None, controls=()) -> "ValidationResult":
         """Name the sends behind this verdict; each is an ExecutionOutcome, a
@@ -193,6 +219,19 @@ def observed_result_of(result, limit: int = 500) -> str:
     return base[:max(0, limit - len(tail))] + tail
 
 
+NO_RUN_SKIP = "skipped: no run"
+
+
+def no_run_result(validator, finding) -> ValidationResult:
+    """The result of an active leg asked to validate with no run: nothing sent."""
+    return ValidationResult(
+        validator=getattr(validator, "name", "") or type(validator).__name__,
+        status="skipped", finding_class=getattr(finding, "vulnerability_class", "") or "",
+        summary=f"{NO_RUN_SKIP}: an active leg sends only through a run's transport "
+                "(bind one with the validator factory or enter a RunContext)",
+        control_outcome="not_run")
+
+
 def _enclosing_run():
     """The entered RunContext enclosing this call, if any (I05)."""
     from harness.run_context import current_run_context
@@ -207,6 +246,36 @@ class Validator(ABC):
     # result from another version is never reused.
     mechanism_version: str = "1"
     _bound_run = None
+    # Refactor item 5: what the registry reads from the class, never from its name.
+    # polling_excluded: the leg mutates a parameter or body (injection) or replays a
+    # state-changing request (CSRF), so an Engine.IO long-poll (framing, not input)
+    # is no target (volatile_params.is_polling_transport; planner's
+    # POLLING_EXCLUDED_CAPABILITIES is the planning-side list).
+    polling_excluded: bool = False
+    # header_audit: run on every captured exchange by the universal header audit.
+    header_audit: bool = False
+    # takes_ownership: the leg consults the declared-ownership ledger before it
+    # confirms (ValidatorRegistry.set_ownership injects it).
+    takes_ownership: bool = False
+    # unbound_checks: catalog check id -> why this class has no exact procedure for it.
+    unbound_checks: dict[str, str] = {}
+
+    @classmethod
+    def check_precondition(cls, q):
+        """Readiness before availability (the capture may be None): a Refusal or None.
+        See validators/readiness.py."""
+        reason = cls.unbound_checks.get(q.check_id)
+        if reason:
+            from .readiness import Refusal
+            return Refusal("unsupported", "check_adapter_missing", reason)
+        return None
+
+    @classmethod
+    def readiness(cls, q):
+        """The class's shape and permission gates for a catalog check on a capture:
+        a readiness.Refusal, a readiness.Ready, or None (no objection). Performs no
+        I/O; may set q.mechanism / q.finding_class."""
+        return None
 
     @property
     def run_context(self):
@@ -221,6 +290,26 @@ class Validator(ABC):
     @run_context.setter
     def run_context(self, value) -> None:
         self._bound_run = value
+
+    def __init_subclass__(cls, **kwargs):
+        """Refactor item 4: an active leg sends only through its run's transport.
+        Each subclass's own validate() is wrapped so that an active validator with
+        no run (none bound, none entered) returns NO_RUN_SKIP and sends nothing --
+        there is no plain-client path to fall back to."""
+        super().__init_subclass__(**kwargs)
+        validate = cls.__dict__.get("validate")
+        if validate is None or getattr(validate, "_requires_run", False) \
+                or getattr(validate, "__isabstractmethod__", False):
+            return
+        import functools
+
+        @functools.wraps(validate)
+        async def validate_under_run(self, finding, exchange, *args, **kw):
+            if getattr(self, "active", False) and self.run_context is None:
+                return no_run_result(self, finding)
+            return await validate(self, finding, exchange, *args, **kw)
+        validate_under_run._requires_run = True
+        cls.validate = validate_under_run
 
     def plan(self, finding: Finding, exchange: HttpExchange) -> TestPlan | None:
         """Return a declarative plan when this capability can be executed by Burp."""

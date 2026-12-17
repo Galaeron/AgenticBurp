@@ -9,6 +9,7 @@ from harness.models import AgentReport, Finding, HttpExchange
 from harness.orchestrator_confirm import ConfirmMixin
 from harness.run_context import RunContext
 from harness.validators.registry import ValidatorRegistry
+from harness.config_model import attach_settings
 
 class AgentRoutingCallerTests(unittest.TestCase):
     def exercise(self, label, agent, active=True, scoped=True, method="GET", validator_name="sqlmap"):
@@ -16,7 +17,7 @@ class AgentRoutingCallerTests(unittest.TestCase):
             config = {"server": {"allowed_hosts": ["routing.invalid"]},
                       "validators": {"enabled": True, "active_enabled": active}}
             caller = ConfirmMixin()
-            caller.config = config
+            attach_settings(caller, config)
             caller.allowed_hosts = ["routing.invalid"] if scoped else ["outside.invalid"]
             caller.validator_registry = ValidatorRegistry(config)
             caller.validator_registry.validators = {validator_name: caller.validator_registry.validators[validator_name]}
@@ -32,7 +33,7 @@ class AgentRoutingCallerTests(unittest.TestCase):
             commands = []
             def fake_run(command, **kwargs):
                 self.assertEqual(command[0], "sqlmap")
-                # I05: inside a run sqlmap is pointed at the run's loopback tool proxy
+                # Inside a run sqlmap is pointed at the run's loopback tool proxy
                 # for this exchange (same path), never at the target itself.
                 launched = urlsplit(command[command.index("-u") + 1])
                 self.assertEqual(launched.hostname, "127.0.0.1")
@@ -115,7 +116,7 @@ class RoutingIdentityTests(unittest.IsolatedAsyncioTestCase):
                 assert self.applies(finding, exchange)
                 observed.append((self.name, finding, self.run_context))
                 return ValidationResult(self.name, "confirmed", finding.vulnerability_class,
-                                        confirmed=True, confidence=0.9, summary="synthetic proof")
+                                        confidence=0.9, summary="synthetic proof")
         config = {"validators": {"enabled": True}}
         caller = ConfirmMixin()
         caller.config, caller.allowed_hosts = config, ["routing.invalid"]
@@ -142,7 +143,8 @@ class RoutingIdentityTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(routed.vulnerability_class, "sqli")
             self.assertEqual((routed.finding_id, routed.parameter_name, routed.principal_id),
                              ("original-id", "id", "principal"))
-            self.assertTrue(all(item[2] is context for item in observed))
+            # Each leg ran on its case's view of the run (item 4: case passed explicitly).
+            self.assertTrue(all(item[2].run is context for item in observed))
             self.assertIsNone(original_leg.run_context)
             self.assertIsNone(fallback_leg.run_context)
             self.assertTrue(finding.confirmed)
@@ -182,7 +184,7 @@ class RoutingIdentityTests(unittest.IsolatedAsyncioTestCase):
                 # asked about ("auth", the bare agent-fallback sentinel) --
                 # exactly auth_sequence's pre-fix shape.
                 return ValidationResult(self.name, "confirmed", "username_enumeration",
-                                        confirmed=True, confidence=0.9,
+                                        confidence=0.9,
                                         summary="unrelated enum proof")
         config = {"validators": {"enabled": True}}
         caller = ConfirmMixin()
@@ -211,7 +213,7 @@ class RoutingIdentityTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_oracle_uses_routed_category_and_stamps_original_passively(self):
         caller = ConfirmMixin()
-        caller.config = {}
+        attach_settings(caller, {})
         caller.validator_registry = ValidatorRegistry({})
         finding = Finding(vulnerability_class="database_query_manipulation", confidence=0.6, severity="medium",
                           summary="hypothesis", evidence="original", suggested_test="test", basis="derived", finding_id="id")
@@ -235,7 +237,8 @@ class AgentForwardingMutationTests(unittest.TestCase):
         import harness.orchestrator_confirm as confirmation
         source = textwrap.dedent(inspect.getsource(ConfirmMixin._validate_findings))
         mutations = [
-            ("finding, exchange, agent=report.agent)", "finding, exchange)"),
+            ("finding, exchange, agent=report.agent, run_context=run_context)",
+             "finding, exchange, run_context=run_context)"),
             ("self._maybe_replay(validator, routed, exchange)",
              "self._maybe_replay(validator, finding, exchange)"),
             ("validator.plan(routed, exchange)", "validator.plan(finding, exchange)"),

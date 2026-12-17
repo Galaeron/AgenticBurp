@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 from harness import security
+from harness import server as server_module
 from harness.test_pairing_contract import PairingCallerTests
 
 
@@ -72,8 +73,8 @@ class TokenFilePermissionTests(unittest.TestCase):
 class TokenPublicationCallerTests(PairingCallerTests):
     def test_actual_server_publication_uses_private_policy(self):
         path=Path(self.tmp.name)/'synthetic-server-token.lock'
-        with patch.object(self.server,'TOKEN_LOCKFILE_PATH',path):
-            self.assertTrue(self.server._write_token_lockfile('synthetic-server-token'))
+        with patch.object(server_module,'TOKEN_LOCKFILE_PATH',path):
+            self.assertTrue(server_module._write_token_lockfile('synthetic-server-token'))
         self.assertEqual(path.read_text(),'synthetic-server-token')
         if os.name == 'nt':
             self.assertTrue(acl(path)['protected'])
@@ -81,10 +82,10 @@ class TokenPublicationCallerTests(PairingCallerTests):
     def test_server_acl_failure_reports_stale_file_without_secret(self):
         path=Path(self.tmp.name)/'synthetic-server-token.lock'
         path.write_text('synthetic-existing')
-        with patch.object(self.server,'TOKEN_LOCKFILE_PATH',path), patch(
+        with patch.object(server_module,'TOKEN_LOCKFILE_PATH',path), patch(
                 'harness.security.write_private_credential_file',side_effect=PermissionError('synthetic-secret')):
-            with self.assertLogs(self.server.log,'WARNING') as logs:
-                self.assertFalse(self.server._write_token_lockfile('synthetic-secret'))
+            with self.assertLogs(server_module.log,'WARNING') as logs:
+                self.assertFalse(server_module._write_token_lockfile('synthetic-secret'))
         self.assertEqual(path.read_text(),'synthetic-existing')
         self.assertIn('prior lockfile may be stale',''.join(logs.output))
         self.assertNotIn('synthetic-secret',''.join(logs.output))

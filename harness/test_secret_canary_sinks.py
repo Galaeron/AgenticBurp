@@ -1,7 +1,7 @@
-"""Per-sink secret-canary tests (NC-4, R09 residual).
+"""Per-sink secret-canary tests.
 
-PR-9 wired secret redaction into the model-prompt path and made audit sanitization
-recursive. NC-4 asserts the SAME guarantee holds at every other place engagement
+Secret redaction covers the model-prompt path and audit sanitization is
+recursive. These tests assert the SAME guarantee holds at every other place engagement
 data can egress or persist -- headers, URL, body (incl. nested), the audit event
 sink, and the Markdown report export -- by driving a synthetic secret CANARY through
 each real sink function and asserting it is gone, while a NEGATIVE-control injection
@@ -105,8 +105,7 @@ class ReportExportSinkTests(unittest.TestCase):
         self.assertTrue("alert" in md and "script" in md)  # payload survives
 
     def test_chain_finding_evidence_and_suggested_test_redacted(self):
-        # The NC-4 fix: the chains render path previously emitted evidence and
-        # suggested_test unredacted.
+        # The chains render path must redact evidence and suggested_test.
         md = generate_markdown_report("target.invalid", [
             _finding("potential-attack-chain:sqli+idor",
                      evidence=f"chain quotes captured token={CANARY} and payload q={PAYLOAD}",
@@ -117,10 +116,10 @@ class ReportExportSinkTests(unittest.TestCase):
 
 
 class EvidenceBlobProducerSinkTests(unittest.IsolatedAsyncioTestCase):
-    """FR-2 (F03): storing real request/response bytes (harness.store.
+    """Storing real request/response bytes (harness.store.
     evidence_blobs, written by run_context.TargetTransport._artifact at the
-    successful-send call site) is a BRAND NEW persistence sink -- today's
-    ledger only ever stores a URL and an "HTTP {status}" string. NC-4's
+    successful-send call site) is a persistence sink beyond the ledger's
+    URL and "HTTP {status}" string. The redaction
     guarantee must hold here too: a canary secret placed in the request URL, a
     request/response header, and the request/response body must NOT appear in
     the stored blob bytes, while a non-secret field's injection PAYLOAD
@@ -212,7 +211,7 @@ class EvidenceBlobProducerSinkTests(unittest.IsolatedAsyncioTestCase):
 
 
 class MetricKeyBoundaryTests(unittest.TestCase):
-    """CURRENT_STATE item 4: a COUNT or FLAG the harness itself keys by check family
+    """A COUNT or FLAG the harness itself keys by check family
     ("csrf", "auth") is a metric, not a secret, so structured sanitization keeps it.
     Paired controls: a token, header value, numeric-string token or container under the
     SAME key is still withheld, the exemption names only those two keys, and target

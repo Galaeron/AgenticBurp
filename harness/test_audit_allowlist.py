@@ -1,4 +1,4 @@
-"""OPS-1: the pip-audit allowlist checker and the blocking-audit workflow wiring.
+"""The pip-audit allowlist checker and the blocking-audit workflow wiring.
 
 The blocking audit's logic lives in harness.audit_allowlist so it can be tested here; the
 workflow YAML itself only runs in CI and is verified structurally below, never executed.

@@ -45,6 +45,7 @@ from harness.models import HttpExchange
 from harness.ollama_client import OllamaClient
 from harness.orchestrator_confirm import ConfirmMixin
 from harness.run_context import CancelToken, standalone_context
+from harness.config_model import attach_settings
 
 _CONFIG = Path(__file__).resolve().parent / "config.yaml"
 _FINDING = {"vulnerability_class": "sqli", "confidence": 0.85, "severity": "high",
@@ -188,7 +189,7 @@ class _Base(unittest.IsolatedAsyncioTestCase):
 
     @staticmethod
     def breaker():
-        return cb.current_ollama_breaker("ollama")
+        return cb.ollama_breaker_for(None, "ollama")
 
     def open_the_breaker(self, client):
         cb._set_state(self.breaker(), CircuitState.OPEN, 3, 0, 0)
@@ -485,7 +486,7 @@ class _ProbeHost(ConfirmMixin):
     """Just enough orchestrator surface for ConfirmMixin.run_active_probe."""
 
     def __init__(self, config, ollama):
-        self.config = config
+        attach_settings(self, config)
         self.allowed_hosts = ["localhost"]
         self.ollama = ollama
         self.iterative_agent_enabled = True

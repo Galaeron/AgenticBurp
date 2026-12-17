@@ -40,7 +40,7 @@ log = logging.getLogger("harness.fast_path")
 # Pattern Definitions
 # =============================================================================
 
-# TOK-2: a path pattern names a whole path SEGMENT, never a substring of one.
+# A path pattern names a whole path SEGMENT, never a substring of one.
 # The old patterns were bare substrings searched over the full URL, so `/js`
 # also fired on `/json`, `/me` on `/messages`, `/ai` on `/air`, and a host such
 # as `me.example.com` or a `?next=/admin` value fired the admin/user rows.
@@ -86,7 +86,7 @@ _URL_PATTERNS: list[tuple[re.Pattern, list[str]]] = [
     (_path_re('/admin', '/administrator', '/administration', '/manage', '/management', '/manager',
               '/console', '/panel'),
 
-     ['auth', 'idor', 'misconfig']),
+     ['idor']),
     
     # Login/authentication endpoints. Includes sqli: credential fields
     # (username/email/password) flowing into a login query are one of
@@ -104,33 +104,33 @@ _URL_PATTERNS: list[tuple[re.Pattern, list[str]]] = [
     # entries anywhere in this file.
     (_path_re('/login', '/logins', '/auth', '/authenticate', '/authentication', '/authorization',
               '/signin', '/sign_in', '/sessions'),
-     ['auth', 'business_logic', 'sqli', 'rate_limit']),
+     ['business_logic', 'sqli']),
     
     # Registration endpoints
     (_path_re('/register', '/registration', '/signup', '/sign_up', '/create_account'),
 
-     ['auth', 'business_logic']),
+     ['business_logic']),
     
     # Password reset endpoints
     (_path_re('/password', '/pwd', '/reset', '/forgot', '/recover', '/recovery'),
 
-     ['auth', 'business_logic']),
+     ['business_logic']),
     
     # API endpoints with version
     (re.compile(r'/api/v\d+|/rest/v\d+|/v\d+/api', re.IGNORECASE), 
-     ['sqli', 'xss', 'idor', 'misconfig']),
+     ['sqli', 'xss', 'idor']),
     
     # File upload endpoints. file_upload added: found missing live against
     # a real Juice Shop /file-upload request -- this URL pattern already
     # matched (hence xss/misconfig/supply_chain firing), but never included
     # the one agent actually built to test file uploads.
     (_path_re('/upload', '/uploads', '/file', '/files', '/import', '/export'),
-     ['xss', 'misconfig', 'supply_chain', 'file_upload']),
+     ['xss', 'file_upload']),
     
     # User/profile endpoints
     (_path_re('/user', '/users', '/profile', '/account', '/me'),
 
-     ['idor', 'auth', 'misconfig']),
+     ['idor']),
 
     # Order/transaction-shaped endpoints (found missing during the
     # PixelMart discovery run: /api/orders/<id> is a textbook IDOR
@@ -153,7 +153,7 @@ _URL_PATTERNS: list[tuple[re.Pattern, list[str]]] = [
               '/ticket', '/tickets', '/transaction', '/transactions',
               '/reservation', '/reservations', '/appointment', '/appointments',
               '/basket', '/baskets', '/cart', '/carts'),
-     ['idor', 'auth', 'misconfig']),
+     ['idor']),
 
     # Exposed file-store / directory-listing endpoints. Found missing
     # during the Juice Shop full run: `GET /ftp` returns a browsable
@@ -164,7 +164,7 @@ _URL_PATTERNS: list[tuple[re.Pattern, list[str]]] = [
     # no "sensitive"-looking header, so nothing else fired. See
     # "Harness vs. Juice Shop" §06.
     (_path_re('/ftp', '/backup', '/backups', '/dump', '/dumps', '/filestore', '/file-store'),
-     ['misconfig', 'recon', 'info_disclosure']),
+     ['recon', 'info_disclosure']),
     
     # Search endpoints
     (_path_re('/search', '/find', '/query', '/queries', '/lookup'),
@@ -175,32 +175,28 @@ _URL_PATTERNS: list[tuple[re.Pattern, list[str]]] = [
     (_path_re('/config', '/configuration', '/settings', '/debug', '/status', '/health', '/healthz',
               '/healthcheck', '/info'),
 
-     ['misconfig', 'supply_chain']),
+     ['info_disclosure']),
     
     # Webhook endpoints
     (_path_re('/webhook', '/hooks', '/callback', '/notify'),
 
-     ['ssrf', 'misconfig']),
+     ['ssrf']),
     
     # Proxy endpoints
     (_path_re('/proxy', '/forward'),
 
-     ['ssrf', 'misconfig']),
+     ['ssrf']),
     
     # Image/avatar endpoints (common SSRF vectors)
     (_path_re('/image', '/img', '/avatar', '/photo', '/picture', '/profile_image', '/profileImage'),
 
      ['ssrf', 'xss']),
     
-    # Static asset endpoints (usually safe, but check for misconfig)
-    (_path_re('/static', '/assets', '/css', '/js', '/images', '/fonts'),
-
-     ['misconfig']),
 ]
 
 # Query parameter patterns
 #
-# TOK-2: a parameter NAME is matched by whole tokens, never by substring. The
+# A parameter NAME is matched by whole tokens, never by substring. The
 # old regexes were searched unanchored, so `id` fired on width, hidden, valid,
 # provider, guid and video (IDOR + SQLi dispatched for a CSS width), `do` on
 # domain/download, `key` on keyword/monkey, `order` on border, and so on.
@@ -308,7 +304,7 @@ _QUERY_PARAM_PATTERNS: list[tuple[_ParamNameRule, list[str]]] = [
                    'imageurl', 'callbackurl', 'backurl', 'filename', 'filepath', 'pathname',
                    'avatarurl', 'webhookurl', 'photourl', 'avatarpath'),
         exact=('to', 'out'), stems=('redirect',)),
-     ['ssrf', 'misconfig', 'open_redirect', 'header_injection']),
+     ['ssrf', 'open_redirect', 'header_injection']),
 
     # Authentication tokens (sensitive, but also injection vectors)
     (_ParamNameRule(
@@ -318,7 +314,7 @@ _QUERY_PARAM_PATTERNS: list[tuple[_ParamNameRule, list[str]]] = [
                    'sessiontoken', 'csrftoken', 'clientsecret', 'apisecret', 'secretkey',
                    'accesskey', 'privatekey', 'secretkey'),
         stems=('password', 'secret', 'token', 'credential')),
-     ['auth', 'misconfig']),
+     ['info_disclosure']),
 
     # Sort/pagination parameters (business logic)
     (_ParamNameRule(
@@ -335,7 +331,7 @@ _QUERY_PARAM_PATTERNS: list[tuple[_ParamNameRule, list[str]]] = [
     (_ParamNameRule(
         tokens=('action', 'actions', 'cmd', 'command', 'commands', 'exec', 'execute', 'run'),
         exact=('do',)),
-     ['misconfig', 'business_logic', 'command_injection']),
+     ['business_logic', 'command_injection']),
 ]
 
 # Request header patterns
@@ -370,7 +366,7 @@ _REQUEST_HEADER_PATTERNS: list[tuple[re.Pattern, list[str]]] = [
     # own design principle: a confident fast_path match must be a
     # SUPERSET of what the coordinator would pick, not a narrower one).
     (re.compile(r'application/xml|text/xml', re.IGNORECASE),
-     ['xss', 'misconfig', 'xxe']),
+     ['xss', 'xxe']),
     
     # GraphQL
     (re.compile(r'application/graphql', re.IGNORECASE), 
@@ -404,11 +400,8 @@ _REQUEST_HEADER_PATTERNS: list[tuple[re.Pattern, list[str]]] = [
     # `\b` requires a word/non-word transition and fails there (both
     # neighbors are non-word); confirmed directly before landing this.
     (re.compile(r'\beyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*(?![A-Za-z0-9_-])'),
-     ['jwt', 'auth']),
+     ['jwt']),
 
-    # Authorization headers (auth issues)
-    (re.compile(r'bearer|basic|digest|token', re.IGNORECASE),
-     ['auth']),
 
     # HTTP Request Smuggling - conflicting headers
     (re.compile(r'Content-Length|Transfer-Encoding', re.IGNORECASE), ['http_request_smuggling']),
@@ -430,27 +423,27 @@ _RESPONSE_PATTERNS: list[tuple[re.Pattern, list[str]]] = [
     
     # Stack traces (information disclosure)
     (re.compile(r'at com\.|at org\.|File "|line \d+|Traceback|Stack Trace', re.IGNORECASE),
-     ['misconfig', 'supply_chain', 'info_disclosure']),
+     ['info_disclosure']),
     
     # Version banners
     (re.compile(r'Apache/|nginx/|Node\.js|Python/|PHP/|Tomcat|JBoss|IHS', re.IGNORECASE), 
-     ['misconfig', 'supply_chain']),
+     ['info_disclosure']),
     
     # Server/technology headers
     (re.compile(r'Server:|X-Powered-By:|X-AspNet-Version:|X-Generator:', re.IGNORECASE), 
-     ['misconfig', 'supply_chain']),
+     ['info_disclosure']),
     
     # Error messages (debug mode)
     (re.compile(r'Exception|Error:|Failed|Invalid|Unauthorized|Forbidden', re.IGNORECASE), 
-     ['misconfig', 'auth']),
+     ['info_disclosure']),
     
     # HTML in response (XSS potential)
     (re.compile(r'<html|<body|<script|<img|<div|<input|<form', re.IGNORECASE), 
-     ['xss', 'misconfig']),
+     ['xss']),
     
     # JSON errors
     (re.compile(r'"error"|"message"|"status":\s*"error"', re.IGNORECASE), 
-     ['misconfig', 'business_logic']),
+     ['business_logic']),
     
     # GraphQL-specific response patterns
     (re.compile(r'"data":\s*\{|"errors":\s*\[', re.IGNORECASE), ['graphql']),
@@ -520,11 +513,9 @@ _RESPONSE_PATTERNS.append(
 _METHOD_PATTERNS: dict[str, list[str]] = {
     'GET': [],
     'POST': [],
-    'PUT': ['idor', 'auth'],
-    'DELETE': ['idor', 'auth'],
-    'PATCH': ['idor', 'auth'],
-    'HEAD': ['misconfig'],
-    'OPTIONS': ['misconfig'],
+    'PUT': ['idor'],
+    'DELETE': ['idor'],
+    'PATCH': ['idor'],
 }
 
 # Response status code patterns.
@@ -536,17 +527,11 @@ _METHOD_PATTERNS: dict[str, list[str]] = {
 # (redirect, client error, auth failure, server error) -- those are kept
 # unchanged.
 _STATUS_PATTERNS: dict[int, list[str]] = {
-    301: ['misconfig'],
-    302: ['ssrf', 'misconfig'],
-    307: ['ssrf', 'misconfig'],
-    400: ['misconfig', 'business_logic'],
-    401: ['auth', 'misconfig'],
-    403: ['auth', 'idor', 'misconfig'],
-    404: ['misconfig'],
-    405: ['misconfig'],
-    500: ['misconfig', 'supply_chain'],
-    502: ['misconfig'],
-    503: ['misconfig'],
+    302: ['ssrf'],
+    307: ['ssrf'],
+    400: ['business_logic'],
+    403: ['idor'],
+    500: ['info_disclosure'],
 }
 
 
@@ -598,18 +583,11 @@ def select_agents_by_query_params(query_string: str) -> set[str]:
         return agents
 
     # Baseline: any parameter value is untrusted input and a potential
-    # injection point, independent of what the parameter is named.
-    # `anomaly` is included here too -- unlike every other agent in this
-    # file, it costs nothing extra to dispatch: its run() bypasses the
-    # LLM pipeline entirely and runs a deterministic regex pass (see
-    # anomaly_detector.py's suspicious_patterns, which already lists
-    # path-traversal markers among others). Found missing during a real
-    # scoring pass against testing/test-target/: a path-traversal
-    # exchange (`?file=../app.py`) dispatched 8 LLM-backed agents, none
-    # of which correctly named the vulnerability, while `anomaly` --
-    # never dispatched at all -- would have matched `\.\./ ` in the URL
-    # deterministically, at zero additional Ollama cost.
-    agents.update({'sqli', 'xss', 'anomaly'})
+    # injection point, independent of what the parameter is named. (The
+    # deterministic `anomaly` agent rode along here until the 2026-12-14
+    # agent trim; its passive `../` match on query values is gone, see
+    # the I3 HANDOFF coverage-loss list.)
+    agents.update({'sqli', 'xss'})
 
     for param in params:
         for pattern, agent_list in _QUERY_PARAM_PATTERNS:
@@ -716,7 +694,7 @@ def _has_negative_money_or_quantity_field(text: str) -> bool:
 # possible at all is that the request both (a) changes state and (b) is
 # authenticated via a cookie the browser attaches automatically (bearer/
 # API-key auth isn't cookie-based and isn't in CSRF's threat model --
-# see the Burp extension's CsrfLogic, which scopes itself the same way).
+# see the Burp extension's CsrfForgery, which scopes itself the same way).
 _STATE_CHANGING_METHODS = {'POST', 'PUT', 'DELETE', 'PATCH'}
 
 

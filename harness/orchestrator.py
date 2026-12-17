@@ -35,7 +35,7 @@ plus the assembly. Behavior is unchanged -- the methods moved verbatim and every
   active-probe and retry-agent entry points.
 - orchestrator_chain.py   (ChainMixin)   -- the graph-driven engagement loop
   (plan/run_engagement, auto-escalation, the investigate_engagement driver); the
-  investigate_engagement stages are the orchestrator_chain_*.py mixins (ARC-9).
+  investigate_engagement stages are the orchestrator_chain_*.py mixins.
 - orchestrator_report.py  (ReportMixin)  -- allocation planning, cost estimation,
   and the model/agent/effort management surface.
 """
@@ -43,7 +43,7 @@ from __future__ import annotations
 
 import uuid
 
-from harness import config_schema, fast_path, run_inference, store
+from harness import config_model, config_schema, fast_path, store
 from harness.agent_manager import AgentManager
 from harness.analysis_pipeline import AnalysisPipeline
 from harness.coordinator import Coordinator
@@ -79,7 +79,7 @@ from harness.validators import ValidatorRegistry
 
 
 # Names other modules and tests import from `harness.orchestrator` (it used to expose the whole
-# orchestrator_helpers namespace through a star import). ARC-9: the surface is now this explicit list;
+# orchestrator_helpers namespace through a star import). The surface is now this explicit list;
 # add a name here only for an importer that cannot take it from its defining module.
 __all__ = [
     "Orchestrator",
@@ -118,8 +118,9 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
     
     @property
     def effort_budget(self):
-        view = run_inference.current(self)
-        return view.budget if view is not None else self._aggregate_effort_budget
+        # The aggregate operator budget. A run reads its own view through
+        # run_inference.bind(self, run_context), passed down analyze()'s chain.
+        return self._aggregate_effort_budget
 
     @effort_budget.setter
     def effort_budget(self, value):
@@ -127,14 +128,14 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
 
     @property
     def analysis_pipeline(self):
-        view = run_inference.current(self)
-        return view.pipeline if view is not None else self._analysis_pipeline_template
+        return self._analysis_pipeline_template
 
     @analysis_pipeline.setter
     def analysis_pipeline(self, value):
         self._analysis_pipeline_template = value
 
-    def __init__(self, config: dict, *, explicit_keys: set[str] | None = None):
+    def __init__(self, config: "config_model.LoadedConfig | dict",
+                 *, explicit_keys: set[str] | None = None):
         """
         Initialize the orchestrator.
 
@@ -151,7 +152,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
                 back to resolve_operating_profile's documented no-provenance
                 heuristic -- see its docstring for the residual limitation.
         """
-        # P1-4: resolve the named operating profile (config["operating_profile"],
+        # Resolve the named operating profile (config["operating_profile"],
         # default "none") FIRST, before anything below reads `config`. This isn't
         # just about the attributes this method sets on self below -- AgentManager,
         # ValidatorRegistry, Coordinator, and AnalysisPipeline further down all take
@@ -163,9 +164,17 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         # tightened this: passive-only now forces active/mutating/discovery/
         # engagement/cloud knobs off unconditionally, and explicit_keys above lets
         # an enabling profile respect an explicit operator disable).
+        #
+        # A plain dict (a test, a tool) is merged over config.yaml's
+        # shipped values and parsed strictly (config_model.build_config); the
+        # server passes its LoadedConfig, used as is. `self.settings` is the typed
+        # model every reader uses; `self.config` the same values as a dict.
+        loaded = config_model.build_config(config, explicit_keys=explicit_keys)
         config = config_schema.resolve_operating_profile(
-            config, config.get("operating_profile"), explicit_keys=explicit_keys)
+            loaded.data, loaded.data.get("operating_profile"), explicit_keys=explicit_keys)
         self.config = config
+        self.settings: config_model.Settings = (
+            loaded.typed if config is loaded.data else config_model.parse_config(config))
 
         # WL-11 (audit E19): privacy.external_lookups gates every outbound call
         # the "passive" analysis makes to third-party services about components
@@ -173,84 +182,84 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         # KEV). Default true = today's behaviour unchanged. Parsed strictly and
         # EARLY so a non-boolean (e.g. the string "false") raises at startup
         # instead of being read as truthy and silently leaving lookups on.
-        self.external_lookups_enabled = config_schema.parse_privacy_flags(
-            config.get("privacy"))["external_lookups"]
+        self.external_lookups_enabled = self.settings.privacy.external_lookups
         if not self.external_lookups_enabled:
             log.info("privacy.external_lookups is false: no calls to api.github.com, "
                      "registry.npmjs.org, pypi.org, malware-list.aikido.dev or www.cisa.gov")
 
         # Initialize Ollama client
+        ollama_cfg = self.settings.ollama
         self.ollama = OllamaClient(
-            base_url=config["ollama"]["base_url"],
-            timeout_seconds=config["ollama"].get("timeout_seconds", 120),
-            num_ctx=config["ollama"].get("num_ctx"),  # opt-in; None => unchanged
-            seed=config["ollama"].get("seed"),  # run-level reproducibility seed; None => omit
-            transient_retries=config["ollama"].get("transient_retries", 2),  # bounded; 0 => off
-            think=config["ollama"].get("think"),  # AR-10 P2 opt-in; unset => think off
+            base_url=ollama_cfg.base_url,
+            timeout_seconds=ollama_cfg.timeout_seconds,
+            num_ctx=ollama_cfg.num_ctx,  # opt-in; None => unchanged
+            seed=ollama_cfg.seed,  # run-level reproducibility seed; None => omit
+            transient_retries=ollama_cfg.transient_retries,  # bounded; 0 => off
+            think=ollama_cfg.think,  # AR-10 P2 opt-in; unset => think off
             # ollama.api / max_output_tokens / reasoning_effort; unset => Ollama, unchanged
-            **backend_options(config["ollama"]),
+            **backend_options(ollama_cfg),
         )
         
         # Configuration
-        self.coordinator_model = config["coordinator"]["model"]
-        self.coordinator_temp = config["coordinator"].get("temperature", 0.1)
-        self.max_body_chars = config["server"].get("max_body_chars", 6000)
-        self.allowed_hosts = config["server"].get("allowed_hosts", [])
+        self.coordinator_model = self.settings.coordinator.model
+        self.coordinator_temp = self.settings.coordinator.temperature
+        self.max_body_chars = self.settings.server.max_body_chars
+        self.allowed_hosts = self.settings.server.allowed_hosts
 
-        # W-13: concurrency caps read from ONE config block instead of magic
+        # Concurrency caps read from ONE config block instead of magic
         # numbers scattered through the dispatch code. max_concurrent_validations
         # bounds the per-exchange validator fan-out (was a getattr-default of 6,
         # ignoring config); early_termination_batch_size is the first-agent batch
         # size the early-termination check runs against (was a hardcoded 3).
-        _conc = config.get("concurrency", {}) or {}
-        self.max_concurrent_validations = max(1, int(_conc.get("max_concurrent_validations", 6)))
-        self.early_termination_batch_size = max(1, int(_conc.get("early_termination_batch_size", 3)))
+        _conc = self.settings.concurrency
+        self.max_concurrent_validations = max(1, _conc.max_concurrent_validations)
+        self.early_termination_batch_size = max(1, _conc.early_termination_batch_size)
 
-        # ER-4: reproduction-replay determinism gate. DEFAULT OFF -- when a
+        # Reproduction-replay determinism gate. DEFAULT OFF -- when a
         # scoped active leg (ssrf/ssti/command_injection) confirms, replaying
         # its confirming request once and requiring both runs to agree guards
         # against a flaky one-shot confirmation inflating precision. Off ships
         # byte-for-byte unchanged (see orchestrator_confirm._maybe_replay).
-        self.confirm_replay = bool((config.get("validators") or {}).get("confirm_replay", False))
+        self.confirm_replay = self.settings.validators.confirm_replay
 
         # Initialize GitHub Advisories client
-        gha_cfg = config.get("github_advisories", {})
-        self.gha_enabled = gha_cfg.get("enabled", True)
-        self.gha_max_lookups = gha_cfg.get("max_lookups_per_exchange", 6)
+        gha_cfg = self.settings.github_advisories
+        self.gha_enabled = gha_cfg.enabled
+        self.gha_max_lookups = gha_cfg.max_lookups_per_exchange
         # Offline advisory snapshot (Phase 3.3): a file-backed fallback so a
         # token-less / air-gapped run still gets known-vuln matches instead of
         # only "error: rate_limited". snapshot_path loads it; offline makes it the
         # sole source. Absent/unreadable snapshot degrades to the live lookup.
         _snapshot = None
-        _snap_path = gha_cfg.get("snapshot_path")
+        _snap_path = gha_cfg.snapshot_path
         if _snap_path:
             try:
                 from harness.advisory_snapshot import AdvisorySnapshot
                 _snapshot = AdvisorySnapshot.from_file(_snap_path)
                 log.info("Loaded offline advisory snapshot from %s (%d advisories)",
                          _snap_path, len(_snapshot))
-            except Exception as e:
+            except Exception as e:  # boundary: logged
                 log.warning("Could not load advisory snapshot %s: %s", _snap_path, e)
         self.gha_client = GitHubAdvisoryClient(
-            token=gha_cfg.get("token"), snapshot=_snapshot,
-            offline=bool(gha_cfg.get("offline", False)),
+            token=gha_cfg.token, snapshot=_snapshot,
+            offline=gha_cfg.offline,
             external_lookups=self.external_lookups_enabled)
         if not self.external_lookups_enabled:
-            # WL-11: with lookups off only a local snapshot can answer (it makes
+            # With lookups off only a local snapshot can answer (it makes
             # no network call). Without one the stage is OFF, so
             # _resolve_known_vulnerabilities returns None -- no report at all,
             # never an empty "checked, nothing found" one.
             self.gha_enabled = bool(self.gha_enabled) and bool(_snapshot)
 
         # Initialize registry checks
-        registry_cfg = config.get("package_registry_checks", {})
-        self.registry_checks_enabled = registry_cfg.get("enabled", True)
+        registry_cfg = self.settings.package_registry_checks
+        self.registry_checks_enabled = registry_cfg.enabled
         self.registry_client = PackageRegistryClient(
-            minimum_age_days=registry_cfg.get("minimum_age_days", 2.0),
+            minimum_age_days=registry_cfg.minimum_age_days,
             external_lookups=self.external_lookups_enabled,
         )
         if not self.external_lookups_enabled:
-            # WL-11: no local alternative exists for registry age, so the stage
+            # No local alternative exists for registry age, so the stage
             # is OFF (_check_registry_ages returns None: no claim).
             self.registry_checks_enabled = False
 
@@ -265,15 +274,15 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         self._reported_banner_components: set[tuple[str, str]] = set()
 
         # Initialize KEV client
-        kev_cfg = config.get("kev_check", {})
-        self.kev_enabled = kev_cfg.get("enabled", True)
+        kev_cfg = self.settings.kev_check
+        self.kev_enabled = kev_cfg.enabled
         self.kev_client = KevClient(
-            local_file=kev_cfg.get("local_file"),
-            cache_ttl_hours=kev_cfg.get("cache_ttl_hours", 24.0),
+            local_file=kev_cfg.local_file,
+            cache_ttl_hours=kev_cfg.cache_ttl_hours,
             external_lookups=self.external_lookups_enabled,
         )
-        if not self.external_lookups_enabled and not kev_cfg.get("local_file"):
-            # WL-11: the CISA feed would have to be downloaded, so the KEV
+        if not self.external_lookups_enabled and not kev_cfg.local_file:
+            # The CISA feed would have to be downloaded, so the KEV
             # escalation is OFF. A configured local_file is read locally and
             # stays on (no egress).
             self.kev_enabled = False
@@ -283,30 +292,29 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         # tester set a ceiling (via config or the Burp setting). Governs the
         # aggregate request rate every active path sends at the target.
         from harness import global_throttle
-        _throttle_cfg = config.get("throttle", {}) or {}
-        global_throttle.configure(_throttle_cfg.get("max_requests_per_second", 0))
+        global_throttle.configure(self.settings.throttle.max_requests_per_second)
 
         # Initialize validator registry
         self.validator_registry = ValidatorRegistry(config)
 
         # Initialize effort budget
-        effort_cfg = config.get("effort_budget", {})
-        mode_str = str(effort_cfg.get("mode", "soft")).lower()
+        effort_cfg = self.settings.effort_budget
+        mode_str = effort_cfg.mode.lower()
         try:
             budget_mode = BudgetMode(mode_str)
         except ValueError:
             log.warning("Unknown effort_budget.mode %r; defaulting to soft.", mode_str)
             budget_mode = BudgetMode.SOFT
-        self.effort_budget = EffortBudget(mode=budget_mode, total_tokens=effort_cfg.get("total_tokens"))
+        self.effort_budget = EffortBudget(mode=budget_mode, total_tokens=effort_cfg.total_tokens)
         self._inference_owner_id = uuid.uuid4().hex
         
         # Initialize agent manager (uses plugin system for discovery)
-        self.agent_manager = AgentManager(config, self.ollama)
+        self.agent_manager = AgentManager(self.settings, self.ollama)
         
-        # Initialize coordinator + critique's LLM provider (P1.1). Every
+        # Initialize the coordinator's LLM provider (P1.1). Every
         # specialist agent above stays on local Ollama (agent_manager was
         # already built with self.ollama); build_provider lets ONLY the
-        # coordinator and critique roles optionally point at a stronger
+        # coordinator role optionally point at a stronger
         # remote model via their own config block's "provider" key. No
         # "provider" key (the default, unchanged behavior for every existing
         # deployment) wraps self.ollama unchanged -- a remote provider is
@@ -315,12 +323,10 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         # never a silent fallback to Ollama).
         from harness import llm_provider
         coordinator_provider = llm_provider.build_provider(
-            config["coordinator"], ollama_client=self.ollama)
-        critique_provider = llm_provider.build_provider(
-            config.get("critique", {}) or {}, ollama_client=self.ollama)
+            self.settings.coordinator, ollama_client=self.ollama)
 
         # Initialize coordinator
-        self.coordinator = Coordinator(coordinator_provider, config["coordinator"])
+        self.coordinator = Coordinator(coordinator_provider, self.settings.coordinator)
 
         # Initialize analysis pipeline
         self.analysis_pipeline = AnalysisPipeline(
@@ -328,7 +334,8 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
             self.effort_budget,
             store,
             config,
-            ollama_client=critique_provider,
+            ollama_client=self.ollama,
+            settings=self.settings,
         )
         
         # Initialize fast-path selector
@@ -336,7 +343,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
             set(self.agent_manager.get_enabled_agents())
         )
 
-        # P1-6: one policy object for every active/engagement toggle below
+        # One policy object for every active/engagement toggle below
         # (adaptive_respin.*, iterative_agent.*, engagement.*) -- see
         # engagement_policy.py for the field-by-field default/coercion this
         # replaces (each was read inline here before). Built from the SAME
@@ -346,7 +353,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         # orchestrator_confirm.py, orchestrator_detect.py, server.py) keeps
         # working unchanged.
         from harness.engagement_policy import EngagementPolicy
-        self.engagement_policy = EngagementPolicy.from_config(config)
+        self.engagement_policy = EngagementPolicy.from_settings(self.settings)
 
         # Adaptive re-spin loop (SESSION_HANDOVER.md §7). DEFAULT OFF, and
         # additionally a no-op unless coordinator.cloud_primary is also on --
@@ -408,7 +415,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         # by coverage_leg_budget. Legs are still gated by active_enabled + scope.
         self.engagement_coverage_drive = self.engagement_policy.engagement_coverage_drive
         self.coverage_leg_budget = self.engagement_policy.coverage_leg_budget
-        # T05/R26: drive coverage at CONCRETE-INPUT granularity -- fan each parameter
+        # Drive coverage at CONCRETE-INPUT granularity -- fan each parameter
         # leg over the endpoint template's real inputs (query/body/object-id) so a
         # confirmation binds to the exact parameter case, and un-run inputs stay
         # visibly pending instead of a coarse endpoint-wide verdict. DEFAULT OFF
@@ -429,7 +436,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         self.coverage_drive_seconds = self.engagement_policy.coverage_drive_seconds
         self.coverage_endpoint_check_share = self.engagement_policy.coverage_endpoint_check_share
         self.coverage_identity_substitution = self.engagement_policy.coverage_identity_substitution
-        # P2-1: business-context planning agent (BusinessContextAgent). DEFAULT
+        # Business-context planning agent (BusinessContextAgent). DEFAULT
         # OFF. When on, investigate_engagement runs ONE application-context pass
         # that builds an Application Semantic Model (roles/objects/workflows/
         # value-flows/sinks + ranked chaining HYPOTHESES) and uses it to RE-RANK
@@ -441,8 +448,8 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         # coordinator.cloud_reasoning (read by the agent), same as the other
         # cloud flags. New top-level config block; default-off is guarded by
         # SafeDefaultGuardTests and forced off under the passive-only profile.
-        self.business_context_enabled = bool(
-            (config.get("business_context", {}) or {}).get("enabled", False))
+        from harness import business_context_agent
+        self.business_context_enabled = business_context_agent.enabled(self.settings)
 
         log.info(f"Orchestrator initialized with {len(self.agent_manager.get_enabled_agents())} agents")
 
@@ -462,7 +469,8 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
             if not configured and not engagement_owners and self_observed is None \
                     and not getattr(self, "_managed_ownership", False):
                 return self.validator_registry.ownership  # preserve explicitly injected ledgers
-            identities = identity_headers.identities_for_host(urlsplit(url).hostname or "")
+            identities = identity_headers.identities_for_host(
+                urlsplit(url).hostname or "", lease=identity_headers.lease_of(run_context))
             if run_context is not None:
                 identities += [{"name": session.principal_id} for session in run_context.sessions.identities()]
             ledger = load_ownership(self.config, url, identities, engagement_owners=engagement_owners)
@@ -478,7 +486,8 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
             self._managed_ownership = True
         return ledger
 
-    async def _validate_findings(self, exchange, reports, *, run_context=None, only_validators=None):
+    async def _validate_findings(self, exchange, reports, *, run_context=None, only_validators=None,
+                                 attribution=None):
         from copy import copy
         authz = (getattr(self, "config", {}) or {}).get("authz", {}) or {}
         declared = isinstance(authz, dict) and "owners" in authz
@@ -487,7 +496,8 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
             # Keep the original registry protocol for callers without declarations,
             # including evidence-only registries that do not expose a validators map.
             return await ConfirmMixin._validate_findings(self, exchange, reports, run_context=run_context,
-                                                         only_validators=only_validators)
+                                                         only_validators=only_validators,
+                                                         attribution=attribution)
         # The shared orchestrator must not change another concurrent run's
         # cross-identity validator while that validator awaits a response.
         local = copy(self)
@@ -508,4 +518,5 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         local.validator_registry = registry
         local._configure_ownership(exchange.url, run_context=run_context)
         return await ConfirmMixin._validate_findings(local, exchange, reports, run_context=run_context,
-                                                     only_validators=only_validators)
+                                                     only_validators=only_validators,
+                                                     attribution=attribution)

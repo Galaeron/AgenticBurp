@@ -31,7 +31,7 @@ Scope-gated to allowed_hosts and paced by the global throttle, exactly like the
 validators. Discovery is READ-ONLY: every probe is a GET (plus a bounded method
 sweep for Allow mining); it never sends a mutating body.
 
-The module is split by seam (ARC-9). This module stays the import path and holds
+The module is split by seam. This module stays the import path and holds
 SurfaceDiscovery's state, `__init__`, `discover` and the spec-behind-UI probe (they read the
 wordlists and thresholds that tests patch here); it re-exports every name below, and
 SurfaceDiscovery is composed of three mixins whose code reads the patched names it needs
@@ -145,6 +145,8 @@ class SurfaceDiscovery(_ProbeMixin, _WalkMixin, _MiningMixin):
         # does not guess them again.
         self._ffuf_covered: set[str] = set()
         self._ffuf_covered_skips = 0
+        # Probes whose send raised: their paths are unknown, not absent.
+        self._send_errors = 0
         # Soft-404 branch pruning: once `soft404_prune_after` guessed paths under
         # one namespace match the soft-404 signature and none of its paths is a
         # live route, the rest of that wordlist branch is not sent. A juice-shop
@@ -297,7 +299,7 @@ class SurfaceDiscovery(_ProbeMixin, _WalkMixin, _MiningMixin):
                 spec = await self._spec_behind_ui(sp, r[0], r[1])
             if spec is not None:
                 result.spec_found = sp
-                # W-21: keep the METHODS the spec documents for each path (a spec
+                # Keep the METHODS the spec documents for each path (a spec
                 # route used to be recorded with methods=(), throwing away the
                 # verbs a validator needs to know). The full operation surface
                 # (paths x methods x parameters) is available via
@@ -414,6 +416,9 @@ class SurfaceDiscovery(_ProbeMixin, _WalkMixin, _MiningMixin):
         result.wildcard_candidates_suppressed = self._wildcard_suppressed
         result.soft404_pruned_prefixes = sorted(self._soft404_dead)
         result.soft404_candidates_pruned = self._soft404_pruned
+        if self._send_errors:
+            result.errors.append(f"{self._send_errors} probe(s) errored before a response; "
+                                 "those paths are unknown, not absent")
         if self._ffuf_covered_skips:
             result.errors.append(f"ffuf covered {self._ffuf_covered_skips} wordlist candidate(s); "
                                  "the Python sweep did not resend them")

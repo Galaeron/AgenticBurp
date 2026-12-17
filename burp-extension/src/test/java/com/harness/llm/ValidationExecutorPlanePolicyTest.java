@@ -22,11 +22,12 @@ import static com.harness.llm.FakeMontoya.request;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * ARC-4, through the public ValidationExecutor.execute() path: the plane asks
+ * Through the public ValidationExecutor.execute() path: the plane asks
  * the harness to dispatch the plan, runs it under the live policy it gets
  * back, and carries the dispatch nonce on its one submission.
  *
@@ -85,12 +86,12 @@ final class ValidationExecutorPlanePolicyTest {
     }
 
     @Test
-    @DisplayName("control: with both flags on the same case sends the PATCH and confirms, under the nonce")
+    @DisplayName("control: with both flags on the same case sends the PATCH and posts the change, under the nonce")
     void bothFlagsOnRunsTheArm() throws Exception {
         Run run = massAssignment(policy(true, true, PlanePolicy.NO_BUDGET));
-        assertTrue(run.confirmed(), run.status() + " " + run.submission().summary);
+        assertTrue(FakeMontoya.maChange(run), "the persisted role change is posted for the harness to judge");
         assertTrue(run.sent().stream().anyMatch(r -> r.method().equals("PATCH")));
-        assertEquals(FakeMontoya.NONCE, run.submission().dispatch_nonce);
+        assertEquals(FakeMontoya.NONCE, run.observation().dispatch_nonce);
         // The refusal check detects a run that sent the write: it is not vacuous.
         assertThrows(AssertionError.class, () -> checkMutatingArmRefused(run));
     }
@@ -148,7 +149,8 @@ final class ValidationExecutorPlanePolicyTest {
                         "Access-Control-Allow-Credentials", "true")));
         assertEquals(1, run.submissions());
         assertTrue(!run.sent().isEmpty() && run.sent().stream().allMatch(r -> r.method().equals("GET")));
-        assertFalse("error".equals(run.status()), run.submission().summary);
-        assertEquals(FakeMontoya.NONCE, run.submission().dispatch_nonce);
+        assertFalse("error".equals(run.status()), run.outcomeDetail());
+        assertNotNull(run.observation(), "the CORS arm posts its observation (item 12)");
+        assertEquals(FakeMontoya.NONCE, run.observation().dispatch_nonce);
     }
 }

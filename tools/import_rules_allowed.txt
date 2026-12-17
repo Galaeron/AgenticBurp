@@ -1,0 +1,6 @@
+# Import-layer violations allowed because they existed when tools/import_rules.py
+# was added (refactor item 16). Never add a line for new code; delete lines as
+# they are fixed. Format: <rule>: <importer> -> <imported>
+nothing-imports-server: harness.api_contract -> harness.server
+nothing-imports-server: harness.leg_self_test -> harness.server
+nothing-imports-server: harness.run_context -> harness.server_errors

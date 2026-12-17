@@ -1,6 +1,6 @@
 """The README's endpoint table and its Burp-plane dispatch paragraph agree with harness/server.py.
 
-c3 (ARC-4, ARC-12) added `POST /test-plans/{id}/dispatch` and typed refusal codes. The README lists every
+c3 added `POST /test-plans/{id}/dispatch` and typed refusal codes. The README lists every
 route in its table in `METHOD /path` form; this module requires each to be a real route of server.py (a
 route renamed or removed fails here), the dispatch route to be listed, and the refusal table to be the
 (status, reason) set server.py maps, so a new or renamed code fails until the README follows.
@@ -12,8 +12,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 README = (ROOT / "README.md").read_text(encoding="utf-8")
-SERVER = ast.parse((ROOT / "harness/server.py").read_text(encoding="utf-8"))
-# ARC-9: the routes live in the router modules that server.py registers.
+# The app, its middleware and _PLANE_REFUSALS live in server_app.py.
+SERVER = ast.parse((ROOT / "harness/server_app.py").read_text(encoding="utf-8"))
+# The routes live in the router modules that server.py registers.
 ROUTERS = [ast.parse(p.read_text(encoding="utf-8"))
            for p in sorted((ROOT / "harness").glob("server_routes_*.py"))]
 
@@ -37,7 +38,7 @@ def server_routes() -> set[tuple[str, str]]:
 
 
 def plane_refusals() -> dict[str, int]:
-    """reason -> HTTP status, from the `_PLANE_REFUSALS` literal in server.py."""
+    """reason -> HTTP status, from the `_PLANE_REFUSALS` literal in server_app.py."""
     for node in ast.walk(SERVER):
         if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "_PLANE_REFUSALS" for t in node.targets):
             table = ast.literal_eval(node.value)

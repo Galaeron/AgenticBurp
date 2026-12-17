@@ -67,6 +67,7 @@ async def fetch_source_form(
     select: Callable[[list[FormAction]], FormAction | None],
     *,
     failures: list[str] | None = None,
+    run=None,
 ) -> SourceForm | None:
     """GET each of `candidates` in turn, in THIS client's session, and return
     the first form a caller's `select` accepts.
@@ -84,12 +85,12 @@ async def fetch_source_form(
     no matching form.
 
     Each GET is throttled exactly like the write-side requests (one
-    `global_throttle.acquire()` per attempt) and is not itself gated here --
+    `global_throttle.acquire(run)` per attempt) and is not itself gated here --
     `client` is expected to already be a gated/session-bound client, same as
     before this refactor.
     """
     for url in candidates:
-        await global_throttle.acquire()
+        await global_throttle.acquire(run)
         try:
             resp = await client.request("GET", url, headers=headers or None)
         except httpx.HTTPError as e:

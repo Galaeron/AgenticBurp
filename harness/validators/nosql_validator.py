@@ -44,7 +44,9 @@ from harness import global_throttle
 from harness.control_outcome import CONTROL_FAILED
 from harness.feature_workflow import extract_forms
 from harness.models import Finding, HttpExchange
+from .routing import LabelRule
 from .base import ValidationResult, Validator
+from .readiness import Refusal
 from .injection_targets import (
     BODY, PARTIAL_COVERAGE, QUERY, coverage_note, guessed_body, param_targets,
     replay_headers, select_targets, tested_inputs)
@@ -74,6 +76,33 @@ _PASS = re.compile(r"(?:^|[_-])(pass(?:word)?|pwd)(?:$|[_-])", re.I)
 _ADMIN_READBACK = re.compile(
     r"(?:your\s+username\s+is\s*:?\s*</?[^>]*>\s*administrator|"
     r"(?:username|account|user)[^\n]{0,80}\badmin[a-z0-9_-]*\b)", re.I)
+
+
+# Ported from the Burp plane's NoSqlInjectionLogic (review item 12): text a NoSQL
+# engine or driver emits when an operator value reaches it unsanitised.
+NOSQL_ERROR_SIGNATURES = ("mongoerror", "bson", "$where", "unexpected token", "castfromstring",
+                          "com.mongodb", "e11000", "unknown operator", "couchdb", "n1ql", "cassandra")
+
+
+def nosql_error_signature(body: str | None) -> str:
+    """The first NoSQL engine/driver error signature in `body`, or ""."""
+    low = (body or "").lower()
+    return next((sig for sig in NOSQL_ERROR_SIGNATURES if sig in low), "")
+
+
+def judge_operator_probe(baseline_status: int, injected_status: int | None, body: str | None) -> tuple[str, str]:
+    """One operator-injection probe ({"$ne": null} in one parameter), pure: the
+    Burp plane's judge. ("no_response", ""), ("error", signature) when the
+    response carries a NoSQL error signature, ("flip", "") when a request the
+    baseline denied (401/403/404) succeeded (2xx), else ("rejected", "")."""
+    if injected_status is None or injected_status < 0:
+        return "no_response", ""
+    signature = nosql_error_signature(body)
+    if signature:
+        return "error", signature
+    if baseline_status in (401, 403, 404) and 200 <= injected_status < 300:
+        return "flip", ""
+    return "rejected", ""
 
 
 def _credential_names(body: str) -> tuple[str, str]:
@@ -254,6 +283,24 @@ def boolean_families(value: str) -> list[tuple[str, tuple[str, str, str, str]]]:
 
 class NosqlValidator(Validator):
     name = "nosql"
+    polling_excluded = True
+
+    @classmethod
+    def readiness(cls, q):
+        if _login_boundary(q.exchange):
+            q.mechanism = "nosql.login_operator"
+        elif operator_targets(q.exchange) or path_id_segments(q.exchange):
+            # r7: the finding's own request, one parameter at a time.
+            q.mechanism = "nosql.operator_differential"
+        else:
+            return Refusal("needs_prerequisite", "missing_parameter",
+                           "a captured query or body parameter is required")
+        if q.method not in {"GET", "HEAD"} and q.writes_refused_by_run:
+            return Refusal("policy_denied", "mutating_policy_denied",
+                           "this procedure needs explicit mutating replay permission")
+        return None
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("nosql", "mongodb injection", "mongo injection"))
     finding_classes = {"nosql", "nosql injection", "mongodb injection"}
     active = True
 
@@ -262,11 +309,11 @@ class NosqlValidator(Validator):
         self.timeout = timeout
         self.run_context = run_context
 
-    def _result(self, status: str, summary: str, *, confirmed: bool = False,
+    def _result(self, status: str, summary: str, *,
                 confidence: float = 0.0, evidence: str = "") -> ValidationResult:
         return ValidationResult(
             validator=self.name, status=status, finding_class="nosql",
-            confidence=confidence, confirmed=confirmed, summary=summary,
+            confidence=confidence, summary=summary,
             evidence=evidence)
 
     async def _attempt(self, exchange: HttpExchange, user_name: str,
@@ -278,7 +325,7 @@ class NosqlValidator(Validator):
         ctx.sessions.register(sid, sid, allowed_origins=[exchange.url],
                               role="anonymous", name="nosql pre-auth", ephemeral=True)
         transport = ctx.target_transport()
-        await global_throttle.acquire()
+        await global_throttle.acquire(self.run_context)
         page = await transport.send(
             "GET", exchange.url, capability=self.name, session_ref=sid,
             max_redirects=2)
@@ -310,7 +357,7 @@ class NosqlValidator(Validator):
                            (f"{pass_name}[$ne]", "harness-impossible-password")))
             body = urlencode(values)
             content_type = "application/x-www-form-urlencoded"
-        await global_throttle.acquire()
+        await global_throttle.acquire(self.run_context)
         return await transport.send(
             (form.method or "POST").upper(), urljoin(page.final_url or exchange.url, form.action),
             capability=self.name, session_ref=sid,
@@ -346,7 +393,7 @@ class NosqlValidator(Validator):
             # per-finding write ceiling cannot pay for one verdict (fail closed).
             try:
                 left, used, ceiling = ctx.gate.mutating_headroom(finding_id, self.name)
-            except Exception:
+            except Exception:  # boundary: fails closed: unknown headroom sends nothing
                 left, used, ceiling = 0, 0, 0
             if left < _SENDS_PER_VERDICT:
                 return self._result(
@@ -365,7 +412,7 @@ class NosqlValidator(Validator):
             return await send_raw(*built)
 
         async def send_raw(url, body):
-            await global_throttle.acquire()
+            await global_throttle.acquire(self.run_context)
             out = await ctx.target_transport().execute(
                 TypedRequest(method, url, headers=headers, body=body or None),
                 capability=self.name, session_ref=session_ref,
@@ -410,7 +457,7 @@ class NosqlValidator(Validator):
                     f"({len(ne.body or '')} bytes) twice, while {shown} and the plain string "
                     f"t both answered HTTP {eq.status} ({len(eq.body or '')} bytes)."
                     + widened,
-                    confirmed=True, confidence=0.9,
+                    confidence=0.9,
                     evidence=f"Operator differential on the captured request: a non-matching "
                              f"{control_op} and the literal value agree, $ne differs, and both "
                              f"repeat." + widened)
@@ -441,7 +488,7 @@ class NosqlValidator(Validator):
                     f"the captured value matched {baseline_count} and the plain string t "
                     f"{miss_count} (the backend rejected the equality operators, HTTP "
                     f"{eq.status}).",
-                    confirmed=True, confidence=0.85,
+                    confidence=0.85,
                     evidence="Widened match set on the captured request: an operator value "
                              "matched more objects than the captured value, a plain miss "
                              "matched fewer, and the operator answer repeats.")
@@ -539,7 +586,7 @@ class NosqlValidator(Validator):
                       f"'{neutral_or}' / '{neutral_and}' answered like the captured id "
                       f"(HTTP {base.status}, {len(base.body or '')} bytes).")
             result = self._result(
-                "confirmed", detail, confirmed=True, confidence=0.9 if distinct else 0.8,
+                "confirmed", detail, confidence=0.9 if distinct else 0.8,
                 evidence="Boolean differential on an id-like path segment: equal-length "
                          "true/false JavaScript suffixes split into a wider and an empty "
                          "answer, both repeat, and the neutral suffixes keep the captured "
@@ -557,8 +604,6 @@ class NosqlValidator(Validator):
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         if not self.applies(finding, exchange):
             return self._result("skipped", "finding class is not NoSQL injection")
-        if self.run_context is None:
-            return self._result("skipped", "run-scoped session transport is required")
         if not _login_boundary(exchange):
             return await self._operator_differential(finding, exchange)
         user_name, pass_name = _credential_names(exchange.request_body or "")
@@ -587,6 +632,6 @@ class NosqlValidator(Validator):
             return self._result(
                 "confirmed",
                 "MongoDB operator-shaped credentials bypassed authentication and an independent account page read back the administrator identity.",
-                confirmed=True, confidence=0.95,
+                confidence=0.95,
                 evidence="Non-matching regex control stayed unauthenticated; ^admin.*$ plus a password inequality reached an authenticated administrator page.")
         return self._result("not_confirmed", "operator-shaped login did not reach an administrator account page")

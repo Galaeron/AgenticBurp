@@ -1,4 +1,4 @@
-"""W-9: structural finding fingerprint.
+"""Structural finding fingerprint.
 
 Dedup keys on stable STRUCTURE (canonical class + host + normalized endpoint +
 parameter/object + identity), never the LLM-written summary -- so re-running
@@ -82,7 +82,7 @@ class FindingFingerprintTests(unittest.TestCase):
         )
 
     def test_parameter_name_is_case_sensitive(self):
-        """W-9: `userId` and `userid` are frequently distinct fields on the same
+        """`userId` and `userid` are frequently distinct fields on the same
         API (a path/object id vs. an unrelated lowercase field) -- collapsing
         them into one fingerprint would merge two different findings and let a
         suppression on one silently swallow the other."""

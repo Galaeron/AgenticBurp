@@ -1,4 +1,4 @@
-"""Process-wide observability counters (W-11).
+"""Process-wide observability counters.
 
 The harness swallows exceptions in ~177 places. Most are legitimately defensive
 -- one validator, crawl step, or advisory lookup failing must not kill a whole
@@ -13,74 +13,77 @@ question "why did this target produce zero/few findings?" is answerable without
 reading logs. It is deliberately tiny and dependency-free: a thread-safe counter
 registry plus a snapshot() that composes the answer.
 
-Invocation binding (W-11): counters are bucketed by an invocation/run id, held in
-a contextvar so concurrent asyncio Tasks never blend each other's counts -- each
-Task gets its own copy of the context, and `bind_current_run` re-sets the value
-fresh at the top of every top-level call (Orchestrator.analyze), so sequential
-reuse of one Task across runs is also self-correcting. Call sites that never bind
-a run (most unit tests, ad-hoc scripts) land in the "" bucket, which is what
-`reset()`/`snapshot()` with no run_id operate on for backward compatibility --
-that IS the old process-global behavior, kept as the default so existing callers
-are unaffected. Passing an explicit run_id gets true per-invocation isolation.
+Invocation binding: counters are bucketed by an invocation/run id that
+the caller passes (`run_id=run_context.run_id`, review item 4: no ambient
+contextvar), so concurrent runs never blend each other's counts. Call sites
+that name no run (most unit tests, ad-hoc scripts, server routes outside a run)
+land in the "" bucket, which is what `reset()`/`snapshot()` with no run_id
+operate on for backward compatibility. Passing an explicit run_id gets true
+per-invocation isolation.
 """
 from __future__ import annotations
 
-import contextvars
+import logging
 import threading
 from collections import Counter
 
+from harness import events as event_stream
+
+_log = logging.getLogger("harness.telemetry")
 _LOCK = threading.Lock()
 _swallowed: dict[str, Counter] = {}   # run_id ("" = unscoped) -> {"site:ExcType": count, "__total__": count}
 _events: dict[str, Counter] = {}      # run_id ("" = unscoped) -> {category: count}
 
 _TOTAL = "__total__"
 
-# The invocation currently bound in THIS asyncio Task / thread of execution.
-# Never shared across concurrently-running Tasks -- see module docstring.
-_current_run: contextvars.ContextVar[str] = contextvars.ContextVar("telemetry_run_id", default="")
-
-
-def bind_current_run(run_id: str | None) -> None:
-    """Bind subsequent record_*() calls made from this Task/thread to `run_id`.
-
-    Not a context manager: called once at the top of a top-level invocation
-    (Orchestrator.analyze), it re-sets the contextvar unconditionally, so a
-    second call on the same Task (sequential reuse) or a fresh copy of the
-    context handed to a sibling asyncio Task (concurrent reuse, e.g.
-    asyncio.gather) both end up scoped correctly without needing a matching
-    "unbind" on every exit path.
-    """
-    _current_run.set(run_id or "")
-
-
-def current_run_id() -> str:
-    return _current_run.get()
-
-
-def record_swallowed_exception(site: str, exc: BaseException | None = None) -> None:
-    """Count one swallowed exception at `site`, in the currently-bound run's
-    bucket. Never raises -- observability must not itself break the defensive
+def record_swallowed_exception(site: str, exc: BaseException | None = None, *,
+                               run_id: str = "") -> None:
+    """Count one swallowed exception at `site`, in run `run_id`'s bucket ("" =
+    unscoped). Never raises -- observability must not itself break the defensive
     handler it lives in."""
     try:
         key = f"{site}:{type(exc).__name__}" if exc is not None else str(site)
-        run_id = _current_run.get()
-        with _LOCK:
-            bucket = _swallowed.setdefault(run_id, Counter())
-            bucket[key] += 1
-            bucket[_TOTAL] += 1
-    except Exception:
+        event_stream.emit(str(site), "telemetry.swallowed", {"key": key}, run_id=run_id)
+    except Exception:  # boundary: optional telemetry; never decides a result
         pass
 
 
-def record_event(category: str, n: int = 1) -> None:
-    """Count a diagnostic event (e.g. a scope denial, a route fallback), in the
-    currently-bound run's bucket."""
+def record_error(site: str, exc: BaseException, *, detail: str = "",
+                 logger: logging.Logger | None = None, level: int = logging.WARNING,
+                 run_id: str = "") -> None:
+    """The handler side of docs/ERROR_POLICY.md: a handler that keeps going after
+    an error logs it with its type and counts it in the run's telemetry, so
+    "nothing found" and "this check errored" stay distinguishable. Never raises."""
     try:
-        run_id = _current_run.get()
-        with _LOCK:
-            _events.setdefault(run_id, Counter())[category] += n
-    except Exception:
+        (logger or _log).log(level, "%s failed%s: %s: %s", site,
+                             f" ({detail})" if detail else "", type(exc).__name__, exc)
+    except Exception:  # boundary: logging inside an error handler must not raise
         pass
+    record_swallowed_exception(site, exc, run_id=run_id)
+
+
+def record_event(category: str, n: int = 1, *, run_id: str = "") -> None:
+    """Count a diagnostic event (e.g. a scope denial, a route fallback), in run
+    `run_id`'s bucket ("" = unscoped)."""
+    try:
+        event_stream.emit("telemetry", "telemetry.event", {"category": category, "n": n},
+                          run_id=run_id)
+    except Exception:  # boundary: optional telemetry; never decides a result
+        pass
+
+
+def _sink(event: "event_stream.Event") -> None:
+    """The telemetry counters: the sink for every `telemetry.*` event."""
+    with _LOCK:
+        if event.kind == "telemetry.swallowed":
+            bucket = _swallowed.setdefault(event.run_id, Counter())
+            bucket[event.payload["key"]] += 1
+            bucket[_TOTAL] += 1
+        elif event.kind == "telemetry.event":
+            _events.setdefault(event.run_id, Counter())[event.payload["category"]] += event.payload.get("n", 1)
+
+
+event_stream.register_sink("telemetry", _sink)
 
 
 def swallowed_exceptions(run_id: str | None = None) -> dict:
@@ -136,7 +139,7 @@ def snapshot(run_id: str | None = None) -> dict:
     try:
         from harness import coordinator
         fail_open = coordinator.fail_open_stats()
-    except Exception:
+    except Exception:  # boundary: optional telemetry; never decides a result
         pass
     result = {
         "swallowed_exceptions": {

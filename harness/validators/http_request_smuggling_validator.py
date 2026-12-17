@@ -45,6 +45,43 @@ class SmugglingTestResult:
         }
 
 
+def is_unexpected_response(status: int, body: str | None, original_status: int | None) -> bool:
+    """Whether a probe's response is unexpected (a potential smuggling anomaly, a
+    CANDIDATE only): a status other than the captured exchange's, a 404 (the
+    smuggled request's target), a 5xx, or error wording in the body. Pure: the
+    leg and the Burp-plane judge use it."""
+    # Compare with the original exchange
+    if status != original_status:
+        return True
+
+    # Check for 404 (our smuggled request target)
+    if status == 404:
+        return True
+
+    # Check for 500 errors (might indicate smuggling)
+    if status >= 500:
+        return True
+
+    # Check if response content is different from expected
+    # (This is a simple check; in practice, you'd need baseline comparison)
+    if body:
+        # Look for error messages or unexpected content
+        error_patterns = [
+            r'error',
+            r'exception',
+            r'traceback',
+            r'internal server error',
+            r'500',
+            r'404',
+        ]
+        text_lower = body.lower()
+        for pattern in error_patterns:
+            if re.search(pattern, text_lower):
+                return True
+
+    return False
+
+
 class HttpRequestSmugglingValidator(Validator):
     """
     Validator for HTTP Request Smuggling vulnerabilities.
@@ -74,20 +111,12 @@ class HttpRequestSmugglingValidator(Validator):
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
             "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
         )
-        self.client: httpx.AsyncClient | None = None
-    
+
     async def __aenter__(self):
-        if self.run_context is None:
-            self.client = httpx.AsyncClient(
-                timeout=self.timeout,
-                follow_redirects=False,
-                max_redirects=self.max_redirects,
-            )
         return self
-    
+
     async def __aexit__(self, *args):
-        if self.client:
-            await self.client.aclose()
+        return None
     
     def get_name(self) -> str:
         return self.name
@@ -145,7 +174,6 @@ class HttpRequestSmugglingValidator(Validator):
                     status="error",
                     finding_class=finding.vulnerability_class,
                     confidence=0.0,
-                    confirmed=False,
                     summary=f"Could not determine base URL from {exchange.url}",
                     evidence="",
                     raw_output="",
@@ -194,13 +222,12 @@ class HttpRequestSmugglingValidator(Validator):
                 status="not_confirmed",
                 finding_class=finding.vulnerability_class,
                 confidence=0.4 if vulnerable else 0.1,
-                confirmed=False,
                 summary=" | ".join(summary_parts),
                 evidence=self._build_evidence(tests),
                 raw_output=self._build_raw_output(tests),
             )
             
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"HRS validation error: {e}")
             import traceback
             return ValidationResult(
@@ -208,7 +235,6 @@ class HttpRequestSmugglingValidator(Validator):
                 status="error",
                 finding_class=finding.vulnerability_class,
                 confidence=0.0,
-                confirmed=False,
                 summary=f"HRS validation failed: {e}",
                 evidence="",
                 raw_output=traceback.format_exc(),
@@ -223,14 +249,6 @@ class HttpRequestSmugglingValidator(Validator):
     async def _perform_hrs_tests(self, base_url: str, exchange: HttpExchange, failures=None) -> list[SmugglingTestResult]:
         """Perform all HRS test types."""
         tests = []
-        
-        # Ensure client is initialized
-        if self.run_context is None and not self.client:
-            self.client = httpx.AsyncClient(
-                timeout=self.timeout,
-                follow_redirects=False,
-                max_redirects=self.max_redirects,
-            )
         
         # Test CL.TE
         tests.append(await self._test_cl_te(base_url, exchange, failures))
@@ -333,8 +351,10 @@ class HttpRequestSmugglingValidator(Validator):
                 confidence=0.1,
             )
             
-        except Exception as e:
+        except Exception as e:  # boundary: the error makes the verdict incomplete, never "no anomaly"
             log.debug(f"CL.TE test error: {e}")
+            if failures is not None:
+                failures.exception("CL.TE test", e)
             return SmugglingTestResult(
                 test_type="cl_te",
                 vulnerable=False,
@@ -442,8 +462,10 @@ class HttpRequestSmugglingValidator(Validator):
                 confidence=0.1,
             )
             
-        except Exception as e:
+        except Exception as e:  # boundary: the error makes the verdict incomplete, never "no anomaly"
             log.debug(f"TE.CL test error: {e}")
+            if failures is not None:
+                failures.exception("TE.CL test", e)
             return SmugglingTestResult(
                 test_type="te_cl",
                 vulnerable=False,
@@ -537,8 +559,10 @@ class HttpRequestSmugglingValidator(Validator):
                 confidence=0.1,
             )
             
-        except Exception as e:
+        except Exception as e:  # boundary: the error makes the verdict incomplete, never "no anomaly"
             log.debug(f"TE.TE test error: {e}")
+            if failures is not None:
+                failures.exception("TE.TE test", e)
             return SmugglingTestResult(
                 test_type="te_te",
                 vulnerable=False,
@@ -563,34 +587,20 @@ class HttpRequestSmugglingValidator(Validator):
         headers['User-Agent'] = self.user_agent
         
         try:
-            if self.run_context is not None:
-                from harness.run_context import TypedRequest
-                # ARC-6: the probe writes CL/TE/Connection on purpose; the
-                # transport drops them for every caller that has not opted in.
-                outcome = await self.run_context.executor().execute(
-                    TypedRequest(method, url, headers=headers, body=body or None),
-                    capability=self.get_name(), max_redirects=self.max_redirects,
-                    allow_framing_headers=True)
-                if not outcome.ok:
-                    if failures is not None:
-                        failures.outcome(SendFailures.label(method, url), outcome)
-                    return None
-                return outcome.to_httpx_response(method, url)
-            if not self.client:
-                self.client = httpx.AsyncClient(
-                    timeout=self.timeout,
-                    follow_redirects=False,
-                    max_redirects=self.max_redirects,
-                )
-            
-            response = await self.client.request(
-                method,
-                url,
-                headers=headers,
-                content=body,
-            )
-            return response
-        except Exception as e:
+            from harness.run_context import TypedRequest
+            # Refactor item 4: only through the run (Validator's no-run guard).
+            # ARC-6: the probe writes CL/TE/Connection on purpose; the
+            # transport drops them for every caller that has not opted in.
+            outcome = await self.run_context.executor().execute(
+                TypedRequest(method, url, headers=headers, body=body or None),
+                capability=self.get_name(), max_redirects=self.max_redirects,
+                allow_framing_headers=True)
+            if not outcome.ok:
+                if failures is not None:
+                    failures.outcome(SendFailures.label(method, url), outcome)
+                return None
+            return outcome.to_httpx_response(method, url)
+        except Exception as e:  # boundary: logged at debug
             if failures is not None:
                 failures.exception(SendFailures.label(method, url), e)
             log.debug(f"Request to {url} failed: {e}")
@@ -598,37 +608,8 @@ class HttpRequestSmugglingValidator(Validator):
     
     def _is_unexpected_response(self, response: httpx.Response, exchange: HttpExchange) -> bool:
         """Check if a response is unexpected (indicating potential smuggling)."""
-        # Compare with the original exchange
-        if response.status_code != exchange.response_status:
-            return True
-        
-        # Check for 404 (our smuggled request target)
-        if response.status_code == 404:
-            return True
-        
-        # Check for 500 errors (might indicate smuggling)
-        if response.status_code >= 500:
-            return True
-        
-        # Check if response content is different from expected
-        # (This is a simple check; in practice, you'd need baseline comparison)
-        if response.text and len(response.text) > 0:
-            # Look for error messages or unexpected content
-            error_patterns = [
-                r'error',
-                r'exception',
-                r'traceback',
-                r'internal server error',
-                r'500',
-                r'404',
-            ]
-            text_lower = response.text.lower()
-            for pattern in error_patterns:
-                if re.search(pattern, text_lower):
-                    return True
-        
-        return False
-    
+        return is_unexpected_response(response.status_code, response.text, exchange.response_status)
+
     def _build_evidence(self, tests: list[SmugglingTestResult]) -> str:
         """Build evidence string from test results."""
         vulnerable = [t for t in tests if t.vulnerable]

@@ -6,9 +6,8 @@
   chain, OPS-5 engagement stores, ARC-9 orchestrator split), #35 (wave 6: ARC-9 module splits) and
   #36 (OPS-1 follow-up: the lock clears pip-audit; four tornado ids allowlisted to 2027-01-31).
   Base before them: `0fb8cd5a` (PR #30, 2026-11-17). Owner decisions each PR lists stay open.
-- Audit and program: `reviews/2026-11-19-principal-audit/REMEDIATION_BACKLOG.md`;
-  `.test-work/audit-fix-20261120/PROGRAM.md` and one `<batch>/HANDOFF.md` per batch (main checkout,
-  untracked). What changed, by ID: [CHANGELOG.md](CHANGELOG.md) (Unreleased).
+- Audit and program: the 2026-11-19 principal audit and its remediation program are owner-local
+  notes, not in the repository. What changed, by ID: [CHANGELOG.md](CHANGELOG.md) (Unreleased).
 - Not on main: `feat/scoreboard-scorer-20261116`, `fcb96d62` (rejected), `WorkingSunday`,
   `main-checkout-snapshot-20261101` (about 70 files nowhere else; split it per
   docs/I01_CANDIDATE_MANIFEST_2026-10-17.md) and the `origin/vibe/*` branches.
@@ -66,8 +65,8 @@
    (c3); smoke policy for slow loopback modules (d3); tag audit `needs: full` and an allowlist lifetime (b3).
 2. WSTG review: INJT-14 has no row, ATHN-04 no bypass leg, WG-4 needs an owner decision, WG-5 a mail
    sink (backlog WG-*). R11-7b (live trial) remains; R11-8 is still `[ ]` though its sub-items are done.
-3. Owner review of `8040dbf5` (policy reads a decoded NUL both ways). r6 follow-ups (coverage-drive time, end-of-run accounting, passive proofs with artifact ids; briefs
-   T1-T6 in `.test-work/r5-r6-detection-analysis-20261109/ANALYSIS.md`); sqlmap rows keep confirmed=True
+3. Owner review of `8040dbf5` (policy reads a decoded NUL both ways). r6 follow-ups (coverage-drive time, end-of-run accounting, passive proofs with artifact ids;
+   the T1-T6 briefs are owner-local notes); sqlmap rows keep confirmed=True
    for stop logic; a resumed journal can skip the query probe; skipped keys advance the lower-tier rotation.
 4. Owner: SESS-05 drives the csrf leg (0.4 observation without a browser PoC; replays need
    `allow_mutating_replay`). Keep it, or set the row back to manual.

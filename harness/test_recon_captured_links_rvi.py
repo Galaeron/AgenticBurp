@@ -1,4 +1,4 @@
-"""Code review 02, batch RV-I (I06/I07): recon follows links the captured response already showed (R21).
+"""Code review 02, batch RV-I: recon follows links the captured response already showed.
 
 Drives the production caller the way the reviewer's boundary_checks.py did, with
 the reviewer's control as the negative control. Nothing leaves the machine:
@@ -18,9 +18,13 @@ from harness.models import AgentReport, Finding
 from harness.orchestrator import Orchestrator
 from harness.test_default_history_caller import _config, _exchange, _RecordingModel
 from harness.validators.recon_validator import ReconValidator
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['shop.invalid'])
 
 
-class _StateBase(unittest.TestCase):
+class _StateBase(_RunCase, unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.mkdtemp(prefix="rvi_")
         self._saved = (store._DB_PATH, cache._cache)
@@ -40,7 +44,7 @@ def _recon_validator():
 
 
 class ReconCapturedLinkTests(_StateBase):
-    """R21: links seen in the captured response must still be fetched."""
+    """Links seen in the captured response must still be fetched."""
 
     def _crawl(self, captured_page, live_page, extra_pages=None):
         """Validate a recon finding; return the URLs the live crawl requested."""

@@ -33,7 +33,7 @@ Every case follows one order:
      never the attack's;
   4. the attack write, then a read-back of what the server stored;
   5. restore in ``finally`` (shielded from cancellation, inside
-     run_handoff.restore_scope): DELETE each created object and verify it is gone,
+     each restore write carrying TypedRequest.restore_ref): DELETE each created object and verify it is gone,
      or write the snapshot value back and verify the object matches it; the
      outcome is recorded on the run's change log (run_handoff.mark_restore) and in
      the evidence (restore=..., restore_succeeded=...). A failed restore is a loud
@@ -60,6 +60,7 @@ from urllib.parse import urlsplit
 
 from harness.models import Finding, HttpExchange
 from .base import ValidationResult, Validator
+from .readiness import Refusal, needs_writes
 from .cross_identity_validator import (
     _PRIVILEGED_ROLE,
     _auth_signature,
@@ -130,6 +131,26 @@ def _is_create(exchange: HttpExchange) -> bool:
 
 class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
     name = "write_integrity"
+    takes_ownership = True
+
+    @classmethod
+    def readiness(cls, q):
+        kind = kind_for(q.finding_class, q.exchange)
+        if q.method not in {"POST", "PUT", "PATCH"} or kind is None:
+            return Refusal("unsupported", "unsupported_method",
+                           "write checks need a captured JSON create or update")
+        if _json_object(q.exchange.request_body) is None:
+            return Refusal("needs_prerequisite", "missing_json_body",
+                           "a captured JSON object body is required")
+        if not _is_create(q.exchange) and kind not in (BUSINESS_RULE_TAMPER, FORGED_AUTHORSHIP,
+                                                       UNAUTHORIZED_UPDATE):
+            return Refusal("unsupported", "unsupported_method",
+                           "this write check needs a POST create to a collection")
+        refusal = needs_writes(q, "write checks require explicit mutating replay permission")
+        if refusal is not None:
+            return refusal
+        q.mechanism = "write_integrity." + kind
+        return None
     finding_classes = FINDING_CLASSES
     active = True
     mechanism_version = "1"
@@ -234,7 +255,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
         if callable(self.route_inventory):
             try:
                 routes += list(self.route_inventory() or ())
-            except Exception:
+            except Exception:  # boundary: logged at debug
                 log.debug("write_integrity: route inventory failed", exc_info=True)
         return routes
 
@@ -413,12 +434,12 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
     # -- the create engine ---------------------------------------------------------
 
     async def _send(self, case: _Case, verb: str, url: str, body=None, *, ident="actor",
-                    cleanup: bool = False, raw: str | None = None):
+                    cleanup: bool = False, raw: str | None = None, restore_ref: str = ""):
         from harness.run_context import TypedRequest
         who = case.actor if ident == "actor" else ident
         text = raw if raw is not None else json.dumps(body) if body is not None else None
         return await self.run_context.executor().execute(
-            TypedRequest(verb, url, headers=dict(case.headers), body=text),
+            TypedRequest(verb, url, headers=dict(case.headers), body=text, restore_ref=restore_ref),
             capability=self.name, session_ref=(who or {}).get("session_ref"),
             case_ref=case.case_ref, allow_cancelled_cleanup=cleanup)
 
@@ -461,7 +482,6 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
             # exception without a trace in the listing is taken as not created.
             made.restored = False if _ok2xx(sent) else None
             return
-        from harness import run_handoff
         made.restored = False
         order = self._readers(case)
         if first is not None:
@@ -471,9 +491,9 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
         for who in order:
             if first is not None and _pid(who) in denied:
                 continue
-            with run_handoff.restore_scope(f"{case.case_ref}:write_integrity_restore"):
-                made.undo = await self._send(case, "DELETE", made.item, ident=who, cleanup=True)
-                made.check = await self._send(case, "GET", made.item, ident=who, cleanup=True)
+            made.undo = await self._send(case, "DELETE", made.item, ident=who, cleanup=True,
+                                         restore_ref=f"{case.case_ref}:write_integrity_restore")
+            made.check = await self._send(case, "GET", made.item, ident=who, cleanup=True)
             if _absent(made.check):
                 made.restored = True
                 return
@@ -513,7 +533,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
             await attempt()
         except asyncio.CancelledError:
             cancelled = True
-        except Exception as exc:
+        except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
             failure = f"probe raised {type(exc).__name__}: {exc}"
         finally:
             task = asyncio.ensure_future(cleanup())
@@ -523,7 +543,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                 except asyncio.CancelledError:
                     cancelled = True
                     await task
-            except Exception as exc:
+            except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
                 failure += f"; restore raised {type(exc).__name__}: {exc}"
                 for m in made:
                     if m.restored is None and _ok2xx(m.sent):
@@ -593,7 +613,6 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
         attack = landed.sent if landed is not None else next(
             (m.sent for m in tried if _ok2xx(m.sent)), plan.attacks[0].sent)
         return self._result(status, fc, summary + undone, evidence=evidence,
-                            confirmed=status == "confirmed",
                             confidence=0.9 if status == "confirmed" else 0.4 if status == "supported" else 0.0,
                             control_outcome=control_outcome
                             ).with_artifacts(baseline=control.sent, attack=attack,
@@ -677,9 +696,8 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
 
         async def restore():
             nonlocal undo, check
-            from harness import run_handoff
-            with run_handoff.restore_scope(f"{case.case_ref}:write_integrity_restore"):
-                undo = await self._send(case, method, url, restore_body, cleanup=True)
+            undo = await self._send(case, method, url, restore_body, cleanup=True,
+                                    restore_ref=f"{case.case_ref}:write_integrity_restore")
             check = await self._send(case, "GET", url, cleanup=True)
 
         try:
@@ -690,7 +708,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                 attack_read = await self._send(case, "GET", url)
         except asyncio.CancelledError:
             cancelled = True
-        except Exception as exc:
+        except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
             failure = f"probe raised {type(exc).__name__}: {exc}"
         finally:
             sent_any = any(getattr(x, "executed", False) for x in (control, attack))
@@ -702,7 +720,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                     except asyncio.CancelledError:
                         cancelled = True
                         await task
-                except Exception as exc:
+                except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
                     failure += f"; restore raised {type(exc).__name__}: {exc}"
         restore_sent = undo is not None
         restore_ok = (not restore_sent and not any(getattr(x, "executed", False) for x in (control, attack))) or (
@@ -714,7 +732,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
             from harness import run_handoff
             ids = [getattr(x, "artifact_id", "") for x in (control, attack) if x is not None]
             run_handoff.mark_restore(run, [i for i in ids if i], ok=restore_ok, detail=detail)
-        except Exception:
+        except Exception:  # boundary: logged at debug
             log.debug("write_integrity: mark_restore failed", exc_info=True)
         stored = _field_of(_object_of(attack_read), key)[1] if attack_read is not None else None
         evidence = (f"kind={case.kind}; target={method} {url}; writer={_pid(case.actor)}; "
@@ -754,7 +772,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
             return self._result("confirmed", fc,
                                 f"Business-rule tampering: an update stored {key}={stored!r} "
                                 f"({label}; an in-range value {in_range!r} was the control)." + undone,
-                                evidence=evidence, confirmed=True, confidence=0.9).with_artifacts(**artifacts)
+                                evidence=evidence, confidence=0.9).with_artifacts(**artifacts)
         return self._result("not_confirmed", fc,
                             f"The tamper returned HTTP {attack.status} but the read-back stores "
                             f"{key}={stored!r}, not {_TAMPER_VALUE}." + undone, evidence=evidence,
@@ -827,9 +845,8 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
 
         async def restore():
             nonlocal undo, check, restorer
-            from harness import run_handoff
-            with run_handoff.restore_scope(f"{case.case_ref}:write_integrity_restore"):
-                undo = await self._send(case, method, url, restore_body, cleanup=True)
+            undo = await self._send(case, method, url, restore_body, cleanup=True,
+                                    restore_ref=f"{case.case_ref}:write_integrity_restore")
             check = await self._send(case, "GET", url, cleanup=True)
             restorer = _pid(case.actor)
             if restored() or other is None or not _ok2xx(attack):
@@ -837,8 +854,8 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
             # The forged author may own the object now: write it back as that identity.
             if run.gate.mutating_headroom(case.case_ref, self.name)[0] < 1:
                 return
-            with run_handoff.restore_scope(f"{case.case_ref}:write_integrity_restore"):
-                undo = await self._send(case, method, url, restore_body, ident=other, cleanup=True)
+            undo = await self._send(case, method, url, restore_body, ident=other, cleanup=True,
+                                    restore_ref=f"{case.case_ref}:write_integrity_restore")
             check = await self._send(case, "GET", url, ident=other, cleanup=True)
             restorer = _pid(other)
 
@@ -852,7 +869,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                     attack_read = await self._send(case, "GET", url, ident=other)
         except asyncio.CancelledError:
             cancelled = True
-        except Exception as exc:
+        except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
             failure = f"probe raised {type(exc).__name__}: {exc}"
         finally:
             if any(getattr(x, "executed", False) for x in (control, attack)):
@@ -863,7 +880,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                     except asyncio.CancelledError:
                         cancelled = True
                         await task
-                except Exception as exc:
+                except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
                     failure += f"; restore raised {type(exc).__name__}: {exc}"
         restore_sent = undo is not None
         restore_ok = (not restore_sent and not any(getattr(x, "executed", False) for x in (control, attack))) \
@@ -874,7 +891,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
             from harness import run_handoff
             ids = [getattr(x, "artifact_id", "") for x in (control, attack) if x is not None]
             run_handoff.mark_restore(run, [i for i in ids if i], ok=restore_ok, detail=detail)
-        except Exception:
+        except Exception:  # boundary: logged at debug
             log.debug("write_integrity: mark_restore failed", exc_info=True)
         stored = _field_of(_object_of(attack_read), key)[1] if attack_read is not None else None
         evidence = (f"kind={case.kind}; target={method} {url}; writer={_pid(case.actor)}; "
@@ -916,7 +933,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                                 f"Forged authorship on update: {_pid(case.actor)!r} rewrote {key} of "
                                 f"{urlsplit(url).path} to {stored!r} ({whose}), not the writer; the "
                                 f"read-back stores it (it was {before!r})." + undone,
-                                evidence=evidence, confirmed=True, confidence=0.9).with_artifacts(**artifacts)
+                                evidence=evidence, confidence=0.9).with_artifacts(**artifacts)
         return self._result("not_confirmed", fc,
                             f"The update returned HTTP {attack.status} but the server kept authorship "
                             f"bound: the read-back stores {key}={stored!r}, not {forged!r}." + undone,
@@ -1047,12 +1064,11 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
             nonlocal undo, check, restorer
             if not may_have_changed():
                 return
-            from harness import run_handoff
             for who in [reader] + [w for w, a, _ in attempts if _ok2xx(a)]:
                 if run.gate.mutating_headroom(case.case_ref, self.name)[0] < 1:
                     return
-                with run_handoff.restore_scope(f"{case.case_ref}:write_integrity_restore"):
-                    undo = await self._send(case, method, url, restore_body, ident=who, cleanup=True)
+                undo = await self._send(case, method, url, restore_body, ident=who, cleanup=True,
+                                        restore_ref=f"{case.case_ref}:write_integrity_restore")
                 check = await self._send(case, "GET", url, ident=reader, cleanup=True)
                 restorer = "anonymous" if who is None else _pid(who)
                 if changed(check) is False:
@@ -1067,7 +1083,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                     break   # only a refused write earns the next writer a try
         except asyncio.CancelledError:
             cancelled = True
-        except Exception as exc:
+        except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
             failure = f"probe raised {type(exc).__name__}: {exc}"
         finally:
             if any(getattr(a, "executed", False) for _, a, _ in attempts):
@@ -1078,7 +1094,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                     except asyncio.CancelledError:
                         cancelled = True
                         await task
-                except Exception as exc:
+                except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
                     failure += f"; restore raised {type(exc).__name__}: {exc}"
         restore_sent = undo is not None
         restore_ok = changed(check) is False if restore_sent else not may_have_changed()
@@ -1088,7 +1104,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
             from harness import run_handoff
             ids = [getattr(a, "artifact_id", "") for _, a, _ in attempts]
             run_handoff.mark_restore(run, [i for i in ids if i], ok=restore_ok, detail=detail)
-        except Exception:
+        except Exception:  # boundary: logged at debug
             log.debug("write_integrity: mark_restore failed", exc_info=True)
 
         def state(read) -> str:
@@ -1149,7 +1165,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                 "confirmed", fc,
                 f"Unauthorized update: {who} changed {field} of {path} (HTTP {attack.status}) and the "
                 f"{reader_kind}'s read-back shows it; {boundary}." + undone,
-                evidence=evidence + f"; boundary={boundary}", confirmed=True, confidence=0.9)
+                evidence=evidence + f"; boundary={boundary}", confidence=0.9)
             # R11-1: name what this proves; an anonymous write is also missing authentication.
             result.mechanism_classes = (("broken_access_control", "missing_authentication")
                                         if writer is None else ("broken_access_control",))

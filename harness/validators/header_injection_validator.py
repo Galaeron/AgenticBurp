@@ -57,6 +57,7 @@ class HeaderInjectionValidator(Validator):
     """Validator for HTTP response header (CRLF) injection."""
 
     name = "header_injection_validator"
+    polling_excluded = True
     finding_classes = {"header_injection", "header injection", "crlf injection", "crlf_injection",
                         "response splitting", "smtp header injection", "email header injection"}
     active = True
@@ -120,7 +121,7 @@ class HeaderInjectionValidator(Validator):
             if "smtp" in finding.vulnerability_class.lower() or "email" in finding.vulnerability_class.lower():
                 return ValidationResult(
                     validator=self.get_name(), status="skipped",
-                    finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                    finding_class=finding.vulnerability_class, confidence=0.0,
                     summary="This validator can only test HTTP response header injection via a live "
                             "request/response cycle -- it has no visibility into an email-sending backend "
                             "to confirm SMTP header injection. Manual confirmation needed (send the probe "
@@ -132,7 +133,7 @@ class HeaderInjectionValidator(Validator):
             if not candidates:
                 return ValidationResult(
                     validator=self.get_name(), status="skipped",
-                    finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                    finding_class=finding.vulnerability_class, confidence=0.0,
                     summary="No query parameters in this exchange to probe for header injection",
                     evidence="", raw_output="[]",
                 )
@@ -151,7 +152,7 @@ class HeaderInjectionValidator(Validator):
                 return ValidationResult(
                     validator=self.get_name(),
                     status="blocked" if refused and not answered else "inconclusive",
-                    finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                    finding_class=finding.vulnerability_class, confidence=0.0,
                     summary=f"Header-injection check incomplete: {len(unsent)} of {len(tests)} "
                             f"probe(s) got no response ({why}); not a negative result",
                     evidence=f"{answered} answered probe(s) showed no injected header, but a probe "
@@ -171,16 +172,15 @@ class HeaderInjectionValidator(Validator):
                 status="confirmed" if vulnerable else "not_confirmed",
                 finding_class=finding.vulnerability_class,
                 confidence=0.9 if vulnerable else 0.2,
-                confirmed=vulnerable,
                 summary=" ".join(summary_parts),
                 evidence=self._build_evidence(tests),
                 raw_output=self._build_raw_output(tests),
             )
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"Header injection validation error: {e}")
             return ValidationResult(
                 validator=self.get_name(), status="error",
-                finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                finding_class=finding.vulnerability_class, confidence=0.0,
                 summary=f"Header injection validation failed: {e}", evidence="", raw_output=str(e),
             )
 
@@ -205,49 +205,29 @@ class HeaderInjectionValidator(Validator):
         probe_url = urlunparse(parsed._replace(query=flat_qs))
 
         try:
-            if self.run_context is not None:
-                from types import SimpleNamespace
-                from harness.run_context import TypedRequest
-                outcome = await self.run_context.executor().execute(
-                    TypedRequest("GET", probe_url, headers={"User-Agent": self.user_agent}),
-                    capability=self.get_name(), max_redirects=self.max_redirects)
-                if not outcome.ok:
-                    if outcome.outcome == "error":
-                        failure = (getattr(outcome.artifact, "transport_outcome", "")
-                                   .partition(":")[2] or outcome.error or "transport error")
-                        return self._unsent(param, "error", failure)
-                    return self._unsent(param, "blocked", f"refused ({outcome.outcome}"
-                                        + (f": {outcome.error})" if outcome.error else ")"))
-                response = SimpleNamespace(status_code=outcome.status,
-                                           headers=outcome.headers)
-            else:
-                async with httpx.AsyncClient(
-                    timeout=self.timeout, follow_redirects=False, max_redirects=self.max_redirects,
-                ) as client:
-                    from harness import global_throttle
-                    await global_throttle.acquire()
-                    response = await client.request(
-                        "GET", probe_url,  # only query params are tested; never replay the captured method
-                        headers={"User-Agent": self.user_agent},
-                    )
-        except Exception as e:
+            # Refactor item 4: only through the run (Validator's no-run guard).
+            from types import SimpleNamespace
+            from harness.run_context import TypedRequest
+            outcome = await self.run_context.executor().execute(
+                TypedRequest("GET", probe_url, headers={"User-Agent": self.user_agent}),
+                capability=self.get_name(), max_redirects=self.max_redirects)
+            if not outcome.ok:
+                if outcome.outcome == "error":
+                    failure = (getattr(outcome.artifact, "transport_outcome", "")
+                               .partition(":")[2] or outcome.error or "transport error")
+                    return self._unsent(param, "error", failure)
+                return self._unsent(param, "blocked", f"refused ({outcome.outcome}"
+                                    + (f": {outcome.error})" if outcome.error else ")"))
+            response = SimpleNamespace(status_code=outcome.status,
+                                       headers=outcome.headers)
+        except Exception as e:  # boundary: error outcome recorded
             log.debug(f"Header injection probe failed for param {param}: {e}")
             return self._unsent(param, "error", e.__class__.__name__)
 
-        injected = any(k.lower() == _MARKER_HEADER.lower() and v == _MARKER_VALUE
-                        for k, v in response.headers.items())
-        if injected:
-            return HeaderInjectionTestResult(
-                f"Probe: {param}", False, "high",
-                f"CRLF injection confirmed -- injected header {_MARKER_HEADER} appeared in the raw "
-                f"response after being smuggled through the '{param}' parameter",
-                f"Response contained header {_MARKER_HEADER}: {_MARKER_VALUE}", vulnerable=True,
-            )
-        return HeaderInjectionTestResult(
-            f"Probe: {param}", True, "low",
-            f"'{param}' does not appear to allow CRLF injection into response headers",
-            f"Status: {response.status_code}", vulnerable=False,
-        )
+        return judge_header_probe(param, _MARKER_HEADER, _MARKER_VALUE,
+                                  header_value(exchange.response_headers, _MARKER_HEADER) is not None,
+                                  header_value(response.headers, _MARKER_HEADER),
+                                  f"Status: {response.status_code}")
 
     def _unsent(self, param: str, kind: str, why: str) -> HeaderInjectionTestResult:
         """A probe that got no response: unchecked, and never a pass."""
@@ -264,3 +244,39 @@ class HeaderInjectionValidator(Validator):
     def _build_raw_output(self, tests: list[HeaderInjectionTestResult]) -> str:
         import json
         return json.dumps([t.to_dict() for t in tests], indent=2)
+
+
+# Item 12: the pure judge below is also the Burp plane's header_injection_validation
+# judge (harness/plane_observations.py); the rules marked "ported" come from its
+# deleted HeaderInjectionLogic.
+
+def header_value(headers, name: str) -> str | None:
+    """A response header's value by case-insensitive name, or None."""
+    for k, v in (headers or {}).items():
+        if k.lower() == name.lower():
+            return v
+    return None
+
+
+def judge_header_probe(param: str, marker_name: str, marker_value: str, baseline_has_marker: bool,
+                       response_marker_value: str | None, detail: str = "") -> HeaderInjectionTestResult:
+    """The verdict of one CRLF probe (pure). Ported: a marker header the
+    unmodified response already carried proves nothing (unchecked), and the
+    injected value is compared trimmed."""
+    if baseline_has_marker:
+        return HeaderInjectionTestResult(
+            f"Probe: {param}", False, "low",
+            f"the unmodified response already carries a {marker_name} header; it cannot mark an injection",
+            "", checked=False)
+    if response_marker_value is not None and response_marker_value.strip() == marker_value:
+        return HeaderInjectionTestResult(
+            f"Probe: {param}", False, "high",
+            f"CRLF injection confirmed -- injected header {marker_name} appeared in the raw "
+            f"response after being smuggled through the '{param}' parameter",
+            f"Response contained header {marker_name}: {marker_value}", vulnerable=True,
+        )
+    return HeaderInjectionTestResult(
+        f"Probe: {param}", True, "low",
+        f"'{param}' does not appear to allow CRLF injection into response headers",
+        detail, vulnerable=False,
+    )

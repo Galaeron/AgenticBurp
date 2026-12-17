@@ -50,7 +50,7 @@ def _canon_class(vc: str) -> str:
     try:
         from harness.categories import canonicalize
         return canonicalize(vc) or low
-    except Exception:
+    except Exception:  # boundary: canonicalisation fallback to the lowered label
         return low
 
 
@@ -65,7 +65,7 @@ def _chain_input(findings: list[dict]) -> list[dict]:
     """Project findings to the shape chaining.detect expects, dropping any that
     can't be placed on the surface (no url -> nothing to chain to).
 
-    PROVENANCE is preserved (R20): confirmed / basis / evidence / identity / id are
+    PROVENANCE is preserved: confirmed / basis / evidence / identity / id are
     carried through so chaining.detect can tell a VERIFIED input from a SPECULATIVE
     one (attribution.chain_input_speculative reads confirmed+basis) and so a chain
     can reference which findings it rests on. Dropping these silently made every

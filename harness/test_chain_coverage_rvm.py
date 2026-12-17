@@ -35,6 +35,10 @@ from harness.orchestrator import Orchestrator
 from harness.role_crawl import RoleSession
 from harness.validators.base import ValidationResult
 from harness.chain_stage_patch import chain_patch
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['shop.invalid', '127.0.0.1'])
 
 _HARNESS = Path(__file__).resolve().parent
 _PUBLIC_DOCS = ("<h1>Administrator help</h1><p>Public documentation: how to request an "
@@ -96,7 +100,7 @@ def _chain_config() -> dict:
 
 
 # ------------------------------------------------------------------ M1
-class ChainMissingAuthDeclarationTests(unittest.TestCase):
+class ChainMissingAuthDeclarationTests(_RunCase, unittest.TestCase):
     """M1 (R15 in the chain): only a protection declaration lets the missing-auth leg
     confirm; a model label or a privileged-looking path leaves a candidate."""
 
@@ -192,7 +196,7 @@ class ChainMissingAuthDeclarationTests(unittest.TestCase):
 
 
 # ------------------------------------------------------------------ M2
-class CoverageNotTestedListTests(unittest.TestCase):
+class CoverageNotTestedListTests(_RunCase, unittest.TestCase):
     """M2: the coverage report's `not_tested` list names every cell that has no executed
     verdict -- blocked, inconclusive and errored legs included -- with a reason."""
 
@@ -235,8 +239,13 @@ class CoverageNotTestedListTests(unittest.TestCase):
                        {"Content-Type": "application/x-www-form-urlencoded"})
         ex.method, ex.request_body = "POST", "q=test"
 
+        # The leg's run is the engagement's: its gate is the configured one.
+        from harness.safety_gate import get_default_gate
+        from harness.testing_fixtures.fake_run import run_for
+        run = run_for(self, ["shop.invalid"], gate=get_default_gate())
+
         async def make():
-            return await SqlmapValidator(allowed_hosts=["shop.invalid"]).validate(
+            return await SqlmapValidator(allowed_hosts=["shop.invalid"], run_context=run).validate(
                 Finding(vulnerability_class="sqli", confidence=0.5, summary="candidate",
                         evidence="fixture", suggested_test="verify", basis="derived"), ex)
         return make
@@ -264,10 +273,10 @@ class CoverageNotTestedListTests(unittest.TestCase):
                 self.assertEqual(report[expected], 1)
 
     def test_executed_negative_and_confirmed_cells_stay_off_the_list(self):
-        for status, confirmed in (("not_confirmed", False), ("confirmed", True)):
+        for status in ("not_confirmed", "confirmed"):
             with self.subTest(status=status):
-                async def make(status=status, confirmed=confirmed):
-                    return ValidationResult("sqlmap", status, "sqli", confirmed=confirmed)
+                async def make(status=status):
+                    return ValidationResult("sqlmap", status, "sqli")
                 report, _ = self._drive(make)
                 self.assertEqual(self._driven(report), [])
                 self.assertEqual(report["tested"], 1)
@@ -285,7 +294,7 @@ class CoverageNotTestedListTests(unittest.TestCase):
 
 
 # ------------------------------------------------------------------ M3
-class ManifestCurrentRuleTests(unittest.TestCase):
+class ManifestCurrentRuleTests(_RunCase, unittest.TestCase):
     """M3: the two manifest rows describe the oracle RV-E/RV-E2 left, and name a test
     that exists and carries that row's caller evidence."""
 
@@ -312,7 +321,7 @@ class ManifestCurrentRuleTests(unittest.TestCase):
 
 
 # ------------------------------------------------------------------ M4
-class LegSelfTestXssPlaywrightTests(unittest.TestCase):
+class LegSelfTestXssPlaywrightTests(_RunCase, unittest.TestCase):
     """M4: without Playwright the stored-XSS self-test case says it needs Playwright and
     sends nothing; with a browser it still runs."""
 

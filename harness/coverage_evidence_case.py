@@ -44,7 +44,7 @@ def evidence_for(*, check_id: str, aspect: str, label: str = "automated",
 
 
 class EvidenceCase(unittest.TestCase):
-    #: tests may point this at a temp dir; None -> the run-specific evidence dir.
+    # Tests may point this at a temp dir; None -> the run-specific evidence dir.
     evidence_dir_override = None
 
     def record_observation(self, observation: dict) -> None:
@@ -81,7 +81,7 @@ class EvidenceCase(unittest.TestCase):
                 invariant=meta.get("invariant", ""), reason=reason,
                 observation=getattr(self, "_coverage_observation", {}) or {},
                 evidence_dir=self.evidence_dir_override)
-        except Exception as e:  # never let evidence-writing mask the test result
+        except Exception as e:  # boundary: never let evidence-writing mask the test result
             log.warning("EvidenceCase: failed to write evidence for %s: %s",
                         self._coverage_test_id(), e)
         return result

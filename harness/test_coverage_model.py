@@ -276,26 +276,6 @@ class MatrixTests(unittest.TestCase):
             self.assertTrue(item["reason"])
         self.assertIn("pending", {item["status"] for item in nt})
 
-    def test_for_endpoint(self):
-        m = CoverageMatrix()
-        m.fill_applicability(["user", "admin"], self._endpoints())
-        ep_cells = m.for_endpoint("POST /api/login")
-        self.assertGreater(len(ep_cells), 0)
-        for (identity, check_id), cell in ep_cells.items():
-            self.assertIn(identity, ("user", "admin"))
-
-    def test_for_identity(self):
-        m = CoverageMatrix()
-        m.fill_applicability(["user"], self._endpoints())
-        id_cells = m.for_identity("user")
-        self.assertEqual(len(id_cells), len(self._endpoints()) * len(CHECK_CATALOG))
-
-    def test_for_check(self):
-        m = CoverageMatrix()
-        m.fill_applicability(["user"], self._endpoints())
-        chk_cells = m.for_check("WSTG-INJT-05")
-        self.assertEqual(len(chk_cells), len(self._endpoints()))
-
     def test_round_trip(self):
         m = CoverageMatrix()
         m.fill_applicability(["user"], self._endpoints())

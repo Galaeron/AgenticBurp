@@ -35,6 +35,10 @@ from harness.models import Finding, HttpExchange
 from harness.test_spa_route_xss import _CHROMIUM
 from harness.validators import route_candidates
 from harness.validators.dom_xss_validator import DomXssValidator
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['lookup.test', 'bare.test', '127.0.0.1'])
 
 _SHELL = """<!doctype html><html><head><meta charset="utf-8"><title>Lookup</title></head>
 <body><main id="view">home</main><script>
@@ -116,7 +120,7 @@ class _Recorder:
         return ExecutionObservation(url=url)
 
 
-class _Store(unittest.TestCase):
+class _Store(_RunCase, unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.mkdtemp(prefix="stored_route_map_")
         self._orig_db, self._orig_cache = store._DB_PATH, cache._cache
@@ -186,6 +190,55 @@ class StandaloneCandidatesTest(_Store):
         self.assertEqual(route_candidates.mapped_routes(
             _api_exchange(self.BASE), ["x"], ctx), [])
         self.assertTrue(route_candidates.mapped_routes(_api_exchange(self.BASE), ["x"], None))
+
+
+class StoredRoutesOffTheLoopTest(_Store):
+    """The stored-snapshot read is a store call, so an async validator makes
+    it off its event loop (route_candidates.resolve_routes). With the store's loop
+    guard raising, the on-loop read fails (and stored_routes degrades it to "no
+    map"), so the mapped page route is only loaded when the read left the loop."""
+    BASE = "http://lookup.test"
+
+    def setUp(self):
+        super().setUp()
+        from unittest.mock import patch
+        patcher = patch.object(store, "_LOOP_GUARD", "raise")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _visited(self):
+        rec = _Recorder()
+        v = DomXssValidator(driver=rec, allowed_hosts=["lookup.test"], max_visits=12, wait_ms=100)
+        asyncio.run(v.validate(_finding(), _api_exchange(self.BASE)))
+        return [u for u in rec.visited if "#/lookup?" in u]
+
+    def test_the_validator_reads_the_stored_map_off_the_loop(self):
+        _persist(self.BASE)
+        urls = self._visited()
+        self.assertTrue(urls, "the stored map was not read: was the read on the event loop?")
+        for url in urls:
+            self.assertTrue(url.startswith(f"{self.BASE}/#/lookup?ref="), url)
+
+    def test_control_an_on_loop_read_trips_the_guard(self):
+        # Negative control: the same read made on the loop (the pre-fix caller)
+        # trips the guard, so the validator loads no mapped route.
+        from unittest.mock import patch
+        _persist(self.BASE)
+
+        async def on_loop(exchange, run_context):
+            return route_candidates.stored_routes(exchange.url)
+
+        with patch.object(route_candidates, "resolve_routes", on_loop):
+            self.assertEqual(self._visited(), [])
+
+        async def direct():
+            return route_candidates.stored_routes(f"{self.BASE}/api/lookup?code=x")
+        route_candidates._STORED.clear()
+        with self.assertRaises(store.StoreCallOnEventLoop):
+            async def raw():
+                return store.load_engagement("lookup.test")
+            asyncio.run(raw())
+        self.assertIsNone(asyncio.run(direct()))
 
 
 @unittest.skipUnless(_CHROMIUM, "headless Chromium is not installed")

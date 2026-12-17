@@ -1,5 +1,5 @@
 """Context-window guard (truncation detection, num_ctx advice, the engagement
-preflight), split from ollama_client.py (ARC-9). Import these names from
+preflight), split from ollama_client.py. Import these names from
 harness.ollama_client.
 """
 from __future__ import annotations
@@ -65,30 +65,35 @@ def recommended_num_ctx(prompt_tokens: int) -> int:
     return 1 << max(2 * int(prompt_tokens) - 1, 1).bit_length()
 
 
-def _announce_warning(message: str, **detail) -> None:
+def _announce_warning(message: str, *, run_id: str = "", **detail) -> None:
     """Show a context-window warning on the activity feed, where the operator
     watches the run. Observability only: a feed failure never fails the call."""
     try:
         from harness import activity_feed
-        activity_feed.publish("note", message, level="warn", **detail)
-    except Exception:
+        activity_feed.publish("note", message, level="warn", run_id=run_id, **detail)
+    except Exception:  # boundary: logged
         _oc.log.debug("context window announcement failed", exc_info=True)
 
 
-async def run_context_preflight(client, models, *, timeout: float = 5.0) -> dict | None:
+async def run_context_preflight(client, models, *, timeout: float = 5.0, run_id: str = "") -> dict | None:
     """`client.context_preflight(models)`, best-effort: a client without one, a slow
     Ollama or any failure returns None and the run goes on. investigate_engagement
     calls this whether or not run instrumentation is on, so both runs send the
-    same requests (it asks Ollama's /api/ps, never the target)."""
+    same requests (it asks Ollama's /api/ps, never the target). Each warning in the
+    report is announced on the activity feed under `run_id`."""
     preflight = getattr(client, "context_preflight", None)
     if not callable(preflight):
         return None
     try:
         report = await asyncio.wait_for(preflight(models), timeout)
-    except Exception as e:
+    except Exception as e:  # boundary: logged
         _oc.log.debug("context preflight failed: %s", e)
         return None
-    return report if isinstance(report, dict) else None
+    if not isinstance(report, dict):
+        return None
+    for warning in report.get("warnings") or ():
+        _announce_warning(warning, run_id=run_id)
+    return report
 
 
 def context_truncated_count(client) -> int:

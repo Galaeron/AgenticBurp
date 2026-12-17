@@ -33,10 +33,21 @@ _PATTERNS: list[tuple[str, re.Pattern, str]] = [
      re.compile(r"(?:at |Caused by: )\S+\.\S+\([\w.]+:\d+\)"), "medium"),
     ("dotnet_stacktrace",
      re.compile(r"at \S+\.\S+\([^)]*\) in [A-Z]:\\[^\r\n]+:\s*line \d+"), "medium"),
+    # Item 12: the rules below marked "ported" come from the Burp plane's
+    # InfoDisclosureLogic, deleted when this validator became the plane's judge.
+    # Ported: a .NET framework frame without a source path (Release builds).
+    ("dotnet_system_frame",
+     re.compile(r"\bat System\.[\w.]+\("), "medium"),
+    # Ported: a Windows script path as well as a Unix one.
     ("php_error",
-     re.compile(r"(?:Fatal error|Parse error|Warning|Notice):\s.*?in /\S+\.php on line \d+"), "medium"),
+     re.compile(r"(?:Fatal error|Parse error|Warning|Notice):\s.*?in (?:/|[A-Za-z]:\\)\S+\.php on line \d+"),
+     "medium"),
+    # Ported: any file:line:column frame (.ts, .mjs, node:internal), not only .js.
     ("node_error",
-     re.compile(r"at (Object\.|Module\.|Function\.)?\S+ \([^)]+\.js:\d+:\d+\)"), "medium"),
+     re.compile(r"at (Object\.|Module\.|Function\.)?\S+ \([^)]+:\d+:\d+\)"), "medium"),
+    # Ported.
+    ("ruby_stacktrace",
+     re.compile(r"\.rb:\d+:in [`']"), "medium"),
     ("flask_debug",
      re.compile(r"<div class=\"(?:debugger|traceback)\">|Werkzeug Debugger", re.I), "high"),
     ("django_debug",
@@ -49,7 +60,9 @@ _PATTERNS: list[tuple[str, re.Pattern, str]] = [
      re.compile(r"Whitelabel Error Page|There was an unexpected error"), "low"),
     ("sql_error_detail",
      re.compile(r"(?:ORA-\d{5}|PG::Error|MySQL.*?Error|"
-                r"SQLSTATE\[\w+\]|sqlite3\.OperationalError)"), "medium"),
+                r"SQLSTATE\[\w+\]|sqlite3\.OperationalError|"
+                # Ported: MySQL's syntax error, PHP's pg_/mysqli_ call names.
+                r"error in your SQL syntax|pg_query\(\)|mysqli?_\w+\()"), "medium"),
     ("internal_path_disclosure",
      re.compile(r"(?:/home/\w+/|/var/www/|/opt/\w+/|/srv/\w+/|"
                 r"C:\\(?:Users|inetpub|Program Files)\\)", re.I), "low"),
@@ -73,6 +86,7 @@ class VerboseErrorValidator(Validator):
     in captured HTTP responses."""
 
     name = "verbose_error_validator"
+    header_audit = True
     finding_classes = {
         "verbose_error", "stack_trace", "debug_info", "information_disclosure",
         "error_disclosure", "debug_mode",
@@ -112,54 +126,50 @@ class VerboseErrorValidator(Validator):
         )
 
     async def validate(self, finding: "Finding", exchange: "HttpExchange") -> ValidationResult:
-        matches = scan_exchange(exchange)
-        if not matches and not claims_verbose_error(finding):
-            # A broad "Information Disclosure" claim (r5: /api/SecurityQuestions/
-            # serving data) is about WHAT the response exposes, which a stack-trace
-            # detector cannot judge. Finding no trace is no applicable leg, not a
-            # controlled negative (not_confirmed would refute the claim).
-            return ValidationResult(
-                validator=self.get_name(),
-                status="skipped",
-                finding_class=finding.vulnerability_class,
-                confidence=0.0,
-                confirmed=False,
-                summary=("no_applicable_leg: the verbose-error detector tests stack traces "
-                         "and debug output only; this disclosure claim is about the data "
-                         "the response serves and was not tested"),
-                evidence="",
-                raw_output="",
-            )
-        if not matches:
-            return ValidationResult(
-                validator=self.get_name(),
-                status="not_confirmed",
-                finding_class=finding.vulnerability_class,
-                confidence=0.1,
-                confirmed=False,
-                summary="No verbose error patterns detected in response",
-                evidence="",
-                raw_output="",
-            )
+        return judge_scan(scan_exchange(exchange), finding.vulnerability_class,
+                          claims_verbose_error(finding), self.get_name())
 
-        worst_severity = "low"
-        for _, sev, _ in matches:
-            if sev == "high":
-                worst_severity = "high"
-            elif sev == "medium" and worst_severity != "high":
-                worst_severity = "medium"
 
-        evidence_parts = [f"{name}: {snippet[:200]}" for name, _, snippet in matches]
+def judge_scan(matches: list[tuple[str, str, str]], finding_class: str, claims_error: bool,
+               validator: str = "verbose_error_validator") -> ValidationResult:
+    """The verdict on one scanned response (pure; item 12: the Burp plane's
+    info_disclosure_scan posts the response, this judges it)."""
+    if not matches and not claims_error:
+        # A broad "Information Disclosure" claim (r5: /api/SecurityQuestions/
+        # serving data) is about WHAT the response exposes, which a stack-trace
+        # detector cannot judge. Finding no trace is no applicable leg, not a
+        # controlled negative (not_confirmed would refute the claim).
         return ValidationResult(
-            validator=self.get_name(),
-            status="confirmed",
-            finding_class=finding.vulnerability_class,
-            confidence=0.95,
-            confirmed=True,
-            summary=f"Verbose error/debug info confirmed: {len(matches)} pattern(s) matched",
-            evidence=" | ".join(evidence_parts),
-            raw_output="\n".join(evidence_parts),
+            validator=validator,
+            status="skipped",
+            finding_class=finding_class,
+            confidence=0.0,
+            summary=("no_applicable_leg: the verbose-error detector tests stack traces "
+                     "and debug output only; this disclosure claim is about the data "
+                     "the response serves and was not tested"),
+            evidence="",
+            raw_output="",
         )
+    if not matches:
+        return ValidationResult(
+            validator=validator,
+            status="not_confirmed",
+            finding_class=finding_class,
+            confidence=0.1,
+            summary="No verbose error patterns detected in response",
+            evidence="",
+            raw_output="",
+        )
+    evidence_parts = [f"{name}: {snippet[:200]}" for name, _, snippet in matches]
+    return ValidationResult(
+        validator=validator,
+        status="confirmed",
+        finding_class=finding_class,
+        confidence=0.95,
+        summary=f"Verbose error/debug info confirmed: {len(matches)} pattern(s) matched",
+        evidence=" | ".join(evidence_parts),
+        raw_output="\n".join(evidence_parts),
+    )
 
 
 _ERROR_CLAIM = re.compile(r"\b(?:verbose|error|stack|trace|debug|exception|crash)", re.I)
@@ -168,8 +178,12 @@ _ERROR_CLAIM = re.compile(r"\b(?:verbose|error|stack|trace|debug|exception|crash
 def claims_verbose_error(finding: "Finding") -> bool:
     """Whether the finding's own claim is the one this detector tests: a verbose
     error, stack trace or debug output (in its class or summary)."""
-    return bool(_ERROR_CLAIM.search(" ".join(
-        [finding.vulnerability_class or "", getattr(finding, "summary", "") or ""])))
+    return claims_verbose_error_text(finding.vulnerability_class or "", getattr(finding, "summary", "") or "")
+
+
+def claims_verbose_error_text(*texts: str) -> bool:
+    """claims_verbose_error over plain text (a stored plan's finding class)."""
+    return bool(_ERROR_CLAIM.search(" ".join(texts)))
 
 
 def scan_exchange(exchange: "HttpExchange") -> list[tuple[str, str, str]]:
@@ -208,6 +222,7 @@ def scan_exchange(exchange: "HttpExchange") -> list[tuple[str, str, str]]:
 def findings_from_exchange(exchange: "HttpExchange") -> list:
     """Produce Finding objects for any verbose-error patterns in the exchange.
     Called from the orchestrator's deterministic-detector pass."""
+    from harness.evidence import confirm_finding
     from harness.models import Finding
 
     matches = scan_exchange(exchange)
@@ -222,7 +237,7 @@ def findings_from_exchange(exchange: "HttpExchange") -> list:
             worst_severity = "medium"
 
     evidence_parts = [f"{name}: {snippet[:150]}" for name, _, snippet in matches]
-    return [Finding(
+    finding = Finding(
         vulnerability_class="verbose_error_disclosure",
         severity=worst_severity,
         confidence=0.9,
@@ -230,9 +245,10 @@ def findings_from_exchange(exchange: "HttpExchange") -> list:
         evidence="; ".join(evidence_parts),
         suggested_test="Review the error response for leaked secrets, internal paths, or debug endpoints",
         basis="derived",
-        confirmed=True,
         confirmation_method="verbose_error_validator",
-    )]
+    )
+    confirm_finding(finding, leg="verbose_error_validator")
+    return [finding]
 
 
 def extract_disclosed_paths(exchange: "HttpExchange") -> list[str]:

@@ -1,4 +1,4 @@
-"""HU-2: a ranked queue of unproven leads, each with a ready-to-send request.
+"""A ranked queue of unproven leads, each with a ready-to-send request.
 
 Read-only. Nothing here sends traffic: every field is derived from what the
 pipeline already recorded (stored findings, retained captures, the evidence
@@ -494,7 +494,7 @@ def report_repro_lines(finding_id: str, suggested_test: str = "") -> list[str]:
     if finding_id:
         try:
             steps = evidence_ledger.reproduction_recipe_persisted(finding_id).get("steps") or []
-        except Exception:
+        except Exception:  # boundary: report enrichment; the lead stays a lead
             steps = []
     steps = [s for s in steps if s.get("request")]
     lines = []

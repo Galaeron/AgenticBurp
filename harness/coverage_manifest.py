@@ -200,7 +200,7 @@ _ASPECT_OR_CONFIRM = ("harness OpenRedirectValidator confirms open redirect on t
 _ASPECT_OR_CONTROL = ("harness OpenRedirectValidator returns a controlled negative on the "
                       "patched fixture")
 
-# ---- caller-level evidence for the deterministic confirmation legs (I11) ----
+# ---- caller-level evidence for the deterministic confirmation legs ----
 # Each row binds ONE existing caller/fixture test to ONE aspect: a confirmation on the
 # vulnerable fixture or a controlled negative on the matching secure control. Every
 # pair is real HTTP against an owned loopback fixture; no model. A test method carries
@@ -247,7 +247,7 @@ _CALLER_EVIDENCE: dict[str, tuple[str, str, str, str, str]] = {
                          _CONTROL,
                          "harness AuthSequenceValidator returns a controlled negative where the "
                          "session token rotates at login"),
-    # WG-3: the logout-invalidation leg's caller-level confirm and control.
+    # The logout-invalidation leg's caller-level confirm and control.
     "logout_confirm": ("WSTG-SESS-06", _LOGOUT, "test_client_side_only_logout_confirms", _CONFIRM,
                        "harness AuthSequenceValidator confirms missing logout invalidation (a "
                        "fresh throwaway session reaches the account page, is logged out, and its "
@@ -256,7 +256,7 @@ _CALLER_EVIDENCE: dict[str, tuple[str, str, str, str, str]] = {
                        _CONTROL,
                        "harness AuthSequenceValidator returns a controlled negative where logout "
                        "invalidates the session server-side"),
-    # WG-2: the benign disallowed-extension upload leg (WSTG-BUSL-08).
+    # The benign disallowed-extension upload leg (WSTG-BUSL-08).
     "upload_confirm": ("WSTG-BUSL-08", _UPLOAD, "test_disallowed_html_upload_served_confirms",
                        _CONFIRM,
                        "harness FileUploadValidator confirms an unexpected file type upload (a "
@@ -325,7 +325,7 @@ _CALLER_EVIDENCE: dict[str, tuple[str, str, str, str, str]] = {
     "deser_control": ("WSTG-INJT-23", _LEG, "test_deserialization_oob_silent_on_json_control", _CONTROL,
                       "harness DeserializationOobValidator returns a controlled negative where "
                       "the cookie is parsed as JSON"),
-    # GAP-2: live loopback legs that existed but were not registered in this ledger.
+    # Live loopback legs that existed but were not registered in this ledger.
     "enum_confirm": ("WSTG-IDNT-04", _LEG, "test_auth_username_enum_confirms", _CONFIRM,
                      "harness AuthSequenceValidator confirms username enumeration (the login "
                      "response for a known username differs from an unknown one)"),
@@ -368,7 +368,7 @@ _CALLER_EVIDENCE: dict[str, tuple[str, str, str, str, str]] = {
 }
 
 
-# ---- harness safety properties (GAP-4): NOT security requirements of the target ----
+# ---- harness safety properties: NOT security requirements of the target ----
 #
 # These are properties of the harness's OWN transport and cleanup, proven over loopback
 # sockets by `harness.test_live_safety_loopback`. They are not WSTG checks and are not
@@ -513,14 +513,14 @@ REQUIREMENT_TESTS: tuple[TestSpec, ...] = (
              _ASPECT_OR_CONTROL, mode="automated", label="harness_control",
              evidence_file=evidence_basename(_OR, _ASPECT_OR_CONTROL)),
 
-    # deterministic confirmation legs over real HTTP (I11): confirmation + control pairs
+    # deterministic confirmation legs over real HTTP: confirmation + control pairs
     *_caller_specs(),
 
     # Manual checks: genuinely need a human / host access, so they are declared MANUAL
     # (a flagged gap, never automated coverage) rather than left as silent
     # "unimplemented". The CSRF leg's verdict is retired to an observation
     # (ORACLE_RETIREMENTS.md), so its confirmation stays a manual browser PoC even
-    # though the catalog row now names the csrf leg (WG-2); malicious-file upload
+    # though the catalog row now names the csrf leg; malicious-file upload
     # (BUSL-09) is manual; file-permission needs host access.
     TestSpec("WSTG-CONF-09", "", "server files/directories are least-privilege "
              "(host-level review)", mode="manual", label="manual"),
@@ -579,7 +579,7 @@ class EvidenceRecord:
     recorded_at: str = ""
     reason: str = ""
     schema_version: int = SCHEMA_VERSION
-    # WG-2: the check-id scheme `check_id` uses; None = unmarked (scheme 1, pre-WG-1).
+    # The check-id scheme `check_id` uses; None = unmarked (scheme 1, pre-WG-1).
     # Additive and optional, so SCHEMA_VERSION is unchanged and older records stay valid.
     check_id_scheme: int | None = None
     # runtime-only:
@@ -636,7 +636,7 @@ def write_evidence(*, check_id: str, aspect: str, status, test_id: str,
     path. The observation block is reproducible; the execution block binds the record
     to `run_id` (defaults to the current run) with a timestamp. Writes into the
     run-specific dir by default."""
-    # WG-1: a legacy (pre-WG-1) id is written under its current id; anything else
+    # A legacy (pre-WG-1) id is written under its current id; anything else
     # is refused.
     if check_id not in SAFETY_PROPERTIES_BY_ID:
         try:
@@ -682,7 +682,7 @@ def load_evidence(evidence_dir: Path | str | None = None, *,
             continue
         rel = p.relative_to(d.parent) if d.parent in p.parents else p
         rec = EvidenceRecord.from_dict(body, path=rel.as_posix())
-        # WG-1: an artifact written under a legacy id counts for its current id. An
+        # An artifact written under a legacy id counts for its current id. An
         # unknown id stays as written, so it matches no requirement. Each record is
         # read under its own `check_id_scheme` (absent = 1): an unmarked BUSL-08
         # record is pre-WG-1 TOCTOU evidence and counts for ATHZ-03.

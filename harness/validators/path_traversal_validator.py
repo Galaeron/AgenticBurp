@@ -32,7 +32,8 @@ import httpx
 from harness import global_throttle
 from harness.categories import canonicalize
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked, ActionRiskTier
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked, ActionRiskTier
+from .routing import LabelRule
 from .base import Validator, ValidationResult
 from .injection_targets import (param_targets, mutate, replay_headers, select_targets, coverage_note,
                                 tested_inputs, NAMED_PARAMETER_UNTESTED)
@@ -116,6 +117,9 @@ def _mutate_last_segment(url: str, value: str) -> str | None:
 
 class PathTraversalValidator(Validator):
     name = "path_traversal"
+    polling_excluded = True
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("traversal", "lfi", "file inclusion"))
     finding_classes = {"path_traversal", "path traversal", "directory traversal",
                        "lfi", "local file inclusion", "file inclusion"}
     active = True
@@ -187,7 +191,7 @@ class PathTraversalValidator(Validator):
             if gate.classify(method) != ActionRiskTier.MUTATING:
                 return False
             return gate.mutating_headroom(finding_id, self.name)[0] == 0
-        except Exception:
+        except Exception:  # boundary: fails closed: unknown risk tier counts as mutating
             return True
 
     def _write_allowance(self, finding: Finding, method: str) -> int | None:
@@ -203,7 +207,7 @@ class PathTraversalValidator(Validator):
             if gate.classify(method) != ActionRiskTier.MUTATING:
                 return None
             return gate.mutating_headroom(finding_id, self.name)[0]
-        except Exception:
+        except Exception:  # boundary: fails closed: unknown risk tier, no write sent
             return None
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
@@ -220,11 +224,8 @@ class PathTraversalValidator(Validator):
             return self._skip("no file/path-shaped parameter or path segment to inject a traversal into")
         method = (exchange.method or "GET").upper()
         headers = replay_headers(exchange)
-        session_ref = None
-        request_headers = headers
-        if self.run_context is not None:
-            from .transport import bind_session
-            session_ref, request_headers = bind_session(self.run_context, headers)
+        from .transport import bind_session
+        session_ref, request_headers = bind_session(self.run_context, headers)
         # Probes that got no response (RV-P P7). A payload the scope lock or the
         # session's origin check cannot send (e.g. a backslash path segment) is
         # refused on its own and the rest still run; a refusal that ends the
@@ -275,39 +276,29 @@ class PathTraversalValidator(Validator):
             url, body = self._mutated(exchange, loc, param, prefix + target)
             label = f"{'path segment' if loc == _PATHSEG else param} <- {prefix + target}"
             try:
-                if self.run_context is not None:
-                    from harness.run_context import TypedRequest
-                    outcome = await self.run_context.executor().execute(
-                        TypedRequest(method, url, headers=request_headers,
-                                     body=body or None),
-                        capability=self.name, session_ref=session_ref,
-                        case_ref=finding.finding_id or "", max_redirects=0)
-                    if not outcome.executed:
-                        ceiling_cut = (outcome.outcome == "blocked"
-                                       and self._ceiling_spent(finding, method))
-                        if outcome.outcome in ("out_of_scope", "blocked") and not ceiling_cut:
-                            unsendable.append(f"{label}: {outcome.outcome}")
-                            continue
-                        why = getattr(outcome, "error", "") or ""
-                        refused = (f"path-traversal replay declined: {outcome.outcome}"
-                                   + (f" ({why})" if why else ""))
-                        break
-                    if not outcome.ok:
-                        art = getattr(outcome, "artifact", None)
-                        errors.append(f"{label}: "
-                                      f"{getattr(art, 'transport_outcome', '') or outcome.error}")
+                # Refactor item 4: only through the run (Validator's no-run guard).
+                from harness.run_context import TypedRequest
+                outcome = await self.run_context.executor().execute(
+                    TypedRequest(method, url, headers=request_headers,
+                                 body=body or None),
+                    capability=self.name, session_ref=session_ref,
+                    case_ref=finding.finding_id or "", max_redirects=0)
+                if not outcome.executed:
+                    ceiling_cut = (outcome.outcome == "blocked"
+                                   and self._ceiling_spent(finding, method))
+                    if outcome.outcome in ("out_of_scope", "blocked") and not ceiling_cut:
+                        unsendable.append(f"{label}: {outcome.outcome}")
                         continue
-                    text = outcome.body or ""
-                else:
-                    await global_throttle.acquire()
-                    async with GatedAsyncClient(get_default_gate(), self.name,
-                                                timeout=self.timeout,
-                                                follow_redirects=False,
-                                                verify=False) as client:
-                        resp = await client.request(
-                            method, url, headers=headers or None,
-                            content=body or None)
-                    text = resp.text
+                    why = getattr(outcome, "error", "") or ""
+                    refused = (f"path-traversal replay declined: {outcome.outcome}"
+                               + (f" ({why})" if why else ""))
+                    break
+                if not outcome.ok:
+                    art = getattr(outcome, "artifact", None)
+                    errors.append(f"{label}: "
+                                  f"{getattr(art, 'transport_outcome', '') or outcome.error}")
+                    continue
+                text = outcome.body or ""
             except SafetyGateBlocked as blocked:
                 # One probe URL the gate refuses must not abort the whole leg
                 # and be mislabelled a mutating-replay denial. A traversal
@@ -331,7 +322,7 @@ class PathTraversalValidator(Validator):
             elif found:
                 where = "path segment" if loc == _PATHSEG else f"{loc} parameter {param!r}"
                 return ValidationResult(
-                    self.name, "confirmed", "path_traversal", confidence=0.95, confirmed=True,
+                    self.name, "confirmed", "path_traversal", confidence=0.95,
                     summary=f"Path traversal confirmed: the {where} read an arbitrary file "
                             f"outside the intended directory.",
                     evidence=f"Injected `{prefix + target}` into the {where}; the response contained "
@@ -345,7 +336,7 @@ class PathTraversalValidator(Validator):
             unanswered = planned - answered - len(unsendable)
             why = "; ".join(([refused] if refused else []) + errors[:3])
             return ValidationResult(
-                self.name, "inconclusive", "path_traversal", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "path_traversal", confidence=0.0,
                 summary=f"Path-traversal check incomplete: {unanswered} of {planned} probe(s) got no "
                         f"response ({why}); not a negative result",
                 evidence=f"{answered} answered probe(s) returned no system-file contents, but a "
@@ -357,14 +348,14 @@ class PathTraversalValidator(Validator):
                         f"baseline already shows, which is not a read the payload caused.")
         if limited and stepped < planned:
             return ValidationResult(
-                self.name, "inconclusive", "path_traversal", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "path_traversal", confidence=0.0,
                 summary=f"Path-traversal check partial: this finding's mutating-request ceiling "
                         f"(R16) left room for {stepped} of {planned} probe(s); not a negative result",
                 evidence=f"{answered} answered probe(s) across {points}, the strongest encodings "
                          f"first, returned no system-file contents.{skipped}",
                 tested_parameters=tested)
         return ValidationResult(
-            self.name, "not_confirmed", "path_traversal", confidence=0.0, confirmed=False,
+            self.name, "not_confirmed", "path_traversal", confidence=0.0,
             summary="No system-file contents returned -- traversal appears blocked or not a file read",
             evidence=f"Tried {len(targets)} injection point(s) ({points}) across {len(_PREFIXES)} traversal "
                      f"encodings; neither /etc/passwd nor win.ini contents appeared.{skipped}"

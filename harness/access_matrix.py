@@ -582,18 +582,19 @@ def _cell(text) -> str:
     return str(text if text not in (None, "") else "-").replace("|", "\\|").replace("\n", " ")
 
 
-def report_section(host: str, *, config: dict | None = None, engagement_id: str = "") -> str:
+def report_section(host: str, *, config=None, engagement_id: str = "") -> str:
     """The report's access-matrix section, or "" unless `access_matrix.report_section`
-    is on (it ships off, so a default report is unchanged)."""
-    cfg = ((config or {}).get("access_matrix") or {})
-    if not cfg.get("report_section", False):
+    is on (it ships off, so a default report is unchanged). `config` is typed
+    settings, a LoadedConfig or a config dict (parsed strictly)."""
+    from harness import config_model
+    cfg = config_model.settings_from(config).access_matrix
+    if not cfg.report_section:
         return ""
     from harness import security
     try:
         draft = build_draft(host, engagement_id=engagement_id,
-                            max_questions=int(cfg.get("max_questions_per_round",
-                                                      DEFAULT_MAX_QUESTIONS)))
-    except Exception as exc:     # a broken snapshot must never sink the report
+                            max_questions=cfg.max_questions_per_round)
+    except Exception as exc:  # boundary: report section shows 'Not available: <type>'
         return f"\n\n## Access Matrix\n\n_Not available: {type(exc).__name__}._\n"
     lines = ["", "", "## Access Matrix (operator intent)", "",
              f"_{draft['answered']} cell(s) answered, {draft['open']} open. Proposed expectations "

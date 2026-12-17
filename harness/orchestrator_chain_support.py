@@ -1,8 +1,7 @@
 """orchestrator_chain_support.py -- helpers of the engagement loop (ARC-9 split of
 orchestrator_chain.py): the confirmation cache, the driver budget scope, the
-coverage-drive leg-routing predicates, the per-run object-id harvesters and
-`EngagementRun`, the state object the investigate_engagement stages share.
-Moved verbatim."""
+coverage-drive leg-routing predicates and the per-run object-id harvesters.
+Moved verbatim. The stages' typed inputs and outputs are in orchestrator_chain_stages.py."""
 from __future__ import annotations
 
 import contextlib
@@ -19,7 +18,7 @@ from harness.models import HttpExchange
 # investigate_engagement has a `run_context` parameter that would shadow the module;
 # `transport_for(run_context, ...)` then reads as "use this run's transport, or a
 # standalone one when it is None".
-from harness.run_context import ExecutionOutcome, case_scope, count_sends
+from harness.run_context import ExecutionOutcome, bind_case
 from harness.security import is_credential_header
 from harness.validators.base import binds_routed_class, mechanism_class_of
 
@@ -101,14 +100,15 @@ class _ConfirmationCache:
         if case_ref is None:
             try:
                 case_ref = self._case_for(getattr(finding_obj, "vulnerability_class", ""), exchange)
-            except Exception:
+            except Exception:  # boundary: case ref bookkeeping; the proof is unbound, the verdict unchanged
                 case_ref = ""
         async def run_it():
             # Answered run-transport sends of this dispatch (batch 02). Kept apart
             # from sent_count, whose absence still means "decide from status"
-            # for validators that send through a host tool.
-            with case_scope(case_ref), count_sends() as sent:
-                result = await validator.validate(finding_obj, exchange)
+            # for validators that send through a host tool. The dispatch's copy of
+            # the validator sends under its case and counts into `sent`.
+            sent = [0]
+            result = await bind_case(validator, case_ref, sent).validate(finding_obj, exchange)
             if result is not None:
                 result.observed_sends = sent[0]
             if result is not None and not getattr(result, "attempt_id", ""):
@@ -144,7 +144,7 @@ class _ConfirmationCache:
             label = getattr(finding_obj, "vulnerability_class", "") or ""
             # A copy, as PASS1's gate makes: the cached original stays as it ran.
             result = dataclasses.replace(
-                result, confirmed=False, status="skipped", confidence=0.0,
+                result, status="skipped", confidence=0.0,
                 summary=(f"{result.validator} proved {proved!r}, not this finding's class "
                          f"{label!r}; not bound to it ({result.summary})"))
         return result
@@ -184,7 +184,7 @@ def _harvest_object_ids(captured, own_ids) -> list[str]:
             url = (ex.url if ex is not None else (cap.get("url") if isinstance(cap, dict) else "")) or ""
             body = (ex.response_body if ex is not None
                     else (cap.get("response_body") if isinstance(cap, dict) else "")) or ""
-        except Exception:
+        except Exception:  # boundary: malformed capture contributes no object ids
             continue
         for k, val in parse_qsl(urlsplit(url).query, keep_blank_values=True):
             if k.lower() in _ID_QUERY_KEYS:
@@ -212,7 +212,7 @@ def _ssti_readback_urls(captured) -> list[str]:
     for cap in (captured or []):
         try:
             cap_ex = cap if isinstance(cap, HttpExchange) else HttpExchange(**cap)
-        except Exception:
+        except (TypeError, ValueError):
             continue
         if (cap_ex.method or "GET").upper() != "GET":
             continue
@@ -310,19 +310,17 @@ class _DriverBudget:
 async def _driver_scope(run, maximum):
     import copy
     from dataclasses import replace
-    from harness.safety_gate import push_gate, pop_gate
     child = copy.copy(run)
     child.budget = run.budget if maximum is None else _DriverBudget(run.budget, maximum)
     child.gate = copy.copy(run.gate)
     child.gate.config = replace(run.gate.config, allow_mutating_replay=False)
-    gate_restore = push_gate(child.gate)
+    child._gate_published = True   # the child's gate is the ambient default gate
     # Task-local binding: sibling drivers retain their own child budget.
     token = _run_context_mod._ambient_run.set(child)
     try:
         yield child
     finally:
         _run_context_mod._ambient_run.reset(token)
-        pop_gate(gate_restore)
         # A lazily opened default client belongs to this child, not its parent.
         if child._default_client is not None and child._default_client is not run._default_client:
             await child._default_client.aclose()
@@ -339,9 +337,7 @@ NO_APPLICABLE_LEG = "no_applicable_leg"
 _AUTHN_ONLY_MARKERS = ("broken authentication", "broken_authentication")
 
 
-_USER_ENUMERATION = _re.compile(
-    r"(?:user|username|account|email|login)s?[\s_-]*enumerat|enumerat\w*\s+(?:of\s+)?(?:user|account)",
-    _re.I)
+from harness.validators.auth_sequence_validator import USER_ENUMERATION as _USER_ENUMERATION  # noqa: E402
 
 
 def _authentication_only_class(vc: str) -> bool:
@@ -412,23 +408,3 @@ def _record_no_applicable_leg(finding: dict, leg: str, reason: str) -> None:
         return
     finding.setdefault("leg_disposition", NO_APPLICABLE_LEG)
     finding.setdefault("leg_disposition_reason", f"{leg}: {reason}" if leg else reason)
-
-
-class EngagementRun:
-    """The locals `investigate_engagement` shares between its stages, as attributes of one object.
-
-    ARC-9: the method was one 2,600-line function; each stage is now a method of its own
-    (orchestrator_chain_*.py) and a local that more than one stage touches lives here.
-    The driver seeds it with the call's arguments; stages read and write the rest."""
-
-    def __init__(self, **values):
-        self.__dict__.update(values)
-
-    def __getattr__(self, name):
-        # Only reached for an attribute no stage has set yet. The old single function raised
-        # UnboundLocalError (a NameError) for a local read before its assignment, and
-        # `except NameError` guards in the stages depend on it (feature_caps, set only when the
-        # feature crawl runs); keep that exception. Protocol probes (`__deepcopy__`) stay AttributeError.
-        if name.startswith("__"):
-            raise AttributeError(name)
-        raise UnboundLocalError(f"cannot access local variable {name!r} where it is not associated with a value")

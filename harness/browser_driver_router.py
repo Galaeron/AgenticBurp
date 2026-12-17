@@ -1,5 +1,5 @@
 """I05-D identity router: every request the browser makes is checked and sent
-through the run, split from browser_driver.py (ARC-9). Import these names
+through the run, split from browser_driver.py. Import these names
 from harness.browser_driver; this module reads browser_driver's names at
 call time, so the scope and egress policy stays single-sourced there.
 """
@@ -16,7 +16,7 @@ if TYPE_CHECKING:  # pragma: no cover - annotations only
 
 
 # ---------------------------------------------------------------------------
-# I05-D: the captured identity never enters the browser.
+# The captured identity never enters the browser.
 #
 # Playwright's route is not a complete boundary. It never sees a redirect hop
 # (Playwright continues each hop itself and re-applies the route's header
@@ -114,7 +114,7 @@ def _same_cookie_host(url: str, other: str) -> bool:
 
 class _IdentityRouter:
     """The route handler, browser launch flags and main-frame navigation shared
-    by `visit` and `capture_requests` (I05-D; see the block comment above)."""
+    by `visit` and `capture_requests` (see the block comment above)."""
 
     def __init__(self, *, url: str, headers: dict | None, scope: ScopePolicy,
                  cancel, gate, budget, timeout_s: float, label: str, obs=None):
@@ -164,7 +164,7 @@ class _IdentityRouter:
                 continue
             try:
                 ip = await self.pins.address_for(host)
-            except Exception as e:   # unresolvable or refused: unreachable here too
+            except Exception as e:  # boundary: unresolvable or refused: unreachable here too
                 _bd.log.info("%s: %s not mapped for the browser (%s)", self.label, host, e)
                 continue
             maps.append(f"MAP {host} {f'[{ip}]' if ':' in ip else ip}")
@@ -231,7 +231,7 @@ class _IdentityRouter:
             self.obs.requests_sent += 1
         try:
             await self._send_and_fulfill(route, request, is_navigation)
-        except Exception as e:
+        except Exception as e:  # boundary: logged
             _bd.log.info("%s: %s %s not sent (%s: %s)", self.label, request.method, request.url,
                      e.__class__.__name__, e)
             await _bd._quietly(route.abort())
@@ -328,7 +328,7 @@ class _IdentityRouter:
         method, url = (request.method or "POST").upper(), request.url
         try:
             body = request.post_data_buffer or b""
-        except Exception:
+        except Exception:  # boundary: Playwright accessor on a gone request/page; the field stays empty
             body = b""
         if hold.get("exchange") is not None or not any(m and m in body for m in hold["markers"]):
             hold["aborted"].append(f"{method} {urlsplit(url).path or '/'}")
@@ -351,7 +351,7 @@ class _IdentityRouter:
             else:
                 try:
                     headers = dict(request.headers)
-                except Exception:
+                except Exception:  # boundary: Playwright accessor on a gone request/page; the field stays empty
                     headers = {}
                 hold["exchange"] = HttpExchange(
                     url=url, method=method, request_headers=headers,
@@ -367,13 +367,13 @@ class _IdentityRouter:
         instead of committing an error page; anything else is aborted."""
         try:
             navigation = request.is_navigation_request()
-        except Exception:
+        except Exception:  # boundary: Playwright accessor on a gone request/page; the field stays empty
             navigation = False
         if navigation:
             try:
                 await route.fulfill(status=204, headers={"cache-control": "no-store"}, body="")
                 return
-            except Exception:
+            except Exception:  # boundary: cleanup
                 pass
         await _bd._quietly(route.abort())
 
@@ -394,7 +394,7 @@ class _IdentityRouter:
                 status=response.status_code, request_headers={}, request_body=body,
                 response_headers=dict(response.headers),
                 response_body=lambda: response.text)
-        except Exception:   # feedback is additive; never break the page
+        except Exception:  # boundary: feedback is additive; never break the page
             pass
 
     async def _send(self, url: str, method: str, request_headers: dict, body, hop_cookies: dict):
@@ -408,7 +408,7 @@ class _IdentityRouter:
         cookies = dict(self.identity_cookies) if exact else {}
         try:
             jar = await self.context.cookies([url])
-        except Exception:
+        except Exception:  # boundary: Playwright accessor on a gone request/page; the field stays empty
             jar = []
         cookies.update({c["name"]: c["value"] for c in jar})
         cookies.update(hop_cookies.get(ScopePolicy.host_of(url), {}))
@@ -456,7 +456,7 @@ class _IdentityRouter:
         try:
             main_frame = (self._driving and self.page is not None
                           and request.frame == self.page.main_frame)
-        except Exception:
+        except Exception:  # boundary: Playwright accessor on a gone request/page; the field stays empty
             pass
         if main_frame:
             self._main_hop = next_url

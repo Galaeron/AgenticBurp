@@ -10,6 +10,7 @@ had never run against anything, mocked or real, before this file existed.
 import unittest
 from unittest.mock import AsyncMock
 
+from harness.config_model import typed_section
 from harness import coordinator
 from harness.coordinator import Coordinator
 from harness.models import HttpExchange
@@ -26,7 +27,7 @@ def _exchange(url="https://example.test/about", method="GET"):
 class CoordinatorDispatchTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.ollama = AsyncMock()
-        self.coordinator = Coordinator(self.ollama, {"model": "llama3.1:8b"})
+        self.coordinator = Coordinator(self.ollama, typed_section("coordinator", {"model": "llama3.1:8b"}))
         self.available = ["sqli", "xss", "idor", "auth", "misconfig"]
 
     async def test_valid_dispatch_is_returned_as_is(self):
@@ -111,21 +112,31 @@ class CloudCoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.available = ["sqli", "xss", "idor", "auth", "misconfig", "cors"]
 
     def test_cloud_flags_default_off(self):
-        c = Coordinator(self.ollama, {"model": "qwen3:8b"})
+        c = Coordinator(self.ollama, typed_section("coordinator", {"model": "qwen3:8b"}))
         self.assertFalse(c.cloud_primary)
-        self.assertEqual(c.cloud_model, "qwen3:8b")  # falls back to local model
+        # G2: an omitted key takes config.yaml's value (one place for defaults).
+        self.assertEqual(c.cloud_model, "gemma4:31b-cloud")
+        c = Coordinator(self.ollama, typed_section("coordinator", {"model": "qwen3:8b", "cloud_model": None}))
+        self.assertEqual(c.cloud_model, "qwen3:8b")  # unset falls back to local model
+
+    def test_misspelt_coordinator_key_is_refused(self):
+        from harness.config_model import ConfigError
+        # Negative control: the old dict read ignored the typo and kept "all".
+        self.assertEqual({"fail_open_mod": "curated"}.get("fail_open_mode", "all"), "all")
+        with self.assertRaises(ConfigError):
+            Coordinator(self.ollama, typed_section("coordinator", {"model": "qwen3:8b", "fail_open_mod": "curated"}))
 
     def test_cloud_flags_parsed(self):
-        c = Coordinator(self.ollama, {
+        c = Coordinator(self.ollama, typed_section("coordinator", {
             "model": "qwen3:8b", "cloud_primary": True, "cloud_model": "gemma4:31b-cloud",
-        })
+        }))
         self.assertTrue(c.cloud_primary)
         self.assertEqual(c.cloud_model, "gemma4:31b-cloud")
 
     async def test_cloud_routing_uses_cloud_model_and_projection(self):
-        c = Coordinator(self.ollama, {
+        c = Coordinator(self.ollama, typed_section("coordinator", {
             "model": "qwen3:8b", "cloud_primary": True, "cloud_model": "gemma4:31b-cloud",
-        })
+        }))
         self.ollama.chat_json_metered.return_value = OllamaResult(
             data={"dispatch": ["idor", "auth"], "reason": "id path, no auth"},
             prompt_tokens=10, completion_tokens=5,
@@ -154,9 +165,9 @@ class CloudCoordinatorTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("/api/Users/{id}", sent)
 
     async def test_cloud_routing_fails_open_on_error(self):
-        c = Coordinator(self.ollama, {
+        c = Coordinator(self.ollama, typed_section("coordinator", {
             "model": "qwen3:8b", "cloud_primary": True, "cloud_model": "gemma4:31b-cloud",
-        })
+        }))
         self.ollama.chat_json_metered.side_effect = RuntimeError("cloud unreachable")
         ex = HttpExchange(url="https://shop.test/x", method="GET", response_status=200)
         dispatch, reason = await c.choose_agents_cloud(ex, self.available)
@@ -172,9 +183,9 @@ class RespinSuggestionTests(unittest.IsolatedAsyncioTestCase):
 
     def setUp(self):
         self.ollama = AsyncMock()
-        self.coordinator = Coordinator(self.ollama, {
+        self.coordinator = Coordinator(self.ollama, typed_section("coordinator", {
             "model": "qwen3:8b", "cloud_primary": True, "cloud_model": "gemma4:31b-cloud",
-        })
+        }))
         self.available = ["sqli", "xss", "idor", "auth", "business_logic"]
 
     async def test_excludes_already_tried_and_returns_tokens(self):
@@ -216,12 +227,12 @@ class FailOpenTelemetryTests(unittest.IsolatedAsyncioTestCase):
     """Phase 1.4: the coordinator fail-open must be OBSERVABLE, not just safe.
     A routing failure that falls back to all agents has to increment the
     process-wide telemetry counters -- otherwise the historically-silent
-    "quietly firing all 36 agents on every exchange" state is invisible again."""
+    "quietly firing every agent on every exchange" state is invisible again."""
 
     def setUp(self):
         self.ollama = AsyncMock()
-        self.coordinator = Coordinator(self.ollama, {
-            "model": "qwen3:8b", "cloud_primary": True, "cloud_model": "gemma4:31b-cloud"})
+        self.coordinator = Coordinator(self.ollama, typed_section("coordinator", {
+            "model": "qwen3:8b", "cloud_primary": True, "cloud_model": "gemma4:31b-cloud"}))
         self.available = ["sqli", "xss", "idor"]
         coordinator.reset_fail_open_stats()
 
@@ -264,7 +275,7 @@ class FallbackFlagTests(unittest.IsolatedAsyncioTestCase):
 
     def setUp(self):
         self.ollama = AsyncMock()
-        self.coordinator = Coordinator(self.ollama, {"model": "qwen3:8b"})
+        self.coordinator = Coordinator(self.ollama, typed_section("coordinator", {"model": "qwen3:8b"}))
         self.available = ["sqli", "xss", "idor"]
         coordinator.reset_fail_open_stats()
 
@@ -316,7 +327,7 @@ class CoordinatorSeedTests(unittest.IsolatedAsyncioTestCase):
     async def test_configured_seed_zero_reaches_the_routing_call(self):
         ollama = AsyncMock()
         ollama.chat_json_metered.return_value = self._ok()
-        coord = Coordinator(ollama, {"model": "m", "seed": 0})
+        coord = Coordinator(ollama, typed_section("coordinator", {"model": "m", "seed": 0}))
         await coord.choose_agents(_exchange(), ["idor", "auth"])
         ollama.chat_json_metered.assert_called_once()
         self.assertEqual(ollama.chat_json_metered.call_args.kwargs.get("seed"), 0,
@@ -325,7 +336,7 @@ class CoordinatorSeedTests(unittest.IsolatedAsyncioTestCase):
     async def test_no_configured_seed_forwards_none_so_client_default_applies(self):
         ollama = AsyncMock()
         ollama.chat_json_metered.return_value = self._ok()
-        coord = Coordinator(ollama, {"model": "m"})  # no seed in config
+        coord = Coordinator(ollama, typed_section("coordinator", {"model": "m"}))  # no seed in config
         await coord.choose_agents(_exchange(), ["idor", "auth"])
         self.assertIsNone(ollama.chat_json_metered.call_args.kwargs.get("seed"))
 

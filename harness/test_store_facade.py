@@ -31,7 +31,8 @@ from harness.models import Finding, HttpExchange
 HARNESS = Path(__file__).resolve().parent
 REPO = HARNESS.parent
 REPOSITORIES = ("store_schema", "store_layout", "store_findings", "store_observations", "store_plans",
-                "store_proofs", "store_ledger", "store_engagement", "store_maintenance")
+                "store_proofs", "store_ledger", "store_engagement", "store_maintenance", "store_writer",
+                "store_migrations")
 FACADE_IMPORT = "from harness import store as _store"
 
 
@@ -209,7 +210,7 @@ class FacadeShapeTests(unittest.TestCase):
     def test_callers_outside_the_store_never_import_a_repository(self):
         # A caller that imported harness.store_x directly would bypass every facade patch.
         offenders = []
-        roots = [HARNESS, REPO / "testing", REPO / "evaluation_integrity"]
+        roots = [HARNESS, REPO / "testing", REPO / "evaluation_integrity", REPO / "evaluation"]
         for path in sorted(p for root in roots if root.is_dir() for p in root.rglob("*.py")):
             if ("__pycache__" in path.parts or path.name.startswith("test_")
                     or path.stem in REPOSITORIES + ("store",)):
@@ -310,10 +311,10 @@ class ContractCheckerNegativeControls(unittest.TestCase):
         self.assertTrue(any("last statement" in p for p in found), found)
 
     def test_a_real_repository_mutated_back_to_a_bare_read_is_flagged(self):
-        source = _source("store_schema")
-        self.assertIn("os.stat(_store._DB_PATH)", source)
-        found = self.check(source.replace("os.stat(_store._DB_PATH)", "os.stat(_DB_PATH)", 1))
-        self.assertEqual(found, ["_db_identity: reads _DB_PATH bare, not as _store._DB_PATH"])
+        source = _source("store_writer")
+        self.assertIn("or _store._DB_PATH", source)
+        found = self.check(source.replace("or _store._DB_PATH", "or _DB_PATH", 1))
+        self.assertEqual(found, ["_db_path: reads _DB_PATH bare, not as _store._DB_PATH"])
 
     def test_the_read_through_form_passes(self):
         self.assertEqual(self.check(READ_THROUGH_FACADE), [])
@@ -354,7 +355,7 @@ class PatchReachTests(unittest.TestCase):
         store.persist_findings(exchange, "facade_agent", [_finding()])
         store.suppress_finding("fp-facade", "test")
         self.assertEqual(store.record_observation(exchange)["status"], "stored")
-        self.assertEqual(store.enqueue_work_item({"item_id": "w-facade", "engagement_id": "e"}), "inserted")
+        store.save_engagement("facade.example", {"endpoints": {"GET /": {}}})
         blob = store.put_evidence_blob(b"facade blob")
         store.persist_ledger_event({"event_id": "ev-facade", "event_type": "observation",
                                     "finding_ref": "f-facade", "summary": "s"})
@@ -362,7 +363,7 @@ class PatchReachTests(unittest.TestCase):
         conn = sqlite3.connect(store._DB_PATH)
         try:
             counts = {t: conn.execute(f"SELECT COUNT(*) FROM {t}").fetchone()[0]
-                      for t in ("findings", "finding_suppressions", "exchange_observations", "work_items",
+                      for t in ("findings", "finding_suppressions", "exchange_observations", "engagement_parts",
                                 "evidence_blobs", "ledger_events", "ledger_chain", "knowledge_notes")}
         finally:
             conn.close()

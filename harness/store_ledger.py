@@ -15,13 +15,14 @@ import json
 
 
 # ---------------------------------------------------------------------------
-# P0-1: EvidenceLedger persistence -- the durable stream behind
+# EvidenceLedger persistence -- the durable stream behind
 # reconstruct()/reproduction_recipe(). Read-only from every other module's
 # perspective: nothing here is consulted by any verdict, severity, scope, or
 # gate decision -- it is purely a record of what already happened.
 # ---------------------------------------------------------------------------
 
-def persist_ledger_event(event: dict) -> None:
+def persist_ledger_event(event: dict, *, engagement_id: str = "",
+                         captured_principal_id: str = "") -> None:
     """Append one harness.evidence_ledger.LedgerEvent.to_dict() to the durable
     stream. INSERT OR IGNORE keyed on event_id keeps this append-only: a
     caller that persists the same event twice (e.g. a retried emit) is a
@@ -29,12 +30,16 @@ def persist_ledger_event(event: dict) -> None:
     ledger.emit) already swallow any exception this raises, so a storage
     hiccup here can never surface as a pipeline failure.
 
-    ARC-13: the event is hash-chained in ledger_chain (see _LEDGER_CHAIN_SCHEMA).
+    The event is hash-chained in ledger_chain (see _LEDGER_CHAIN_SCHEMA).
     Reading the finding's chain head, taking the next `seq` and inserting both rows
     happen inside ONE `BEGIN IMMEDIATE` transaction: SQLite grants the write lock to
     one connection at a time, across threads and processes, so two appends can
     never read the same head and fork the chain, and no event is stored without
-    its chain row."""
+    its chain row.
+
+    `engagement_id` and `captured_principal_id` attribute the row to the analysis
+    that emitted it (evidence_ledger.LedgerAttribution, passed by the caller);
+    "" outside an analysis."""
     from harness.evidence_ledger import ledger_row_hash
     fields = {
         "event_id": event.get("event_id", ""), "event_type": event.get("event_type", ""),
@@ -42,8 +47,8 @@ def persist_ledger_event(event: dict) -> None:
         "summary": event.get("summary", ""),
         "data_json": json.dumps(event.get("data", {}) or {}),
         "provenance_json": json.dumps(event.get("provenance", {}) or {}),
-        "engagement_id": _store._CURRENT_ENGAGEMENT.get(),
-        "captured_principal_id": _store._CURRENT_CAPTURED_PRINCIPAL.get(),
+        "engagement_id": engagement_id,
+        "captured_principal_id": captured_principal_id,
         # float() first: the column is REAL, so the hash must cover the value read back.
         "created_at": float(event.get("created_at", time.time())),
     }
@@ -95,6 +100,7 @@ def iter_ledger_chain_rows(db_path=None):
     store written before ARC-13: an event without a chain row (or a store without
     ledger_chain, or a column an older build never added) reads as the legacy
     defaults, so it verifies as "unchained legacy"."""
+    _store.drain_deferred_writes()
     conn = _store._open_read_only(db_path)
     try:
         present = {row[1] for row in conn.execute("PRAGMA table_info(ledger_events)")}
@@ -122,6 +128,7 @@ def ledger_events_for(finding_ref: str, *, engagement_id: str | None = None,
     """All persisted ledger events for one finding, oldest first, as plain
     dicts shaped like LedgerEvent.to_dict() (ready for
     harness.evidence_ledger.ledger_from_store to replay)."""
+    _store.drain_deferred_writes()
     conn = _store._connect()
     try:
         ownership = " AND engagement_id = ?" if engagement_id is not None else ""
@@ -147,7 +154,7 @@ def ledger_events_for(finding_ref: str, *, engagement_id: str | None = None,
 
 def ledger_events_for_many(finding_refs: "list[str]", *, engagement_id: str | None = None,
                            captured_principal: str | None = None) -> "dict[str, list[dict]]":
-    """Batched form of ledger_events_for (RA-4): every persisted ledger event
+    """Batched form of ledger_events_for: every persisted ledger event
     for MANY findings in ONE query/connection, instead of one fresh
     connection+query per finding_ref. Grouped by finding_ref; each ref's own
     list is in the SAME oldest-first order (`ORDER BY created_at ASC`, the
@@ -161,6 +168,7 @@ def ledger_events_for_many(finding_refs: "list[str]", *, engagement_id: str | No
     `finding_refs` are dropped before querying; an empty/all-falsy
     `finding_refs` short-circuits to `{}` WITHOUT opening a connection at
     all, since there is nothing to fetch."""
+    _store.drain_deferred_writes()
     refs = [r for r in dict.fromkeys(finding_refs) if r]
     if not refs:
         return {}

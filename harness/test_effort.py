@@ -24,10 +24,10 @@ class EffortLedgerTests(unittest.TestCase):
         ledger = EffortLedger()
         ledger.record(CallKind.ROUTING, "m", 100, 50)
         ledger.record(CallKind.ROUTING, "m", 100, 50)
-        ledger.record(CallKind.CRITIQUE, "m", 300, 100)
+        ledger.record(CallKind.ESCALATION, "m", 300, 100)
         b = ledger.breakdown()
         self.assertEqual(b["routing"], 300)
-        self.assertEqual(b["critique"], 400)
+        self.assertEqual(b["escalation"], 400)
 
 
 class EffortBudgetTests(unittest.TestCase):
@@ -163,7 +163,7 @@ class EffortBudgetDurationTests(unittest.TestCase):
 
 
 class EffortBudgetReservationTests(unittest.TestCase):
-    """SC-8: atomic reservation primitive (reserve/commit/release) on top
+    """Atomic reservation primitive (reserve/commit/release) on top
     of EffortBudget. allow()/record() are untouched by this class's
     subject matter and are exercised elsewhere; these tests only cover
     the additive reserve/commit/release surface."""
@@ -217,7 +217,7 @@ class EffortBudgetReservationTests(unittest.TestCase):
         self.assertEqual(budget.spent, twin.spent)
 
     def test_reserve_rejects_estimate_larger_than_total_capacity(self):
-        """R4: admission must include the REQUESTED amount, not just
+        """Admission must include the REQUESTED amount, not just
         committed+in-flight spend -- a HARD budget of 1000 must reject a
         single reserve(1600) outright instead of admitting it and ending up
         120% over cap. (Previously accepted -- this is the exact
@@ -229,7 +229,7 @@ class EffortBudgetReservationTests(unittest.TestCase):
         self.assertTrue(reason)
 
     def test_reserve_rejects_second_reservation_that_would_overshoot(self):
-        """R4: two reserve(600) calls against a 1000 HARD budget must not
+        """Two reserve(600) calls against a 1000 HARD budget must not
         both succeed -- 600 + 600 = 1200 > 1000. The first is legitimate;
         the second must be refused rather than pushing total admitted
         reservations past the hard cap."""

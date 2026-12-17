@@ -1,5 +1,5 @@
 """
-Operator-declared protected routes (RV-S, I10).
+Operator-declared protected routes.
 
 An anonymous 200 alone cannot tell a public help page from a leaked report, so the
 missing-authentication probe confirms only a route its caller declares protected
@@ -38,7 +38,7 @@ import re
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
-from harness.engagement import normalize_path
+from harness.path_keys import normalize_path
 
 log = logging.getLogger("harness.protected_routes")
 
@@ -317,7 +317,7 @@ class ProtectedRoutes:
 
     def declaration_hint(self, method: str, url: str) -> str:
         """How the operator declares (method, url) protected, for the next step of an
-        unlisted route's candidate (RV-S follow-up, I16). Empty for another target."""
+        unlisted route's candidate. Empty for another target."""
         target = _target_of(self.target_url)
         if target is None or _target_of(url) != target:
             return ""

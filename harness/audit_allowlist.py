@@ -1,4 +1,4 @@
-"""OPS-1: the reviewed allowlist behind the blocking ``pip-audit`` gate.
+"""The reviewed allowlist behind the blocking ``pip-audit`` gate.
 
 CI audits ``harness/requirements.lock`` twice. The pull-request job is advisory (an
 upstream CVE must not turn an unrelated PR red). The ``dependency-audit-blocking`` job

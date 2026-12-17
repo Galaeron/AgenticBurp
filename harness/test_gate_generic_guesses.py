@@ -1,5 +1,5 @@
-"""Tests for confirmation_gate.is_low_confidence_generic_guess (B2-5) and
-confirmation_gate.is_uncorroborated_catchall_guess (FR-4, 2026-09-25).
+"""Tests for confirmation_gate.is_low_confidence_generic_guess and
+confirmation_gate.is_uncorroborated_catchall_guess (2026-09-25).
 
 B2-5 gates UNCONFIRMED, low-confidence (< floor) findings in a narrow set of
 generic vulnerability classes -- the scorecard's dominant FP driver -- into
@@ -199,8 +199,7 @@ class TestIsLowConfidenceGenericGuess(unittest.TestCase):
 
 
 class TestIsUncorroboratedCatchallGuess(unittest.TestCase):
-    """Pure-predicate tests for confirmation_gate.is_uncorroborated_catchall_guess
-    (FR-4): unlike is_low_confidence_generic_guess, this ignores confidence
+    """Pure-predicate tests for confirmation_gate.is_uncorroborated_catchall_guess: unlike is_low_confidence_generic_guess, this ignores confidence
     entirely -- the two catch-all classes sit at confidence >= 0.5 far too
     often for a confidence floor to be an effective lever (measured: 86/96
     misconfig + 65/76 info-disclosure findings in the captured benchmark runs).
@@ -364,7 +363,7 @@ class TestGateGenericGuessesReportIntegration(unittest.TestCase):
 
 
 class TestGateUncorroboratedCatchallReportIntegration(unittest.TestCase):
-    """Caller-level (FR-4): generate_markdown_report routes
+    """Caller-level: generate_markdown_report routes
     gate_uncorroborated_catchall-matching findings to leads -- mirrors
     TestGateGenericGuessesReportIntegration above for the new predicate."""
 
@@ -414,7 +413,7 @@ class TestGateUncorroboratedCatchallReportIntegration(unittest.TestCase):
     def test_negative_control_concrete_classes_still_surfaced_no_global_leg_requirement(self):
         # CRITICAL negative control: with the flag ON, unconfirmed
         # sqli/xss/path_traversal findings on a clean exchange are STILL
-        # surfaced. Only the two catch-all classes are gated -- FR-4
+        # surfaced. Only the two catch-all classes are gated
         # explicitly forbids a global leg requirement (measured to collapse
         # recall to 0.05).
         findings = [

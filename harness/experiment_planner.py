@@ -30,6 +30,7 @@ import json
 import re
 from dataclasses import dataclass, field
 
+from harness import prompts
 from harness.experiment import SUPPORTED_KINDS
 
 DEFAULT_MAX_PROPOSALS = 6
@@ -43,15 +44,7 @@ _EXPECTATION_WORDS = re.compile(
     r"owner|ownership|expect|access|declare|private|public|shared|permission|authoriz", re.I)
 _SECRET_KEY = re.compile(r"pass|token|secret|auth|key|session|cookie|jwt|credential", re.I)
 
-SYSTEM_PROMPT = (
-    "You help unblock an authorization test that is missing an input. Reply with a JSON "
-    'object {"proposals": [...]} holding at most a few proposals, each one of: '
-    '{"action":"inspect_capture","capture":<index>}, '
-    '{"action":"identify_field","capture":<index>,"pointer":"/json/pointer","as":"<value name>"}, '
-    '{"action":"instantiate_workflow","kind":"cross_account_private_object","hypothesis":"<id>"}, '
-    '{"action":"stop"}. Use only capture indexes and field names that appear in the input. '
-    "You cannot declare who owns an object or who may read it; do not try. Do not guess."
-)
+SYSTEM_PROMPT = prompts.section("experiment_planner.md", "system")
 
 
 def _capture_fields(capture) -> tuple:
@@ -228,15 +221,14 @@ class ExperimentPlanner:
         return outcome
 
 
-def ollama_propose_fn(ollama, model: str, *, temperature: float = 0.0):
+def ollama_propose_fn(ollama, model: str, *, temperature: float = 0.0, run=None):
     """The production `propose_fn`: the run's Ollama client asked for JSON. A model
     failure propagates to the caller, which counts it and moves on."""
     async def propose(subgraph: dict) -> list:
-        from harness.ollama_client import model_stage
-        with model_stage("planner"):
-            data = await ollama.chat_json(model, SYSTEM_PROMPT,
-                                          json.dumps(subgraph, default=str)[:12000],
-                                          temperature=temperature)
+        from harness.ollama_client import staged
+        data = await staged(ollama, "planner", run=run).chat_json(model, SYSTEM_PROMPT,
+                                      json.dumps(subgraph, default=str)[:12000],
+                                      temperature=temperature)
         proposals = data.get("proposals") if isinstance(data, dict) else None
         return proposals if isinstance(proposals, list) else []
     return propose

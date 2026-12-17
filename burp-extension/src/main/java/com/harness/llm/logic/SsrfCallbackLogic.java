@@ -7,8 +7,8 @@ import java.util.regex.Pattern;
  * Decision logic for the {@code controlled_callback_probe} capability
  * (category: {@code ssrf}).
  *
- * Montoya-free for the same reason as IdentityCompareLogic and
- * WorkflowReplayLogic: ValidationExecutor gathers the observations (via
+ * Montoya-free for the same reason as IdentityCompareLogic:
+ * ValidationExecutor gathers the observations (via
  * Burp Collaborator), this class decides what they mean.
  *
  * How this is meant to be used
@@ -35,7 +35,7 @@ import java.util.regex.Pattern;
  * PathScorer's PARAM_NAME_RULES ("url|redirect|next|return_to|callback").
  * That list was found, while building this class, to miss the exact
  * live SSRF ground truth this session reproduced against Juice Shop
- * (HANDOVER.md item 6, "ssrf" row): a profile-image-from-URL field named
+ * (its "ssrf" row): a profile-image-from-URL field named
  * "profileImage", which doesn't match any existing rule. Broadened here
  * to also match target/endpoint/fetch/proxy/dest/destination/uri/link
  * (already used in PathScorer's URL-pattern rule) and any parameter name

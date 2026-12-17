@@ -51,8 +51,9 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urljoin, urlparse, parse_qs, urlunparse
 
+from .factory import build_validator as _build_validator
 from .base import Validator, ValidationResult
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 
 if TYPE_CHECKING:
     from harness.models import Finding, HttpExchange
@@ -450,20 +451,23 @@ def _incomplete(test_name: str, kind: str, detail: str) -> ApiSecurityTestResult
     return ApiSecurityTestResult(test_name, False, "low", detail, "", checked=False, incomplete=kind)
 
 
-def _probe_values(value: Any, _depth: int = 0) -> list:
-    """Every value the probe field holds in a parsed JSON value (objects nest
-    under wrapper keys and lists)."""
+def field_values(value: Any, field: str, _depth: int = 0) -> list:
+    """Every value `field` holds in parsed JSON (nested too); plane_observations uses it."""
     if _depth > 8:
         return []
     out = []
     if isinstance(value, dict):
-        if _MASS_ASSIGNMENT_PROBE_FIELD in value:
-            out.append(value[_MASS_ASSIGNMENT_PROBE_FIELD])
+        if field in value:
+            out.append(value[field])
         value = list(value.values())
     if isinstance(value, list):
         for v in value:
-            out += _probe_values(v, _depth + 1)
+            out += field_values(v, field, _depth + 1)
     return out
+
+
+def _probe_values(value: Any) -> list:
+    return field_values(value, _MASS_ASSIGNMENT_PROBE_FIELD)
 
 
 def _holds(values: list, submitted: bool) -> bool:
@@ -583,9 +587,9 @@ class ApiSecurityValidator(Validator):
         """R11-6 (b): an update with no captured body (or only the crawler's guess)
         is probed by the sequence leg with a body built from the object's own read
         (settable fields only, snapshot restored and verified)."""
-        from .sequence_validator import SequenceValidator
-        seq = SequenceValidator(allowed_hosts=list(getattr(self, "allowed_hosts", None) or []),
-                                timeout=getattr(self, "timeout", 10.0))
+        seq = _build_validator("sequence", run_context=self.run_context,
+                              allowed_hosts=list(getattr(self, "allowed_hosts", None) or []),
+                              timeout=getattr(self, "timeout", 10.0))
         res = await seq.validate_from_read(exchange)
         res.validator = self.get_name()
         res.finding_class = finding.vulnerability_class
@@ -601,7 +605,7 @@ class ApiSecurityValidator(Validator):
         if "versioning" in fc or "inventory" in fc:
             return ValidationResult(
                 validator=self.get_name(), status="skipped",
-                finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                finding_class=finding.vulnerability_class, confidence=0.0,
                 summary="Whether an endpoint looks deprecated or internal is judgment -- not "
                         "mechanically confirmable by resending a request. Needs manual review.",
                 evidence="", raw_output="[]",
@@ -628,7 +632,7 @@ class ApiSecurityValidator(Validator):
             if not tests:
                 return ValidationResult(
                     validator=self.get_name(), status="skipped",
-                    finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                    finding_class=finding.vulnerability_class, confidence=0.0,
                     summary="Neither mass-assignment (needs a JSON POST/PUT/PATCH body) nor "
                             "unbounded-limit (needs a limit/count/page_size-style parameter) "
                             "checks applied to this exchange",
@@ -677,16 +681,15 @@ class ApiSecurityValidator(Validator):
                 status=status,
                 finding_class=finding.vulnerability_class,
                 confidence=confidence,
-                confirmed=vulnerable,
                 summary=" ".join(summary_parts),
                 evidence=self._build_evidence(tests),
                 raw_output=self._build_raw_output(tests),
             )
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"API security validation error: {e}")
             return ValidationResult(
                 validator=self.get_name(), status="error",
-                finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                finding_class=finding.vulnerability_class, confidence=0.0,
                 summary=f"API security validation failed: {e}", evidence="", raw_output=str(e),
             )
 
@@ -697,7 +700,7 @@ class ApiSecurityValidator(Validator):
         object for a secret about the caller itself (_SELF_SECRETS). Two replays as
         the caller (baseline, attack) must show the same value, so a per-response
         nonce is never a stored secret; an anonymous replay is the control."""
-        from harness.run_context import TypedRequest, current_run_context
+        from harness.run_context import TypedRequest
         from harness.security import is_identity_credential_header
         from .cross_identity_validator import (CrossIdentityValidator, _auth_signature,
                                                 _principal_for, _source_identity)
@@ -708,17 +711,16 @@ class ApiSecurityValidator(Validator):
             proves = ("excessive data exposure", "info_disclosure") + (
                 ("idor",) if other_account else ())
             return ValidationResult(self.get_name(), status, finding.vulnerability_class,
-                                    confirmed=status == "confirmed",
                                     confidence=0.9 if status == "confirmed" else 0.0,
                                     summary=summary, evidence=evidence, limitation=limitation,
                                     mechanism_classes=proves if status == "confirmed" else ())
 
         if (exchange.method or "GET").upper() != "GET":
             return result("skipped", "Sensitive-field exposure is checked on a captured GET only")
-        run = self.run_context or current_run_context()
+        run = self.run_context
         if run is None:
             return result("skipped", "Sensitive-field exposure needs a run with registered sessions")
-        cross = CrossIdentityValidator(run_context=run)
+        cross = _build_validator("cross_identity", run_context=run, allowed_hosts=[])
         identities = cross._run_identities(urlparse(exchange.url).hostname or "")
         signature = _auth_signature(exchange.request_headers)
         source = _source_identity(identities, signature)
@@ -853,7 +855,7 @@ class ApiSecurityValidator(Validator):
             found = access_matrix.expectation_for(
                 None, urlparse(exchange.url).netloc, getattr(caller, "role", "") or "",
                 shape[0], shape[1], principal_id=str(caller.id))
-        except Exception:
+        except Exception:  # boundary: logged at debug
             log.debug("access-matrix lookup failed", exc_info=True)
             return None
         return found if found and found.get("answer") == "allowed" else None
@@ -894,18 +896,15 @@ class ApiSecurityValidator(Validator):
         create with the canonical privileged fields (role/isAdmin/...), each read
         back and deleted again under its restore rule. A create this harness
         cannot undo is not sent here."""
-        from harness.run_context import current_run_context
         from .write_integrity_validator import MASS_ASSIGNMENT_CREATE, WriteIntegrityValidator
         name = "Mass Assignment Probe"
-        run = self.run_context or current_run_context()
+        run = self.run_context
         if run is None:
             return _incomplete(name, "blocked", "A replayed create needs a run (sessions, change "
                                                 "log, restore); nothing was written")
-        wi_cfg = ((getattr(run, "config", None) or {}).get("validators") or {}).get("write_integrity") or {}
-        leg = WriteIntegrityValidator(
-            allowed_hosts=[urlparse(exchange.url).hostname or ""], run_context=run,
-            restore_routes=wi_cfg.get("restore_routes") or (),
-            allow_writes=bool(run.gate.config.allow_mutating_replay))
+        leg = _build_validator("write_integrity", run_context=run,
+                              allowed_hosts=[urlparse(exchange.url).hostname or ""],
+                              allow_writes=bool(run.gate.config.allow_mutating_replay))
         probe = (finding.model_copy(update={"vulnerability_class": MASS_ASSIGNMENT_CREATE})
                  if finding is not None and hasattr(finding, "model_copy") else None)
         if probe is None:
@@ -948,7 +947,7 @@ class ApiSecurityValidator(Validator):
         unread = ""  # L4: an accepted write's read-back that got no response
         try:
             async with GatedAsyncClient(
-                get_default_gate(), self.get_name(),
+                self.run_context.gate, self.get_name(), run_context=self.run_context,
                 timeout=self.timeout, follow_redirects=False, max_redirects=self.max_redirects,
             ) as client:
                 from harness import global_throttle
@@ -961,7 +960,7 @@ class ApiSecurityValidator(Validator):
                 submitted = not (before is not None and _holds(before, True))
                 probed_body = dict(body)
                 probed_body[_MASS_ASSIGNMENT_PROBE_FIELD] = submitted
-                await global_throttle.acquire()
+                await global_throttle.acquire(self.run_context)
                 response = await client.request(
                     exchange.method, url,
                     headers=headers, content=jsonlib.dumps(probed_body),
@@ -981,14 +980,14 @@ class ApiSecurityValidator(Validator):
         except SafetyGateBlocked as e:
             return _incomplete("Mass Assignment Probe", "blocked",
                                f"Write not sent: refused by the safety gate ({e.decision.reason})")
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.debug(f"Mass assignment probe failed: {e}")
             return _incomplete("Mass Assignment Probe", "error",
                                f"Write got no response: {type(e).__name__}: {e}")
 
         try:
             resp_json = response.json()
-        except Exception:
+        except Exception:  # boundary: non-JSON write response: no field comparison
             resp_json = None
 
         field, value = _MASS_ASSIGNMENT_PROBE_FIELD, jsonlib.dumps(submitted)
@@ -1078,18 +1077,18 @@ class ApiSecurityValidator(Validator):
         headers["User-Agent"] = self.user_agent
         try:
             from harness import global_throttle
-            await global_throttle.acquire()
+            await global_throttle.acquire(self.run_context)
             got = await client.request("GET", url, headers=headers)
         except SafetyGateBlocked as e:
             return None, f"(GET blocked by safety gate: {e.decision.reason})", False
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             log.debug(f"Mass assignment state read failed: {e}")
             return None, f"(GET {url} failed: {type(e).__name__}: {e})", False
         if not 200 <= got.status_code < 300:
             return None, f"(GET {url} -> status {got.status_code})", True
         try:
             return got.json(), "", True
-        except Exception:
+        except Exception:  # boundary: returns a 'no JSON' note; incomplete, not negative
             return None, f"(GET {url} returned no JSON)", True
 
     async def _probe_unbounded_limit(self, exchange: HttpExchange) -> ApiSecurityTestResult | None:
@@ -1105,11 +1104,11 @@ class ApiSecurityValidator(Validator):
             # I05: the gated client, like the mass-assignment probe, so inside an
             # entered run this probe spends that run (budget, scope, cancellation, TLS).
             async with GatedAsyncClient(
-                get_default_gate(), self.get_name(),
+                self.run_context.gate, self.get_name(), run_context=self.run_context,
                 timeout=self.timeout, follow_redirects=False, max_redirects=self.max_redirects,
             ) as client:
                 from harness import global_throttle
-                await global_throttle.acquire()
+                await global_throttle.acquire(self.run_context)
                 response = await client.request(
                     "GET", probe_url,  # pagination is inherently a read operation; never replay the captured method
                     headers={"User-Agent": self.user_agent},
@@ -1120,19 +1119,19 @@ class ApiSecurityValidator(Validator):
                     # L5: the control. A list that follows the client's limit
                     # shrinks to at most _SMALL_LIMIT items when that is asked for.
                     try:
-                        await global_throttle.acquire()
+                        await global_throttle.acquire(self.run_context)
                         small = await client.request(
                             "GET", _limit_url(parsed, qs, limit_param, _SMALL_LIMIT),
                             headers={"User-Agent": self.user_agent})
                     except SafetyGateBlocked as e:
                         small_note = f"refused by the safety gate ({e.decision.reason})"
-                    except Exception as e:
+                    except Exception as e:  # boundary: the note is reported with the probe
                         small_note = f"{type(e).__name__}: {e}"
         except SafetyGateBlocked as e:
             return _incomplete("Unbounded Limit Probe", "blocked",
                                f"{limit_param}={_HUGE_LIMIT} not sent: refused by the safety gate "
                                f"({e.decision.reason})")
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.debug(f"Unbounded limit probe failed: {e}")
             return _incomplete("Unbounded Limit Probe", "error",
                                f"{limit_param}={_HUGE_LIMIT} got no response: {type(e).__name__}: {e}")

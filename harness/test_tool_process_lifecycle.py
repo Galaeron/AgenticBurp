@@ -33,6 +33,11 @@ from harness import store, tool_runner
 from harness.models import Finding, HttpExchange
 from harness.run_context import CancelToken, RunContext
 from harness.validators.sqlmap import SqlmapValidator
+from harness.testing_fixtures.fake_run import enclosed_case
+from harness.testing_fixtures.server_app import make_app, server_of, set_section
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['x', 'shop.test', 'localhost'])
 
 _FAKE_SQLMAP = "i05c-fake-sqlmap"
 _REAL_POPEN = subprocess.Popen
@@ -113,7 +118,7 @@ def _kill_pid(pid: int) -> None:
             pass
 
 
-class _ToolFixture(unittest.TestCase):
+class _ToolFixture(_RunCase, unittest.TestCase):
     """Temp dir, worker script, Popen swap, and exact-PID cleanup."""
 
     worker_env: dict = {}
@@ -401,14 +406,12 @@ class JobCancelLifecycleTests(_ToolFixture, unittest.TestCase):
         self._jobdir = tempfile.TemporaryDirectory()
         self._orig_db = store._DB_PATH
         store._DB_PATH = Path(self._jobdir.name) / "state.db"
-        import importlib
-        import harness.server as server_module
-        importlib.reload(server_module)
-        self.server = server_module
-        self.server.config["runs"] = {"output_dir": self._jobdir.name,
-                                      "cache_namespace": "i05c-isolated"}
+        srv = server_of(make_app())
+        self.server = srv
+        set_section(self.server, "runs", {"output_dir": self._jobdir.name,
+                                          "cache_namespace": "i05c-isolated"})
         self.server.orchestrator.allowed_hosts = ["shop.test"]
-        # ARC-1: /investigate needs the master switch; the stubbed investigation runs
+        # /investigate needs the master switch; the stubbed investigation runs
         # only the fake sqlmap binary, so nothing reaches shop.test.
         registry = self.server.orchestrator.validator_registry
         was_active = registry.active_enabled
@@ -417,8 +420,8 @@ class JobCancelLifecycleTests(_ToolFixture, unittest.TestCase):
         from fastapi.testclient import TestClient
         # One event loop for every request: outside the context manager each request
         # runs on its own loop, whose teardown cancels the job's background task.
-        self.client = TestClient(server_module.app, base_url="http://localhost",
-                                 headers={"Authorization": f"Bearer {server_module._mutation_token()}"})
+        self.client = TestClient(srv.app, base_url="http://localhost",
+                                 headers={"Authorization": f"Bearer {srv._mutation_token()}"})
         self.client.__enter__()
 
     def tearDown(self):

@@ -30,18 +30,15 @@ class TLSPolicy:
 
     @classmethod
     def from_config(cls, config=None):
-        config = {} if config is None else config
-        transport = config.get('transport', {})
-        if not isinstance(transport, dict):
-            raise ValueError('transport must be a mapping')
-        settings = transport.get('tls', {})
-        if not isinstance(settings, dict):
-            raise ValueError('transport.tls must be a mapping')
-        if set(settings) - {'ca_bundle', 'fixture_insecure_origins', 'fixture_insecure_reason'}:
-            raise ValueError('unsupported transport.tls setting; a global verification bypass is not supported')
+        """The policy from transport.tls of typed settings, a LoadedConfig or a
+        config dict (merged over config.yaml's values and parsed strictly: an
+        unknown transport.tls key -- a global verification bypass is not
+        supported -- or a wrong type raises ConfigError)."""
+        from harness import config_model
+        settings = config_model.settings_from(config).transport.tls
         context = ssl.create_default_context()
         ca_sha256 = None
-        ca_bundle = settings.get('ca_bundle')
+        ca_bundle = settings.ca_bundle
         if ca_bundle is not None:
             if not isinstance(ca_bundle, str) or not ca_bundle or not Path(ca_bundle).is_absolute():
                 raise ValueError('transport.tls.ca_bundle must be an absolute PEM bundle path')
@@ -51,11 +48,9 @@ class TLSPolicy:
             except (OSError, UnicodeError, ssl.SSLError):
                 raise ValueError('transport.tls.ca_bundle could not be loaded as a trusted PEM bundle') from None
             ca_sha256 = hashlib.sha256(pem).hexdigest()
-        raw_origins = settings.get('fixture_insecure_origins', [])
-        if not isinstance(raw_origins, (list, tuple)) or any(not isinstance(origin, str) for origin in raw_origins):
-            raise ValueError('transport.tls.fixture_insecure_origins must be a list of origins')
+        raw_origins = settings.fixture_insecure_origins
         if raw_origins:
-            reason = settings.get('fixture_insecure_reason')
+            reason = settings.fixture_insecure_reason
             if not isinstance(reason, str) or not reason.strip():
                 raise ValueError('isolated fixture trust exceptions require fixture_insecure_reason')
         origins = set()

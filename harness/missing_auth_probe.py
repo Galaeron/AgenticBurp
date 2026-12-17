@@ -28,7 +28,7 @@ only real data returned to an anonymous caller is the bug.
 Safe by construction, same envelope as every other outbound path here:
   - Scope-gated against `allowed_hosts` (never probes off-target).
   - Paced by the run's shared per-origin throttle (TargetTransport).
-  - Sends only through a required run_context (ARC-7): no raw client.
+  - Sends only through a required run_context: no raw client.
   - Read-only by default: only GET/HEAD/OPTIONS are probed unless the caller
     opts into mutating methods, which then go through the safety_gate exactly
     like the iterative agent and the mass-assignment validator.
@@ -51,8 +51,8 @@ from harness.models import Finding
 
 log = logging.getLogger("harness.missing_auth_probe")
 
-# Well-known credential header names. The probe itself no longer decides with this
-# list (RV-S residuals 2 and 3): the anonymous replay keeps only public headers, and
+# Well-known credential header names. The probe itself does not decide with this
+# list: the anonymous replay keeps only public headers, and
 # the baseline's credentials follow security.is_credential_header (H1). Kept for the
 # validators that still import it.
 _AUTH_HEADERS = frozenset({
@@ -117,7 +117,7 @@ class ProbeOutcome:
 
 def _host_allowed(url: str, allowed_hosts: list[str] | None) -> bool:
     # Every probe is a live send, so an empty or unset scope fails CLOSED: nothing is
-    # in scope, nothing is sent (the same W-17 contract crawler._host_allowed holds).
+    # in scope, nothing is sent (the same contract crawler._host_allowed holds).
     if not allowed_hosts:
         return False
     return scope_lock.host_in_scope(url, allowed_hosts)
@@ -163,7 +163,7 @@ def _strip_auth(headers: dict[str, str] | None) -> dict[str, str]:
     """Keep only the public headers (Accept, User-Agent, content negotiation), so
     only the auth dimension changes. Every other header may say who is calling,
     including a custom session header no list names, so none of them rides along
-    on the "anonymous" replay (RV-S residual 3)."""
+    on the "anonymous" replay."""
     out = {k: v for k, v in (headers or {}).items() if is_public_request_header(k)}
     out.setdefault("User-Agent", "harness-missing-auth-probe/1.0")
     return out
@@ -171,8 +171,7 @@ def _strip_auth(headers: dict[str, str] | None) -> dict[str, str]:
 
 async def _send(method: str, url: str, headers: dict[str, str], *,
                 run_context, session_ref: str | None = None) -> tuple[int | None, str]:
-    """One probe send through the run's executor (scope, gate, budget, pins). ARC-7:
-    there is no raw-client branch, so `run_context` is required."""
+    """One probe send through the run's executor (scope, gate, budget, pins). There is no raw-client branch, so `run_context` is required."""
     from harness.run_context import TypedRequest
     outcome = await run_context.executor().execute(
         TypedRequest(method, url, headers=headers),
@@ -215,7 +214,7 @@ def _finding(kind: str, method: str, url: str, outcome: ProbeOutcome,
         severity="high",
         owasp_category="A07:2021-Identification and Authentication Failures",
         # The anonymous send IS the active confirmation, but only of a protected
-        # endpoint (RV-G R15): a public resource served anonymously is not a leak.
+        # endpoint: a public resource served anonymously is not a leak.
         confirmed=not unconfirmed_reason,
         validation_hints=[f"{method} {url} with no credentials returned {outcome.unauth_status}"]
                          + ([unconfirmed_reason] if unconfirmed_reason else []),
@@ -227,7 +226,7 @@ async def _unconfirmed_reason(method: str, url: str, unauth_body: str, outcome: 
                               protected_baseline: bool, run_context,
                               identity_headers: frozenset = frozenset()) -> str:
     """Why an anonymous substantive response does NOT confirm missing
-    authentication, or "" when it does (RV-G R15).
+    authentication, or "" when it does.
 
     The caller must declare the endpoint protected (`expected_protected`): an
     anonymous 200 alone cannot tell a public catalogue from a leaked report.
@@ -289,11 +288,11 @@ async def probe(
     from an authenticated baseline request (one extra send, only after an
     anonymous payload). `identity_headers` names headers the caller's identities
     set; they count as baseline credentials even when H1 does not recognise the
-    name (RV-S residual 2). Every non-public header is stripped from the
+    name. Every non-public header is stripped from the
     anonymous replay either way. Read-only unless `include_mutating` and the
     safety gate allow the method.
 
-    `run_context` is REQUIRED (ARC-7): every send goes through its executor, so scope,
+    `run_context` is REQUIRED: every send goes through its executor, so scope,
     budget, pins and the gate apply. A caller with no run of its own builds one with
     `run_context.standalone_context()`. Passing None sends nothing and reports an
     error outcome. `timeout` is kept for compatibility; the run's timeout applies.

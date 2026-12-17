@@ -26,7 +26,8 @@ import httpx
 import harness.collaborator as _collab
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
+from .routing import LabelRule
 from .base import Validator, ValidationResult
 
 
@@ -154,6 +155,9 @@ def _inject_file_entity(body: str, file_uri: str = _FILE_URI) -> str:
 
 class XxeValidator(Validator):
     name = "xxe"
+    polling_excluded = True
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("xxe", "xml external", "xml_external"))
     finding_classes = {"xxe", "xml_external_entity", "xml_external_entities"}
     active = True
 
@@ -208,8 +212,8 @@ class XxeValidator(Validator):
         #    world-readable file and detect its signature reflected in the
         #    response. Definitive, needs no collaborator, and is a read-only PoC.
         try:
-            await global_throttle.acquire()
-            async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+            await global_throttle.acquire(self.run_context)
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 resp = await client.request(
                     method, exchange.url, headers=headers,
@@ -220,7 +224,7 @@ class XxeValidator(Validator):
             return ValidationResult(self.name, "error", "xxe", summary=f"request failed: {e.__class__.__name__}")
         if _PASSWD_SIG.search(resp.text or ""):
             return ValidationResult(
-                self.name, "confirmed", "xxe", confidence=0.95, confirmed=True,
+                self.name, "confirmed", "xxe", confidence=0.95,
                 summary="XXE confirmed (in-band): the XML parser resolved a SYSTEM entity and read a "
                         "local file, whose contents were reflected in the response.",
                 # Prove the read WITHOUT dumping the file: report only that the
@@ -240,10 +244,10 @@ class XxeValidator(Validator):
                                     summary="In-band check did not confirm; callback probes disabled by policy")
         token = collab.token()
         try:
-            await global_throttle.acquire()
+            await global_throttle.acquire(self.run_context)
             # The XML POST is a mutating send -> route it through the safety gate
             # (needs the allow_mutating_replay opt-in).
-            async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 callback = collab.url(token)
                 await client.request(method, exchange.url, headers=headers,
@@ -254,7 +258,7 @@ class XxeValidator(Validator):
             return ValidationResult(self.name, "error", "xxe", summary=f"request failed: {e.__class__.__name__}")
         if await collab.wait_for_hit(token, timeout=self.timeout):
             return ValidationResult(
-                self.name, "confirmed", "xxe", confidence=0.95, confirmed=True,
+                self.name, "confirmed", "xxe", confidence=0.95,
                 summary="XXE confirmed: the XML parser resolved an external entity and fetched an "
                         "attacker-controlled URL out-of-band.",
                 evidence=f"POSTed an XML document declaring an external entity pointing at a unique "
@@ -264,6 +268,6 @@ class XxeValidator(Validator):
         if unavailable is not None:
             return unavailable
         return ValidationResult(
-            self.name, "not_confirmed", "xxe", confidence=0.0, confirmed=False,
+            self.name, "not_confirmed", "xxe", confidence=0.0,
             summary="No out-of-band callback observed -- external entities appear disabled",
             evidence="The external-entity payload produced no collaborator hit within the window.")

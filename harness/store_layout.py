@@ -13,7 +13,6 @@ from __future__ import annotations
 import time
 import hashlib
 import json
-import functools
 import hmac
 import os
 import re
@@ -23,7 +22,7 @@ from harness.models import HttpExchange
 
 
 # ---------------------------------------------------------------------------
-# OPS-5: per-engagement stores.
+# per-engagement stores.
 #
 # Layout, all under the directory of the single legacy store (`_DB_PATH`):
 #   harness_state.db                      the legacy single store. Used whenever
@@ -171,6 +170,7 @@ def select_engagement_store(engagement_id: str) -> Path:
     Selecting never moves or deletes data: rows already in the legacy store stay
     there and load again once the legacy store is selected. The selected store's
     lock file stays open, so another process cannot close it meanwhile."""
+    _store.drain_deferred_writes()   # queued writes land in the store they were queued for
     legacy = _store.legacy_store_path()
     if engagement_id == "":
         _store._release_store_lock()
@@ -187,28 +187,6 @@ def select_engagement_store(engagement_id: str) -> Path:
     _store._LEGACY_DB_PATH, _store._DB_PATH, _store._ACTIVE_ENGAGEMENT, _store._ACTIVE_STORE_PATH = legacy, path, engagement_id, path
     _store._HELD_STORE_LOCK = lock
     return path
-
-
-def isolate_engagement_context(fn):
-    """Keep passive record attribution local to one async caller's lifetime."""
-    @functools.wraps(fn)
-    async def wrapped(*args, **kwargs):
-        token = _store._CURRENT_ENGAGEMENT.set("")
-        principal_token = _store._CURRENT_CAPTURED_PRINCIPAL.set("")
-        try:
-            return await fn(*args, **kwargs)
-        finally:
-            _store._CURRENT_ENGAGEMENT.reset(token)
-            _store._CURRENT_CAPTURED_PRINCIPAL.reset(principal_token)
-    return wrapped
-
-
-def bind_engagement_context(engagement_id: str) -> None:
-    _store._CURRENT_ENGAGEMENT.set(_store._engagement_partition(engagement_id))
-
-
-def bind_captured_principal_context(principal: str) -> None:
-    _store._CURRENT_CAPTURED_PRINCIPAL.set(principal)
 
 
 def captured_principal_id(exchange: HttpExchange) -> str:

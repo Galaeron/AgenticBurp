@@ -237,7 +237,7 @@ class _FakeValidator:
         return ValidationResult(validator=self.name, status=self._status,
                                 finding_class=finding.vulnerability_class,
                                 confidence=0.9 if self._confirmed else 0.2,
-                                confirmed=self._confirmed, summary=self._summary,
+                                summary=self._summary,
                                 evidence="e", limitation=self._limitation)
 
 
@@ -245,13 +245,13 @@ class _FakeRegistry:
     def __init__(self, mapping):
         self._mapping = mapping
 
-    def for_finding(self, finding, exchange, agent=None):
+    def for_finding(self, finding, exchange, agent=None, *, run_context=None):
         v = self._mapping.get(finding.vulnerability_class)
         return [v] if v else []
 
 
 class _PerFindingRegistry:
-    def for_finding(self, finding, exchange, agent=None):
+    def for_finding(self, finding, exchange, agent=None, *, run_context=None):
         if finding.summary == "confirmed-case":
             return [_FakeValidator("sqlmap", "confirmed", True)]
         return [_FakeValidator("sqlmap", "skipped", False)]
@@ -347,7 +347,7 @@ class ValidateFindingsWiringTests(unittest.TestCase):
     def test_negative_control_a_confirmed_proof_gets_no_limitation_text(self):
         from harness.validators.base import ValidationResult, proof_limitation_of
         self.assertEqual(proof_limitation_of(ValidationResult(
-            "sqlmap", "confirmed", "sqli", confirmed=True, summary="injectable",
+            "sqlmap", "confirmed", "sqli", summary="injectable",
             limitation="ignored")), "")
 
     def test_retired_observation_is_not_a_secure_boundary(self):
@@ -359,7 +359,7 @@ class ValidateFindingsWiringTests(unittest.TestCase):
     def test_errored_validator_is_error_not_controlled_negative(self):
         reg = _FakeRegistry({"xxe": _FakeValidator("xxe", "confirmed", True, raise_exc=True)})
         vreports, proofs = self._run(self._reports("xxe"), self._exchange(), reg)
-        # R06: the crashed leg is returned as an error report, never a controlled negative.
+        # The crashed leg is returned as an error report, never a controlled negative.
         self.assertEqual([(v.status, v.confirmed) for v in vreports], [("error", False)])
         from harness import confirmation_gate
         self.assertEqual(confirmation_gate._controlled_negatives(vreports), {})

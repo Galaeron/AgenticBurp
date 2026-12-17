@@ -44,6 +44,77 @@ _FORMAT_TOOLS = {
 }
 
 
+def candidate_values(cookie: str | None, request_body: str | None,
+                     response_body: str | None) -> list[tuple[str, str]]:
+    """The values fingerprinted: each request cookie, the request body and the
+    first 20000 characters of the response body. Pure: the leg and the
+    Burp-plane judge use it."""
+    candidates: list[tuple[str, str]] = []
+    if cookie:
+        for part in cookie.split(";"):
+            if "=" in part:
+                name, _, value = part.strip().partition("=")
+                candidates.append((f"Cookie:{name}", value))
+    if request_body:
+        candidates.append(("request_body", request_body))
+    if response_body:
+        candidates.append(("response_body", response_body[:20000]))
+    return candidates
+
+
+def identify_format(value: str) -> str | None:
+    """The serialized-object format whose signature `value` carries, or None."""
+    if not value:
+        return None
+
+    if _DOTNET_VIEWSTATE_FIELD in value:
+        return "dotnet_viewstate"
+
+    if _PHP_SERIALIZED.match(value.strip()):
+        return "php"
+
+    if value.strip().startswith(_JAVA_B64_PREFIX):
+        try:
+            decoded = base64.b64decode(value.strip()[:16] + "====", validate=False)
+            if decoded.startswith(_JAVA_MAGIC):
+                return "java"
+        except (ValueError, TypeError):
+            pass
+
+    # Raw (non-base64) bytes case -- only reachable if the body/value
+    # somehow carries raw bytes as text; included for completeness.
+    if isinstance(value, str) and "\xac\xed" in value:
+        return "java"
+
+    return None
+
+
+def format_summary(matches: list[tuple[str, str]]) -> str:
+    """The leg's summary for the (source, format) signatures found."""
+    observed = bool(matches)
+    if observed:
+        lines = [f"  - {source}: {fmt} serialized-object format signature "
+                 f"(analyst tooling for exploitability testing: {_FORMAT_TOOLS.get(fmt, 'n/a')})"
+                 for source, fmt in matches]
+        # RETIRED (review 2026-09-09): a serialized-object FORMAT signature is
+        # a structural OBSERVATION, not a confirmed insecure-deserialization
+        # vulnerability -- a Java/PHP/ViewState blob may be signed, integrity-
+        # checked, or never deserialized untrusted. This no longer sets
+        # confirmed=True. Active exploitability is proven by the SEPARATE
+        # deserialization_oob leg (a benign OOB pickle/gadget beacon).
+        # Re-qualify: keep this as the informational format observation; do
+        # not restore a confirmed verdict here.
+        summary = ("Serialized-object format OBSERVED (informational, NOT confirmed) in "
+                   f"{len(matches)} location(s) -- exploitability needs the deserialization_oob "
+                   "leg:\n" + "\n".join(lines))
+    else:
+        summary = ("No known serialized-object format signature (Java magic bytes, PHP "
+                   "serialization syntax, .NET ViewState field) matched any value in this "
+                   "exchange -- this doesn't rule out other/obfuscated formats")
+
+    return summary
+
+
 @dataclass
 class DeserializationTestResult:
     test_name: str
@@ -114,92 +185,37 @@ class DeserializationValidator(Validator):
             if not candidates:
                 return ValidationResult(
                     validator=self.get_name(), status="skipped",
-                    finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                    finding_class=finding.vulnerability_class, confidence=0.0,
                     summary="No cookie, header, or body values in this exchange to fingerprint",
                     evidence="", raw_output="[]",
                 )
 
-            matches = []
-            for source, value in candidates:
-                fmt = self._identify_format(value)
-                if fmt:
-                    matches.append((source, fmt))
-
+            matches = [(source, fmt) for source, value in candidates
+                       if (fmt := identify_format(value))]
             observed = bool(matches)
-            if observed:
-                lines = [f"  - {source}: {fmt} serialized-object format signature "
-                         f"(analyst tooling for exploitability testing: {_FORMAT_TOOLS.get(fmt, 'n/a')})"
-                         for source, fmt in matches]
-                # RETIRED (review 2026-09-09): a serialized-object FORMAT signature is
-                # a structural OBSERVATION, not a confirmed insecure-deserialization
-                # vulnerability -- a Java/PHP/ViewState blob may be signed, integrity-
-                # checked, or never deserialized untrusted. This no longer sets
-                # confirmed=True. Active exploitability is proven by the SEPARATE
-                # deserialization_oob leg (a benign OOB pickle/gadget beacon).
-                # Re-qualify: keep this as the informational format observation; do
-                # not restore a confirmed verdict here.
-                summary = ("Serialized-object format OBSERVED (informational, NOT confirmed) in "
-                           f"{len(matches)} location(s) -- exploitability needs the deserialization_oob "
-                           "leg:\n" + "\n".join(lines))
-            else:
-                summary = ("No known serialized-object format signature (Java magic bytes, PHP "
-                           "serialization syntax, .NET ViewState field) matched any value in this "
-                           "exchange -- this doesn't rule out other/obfuscated formats")
+            summary = format_summary(matches)
 
             return ValidationResult(
                 validator=self.get_name(),
                 status="not_confirmed",
                 finding_class=finding.vulnerability_class,
-                confidence=0.2 if observed else 0.05,  # observation only -- never a confirmation
-                confirmed=False,
+                confidence=0.2 if observed else 0.05,
                 summary=summary,
                 evidence="; ".join(f"{s}: {f}" for s, f in matches) if matches else "",
                 raw_output=str(matches),
             )
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"Deserialization validation error: {e}")
             return ValidationResult(
                 validator=self.get_name(), status="error",
-                finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                finding_class=finding.vulnerability_class, confidence=0.0,
                 summary=f"Deserialization validation failed: {e}", evidence="", raw_output=str(e),
             )
 
     def _collect_candidate_values(self, exchange: HttpExchange) -> list[tuple[str, str]]:
-        candidates: list[tuple[str, str]] = []
         req_headers = exchange.request_headers or {}
-        cookie = req_headers.get("Cookie") or req_headers.get("cookie")
-        if cookie:
-            for part in cookie.split(";"):
-                if "=" in part:
-                    name, _, value = part.strip().partition("=")
-                    candidates.append((f"Cookie:{name}", value))
-        if exchange.request_body:
-            candidates.append(("request_body", exchange.request_body))
-        if exchange.response_body:
-            candidates.append(("response_body", exchange.response_body[:20000]))
-        return candidates
+        return candidate_values(req_headers.get("Cookie") or req_headers.get("cookie"),
+                                exchange.request_body, exchange.response_body)
 
     def _identify_format(self, value: str) -> str | None:
-        if not value:
-            return None
-
-        if _DOTNET_VIEWSTATE_FIELD in value:
-            return "dotnet_viewstate"
-
-        if _PHP_SERIALIZED.match(value.strip()):
-            return "php"
-
-        if value.strip().startswith(_JAVA_B64_PREFIX):
-            try:
-                decoded = base64.b64decode(value.strip()[:16] + "====", validate=False)
-                if decoded.startswith(_JAVA_MAGIC):
-                    return "java"
-            except Exception:
-                pass
-
-        # Raw (non-base64) bytes case -- only reachable if the body/value
-        # somehow carries raw bytes as text; included for completeness.
-        if isinstance(value, str) and "\xac\xed" in value:
-            return "java"
-
-        return None
+        return identify_format(value)

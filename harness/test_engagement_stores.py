@@ -1,4 +1,4 @@
-"""OPS-5: per-engagement stores, close-with-export, and the optional retention TTL.
+"""per-engagement stores, close-with-export, and the optional retention TTL.
 
 Caller-level: the server's POST /engagements/close route, the
 data_maintenance CLI, and the store's own select/close/retention entry
@@ -8,7 +8,6 @@ off, closing one engagement also removes the other's data.
 """
 import contextlib
 import hashlib
-import importlib
 import io
 import json
 import os
@@ -23,6 +22,7 @@ import yaml
 
 from harness import data_maintenance, store
 from harness.models import Finding, HttpExchange
+from harness.testing_fixtures.server_app import make_app, server_of
 
 _A, _B = "acme-2026", "globex-2026"
 _URL_A = "https://a.example/api/1"
@@ -155,16 +155,15 @@ class CloseRouteTests(_StoreFixture):
 
     def setUp(self):
         super().setUp()
-        import harness.server as server_module
-        importlib.reload(server_module)
-        self.server = server_module
+        srv = server_of(make_app())
+        self.server = srv
         self.assertIsNone(self.server._BEARER_TOKEN,
                           "test env must have no operator auth_token/HARNESS_BEARER_TOKEN set")
         self.assertFalse(self.server._WIPE_ENDPOINT_ENABLED, "server.enable_wipe_endpoint must ship false")
         self.token = self.server._mutation_token()
         self.server._WIPE_ENDPOINT_ENABLED = True
         from fastapi.testclient import TestClient
-        self.client = TestClient(server_module.app, base_url="http://localhost")
+        self.client = TestClient(srv.app, base_url="http://localhost")
 
     def tearDown(self):
         self.server._WIPE_ENDPOINT_ENABLED = False

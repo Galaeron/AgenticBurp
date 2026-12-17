@@ -2,7 +2,7 @@
 
 Structured proof records and the content-addressed evidence blob store.
 
-Part of the ARC-9 split of harness.store. Import these names from harness.store, the facade,
+Part of the split of harness.store. Import these names from harness.store, the facade,
 not from this module. A function here reads every store-level name through the facade at
 call time (`_store.<name>`), so a patch or assignment on harness.store (`store._DB_PATH = ...`,
 `patch.object(store, "_connect")`) reaches it. The facade owns the mutable state; this
@@ -16,7 +16,7 @@ import json
 
 
 def persist_proof_record(proof) -> tuple[bool, str]:
-    """Persist one structured proof attempt (Astra T01), append-only.
+    """Persist one structured proof attempt, append-only.
 
     Rejects a proof whose case ref is inconsistent -- a forged/unknown case whose
     case_id does not match its own identity-bearing fields. Uses INSERT OR IGNORE
@@ -105,13 +105,13 @@ def best_proof_for_case(case_id: str) -> dict | None:
 
 
 # ---------------------------------------------------------------------------
-# FR-2 (F03): content-addressed evidence blob store. Callers MUST redact a
+# Content-addressed evidence blob store. Callers MUST redact a
 # blob's bytes (harness.security.redact_secrets_in_url / redact_headers /
 # redact_secrets_in_body) BEFORE calling put_evidence_blob -- this store has
 # no redaction logic of its own and persists exactly what it is given.
 # ---------------------------------------------------------------------------
 
-# ARC-13: the redaction assertion. Callers redact, but nothing checked it. Every blob
+# The redaction assertion. Callers redact, but nothing checked it. Every blob
 # is now re-run through the project's own redactors (harness.evidence_redaction); a
 # correctly redacted blob changes nothing. What happens when one would change is
 # EVIDENCE_BLOB_UNREDACTED_POLICY:
@@ -158,7 +158,7 @@ def put_evidence_blob(data: bytes, *, unredacted: str | None = None) -> str:
     from harness.evidence_redaction import redaction_findings
     try:
         findings = redaction_findings(data)
-    except Exception:       # e.g. RecursionError on a hostile body: unverifiable, not unstorable
+    except Exception:  # boundary: records check-failed: unverifiable, not clean
         findings = [("check-failed", "")]
     if findings:
         kinds = ", ".join(sorted({kind for kind, _ in findings}))
@@ -172,19 +172,27 @@ def put_evidence_blob(data: bytes, *, unredacted: str | None = None) -> str:
             "evidence blob stored with %d unredacted field(s) (%s); the caller must redact "
             "before put_evidence_blob", len(findings), kinds)
     digest = hashlib.sha256(data).hexdigest()
+    # Called from the event loop (the run context records each send's blobs
+    # from inside a coroutine), the INSERT is queued on the store writer thread. The
+    # digest is known now; every blob reader drains the queue first.
+    _store.write_or_defer(_store._insert_evidence_blob, digest, bytes(data), time.time())
+    return digest
+
+
+def _insert_evidence_blob(digest: str, data: bytes, created_at: float) -> None:
     conn = _store._connect()
     try:
         conn.execute(
             "INSERT OR IGNORE INTO evidence_blobs (sha256, data, created_at) VALUES (?, ?, ?)",
-            (digest, sqlite3.Binary(bytes(data)), time.time()))
+            (digest, sqlite3.Binary(data), created_at))
         conn.commit()
     finally:
         conn.close()
-    return digest
 
 
 def iter_evidence_blobs(db_path=None):
     """`(sha256, bytes)` for every stored blob, read-only, for the ledger verifier."""
+    _store.drain_deferred_writes()
     conn = _store._open_read_only(db_path)
     try:
         for digest, data in conn.execute("SELECT sha256, data FROM evidence_blobs ORDER BY sha256"):
@@ -201,7 +209,7 @@ def get_evidence_blob(h: str, *, conn: "sqlite3.Connection | None" = None) -> by
     presence check that resolvability depends on.
 
     `conn`: optional already-open connection to run this lookup on, instead
-    of opening (and closing) a fresh one just for this one hash (RA-4: lets
+    of opening (and closing) a fresh one just for this one hash (lets
     a batched report reuse ONE connection across every blob hash it needs to
     resolve, rather than one fresh connection per hash). Omitted (the
     default, and what every existing caller gets) preserves the exact prior
@@ -209,6 +217,7 @@ def get_evidence_blob(h: str, *, conn: "sqlite3.Connection | None" = None) -> by
     the caller's responsibility."""
     if not h:
         return None
+    _store.drain_deferred_writes()
     owns_conn = conn is None
     c = conn if conn is not None else _store._connect()
     try:
@@ -224,13 +233,13 @@ def get_evidence_blob(h: str, *, conn: "sqlite3.Connection | None" = None) -> by
 
 def evidence_blob_resolves(h: str, *, conn: "sqlite3.Connection | None" = None) -> bool:
     """True iff a blob is present for hash `h` AND its bytes still hash to
-    `h`. This is the storage-backed check FR-2's resolvability depends on --
+    `h`. This is the storage-backed check ledger resolvability depends on --
     a present-but-corrupted row (or one that was deleted) resolves False,
     same as a hash that was never stored at all.
 
     `conn`: optional shared connection, forwarded to get_evidence_blob (see
-    its docstring) -- RA-4 batched-report perf. Omitted (the default)
-    preserves the exact prior one-connection-per-call behavior."""
+    its docstring) -- for batched reports. Omitted (the default),
+    each call opens its own connection."""
     data = _store.get_evidence_blob(h, conn=conn)
     if data is None:
         return False

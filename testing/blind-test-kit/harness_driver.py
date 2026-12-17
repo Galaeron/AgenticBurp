@@ -72,8 +72,11 @@ import re
 import sys
 from pathlib import Path
 
-HARNESS_DIR = Path(__file__).parent / "harness"
-sys.path.insert(0, str(HARNESS_DIR))
+# The kit drives the repository's real `harness` package (the vendored copy that
+# used to live in ./harness was a stale fork and was deleted, refactor item 14).
+REPO_ROOT = Path(__file__).resolve().parents[2]
+HARNESS_DIR = REPO_ROOT / "harness"
+sys.path.insert(0, str(REPO_ROOT))
 
 
 def load_config():
@@ -83,17 +86,17 @@ def load_config():
 
 
 def build_orchestrator(state_db: str, cache_db: str):
-    import store
+    from harness import store
     store._DB_PATH = state_db
-    import cache
+    from harness import cache
     cache.init_cache(db_path=cache_db)
-    import orchestrator as orch_mod
+    from harness import orchestrator as orch_mod
     orch = orch_mod.Orchestrator(load_config())
     return orch
 
 
 def make_exchange(e: dict):
-    from models import HttpExchange
+    from harness.models import HttpExchange
     return HttpExchange(
         url=e["url"], method=e["method"],
         request_headers=e.get("request_headers", {}), request_body=e.get("request_body", ""),
@@ -111,7 +114,7 @@ def build_agent_specialty_map(orch):
 # ---------------------------------------------------------------------------
 
 async def cmd_record(args):
-    from ollama_client import OllamaResult
+    from harness.ollama_client import OllamaResult
 
     orch = build_orchestrator(args.state_db, args.cache_db)
     agent_specialty = build_agent_specialty_map(orch)
@@ -195,7 +198,7 @@ def load_answers_module(path: str):
 
 
 async def cmd_run(args):
-    from ollama_client import OllamaResult
+    from harness.ollama_client import OllamaResult
 
     orch = build_orchestrator(args.state_db, args.cache_db)
     agent_specialty = build_agent_specialty_map(orch)

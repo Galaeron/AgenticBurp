@@ -1,4 +1,4 @@
-"""R02: no field this harness's own pipeline owns (confirmation, proof
+"""No field this harness's own pipeline owns (confirmation, proof
 linkage, critique verdicts, attribution relabeling) may be set by an agent's
 raw, untrusted JSON output. sanitize_agent_finding is the one place that
 list lives, so every ingestion site (base_agent, iterative_agent,

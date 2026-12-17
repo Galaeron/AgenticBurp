@@ -22,7 +22,6 @@ class BudgetMode(str, Enum):
 class CallKind(str, Enum):
     ROUTING = "routing"
     AGENT_DISPATCH = "agent_dispatch"
-    CRITIQUE = "critique"
     VALIDATION_RETRY = "validation_retry"
     ESCALATION = "escalation"
     PAYLOAD_LLM_FALLBACK = "payload_llm_fallback"
@@ -32,13 +31,12 @@ class CallKind(str, Enum):
 # Rough priors, used ONLY until at least one real call of a given kind has
 # been recorded (see EffortLedger.average_tokens). Derived from this
 # project's own actual prompt shapes (base_agent._COMMON_RULES + a
-# specialty prompt for AGENT_DISPATCH; the routing/critique system prompts
-# in orchestrator.py) plus a typical captured-exchange body size -- not
+# specialty prompt for AGENT_DISPATCH; the routing system prompt
+# in coordinator.py) plus a typical captured-exchange body size -- not
 # measured, and explicitly labeled as not measured everywhere they're used.
 _DEFAULT_TOKEN_ESTIMATE: dict[CallKind, int] = {
     CallKind.ROUTING: 900,
     CallKind.AGENT_DISPATCH: 1600,
-    CallKind.CRITIQUE: 1400,
     CallKind.VALIDATION_RETRY: 1200,
     CallKind.ESCALATION: 1800,
     CallKind.PAYLOAD_LLM_FALLBACK: 1000,
@@ -52,7 +50,7 @@ class CallRecord:
     model: str
     prompt_tokens: int | None
     completion_tokens: int | None
-    # SC-13: unified trace metadata for every model path. All default to neutral
+    # Unified trace metadata for every model path. All default to neutral
     # values, so the 4-positional CallRecord(kind, model, pt, ct) construction and
     # every existing 4-arg record()/commit() call are unchanged; a plain
     # token-only record still round-trips exactly as before.
@@ -84,7 +82,7 @@ class CallRecord:
         return (self.prompt_tokens or 0) + (self.completion_tokens or 0)
 
     def to_dict(self) -> dict:
-        """One flat trace row for the run-ledger / audit surfaces (SC-13)."""
+        """One flat trace row for the run-ledger / audit surfaces."""
         return {
             "kind": self.kind.value if isinstance(self.kind, CallKind) else str(self.kind),
             "model": self.model, "provider": self.provider,
@@ -105,7 +103,7 @@ class CallRecord:
         }
 
 
-# SC-13: the additive trace fields record()/commit() may forward to CallRecord.
+# The additive trace fields record()/commit() may forward to CallRecord.
 # A key outside this set is a caller bug, so it is rejected (fail closed) rather
 # than silently dropped.
 _TRACE_FIELDS = frozenset({
@@ -148,7 +146,7 @@ class EffortLedger:
         return rec
 
     def trace(self) -> list[dict]:
-        """The full run trace as flat rows (SC-13), oldest first."""
+        """The full run trace as flat rows, oldest first."""
         return [r.to_dict() for r in self.records]
 
     @property
@@ -195,21 +193,21 @@ class EffortBudget:
     # on real sleeps. Defaults to the real clock in production.
     clock: Callable[[], float] = field(default=time.monotonic, repr=False)
     _overspend_confirmed: bool = field(default=False, repr=False)
-    # SC-8: the deadline is now set at construction (see __post_init__),
+    # The deadline is now set at construction (see __post_init__),
     # not on first record() -- a budget with max_duration_s set is live
     # from the moment it exists, not from the moment work starts. This is
     # a deliberate tightening (harder, not looser): an idle budget can now
     # expire from time alone, closing the gap where dispatch could stall
     # indefinitely before the wall-clock limit ever engaged.
     _deadline: float | None = field(default=None, repr=False)
-    # SC-8: in-flight reservations from reserve(), not yet committed or
+    # in-flight reservations from reserve(), not yet committed or
     # released. Only touched by reserve()/commit()/release(); a caller
     # using only allow()/record() never moves this off 0.
     _reserved: int = field(default=0, repr=False, compare=False)
     # Completed calls with missing provider counts consume admission capacity
     # conservatively. This is an estimate debit, NEVER measured token usage.
     _unmeasured_admission: int = field(default=0, repr=False, compare=False)
-    # SC-8: serializes reserve()/commit()/release()/record() so concurrent
+    # Serializes reserve()/commit()/release()/record() so concurrent
     # dispatch cannot race the check-then-increment in reserve() past the
     # budget. Not used by allow(), which stays a pure, lock-free check.
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
@@ -286,7 +284,7 @@ class EffortBudget:
 
     def reserve(self, estimated_tokens: int) -> tuple[bool, str]:
         """
-        SC-8: atomic pre-dispatch reservation for concurrent callers.
+        Atomic pre-dispatch reservation for concurrent callers.
         Mirrors allow()'s SOFT/HARD/deadline semantics, but checks
         COMMITTED + IN-FLIGHT spend (self.spent + self._reserved) instead
         of committed spend alone, so N concurrent dispatchers cannot all
@@ -297,7 +295,7 @@ class EffortBudget:
         """
         with self._lock:
             duration_passed = self._deadline_passed()
-            # R4: admission includes the REQUESTED amount, so a hard budget of
+            # Admission includes the REQUESTED amount, so a hard budget of
             # 100 cannot admit reserve(60) twice (120).
             requested = max(0, estimated_tokens)
             token_full = self.total_tokens is not None and (
@@ -326,7 +324,7 @@ class EffortBudget:
     def commit(self, kind: CallKind, model: str, prompt_tokens: int, completion_tokens: int,
                reserved: int = 0, **meta) -> CallRecord:
         """
-        SC-8: settle a reserve() with the real usage once a call
+        Settle a reserve() with the real usage once a call
         completes. Releases the estimate that reserve() held and records
         the actual usage in one atomic step, so `spent` ends identical to
         a bare record() of those actuals. Calls self.ledger.record
@@ -343,7 +341,7 @@ class EffortBudget:
             return record
 
     def release(self, reserved: int) -> None:
-        """SC-8: full refund of a reservation for a call that failed or
+        """Full refund of a reservation for a call that failed or
         was aborted before producing any usage to record -- no ledger
         write, unlike commit()."""
         with self._lock:
@@ -379,7 +377,6 @@ def estimate_for_urls(
     ledger: EffortLedger,
     *,
     avg_agents_per_dispatch: float = 3.0,
-    critique_fraction: float = 0.4,
     retry_rounds_high_risk: int = 3,
     retry_rounds_low_risk: int = 1,
     high_risk_threshold: float = 0.6,
@@ -405,7 +402,6 @@ def estimate_for_urls(
     """
     routing_cost = ledger.average_tokens(CallKind.ROUTING)
     agent_cost = ledger.average_tokens(CallKind.AGENT_DISPATCH)
-    critique_cost = ledger.average_tokens(CallKind.CRITIQUE)
     retry_cost = ledger.average_tokens(CallKind.VALIDATION_RETRY)
     escalation_cost = ledger.average_tokens(CallKind.ESCALATION)
 
@@ -415,11 +411,10 @@ def estimate_for_urls(
 
     routing_total = len(urls) * routing_cost
     agent_total = len(urls) * avg_agents_per_dispatch * agent_cost
-    critique_total = len(urls) * avg_agents_per_dispatch * critique_fraction * critique_cost
     retry_total = n_high * retry_rounds_high_risk * retry_cost + n_rest * retry_rounds_low_risk * retry_cost
     escalation_total = round(n_high * escalation_rate_among_high_risk) * escalation_cost
 
-    grand_total = routing_total + agent_total + critique_total + retry_total + escalation_total
+    grand_total = routing_total + agent_total + retry_total + escalation_total
 
     return {
         "urls_total": len(urls),
@@ -431,13 +426,11 @@ def estimate_for_urls(
         "breakdown": {
             "routing": int(routing_total),
             "agent_dispatch": int(agent_total),
-            "critique": int(critique_total),
             "validation_retries": int(retry_total),
             "escalation": int(escalation_total),
         },
         "assumptions": {
             "avg_agents_per_dispatch": avg_agents_per_dispatch,
-            "critique_fraction": critique_fraction,
             "retry_rounds_high_risk": retry_rounds_high_risk,
             "retry_rounds_low_risk": retry_rounds_low_risk,
             "high_risk_threshold": high_risk_threshold,

@@ -12,7 +12,11 @@ from harness.validators.command_injection_validator import CommandInjectionValid
 from harness.validators.ssti_validator import SstiValidator, _PRODUCT, _EXPR
 from harness.validators.injection_targets import param_targets
 from harness.run_context import RunContext
-from harness.testing_fixtures.sent_probe import CountingResponder, seed_gate_scope
+from harness.testing_fixtures.sent_probe import CountingResponder
+from harness.testing_fixtures.fake_run import enclosed_case, use_policy
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['t.test'])
 
 
 def _f(vc):
@@ -28,26 +32,22 @@ class _FakeCollab:
 
 
 class _Resp:
-    def __init__(self, text): self.text = text; self.status_code = 200
+    def __init__(self, text): self.text = text; self.status_code = 200; self.headers = {}
 
 
 async def _noop_request(self, method, url, content=None, headers=None, **kw):
     return _Resp("ok")
 
 
-class _GateAllowsMutating(unittest.TestCase):
+class _GateAllowsMutating(_RunCase, unittest.TestCase):
     def setUp(self):
-        # Seed the fixture host in scope: the gate fails closed on an empty active
-        # scope (3c622c3), so without this every send below is refused before the
-        # leg runs and the test "passes" having sent nothing.
-        seed_gate_scope(["t.test"])
-
-    def tearDown(self):
-        from harness import safety_gate
-        safety_gate.reset_default_gate()
+        # The run's gate (scope: t.test) admits active and mutating sends; the gate
+        # fails closed on an empty active scope (3c622c3), so a test that "passes"
+        # having sent nothing would be hiding a refusal.
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
 
 
-class ParamTargetsTests(unittest.TestCase):
+class ParamTargetsTests(_RunCase, unittest.TestCase):
     def test_enumerates_query_then_body(self):
         ex = HttpExchange(url="http://t.test/run?cmd=ls&x=1", method="POST",
                           request_headers={"Content-Type": "application/json"},

@@ -11,6 +11,9 @@ import re
 from typing import NamedTuple
 from urllib.parse import urlsplit
 
+from harness import evidence
+
+
 
 # ---------------------------------------------------------------------------
 # WL-05 (E39): sensitive-file content signatures.
@@ -402,7 +405,7 @@ class SensitiveFileVerdict(NamedTuple):
 
 
 def sensitive_file_verdict(path: str, status: int, body: str) -> SensitiveFileVerdict:
-    """The single confirmation decision for a sensitive-file hit (WL-05). Only a
+    """The single confirmation decision for a sensitive-file hit. Only a
     2xx whose body carries its artifact class's content signature confirms."""
     if 300 <= status < 400:
         return SensitiveFileVerdict(None, "redirect", f"HTTP {status} redirect, not the file itself")
@@ -439,14 +442,16 @@ def sensitive_file_finding(record: dict) -> dict:
     if record.get("fingerprint"):
         size += f", sha256 {record['fingerprint']}"
     if record.get("confirmed") and record.get("structure"):
-        return {"vulnerability_class": "sensitive_file_exposure", "severity": ("high" if record["structure"] == "private_key" or
+        exposure = {"vulnerability_class": "sensitive_file_exposure", "severity": ("high" if record["structure"] == "private_key" or
                     (record["structure"] == "dotenv" and record.get("contains_credentials")) else "medium"),
                 "confidence": 0.95,
                 "summary": f"Sensitive file exposed: {path} ({record['structure']})",
                 "evidence": (f"{status_text} at {path}; "
                              f"{record.get('reason') or 'content signature matched'}; "
                              f"content-type {content_type}; {size}; file values redacted"),
-                "confirmed": True, "confirmation_method": "sensitive_file_probe"}
+                "confirmation_method": "sensitive_file_probe"}
+        evidence.confirm_finding(exposure, leg="sensitive_file_probe")
+        return exposure
     # Existence-only 2xx responses are low; non-2xx and followed redirects are informational.
     served = isinstance(status, int) and 200 <= status < 300 and not record.get("redirected_to")
     return {"vulnerability_class": "sensitive_file_exposure",

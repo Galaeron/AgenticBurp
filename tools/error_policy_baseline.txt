@@ -1,0 +1,5 @@
+# Error-policy baseline (review item 18, batch M). Unmarked catch-all handlers per file
+# when tools/error_policy.py was added. A file may only go DOWN: narrow the handler,
+# re-raise, or mark a real boundary ('# boundary: <why>', docs/ERROR_POLICY.md), then
+# lower or delete its line. Never add a line for new code.
+# Empty since batch M part 2: every catch-all is narrowed, re-raised or marked.

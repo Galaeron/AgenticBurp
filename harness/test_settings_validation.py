@@ -1,4 +1,4 @@
-"""ARC-15: POST /settings validates what it applies, and removing the throttle is explicit.
+"""POST /settings validates what it applies, and removing the throttle is explicit.
 
 Through the real route (harness.server app, bearer token): a malformed
 retry_budget is a 422 and leaves the live policy unchanged; a throttle that is on
@@ -20,16 +20,17 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from harness import global_throttle
+from harness.testing_fixtures.server_app import make_app, server_of
 
 
 class SettingsValidationTests(unittest.TestCase):
     def setUp(self):
-        import harness.server as server_module
-        self.server = server_module
-        self.client = TestClient(server_module.app, base_url="http://localhost",
-                                 headers={"Authorization": f"Bearer {server_module._mutation_token()}"})
+        srv = server_of(make_app())
+        self.server = srv
+        self.client = TestClient(srv.app, base_url="http://localhost",
+                                 headers={"Authorization": f"Bearer {srv._mutation_token()}"})
         self.addCleanup(self.client.close)
-        orch = server_module.orchestrator
+        orch = srv.orchestrator
         original = orch.retry_budget_policy
         self.addCleanup(setattr, orch, "retry_budget_policy", original)
         global_throttle.configure(0, source="test")

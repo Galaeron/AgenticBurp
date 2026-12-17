@@ -54,7 +54,6 @@ validators.active_enabled (it sends live requests), and scoped to
 server.allowed_hosts. Reads are GET-only; writes need the mutating gate.
 """
 from __future__ import annotations
-from harness import scope_lock
 import re
 import asyncio
 import json
@@ -66,12 +65,10 @@ from urllib.parse import urlparse, parse_qs
 
 log = logging.getLogger(__name__)
 
-
-from harness import access_control_gate
-from harness import identity_compare
-from harness import identity_headers
+from harness import access_control_gate, identity_compare, identity_headers, scope_lock
 from harness.models import Finding, HttpExchange
 from .base import Validator, ValidationResult
+from . import readiness_rules
 
 # A path segment that looks like an OBJECT IDENTIFIER (the thing an IDOR swaps):
 # all-digits (/orders/1), a long hex/uuid (/tickets/a1b2c3d4-...), or a long hash.
@@ -275,8 +272,6 @@ def _source_identity(idents: list, source_sig: tuple) -> dict | None:
     return None
 
 
-from contextvars import ContextVar
-_ownership_method = ContextVar("ownership_method", default="GET")
 _WRITE_METHODS = frozenset({"PUT", "PATCH", "DELETE"})
 # The write leg's skips, before any write, that the R11-5 update check can still run.
 _UPDATE_FALLBACK_SKIPS = ("No restorable field in the captured write",
@@ -451,6 +446,8 @@ def _object_lock(url: str) -> asyncio.Lock:
 
 class CrossIdentityValidator(Validator):
     name = "cross_identity"
+    takes_ownership = True
+    readiness = classmethod(readiness_rules.cross_identity)
     active = True  # sends live requests; only runs when validators.active_enabled
 
     def __init__(self, allowed_hosts: list[str] | None = None,
@@ -517,37 +514,18 @@ class CrossIdentityValidator(Validator):
     async def _probe(self, url: str, headers: dict,
                      session_ref: str | None = None) -> identity_compare.Probe:
         """Live GET. A method seam so unit tests can replace it with a canned
-        responder and never touch the network. When a RunContext is configured (T03)
-        the send goes through its Executor -- one policy path (scope + gate + budget,
+        responder and never touch the network. The send goes through the run's
+        Executor -- one policy path (scope + gate + budget,
         redirects re-checked per hop); a policy-declined send is reported as
         'not reached' (status 0, an ``_UnsentProbe``), never a crash."""
-        if self.run_context is not None:
-            from harness.run_context import TypedRequest
-            out = await self.run_context.executor().execute(
-                TypedRequest("GET", url, headers=dict(headers or {})),
-                capability=self.name, session_ref=session_ref)
-            if out.outcome == "error":
-                raise RuntimeError(out.error or "probe transport error")
-            if not out.executed:   # out_of_scope / blocked / budget / cancelled -> not reached
-                return _UnsentProbe(0, "", outcome=out.outcome or "not sent")
-            return identity_compare.Probe(out.status or 0, out.body or "", artifact_id=out.artifact_id)
-        # ARC-7: no raw client. Without a run the probe sends through a standalone one
-        # (transport_for): scope, budget and the connect-time pin apply, and an empty
-        # scope admits no host.
-        from harness import global_throttle
-        from harness.run_context import transport_for
-        await global_throttle.acquire()
-        _tt, _owned = transport_for(None, allowed_hosts=sorted(self.allowed_hosts),
-                                    active_mode=True, timeout=self.timeout)
-        try:
-            out = await _tt.send_creds("GET", url, capability=self.name,
-                                       headers=headers or None, max_redirects=0)
-        finally:
-            if _owned is not None:
-                await _owned.aclose()
+        # Refactor item 4: only through the run (Validator's no-run guard).
+        from harness.run_context import TypedRequest
+        out = await self.run_context.executor().execute(
+            TypedRequest("GET", url, headers=dict(headers or {})),
+            capability=self.name, session_ref=session_ref)
         if out.outcome == "error":
             raise RuntimeError(out.error or "probe transport error")
-        if not out.executed:
+        if not out.executed:   # out_of_scope / blocked / budget / cancelled -> not reached
             return _UnsentProbe(0, "", outcome=out.outcome or "not sent")
         return identity_compare.Probe(out.status or 0, out.body or "", artifact_id=out.artifact_id)
 
@@ -584,7 +562,7 @@ class CrossIdentityValidator(Validator):
             return None
         try:
             probe = await self._probe_identity(url, ident)
-        except Exception:
+        except Exception:  # boundary: no baseline: not a denial (R10)
             return None
         if _not_reached(probe) or identity_compare.similarity(
                 probe.body, against.body) < identity_compare.MATCH_THRESHOLD:
@@ -598,18 +576,19 @@ class CrossIdentityValidator(Validator):
         """The access-control check was refused or never sent (R10). Not a negative:
         no control_outcome, so it is never read as a held control."""
         return ValidationResult(validator=self.name, status="blocked", finding_class=fc,
-                                confidence=0.0, confirmed=False, summary=why, evidence=evidence)
+                                confidence=0.0, summary=why, evidence=evidence)
 
-    def _ownership_decision(self, principal, url: str):
+    def _ownership_decision(self, principal, url: str, method: str | None = "GET"):
         """WL-04 ownership gate: what the declared/observed ownership of the object
         at `url` says about `principal` reaching it. UNKNOWN when no ownership
         source is configured, when nothing is known about this object, or when the
         principal's id is only a credential alias (it cannot be compared with a
-        declared owner, so "not the owner" cannot be asserted for it)."""
+        declared owner, so "not the owner" cannot be asserted for it). `method` is
+        the validated exchange's method, passed by every caller."""
         import harness.principals as _pr
         if self.ownership is None:
             return _pr.AuthzDecision.UNKNOWN
-        ref, method = self._object_ref(url), _ownership_method.get()
+        ref = self._object_ref(url)
         source = "declared"
         if hasattr(self.ownership, "authorization_source"):
             decision, source, _ = self.ownership.authorization_source(principal, ref, method)
@@ -664,7 +643,7 @@ class CrossIdentityValidator(Validator):
             f"accessor is not entitled.")
         return ValidationResult(
             validator=self.name, status="supported", finding_class=fc,
-            confidence=0.55, confirmed=False,
+            confidence=0.55,
             summary=f"LEAD (not confirmed): cross-identity read by {ident.get('name')} matched the "
                     f"source principal's response at {exchange.url} with anonymous denied, but "
                     f"ownership of the {kind} was not declared -- authorized sharing (e.g. a "
@@ -719,7 +698,7 @@ class CrossIdentityValidator(Validator):
             if _PRIVILEGED_ROLE.search(ident.get("role", "") or ""):
                 try:
                     admin_probe = await self._probe_identity(exchange.url, ident)
-                except Exception:
+                except Exception:  # boundary: no baseline: not a denial (R10)
                     admin_probe = None
                 if admin_probe is not None and _not_reached(admin_probe):
                     admin_probe = None   # refused/unsent: no baseline, not a denial (R10)
@@ -742,7 +721,7 @@ class CrossIdentityValidator(Validator):
                 continue  # an admin reaching an admin function is expected, not a bypass
             try:
                 attempt = await self._probe_identity(exchange.url, ident)
-            except Exception as e:
+            except Exception as e:  # boundary: an errored probe is counted as UNKNOWN, not a denial
                 errored += 1       # an errored probe is an UNKNOWN, not a denial
                 last_error = e
                 continue
@@ -766,11 +745,11 @@ class CrossIdentityValidator(Validator):
                               f"{attempt.status} returning content materially matching the admin "
                               f"baseline (similarity {sim:.3f} >= {identity_compare.MATCH_THRESHOLD}).")
                     accessor = _principal_for(ident)
-                    decision = self._ownership_decision(accessor, exchange.url)
+                    decision = self._ownership_decision(accessor, exchange.url, exchange.method)
                     if decision == _pr.AuthzDecision.UNAUTHORIZED:
                         return ValidationResult(
                             validator=self.name, status="confirmed", finding_class=fc,
-                            confidence=0.85, confirmed=True,
+                            confidence=0.85,
                             summary=f"Broken function-level authorization: non-privileged identity "
                                     f"{ident['name']!r} (role {ident.get('role','?')!r}) obtained the same "
                                     f"privileged response an admin sees at {exchange.url} while anonymous was denied.",
@@ -793,7 +772,7 @@ class CrossIdentityValidator(Validator):
         if authorized:
             return ValidationResult(
                 validator=self.name, status="not_confirmed", finding_class=fc,
-                confidence=0.3, confirmed=False,
+                confidence=0.3,
                 summary=f"OBSERVATION (not confirmed): {authorized} principal(s) declared entitled "
                         f"to {exchange.url} reached it; authorized access to the function, not a "
                         f"bypass. All {considered} configured non-privileged principals were evaluated.",
@@ -816,7 +795,7 @@ class CrossIdentityValidator(Validator):
                                   "Supply a lower-privilege identity's session to test BFLA")
         if reached_unproven is not None:
             return ValidationResult(
-                validator=self.name, status="not_confirmed", finding_class=fc, confidence=0.4, confirmed=False,
+                validator=self.name, status="not_confirmed", finding_class=fc, confidence=0.4,
                 summary=f"OBSERVATION (not confirmed): non-privileged identity {reached_unproven['name']!r} "
                         f"reached the admin-namespaced function {exchange.url}, but this leg could not "
                         f"establish it returned the same PRIVILEGED data an admin sees "
@@ -834,7 +813,7 @@ class CrossIdentityValidator(Validator):
             # turning a network/scope failure into a confident clean bill of
             # health against a real BFLA lead. Report inconclusive, never held.
             return ValidationResult(
-                validator=self.name, status="not_confirmed", finding_class=fc, confidence=0.0, confirmed=False,
+                validator=self.name, status="not_confirmed", finding_class=fc, confidence=0.0,
                 summary=f"Function-level authorization test INCONCLUSIVE: {rejects} non-privileged "
                         f"identity/identities were denied, but {errored + unsent} probe(s) "
                         f"({self._incomplete_detail(errored, unsent, unsent_why)}) could not be "
@@ -846,7 +825,7 @@ class CrossIdentityValidator(Validator):
                 control_outcome="inconclusive")
         if rejects == considered:
             return ValidationResult(
-                validator=self.name, status="not_confirmed", finding_class=fc, confidence=0.8, confirmed=False,
+                validator=self.name, status="not_confirmed", finding_class=fc, confidence=0.8,
                 summary="Function-level authorization holds: every non-privileged identity was denied "
                         "this admin-namespaced function (and anonymous too).",
                 evidence=f"{considered} non-privileged identity/identities tested against {exchange.url}; "
@@ -891,7 +870,7 @@ class CrossIdentityValidator(Validator):
         others = _distinct_other_principals(idents, _auth_signature(owner["headers"]))
         others = [i for i in others if not _PRIVILEGED_ROLE.search(i.get("role", ""))
                   and not _principal_for(i).provisional
-                  and self._ownership_decision(_principal_for(i), exchange.url) != AuthzDecision.AUTHORIZED]
+                  and self._ownership_decision(_principal_for(i), exchange.url, exchange.method) != AuthzDecision.AUTHORIZED]
         if not others:
             return await self._unauthorized_update(
                 finding, exchange, "No distinct non-privileged principal available to test the write")
@@ -921,9 +900,9 @@ class CrossIdentityValidator(Validator):
                   .get("write_integrity") or {})
         if wi_cfg.get("enabled", True) is False:
             return self._skip(fc, why + " (validators.write_integrity is disabled, so no update check ran)")
-        from .write_integrity_validator import WriteIntegrityValidator
-        leg = WriteIntegrityValidator(allowed_hosts=sorted(self.allowed_hosts),
-                                      run_context=self.run_context, allow_writes=self.allow_writes)
+        from .factory import build_validator
+        leg = build_validator("write_integrity", run_context=self.run_context, restore_routes=(),
+                              allowed_hosts=sorted(self.allowed_hosts), allow_writes=self.allow_writes)
         leg.ownership = self.ownership
         got = await leg.unauthorized_update(finding, exchange)
         if got.status == "skipped":
@@ -939,10 +918,11 @@ class CrossIdentityValidator(Validator):
                    {"host", "content-length", "if-match", "if-none-match"}}
         headers["Content-Type"] = "application/json"
 
-        async def send(verb, ident, body=None, cleanup=False):
+        async def send(verb, ident, body=None, cleanup=False, restore_ref=""):
             return await run.executor().execute(
                 TypedRequest(verb, exchange.url, headers=headers,
-                             body=json.dumps(body) if body is not None else None),
+                             body=json.dumps(body) if body is not None else None,
+                             restore_ref=restore_ref),
                 capability=self.name, session_ref=ident["session_ref"],
                 case_ref=case_ref, allow_cancelled_cleanup=cleanup)
 
@@ -1052,9 +1032,8 @@ class CrossIdentityValidator(Validator):
                     need = True   # the attack may have committed; undo it
             if not need:
                 return None, check, False
-            from harness import run_handoff
-            with run_handoff.restore_scope(f"{case_ref}:cross_identity_restore"):
-                undo = await send(restore_method, owner, restore_body, cleanup=True)
+            undo = await send(restore_method, owner, restore_body, cleanup=True,
+                              restore_ref=f"{case_ref}:cross_identity_restore")
             check = await send("GET", owner, cleanup=True)
             return undo, check, True
 
@@ -1067,7 +1046,7 @@ class CrossIdentityValidator(Validator):
             after = await send("GET", owner)
         except asyncio.CancelledError:
             cancelled = True
-        except Exception as exc:  # a timeout can follow a committed write
+        except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
             failure = f"probe raised {type(exc).__name__}: {exc}"
         finally:
             # MANDATORY undo check, as the owner, even after an exception or run
@@ -1081,7 +1060,7 @@ class CrossIdentityValidator(Validator):
                 except asyncio.CancelledError:
                     cancelled = True
                     undo, restored, restore_sent = await task
-            except Exception as exc:
+            except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
                 restore_sent = True   # unknown: report it as a failed restore
                 failure += f"; restore raised {type(exc).__name__}: {exc}"
         if restore_sent:
@@ -1143,10 +1122,10 @@ class CrossIdentityValidator(Validator):
         # Confirmed only against a DECLARED boundary: a known owner who is not the
         # writer, or an object declared to a privileged principal (admin-only).
         # Undeclared/shared (catalogue) objects stay a lead.
-        denied = self._ownership_decision(_principal_for(other), exchange.url) == AuthzDecision.UNAUTHORIZED
+        denied = self._ownership_decision(_principal_for(other), exchange.url, exchange.method) == AuthzDecision.UNAUTHORIZED
         return ValidationResult(
             self.name, "confirmed" if denied else "supported", fc,
-            confirmed=denied, confidence=0.9 if denied else 0.4,
+            confidence=0.9 if denied else 0.4,
             summary=(f"Broken object-level write authorization: {_principal_for(other).id!r} "
                      f"{method} persisted on an object declared to another principal; original restored"
                      if denied else
@@ -1172,17 +1151,10 @@ class CrossIdentityValidator(Validator):
         try:
             from harness import run_handoff
             run_handoff.mark_restore(self.run_context, [artifact], ok=restore_ok, detail=detail)
-        except Exception:
+        except Exception:  # boundary: logged at debug
             log.debug("cross_identity: mark_restore failed", exc_info=True)
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
-        token = _ownership_method.set(exchange.method)
-        try:
-            return await self._validate_with_ownership_method(finding, exchange)
-        finally:
-            _ownership_method.reset(token)
-
-    async def _validate_with_ownership_method(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         fc = finding.vulnerability_class
         if (exchange.method or "GET").upper() in _WRITE_METHODS:
             return await self._validate_write(finding, exchange)
@@ -1227,7 +1199,7 @@ class CrossIdentityValidator(Validator):
                 return self._skip(fc, "run has no explicit anonymous session")
             anon = (await self._probe(exchange.url, {}, anon_ref)
                     if anon_ref is not None else await self._probe(exchange.url, {}))
-        except Exception as e:  # network/scope error -- degrade, never crash the pipeline
+        except Exception as e:  # boundary: network/scope error -- degrade, never crash the pipeline
             return ValidationResult(validator=self.name, status="error", finding_class=fc,
                                     summary=f"anonymous baseline probe failed: {e}")
         if _not_reached(anon):
@@ -1259,7 +1231,7 @@ class CrossIdentityValidator(Validator):
         for ident in idents_distinct[:self.max_identities]:
             try:
                 attempt = await self._probe_identity(exchange.url, ident)
-            except Exception as e:
+            except Exception as e:  # boundary: an errored probe is counted as UNKNOWN, not a denial
                 errored += 1       # an errored probe is an UNKNOWN, not a denial
                 last_error = e
                 continue
@@ -1285,7 +1257,7 @@ class CrossIdentityValidator(Validator):
                 #     confirmation (a resource shared with every authenticated user
                 #     matches identically) and never a negative.
                 accessor = _principal_for(ident)
-                decision = self._ownership_decision(accessor, exchange.url)
+                decision = self._ownership_decision(accessor, exchange.url, exchange.method)
                 if decision == _pr.AuthzDecision.UNAUTHORIZED:
                     # Baseline: the source principal's own read, replayed live (the
                     # comparison above used the captured response, not a run send).
@@ -1293,7 +1265,7 @@ class CrossIdentityValidator(Validator):
                         exchange.url, _source_identity(idents, source_sig), attempt)
                     return ValidationResult(
                         validator=self.name, status="confirmed", finding_class=fc,
-                        confidence=ev.confidence, confirmed=True,
+                        confidence=ev.confidence,
                         summary=f"Cross-identity ({ident['name']}): {ev.summary}",
                         evidence=f"{self._ownership_kind(exchange)} ownership of {self._object_ref(exchange.url)!r} does not "
                                  f"entitle {accessor.id!r} to it. {self._ownership_provenance(exchange)}. {ev.detail}"
@@ -1301,7 +1273,7 @@ class CrossIdentityValidator(Validator):
                 if decision == _pr.AuthzDecision.AUTHORIZED:
                     source_ident = _source_identity(idents, source_sig)
                     source = _principal_for(source_ident) if source_ident is not None else None
-                    if source is not None and self._ownership_decision(source, exchange.url) \
+                    if source is not None and self._ownership_decision(source, exchange.url, exchange.method) \
                             == _pr.AuthzDecision.UNAUTHORIZED:
                         # The crossing is the capture itself: the attack exchange is
                         # the source principal's read replayed live, the entitled
@@ -1309,7 +1281,7 @@ class CrossIdentityValidator(Validator):
                         source_read = await self._matching_replay(exchange.url, source_ident, attempt)
                         return ValidationResult(
                             validator=self.name, status="confirmed", finding_class=fc,
-                            confidence=ev.confidence, confirmed=True,
+                            confidence=ev.confidence,
                             summary=f"Cross-identity ({source.id}): the captured read by "
                                     f"{source.id!r} returned the protected object that the entitled "
                                     f"principal {accessor.id!r} sees, while anonymous was denied.",
@@ -1342,7 +1314,7 @@ class CrossIdentityValidator(Validator):
         if authorized:
             return ValidationResult(
                 validator=self.name, status="not_confirmed", finding_class=fc,
-                confidence=0.3, confirmed=False,
+                confidence=0.3,
                 summary=f"OBSERVATION (not confirmed): {authorized} authorized principal(s) reached "
                         f"{exchange.url} with explicit ownership/share/public permission; "
                         f"all {considered} configured principals were still evaluated.",
@@ -1358,7 +1330,7 @@ class CrossIdentityValidator(Validator):
             # turning a network/scope failure into a confident clean bill of
             # health against a real IDOR/BOLA lead. Report inconclusive, never held.
             return ValidationResult(
-                validator=self.name, status="not_confirmed", finding_class=fc, confidence=0.0, confirmed=False,
+                validator=self.name, status="not_confirmed", finding_class=fc, confidence=0.0,
                 summary=f"Cross-identity access-control test INCONCLUSIVE: {rejects} identity/identities "
                         f"were denied, but {errored + unsent} probe(s) "
                         f"({self._incomplete_detail(errored, unsent, unsent_why)}) could not be "
@@ -1371,7 +1343,7 @@ class CrossIdentityValidator(Validator):
                 control_outcome="inconclusive")
         if rejects == considered:
             return ValidationResult(
-                validator=self.name, status="not_confirmed", finding_class=fc, confidence=0.8, confirmed=False,
+                validator=self.name, status="not_confirmed", finding_class=fc, confidence=0.8,
                 summary="Access correctly restricted: every configured other identity, and the anonymous "
                         "baseline, were denied this resource -- the single-exchange access-control hypothesis "
                         "is contradicted by an active cross-identity test.",

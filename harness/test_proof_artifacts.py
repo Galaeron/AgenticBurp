@@ -32,7 +32,7 @@ from harness.models import AgentReport
 from harness.orchestrator import Orchestrator
 from harness.orchestrator_chain_support import _ConfirmationCache
 from harness.run_context import (_CREDENTIAL_HEADERS, ExecutionOutcome, RunContext, ScopePolicy,
-                                 TypedRequest, case_scope, current_case_ref)
+                                 TypedRequest, CaseRun, bind_case, case_ref_of)
 from harness.test_confirmation_soundness_rve import _CallerBase, _finding, _json_exchange, _verdicts
 from harness.test_default_history_caller import _exchange
 from harness.validators.auth_sequence_validator import AuthSequenceValidator
@@ -203,8 +203,8 @@ class _CrossCaseJwt(JwtForgeValidator):
 
     async def validate(self, finding, exchange):
         result = await super().validate(finding, exchange)
-        with case_scope("another-case"):
-            sent = await self._probe(exchange.url, {"Authorization": f"Bearer {_JWT[:-2]}xx"})
+        other = bind_case(self, "another-case")
+        sent = await other._probe(exchange.url, {"Authorization": f"Bearer {_JWT[:-2]}xx"})
         result.control_artifact_ids = (artifact_id_of(sent),)
         return result
 
@@ -617,7 +617,7 @@ class _SendingValidator(Validator):
         sent = [await self.run_context.executor().execute(
             TypedRequest("GET", f"{self.origin}/{role}"), capability=self.name)
             for role in ("baseline", "attack", "control")]
-        return ValidationResult(self.name, "confirmed", "xss", confidence=0.9, confirmed=True,
+        return ValidationResult(self.name, "confirmed", "xss", confidence=0.9,
                                 summary="sent").with_artifacts(
             baseline=sent[0], attack=sent[1], controls=[sent[2]])
 
@@ -667,9 +667,11 @@ class ConfirmationCacheProofTests(_ProofCallerBase):
                           other.control_artifact_ids), ("", "", ()))
         self.assertEqual(_named(first), named)
         self.assertEqual(len(first.control_artifact_ids), 1)
-        # E4: the copy keeps the status and confidence but is not a confirmation (the
-        # proof belongs to case-a) and says which case covered it.
-        self.assertEqual((other.status, other.confidence), (first.status, first.confidence))
+        # E4: the copy keeps the confidence but is not a confirmation (the proof
+        # belongs to case-a) and says which case covered it; Its confirmed
+        # status reads inconclusive with the flag.
+        self.assertEqual((first.status, other.status, other.confidence),
+                         ("confirmed", "inconclusive", first.confidence))
         self.assertTrue(first.confirmed)
         self.assertFalse(other.confirmed)
         self.assertTrue(other.summary.startswith("covered by case-a "), other.summary)
@@ -823,7 +825,7 @@ class _Interleaved(Validator):
         for other in self.classes:
             if other != cls:
                 await asyncio.wait_for(self._event(phase, other).wait(), 10)
-        self.order.append((phase, cls, current_case_ref()))
+        self.order.append((phase, cls, case_ref_of(self.run_context)))
         return await self.run_context.executor().execute(
             TypedRequest("GET", f"{self.origin}/{cls}/{phase}"), capability=self.name)
 
@@ -832,14 +834,14 @@ class _Interleaved(Validator):
         baseline = await self._send(cls, "baseline")
         attack = await self._send(cls, "attack")
         control = await self._send(cls, "control")
-        return ValidationResult(self.name, "confirmed", cls, confidence=0.9, confirmed=True,
+        return ValidationResult(self.name, "confirmed", cls, confidence=0.9,
                                 summary=cls).with_artifacts(
             baseline=baseline, attack=attack, controls=[control])
 
 
 class ConcurrentCasesProofTests(_ProofCallerBase):
     """Two validator jobs for two cases run together through the path
-    _validate_findings takes (bounded_gather over _in_case jobs); each proof names
+    _validate_findings takes (bounded_gather over jobs bound to their case); each proof names
     only the exchanges its own job sent, recorded under its own case."""
     CLASSES = ("sqli", "xss")
 
@@ -849,7 +851,7 @@ class ConcurrentCasesProofTests(_ProofCallerBase):
         validator = _Interleaved(target.origin, self.CLASSES)
         url = target.origin + "/page"
         if defect is not None:
-            patcher = patch.object(Orchestrator, "_in_case", staticmethod(defect))
+            patcher = patch("harness.run_context.bind_case", new=defect)
             patcher.start()
             self.addCleanup(patcher.stop)
         run_id, reports, proofs = self._confirm(
@@ -904,9 +906,9 @@ class ConcurrentCasesProofTests(_ProofCallerBase):
         counts = self._counts(run_id, url, by_class)
         self.assertEqual((counts["vulnerabilities"], counts["candidate_cases"]), (2, 0), counts)
 
-    def test_without_the_case_scope_neither_proof_resolves(self):
-        async def unscoped(case, job):
-            return await job
+    def test_without_the_case_view_neither_proof_resolves(self):
+        def unscoped(validator, case_ref, counter=None):
+            return validator
         run_id, url, validator, by_class = self._run(defect=unscoped)
         self.assertEqual(set(by_class), set(self.CLASSES))
         for cls, proof in by_class.items():
@@ -917,7 +919,7 @@ class ConcurrentCasesProofTests(_ProofCallerBase):
 
 
 class CaseScopeRecordTests(_ProofCallerBase):
-    """The scope binds the record's case; its finding_ref stays the caller's own
+    """The case view binds the record's case; its finding_ref stays the caller's own
     ref, so per-finding reconstruction is unchanged."""
 
     def test_scope_binds_the_case_and_keeps_the_callers_finding_ref(self):
@@ -926,11 +928,12 @@ class CaseScopeRecordTests(_ProofCallerBase):
 
         async def go():
             async with RunContext.create(allowed_hosts=list(self.HOSTS)) as run:
-                with case_scope("case-1"):
-                    own = await run.executor().execute(
-                        TypedRequest("GET", target.origin + "/a"), capability="t", case_ref="finding-1")
-                    bare = await run.executor().execute(
-                        TypedRequest("GET", target.origin + "/b"), capability="t")
+                view = CaseRun(run, "case-1")
+                own = await view.executor().execute(
+                    TypedRequest("GET", target.origin + "/a"), capability="t", case_ref="finding-1")
+                bare = await view.executor().execute(
+                    TypedRequest("GET", target.origin + "/b"), capability="t")
+                self.assertEqual(case_ref_of(run), "", "the view changed the run itself")
                 return own.artifact_id, bare.artifact_id
         own, bare = asyncio.run(go())
 

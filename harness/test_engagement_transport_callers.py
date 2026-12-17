@@ -1,4 +1,4 @@
-"""I03: budget, cancellation, scope, gate and TLS at the real engagement callers.
+"""Budget, cancellation, scope, gate and TLS at the real engagement callers.
 
 The ARCH-1/ARCH-2 tests call `run_active_probe` and `second_order.send_through_run`
 directly. These drive `Orchestrator.investigate_engagement` itself -- entered as the
@@ -160,7 +160,6 @@ def _config(*, mutating: bool) -> dict:
     with open(_HARNESS / "config.yaml") as f:
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
-    cfg.setdefault("critique", {})["enabled"] = False
     v = cfg.setdefault("validators", {})
     v["active_enabled"] = True
     v["allow_mutating_replay"] = mutating

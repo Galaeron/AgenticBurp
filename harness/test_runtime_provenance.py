@@ -5,9 +5,13 @@ from unittest.mock import patch
 
 from harness.runtime_provenance import describe
 from harness.source_identity import SourceSnapshot
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['localhost', '127.0.0.1'])
 
 
-class RuntimeProvenanceTests(unittest.TestCase):
+class RuntimeProvenanceTests(_RunCase, unittest.TestCase):
     def test_runtime_controls_and_hash_change_without_secret_disclosure(self):
         config = {"server": {"auth_token": "synthetic-private"},
                   "validators": {"active_enabled": False, "allow_mutating_replay": False},
@@ -33,29 +37,20 @@ class RuntimeProvenanceTests(unittest.TestCase):
         self.assertEqual(config, original)
 
     def test_route_requires_auth_and_returns_server_identity(self):
-        # Load the production routes with an inert orchestrator. Keep this
-        # fixture independent of optional/uncommitted test modules.
-        import importlib.util
-        import io
+        # Build the production routes with an inert orchestrator and a synthetic
+        # read-auth token (create_app() takes the config explicitly; refactor item 8).
+        import copy
         from pathlib import Path
-        import sys
         from fastapi.testclient import TestClient
+        from harness import server
+        from harness.config_model import load_config
 
-        original_open = open
-        def synthetic_config(file, *args, **kwargs):
-            if Path(file).name in {"config.yaml", "config.local.yaml"}:
-                return io.StringIO('server:\n  auth_token: synthetic-provenance-token\n  require_read_auth: true\n')
-            return original_open(file, *args, **kwargs)
-
-        name = "harness._provenance_test_server"
-        spec = importlib.util.spec_from_file_location(name, Path(__file__).with_name("server.py"))
-        server = importlib.util.module_from_spec(spec)
-        sys.modules[name] = server
-        self.addCleanup(lambda: sys.modules.pop(name, None))
-        with patch("builtins.open", side_effect=synthetic_config), \
-                patch("harness.orchestrator.Orchestrator", return_value=NS()):
-            spec.loader.exec_module(server)
-        client = TestClient(server.app, base_url="http://localhost")
+        base = load_config(local_path=Path(__file__).with_name("no-such-local-config.yaml"))
+        cfg = copy.deepcopy(base.data)
+        cfg.setdefault("server", {}).update(auth_token="synthetic-provenance-token",
+                                            require_read_auth=True)
+        app = server.create_app(cfg, orchestrator=NS(), publish_token=lambda token: False)
+        client = TestClient(app, base_url="http://localhost")
         self.addCleanup(client.close)
         with patch("harness.runtime_provenance.describe", return_value={"server": "identity"}) as describe_mock:
             self.assertEqual(client.get("/run-provenance").status_code, 401)

@@ -1,4 +1,4 @@
-"""P1-3: harness.eval_repeat's aggregation is routed through testing.eval_metrics.
+"""evaluation.eval_repeat's aggregation is routed through testing.eval_metrics.
 
 Golden dicts below were captured from the PRE-reroute driver (inline
 statistics.fmean/pstdev) and compared byte-for-byte (sorted-key JSON) against
@@ -10,7 +10,7 @@ import json
 import unittest
 from unittest import mock
 
-from harness.eval_repeat import EvalReport, EvalRun, run_repeated
+from evaluation.eval_repeat import EvalReport, EvalRun, run_repeated
 from testing import eval_metrics
 
 

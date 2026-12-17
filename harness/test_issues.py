@@ -1,4 +1,4 @@
-"""T06 regressions: stable issue identity + reproducible, secret-free export.
+"""Regressions for stable issue identity + reproducible, secret-free export.
 
 Covers the handoff's explicit test matrix:
   * two SQLi inputs on the same endpoint remain distinct;
@@ -93,10 +93,10 @@ class GroupingTests(unittest.TestCase):
 
 
 class DependencyBannerDedupTests(unittest.TestCase):
-    """RB-3 (INV-4 fix): N identical dependency/banner findings (e.g. the same
+    """N identical dependency/banner findings (e.g. the same
     Werkzeug advisory re-observed passively across many exchanges/phases) must
     surface as ONE issue instead of one-per-finding_id -- while two genuinely
-    distinct components on the same host stay distinct, and R04's protection
+    distinct components on the same host stay distinct, and the distinct-input rule
     for genuinely distinct UNATTRIBUTED non-dependency findings is preserved."""
 
     def _dep(self, url, component, *, finding_id, method="GET", prefix="known-vulnerable-dependency"):
@@ -108,7 +108,7 @@ class DependencyBannerDedupTests(unittest.TestCase):
         # POSITIVE: 3 identical Werkzeug advisories, each independently observed
         # (distinct finding_id -- a fresh per-exchange stamp) on THREE different
         # exchanges/endpoints and methods on the same host -- the realistic
-        # "seen across many exchanges/phases" shape INV-4 traced -- must
+        # "seen across many exchanges/phases" shape -- must
         # collapse to exactly one surfaced issue.
         fs = [
             self._dep("https://x/login", "Werkzeug", finding_id="f1", method="GET"),
@@ -150,11 +150,11 @@ class DependencyBannerDedupTests(unittest.TestCase):
         self.assertEqual(len(grouped), 1)
 
     def test_distinct_unattributed_non_dependency_findings_still_stay_distinct(self):
-        # NEGATIVE CONTROL #2 (R04 preservation): two genuinely distinct
+        # NEGATIVE CONTROL #2 (distinct inputs stay distinct): two genuinely distinct
         # UNATTRIBUTED (no parameter_location/parameter_name) non-dependency
         # findings on the same host must still surface as two issues -- the
-        # RB-3 exception must not weaken R04 for anything outside the
-        # dependency/banner class family. Finding dedup (2026-11-03) narrowed R04
+        # dependency/banner exception must not weaken that rule for anything outside
+        # the dependency/banner class family. Finding dedup narrows the rule
         # to labels the taxonomy cannot read: an unattributed CANONICAL class on
         # one endpoint is one issue (test_finding_dedup).
         fs = [
@@ -289,10 +289,9 @@ class ExportTests(unittest.TestCase):
         self.assertEqual(exp["expected_vs_observed"].keys(), {"expected", "observed"})
 
     def test_reviewer_repro_export_carries_oracle_verification_state(self):
-        """R01/R06 reproduction: an oracle-verified finding's export must
-        expose `oracle_verified`/`verification_state` -- previously omitted
-        entirely, so `all_host_findings()` reporting verified had nowhere to
-        surface at the export boundary. AUDITED (R01/R02) against a real,
+        """An oracle-verified finding's export must expose
+        `oracle_verified`/`verification_state`; without them `all_host_findings()`
+        reporting verified has nowhere to surface at the export boundary. AUDITED against a real,
         executed, CONFIRMED proof linked by case_id/proof_id -- not just the
         member's own self-reported claim."""
         verified_member = F("https://x/api/tickets/9", "idor", method="GET", confirmed=True,
@@ -311,7 +310,7 @@ class ExportTests(unittest.TestCase):
         self.assertIn("capsule-9", exp["oracle_capsule_ids"])
 
     def test_reviewer_repro_verified_claim_with_no_backing_proof_exports_as_candidate(self):
-        """R01/R02 negative control: a member self-reporting oracle_verified
+        """Negative control: a member self-reporting oracle_verified
         with NO reachable, matching persisted proof must export as
         candidate -- a claim without an auditable backing proof is
         unverifiable, never exported as verified, even if the raw Finding
@@ -372,15 +371,15 @@ class ExportTests(unittest.TestCase):
 
 
 class ReviewRegressionTests(unittest.TestCase):
-    """Direct regressions for the T05-T08 review (R03/R04/R08/R09/R10)."""
+    """Direct regressions for issue identity, export redaction and retest history."""
 
-    def test_different_targets_get_distinct_issue_ids(self):  # R04
+    def test_different_targets_get_distinct_issue_ids(self):
         left = F("https://a.invalid/items/1", "idor")
         right = F("https://b.invalid/items/1", "idor")
         self.assertNotEqual(issues.issue_id_for(issues.issue_key(left)),
                             issues.issue_id_for(issues.issue_key(right)))
 
-    def test_distinct_unknown_input_findings_do_not_collapse(self):  # R04
+    def test_distinct_unknown_input_findings_do_not_collapse(self):
         # Two distinct findings whose input is UNKNOWN (rows written before
         # finding_inputs, input_recorded False) of an input-bearing class must NOT
         # merge: they may name different parameters. Finding dedup (2026-11-03).
@@ -396,7 +395,7 @@ class ReviewRegressionTests(unittest.TestCase):
         (only,) = issues.group_findings_into_issues([fa, fb])
         self.assertEqual(sorted(issues.export_issue(only)["member_ids"]), ["A", "B"])
 
-    def test_export_redacts_url_query_secret(self):  # R03
+    def test_export_redacts_url_query_secret(self):
         exp = issues.export_issue(issues.group_findings_into_issues([
             F("https://a.invalid/items/1?token=SUPERSECRETVALUE", "idor")])[0])
         import json
@@ -404,19 +403,19 @@ class ReviewRegressionTests(unittest.TestCase):
         self.assertNotIn("SUPERSECRETVALUE", blob)
         self.assertIn("<REDACTED>", blob)
 
-    def test_export_redacts_json_secret_in_evidence(self):  # R03
+    def test_export_redacts_json_secret_in_evidence(self):
         exp = issues.export_issue(issues.group_findings_into_issues([
             F("https://a.invalid/x", "idor", evidence='{"password":"JSONSECRETVALUE"}')])[0])
         import json
         self.assertNotIn("JSONSECRETVALUE", json.dumps(exp))
 
-    def test_replay_redacts_url_secret(self):  # R03
+    def test_replay_redacts_url_secret(self):
         view = issues.replay_view(issues.group_findings_into_issues([
             F("https://a.invalid/x?session=REPLAYSECRET", "idor")])[0])
         import json
         self.assertNotIn("REPLAYSECRET", json.dumps(view))
 
-    def test_proof_verdict_resolved_by_exact_id(self):  # R09
+    def test_proof_verdict_resolved_by_exact_id(self):
         # member points at proof-old; the case's ledger has a different best proof.
         issue = issues.group_findings_into_issues([
             F("https://a.invalid/items/1", "idor", case_id="case-A", proof_id="proof-old")])[0]
@@ -427,7 +426,7 @@ class ReviewRegressionTests(unittest.TestCase):
         self.assertEqual(refs.get("proof-new"), "confirmed")
         self.assertNotEqual(refs.get("proof-old"), "confirmed")
 
-    def test_retest_history_preserves_every_attempt(self):  # R08
+    def test_retest_history_preserves_every_attempt(self):
         # two attempts for one case (a confirm, then a patched retest) both survive.
         issue = issues.group_findings_into_issues([
             F("https://a.invalid/items/1", "idor", case_id="case-A", proof_id="p1", confirmed=True)])[0]
@@ -437,13 +436,13 @@ class ReviewRegressionTests(unittest.TestCase):
         pids = {r["proof_id"] for r in exp["proof_references"]}
         self.assertEqual(pids, {"p1", "p2"})   # retest attempt not lost
 
-    def test_expected_invariant_is_class_specific(self):  # R10
+    def test_expected_invariant_is_class_specific(self):
         idor = issues.export_issue(issues.group_findings_into_issues([
             F("https://a.invalid/x", "sqli", method="GET")])[0])
         # a GET SQLi must NOT get a generic authorization-read invariant
         self.assertIn("SQL", idor["expected_vs_observed"]["expected"])
 
-    def test_export_marks_missing_artifacts_when_no_proof(self):  # R10
+    def test_export_marks_missing_artifacts_when_no_proof(self):
         exp = issues.export_issue(issues.group_findings_into_issues([
             F("https://a.invalid/x", "idor")])[0])
         self.assertFalse(exp["artifacts"]["replayable"])
@@ -477,7 +476,7 @@ class RedactionTests(unittest.TestCase):
 
 class StoreExportIntegrationTests(unittest.TestCase):
     """End-to-end: persist real findings + a structured proof, then export the
-    issue through the store path -- the T06 'reproducible export' Done criterion."""
+    issue through the store path: the export is reproducible from stored rows."""
 
     def setUp(self):
         import tempfile
@@ -496,7 +495,7 @@ class StoreExportIntegrationTests(unittest.TestCase):
     def test_export_issues_for_host_links_a_persisted_proof(self):
         from harness import store, evidence, report_generator
         from harness.models import HttpExchange, Finding
-        # a case + confirmed proof (the T05/T01 identity)
+        # a case + confirmed proof (the case identity)
         case = evidence.TestCaseRef.make(run_id="run1", request_template_id="tmpl1",
                                          check_id="WSTG-ATHZ-04", principal_id="user",
                                          parameter_location="path", parameter_name="object_id")
@@ -527,7 +526,7 @@ class StoreExportIntegrationTests(unittest.TestCase):
         self.assertGreaterEqual(len(exp["request_sequence"]), 2)
         self.assertIn(exp["issue_id"], exp["retest"])
 
-    def test_retest_survives_storage_as_one_issue_with_both_attempts(self):  # R08
+    def test_retest_survives_storage_as_one_issue_with_both_attempts(self):
         from harness import store, evidence, report_generator
         from harness.models import HttpExchange, Finding
         ex = HttpExchange(url="https://shop.example.com/api/tickets/1", method="GET",
@@ -552,7 +551,7 @@ class StoreExportIntegrationTests(unittest.TestCase):
         c2, p2 = _persist("run2", False)     # patched retest, same coordinates, new case
         self.assertNotEqual(c1, c2)          # distinct case identities across runs
 
-        # both finding rows survived storage (R08 -- retest not IGNORE'd)
+        # both finding rows survived storage (a retest is not IGNORE'd)
         rows = store.all_host_findings(ex.url)
         self.assertEqual({r["case_id"] for r in rows}, {c1, c2})
 
@@ -562,7 +561,7 @@ class StoreExportIntegrationTests(unittest.TestCase):
         pids = {r["proof_id"] for r in exp["proof_references"]}
         self.assertEqual(pids, {p1, p2})                     # BOTH attempts preserved
         verdicts = {r["proof_id"]: r.get("verdict") for r in exp["proof_references"]}
-        self.assertEqual(verdicts[p1], "confirmed")          # exact verdict per proof (R09)
+        self.assertEqual(verdicts[p1], "confirmed")          # exact verdict per proof
         self.assertEqual(verdicts[p2], "inconclusive")
 
 

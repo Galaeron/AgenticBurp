@@ -39,7 +39,6 @@ things MORE restrictive than these ceilings, never less.
 
 from __future__ import annotations
 import collections
-import contextvars
 import logging
 import re
 import threading
@@ -420,6 +419,9 @@ class GatedAsyncClient:
     httpx.AsyncClient directly and never needs this wrapper.
     """
 
+    # The per-client cookie jar of sends through a run (see _request_through_run).
+    keeps_cookies = True
+
     def __init__(self, gate: SafetyGate, validator_name: str, *, run_context=None,
                  **httpx_kwargs):
         import httpx
@@ -440,7 +442,8 @@ class GatedAsyncClient:
     async def __aexit__(self, *exc):
         return await self._client.__aexit__(*exc)
 
-    async def request(self, method: str, url: str, *, content=None, headers=None, **kwargs):
+    async def request(self, method: str, url: str, *, content=None, headers=None,
+                      restore_ref: str = "", **kwargs):
         # I03: inside an entered RunContext, send through THAT run's transport so
         # the request spends the run's budget under its scope, cancellation, TLS
         # trust and evidence policy. Without this, every validator built on this
@@ -449,7 +452,7 @@ class GatedAsyncClient:
         run = self._run_context if self._run_context is not None else current_run_context()
         if run is not None:
             return await self._request_through_run(run, method, url, content=content,
-                                                   headers=headers, **kwargs)
+                                                   headers=headers, restore_ref=restore_ref, **kwargs)
         decision = self._gate.authorize(
             validator_name=self._validator_name, method=method, url=url,
             body=content if isinstance(content, str) else None,
@@ -464,7 +467,8 @@ class GatedAsyncClient:
     async def post(self, url, **kwargs):
         return await self.request("POST", url, **kwargs)
 
-    async def _request_through_run(self, run, method, url, *, content=None, headers=None, **kwargs):
+    async def _request_through_run(self, run, method, url, *, content=None, headers=None,
+                                   restore_ref: str = "", **kwargs):
         import httpx
         follow = kwargs.pop("follow_redirects", self._follow_redirects)
         built = self._client.build_request(method, url, content=content, headers=headers, **kwargs)
@@ -491,14 +495,22 @@ class GatedAsyncClient:
                 raise SafetyGateBlocked(decision)
         outcome = await run.target_transport().send_creds(
             method, str(built.url), capability=self._validator_name, headers=send_headers,
-            body=body, max_redirects=self._max_redirects if follow else 0)
+            body=body, max_redirects=self._max_redirects if follow else 0,
+            restore_ref=restore_ref)
         request = httpx.Request(method, outcome.final_url or str(built.url))
         if outcome.ok:
             # The run's exchange artifact id lets a validator name this send as a
             # proof's baseline/attack/control (validators.base.artifact_id_of).
-            return outcome.to_httpx_response(method, str(request.url))
+            response = outcome.to_httpx_response(method, str(request.url))
+            if self.keeps_cookies:
+                # Refactor item 4: a plain httpx client keeps the cookies its answers
+                # set; so does this one through the run, or a login / session-fixation
+                # / logout flow loses its session between steps. build_request (above)
+                # sends them back from the same jar unless the caller set a Cookie.
+                self._client.cookies.extract_cookies(response)
+            return response
         if outcome.outcome == "error":
-            raise httpx.ConnectError(outcome.error or "transport error", request=request)
+            raise _transport_error(outcome, request)
         tier = ActionRiskTier.OUT_OF_SCOPE if outcome.outcome == "out_of_scope" else (
             ActionRiskTier.SAFE if method.upper() in ("GET", "HEAD", "OPTIONS", "TRACE")
             else ActionRiskTier.MUTATING)
@@ -507,70 +519,57 @@ class GatedAsyncClient:
                          + (f" ({outcome.error})" if outcome.error else "")))
 
 
+def _transport_error(outcome, request):
+    """The httpx error the run's transport recorded (its artifact's
+    "error:<ExceptionName>"), re-raised as that class so a caller can still tell
+    a beacon that never connected (ConnectError) from one whose response timed
+    out after delivery (ReadTimeout); ConnectError when the class is unknown."""
+    import httpx
+    recorded = getattr(getattr(outcome, "artifact", None), "transport_outcome", "") or ""
+    name = recorded.split(":", 1)[1] if recorded.startswith("error:") else ""
+    cls = getattr(httpx, name, None) if name else None
+    if not (isinstance(cls, type) and issubclass(cls, httpx.TransportError)):
+        cls = httpx.ConnectError
+    return cls(outcome.error or "transport error", request=request)
+
+
 _default_gate: SafetyGate | None = None
 
 # R-gate-01 (2026-09-17 coverage-recovery plan, Step 1): the module-level
-# singleton below is a process-wide cache that, once seeded, ignored every
-# later invocation's configuration -- a run started with active_enabled=True
-# AFTER a prior safe/default call still got the FIRST call's gate. That was
-# invisible in a short-lived test process but real in the long-lived server:
-# a runtime `/settings` toggle (ValidatorRegistry.set_active_enabled) or a
-# fresh RunContext for a new job never reached callers that just call
-# get_default_gate() with no config (IterativeAgent, missing_auth_probe,
-# feature_workflow, and every validator that has no run_context wiring at its
-# actual send site) -- they kept whatever gate was cached at first use.
+# singleton above was a process-wide cache that, once seeded, ignored every
+# later invocation's configuration, so callers of a bare get_default_gate()
+# (IterativeAgent, missing_auth_probe, feature_workflow, validators without run
+# wiring at their send site) kept the gate cached at first use.
 #
-# Fix: an invocation (a RunContext, or any caller that wants its OWN gate
-# used by everything nested under it) pushes that gate onto this ContextVar
-# for the dynamic extent of the call via `gate_scope()`/`push_gate()`. Being a
-# ContextVar (not a plain module global) makes this async-task-local: pushing
-# it in one asyncio Task's context does not affect a concurrent, unrelated
-# Task, and popping it restores exactly what was ambient before -- so a prior
-# invocation's gate can never leak into a later, unrelated one, in either
-# direction. `get_default_gate()` prefers this ambient gate when one is
-# active; only a caller with NO enclosing invocation at all (a standalone
-# script, or a test that never opens a scope) falls back to the historical
-# lazily-initialized singleton, which stays exactly as before for that case.
-_gate_ctx: "contextvars.ContextVar[SafetyGate | None]" = contextvars.ContextVar(
-    "harness_safety_gate_ambient", default=None)
+# The invocation's gate is its run's: RunContext.publish() (and the coverage
+# driver's child run) makes the run the enclosing one (run_context.
+# current_run_context) and marks its gate published, and get_default_gate()/
+# ambient_gate() read `.gate` from it. Item 4 (G part 8) removed the separate `_gate_ctx` ContextVar that mirrored
+# it: every push went with publishing a run, so the gate cannot differ from the
+# published run's. Only a caller with no enclosing run falls back to the
+# process-wide singleton.
 
 
-def push_gate(gate: SafetyGate) -> "SafetyGate | None":
-    """Make `gate` the ambient gate for `get_default_gate()` calls made
-    anywhere in the dynamic extent of the current invocation, until `pop_gate`
-    is called with the returned handle. Nests correctly: an inner push shadows
-    an outer one and popping restores it, so a sub-invocation (e.g. a
-    `standalone_context()` opened inside a larger run) cannot leak its gate
-    past its own lifetime.
-
-    Deliberately implemented with plain ContextVar.get()/set() rather than
-    the Token returned by `.set()` + `.reset(token)`: a RunContext is routinely
-    PUSHED in one asyncio Task (e.g. a request handler) and POPPED in another
-    (e.g. a background job Task it spawns to do the actual run) --
-    `Token.reset()` raises `ValueError: token was created in a different
-    Context` across that boundary, which is exactly how this is used in
-    server.py. Plain get/set has no such restriction and still composes
-    correctly (LIFO) as long as push/pop stay ordered within whichever task
-    actually uses them, which every caller here already guarantees."""
-    previous = _gate_ctx.get()
-    _gate_ctx.set(gate)
-    return previous
-
-
-def pop_gate(previous: "SafetyGate | None") -> None:
-    """Undo a `push_gate`, restoring whatever gate (or none) was ambient before it."""
-    _gate_ctx.set(previous)
+def _published_gate() -> "SafetyGate | None":
+    """The gate of the published run enclosing this call (current_run_context;
+    RunContext.publish() marks it), or None."""
+    from harness.run_context import current_run_context
+    run = current_run_context()
+    return getattr(run, "gate", None) if getattr(run, "_gate_published", False) else None
 
 
 @contextmanager
 def gate_scope(gate: SafetyGate):
-    """Context-manager sugar over push_gate/pop_gate for a caller that just
-    wants a `with` block, e.g. a test or a script that isn't a RunContext."""
-    previous = push_gate(gate)
+    """Test seam: `gate` is the process-wide fallback gate for the block (what a
+    caller with no enclosing run gets), restored afterwards. Not task-local, so
+    the harness itself never uses it: an invocation's gate is its run's."""
+    global _default_gate
+    previous = _default_gate
+    _default_gate = gate
     try:
         yield gate
     finally:
-        pop_gate(previous)
+        _default_gate = previous
 
 
 def get_default_gate(config: dict | None = None) -> SafetyGate:
@@ -578,19 +577,17 @@ def get_default_gate(config: dict | None = None) -> SafetyGate:
     Returns the gate for the CURRENT invocation.
 
     Resolution order:
-    1. If an invocation has an ambient gate installed (via `push_gate`/
-       `gate_scope` -- RunContext does this for the duration of its
-       `async with` block), that
-       gate is returned and `config` is ignored: the invocation's own
-       validated configuration already built it, and it is what every
-       validator in this call tree -- including one with no run_context
-       wiring of its own -- must see.
+    1. If a run encloses this call (RunContext.publish(), done by its `async
+       with` block), that run's gate is returned and `config` is ignored: the
+       invocation's own validated configuration already built it, and it is
+       what every validator in this call tree -- including one with no
+       run_context wiring of its own -- must see.
     2. Otherwise, fall back to a process-wide singleton built from `config`
        the first time this path is taken (and reused, ignoring `config`, on
        later no-scope calls) -- unchanged behaviour for a standalone caller
        that opens no invocation of its own.
     """
-    ambient = _gate_ctx.get()
+    ambient = _published_gate()
     if ambient is not None:
         return ambient
     global _default_gate
@@ -600,17 +597,16 @@ def get_default_gate(config: dict | None = None) -> SafetyGate:
 
 
 def reset_default_gate() -> None:
-    """Test-only: clears the process-wide fallback gate (not the ambient
-    per-invocation one -- that resets itself when its scope exits) so tests
-    don't leak state into each other."""
+    """Test-only: clears the process-wide fallback gate (not a run's own gate)
+    so tests don't leak state into each other."""
     global _default_gate
     _default_gate = None
 
 
 def ambient_gate() -> "SafetyGate | None":
-    """ARC-11: the gate an enclosing invocation installed (push_gate/gate_scope), or
-    None. Unlike get_default_gate() it never falls back to the process-wide gate."""
-    return _gate_ctx.get()
+    """ARC-11: the gate of the run enclosing this call, or None. Unlike
+    get_default_gate() it never falls back to the process-wide gate."""
+    return _published_gate()
 
 
 # ARC-11: validators.active_enabled as last set, and every change to it (the

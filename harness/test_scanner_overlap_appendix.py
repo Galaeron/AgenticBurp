@@ -1,4 +1,4 @@
-"""HU-8: reporting.scanner_overlap_appendix -- scanner-equivalent classes leave the
+"""reporting.scanner_overlap_appendix -- scanner-equivalent classes leave the
 tester's main view (report) and the agent budget (worklist sweep).
 
 Caller-level through the real store path (store.persist_findings /

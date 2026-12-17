@@ -44,7 +44,9 @@ import harness.missing_auth_probe as map_
 from harness.control_outcome import CONTROL_HELD
 from harness.models import Finding, HttpExchange
 from harness.run_observations import public_keys_in
+from .routing import LabelRule
 from .base import SentAnswer, Validator, ValidationResult
+from .readiness import Refusal
 
 _JWT_RE = re.compile(r"\b(eyJ[A-Za-z0-9_\-]+\.eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]*)\b")
 # Claims that, when present, we flip to an elevated value -- so a confirmed forge
@@ -196,7 +198,7 @@ def _pem_hmac_secrets(block: str) -> list[bytes]:
         from cryptography.hazmat.primitives import serialization
         from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
         key = serialization.load_pem_public_key(block.replace("\r\n", "\n").encode())
-    except Exception:   # ImportError, a malformed block, an unsupported key
+    except Exception:  # boundary: ImportError, a malformed block, an unsupported key: no key
         return []
     if not isinstance(key, RSAPublicKey):
         return []
@@ -251,8 +253,70 @@ def _kid_forgeries(header: dict, payload: dict) -> list[tuple[str, str]]:
 _JWT_CLAIM_CLASSES = frozenset({"jwt", "auth"})
 
 
+def token_accepted(status: int | None, body: str) -> bool:
+    """True when a probe's answer is a real payload: the acceptance rule of this
+    validator's probes (missing_auth_probe._substantive). Status -1 = no answer."""
+    return status is not None and status >= 0 and map_._substantive(status, body)
+
+
+def judge_forged_token(variant: str, original_status: int, original_body_length: int,
+                       forged: tuple[int | None, str], forged_body_length: int,
+                       no_token: tuple[int | None, str] | None) -> tuple[str, float, str]:
+    """(outcome, confidence, summary) for one forged token sent with no other
+    credential (the Burp plane's probes; plane_observations judges them).
+    outcome: confirmed | supported | rejected | inconclusive. Pure.
+
+    Accepted means a real payload (missing_auth_probe._substantive: 2xx, a
+    non-empty body, not a login page), as for this validator's own probes. A
+    forged token proves a signature bypass only on a token-gated resource: the
+    no-token control must have been refused cleanly (3xx/4xx, or a 2xx login
+    page or empty body); a 5xx is no clean refusal. Ported from the Burp plane's
+    former JwtForgeryLogic.evaluate: confirmation also needs the forged answer
+    to match the original's status and body length (within max(20, 10%))."""
+    f_status = forged[0]
+    if not token_accepted(*forged):
+        return ("rejected", 0.8, f"The forged token ({variant}) was refused (status {f_status}): signature "
+                                 "verification appears to be enforced for this bypass attempt.")
+    if no_token is None or no_token[0] is None or no_token[0] < 0:
+        return ("inconclusive", 0.0, f"A forged token ({variant}) was accepted, but the no-token control got "
+                                     "no response, so this cannot be told apart from a public resource; "
+                                     "not a negative result.")
+    n_status = no_token[0]
+    if map_._substantive(*no_token):
+        return ("rejected", 0.7, f"The resource also answers with no token at all (status {n_status}): it is "
+                                 f"not token-gated, so the forged token ({variant}) being accepted says nothing "
+                                 "about signature verification.")
+    if not 200 <= n_status < 500:
+        return ("supported", 0.5, f"A forged token ({variant}) was accepted, but the no-token control returned "
+                                  f"{n_status}, which is not a clean authentication refusal: worth a manual "
+                                  "check rather than treating this as confirmed.")
+    similar = (original_body_length > 0 and
+               abs(original_body_length - forged_body_length) < max(20, original_body_length // 10))
+    if f_status == original_status and similar:
+        return ("confirmed", 0.9, f"JWT signature not verified: a forged token ({variant}) was accepted with "
+                                  f"the original's status ({f_status}) and a similarly-shaped body, while the "
+                                  f"same request with no token was refused (status {n_status}).")
+    return ("supported", 0.55, f"A forged token ({variant}) was accepted on a token-gated resource, but the "
+                               "response differs enough from the original that this may be a different code "
+                               "path: worth a manual comparison rather than treating this as confirmed.")
+
+
 class JwtForgeValidator(Validator):
     name = "jwt_forge"
+
+    @classmethod
+    def readiness(cls, q):
+        if q.method != "GET":
+            return Refusal("unsupported", "unsupported_method", "JWT forge replay is GET-only")
+        token = _extract_jwt(q.exchange.request_headers)
+        if not token:
+            return Refusal("needs_prerequisite", "missing_jwt", "an observed JWT is required")
+        if not _decode(token[1]):
+            return Refusal("needs_prerequisite", "undecodable_jwt",
+                           "a complete decodable observed JWT is required")
+        return None
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("jwt", "algorithm confusion", "algorithm_confusion", "weak_token"))
     # R11-1: a forged token's acceptance, filed apart from a finding of another
     # class, is a jwt finding (not "auth", the first of finding_classes' canonicals).
     mechanism_class = "jwt"
@@ -320,7 +384,7 @@ class JwtForgeValidator(Validator):
                 for url, kind, kid, material in observations.public_keys():
                     if in_scope(url):
                         add(kind, kid, material)
-            except Exception:
+            except Exception:  # boundary: observed keys are optional extra material
                 pass
         context = getattr(run, "experiment_context", None)
         captured = (context.get("captured") if isinstance(context, dict) else None) or ()
@@ -338,34 +402,30 @@ class JwtForgeValidator(Validator):
         """(status, body), or (None, why) when the probe got no response: the
         refusal outcome or the transport exception class (RV-P P9)."""
         try:
-            if self.run_context is not None:
-                from harness.run_context import ScopePolicy, TypedRequest
-                credential_headers = {k: v for k, v in headers.items()
-                                      if k.lower() in ("authorization", "cookie", "proxy-authorization")}
-                session_ref = "jwt-forge:" + hashlib.sha256(
-                    repr(sorted(credential_headers.items())).encode()).hexdigest()[:16]
-                # A forged token is this check's own credential, never one of the
-                # run's identities (r9: cross_identity replayed every later IDOR
-                # check as each forged token: about 7k sends, every one answered 401).
-                self.run_context.sessions.register(
-                    session_ref, session_ref, credential_headers,
-                    allowed_origins=[ScopePolicy.origin_of(url)], role="negative-control",
-                    ephemeral=True)
-                request_headers = {k: v for k, v in headers.items()
-                                   if k.lower() not in ("authorization", "cookie", "proxy-authorization")}
-                outcome = await self.run_context.executor().execute(
-                    TypedRequest("GET", url, headers=request_headers),
-                    capability=self.name, session_ref=session_ref)
-                if not outcome.executed:
-                    return None, f"refused by the run ({outcome.outcome})"
-                if not outcome.ok:
-                    art = getattr(outcome, "artifact", None)
-                    return None, getattr(art, "transport_outcome", "") or outcome.error
-                return SentAnswer((outcome.status, outcome.body or ""), outcome.artifact_id)
-            await global_throttle.acquire()
-            async with httpx.AsyncClient(timeout=self.timeout, follow_redirects=False, verify=False) as client:
-                r = await client.get(url, headers=headers or None)
-            return r.status_code, (r.text or "")
+            # Refactor item 4: only through the run (Validator's no-run guard).
+            from harness.run_context import ScopePolicy, TypedRequest
+            credential_headers = {k: v for k, v in headers.items()
+                                  if k.lower() in ("authorization", "cookie", "proxy-authorization")}
+            session_ref = "jwt-forge:" + hashlib.sha256(
+                repr(sorted(credential_headers.items())).encode()).hexdigest()[:16]
+            # A forged token is this check's own credential, never one of the
+            # run's identities (r9: cross_identity replayed every later IDOR
+            # check as each forged token: about 7k sends, every one answered 401).
+            self.run_context.sessions.register(
+                session_ref, session_ref, credential_headers,
+                allowed_origins=[ScopePolicy.origin_of(url)], role="negative-control",
+                ephemeral=True)
+            request_headers = {k: v for k, v in headers.items()
+                               if k.lower() not in ("authorization", "cookie", "proxy-authorization")}
+            outcome = await self.run_context.executor().execute(
+                TypedRequest("GET", url, headers=request_headers),
+                capability=self.name, session_ref=session_ref)
+            if not outcome.executed:
+                return None, f"refused by the run ({outcome.outcome})"
+            if not outcome.ok:
+                art = getattr(outcome, "artifact", None)
+                return None, getattr(art, "transport_outcome", "") or outcome.error
+            return SentAnswer((outcome.status, outcome.body or ""), outcome.artifact_id)
         except httpx.HTTPError as e:
             return None, e.__class__.__name__
 
@@ -468,7 +528,7 @@ class JwtForgeValidator(Validator):
             n_status, n_body = n_sent
             if n_status is None:
                 return _counted(ValidationResult(
-                    self.name, "inconclusive", "jwt", confidence=0.0, confirmed=False,
+                    self.name, "inconclusive", "jwt", confidence=0.0,
                     summary=f"JWT check incomplete: a garbage-signature token was accepted (HTTP "
                             f"{g_status}) but the tokenless control got no response "
                             f"({n_body or 'no response'}), so an unverified signature cannot be told "
@@ -477,7 +537,7 @@ class JwtForgeValidator(Validator):
                              f"same request with no token was never answered."))
             if not map_._substantive(n_status, n_body):
                 return _counted(ValidationResult(
-                    self.name, "confirmed", "jwt", confidence=0.9, confirmed=True,
+                    self.name, "confirmed", "jwt", confidence=0.9,
                     summary="JWT signature not verified: a token with an INVALID signature was accepted "
                             "for authenticated access that a tokenless request is denied -- the server "
                             "does not check the signature (authentication bypass / privilege escalation).",
@@ -554,7 +614,7 @@ class JwtForgeValidator(Validator):
             if f_status is not None and map_._substantive(f_status, f_body):
                 kidnote = " (kid key-confusion)" if "kid" in label else ""
                 return _counted(ValidationResult(
-                    self.name, "confirmed", "jwt", confidence=0.9, confirmed=True,
+                    self.name, "confirmed", "jwt", confidence=0.9,
                     summary=f"JWT signature not verified: a forged token ({label}) was accepted where a "
                             f"garbage-signature token was rejected -- authentication bypass / privilege "
                             f"escalation{kidnote}.",
@@ -565,7 +625,7 @@ class JwtForgeValidator(Validator):
         if misses:
             total = len(forgeries) + jwks_probes
             return _counted(ValidationResult(
-                self.name, "inconclusive", "jwt", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "jwt", confidence=0.0,
                 summary=f"JWT forgery check incomplete: {len(misses)} of {total} probe(s) got no "
                         f"response ({'; '.join(misses[:3])}); not a negative result",
                 evidence=f"garbage -> HTTP {g_status}; {total - len(misses)} answered probe(s) were "
@@ -579,7 +639,7 @@ class JwtForgeValidator(Validator):
         replay_accepted = (r_sent is not None and r_sent[0] is not None
                            and map_._substantive(*r_sent))
         return _counted(ValidationResult(
-            self.name, "not_confirmed", "jwt", confidence=0.6, confirmed=False,
+            self.name, "not_confirmed", "jwt", confidence=0.6,
             control_outcome=CONTROL_HELD if replay_accepted else "",
             summary="JWT signature appears to be verified: alg:none, reused-signature, and kid "
                     "key-confusion forgeries were all rejected like the garbage control.",

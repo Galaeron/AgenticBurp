@@ -5,8 +5,6 @@ import math
 import re
 import asyncio
 import time
-import contextlib
-import contextvars
 import httpx
 from dataclasses import dataclass
 
@@ -15,8 +13,9 @@ from harness import circuit_breaker
 from harness import rate_limiter
 from harness import audit_logger
 from harness import model_activity
+from harness import cancel_guard
 
-# ARC-9: parts of this module live in sibling modules; every name stays importable
+# Parts of this module live in sibling modules; every name stays importable
 # from here. The siblings read this module's names at call time (patches reach them).
 from harness.ollama_client_errors import (  # noqa: E402
     OllamaError, OllamaModelNotFoundError, OllamaInvalidJSONError, OllamaOutputCappedError,
@@ -40,26 +39,55 @@ from harness.ollama_client_wire import (  # noqa: E402
     _payload_cap, _with_cap, parse_backend_settings, backend_options, backend_setting, _number,
     parse_rate_limit, _openai_envelope, _openai_context_error, _chat_options,
 )
+from harness.ollama_client_window_guard import _ContextWindowGuard  # noqa: E402
 
 log = logging.getLogger("harness.ollama_client")
 
-# E9 profiling label for the model calls made inside a `with model_stage(...)`
-# block. A ContextVar, so it follows the awaiting task (and any task or thread
-# copied from it) without a parameter threaded through every call site, and a
-# call made outside any block lands in "unlabelled". The label is bookkeeping
-# only: it never reaches the prompt, the payload, or any verdict.
-_MODEL_STAGE: contextvars.ContextVar[str] = contextvars.ContextVar(
-    "harness_model_stage", default="unlabelled")
+# E9 profiling label of a model call, passed explicitly: `staged(client, label)`
+# gives a view of `client` whose calls carry `label` down to the per-stage metrics
+# and the think-mode choice; a call made any other way lands in "unlabelled". The
+# label is bookkeeping only: it never reaches the prompt, the payload, or any verdict.
+UNLABELLED = "unlabelled"
 
 
-@contextlib.contextmanager
-def model_stage(label: str):
-    """Attribute every OllamaClient call made inside the block to `label`."""
-    token = _MODEL_STAGE.set(str(label or "unlabelled"))
-    try:
-        yield
-    finally:
-        _MODEL_STAGE.reset(token)
+class _StagedClient:
+    """`client` with its chat_json/chat_json_metered calls attributed to `label` and
+    governed by `breaker` (a run's own, see on_run; None: the shared one); every
+    other attribute is the client's own (counters stay on the client)."""
+
+    def __init__(self, client: "OllamaClient", label: str, breaker=None):
+        self._staged_client, self._staged_label = client, str(label or UNLABELLED)
+        self._staged_breaker = breaker
+
+    def __getattr__(self, name):
+        return getattr(self._staged_client, name)
+
+    def with_stage(self, label: str, breaker=None) -> "_StagedClient":
+        return _StagedClient(self._staged_client, label, breaker or self._staged_breaker)
+
+    async def chat_json(self, *args, **kwargs):
+        return await self._staged_client.chat_json(
+            *args, stage=self._staged_label, breaker=self._staged_breaker, **kwargs)
+
+    async def chat_json_metered(self, *args, **kwargs):
+        return await self._staged_client.chat_json_metered(
+            *args, stage=self._staged_label, breaker=self._staged_breaker, **kwargs)
+
+
+def staged(client, label: str, run=None):
+    """`client` with its calls attributed to the E9 stage `label` and governed by `run`'s
+    own breaker if it has one (on_run). A client whose class has no `with_stage` (a
+    test fake, a remote provider: no per-stage metrics) is returned unchanged."""
+    with_stage = getattr(type(client), "with_stage", None)
+    return on_run(with_stage(client, label), run) if with_stage is not None else client
+
+
+def on_run(client, run):
+    """`client` with its model calls governed by `run`'s own Ollama circuit breaker, unchanged when the run has none or the client cannot carry one."""
+    breaker = circuit_breaker.run_ollama_breaker(run)
+    if breaker is None or not isinstance(client, (_StagedClient, OllamaClient)):
+        return client
+    return client.with_stage(getattr(client, "_staged_label", UNLABELLED), breaker)
 
 
 # Per-stage counters; the ms fields are floats, the rest ints. The max field is a
@@ -73,7 +101,7 @@ _STAGE_MAX_FIELDS = ("max_prompt_tokens",)
 def is_cloud_model(model: str) -> bool:
     """True for an Ollama cloud model (`gemma4:31b-cloud`, `glm-4.6:cloud`). Those
     run off-host, ignore options.num_ctx and are not in /api/ps, so the context
-    guard and the preflight leave them alone. SEC-1: OllamaClient refuses them
+    guard and the preflight leave them alone. OllamaClient refuses them
     unless `ollama.allow_cloud_models` is true (see parse_allow_cloud_models)."""
     name = str(model or "").strip().lower()
     return name.endswith("-cloud") or name.endswith(":cloud")
@@ -92,14 +120,14 @@ def parse_allow_cloud_models(value) -> bool:
 
 
 def cloud_refusal_reason(models) -> str:
-    """The operator-facing reason a cloud model was refused (SEC-1)."""
+    """The operator-facing reason a cloud model was refused."""
     names = ", ".join(sorted({str(m) for m in models if m}))
     return (f"cloud model(s) {names} refused: a -cloud/:cloud model runs off-host, so "
             "exchange content would leave this machine. Use a local model, or set "
             "ollama.allow_cloud_models: true in harness/config.local.yaml to accept that egress.")
 
 
-class OllamaClient:
+class OllamaClient(_ContextWindowGuard):
     """
     Minimal wrapper around Ollama's /api/chat endpoint.
     Docs: https://github.com/ollama/ollama/blob/main/docs/api.md
@@ -120,10 +148,10 @@ class OllamaClient:
         # byte-identical to the one sent before these keys existed.
         self.api, self.max_output_tokens, self.reasoning_effort = parse_backend_settings(
             api, max_output_tokens, reasoning_effort, think)
-        # SEC-1: `ollama.allow_cloud_models` (default false). Every model call
+        # `ollama.allow_cloud_models` (default false). Every model call
         # goes through _chat, which refuses a cloud-suffixed model before any
         # request unless this is true, whichever slot (coordinator, routing,
-        # agent override, critique, writeups) or live /settings toggle chose it.
+        # agent override, writeups) or live /settings toggle chose it.
         self.allow_cloud_models = parse_allow_cloud_models(allow_cloud_models)
         self.model_cloud_refused_count = 0
         self._cloud_refusal_warned: set[str] = set()
@@ -141,7 +169,7 @@ class OllamaClient:
         # Optional run-level Ollama seed (options.seed), a reproducibility control
         # for the decisive run -- NOT a guarantee of identical output across
         # hardware or Ollama/model versions. Because every model call in the
-        # harness (agents, coordinator, critique, allocation) goes through one
+        # harness (agents, coordinator, allocation) goes through one
         # OllamaClient, setting it here is the single, un-forgettable choke point
         # that seeds EVERY call; a per-call `seed=` on chat_json/_metered still
         # overrides it when a specific call wants a different seed. Gated on
@@ -165,7 +193,7 @@ class OllamaClient:
         # Pure instrumentation (added for the P2-2 ablation cost axis): count
         # model calls and accumulate the real prompt/completion token usage this
         # client already reads off each response for logging. Every model call in
-        # the harness (agents, coordinator, critique) goes through one
+        # the harness (agents, coordinator) goes through one
         # OllamaClient, so these totals capture a whole run's model cost without
         # Run-owned accounting lives in the caller's EffortBudget. These client
         # lifetime counters are diagnostics; token sums are known lower bounds
@@ -212,7 +240,7 @@ class OllamaClient:
         self._context_probed_at: dict[str, float] = {}
         self._max_prompt_tokens: dict[str, int] = {}
         self._context_warned: set[tuple[str, str]] = set()
-        # TOK-4: each model's trained maximum context from POST /api/show
+        # Each model's trained maximum context from POST /api/show
         # (0 = the server answered without one, never asked again).
         self._show_windows: dict[str, int] = {}
 
@@ -263,9 +291,12 @@ class OllamaClient:
         # Initialize audit logger
         self.audit_logger = audit_logger.get_audit_logger()
 
-    def _stage_row(self) -> dict:
-        """The counters for the active model_stage label, created on first use."""
-        label = _MODEL_STAGE.get()
+    def with_stage(self, label: str, breaker=None) -> _StagedClient:
+        """This client with its calls attributed to the E9 stage `label` (see staged)."""
+        return _StagedClient(self, label, breaker)
+
+    def _stage_row(self, label: str = UNLABELLED) -> dict:
+        """The counters for the stage `label`, created on first use."""
         row = self.stage_metrics.get(label)
         if row is None:
             row = self.stage_metrics[label] = {
@@ -312,12 +343,6 @@ class OllamaClient:
                 "context": {"truncated": dict(self.model_context_truncated_by_kind),
                             "windows": self._context_window_rows()}}
 
-    def _context_window_rows(self) -> list[dict]:
-        if self.num_ctx:
-            return [{"model": "*", "context_length": self.num_ctx, "source": "num_ctx"}]
-        return [{"model": key, "context_length": length, "source": self._window_source()}
-                for key, length in sorted(self._context_windows.items()) if length]
-
     async def _probe_context_windows(self) -> None:
         """One GET /api/ps: cache the context window of every model it lists.
         Best-effort and short-timeout; a failed lookup leaves the cache as it was
@@ -331,7 +356,7 @@ class OllamaClient:
                 resp = await client.get(f"{self.base_url}/api/ps")
             resp.raise_for_status()
             data = resp.json()
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             log.debug("context window lookup (GET /api/ps) failed: %s", e)
             return
         rows = data.get("models") if isinstance(data, dict) else None
@@ -353,7 +378,7 @@ class OllamaClient:
                 resp = await client.get(f"{self.base_url}/props")
             resp.raise_for_status()
             data = resp.json()
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             log.debug("context window lookup (GET /props) failed: %s", e)
             return
         settings = data.get("default_generation_settings") if isinstance(data, dict) else None
@@ -369,7 +394,7 @@ class OllamaClient:
                 resp = await client.post(f"{self.base_url}/api/show", json={"model": model})
             resp.raise_for_status()
             data = resp.json()
-        except Exception as e:
+        except Exception as e:  # boundary: logged at debug
             log.debug("context window lookup (POST /api/show) failed: %s", e)
             return
         info = data.get("model_info") if isinstance(data, dict) else None
@@ -381,230 +406,15 @@ class OllamaClient:
                            and k.endswith(".context_length") and type(v) is int and v > 0), 0)
         self._show_windows[_model_key(model)] = length
 
-    async def _cached_lookup(self, key: str, cache: dict, probe, probe_key: str | None = None
-                             ) -> int | None:
-        """cache[key], looked up when absent at most once per
-        _CONTEXT_PROBE_RETRY_SECONDS (0 cached = the server reports none)."""
-        if key not in cache:
-            probe_key = probe_key or key
-            probed_at = self._context_probed_at.get(probe_key)
-            if probed_at is None or time.monotonic() - probed_at >= _CONTEXT_PROBE_RETRY_SECONDS:
-                self._context_probed_at[probe_key] = time.monotonic()
-                await probe()
-        return cache.get(key) or None
-
-    async def discovered_context_window(self, model: str) -> dict:
-        """TOK-4: the context window a prompt for `model` is budgeted against.
-
-        {"window", "source", "model_max"}:
-        - api "openai": llama-server's GET /props n_ctx, the per-slot window
-          ("props"); with ollama.num_ctx also set, the smaller of the two;
-        - else ollama.num_ctx when set ("num_ctx");
-        - a local Ollama model: the window GET /api/ps reports it loaded with
-          ("api_ps"). Not loaded, window is None: it loads at the server's
-          default context, which no endpoint reports. model_max is then its
-          trained maximum from POST /api/show, an upper bound;
-        - a cloud model: POST /api/show's context_length ("api_show").
-
-        Each lookup is cached per model on this client (one client, one
-        endpoint); a failed one is retried at most once per
-        _CONTEXT_PROBE_RETRY_SECONDS. Never raises."""
-        try:
-            if self.api == API_OPENAI:
-                props = await self._cached_lookup(_OPENAI_SERVER_KEY, self._context_windows,
-                                                  self._probe_openai_window)
-                if self.num_ctx and (not props or self.num_ctx <= props):
-                    return {"window": self.num_ctx, "source": "num_ctx", "model_max": None}
-                return {"window": props, "source": "props" if props else None, "model_max": None}
-            if self.num_ctx:
-                return {"window": self.num_ctx, "source": "num_ctx", "model_max": None}
-            key = _model_key(model)
-
-            async def show():
-                return await self._cached_lookup(key, self._show_windows,
-                                                 lambda: self._probe_show_window(model),
-                                                 probe_key=f"show:{key}")
-            if is_cloud_model(model):
-                length = await show()
-                return {"window": length, "source": "api_show" if length else None,
-                        "model_max": length}
-            window = await self._cached_lookup(key, self._context_windows,
-                                               self._probe_context_windows)
-            if window:
-                return {"window": window, "source": "api_ps", "model_max": None}
-            return {"window": None, "source": None, "model_max": await show()}
-        except Exception as e:  # discovery is advisory: the budget falls back
-            log.debug("context window discovery failed: %s", type(e).__name__)
-            return {"window": None, "source": None, "model_max": None}
-
-    def _window_key(self, model: str) -> str:
-        return _OPENAI_SERVER_KEY if self.api == API_OPENAI else _model_key(model)
-
-    def _window_source(self) -> str:
-        return "props" if self.api == API_OPENAI else "api_ps"
-
-    async def _context_window(self, model: str, prompt_tokens=None) -> tuple[int | None, str | None]:
-        """(window, source) a call to `model` runs in: the configured num_ctx, else
-        the window /api/ps reports the model loaded with ("api_ps"). (None, None)
-        for a cloud model and when the window is not known. A cached window is
-        looked up again when a prompt larger than it came back (the model was
-        reloaded), at most once per _CONTEXT_PROBE_RETRY_SECONDS."""
-        if is_cloud_model(model):
-            return None, None
-        if self.num_ctx:
-            return self.num_ctx, "num_ctx"
-        key = self._window_key(model)
-        source = self._window_source()
-        cached = self._context_windows.get(key)
-        if cached == 0:
-            return None, None
-        if cached and not (isinstance(prompt_tokens, int) and prompt_tokens > cached):
-            return cached, source
-        probed_at = self._context_probed_at.get(key)
-        if probed_at is None or time.monotonic() - probed_at >= _CONTEXT_PROBE_RETRY_SECONDS:
-            self._context_probed_at[key] = time.monotonic()
-            await self._probe_context_windows()
-            cached = self._context_windows.get(key)
-        return (cached, source) if cached else (None, None)
-
-    async def _check_context(self, model, payload, prompt_tokens, completion_tokens,
-                             done_reason, measurement) -> None:
-        """Raise OllamaContextTruncatedError when this call did not fit the model's
-        context window (see context_overflow), or a local model's reply stopped
-        for length while under ollama.max_output_tokens (so only the window can
-        have stopped it); count and report it first. A reply that reached the
-        configured output cap raises OllamaOutputCappedError instead. A call too small to fill any
-        plausible window, and any cloud-model call, costs no lookup."""
-        if is_cloud_model(model):
-            return
-        # The call's own cap: a capped reply's retry asks for more than the setting.
-        cap = _payload_cap(payload) or self.max_output_tokens
-        if (done_reason == "length" and cap
-                and isinstance(completion_tokens, int)
-                and completion_tokens >= cap):
-            self.model_output_capped_count += 1
-            measurement["outcome"] = "output_capped"
-            err = OllamaOutputCappedError(
-                f"Model '{model}': the reply reached its output cap "
-                f"({cap} tokens) before it finished; reply discarded")
-            self.audit_logger.log_llm_error(model=model, error=err)
-            log.warning("%s", err)
-            raise err
-        window = source = kind = None
-        prompt_chars = sum(len(m.get("content") or "") for m in payload.get("messages") or []
-                           if isinstance(m, dict))
-        if isinstance(prompt_tokens, int) and (
-                self.num_ctx or prompt_tokens + (completion_tokens or 0)
-                >= _MIN_PLAUSIBLE_WINDOW // 2 - _WINDOW_SLACK_TOKENS):
-            window, source = await self._context_window(model, prompt_tokens)
-            # An OpenAI-compatible server refuses an oversized prompt (HTTP 400,
-            # see _send_once) instead of cutting it, so the characters-per-token
-            # test for a silent cut does not apply: 0 characters disables it.
-            kind = context_overflow(prompt_tokens, completion_tokens,
-                                    0 if self.api == API_OPENAI else prompt_chars, window)
-        stopped_for_length = kind is None and done_reason == "length"
-        if stopped_for_length:
-            kind = "reply"
-        if kind is None:
-            return
-        self.model_context_truncated_count += 1
-        self.model_context_truncated_by_kind[kind] += 1
-        self._stage_row()["context_truncated"] += 1
-        measurement["outcome"] = "context_truncated"
-        measurement["context_truncated"] = kind
-        larger = recommended_num_ctx(max(window or 0, ESTIMATED_LARGEST_PROMPT_TOKENS))
-        advice = (f"start the server with -c {larger} (per slot) and set ollama.num_ctx: {larger}"
-                  if self.api == API_OPENAI else
-                  f"set ollama.num_ctx: {larger} in harness/config.local.yaml or use a cloud model")
-        if kind == "prompt":
-            what = (f"Ollama cut the {prompt_chars}-character prompt to {prompt_tokens} tokens "
-                    f"to fit the {window}-token context window ({source})")
-        elif not stopped_for_length:
-            what = (f"prompt and reply filled the {window}-token context window ({source}): "
-                    f"{prompt_tokens}+{completion_tokens} tokens")
-        else:
-            # Ollama reported the stop, but the counts do not show a full window
-            # (unknown window, or one reported larger than the server used).
-            what = (f"the reply stopped at the context limit (done_reason length, "
-                    f"{prompt_tokens}+{completion_tokens} tokens"
-                    + (f", {window}-token window per {source})" if window else ")"))
-        err = OllamaContextTruncatedError(
-            f"Model '{model}': {what}; reply discarded. {advice}",
-            kind=kind, window=window, window_source=source)
-        self.audit_logger.log_llm_error(model=model, error=err)
-        first = (model, kind) not in self._context_warned
-        self._context_warned.add((model, kind))
-        log.log(logging.WARNING if first else logging.INFO, "%s", err)
-        if first:
-            _announce_warning(str(err), model=model, context_truncated=kind, window=window)
-        raise err
-
-    async def context_preflight(self, models) -> dict:
-        """Engagement-start check that each local model's context window holds the
-        harness's largest prompt: the largest this client has measured, or the
-        r3 estimate when it has measured none larger. Logs a WARNING per model
-        whose window is smaller. Reads only GET /api/ps; never loads a model or
-        changes num_ctx. A model that is not loaded yet is "unknown": the
-        per-call guard still checks every call it makes.
-
-        Returns {num_ctx, largest_prompt: {tokens, source}, models: [{model,
-        status (ok | too_small | unknown | cloud), context_length, source}],
-        warnings: [str]}."""
-        measured = max(self._max_prompt_tokens.values(), default=0)
-        largest = max(measured, ESTIMATED_LARGEST_PROMPT_TOKENS)
-        largest_source = "measured" if measured >= ESTIMATED_LARGEST_PROMPT_TOKENS else "estimated"
-        names = sorted({str(m).strip() for m in models or () if m and str(m).strip()})
-        if not self.num_ctx and any(not is_cloud_model(m) for m in names):
-            await self._probe_context_windows()
-        rows, warnings = [], []
-        for name in names:
-            if is_cloud_model(name):
-                rows.append({"model": name, "status": "cloud", "context_length": None, "source": None})
-                continue
-            if self.num_ctx:
-                window, source = self.num_ctx, "num_ctx"
-            else:
-                window = self._context_windows.get(self._window_key(name)) or None
-                source = self._window_source() if window else None
-            status = "unknown" if window is None else ("too_small" if window < largest else "ok")
-            rows.append({"model": name, "status": status, "context_length": window, "source": source})
-            if status == "unknown":
-                rows[-1]["note"] = ("not loaded at run start and ollama.num_ctx is unset: it loads "
-                                    "at the Ollama server's default context (4096 on 0.40.13 unless "
-                                    f"OLLAMA_CONTEXT_LENGTH is set), smaller than the {largest}-token "
-                                    "prompts this harness sends")
-            if status != "too_small":
-                continue
-            basis = ("measured on this server" if largest_source == "measured"
-                     else "estimated: the largest prompt of job 0574e29a0799")
-            where = (f"ollama.num_ctx is {window}" if source == "num_ctx" else
-                     f"model {name} is loaded with a {window}-token context window and "
-                     "ollama.num_ctx is unset")
-            warnings.append(
-                f"Context window too small: {where}, but harness prompts reach {largest} tokens "
-                f"({basis}). Ollama cuts a longer prompt to about half the window and still "
-                "answers it; on job 0574e29a0799 that cut 88 prompts. The guard now discards "
-                "those replies, so the calls fail instead. Set ollama.num_ctx: "
-                f"{recommended_num_ctx(largest)} in harness/config.local.yaml, or use a cloud model.")
-        for warning in warnings:
-            log.warning("%s", warning)
-            _announce_warning(warning)
-        if not warnings and any(r["status"] == "unknown" for r in rows):
-            log.info("context preflight: %s not loaded yet; each call is checked as it returns",
-                     ", ".join(r["model"] for r in rows if r["status"] == "unknown"))
-        return {"num_ctx": self.num_ctx,
-                "largest_prompt": {"tokens": largest, "source": largest_source},
-                "models": rows, "warnings": warnings}
-
-    def _think_for_call(self) -> bool:
-        """The `think` value for a call made now: on for every call, or only
-        inside a model_stage block whose label is listed."""
+    def _think_for_call(self, stage: str = UNLABELLED) -> bool:
+        """The `think` value for a call made now: on for every call, or only for a
+        call whose stage label is listed."""
         if self.think is True:
             return True
-        return bool(self.think) and _MODEL_STAGE.get() in self.think
+        return bool(self.think) and stage in self.think
 
-    def _refuse_cloud_model(self, model) -> None:
-        """SEC-1: raise OllamaCloudModelRefusedError, before anything is sent or
+    def _refuse_cloud_model(self, model, run_id: str = "") -> None:
+        """Raise OllamaCloudModelRefusedError, before anything is sent or
         counted as an attempt, for a cloud model this client may not use. The
         receipt marks the call as not attempted, so no tokens are settled."""
         if self.allow_cloud_models or not is_cloud_model(model):
@@ -619,16 +429,17 @@ class OllamaClient:
         log.log(logging.WARNING if first else logging.DEBUG, "%s", err)
         if first:
             self.audit_logger.log_security_event(
-                event_type="cloud_model_refused", message=str(err), severity="warning")
+                event_type="cloud_model_refused", message=str(err), severity="warning", run_id=run_id)
         raise err
 
-    async def _chat(self, model, system_prompt, user_prompt, temperature=0.1, seed=None):
+    async def _chat(self, model, system_prompt, user_prompt, temperature=0.1, seed=None,
+                    stage: str = UNLABELLED, breaker=None):
         """Keep consumption independent of successful JSON parsing."""
-        self._refuse_cloud_model(model)
+        self._refuse_cloud_model(model, getattr(breaker, "run_id", "") or "")
         started = time.monotonic()
         self.model_attempted_count += 1
-        stage = self._stage_row()
-        stage["calls"] += 1
+        row = self._stage_row(stage)
+        row["calls"] += 1
         measurement = {"prompt_tokens": None, "completion_tokens": None,
                        "attempted": True, "completed": False, "usable": False,
                        "queue_ms": None, "connection_ms": None,
@@ -637,8 +448,8 @@ class OllamaClient:
         # a call waiting for the one local slot counts as in flight.
         activity_owner = model_activity.ACTIVITY.begin()
         try:
-            parsed, raw = await self._chat_impl(model, system_prompt, user_prompt,
-                                               temperature, measurement, seed=seed)
+            parsed, raw = await self._chat_impl(model, system_prompt, user_prompt, temperature,
+                                               measurement, seed=seed, stage=stage, breaker=breaker)
             measurement["usable"] = True
             measurement["outcome"] = "ok"
             self.model_call_count += 1
@@ -647,17 +458,17 @@ class OllamaClient:
             if isinstance(exc, asyncio.CancelledError):
                 measurement["outcome"] = "cancelled"
                 self.model_cancelled_count += 1
-                stage["cancelled"] += 1
+                row["cancelled"] += 1
             else:
                 self.model_error_count += 1
-                stage["failed"] += 1
+                row["failed"] += 1
             # This receipt contains only counts/timing/state, never response text.
             setattr(exc, "inference_usage", measurement)
             raise
         finally:
             model_activity.ACTIVITY.end(activity_owner)
             measurement["wall_ms"] = (time.monotonic() - started) * 1000.0
-            stage["wall_ms"] += measurement["wall_ms"]
+            row["wall_ms"] += measurement["wall_ms"]
 
     async def _chat_impl(
         self,
@@ -667,6 +478,7 @@ class OllamaClient:
         temperature: float = 0.1,
         measurement: dict | None = None,
         seed: int | None = None,
+        stage: str = UNLABELLED, breaker=None,
     ) -> tuple[dict, dict]:
         """Shared implementation. Returns (parsed_json_body, raw_response_dict)
         so callers needing usage fields don't have to make a second call.
@@ -678,6 +490,8 @@ class OllamaClient:
         - Audit logging (tracks all LLM interactions)
         """
         from harness.security import sanitize_for_inference, safe_error_summary
+        # The run this call is made for (its breaker's, "" for the shared one): audit events name it.
+        run_id = getattr(breaker, "run_id", "") or ""
         system_prompt, user_prompt = sanitize_for_inference(system_prompt, user_prompt)
         # Validate prompts
         try:
@@ -688,6 +502,7 @@ class OllamaClient:
                 event_type="prompt_validation_failed",
                 message=f"Prompt validation failed: {safe_error_summary(e)}",
                 severity="error",
+                run_id=run_id,
             )
             raise OllamaError(f"Prompt validation failed: {safe_error_summary(e)}") from e
         
@@ -696,14 +511,16 @@ class OllamaClient:
             model=model,
             system_prompt=validated_system,
             user_prompt=validated_user,
+            run_id=run_id,
         )
         
         if self.api == API_OPENAI:
             payload = self._openai_payload(model, validated_system, validated_user, temperature,
                                            seed if seed is not None else self.seed)
             return await self._send_with_retries(f"{self.base_url}/v1/chat/completions", payload,
-                                                 model, measurement, validated_system, validated_user)
-        think = self._think_for_call()
+                                                 model, measurement, validated_system, validated_user,
+                                                 stage=stage, breaker=breaker)
+        think = self._think_for_call(stage)
         if think:
             self.model_think_call_count += 1
         payload = {
@@ -747,8 +564,8 @@ class OllamaClient:
             "think": think,
         }
         url = f"{self.base_url}/api/chat"
-        return await self._send_with_retries(url, payload, model, measurement,
-                                             validated_system, validated_user)
+        return await self._send_with_retries(url, payload, model, measurement, validated_system,
+                                             validated_user, stage=stage, breaker=breaker)
 
     def _openai_payload(self, model, system_prompt, user_prompt, temperature, seed) -> dict:
         """The /v1/chat/completions body. num_ctx is never sent (an OpenAI-compatible
@@ -774,15 +591,13 @@ class OllamaClient:
         return payload
 
     async def _send_with_retries(self, url, payload, model, measurement,
-                                 validated_system, validated_user) -> tuple[dict, dict]:
+                                 validated_system, validated_user,
+                                 stage: str = UNLABELLED, breaker=None) -> tuple[dict, dict]:
         """One logical call: breaker, rate limiter and bounded transient retry
         around _send_once, shared by both wire protocols."""
-        # Use circuit breaker and rate limiter. Resolved AT CALL TIME (not
-        # self.circuit_breaker, cached at __init__) via current_ollama_breaker
-        # (AR-2, LOOP half): when a RunContext has pushed a per-run breaker,
-        # this call is governed by THAT run's isolated breaker; otherwise it
-        # falls back to self.circuit_breaker -- the same process-wide shared
-        # singleton this always used, unchanged for every no-run caller.
+        # Use circuit breaker and rate limiter. `breaker` is the calling run's own
+        # (AR-2; staged(client, label, run=run)); without one, the shared singleton
+        # resolved at call time (not self.circuit_breaker, cached at __init__).
         #
         # E6 bounded transient retry: the retry loop lives INSIDE the breaker
         # context on purpose. The breaker sees one call and records one
@@ -791,7 +606,8 @@ class OllamaClient:
         # breaker failure. The rate limiter is re-entered per attempt so
         # retries still respect it, and is NOT held during the backoff sleep.
         queue_started = time.monotonic()
-        breaker = circuit_breaker.current_ollama_breaker("ollama")
+        breaker = breaker or circuit_breaker.ollama_breaker_for(None, "ollama")
+        run_id = getattr(breaker, "run_id", "") or ""
         retries_done = 0
         timeout_retries_done = 0
         capped_retried = False
@@ -804,7 +620,8 @@ class OllamaClient:
                         measurement["queue_ms"] = (
                             waited_ms if measurement["queue_ms"] is None
                             else measurement["queue_ms"] + waited_ms)
-                        parsed, data = await self._send_once(url, payload, model, measurement)
+                        parsed, data = await self._send_once(url, payload, model, measurement, stage=stage,
+                                                             run_id=run_id)
                 except rate_limiter.RateLimitWaitExceeded as exc:
                     # The pacer's bound (ollama.rate_limit.max_wait_seconds): the
                     # wait still counts as queue time; nothing was sent.
@@ -832,6 +649,7 @@ class OllamaClient:
                         model=model,
                         system_prompt=validated_system,
                         user_prompt=validated_user,
+                        run_id=run_id,
                     )
                     continue
                 except OllamaTransientError as exc:
@@ -857,12 +675,13 @@ class OllamaClient:
                     await _backoff_sleep(delay)
                     # Counted only once the resend is really about to happen.
                     self.model_retry_count += 1
-                    self._stage_row()["retried"] += 1
+                    self._stage_row(stage)["retried"] += 1
                     # Each resend is its own audited attempt.
                     self.audit_logger.log_llm_prompt(
                         model=model,
                         system_prompt=validated_system,
                         user_prompt=validated_user,
+                        run_id=run_id,
                     )
                     continue
                 if retries_done:
@@ -892,19 +711,24 @@ class OllamaClient:
         bound, and the calling task has not been cancelled."""
         return retries_done < self.transient_retries and not _cancellation_requested()
 
-    async def _send_once(self, url: str, payload: dict, model: str, measurement: dict) -> tuple[dict, dict]:
+    async def _send_once(self, url: str, payload: dict, model: str, measurement: dict,
+                         stage: str = UNLABELLED, run_id: str = "") -> tuple[dict, dict]:
         """One HTTP attempt against /api/chat. Transient faults (see
         _is_transient_status and the transport errors below) raise
         OllamaTransientError so the caller's retry loop can recognise them;
         everything else raises exactly what it always did and is never retried."""
         from harness.security import safe_error_summary
         try:
-            async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-                resp = await client.post(url, json=payload)
+            # A cancel anyio swallowed during the call (harness/cancel_guard.py) is
+            # raised here, not lost or retried as a transport fault.
+            with cancel_guard.keep_cancel():
+                async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
+                    resp = await client.post(url, json=payload)
         except httpx.ConnectError as e:
             self.audit_logger.log_llm_error(
                 model=model,
                 error=OllamaError(safe_error_summary(e)),
+                run_id=run_id,
             )
             raise OllamaTransientError(
                 "Could not reach configured Ollama service"
@@ -913,6 +737,7 @@ class OllamaClient:
             self.audit_logger.log_llm_error(
                 model=model,
                 error=e,
+                run_id=run_id,
             )
             raise OllamaTransientError(f"Ollama request timed out after {self.timeout_seconds}s",
                                        timeout=True) from e
@@ -920,30 +745,33 @@ class OllamaClient:
             self.audit_logger.log_llm_error(
                 model=model,
                 error=OllamaError(safe_error_summary(e)),
+                run_id=run_id,
             )
             raise OllamaTransientError("Ollama closed the connection unexpectedly") from e
         except _DROPPED_CONNECTION_ERRORS as e:
             self.audit_logger.log_llm_error(
                 model=model,
                 error=OllamaError(safe_error_summary(e)),
+                run_id=run_id,
             )
             raise OllamaTransientError("Ollama connection dropped mid-request") from e
 
         if resp.status_code != 200:
             if self.api == API_OPENAI and resp.status_code == 400 and _openai_context_error(resp):
-                self._raise_openai_prompt_too_large(model, measurement)
+                self._raise_openai_prompt_too_large(model, measurement, stage, run_id)
             if resp.status_code == 429:
                 retry_after = _retry_after_seconds(resp.headers.get("retry-after"))
                 err = OllamaRateLimitedError(
                     "Ollama returned HTTP 429 (rate limited"
                     + (f", Retry-After {retry_after:.0f}s)" if retry_after is not None else ")"),
                     retry_after=retry_after)
-                self.audit_logger.log_llm_error(model=model, error=err)
+                self.audit_logger.log_llm_error(model=model, error=err, run_id=run_id)
                 raise err
             if _is_transient_status(resp.status_code):
                 self.audit_logger.log_llm_error(
                     model=model,
                     error=OllamaError(f"Ollama returned HTTP {resp.status_code}"),
+                    run_id=run_id,
                 )
                 raise OllamaTransientError(f"Ollama returned HTTP {resp.status_code}")
 
@@ -955,12 +783,13 @@ class OllamaClient:
                 err = OllamaModelNotFoundError(
                     f"Model '{model}' not found on this Ollama instance"
                 )
-                self.audit_logger.log_llm_error(model=model, error=err)
+                self.audit_logger.log_llm_error(model=model, error=err, run_id=run_id)
                 raise err
 
             self.audit_logger.log_llm_error(
                 model=model,
                 error=OllamaError(f"Ollama returned HTTP {resp.status_code}"),
+                run_id=run_id,
             )
             raise OllamaError(f"Ollama returned HTTP {resp.status_code}")
 
@@ -982,12 +811,12 @@ class OllamaClient:
         self.model_completed_count += 1
         self.model_prompt_tokens += prompt_tokens or 0
         self.model_completion_tokens += completion_tokens or 0
-        stage = self._stage_row()
-        stage["completed"] += 1
-        stage["prompt_tokens"] += prompt_tokens or 0
-        stage["completion_tokens"] += completion_tokens or 0
+        row = self._stage_row(stage)
+        row["completed"] += 1
+        row["prompt_tokens"] += prompt_tokens or 0
+        row["completion_tokens"] += completion_tokens or 0
         if prompt_tokens is not None:
-            stage["max_prompt_tokens"] = max(stage["max_prompt_tokens"], prompt_tokens)
+            row["max_prompt_tokens"] = max(row["max_prompt_tokens"], prompt_tokens)
             model_key = _model_key(model)
             self._max_prompt_tokens[model_key] = max(self._max_prompt_tokens.get(model_key, 0),
                                                      prompt_tokens)
@@ -995,7 +824,7 @@ class OllamaClient:
                            ("load_ms", "load_duration")):
             nanos = data.get(key)
             if type(nanos) in (int, float) and nanos >= 0:
-                stage[field] += nanos / 1_000_000.0
+                row[field] += nanos / 1_000_000.0
         if prompt_tokens is None or completion_tokens is None:
             self.model_unknown_usage_count += 1
         self.rate_limiter.record_usage(prompt_tokens, completion_tokens)
@@ -1019,11 +848,11 @@ class OllamaClient:
         # Before the empty-body check: a reply that ran out of window often comes
         # back empty, and that is a context fault, not an Ollama one.
         await self._check_context(model, payload, prompt_tokens, completion_tokens,
-                                  data.get("done_reason"), measurement)
+                                  data.get("done_reason"), measurement, stage, run_id)
         content = data.get("message", {}).get("content", "")
         if not content:
             err = OllamaEmptyResponseError("Ollama returned an empty message body")
-            self.audit_logger.log_llm_error(model=model, error=err)
+            self.audit_logger.log_llm_error(model=model, error=err, run_id=run_id)
             raise err
 
         try:
@@ -1035,6 +864,7 @@ class OllamaClient:
             self.audit_logger.log_llm_response(
                 model=model, response=content,
                 prompt_tokens=prompt_tokens, completion_tokens=completion_tokens,
+                run_id=run_id,
             )
 
             return parsed, data
@@ -1042,18 +872,20 @@ class OllamaClient:
             self.audit_logger.log_llm_error(
                 model=model,
                 error=OllamaError(safe_error_summary(e)),
+                run_id=run_id,
             )
             raise OllamaInvalidJSONError(
                 f"Model '{model}' did not return valid JSON. "
                 "Response content omitted."
             ) from e
 
-    def _raise_openai_prompt_too_large(self, model, measurement):
+    def _raise_openai_prompt_too_large(self, model, measurement, stage: str = UNLABELLED,
+                                       run_id: str = ""):
         """llama-server refused the prompt as larger than its window: a context
         fault (counted and raised as one, kept out of the breaker), not an outage."""
         self.model_context_truncated_count += 1
         self.model_context_truncated_by_kind["prompt"] += 1
-        self._stage_row()["context_truncated"] += 1
+        self._stage_row(stage)["context_truncated"] += 1
         measurement["outcome"] = "context_truncated"
         measurement["context_truncated"] = "prompt"
         window = self.num_ctx or self._context_windows.get(_OPENAI_SERVER_KEY) or None
@@ -1063,7 +895,7 @@ class OllamaClient:
             "ollama.num_ctx to match",
             kind="prompt", window=window,
             window_source="num_ctx" if self.num_ctx else ("props" if window else None))
-        self.audit_logger.log_llm_error(model=model, error=err)
+        self.audit_logger.log_llm_error(model=model, error=err, run_id=run_id)
         log.warning("%s", err)
         raise err
 
@@ -1120,6 +952,7 @@ class OllamaClient:
         user_prompt: str,
         temperature: float = 0.1,
         seed: int | None = None,
+        stage: str = UNLABELLED, breaker=None,
     ) -> dict:
         """
         Calls the model and requires a JSON object back (Ollama's `format: json`
@@ -1128,9 +961,11 @@ class OllamaClient:
         result rather than pretending the call succeeded.
 
         `seed`, when supplied, is forwarded to Ollama's options.seed (a
-        reproducibility control; `seed=0` is honored, not dropped).
+        reproducibility control; `seed=0` is honored, not dropped). `stage` is the
+        E9 label the call is counted under, `breaker` the run's own (see staged()).
         """
-        parsed, _raw = await self._chat(model, system_prompt, user_prompt, temperature, seed=seed)
+        parsed, _raw = await self._chat(model, system_prompt, user_prompt, temperature, seed=seed,
+                                      stage=stage, breaker=breaker)
         return parsed
 
     async def chat_json_metered(
@@ -1140,6 +975,7 @@ class OllamaClient:
         user_prompt: str,
         temperature: float = 0.1,
         seed: int | None = None,
+        stage: str = UNLABELLED, breaker=None,
     ) -> OllamaResult:
         """
         Same as chat_json, but also returns real token usage
@@ -1152,7 +988,8 @@ class OllamaClient:
 
         `seed`, when supplied, is forwarded to Ollama's options.seed.
         """
-        parsed, raw = await self._chat(model, system_prompt, user_prompt, temperature, seed=seed)
+        parsed, raw = await self._chat(model, system_prompt, user_prompt, temperature, seed=seed,
+                                      stage=stage, breaker=breaker)
         measurement = raw["_inference_measurement"]
         return OllamaResult(data=parsed, prompt_tokens=measurement["prompt_tokens"],
                             completion_tokens=measurement["completion_tokens"], measurement=measurement)

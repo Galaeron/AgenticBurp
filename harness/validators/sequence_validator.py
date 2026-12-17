@@ -42,7 +42,8 @@ import httpx
 from harness import global_throttle
 from harness.control_outcome import CONTROL_HELD
 from harness.models import Finding, HttpExchange, request_body_is_placeholder
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
+from .routing import LabelRule
 from .base import Validator, ValidationResult
 from harness.validators.sqlmap import _looks_like_json, _content_type_of
 
@@ -126,6 +127,9 @@ def _present_privileged(obj, field, priv) -> bool:
 
 class SequenceValidator(Validator):
     name = "sequence"
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("mass", "assignment", "privilege"),
+                                  exact=frozenset({"api_security", "api security"}))
     finding_classes = {"mass_assignment", "mass assignment", "privilege_escalation",
                        "privilege escalation", "api_security", "api security",
                        "broken_access_control"}
@@ -184,11 +188,11 @@ class SequenceValidator(Validator):
         # EFF-1: control_outcome stays "" (unknown) unless the caller observed the
         # defence hold against a reference read (see validate_from_read).
         return ValidationResult(self.name, "not_confirmed", "mass_assignment",
-                                confidence=0.0, confirmed=False, summary=why,
+                                confidence=0.0, summary=why,
                                 control_outcome=control_outcome)
 
     async def _get_json(self, client, url, headers):
-        await global_throttle.acquire()
+        await global_throttle.acquire(self.run_context)
         resp = await client.request("GET", url, headers=headers or None)
         try:
             return resp.status_code, json.loads(resp.text or "")
@@ -239,7 +243,7 @@ class SequenceValidator(Validator):
         headers.setdefault("Content-Type",
                            "application/json" if kind == "json" else "application/x-www-form-urlencoded")
         try:
-            async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 # 1. baseline read
                 b_status, baseline = await self._get_json(client, exchange.url, headers)
@@ -276,7 +280,7 @@ class SequenceValidator(Validator):
                 # 2. mutate (A): inject all candidate privileged fields in ONE write,
                 #    encoded in the SAME format as the captured request (json or form).
                 try:
-                    await global_throttle.acquire()
+                    await global_throttle.acquire(self.run_context)
                     await client.request(method, exchange.url, headers=headers,
                                          content=self._encode(kind, {**base_body, **cands}))
                 except SafetyGateBlocked as e:
@@ -293,7 +297,7 @@ class SequenceValidator(Validator):
 
         if flipped:
             return ValidationResult(
-                self.name, "confirmed", "mass_assignment", confidence=0.9, confirmed=True,
+                self.name, "confirmed", "mass_assignment", confidence=0.9,
                 summary=f"Mass-assignment / privilege escalation confirmed: field(s) {flipped} "
                         f"became privileged after a write and PERSISTED across an independent re-read.",
                 evidence=f"Baseline GET showed {flipped} not privileged; after a {method} with those "
@@ -325,7 +329,7 @@ class SequenceValidator(Validator):
         return out
 
     async def _read(self, client, url, headers):
-        await global_throttle.acquire()
+        await global_throttle.acquire(self.run_context)
         resp = await client.request("GET", url, headers=headers or None)
         try:
             doc = json.loads(resp.text or "")
@@ -349,7 +353,7 @@ class SequenceValidator(Validator):
         path = normalize_path(url)
         if self.allowed_hosts and not scope_lock.host_in_scope(url, self.allowed_hosts):
             return self._skip(f"host {urlsplit(url).hostname!r} out of scope")
-        gate = get_default_gate()
+        gate = self.run_context.gate
         _, _, ceiling = gate.mutating_headroom(None, self.name)
         if ceiling < 2:
             return self._skip(f"a write built from the read and its restore need 2 mutating sends "
@@ -362,7 +366,7 @@ class SequenceValidator(Validator):
         wrote = after_doc = restored = check_doc = None
         attempted, failure, cancelled = False, "", False
         try:
-            async with GatedAsyncClient(gate, self.name, timeout=self.timeout,
+            async with GatedAsyncClient(gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 snap_resp, doc = await self._read(client, url, read_headers)
                 fields, why = body_from_read(doc) if doc is not None else (
@@ -386,16 +390,15 @@ class SequenceValidator(Validator):
 
                 async def restore():
                     nonlocal restored, check_doc
-                    from harness import run_handoff
-                    with run_handoff.restore_scope(f"sequence_restore:{path}"):
-                        await global_throttle.acquire()
-                        restored = await client.request(method, url, headers=headers,
-                                                        content=json.dumps(restore_body))
+                    await global_throttle.acquire(self.run_context)
+                    restored = await client.request(method, url, headers=headers,
+                                                    content=json.dumps(restore_body),
+                                                    restore_ref=f"sequence_restore:{path}")
                     _, check_doc = await self._read(client, url, read_headers)
 
                 try:
                     attempted = True
-                    await global_throttle.acquire()
+                    await global_throttle.acquire(self.run_context)
                     wrote = await client.request(method, url, headers=headers,
                                                  content=json.dumps(attack_body))
                     _, after_doc = await self._read(client, url, read_headers)
@@ -404,7 +407,7 @@ class SequenceValidator(Validator):
                     failure = f"write not authorized: {e.decision.reason}"
                 except asyncio.CancelledError:
                     cancelled = True
-                except Exception as e:
+                except Exception as e:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
                     failure = f"write raised {type(e).__name__}"
                 finally:
                     if attempted:
@@ -415,7 +418,7 @@ class SequenceValidator(Validator):
                             except asyncio.CancelledError:
                                 cancelled = True
                                 await task
-                        except Exception as e:
+                        except Exception as e:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
                             failure += f"; restore raised {type(e).__name__}"
         except httpx.HTTPError as e:
             if not attempted:
@@ -434,12 +437,11 @@ class SequenceValidator(Validator):
                     f"restore_succeeded={str(restore_ok).lower()}")
         try:
             from harness import run_handoff
-            from harness.run_context import current_run_context
             ids = [i for i in [artifact_id_of(wrote)] if i]
-            run_handoff.mark_restore(current_run_context(), ids, ok=restore_ok,
+            run_handoff.mark_restore(self.run_context, ids, ok=restore_ok,
                                      detail=f"sequence restore {'verified' if restore_ok else 'NOT verified'} "
                                             f"on {path}")
-        except Exception:
+        except Exception:  # boundary: handoff bookkeeping; never decides a result
             pass
         if not restore_ok:
             message = (f"RESTORE FAILED: sequence could not write {path} back to its snapshot and "
@@ -448,7 +450,7 @@ class SequenceValidator(Validator):
             if cancelled:
                 raise asyncio.CancelledError(message)
             return ValidationResult(self.name, "error", "mass_assignment", confidence=0.0,
-                                    confirmed=False, summary=message, evidence=evidence)
+                                    summary=message, evidence=evidence)
         if cancelled:
             raise asyncio.CancelledError
         if wrote is None:
@@ -458,7 +460,7 @@ class SequenceValidator(Validator):
                          if _is_priv(stored.get(f), v) and not _is_priv(original.get(f), v))
         if flipped and 200 <= wrote.status_code < 300:
             return ValidationResult(
-                self.name, "confirmed", "mass_assignment", confidence=0.9, confirmed=True,
+                self.name, "confirmed", "mass_assignment", confidence=0.9,
                 summary=f"Mass-assignment / privilege escalation confirmed: field(s) {flipped} of "
                         f"{path} became privileged after a {method} built from the object's own "
                         f"read, and persisted across an independent re-read. Snapshot restored "

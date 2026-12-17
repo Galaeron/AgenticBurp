@@ -1,4 +1,4 @@
-"""TOK-3: the iterative probe's prompt stops growing once the history window is full.
+"""The iterative probe's prompt stops growing once the history window is full.
 
 Caller-level: IterativeAgent.run is driven for 100 steps by a scripted model over
 a fake wire (`httpx.AsyncClient.request`). The prompt the model receives at each

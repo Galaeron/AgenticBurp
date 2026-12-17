@@ -5,7 +5,6 @@ import base64
 import unittest
 
 from harness import burp_sitemap
-from harness import engagement
 
 
 def _item_xml(method, path, request_raw, response_raw, *, host="target.test",
@@ -163,28 +162,6 @@ class ExchangeTests(unittest.TestCase):
         self.assertEqual(len(exs), 1)
         self.assertTrue(exs[0].request_body.lstrip().startswith("<?xml"))
         self.assertEqual(exs[0].request_headers.get("Content-Type"), "application/xml")
-
-
-class SeedStateTests(unittest.TestCase):
-    def test_seeds_surface_endpoints(self):
-        req1 = "GET /api/tickets/1 HTTP/1.1\r\nHost: target.test\r\n\r\n"
-        resp1 = "HTTP/1.1 200 OK\r\n\r\n{\"id\":1,\"body\":\"data\"}"
-        req2 = "GET /api/admin/users HTTP/1.1\r\nHost: target.test\r\n\r\n"
-        resp2 = "HTTP/1.1 200 OK\r\n\r\n[{\"u\":1}]"
-        exs = burp_sitemap.load_exchanges(
-            _doc(_item_xml("GET", "/api/tickets/1", req1, resp1),
-                 _item_xml("GET", "/api/admin/users", req2, resp2)),
-            allowed_hosts=["target.test"])
-        state = engagement.EngagementState(host="target.test")
-        n = burp_sitemap.seed_engagement_state(state, exs)
-        self.assertEqual(n, 2)
-        # object-scoped path collapsed to {id}
-        keys = set(state.endpoints.keys())
-        self.assertIn("GET /api/tickets/{id}", keys)
-        self.assertIn("GET /api/admin/users", keys)
-        ep = state.endpoints["GET /api/tickets/{id}"]
-        self.assertTrue(ep.object_scoped)
-        self.assertIn("imported:burp", ep.reachable_roles)
 
 
 if __name__ == "__main__":

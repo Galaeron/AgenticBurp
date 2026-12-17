@@ -11,7 +11,7 @@ from harness import telemetry
 
 log = logging.getLogger("harness.kev_check")
 
-# WL-11: telemetry counter label for the one outbound call this module makes
+# Telemetry counter label for the one outbound call this module makes
 # (the CISA feed download). Service name only; see telemetry.record_event.
 _SERVICE = "cisa_kev"
 EXTERNAL_LOOKUP_EVENT = f"external_lookup:{_SERVICE}"
@@ -70,7 +70,7 @@ class KevClient:
         self._cache: dict[str, dict] | None = None  # cve_id -> entry
         self._cache_loaded_at: float = 0.0
 
-    async def _ensure_loaded(self) -> str | None:
+    async def _ensure_loaded(self, *, run_id: str = "") -> str | None:
         """Returns an error string if loading failed, None on success."""
         if self._cache is not None and (time.time() - self._cache_loaded_at) < self.cache_ttl_hours * 3600:
             return None
@@ -90,7 +90,7 @@ class KevClient:
                 return "privacy.external_lookups is false and no local KEV file is configured"
             try:
                 async with httpx.AsyncClient(timeout=self.timeout_seconds) as client:
-                    telemetry.record_event(EXTERNAL_LOOKUP_EVENT)
+                    telemetry.record_event(EXTERNAL_LOOKUP_EVENT, run_id=run_id)
                     resp = await client.get(_KEV_URL)
                 if resp.status_code != 200:
                     return (f"CISA KEV feed returned HTTP {resp.status_code} "
@@ -113,18 +113,19 @@ class KevClient:
         except (AttributeError, TypeError, KeyError) as e:
             return f"CISA KEV feed had an unexpected shape (schema may have changed): {e}"
 
-    async def check(self, cve_id: str | None) -> KevResult:
+    async def check(self, cve_id: str | None, *, run_id: str = "") -> KevResult:
+        """A feed download this check makes is counted in run `run_id`'s telemetry."""
         if not cve_id:
             return KevResult(cve_id="", status="error", detail="no CVE ID provided")
 
-        # Privacy gate (WL-11): with lookups off and no local feed file there is
+        # Privacy gate: with lookups off and no local feed file there is
         # nothing to check against -- say so instead of reporting "not_listed".
         if not self.external_lookups and self.local_file is None:
             return KevResult(
                 cve_id=cve_id, status=STATUS_SKIPPED_EXTERNAL_DISABLED,
                 detail="privacy.external_lookups is false; no KEV check was performed")
 
-        error = await self._ensure_loaded()
+        error = await self._ensure_loaded(run_id=run_id)
         if error is not None:
             return KevResult(cve_id=cve_id, status="error", detail=error)
 

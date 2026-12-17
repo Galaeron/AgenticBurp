@@ -40,7 +40,6 @@ CAPTURE = HttpExchange(
 def _config() -> dict:
     cfg = yaml.safe_load((_HARNESS / "config.yaml").read_text(encoding="utf-8")) or {}
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
-    cfg.setdefault("critique", {})["enabled"] = False
     cfg.setdefault("validators", {})["active_enabled"] = True
     cfg["validators"]["allow_mutating_replay"] = False
     cfg.setdefault("iterative_agent", {})["enabled"] = True
@@ -68,7 +67,7 @@ class ObjectiveCompletionWiringTest(unittest.TestCase):
 
         confirmed = ValidationResult(
             validator="ssti", status="confirmed" if validator_confirms else "not_confirmed",
-            finding_class="ssti", confidence=0.95, confirmed=validator_confirms,
+            finding_class="ssti", confidence=0.95,
             summary="arithmetic canary evaluated", evidence="8633 appeared between nonces",
         )
         completion_calls: list = []
@@ -141,7 +140,7 @@ class ObjectiveCompletionWiringTest(unittest.TestCase):
     def _run_with_patched_completion(self, task, fake):
         confirmed = ValidationResult(
             validator="ssti", status="confirmed", finding_class="ssti", confidence=0.95,
-            confirmed=True, summary="arithmetic canary evaluated")
+            summary="arithmetic canary evaluated")
 
         async def review(*args, **kwargs):
             return 0

@@ -13,6 +13,10 @@ from harness import identity_compare
 from harness import principals
 from harness.validators.cross_identity_validator import CrossIdentityValidator
 from harness.models import Finding, HttpExchange
+from harness.testing_fixtures.fake_run import enclosed_case, register_identities
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['h', 'localhost'])
 
 
 def _finding(cls="insecure_direct_object_reference"):
@@ -31,12 +35,20 @@ class _StubbedValidator(CrossIdentityValidator):
         super().__init__(**kw)
         self._responder = responder
 
-    async def _probe(self, url, headers):
+    async def _probe(self, url, headers, session_ref=None):
         status, body = self._responder(headers)
         return identity_compare.Probe(status, body)
 
+    async def validate(self, finding, exchange):
+        # The leg reads its identities from its run's sessions.
+        # Register the configured ones there as the engagement does
+        # (orchestrator_detect_steps: one session per identity, plus anonymous).
+        register_identities(self.run_context, exchange.url)
+        return await super().validate(finding, exchange)
 
-class CrossIdentityValidatorTest(unittest.TestCase):
+
+
+class CrossIdentityValidatorTest(_RunCase, unittest.TestCase):
     def setUp(self):
         identity_headers.clear()
 
@@ -51,7 +63,7 @@ class CrossIdentityValidatorTest(unittest.TestCase):
 
     def test_confirms_real_idor(self):
         # bob (another identity) reaches the owner's protected data; anon is denied;
-        # and the DECLARED owner is alice, so bob is not entitled to it (WL-04).
+        # and the DECLARED owner is alice, so bob is not entitled to it.
         identity_headers.set_identity("localhost", "bob", {"Authorization": "Bearer bob"})
         led = principals.OwnershipLedger()
         led.declare("http://localhost/api/tickets/1", owner="alice")
@@ -218,10 +230,10 @@ class CrossIdentityValidatorTest(unittest.TestCase):
     # --- R10: reject self-comparison; distinct same-role principals ---
 
     def test_rejects_self_comparison_but_tests_distinct_same_role_user(self):
-        """R10: the captured request was made by alice (role user). alice must be
+        """The captured request was made by alice (role user). alice must be
         EXCLUDED (self-comparison), but bob -- a DIFFERENT account with the SAME
         role -- is a distinct principal and IS tested, confirming the real IDOR
-        (with alice declared as the owner, WL-04)."""
+        (with alice declared as the owner)."""
         identity_headers.set_identity("localhost", "alice", {"Authorization": "Bearer alice"}, role="user")
         identity_headers.set_identity("localhost", "bob", {"Authorization": "Bearer bob"}, role="user")
         led = principals.OwnershipLedger()
@@ -244,8 +256,10 @@ class CrossIdentityValidatorTest(unittest.TestCase):
         r = asyncio.run(v.validate(_finding(), ex))
         self.assertEqual(r.status, "confirmed")
         self.assertIn("bob", r.summary)
-        # alice's own credential was NEVER replayed (self-comparison excluded)
-        self.assertNotIn("Bearer alice", probed)
+        # alice is never tested as an accessor (self-comparison excluded): in a
+        # run her credential is sent once, AFTER bob's crossing, as that crossing's
+        # baseline -- the source principal's own read replayed (Ticket 6 proof).
+        self.assertEqual(probed, [None, "Bearer bob", "Bearer alice"])
 
     def test_only_source_principal_configured_skips(self):
         """R10 NEGATIVE CONTROL: if the ONLY configured identity is the source
@@ -297,9 +311,9 @@ class CrossIdentityValidatorTest(unittest.TestCase):
         return asyncio.run(v.validate(_finding("broken_access_control"), ex))
 
     def test_confirms_bfla_when_nonadmin_sees_the_admin_data(self):
-        # R11: BFLA confirms only via a privileged-DATA oracle -- carol (non-admin)
+        # BFLA confirms only via a privileged-DATA oracle -- carol (non-admin)
         # gets the SAME response an admin (root) sees, while anon is denied -- AND
-        # (WL-04) a declaration says only root may reach the function, so carol is
+        # a declaration says only root may reach the function, so carol is
         # not entitled. The admin namespace alone is a path-name lead.
         led = principals.OwnershipLedger()
         led.declare("http://localhost/api/admin/users", shared_with={"root"})
@@ -310,7 +324,7 @@ class CrossIdentityValidatorTest(unittest.TestCase):
         self.assertIn("declared entitlement", r.evidence.lower())
 
     def test_bfla_without_declared_entitlement_is_a_supported_lead(self):
-        # WL-04: a management view shared with all staff matches the admin's
+        # A management view shared with all staff matches the admin's
         # response identically; without a declaration the match is a lead.
         r = self._bfla(None)
         self.assertEqual(r.status, "supported")
@@ -329,7 +343,7 @@ class CrossIdentityValidatorTest(unittest.TestCase):
         self.assertIn("entitled", r.summary.lower())
 
     def test_bfla_reached_without_admin_baseline_is_observation(self):
-        # R11: a non-admin reaching the admin namespace with NO admin baseline to
+        # A non-admin reaching the admin namespace with NO admin baseline to
         # compare is a LEAD, not a confirmed bypass (delegated access may be legit).
         identity_headers.set_identity("localhost", "carol", {"Authorization": "Bearer carol"}, role="user")
 

@@ -155,7 +155,7 @@ async def crawl(
     if robots_url != base_url.split("#", 1)[0]:
         queue.append((robots_url, 0, False))
 
-    # ARC-7: no raw client. Without a run the crawl sends through a standalone one
+    # No raw client. Without a run the crawl sends through a standalone one
     # (transport_for): scope, budget and the connect-time pin apply, every redirect hop
     # is scope-checked, and an empty scope admits no host.
     _tt, _owned = (None, None)
@@ -236,7 +236,7 @@ async def crawl(
                 elif "<" in body[:4096]:
                     result.client_routes.mine_html(body, final_url)
                     result.client_routes.mine_script(body)   # inline scripts
-            except Exception as exc:  # route mining never sinks the crawl
+            except Exception as exc:  # boundary: route mining never sinks the crawl
                 result.errors.append(f"{norm_url}: client route mining failed: {type(exc).__name__}")
             known_shapes = set(result.call_shapes)
             for shape in extract_call_shapes(body):

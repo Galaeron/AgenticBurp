@@ -38,7 +38,7 @@ public class HarnessClient {
         private String failureKind = "unspecified";
         private String refusalReason;
         public String getFailureKind() { return failureKind; }
-        /** ARC-12: the harness's refusal code for a dispatch or result it refused, or null. */
+        /** The harness's refusal code for a dispatch or result it refused, or null. */
         public String getRefusalReason() { return refusalReason; }
         private HarnessException(String kind, String message) { super(message); failureKind = kind; }
     }
@@ -58,7 +58,7 @@ public class HarnessClient {
     //
     // Default raised 600 -> 1800s: at the default max_parallel_agents=1,
     // individual qwen3:8b calls of 80-100s on a consumer GPU mean a single
-    // exchange that dispatches ~8 agents plus a critique pass can run well
+    // exchange that dispatches ~8 agents (or their family calls) can run well
     // past 600s and time the client out mid-run (findings lost, server work
     // wasted). 1800s (30 min) covers a realistic serial curated dispatch;
     // raise concurrency.max_parallel_agents on capable hardware to cut this
@@ -265,7 +265,7 @@ public class HarnessClient {
         }
     }
 
-    /** ARC-8: what the authenticated GET /health/details said after the most
+    /** What the authenticated GET /health/details said after the most
      * recent successful connectionCheck(): null when the model backend is
      * ready and nothing leaves the host, else a short note (backend degraded,
      * cloud model egress on or refused, readiness unavailable). */
@@ -274,7 +274,7 @@ public class HarnessClient {
     }
 
     /** Liveness alone does not prove permission to analyze or read results.
-     * GET /health is liveness only (ARC-8); once pairing is authenticated,
+     * GET /health is liveness only; once pairing is authenticated,
      * readiness is read from GET /health/details into getLastReadinessNote(). */
     public boolean connectionCheck() {
         lastReadinessNote = null;
@@ -341,7 +341,7 @@ public class HarnessClient {
         }
     }
 
-    /** GET /health/details (authenticated, ARC-8) returns {"agents": [...]}.
+    /** GET /health/details (authenticated) returns {"agents": [...]}.
      * Returns the live enabled agent names, or an empty list on any error
      * (including before pairing) -- so the "choose agents" menu can offer
      * exactly what this harness actually runs instead of a hardcoded list
@@ -376,7 +376,33 @@ public class HarnessClient {
     }
 
     /**
-     * ARC-12: the refusal codes the harness returns from the plan dispatch and
+     * POST /test-plans/{plan_id}/observations. Posts what this plane
+     * observed for a dispatched plan; the harness judges it, records the
+     * verdict under the dispatch nonce and returns it. Refusals are the same
+     * codes as for a result.
+     */
+    public com.harness.llm.model.AnalysisModels.ObservationVerdict submitObservation(
+            String planId, com.harness.llm.model.AnalysisModels.ObservationSubmission observation)
+            throws HarnessException {
+        if (planId == null || planId.isBlank()) throw failed("invalid_request", "No plan id for the observation.");
+        String path = "/test-plans/" + URLEncoder.encode(planId, StandardCharsets.UTF_8).replace("+", "%20") + "/observations";
+        HttpRequest req = newRequestBuilder(path, Duration.ofSeconds(timeoutSeconds))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(gson.toJson(observation)))
+                .build();
+        HttpResponse<String> resp = sendBounded(req);
+        requireAuthenticatedResponse(resp);
+        if (resp.statusCode() != 200) throw planeFailure(resp, "observation");
+        var verdict = gson.fromJson(responseObject(resp.body()),
+                com.harness.llm.model.AnalysisModels.ObservationVerdict.class);
+        if (verdict == null || verdict.status == null) {
+            throw failed("malformed", "Harness reply to the observation carried no verdict.");
+        }
+        return verdict;
+    }
+
+    /**
+     * The refusal codes the harness returns from the plan dispatch and
      * result routes, with what each means to the analyst. Only a listed code
      * is surfaced; any other body is withheld like every upstream detail.
      */
@@ -391,7 +417,9 @@ public class HarnessClient {
             java.util.Map.entry("binding_mismatch", "the source request does not match the plan"),
             java.util.Map.entry("executor_mismatch", "the executor does not match the plan's capability"),
             java.util.Map.entry("capability_cannot_confirm", "this capability may record evidence but not a confirmation"),
-            java.util.Map.entry("confirmed_status_invalid", "a confirmed result must have status confirmed"));
+            java.util.Map.entry("confirmed_status_invalid", "a confirmed result must have status confirmed"),
+            java.util.Map.entry("observation_mismatch", "the observation does not fit the plan's capability"),
+            java.util.Map.entry("observations_required", "the harness judges this capability from its observations"));
 
     /** The failure for a non-200 reply from a plane route: its refusal code when the body names a known one. */
     static HarnessException planeFailure(HttpResponse<String> resp, String what) {
@@ -421,7 +449,7 @@ public class HarnessClient {
         return refused;
     }
 
-    /** ARC-4: one dispatch of a plan to this plane -- its nonce and live policy. */
+    /** One dispatch of a plan to this plane -- its nonce and live policy. */
     public static final class PlaneDispatch {
         public final String nonce;
         public final com.harness.llm.logic.PlanePolicy policy;
@@ -434,7 +462,7 @@ public class HarnessClient {
     private static final java.util.regex.Pattern DISPATCH_NONCE = java.util.regex.Pattern.compile("[A-Za-z0-9_-]{16,128}");
 
     /**
-     * ARC-4: POST /test-plans/{plan_id}/dispatch before a plan runs. Returns the
+     * POST /test-plans/{plan_id}/dispatch before a plan runs. Returns the
      * single-use nonce the result must carry and the live policy to run it
      * under. Fails closed: a reply without a usable nonce is an error, a
      * missing or non-boolean policy flag reads as off, and a missing or
@@ -454,7 +482,7 @@ public class HarnessClient {
         if (resp.statusCode() != 200) {
             HarnessException failure = planeFailure(resp, "dispatch");
             if (resp.statusCode() == 404 && failure.getRefusalReason() == null) {
-                // No route at all: a harness from before the dispatch protocol (ARC-4).
+                // No route at all: a harness from before the dispatch protocol.
                 failure = failed("http_error", failure.getMessage()
                         + " The harness may predate plan dispatch; update it to match this extension.");
             }
@@ -764,7 +792,7 @@ public class HarnessClient {
     }
 
     /** POST /settings -- as above; `confirmUnlimited` is the explicit confirmation
-     * the harness requires (ARC-15) before a throttle of 0 removes a live throttle. */
+     * the harness requires before a throttle of 0 removes a live throttle. */
     public com.google.gson.JsonObject updateSettings(Double throttleRps, boolean confirmUnlimited,
                                                      java.util.Map<String, Object> retryBudget)
             throws HarnessException {
@@ -774,7 +802,7 @@ public class HarnessClient {
 
     /** The POST /settings body. A null throttle is left out (unchanged). A throttle
      * of 0 (unlimited) is sent only together with confirm_unlimited: without the
-     * confirmation it is left out, never sent bare (ARC-15). */
+     * confirmation it is left out, never sent bare. */
     public static java.util.Map<String, Object> settingsBody(Double throttleRps, boolean confirmUnlimited,
                                                              java.util.Map<String, Object> retryBudget) {
         java.util.Map<String, Object> body = new java.util.HashMap<>();

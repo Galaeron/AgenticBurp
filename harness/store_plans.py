@@ -10,7 +10,6 @@ call time (`_store.<name>`), so a patch or assignment on harness.store (`store._
 module defines functions and constants only.
 """
 from __future__ import annotations
-import sqlite3
 import time
 import hashlib
 import json
@@ -140,7 +139,7 @@ def get_lineage_attempts(category: str, source_exchange_hash: str) -> list[dict]
 #   run produced 10 genuine CORS confirmations (foreign Origin
 #   replayed, ACAO reflection + credentials checked in the real
 #   response) that this allowlist was silently discarding.
-# - reflection_context_validation (XSS): XssPayloadLogic.classify()
+# - reflection_context_validation (XSS): validators.reflection_context.classify()
 #   requires the exact random canary string to survive unescaped in
 #   a live replayed response -- a real proof of execution context.
 # - open_redirect_validation: requires an exact Location header
@@ -149,7 +148,7 @@ def get_lineage_attempts(category: str, source_exchange_hash: str) -> list[dict]
 #   materially matching response to the original authenticated
 #   request.
 # command_injection_validation deliberately NOT added: its
-# differential-timing design (CommandInjectionTimingLogic) is
+# differential-timing design (command_injection_validator.judge_sleep_timing) is
 # already calibrated to a lower confidence ceiling (0.75, vs 0.85+
 # elsewhere) specifically because timing evidence is inherently
 # noisier than content evidence -- left off pending a live
@@ -172,7 +171,7 @@ def capability_can_confirm(capability: str) -> bool:
     return capability in _store._CONFIRMATION_CAPABILITIES
 
 
-# ARC-12: the in-process writer's wording for each content refusal code (the
+# The in-process writer's wording for each content refusal code (the
 # Burp plane gets the code itself; see persist_plane_submission).
 _CONTENT_REFUSAL_MESSAGES = {
     "binding_mismatch": "binding_mismatch",
@@ -184,7 +183,7 @@ _CONTENT_REFUSAL_MESSAGES = {
 
 def _submission_content_refusal(row, submission: ValidationSubmission) -> str:
     """Why a submission's content does not fit its plan (row: source_exchange_hash,
-    status, capability, execution_plane), as a stable code (ARC-12), or "" when
+    status, capability, execution_plane), as a stable code, or "" when
     it fits."""
     if submission.source_exchange_hash != row[0]:
         return "binding_mismatch"
@@ -200,7 +199,11 @@ def _submission_content_refusal(row, submission: ValidationSubmission) -> str:
         return "executor_mismatch"
     if submission.confirmed and not _store.capability_can_confirm(row[2]):
         return "capability_cannot_confirm"
-    if submission.confirmed and submission.status != "confirmed":
+    # The flag must agree with the status, both ways -- a stored
+    # status "confirmed" with confirmed=0 read as confirmed in test_plans and as
+    # not confirmed in the coverage-by-category report.
+    from harness.evidence import status_confirms
+    if bool(submission.confirmed) != status_confirms(submission.status):
         return "confirmed_status_invalid"
     return ""
 
@@ -219,7 +222,7 @@ def persist_validation_submission(submission: ValidationSubmission) -> tuple[boo
         if row[1] not in _store._PLANE_DISPATCHABLE_STATUSES and conn.execute(
                 "SELECT 1 FROM plane_dispatches WHERE plan_id = ? AND consumed_at IS NOT NULL",
                 (submission.plan_id,)).fetchone():
-            # ARC-4: a verdict the Burp plane returned under a dispatch nonce is
+            # A verdict the Burp plane returned under a dispatch nonce is
             # immutable; no in-process writer replaces it.
             return False, "plan already has a plane result"
         # Any other status is stored as given: "observed" is a capability that
@@ -239,16 +242,22 @@ def persist_validation_submission(submission: ValidationSubmission) -> tuple[boo
         conn.close()
 
 
-# ARC-4: the plan statuses the Burp plane may still (re)run. Every other status
+# The plan statuses the Burp plane may still (re)run. Every other status
 # is a verdict, and a verdict is never overwritten: "error" means nothing was
 # decided (a failed send, a refused policy), so the plan may be dispatched again.
 _PLANE_DISPATCHABLE_STATUSES = frozenset({"proposed", "not_dispatchable", "error"})
 
-# ARC-12: every refusal code issue_plane_dispatch and persist_plane_submission
+# Every refusal code issue_plane_dispatch and persist_plane_submission
 # return. The server maps each to its own HTTP status.
 PLANE_REFUSAL_REASONS = frozenset({
     "unknown_plan", "wrong_execution_plane", "plan_terminal", "not_dispatched",
     "dispatch_nonce_required", "dispatch_nonce_mismatch", "duplicate_submission",
+    # POST /test-plans/{id}/observations carries no observation (or another
+    # capability's) for the plan; refused before the nonce is checked.
+    "observation_mismatch",
+    # Item 12 step 3: POST /validation-results carries a verdict for a capability
+    # Python judges from observations (plane_observations.accepts_verdict).
+    "observations_required",
     *_CONTENT_REFUSAL_MESSAGES,
 })
 
@@ -289,7 +298,7 @@ def issue_plane_dispatch(plan_id: str, source_exchange_hash: str,
 
 
 def persist_plane_submission(submission: ValidationSubmission) -> tuple[bool, str]:
-    """Record a Burp-plane result under its dispatch nonce (ARC-4).
+    """Record a Burp-plane result under its dispatch nonce.
 
     The submission must carry the nonce issue_plane_dispatch last issued for
     the plan, unconsumed, and the plan must hold no verdict. Accepting it
@@ -410,291 +419,6 @@ def plan_dispatch_notes(host: str) -> list[dict]:
         conn.close()
     return [{"plan_id": r[0], "capability": r[1], "finding_class": r[2], "status": r[3],
              "dispatch_note": r[4]} for r in rows]
-
-
-# ---------------------------------------------------------------------------
-# SC-12: durable WorkItem queue. Low-level, transactional persistence for the
-# work_items table (schema + invariants documented at _WORK_ITEM_SCHEMA). The
-# read-modify-write operations (lease / complete / fail / reclaim / budgeted
-# enqueue) each run inside one `BEGIN IMMEDIATE` transaction so a concurrent
-# peer can never observe a half-applied claim: SQLite serialises writers, so at
-# most one worker leases a given item. The higher-level API (WorkItem dataclass,
-# stable-identity computation, retry policy) lives in harness.work_queue; this
-# module is the SQL boundary only, exactly like the ledger functions (store_ledger).
-# ---------------------------------------------------------------------------
-
-# Column order shared by every SELECT below and by _work_item_row_to_dict.
-_WORK_ITEM_COLUMNS = (
-    "item_id, engagement_id, case_ref, capability, principal, priority, "
-    "depends_on_json, payload_json, budget_reservation, status, attempt, "
-    "max_attempts, lease_owner, lease_expiry, result_ref, last_error, "
-    "created_at, updated_at"
-)
-
-# Statuses that still hold their budget reservation. A `dead` item (retries
-# exhausted) releases its reservation back to the engagement; pending/leased/done
-# keep it (done work really did spend its budget).
-_WORK_ITEM_BUDGET_STATUSES = ("pending", "leased", "done")
-
-
-def _work_item_row_to_dict(row) -> dict:
-    return {
-        "item_id": row[0],
-        "engagement_id": row[1],
-        "case_ref": row[2],
-        "capability": row[3],
-        "principal": row[4],
-        "priority": row[5],
-        "depends_on": json.loads(row[6] or "[]"),
-        "payload": json.loads(row[7] or "{}"),
-        "budget_reservation": row[8],
-        "status": row[9],
-        "attempt": row[10],
-        "max_attempts": row[11],
-        "lease_owner": row[12],
-        "lease_expiry": row[13],
-        "result_ref": row[14],
-        "last_error": row[15],
-        "created_at": row[16],
-        "updated_at": row[17],
-    }
-
-
-def _begin_immediate() -> sqlite3.Connection:
-    """A connection in autocommit (isolation_level=None) with a write lock
-    already held, so the caller owns one explicit BEGIN IMMEDIATE .. COMMIT
-    transaction and pysqlite never injects an implicit one of its own."""
-    conn = _store._connect()
-    try:
-        conn.isolation_level = None
-        conn.execute("BEGIN IMMEDIATE")
-    except BaseException:
-        conn.close()
-        raise
-    return conn
-
-
-def enqueue_work_item(item: dict, *, budget_cap: "float | None" = None) -> str:
-    """Idempotently persist one WorkItem. Returns:
-      * 'duplicate'       -- item_id already present; no row written, no budget
-                             re-checked (re-proposing the same work is a no-op).
-      * 'budget_exceeded' -- budget_cap given and this item's reservation would
-                             push the engagement's held reservations over it; no
-                             row written.
-      * 'inserted'        -- a new pending row was written.
-    The existence check + budget sum + INSERT run in one transaction so two
-    workers racing to enqueue the same/overlapping work cannot both slip past a
-    shared cap."""
-    conn = _store._begin_immediate()
-    try:
-        exists = conn.execute("SELECT 1 FROM work_items WHERE item_id = ?",
-                              (item["item_id"],)).fetchone()
-        if exists:
-            conn.execute("COMMIT")
-            return "duplicate"
-        reservation = float(item.get("budget_reservation", 0) or 0)
-        if budget_cap is not None:
-            placeholders = ",".join("?" for _ in _store._WORK_ITEM_BUDGET_STATUSES)
-            reserved = conn.execute(
-                "SELECT COALESCE(SUM(budget_reservation), 0) FROM work_items "
-                f"WHERE engagement_id = ? AND status IN ({placeholders})",
-                (item["engagement_id"], *_store._WORK_ITEM_BUDGET_STATUSES)).fetchone()[0]
-            if float(reserved) + reservation > float(budget_cap) + 1e-9:
-                conn.execute("COMMIT")
-                return "budget_exceeded"
-        now = float(item.get("created_at", time.time()))
-        conn.execute(
-            "INSERT INTO work_items (item_id, engagement_id, case_ref, capability, "
-            "principal, priority, depends_on_json, payload_json, budget_reservation, "
-            "status, attempt, max_attempts, lease_owner, lease_expiry, result_ref, "
-            "last_error, created_at, updated_at) VALUES "
-            "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (item["item_id"], item["engagement_id"], item.get("case_ref", ""),
-             item.get("capability", ""), item.get("principal", ""),
-             int(item.get("priority", 0)),
-             json.dumps(list(item.get("depends_on", []) or [])),
-             json.dumps(item.get("payload", {}) or {}),
-             reservation, "pending", int(item.get("attempt", 0)),
-             int(item.get("max_attempts", 3)), "", 0.0, "", "",
-             now, now))
-        conn.execute("COMMIT")
-        return "inserted"
-    finally:
-        conn.close()
-
-
-def get_work_item(item_id: str) -> "dict | None":
-    conn = _store._connect()
-    try:
-        row = conn.execute(
-            f"SELECT {_store._WORK_ITEM_COLUMNS} FROM work_items WHERE item_id = ?",
-            (item_id,)).fetchone()
-    finally:
-        conn.close()
-    return _store._work_item_row_to_dict(row) if row else None
-
-
-def list_work_items(engagement_id: "str | None" = None, *,
-                    status: "str | None" = None) -> "list[dict]":
-    clauses, params = [], []
-    if engagement_id is not None:
-        clauses.append("engagement_id = ?")
-        params.append(engagement_id)
-    if status is not None:
-        clauses.append("status = ?")
-        params.append(status)
-    where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
-    conn = _store._connect()
-    try:
-        rows = conn.execute(
-            f"SELECT {_store._WORK_ITEM_COLUMNS} FROM work_items{where} "
-            "ORDER BY priority DESC, created_at ASC", params).fetchall()
-    finally:
-        conn.close()
-    return [_store._work_item_row_to_dict(r) for r in rows]
-
-
-def reclaim_expired_leases(*, now: "float | None" = None,
-                           engagement_id: "str | None" = None) -> int:
-    """Return every `leased` item whose lease has expired to `pending` (crash
-    recovery: a worker that died mid-lease releases its claim once the lease
-    lapses). attempt is NOT touched here -- it re-increments on the next lease,
-    so a crash costs at most one attempt. Returns the number reclaimed. Scoped
-    to one engagement when given, so recovery never crosses engagements."""
-    now = time.time() if now is None else float(now)
-    conn = _store._begin_immediate()
-    try:
-        if engagement_id is not None:
-            cur = conn.execute(
-                "UPDATE work_items SET status = 'pending', lease_owner = '', "
-                "lease_expiry = 0, updated_at = ? WHERE engagement_id = ? AND "
-                "status = 'leased' AND lease_expiry <= ?", (now, engagement_id, now))
-        else:
-            cur = conn.execute(
-                "UPDATE work_items SET status = 'pending', lease_owner = '', "
-                "lease_expiry = 0, updated_at = ? WHERE status = 'leased' AND "
-                "lease_expiry <= ?", (now, now))
-        reclaimed = cur.rowcount
-        conn.execute("COMMIT")
-        return reclaimed
-    finally:
-        conn.close()
-
-
-def lease_next_work_item(engagement_id: str, *, worker: str, now: "float | None" = None,
-                         lease_seconds: float = 300.0) -> "dict | None":
-    """Atomically claim the highest-priority runnable pending item for ONE
-    engagement and return it (or None). Runnable means every id in its
-    depends_on is `done`. Expired leases for this engagement are reclaimed first
-    (in the same transaction), so a crashed peer's work is picked up here.
-    attempt is incremented as the item moves to `leased` -- each dispatch is one
-    attempt. Only ever considers this engagement's rows, so no cross-engagement
-    lease is possible."""
-    now = time.time() if now is None else float(now)
-    conn = _store._begin_immediate()
-    try:
-        # Crash recovery: expired leases for this engagement rejoin the pool.
-        conn.execute(
-            "UPDATE work_items SET status = 'pending', lease_owner = '', "
-            "lease_expiry = 0, updated_at = ? WHERE engagement_id = ? AND "
-            "status = 'leased' AND lease_expiry <= ?", (now, engagement_id, now))
-        done_ids = {r[0] for r in conn.execute(
-            "SELECT item_id FROM work_items WHERE engagement_id = ? AND status = 'done'",
-            (engagement_id,)).fetchall()}
-        candidates = conn.execute(
-            f"SELECT {_store._WORK_ITEM_COLUMNS} FROM work_items WHERE engagement_id = ? "
-            "AND status = 'pending' ORDER BY priority DESC, created_at ASC",
-            (engagement_id,)).fetchall()
-        chosen = None
-        for row in candidates:
-            deps = json.loads(row[6] or "[]")
-            if all(d in done_ids for d in deps):
-                chosen = row
-                break
-        if chosen is None:
-            conn.execute("COMMIT")
-            return None
-        item_id, attempt = chosen[0], chosen[10]
-        conn.execute(
-            "UPDATE work_items SET status = 'leased', lease_owner = ?, "
-            "lease_expiry = ?, attempt = ?, updated_at = ? WHERE item_id = ?",
-            (worker, now + float(lease_seconds), attempt + 1, now, item_id))
-        leased = conn.execute(
-            f"SELECT {_store._WORK_ITEM_COLUMNS} FROM work_items WHERE item_id = ?",
-            (item_id,)).fetchone()
-        conn.execute("COMMIT")
-        return _store._work_item_row_to_dict(leased)
-    finally:
-        conn.close()
-
-
-def complete_work_item(item_id: str, *, result_ref: str = "",
-                       now: "float | None" = None) -> bool:
-    """Mark a `leased` item `done` with its result reference. Returns True only
-    on the leased -> done transition; False if the item is missing or not
-    currently leased (already done, or reclaimed back to pending under a stale
-    worker). A `done` item is terminal and is never leased again, so replay
-    cannot re-dispatch completed work -- this is the structural half of "no
-    duplicate external mutations"."""
-    now = time.time() if now is None else float(now)
-    conn = _store._begin_immediate()
-    try:
-        cur = conn.execute(
-            "UPDATE work_items SET status = 'done', result_ref = ?, lease_owner = '', "
-            "lease_expiry = 0, updated_at = ? WHERE item_id = ? AND status = 'leased'",
-            (result_ref, now, item_id))
-        changed = cur.rowcount == 1
-        conn.execute("COMMIT")
-        return changed
-    finally:
-        conn.close()
-
-
-def fail_work_item(item_id: str, *, error: str = "", now: "float | None" = None) -> str:
-    """Record a failed attempt on a `leased` item. If attempt < max_attempts the
-    item returns to `pending` for retry -- its item_id (proof identity) is
-    unchanged, so a retry never forks a new identity; otherwise it becomes
-    `dead`. Returns the resulting status, or 'missing' if the item is gone, or
-    the current status unchanged if it was not leased."""
-    now = time.time() if now is None else float(now)
-    conn = _store._begin_immediate()
-    try:
-        row = conn.execute(
-            "SELECT status, attempt, max_attempts FROM work_items WHERE item_id = ?",
-            (item_id,)).fetchone()
-        if row is None:
-            conn.execute("COMMIT")
-            return "missing"
-        status, attempt, max_attempts = row
-        if status != "leased":
-            conn.execute("COMMIT")
-            return status
-        new_status = "pending" if attempt < max_attempts else "dead"
-        conn.execute(
-            "UPDATE work_items SET status = ?, lease_owner = '', lease_expiry = 0, "
-            "last_error = ?, updated_at = ? WHERE item_id = ?",
-            (new_status, error, now, item_id))
-        conn.execute("COMMIT")
-        return new_status
-    finally:
-        conn.close()
-
-
-def engagement_budget_reserved(engagement_id: str) -> float:
-    """Sum of budget reservations an engagement is currently holding (pending +
-    leased + done; a `dead` item's reservation is released). Reservations are
-    per-engagement by construction, so one engagement's total is never affected
-    by another's -- the storage half of budget isolation."""
-    placeholders = ",".join("?" for _ in _store._WORK_ITEM_BUDGET_STATUSES)
-    conn = _store._connect()
-    try:
-        row = conn.execute(
-            "SELECT COALESCE(SUM(budget_reservation), 0) FROM work_items "
-            f"WHERE engagement_id = ? AND status IN ({placeholders})",
-            (engagement_id, *_store._WORK_ITEM_BUDGET_STATUSES)).fetchone()
-    finally:
-        conn.close()
-    return float(row[0])
 
 
 # The facade, bound last: the functions above read harness.store names through it at call

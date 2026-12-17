@@ -1,4 +1,4 @@
-"""WL-04: a cross-identity (BOLA/BFLA) confirmation requires declared ownership
+"""A cross-identity (BOLA/BFLA) confirmation requires declared ownership
 evidence; a resource legitimately shared with every authenticated user is never
 confirmed.
 
@@ -151,7 +151,6 @@ def _config() -> dict:
     with open(_HARNESS / "config.yaml") as f:
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
-    cfg.setdefault("critique", {})["enabled"] = False
     cfg.setdefault("validators", {})["active_enabled"] = True   # the leg sends (loopback only)
     for k in ("autonomous_discovery", "github_advisories", "kev_check", "package_registry_checks"):
         cfg.setdefault(k, {})["enabled"] = False
@@ -332,7 +331,7 @@ class OwnershipGateCallerTests(unittest.TestCase):
         """If missing ownership were read as 'not entitled', the shared resource
         would confirm -- so the shared-resource control above depends on the gate."""
         with patch.object(civ.CrossIdentityValidator, "_ownership_decision",
-                          lambda self, principal, url: principals.AuthzDecision.UNAUTHORIZED):
+                          lambda self, principal, url, method="GET": principals.AuthzDecision.UNAUTHORIZED):
             resp = self._analyze("/announcements/42")
         self.assertTrue(any(v.confirmed for v in self._xid(resp)),
                         "the gate bypass no longer confirms the shared resource; the "

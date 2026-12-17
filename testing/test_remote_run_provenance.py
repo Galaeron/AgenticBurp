@@ -12,7 +12,7 @@ from testing.remote_run_provenance import checked_provenance
 
 # A structurally healthy /analyze answer. These tests are about provenance
 # stamping and drift, so the analysis responses must be valid on their own: the
-# driver (R44) no longer treats an empty `{}` body as a valid analysis, and a
+# driver no longer treats an empty `{}` body as a valid analysis, and a
 # test whose only analysis response is `{}` could not tell drift from a bad payload.
 HEALTHY_ANALYSIS = {"degraded": False,
                     "agent_reports": [{"agent": "sqli", "findings": [], "raw_error": None}]}
@@ -28,7 +28,7 @@ class RemoteDriverTests(unittest.TestCase):
             "server": {"allowed_hosts": ["crapi.test"]},
             "validators": {"active_enabled": True, "allow_mutating_replay": True, "max_burst_size": 5},
             "ollama": {"seed": 0}, "coordinator": {"temperature": 0, "model": "m"},
-            "agent_defaults": {"temperature": 0}, "critique": {"temperature": 0},
+            "agent_defaults": {"temperature": 0},
         }
         self.overlay.write_text(yaml.safe_dump(self.controls))
         self.state = {"schema_version": 1, "controls": self.controls, "source_matches_disk": True,
@@ -59,7 +59,7 @@ class RemoteDriverTests(unittest.TestCase):
 
     def test_wrong_server_settings_fail_before_cache_clear_or_analysis(self):
         state = copy.deepcopy(self.state)
-        state["controls"]["critique"]["temperature"] = 0.1
+        state["controls"]["agent_defaults"]["temperature"] = 0.1
         with patch.dict(os.environ, {"HARNESS_TOKEN": "synthetic"}), \
              patch.object(driver, "http_json", return_value=(200, state)) as http:
             with self.assertRaises(ValueError):

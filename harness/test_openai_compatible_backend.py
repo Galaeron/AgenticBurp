@@ -27,6 +27,7 @@ from harness import circuit_breaker
 from harness.ollama_client import (OllamaContextTruncatedError, OllamaError, OllamaInvalidJSONError,
                                    OllamaOutputCappedError, backend_setting)
 from harness.testing_fixtures.model_pacer import fresh_model_pacer
+from harness.testing_fixtures.ollama_breaker import fresh_ollama_breaker
 
 _TRACE = "SENTINEL-REASONING-TRACE {\"verdict\": \"from-the-trace\"}"
 
@@ -125,6 +126,10 @@ class _Base(unittest.IsolatedAsyncioTestCase):
         # Its own model-call pacer: every client in the process shares one, and
         # the earlier tests' calls would pace this test's (up to 6 s a call).
         fresh_model_pacer(self)
+        # Its own shared breaker, made by this test's client with the product
+        # config: an earlier module may have left one OPEN or without the
+        # excluded errors (a context-size refusal would then count).
+        fresh_ollama_breaker(self)
         self.fake = _FakeServer()
         self.addCleanup(self.fake.close)
 
@@ -145,7 +150,7 @@ class _Base(unittest.IsolatedAsyncioTestCase):
 
     @staticmethod
     def _breaker_failures() -> int:
-        return circuit_breaker.current_ollama_breaker("ollama").get_stats().total_failures
+        return circuit_breaker.ollama_breaker_for(None, "ollama").get_stats().total_failures
 
 
 class OpenAIWireTests(_Base):

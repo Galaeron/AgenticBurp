@@ -135,15 +135,17 @@ class RecrawlConfig:
     max_routes_per_round: int = 50
 
     @classmethod
-    def from_config(cls, config: dict | None) -> "RecrawlConfig":
-        raw = ((config or {}).get("engagement", {}) or {}).get("recrawl") or {}
-        if not isinstance(raw, dict):
-            return cls()
-        return cls(enabled=bool(raw.get("enabled", False)),
-                   max_rounds=max(0, int(raw.get("max_rounds", 2))),
-                   min_new_routes=max(1, int(raw.get("min_new_routes", 1))),
-                   max_new_routes=max(0, int(raw.get("max_new_routes", 200))),
-                   max_routes_per_round=max(1, int(raw.get("max_routes_per_round", 50))))
+    def from_config(cls, config) -> "RecrawlConfig":
+        """engagement.recrawl from typed settings, a LoadedConfig or a config dict
+        (merged over config.yaml's values and parsed strictly: a misspelt or
+        wrong-typed key raises ConfigError)."""
+        from harness import config_model
+        raw = config_model.settings_from(config).engagement.recrawl
+        return cls(enabled=raw.enabled,
+                   max_rounds=max(0, raw.max_rounds),
+                   min_new_routes=max(1, raw.min_new_routes),
+                   max_new_routes=max(0, raw.max_new_routes),
+                   max_routes_per_round=max(1, raw.max_routes_per_round))
 
 
 @dataclass
@@ -191,7 +193,7 @@ class RouteFeed:
         try:
             if not self.in_scope(url):
                 return self._refuse("out_of_scope")
-        except Exception:
+        except Exception:  # boundary: fails closed: refused as out_of_scope
             return self._refuse("out_of_scope")
         if probe_path(url):
             return self._refuse("probe_path")

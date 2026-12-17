@@ -53,8 +53,10 @@ import httpx
 from harness import global_throttle
 from harness.control_outcome import CONTROL_HELD
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
+from .routing import LabelRule
 from .base import Validator, ValidationResult
+from .readiness import Ready, Refusal
 # ARC-9: these helpers moved verbatim into sibling modules. The names below are what this
 # module's own code reads, or what callers import from it.
 from .auth_sequence_support import (
@@ -67,9 +69,103 @@ from .auth_sequence_support import (
     _USER_KEYS, _WEAK_PASSWORD, _with_query_value,
 )
 
+# An ACCOUNT enumeration label ("User Enumeration", "enumeration of accounts"), never
+# "Broken Object/Resource Enumeration": the engagement path routes it to this leg.
+USER_ENUMERATION = re.compile(
+    r"(?:user|username|account|email|login)s?[\s_-]*enumerat|enumerat\w*\s+(?:of\s+)?(?:user|account)",
+    re.I)
+
+
+# Catalog checks whose leg replays a captured credential write (or, for
+# username enumeration, a GET lookup that takes the identifier in its query).
+_CREDENTIAL_CHECKS = frozenset({"WSTG-ATHN-07", "WSTG-SESS-03", "WSTG-IDNT-04",
+                                "WSTG-ATHN-11", "WSTG-SESS-06"})
+_REGISTRATION_WORDS = ("regist", "signup", "sign-up")
+_LOGIN_WORDS = ("login", "signin", "sign-in", "session")
+
+
+def _credential_check_readiness(q):
+    """Readiness of one _CREDENTIAL_CHECKS row on its capture (no I/O): a Refusal,
+    a Ready, or None. Sets q.mechanism / q.finding_class for the row's sub-check."""
+    fields, _kind = _parse_body(q.exchange)
+    password, user = _find_key(fields, _PASS_KEYS), _find_key(fields, _USER_KEYS)
+    path = q.path
+    if (q.check_id == "WSTG-IDNT-04" and q.method == "GET"
+            and _query_identifier(q.exchange) is not None):
+        # R11-8 (c): a GET lookup that takes the account identifier in its
+        # query (a recovery lookup). r11 never dispatched one: only a
+        # captured credential write passed this gate.
+        q.mechanism = "auth.account_lookup"
+        return Ready("identifier lookup")
+    if q.method not in {"POST", "PUT"}:
+        return Refusal("unsupported", "unsupported_method",
+                       "auth procedure needs a captured credential write")
+    if q.check_id == "WSTG-ATHN-07":
+        if not any(word in path for word in _REGISTRATION_WORDS):
+            return Refusal("unsupported", "unsupported_boundary",
+                           "weak-password procedure requires registration")
+        q.finding_class, q.mechanism = "weak_password_policy", "auth.weak_password_policy"
+    elif q.check_id == "WSTG-ATHN-11":
+        # WG-2 row: the MFA leg replays a step-1 login, never a registration.
+        if (any(word in path for word in _REGISTRATION_WORDS)
+                or not any(word in path for word in _LOGIN_WORDS + ("auth",))):
+            return Refusal("unsupported", "unsupported_boundary",
+                           "MFA procedure requires an observed login")
+        q.mechanism = "auth.mfa_bypass"
+    elif q.check_id == "WSTG-IDNT-04":
+        # WG-2 row: the enumeration leg swaps the captured username (the
+        # password is optional), so a capture without one must not spend budget.
+        q.mechanism = "auth.username_enumeration"
+        if not user or not str(fields.get(user) or "").strip():
+            return Refusal("needs_prerequisite", "missing_credentials",
+                           "a captured username/email field is required")
+    elif q.check_id == "WSTG-SESS-06":
+        # WG-3: the logout leg mints its own throwaway login from the
+        # captured one, so it needs that login, as session fixation does.
+        if not any(word in path for word in _LOGIN_WORDS):
+            return Refusal("unsupported", "unsupported_boundary",
+                           "logout invalidation requires an observed login")
+        q.mechanism = "auth.logout_invalidation"
+    else:
+        if not any(word in path for word in _LOGIN_WORDS):
+            return Refusal("unsupported", "unsupported_boundary",
+                           "session fixation requires an observed login")
+        q.finding_class, q.mechanism = "session_fixation", "auth.session_fixation"
+    if q.check_id != "WSTG-IDNT-04" and (not password or not user):
+        return Refusal("needs_prerequisite", "missing_credentials",
+                       "captured username/password fields are required")
+    return None
+
 
 class AuthSequenceValidator(Validator):
     name = "auth_sequence"
+    unbound_checks = {
+        "WSTG-ATHN-04": "generic authentication bypass has no exact bound procedure"}
+
+    @classmethod
+    def readiness(cls, q):
+        if q.check_id == "WSTG-SESS-07":
+            # R11-8 (b): decodes the session JWTs the run already holds; sends nothing,
+            # so it needs no mutating-replay permission, and no JWT means no case.
+            if not _session_jwts(q.exchange, q.run_context):
+                return Refusal("needs_prerequisite", "missing_credentials",
+                               "no session JWT in the capture or the run's identities")
+            q.mechanism = "auth.token_expiry"
+            return Ready("decode-only token expiry check")
+        if q.check_id in _CREDENTIAL_CHECKS:
+            verdict = _credential_check_readiness(q)
+            if verdict is not None:
+                return verdict
+        if q.writes_refused_by_run:
+            return Refusal("policy_denied", "mutating_policy_denied",
+                           "this procedure needs explicit mutating replay permission")
+        return None
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(
+        phrases=("session fixation", "session_fixation", "weak password", "weak_password",
+                 "broken authentication", "broken_authentication", "2fa", "mfa", "two_factor",
+                 "two-factor", "multi_factor", "second factor"),
+        pattern=USER_ENUMERATION, extra=lambda low: _is_logout_class(low))
     finding_classes = {
         "session_fixation", "session fixation",
         "weak_password", "weak password", "weak password policy", "weak_password_policy",
@@ -101,7 +197,7 @@ class AuthSequenceValidator(Validator):
 
     def _not(self, why: str, fc, control_outcome: str = "") -> ValidationResult:
         # EFF-1: "" (unknown) unless the caller observed the defence hold.
-        return ValidationResult(self.name, "not_confirmed", fc, confidence=0.0, confirmed=False,
+        return ValidationResult(self.name, "not_confirmed", fc, confidence=0.0,
                                 summary=why, control_outcome=control_outcome)
 
     def applies(self, finding: Finding, exchange: HttpExchange) -> bool:
@@ -192,7 +288,7 @@ class AuthSequenceValidator(Validator):
         if checks == ["expiry"]:
             # Decode only: no send, so no mutating-replay permission is needed.
             return self._check_token_expiry(exchange)
-        if not get_default_gate().config.allow_mutating_replay:
+        if not self.run_context.gate.config.allow_mutating_replay:
             return self._skip("auth-mechanism probes send POSTs; need validators.allow_mutating_replay")
         if not checks:
             return self._skip(
@@ -222,7 +318,7 @@ class AuthSequenceValidator(Validator):
         return last_result or self._not("no auth-mechanism issue confirmed", "broken_authentication")
 
     async def _send(self, client, method, url, headers, body):
-        await global_throttle.acquire()
+        await global_throttle.acquire(self.run_context)
         return await client.request(method, url, headers=headers or None, content=body or None)
 
     # --- session fixation -----------------------------------------------------
@@ -235,7 +331,8 @@ class AuthSequenceValidator(Validator):
         every pre-login cookie is the negative."""
         fc = "session_fixation"
         method = (exchange.method or "POST").upper()
-        async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+                                    timeout=self.timeout,
                                     follow_redirects=False, verify=False) as client:
             # 1. establish a pre-auth session by hitting the origin root.
             root = f"{urlsplit(exchange.url).scheme}://{urlsplit(exchange.url).netloc}/"
@@ -310,7 +407,7 @@ class AuthSequenceValidator(Validator):
                 f"that an anonymous request is denied, so the fixed id is not shown to carry the login.")
         url, status, denial, fixed_read, anon_read = proof
         return ValidationResult(
-            self.name, "confirmed", fc, confidence=0.9, confirmed=True,
+            self.name, "confirmed", fc, confidence=0.9,
             summary=f"Session fixation confirmed: the pre-login {names} survived login and alone "
                     f"reaches the authenticated {urlsplit(url).path}.",
             evidence=f"Pre-auth {names} was not rotated by a successful login (HTTP {resp.status_code}). "
@@ -322,7 +419,7 @@ class AuthSequenceValidator(Validator):
         ).with_artifacts(baseline=resp, attack=fixed_read, controls=[anon_read])
 
     def _candidate(self, why: str, evidence: str, fc: str = "session_fixation") -> ValidationResult:
-        return ValidationResult(self.name, "inconclusive", fc, confidence=0.4, confirmed=False,
+        return ValidationResult(self.name, "inconclusive", fc, confidence=0.4,
                                 summary=f"Candidate only, not confirmed: {why}.", evidence=evidence)
 
     async def _fixed_id_authenticates(self, exchange, login_resp, fixed: dict
@@ -356,7 +453,8 @@ class AuthSequenceValidator(Validator):
             if url in seen:
                 continue
             seen.add(url)
-            async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+                                    timeout=self.timeout,
                                         follow_redirects=False, verify=False) as fixed_client:
                 try:
                     got = await self._send(fixed_client, "GET", url, dict(
@@ -368,7 +466,8 @@ class AuthSequenceValidator(Validator):
             # E3: a timeout or an HTTP 500 is not the anonymous request being
             # denied. Only a completed, interpretable denial shows the page needs
             # the session.
-            async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+                                    timeout=self.timeout,
                                         follow_redirects=False, verify=False) as anon:
                 try:
                     anon_got = await self._send(anon, "GET", url, dict(headers), None)
@@ -415,7 +514,7 @@ class AuthSequenceValidator(Validator):
         if lasting:
             where, _claims = lasting[0]
             return ValidationResult(
-                self.name, "confirmed", fc, confidence=0.85, confirmed=True,
+                self.name, "confirmed", fc, confidence=0.85,
                 summary=f"Session token never expires: {where} is a JWT with no exp claim.",
                 evidence=f"Decoded {len(found)} session JWT(s) the run holds ({rows}). "
                          f"{len(lasting)} of them carry no exp claim, so the server issues a "
@@ -426,7 +525,7 @@ class AuthSequenceValidator(Validator):
                                                   for w, c, n in found]}),
                 mechanism_classes=(fc,))
         return ValidationResult(
-            self.name, "not_confirmed", fc, confidence=0.0, confirmed=False,
+            self.name, "not_confirmed", fc, confidence=0.0,
             summary=f"Session token expires: every session JWT the run holds ({len(found)}) "
                     f"carries an exp claim.",
             evidence=f"Decoded {rows}. Decoded only; nothing was sent. Token values redacted.")
@@ -449,7 +548,7 @@ class AuthSequenceValidator(Validator):
 
         def done(status, summary, evidence="", confidence=0.0, control_outcome=""):
             return ValidationResult(
-                self.name, status, fc, confidence=confidence, confirmed=status == "confirmed",
+                self.name, status, fc, confidence=confidence,
                 summary=summary, evidence=evidence or summary, control_outcome=control_outcome,
                 raw_output=json.dumps({"check": "logout_invalidation", "steps": steps}))
 
@@ -466,7 +565,8 @@ class AuthSequenceValidator(Validator):
                         f"username+password login. Re-run on the captured login request.")
 
         # 1. Fresh throwaway login (_headers never forwards the captured Cookie).
-        async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+                                    timeout=self.timeout,
                                     follow_redirects=False, verify=False) as client:
             body = await self._refresh_login_body(client, exchange)
             login = await self._send(client, method, exchange.url, self._headers(exchange), body)
@@ -514,7 +614,8 @@ class AuthSequenceValidator(Validator):
         lo_headers = dict(headers, Cookie=cookie)
         if lo_body is not None:
             lo_headers["Content-Type"] = "application/x-www-form-urlencoded"
-        async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+                                    timeout=self.timeout,
                                     follow_redirects=False, verify=False) as lo_client:
             logout = await self._send(lo_client, lo_method, lo_url, lo_headers, lo_body)
         steps.append({"step": "logout", "method": lo_method, "url": lo_url,
@@ -530,7 +631,8 @@ class AuthSequenceValidator(Validator):
                         f"shown to have run.")
 
         # 5. (c) Replay the authenticated request with the same pre-logout cookie(s).
-        async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+                                    timeout=self.timeout,
                                     follow_redirects=False, verify=False) as replay_client:
             after = await self._send(replay_client, "GET", page, dict(headers, Cookie=cookie), None)
         ukey = _find_key(fields, _USER_KEYS)
@@ -575,7 +677,8 @@ class AuthSequenceValidator(Validator):
                 if sends >= _MAX_TOKEN_READS:
                     return None, failed
                 sends += 1
-                async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+                async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+                                    timeout=self.timeout,
                                             follow_redirects=False, verify=False) as client:
                     try:
                         got = await self._send(client, "GET", url, _carry(headers, carrier, token), None)
@@ -585,7 +688,8 @@ class AuthSequenceValidator(Validator):
                     break  # no such read here; another carrier would not change that
                 if not _shows_account(got, identifiers):
                     continue
-                async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+                async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+                                    timeout=self.timeout,
                                             follow_redirects=False, verify=False) as anon:
                     try:
                         anon_got = await self._send(anon, "GET", url, dict(headers), None)
@@ -657,7 +761,8 @@ class AuthSequenceValidator(Validator):
         lo_headers = _carry(headers, carrier, token)
         if lo_body is not None:
             lo_headers["Content-Type"] = "application/x-www-form-urlencoded"
-        async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+                                    timeout=self.timeout,
                                     follow_redirects=False, verify=False) as lo_client:
             logout = await self._send(lo_client, lo_method, lo_url, lo_headers, lo_body)
         steps.append({"step": "logout", "method": lo_method, "url": lo_url, "source": lo_where,
@@ -666,7 +771,8 @@ class AuthSequenceValidator(Validator):
             return done("inconclusive",
                         f"Logout invalidation not tested: {lo_method} {lo_path} ({lo_where}) answered "
                         f"HTTP {logout.status_code}, so the logout itself did not complete.")
-        async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+                                    timeout=self.timeout,
                                     follow_redirects=False, verify=False) as replay_client:
             after = await self._send(replay_client, "GET", page, _carry(headers, carrier, token), None)
         still = _shows_account(after, identifiers)
@@ -715,7 +821,8 @@ class AuthSequenceValidator(Validator):
         p = urlsplit(exchange.url)
         origin = f"{p.scheme}://{p.netloc}"
 
-        async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+                                    timeout=self.timeout,
                                     follow_redirects=False, verify=False) as client:
             # Step 1: submit username + password. A CSRF-bound login needs a token
             # minted in THIS session, so refresh it from the login page first (the
@@ -764,7 +871,8 @@ class AuthSequenceValidator(Validator):
                 # Control: the same resource with NO session must be denied, else it is
                 # simply public (not a bypass).
                 anon_answer, denial = "", ""
-                async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+                async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+                                    timeout=self.timeout,
                                             follow_redirects=False, verify=False) as anon:
                     try:
                         anon_got = await self._send(anon, "GET", url, self._headers(exchange), None)
@@ -797,7 +905,7 @@ class AuthSequenceValidator(Validator):
                         f"rather than protected.")
                     continue
                 return ValidationResult(
-                    self.name, "confirmed", fc, confidence=0.9, confirmed=True,
+                    self.name, "confirmed", fc, confidence=0.9,
                     summary=f"Two-factor authentication bypass confirmed: {path} is reachable with a session "
                             f"that only completed step 1 (username+password), before the second factor.",
                     evidence=f"Login required a second factor (marker in the login response/redirect), yet "
@@ -837,8 +945,9 @@ class AuthSequenceValidator(Validator):
             return None
 
         try:
-            found = await fetch_source_form(client, [exchange.url], self._headers(exchange), select)
-        except Exception:
+            found = await fetch_source_form(client, [exchange.url], self._headers(exchange), select,
+                                            run=self.run_context)
+        except Exception:  # boundary: falls back to the captured body
             return exchange.request_body
         if found is None:
             return exchange.request_body
@@ -871,7 +980,8 @@ class AuthSequenceValidator(Validator):
             if ek and ek != ukey:
                 probe[ek] = f"qaprobe{nonce}@example.com"
         method = (exchange.method or "POST").upper()
-        async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+                                    timeout=self.timeout,
                                     follow_redirects=False, verify=False) as client:
             resp = await self._send(client, method, exchange.url,
                                     self._headers(exchange), _encode(probe, kind))
@@ -881,7 +991,7 @@ class AuthSequenceValidator(Validator):
                              body, re.I)
         if 200 <= resp.status_code < 300 and not rejected:
             return ValidationResult(
-                self.name, "confirmed", fc, confidence=0.8, confirmed=True,
+                self.name, "confirmed", fc, confidence=0.8,
                 summary=f"Weak password policy confirmed: '{_WEAK_PASSWORD}' accepted at {urlsplit(exchange.url).path}.",
                 evidence=f"Registering with password '{_WEAK_PASSWORD}' returned HTTP {resp.status_code} with no "
                          f"strength/complexity rejection -- the endpoint enforces no meaningful password policy.")
@@ -939,7 +1049,8 @@ class AuthSequenceValidator(Validator):
                 f[pkey] = wrong_pw
             return await self._send(client, method, exchange.url, headers, _encode(f, kind))
 
-        async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+                                    timeout=self.timeout,
                                     follow_redirects=False, verify=False) as client:
             r_valid = await _probe(client, valid_user)
             vstatus, vbody = r_valid.status_code, (r_valid.text or "")
@@ -972,7 +1083,8 @@ class AuthSequenceValidator(Validator):
                           else f"nouser_{secrets.token_hex(4)}")
             control = None
             try:
-                async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+                async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
+                                    timeout=self.timeout,
                                             follow_redirects=False, verify=False) as client:
                     control = await _probe(client, other_user)
             except (SafetyGateBlocked, httpx.HTTPError):
@@ -994,7 +1106,7 @@ class AuthSequenceValidator(Validator):
             differ = (f"HTTP {vstatus} vs HTTP {istatus}" if vstatus != istatus
                       else f"identical status ({vstatus}), different bodies after masking")
             return ValidationResult(
-                self.name, "not_confirmed", fc, confidence=0.5, confirmed=False,
+                self.name, "not_confirmed", fc, confidence=0.5,
                 summary=(f"Lead, not confirmed (validators.auth_sequence.confirm_lookup is off, "
                          f"set false in config): account enumeration through the lookup "
                          f"{where}: an existing account and a non-existent one answer "
@@ -1008,7 +1120,7 @@ class AuthSequenceValidator(Validator):
             ).with_artifacts(**await proof())
         if vstatus != istatus:
             return ValidationResult(
-                self.name, "confirmed", fc, confidence=0.8, confirmed=True,
+                self.name, "confirmed", fc, confidence=0.8,
                 summary="Username enumeration confirmed: valid vs invalid account give different HTTP status"
                         + (f" at {where}" if where else "") + ".",
                 evidence=f"{how} -> HTTP {vstatus}, non-existent user -> HTTP "
@@ -1016,7 +1128,7 @@ class AuthSequenceValidator(Validator):
             ).with_artifacts(**await proof())
         if vmask.strip() != imask.strip():
             return ValidationResult(
-                self.name, "confirmed", fc, confidence=0.75, confirmed=True,
+                self.name, "confirmed", fc, confidence=0.75,
                 summary="Username enumeration confirmed: valid vs invalid account give different responses"
                         + (f" at {where}" if where else "") + ".",
                 evidence=f"{how} and a non-existent one, identical status ({vstatus}); after masking the "
@@ -1025,7 +1137,7 @@ class AuthSequenceValidator(Validator):
             ).with_artifacts(**await proof())
         if query is not None and not known_as:
             return ValidationResult(
-                self.name, "inconclusive", fc, confidence=0.0, confirmed=False,
+                self.name, "inconclusive", fc, confidence=0.0,
                 summary=f"Username enumeration not tested at {where}: the captured identifier is not "
                         f"known to exist (no run identity carries it), so its answer matching a "
                         f"non-existent one's proves nothing.",

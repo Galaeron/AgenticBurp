@@ -1,0 +1,141 @@
+# Ruff lint config (refactor item 16, batch J1). CI runs `ruff check .` (pinned in
+# requirements-lint.txt). The rule set targets real bugs: pyflakes (F: undefined
+# names, unused imports/variables, repeated dict keys), syntax errors (E9), bare
+# except (E722), pylint errors (PLE), flake8-bugbear (B, minus the noisy rules
+# below) and dangling asyncio tasks (RUF006).
+#
+# Rules left out because they fire widely today (counts at c7e2bef9, whole repo):
+#   BLE001 broad except 485, B023 loop variable in closure 43, B905 zip without
+#   strict 37, B904 raise without from 17, B007 unused loop variable 17,
+#   ASYNC109/230/110/240/221/210 (async hygiene) 73, E701/E702 one-line statements
+#   224, E741 ambiguous name 35, E731 lambda assignment 21.
+#
+# BASELINE: the per-file-ignores below the marker record every violation that
+# existed when this check was added (478 in 113 files), so CI passes today and a
+# new rule code in any other file fails. Do not add entries for new code: fix it.
+# When you clean a file, delete its line. No repo-wide autofix was applied.
+target-version = "py311"
+line-length = 120
+extend-exclude = ["archive", "burp-extension", "dev-tools", ".test-work", ".audit-external"]
+
+[lint]
+select = ["F", "E9", "E722", "PLE", "B", "RUF006"]
+ignore = ["B007", "B009", "B010", "B023", "B904", "B905"]
+
+[lint.per-file-ignores]
+# Tests may keep unused imports (fixtures, side-effect imports, re-export checks).
+"**/test_*.py" = ["F401"]
+# --- BASELINE (c7e2bef9): today's violations, one line per file ---
+"evaluation_integrity/metrics.py" = ["F401"]  # F401 x1
+"harness/agent_manager.py" = ["F401"]  # F401 x1
+"harness/agents/plugin.py" = ["F401"]  # F401 x2
+"harness/analysis_pipeline.py" = ["F401"]  # F401 x6
+"harness/anthropic_provider.py" = ["F841"]  # F841 x2
+"harness/api_surface_discovery.py" = ["F841"]  # F841 x1
+"harness/audit_logger.py" = ["F401"]  # F401 x2
+"harness/browser_driver.py" = ["F401", "F811"]  # F401 x25, F811 x1
+"harness/burp_sitemap.py" = ["F841"]  # F841 x1
+"harness/cache.py" = ["F401", "F402"]  # F401 x2, F402 x3
+"harness/categories.py" = ["F601"]  # F601 x6
+"harness/confirmation_gate.py" = ["F401"]  # F401 x1
+"harness/coordinator.py" = ["F401"]  # F401 x2
+"harness/coverage_tracker.py" = ["F401"]  # F401 x2
+"harness/crawler.py" = ["F841"]  # F841 x1
+"harness/evidence.py" = ["F401"]  # F401 x1
+"harness/experiment.py" = ["F401", "F841"]  # F401 x2, F841 x1
+"harness/fast_path.py" = ["F401", "F821"]  # F401 x1, F821 x2
+"harness/iterative_agent.py" = ["F401"]  # F401 x1
+"harness/js_endpoint_extractor.py" = ["F401"]  # F401 x1
+"harness/llm_provider.py" = ["F401"]  # F401 x1
+"harness/missing_auth_probe.py" = ["F401"]  # F401 x1
+"harness/objective_completion.py" = ["F401"]  # F401 x1
+"harness/ollama_client.py" = ["F401"]  # F401 x18
+"harness/ollama_client_errors.py" = ["F401"]  # F401 x1
+"harness/openai_provider.py" = ["F841"]  # F841 x2
+"harness/oracle_framework.py" = ["F401"]  # F401 x2
+"harness/orchestrator_chain.py" = ["F401", "F821", "F841"]  # F401 x1, F821 x1, F841 x1
+"harness/orchestrator_chain_discovery.py" = ["F401"]  # F401 x5
+"harness/orchestrator_chain_legs.py" = ["F401"]  # F401 x1
+"harness/orchestrator_chain_support.py" = ["F401"]  # F401 x1
+"harness/orchestrator_detect.py" = ["F821"]  # F821 x2
+"harness/payload_library.py" = ["F401"]  # F401 x1
+"harness/pivot_memory.py" = ["F401"]  # F401 x1
+"harness/rate_limiter.py" = ["F401"]  # F401 x1
+"harness/report_generator.py" = ["F401"]  # F401 x2
+"harness/role_crawl.py" = ["F541"]  # F541 x3
+"harness/run_context.py" = ["F401", "F821"]  # F401 x14, F821 x1
+"harness/run_context_requests.py" = ["F401", "F821"]  # F401 x1, F821 x1
+"harness/run_context_sessions.py" = ["F821"]  # F821 x1
+"harness/run_queue.py" = ["F401"]  # F401 x2
+"harness/server_app.py" = ["F401"]  # F401 x1
+"harness/store.py" = ["F401"]  # F401 x216
+"harness/test_ablation_harness.py" = ["F841"]  # F841 x1
+"harness/test_api_surface_discovery.py" = ["F841"]  # F841 x2
+"harness/test_coverage_split.py" = ["B017"]  # B017 x1
+"harness/test_deferred_legs.py" = ["F841"]  # F841 x1
+"harness/test_engagement_atomic_passive.py" = ["F841"]  # F841 x3
+"harness/test_engagement_driver.py" = ["F841"]  # F841 x1
+"harness/test_engagement_escalation.py" = ["F841"]  # F841 x1
+"harness/test_external_lookup_privacy.py" = ["F841"]  # F841 x1
+"harness/test_fast_path.py" = ["F841"]  # F841 x7
+"harness/test_feature_workflow.py" = ["F841"]  # F841 x1
+"harness/test_hardening.py" = ["B011"]  # B011 x1
+"harness/test_no_run_route_callers.py" = ["F541"]  # F541 x1
+"harness/test_objective_completion.py" = ["F841"]  # F841 x1
+"harness/test_oracle_framework.py" = ["F841"]  # F841 x2
+"harness/test_prompt_injection_isolation.py" = ["F841"]  # F841 x1
+"harness/test_rate_limiter.py" = ["F841"]  # F841 x1
+"harness/test_report_generator.py" = ["F821", "F841"]  # F821 x1, F841 x1
+"harness/test_run_journal.py" = ["F841"]  # F841 x2
+"harness/test_server_create_app.py" = ["B018"]  # B018 x1
+"harness/test_store.py" = ["F841"]  # F841 x1
+"harness/test_tool_process_lifecycle.py" = ["RUF006"]  # RUF006 x1
+"harness/tool_catalog.py" = ["F401"]  # F401 x1
+"harness/transport_inventory.py" = ["F401"]  # F401 x1
+"harness/validators/api_security_validator.py" = ["F401"]  # F401 x2
+"harness/validators/auth_sequence_validator.py" = ["F401", "F541"]  # F401 x2, F541 x2
+"harness/validators/browser_xss_validator.py" = ["F841"]  # F841 x1
+"harness/validators/business_flow_validator.py" = ["F401"]  # F401 x2
+"harness/validators/client_trust_validator.py" = ["F401"]  # F401 x1
+"harness/validators/command_injection_validator.py" = ["F401"]  # F401 x6
+"harness/validators/cors_validator.py" = ["F401", "F841"]  # F401 x4, F841 x1
+"harness/validators/cross_identity_validator.py" = ["F541"]  # F541 x2
+"harness/validators/crypto_validator.py" = ["F841"]  # F841 x1
+"harness/validators/csp_validator.py" = ["F841"]  # F841 x1
+"harness/validators/csrf_validator.py" = ["F401"]  # F401 x3
+"harness/validators/dom_xss_validator.py" = ["F841"]  # F841 x1
+"harness/validators/exposure_leads.py" = ["F401", "F541"]  # F401 x2, F541 x2
+"harness/validators/header_injection_validator.py" = ["F401"]  # F401 x2
+"harness/validators/http_request_smuggling_validator.py" = ["F401", "F541", "F841"]  # F401 x2, F541 x4, F841 x1
+"harness/validators/jwt_forge_validator.py" = ["F401"]  # F401 x1
+"harness/validators/oauth_validator.py" = ["F541", "F841"]  # F541 x1, F841 x1
+"harness/validators/path_traversal_validator.py" = ["F401"]  # F401 x3
+"harness/validators/race_condition_validator.py" = ["F401"]  # F401 x2
+"harness/validators/rate_limit_validator.py" = ["F401"]  # F401 x2
+"harness/validators/recon_validator.py" = ["F401", "F841"]  # F401 x1, F841 x1
+"harness/validators/sqlmap.py" = ["F401"]  # F401 x2
+"harness/validators/ssti_validator.py" = ["F401"]  # F401 x4
+"harness/validators/stored_xss_validator.py" = ["F401"]  # F401 x3
+"harness/validators/toctou_validator.py" = ["F401"]  # F401 x2
+"harness/validators/verb_tamper_validator.py" = ["F401"]  # F401 x3
+"harness/validators/verbose_error_validator.py" = ["F841"]  # F841 x1
+"harness/validators/web_cache_poisoning_validator.py" = ["F841"]  # F841 x1
+"harness/validators/write_integrity_judges.py" = ["F541"]  # F541 x1
+"harness/validators/write_integrity_support.py" = ["F811"]  # F811 x1
+"harness/validators/write_integrity_validator.py" = ["F401"]  # F401 x1
+"harness/validators/xxe_validator.py" = ["F401"]  # F401 x1
+"harness/verification_snapshot.py" = ["F401"]  # F401 x1
+"harness/workflow_engine.py" = ["F401"]  # F401 x1
+"harness/worklist_investigator.py" = ["F401"]  # F401 x1
+"harness/writeups.py" = ["F541"]  # F541 x2
+"testing/classify_coverage_gaps.py" = ["F401"]  # F401 x1
+"testing/egress_probe.py" = ["F401"]  # F401 x1
+"testing/eval_adapter.py" = ["F401"]  # F401 x1
+"testing/strict_benchmark.py" = ["F401"]  # F401 x1
+"testing/test-target/detection_fixture.py" = ["F541"]  # F541 x1
+"testing/test-target/phase1_record.py" = ["F541", "F811", "F841"]  # F541 x1, F811 x1, F841 x1
+"testing/test-target/phase_real_run.py" = ["F541"]  # F541 x1
+"testing/test-target/phase_real_run_juiceshop.py" = ["F541"]  # F541 x1
+"testing/test-target/phase_real_run_v5.py" = ["F541"]  # F541 x1
+"testing/test_eval_adapter.py" = ["F841"]  # F841 x1
+"testing/test_evidence_grade.py" = ["F841"]  # F841 x1

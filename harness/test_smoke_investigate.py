@@ -26,6 +26,11 @@ from harness.orchestrator import Orchestrator
 from harness.role_crawl import RoleSession
 from harness.validators.jwt_forge_validator import _b64url_encode, _b64url_decode
 import json
+from harness.testing_fixtures.fake_run import enclosed_case
+from harness.testing_fixtures.fake_transport import FakeTarget
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['localhost'])
 
 
 def _jwt(payload: dict) -> str:
@@ -57,26 +62,26 @@ def _auth_of(headers) -> str:
     return ""
 
 
-def _responder(vulnerable: bool):
-    """Stub for httpx.AsyncClient.get. A patched class method is called WITHOUT
-    self, so the signature is (url, headers=..., **kw)."""
-    async def _get(url, headers=None, **kw):
-        req = httpx.Request("GET", str(url))
-        if JWT_PATH not in str(url):
-            return httpx.Response(404, content=b"", request=req)
-        auth = _auth_of(headers)
+def _respond(vulnerable: bool):
+    """The target's answer to one request (a FakeTarget responder): the one JWT
+    endpoint, behind a broken (`vulnerable`) or a correct verifier."""
+    def respond(request: httpx.Request):
+        if JWT_PATH not in str(request.url):
+            return 404
+        auth = _auth_of(request.headers)
         if GARBAGE_SIG in auth:
-            return httpx.Response(401, content=b"forbidden", request=req)   # control: rejected
+            return 401, "forbidden"   # control: rejected
         if vulnerable:
             # Broken verifier: ANY JWT (forged alg:none included) is accepted.
-            if "eyJ" in auth:
-                return httpx.Response(200, content=b'{"tickets":["mine"]}', request=req)
-            return httpx.Response(401, content=b"forbidden", request=req)
+            return (200, '{"tickets":["mine"]}') if "eyJ" in auth else (401, "forbidden")
         # Secure verifier: only the exact, legitimately-signed token is accepted.
-        if ORIGINAL_TOKEN in auth:
-            return httpx.Response(200, content=b'{"tickets":["mine"]}', request=req)
-        return httpx.Response(401, content=b"forbidden", request=req)
-    return _get
+        return (200, '{"tickets":["mine"]}') if ORIGINAL_TOKEN in auth else (401, "forbidden")
+    return respond
+
+
+def _target(test, vulnerable: bool) -> FakeTarget:
+    """The fake target for `test`: every send answered by _respond(vulnerable)."""
+    return FakeTarget(_respond(vulnerable)).install(test)
 
 
 def _test_config() -> dict:
@@ -87,9 +92,9 @@ def _test_config() -> dict:
     validators = cfg.setdefault("validators", {})
     validators["active_enabled"] = True          # the legs send live (here: stubbed) requests
     validators["allow_mutating_replay"] = False
-    # This fixture supplies only a JWT response oracle (AsyncClient.get).
+    # This fixture supplies only a JWT response oracle (AsyncClient.request).
     # Other coverage families have their own caller tests; leaving them enabled
-    # would send unmocked requests through AsyncClient.request to localhost.
+    # would only add 404 noise from the stub (and slow the test down).
     for name in ("csp", "cors", "header_injection", "http_request_smuggling", "race_condition"):
         validators.setdefault(name, {})["enabled"] = False
     cfg.setdefault("autonomous_discovery", {})["enabled"] = False
@@ -113,6 +118,17 @@ def _canned_engagement(base_url, roles, **kw):
     return state, rc
 
 
+async def _in_run(orch, investigate):
+    """As the server's engagement job (legs send only through a
+    run): investigate inside the run's own context and gate."""
+    from harness.orchestrator_helpers import per_run_gate_config
+    from harness.run_context import RunContext
+    async with RunContext.create(
+            allowed_hosts=["localhost"], config=orch.config,
+            gate_config=per_run_gate_config(orch.config, orch.validator_registry)) as ctx:
+        return await investigate(ctx)
+
+
 class InvestigateProactiveJwtSmokeTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -134,15 +150,16 @@ class InvestigateProactiveJwtSmokeTest(unittest.TestCase):
         if drive or case_drive:
             orch.engagement_coverage_drive = True  # I1 matrix-driver on
         if case_drive:
-            orch.engagement_coverage_case_drive = True  # T05: per-input case driving
+            orch.engagement_coverage_case_drive = True  # per-input case driving
         # No agent probe should be needed (the node derives no specialty), but stub
         # it so a stray derivation can't reach for a real model.
         orch.run_active_probe = AsyncMock(return_value={
             "iterative_result": {"stop_reason": "gave_up", "findings": []}, "integration": {}})
-        with patch("harness.engagement_builder.build_engagement", side_effect=_canned_engagement), \
-             patch("httpx.AsyncClient.get", new_callable=AsyncMock, side_effect=_responder(vulnerable)):
-            return asyncio.run(orch.investigate_engagement(
-                BASE_URL, ROLES, max_nodes=max_nodes, step_budget=4, max_chain_rounds=0))
+        self.target = _target(self, vulnerable)
+        with patch("harness.engagement_builder.build_engagement", side_effect=_canned_engagement):
+            return asyncio.run(_in_run(orch, lambda ctx: orch.investigate_engagement(
+                BASE_URL, ROLES, max_nodes=max_nodes, step_budget=4, max_chain_rounds=0,
+                run_context=ctx)))
 
     def _worklist_confirmed_jwt(self, result):
         """Confirmed jwt findings attached to endpoints in state (the finding
@@ -198,10 +215,10 @@ class InvestigateProactiveJwtSmokeTest(unittest.TestCase):
         self.assertGreaterEqual(cov.get("by_check", {}).get("WSTG-SESS-10", {}).get("confirmed", 0), 1)
 
     def test_coverage_driver_confirmation_reaches_findings_not_just_matrix(self):
-        """R06: a matrix-driven confirmation must enter the finding pipeline, not
+        """A matrix-driven confirmation must enter the finding pipeline, not
         live only in the coverage matrix. With max_nodes=0 the worklist path never
         runs, so the ONLY way a confirmed JWT finding reaches state is the coverage
-        driver ingesting it (the R06 fix). Prove it appears in BOTH the matrix and
+        driver ingesting it. Prove it appears in BOTH the matrix and
         the state findings."""
         result = self._run(vulnerable=True, drive=True, max_nodes=0)
         cov = result.get("coverage") or {}
@@ -215,7 +232,7 @@ class InvestigateProactiveJwtSmokeTest(unittest.TestCase):
             "from state's endpoint findings.")
 
     def test_coverage_driver_negative_control_no_matrix_only_finding(self):
-        """Negative control for R06: a secure server yields no coverage-driven
+        """Negative control: a secure server yields no coverage-driven
         confirmation, so nothing is injected into the findings either."""
         result = self._run(vulnerable=False, drive=True, max_nodes=0)
         self.assertEqual(self._worklist_confirmed_jwt(result), [])
@@ -234,9 +251,9 @@ class InvestigateProactiveJwtSmokeTest(unittest.TestCase):
             conn.close()
 
     def test_coverage_case_driver_binds_case_proofs_end_to_end(self):
-        """T05/R26 end-to-end: with case driving on, the coverage DRIVER runs its
+        """End-to-end: with case driving on, the coverage DRIVER runs its
         legs and each one persists a CASE-BOUND proof (stable run_id + case_id) to
-        the T01 store -- proving a coverage-driven attempt flows a case id to the
+        the proof store -- proving a coverage-driven attempt flows a case id to the
         proof store, not merely a matrix cell. (The JWT here is confirmed by the
         separate PROACTIVE path, so the driver's own legs are the coverage
         cross_identity/auth_sequence attempts.)"""
@@ -253,7 +270,7 @@ class InvestigateProactiveJwtSmokeTest(unittest.TestCase):
                         "a coverage-driven proof has an empty run_id/case_id/check_id")
 
     def test_coverage_case_driver_reports_pending_cases_honestly(self):
-        """T05: the case-granular report exposes an honest per-case not-tested list;
+        """The case-granular report exposes an honest per-case not-tested list;
         every entry carries a reason (the I5 audit guarantee at case granularity)."""
         result = self._run(vulnerable=True, case_drive=True)
         cov = result.get("coverage") or {}
@@ -273,7 +290,7 @@ class InvestigateProactiveJwtSmokeTest(unittest.TestCase):
                                     f"case path fabricated a confirmed proof for {check_id}")
 
     def test_operational_failure_is_surfaced_as_degraded(self):
-        # R30: a phase that blows up is caught (never sinks the run) but must be
+        # A phase that blows up is caught (never sinks the run) but must be
         # SURFACED -- the result declares degraded + records the error, rather than
         # looking like a clean run that silently skipped coverage.
         from harness import coverage_tracker
@@ -298,7 +315,7 @@ class InvestigateProactiveJwtSmokeTest(unittest.TestCase):
             "server was still reported as a confirmed JWT forgery.")
 
     def test_declared_workflow_runs_through_investigate_production_caller(self):
-        """T07 wiring: the existing investigate job invokes the declared-workflow
+        """Workflow wiring: the investigate job invokes the declared-workflow
         adapter with its invocation-local RunContext and returns the result."""
         from harness.run_context import RunContext
         cfg = _test_config()
@@ -313,9 +330,8 @@ class InvestigateProactiveJwtSmokeTest(unittest.TestCase):
                                                 "complete": True, "steps": []})
         with patch("harness.engagement_builder.build_engagement", side_effect=_canned_engagement), \
              patch("harness.engagement_builder.execute_declared_workflows",
-                   new_callable=AsyncMock, return_value=[fake]) as execute, \
-             patch("httpx.AsyncClient.get", new_callable=AsyncMock,
-                   side_effect=_responder(False)):
+                   new_callable=AsyncMock, return_value=[fake]) as execute:
+            _target(self, False)
             async def _drive():
                 # Open, use, and close the RunContext's httpx clients on ONE event
                 # loop. Closing them on a second asyncio.run() loop raises
@@ -331,9 +347,9 @@ class InvestigateProactiveJwtSmokeTest(unittest.TestCase):
         self.assertIs(execute.await_args.args[1], ctx)
 
 
-class CoverageProofCoordinatesTest(unittest.TestCase):
-    """T05/R26: the coverage-driven proof carries the CONCRETE parameter case
-    coordinates, so a per-parameter coverage confirmation is a per-parameter T01
+class CoverageProofCoordinatesTest(_RunCase, unittest.TestCase):
+    """The coverage-driven proof carries the CONCRETE parameter case
+    coordinates, so a per-parameter coverage confirmation is a per-parameter
     proof (not an endpoint-wide one). Focused unit test of Orchestrator._coverage_proof."""
 
     def setUp(self):

@@ -1,60 +1,10 @@
 from __future__ import annotations
 import logging
 from .base import Validator
-from .sqlmap import SqlmapValidator
-from .cors_validator import CorsValidator
-from .recon_validator import ReconValidator
-from .http_request_smuggling_validator import HttpRequestSmugglingValidator
-from .web_cache_poisoning_validator import WebCachePoisoningValidator
-from .oauth_validator import OAuthValidator
-from .subdomain_takeover_validator import SubdomainTakeoverValidator
-from .crypto_validator import CryptoValidator
-from .csp_validator import CspValidator
-from .header_injection_validator import HeaderInjectionValidator
-from .api_security_validator import ApiSecurityValidator
-from .websocket_validator import WebsocketValidator
-from .race_condition_validator import RaceConditionValidator
-from .deserialization_validator import DeserializationValidator
-from .deserialization_oob_validator import DeserializationOobValidator
-from .browser_xss_validator import BrowserXssValidator
 from .cross_identity_validator import CrossIdentityValidator
-from .jwt_forge_validator import JwtForgeValidator
-from .ssrf_validator import SsrfValidator
-from .xxe_validator import XxeValidator
-from .command_injection_validator import CommandInjectionValidator
-from .ssti_validator import SstiValidator
-from .path_traversal_validator import PathTraversalValidator
-from .open_redirect_validator import OpenRedirectValidator
-from .sequence_validator import SequenceValidator
-from .auth_sequence_validator import AuthSequenceValidator
-from .challenge_echo_validator import ChallengeEchoValidator
-from .password_change_validator import PasswordChangeSessionValidator
-from .stored_xss_validator import StoredXssValidator
-from .verb_tamper_validator import VerbTamperValidator
-from .csrf_validator import CsrfValidator
-from .nosql_validator import NosqlValidator
-from .file_upload_validator import FileUploadValidator
-from .client_trust_validator import ClientTrustValidator
-from .rate_limit_validator import RateLimitValidator
-from .reset_token_validator import ResetTokenValidator
-from .dom_xss_validator import DomXssValidator
-from .toctou_validator import ToctouValidator
-from .verbose_error_validator import VerboseErrorValidator
-from .security_headers_validator import SecurityHeadersValidator
-from .error_handling_validator import ErrorHandlingValidator
-from .content_exposure_validator import ContentExposureValidator
-from .write_integrity_validator import WriteIntegrityValidator
 from harness.safety_gate import get_default_gate, record_active_enabled, reset_default_gate
 
 log = logging.getLogger(__name__)
-
-# Validators that mutate an HTTP parameter or body (injection) or replay a
-# state-changing request (CSRF): not run on an Engine.IO long-polling request
-# (volatile_params.is_polling_transport). Matches planner.POLLING_EXCLUDED_CAPABILITIES.
-POLLING_EXCLUDED_VALIDATORS = frozenset({
-    "sqlmap", "nosql", "command_injection", "ssti", "xxe", "header_injection_validator",
-    "path_traversal", "open_redirect", "stored_xss", "csrf",
-})
 
 
 class ValidatorRegistry:
@@ -79,376 +29,17 @@ class ValidatorRegistry:
         # send is centrally scope-locked, not only method-gated.
         _sqlmap_allowed = config.get("server", {}).get("allowed_hosts", [])
         get_default_gate({**cfg, "allowed_hosts": _sqlmap_allowed})
-        sqlmap_cfg = cfg.get("sqlmap", {})
+        # Refactor item 1: every validator is built by the one factory, from this
+        # config, sharing this registry's collaborator. Registration order is the
+        # factory's SPECS order (for_finding returns matches in that order);
+        # cross_identity (default off) is registered below.
+        from .factory import SPECS, ValidatorFactory
+        self.factory = ValidatorFactory(config, collaborator=self.collaborator,
+                                        allowed_hosts=_sqlmap_allowed)
         self.validators: dict[str, Validator] = {}
-        if sqlmap_cfg.get("enabled", True):
-            self.validators["sqlmap"] = SqlmapValidator(
-                binary=sqlmap_cfg.get("binary", "sqlmap"),
-                timeout_seconds=int(sqlmap_cfg.get("timeout_seconds", 90)),
-                level=int(sqlmap_cfg.get("level", 1)),
-                risk=int(sqlmap_cfg.get("risk", 1)),
-                create_endpoint_max_requests=int(sqlmap_cfg.get("create_endpoint_max_requests", 200)),
-                container_image=sqlmap_cfg.get("container_image"),
-                allowed_hosts=_sqlmap_allowed,
-            )
-        
-        # CORS validator
-        cors_cfg = cfg.get("cors", {})
-        if cors_cfg.get("enabled", True):
-            self.validators["cors"] = CorsValidator(
-                timeout=float(cors_cfg.get("timeout", 10.0)),
-                max_redirects=int(cors_cfg.get("max_redirects", 5)),
-                allowed_hosts=config.get("server", {}).get("allowed_hosts", []),
-            )
-        
-        # Recon validator
-        recon_cfg = cfg.get("recon", {})
-        if recon_cfg.get("enabled", True):
-            self.validators["recon"] = ReconValidator(
-                timeout=float(recon_cfg.get("timeout", 15.0)),
-                max_redirects=int(recon_cfg.get("max_redirects", 10)),
-                max_depth=int(recon_cfg.get("max_depth", 5)),
-                allowed_hosts=_sqlmap_allowed,
-            )
-
-        # HTTP Request Smuggling validator
-        hrs_cfg = cfg.get("http_request_smuggling", {})
-        if hrs_cfg.get("enabled", True):
-            self.validators["http_request_smuggling"] = HttpRequestSmugglingValidator(
-                timeout=float(hrs_cfg.get("timeout", 30.0)),
-                max_redirects=int(hrs_cfg.get("max_redirects", 0)),
-                allowed_hosts=_sqlmap_allowed,
-            )
-
-        # Web Cache Poisoning validator
-        cache_cfg = cfg.get("web_cache_poisoning", {})
-        if cache_cfg.get("enabled", True):
-            self.validators["web_cache_poisoning"] = WebCachePoisoningValidator(
-                timeout=float(cache_cfg.get("timeout", 15.0)),
-                max_redirects=int(cache_cfg.get("max_redirects", 5)),
-                allowed_hosts=_sqlmap_allowed,
-            )
-
-        # OAuth / OIDC validator
-        oauth_cfg = cfg.get("oauth", {})
-        if oauth_cfg.get("enabled", True):
-            self.validators["oauth"] = OAuthValidator(
-                timeout=float(oauth_cfg.get("timeout", 10.0)),
-                max_redirects=int(oauth_cfg.get("max_redirects", 0)),
-            )
-
-        # Subdomain Takeover validator
-        takeover_cfg = cfg.get("subdomain_takeover", {})
-        if takeover_cfg.get("enabled", True):
-            self.validators["subdomain_takeover"] = SubdomainTakeoverValidator(
-                timeout=float(takeover_cfg.get("timeout", 15.0)),
-                max_redirects=int(takeover_cfg.get("max_redirects", 3)),
-            )
-
-        # Crypto / TLS validator
-        crypto_cfg = cfg.get("crypto", {})
-        if crypto_cfg.get("enabled", True):
-            self.validators["crypto"] = CryptoValidator(
-                timeout=float(crypto_cfg.get("timeout", 10.0)),
-                allowed_hosts=_sqlmap_allowed,
-            )
-
-        # CSP / Clickjacking validator
-        csp_cfg = cfg.get("csp", {})
-        if csp_cfg.get("enabled", True):
-            self.validators["csp"] = CspValidator(
-                timeout=float(csp_cfg.get("timeout", 10.0)),
-                max_redirects=int(csp_cfg.get("max_redirects", 5)),
-                allowed_hosts=_sqlmap_allowed,
-            )
-
-        # Header Injection validator
-        header_inj_cfg = cfg.get("header_injection", {})
-        if header_inj_cfg.get("enabled", True):
-            self.validators["header_injection"] = HeaderInjectionValidator(
-                timeout=float(header_inj_cfg.get("timeout", 10.0)),
-                allowed_hosts=_sqlmap_allowed,
-            )
-
-        # API Security validator
-        api_sec_cfg = cfg.get("api_security", {})
-        if api_sec_cfg.get("enabled", True):
-            self.validators["api_security"] = ApiSecurityValidator(
-                timeout=float(api_sec_cfg.get("timeout", 10.0)),
-            )
-
-        # WebSocket validator
-        websocket_cfg = cfg.get("websocket", {})
-        if websocket_cfg.get("enabled", True):
-            self.validators["websocket"] = WebsocketValidator(
-                timeout=float(websocket_cfg.get("timeout", 10.0)),
-                allowed_hosts=_sqlmap_allowed,
-            )
-
-        # Race Condition validator
-        race_cfg = cfg.get("race_condition", {})
-        if race_cfg.get("enabled", True):
-            self.validators["race_condition"] = RaceConditionValidator(
-                timeout=float(race_cfg.get("timeout", 15.0)),
-                burst_size=int(race_cfg.get("burst_size", 12)),
-                target_email=race_cfg.get("target_email"),
-                mailbox_url=race_cfg.get("mailbox_url"),
-                email_race_rounds=int(race_cfg.get("email_race_rounds", 6)),
-            )
-
-        # Insecure Deserialization validator (passive local inspection, not active)
-        deser_cfg = cfg.get("deserialization", {})
-        if deser_cfg.get("enabled", True):
-            self.validators["deserialization"] = DeserializationValidator()
-
-        _allowed = config.get("server", {}).get("allowed_hosts", [])
-        # JWT-forgery leg -- pure Python, forge alg:none/reused-sig and replay to
-        # prove the signature isn't verified. Active (sends replays), GET-only.
-        jwt_cfg = cfg.get("jwt_forge", {})
-        if jwt_cfg.get("enabled", True):
-            self.validators["jwt_forge"] = JwtForgeValidator(
-                allowed_hosts=_allowed, timeout=float(jwt_cfg.get("timeout", 10.0)))
-        # SSRF leg -- OOB via the in-process collaborator (redirect a URL param to
-        # a callback and watch for the hit). Active.
-        ssrf_cfg = cfg.get("ssrf", {})
-        if ssrf_cfg.get("enabled", True):
-            self.validators["ssrf"] = SsrfValidator(
-                allowed_hosts=_allowed, timeout=float(ssrf_cfg.get("timeout", 10.0)), collaborator=self.collaborator, oob_callbacks_enabled=bool(cfg.get("oob_callbacks_enabled", True)))
-        # XXE leg -- OOB via the collaborator (external entity -> callback). Active.
-        xxe_cfg = cfg.get("xxe", {})
-        if xxe_cfg.get("enabled", True):
-            self.validators["xxe"] = XxeValidator(
-                allowed_hosts=_allowed, timeout=float(xxe_cfg.get("timeout", 10.0)), collaborator=self.collaborator, oob_callbacks_enabled=bool(cfg.get("oob_callbacks_enabled", True)))
-        # Command-injection leg -- OOB via the collaborator (shell payload -> callback).
-        # Active; a non-GET replay also needs allow_mutating_replay.
-        cmdi_cfg = cfg.get("command_injection", {})
-        if cmdi_cfg.get("enabled", True):
-            self.validators["command_injection"] = CommandInjectionValidator(
-                allowed_hosts=_allowed, timeout=float(cmdi_cfg.get("timeout", 10.0)), collaborator=self.collaborator, oob_callbacks_enabled=bool(cfg.get("oob_callbacks_enabled", True)))
-        # SSTI leg -- in-band arithmetic differential (proves template evaluation). Active.
-        ssti_cfg = cfg.get("ssti", {})
-        if ssti_cfg.get("enabled", True):
-            self.validators["ssti"] = SstiValidator(
-                allowed_hosts=_allowed, timeout=float(ssti_cfg.get("timeout", 10.0)))
-        # IDOR read leg -- single-principal object-id read differential (own vs
-        # foreign vs absent). Read-only (GET); never a mutating/destructive replay.
-        idor_cfg = cfg.get("idor_read", {})
-        if idor_cfg.get("enabled", True):
-            from .idor_read_validator import IdorReadValidator
-            self.validators["idor_read"] = IdorReadValidator(
-                allowed_hosts=_allowed, timeout=float(idor_cfg.get("timeout", 10.0)))
-        # Path-traversal leg -- reads a canonical system file via a traversal payload. Active.
-        pt_cfg = cfg.get("path_traversal", {})
-        if pt_cfg.get("enabled", True):
-            self.validators["path_traversal"] = PathTraversalValidator(
-                allowed_hosts=_allowed, timeout=float(pt_cfg.get("timeout", 10.0)))
-        # Open-redirect leg -- points a redirect param off-origin and checks Location. Active.
-        or_cfg = cfg.get("open_redirect", {})
-        if or_cfg.get("enabled", True):
-            self.validators["open_redirect"] = OpenRedirectValidator(
-                allowed_hosts=_allowed, timeout=float(or_cfg.get("timeout", 10.0)))
-        # Stateful sequence leg -- write-then-re-read differential (mass-assignment /
-        # privilege escalation the single-shot echo check misses). Active; the write
-        # is mutating, so it also needs allow_mutating_replay.
-        seq_cfg = cfg.get("sequence", {})
-        if seq_cfg.get("enabled", True):
-            self.validators["sequence"] = SequenceValidator(
-                allowed_hosts=_allowed, timeout=float(seq_cfg.get("timeout", 10.0)))
-        # Active deserialization leg -- Python-pickle OOB beacon (benign loopback
-        # fetch proving code execution). Active; executes code, so self-gated on
-        # allow_mutating_replay. Distinct from the passive format-fingerprint
-        # "deserialization" validator, which stays registered above.
-        deser_oob_cfg = cfg.get("deserialization_oob", {})
-        if deser_oob_cfg.get("enabled", True):
-            self.validators["deserialization_oob"] = DeserializationOobValidator(
-                allowed_hosts=_allowed, timeout=float(deser_oob_cfg.get("timeout", 10.0)), collaborator=self.collaborator)
-        # Auth-mechanism legs -- session fixation / weak-password / username enum
-        # multi-request flows. Active; POST sends need allow_mutating_replay.
-        auth_cfg = cfg.get("auth_sequence", {})
-        if auth_cfg.get("enabled", True):
-            self.validators["auth_sequence"] = AuthSequenceValidator(
-                allowed_hosts=_allowed, timeout=float(auth_cfg.get("timeout", 10.0)),
-                confirm_lookup=bool(auth_cfg.get("confirm_lookup", True)))
-        # R11-8 (c): a challenge response that carries its own answer. Passive over
-        # captured pairs; the active submit and confirmation are both opt-in.
-        ce_cfg = cfg.get("challenge_echo", {})
-        if ce_cfg.get("enabled", True):
-            self.validators["challenge_echo"] = ChallengeEchoValidator(
-                allowed_hosts=_allowed, timeout=float(ce_cfg.get("timeout", 10.0)),
-                confirm=bool(ce_cfg.get("confirm", True)),
-                active_submit=bool(ce_cfg.get("active_submit", False)),
-                max_submissions=int(ce_cfg.get("max_submissions", 4)))
-        # R11-8 (b): a run-owned identity's token across its own password change.
-        # A write: allow_mutating_replay and mutating_ceiling_by_check >= 2.
-        pc_cfg = cfg.get("password_change_session", {})
-        if pc_cfg.get("enabled", True):
-            self.validators["password_change_session"] = PasswordChangeSessionValidator(
-                allowed_hosts=_allowed, timeout=float(pc_cfg.get("timeout", 10.0)))
-        # Stored/second-order XSS leg -- plant via a write, confirm on an
-        # independent HTML render. Active; mutating plant needs allow_mutating_replay.
-        sxss_cfg = cfg.get("stored_xss", {})
-        if sxss_cfg.get("enabled", True):
-            self.validators["stored_xss"] = StoredXssValidator(
-                allowed_hosts=_allowed, timeout=float(sxss_cfg.get("timeout", 10.0)))
-
-        # Verb-tamper leg -- safe subset: read-only method alternates + override
-        # headers. Active; does NOT send blind mutating methods (PUT/DELETE).
-        vt_cfg = cfg.get("verb_tamper", {})
-        if vt_cfg.get("enabled", True):
-            # An override POST the server ignores can create an object; the
-            # operator's declared restore routes say where it can be deleted.
-            self.validators["verb_tamper"] = VerbTamperValidator(
-                allowed_hosts=_allowed, timeout=float(vt_cfg.get("timeout", 10.0)),
-                try_mutating_methods=bool(vt_cfg.get("try_mutating_methods", False)),
-                restore_routes=(cfg.get("write_integrity", {}) or {}).get("restore_routes") or ())
-        # CSRF leg -- deterministic property check: replays a state-changing
-        # request without the CSRF token and checks SameSite. Active; mutating
-        # replay gated by allow_mutating_replay.
-        csrf_cfg = cfg.get("csrf", {})
-        if csrf_cfg.get("enabled", True):
-            self.validators["csrf"] = CsrfValidator(
-                allowed_hosts=_allowed, timeout=float(csrf_cfg.get("timeout", 10.0)))
-        # NoSQL login-operator differential -- fresh anti-CSRF token per attempt,
-        # negative regex control, and independent administrator-page readback.
-        nosql_cfg = cfg.get("nosql", {})
-        if nosql_cfg.get("enabled", True):
-            self.validators["nosql"] = NosqlValidator(
-                allowed_hosts=_allowed, timeout=float(nosql_cfg.get("timeout", 10.0)))
-        # File-upload extension bypass -- uploads a benign .html file and checks
-        # if it is stored and retrievable. Active; the upload is mutating.
-        fu_cfg = cfg.get("file_upload", {})
-        if fu_cfg.get("enabled", True):
-            self.validators["file_upload"] = FileUploadValidator(
-                allowed_hosts=_allowed, timeout=float(fu_cfg.get("timeout", 15.0)))
-        # Excessive trust in client-side controls -- tampers a server-owned value
-        # field (price/amount/total) and confirms the server reflects it back on an
-        # independent read. Active; the tamper write is gated by allow_mutating_replay.
-        ct_cfg = cfg.get("client_trust", {})
-        if ct_cfg.get("enabled", True):
-            self.validators["client_trust"] = ClientTrustValidator(
-                allowed_hosts=_allowed, timeout=float(ct_cfg.get("timeout", 10.0)))
-        # Rate-limit / lockout absence -- replays the captured auth request N times
-        # (safe subset: unchanged, valid creds) via authorize_burst and confirms no
-        # 429/lockout after min_attempts. Active; gated by max_burst_size + mutating.
-        rl_cfg = cfg.get("rate_limit", {})
-        if rl_cfg.get("enabled", True):
-            self.validators["rate_limit"] = RateLimitValidator(
-                allowed_hosts=_allowed, timeout=float(rl_cfg.get("timeout", 10.0)),
-                min_attempts=int(rl_cfg.get("min_attempts", 12)),
-                confirm_reset_answer=bool(rl_cfg.get("confirm_reset_answer", True)))
-        # Predictable reset-token -- samples reset tokens and confirms only the
-        # unambiguous predictability cases (sequential/timestamp/below-floor/
-        # derived). Active; the reset trigger is a mutating POST (allow_mutating_replay).
-        rt_cfg = cfg.get("reset_token", {})
-        if rt_cfg.get("enabled", True):
-            self.validators["reset_token"] = ResetTokenValidator(
-                allowed_hosts=_allowed, timeout=float(rt_cfg.get("timeout", 10.0)),
-                samples=int(rt_cfg.get("samples", 5)))
-        # TOCTOU privilege-escalation race -- concurrent burst of an authority write
-        # + baseline/verify re-reads. Active; burst gated by max_burst_size + mutating.
-        toctou_cfg = cfg.get("toctou", {})
-        if toctou_cfg.get("enabled", True):
-            self.validators["toctou"] = ToctouValidator(
-                allowed_hosts=_allowed, timeout=float(toctou_cfg.get("timeout", 10.0)),
-                burst_size=int(toctou_cfg.get("burst_size", 12)))
-        # Write integrity -- creates, reads back and deletes (or updates and
-        # restores) to confirm cross-identity, forged-authorship, business-rule,
-        # create-time mass-assignment and create-validation write flaws. Active;
-        # every write needs allow_mutating_replay, a per-case write ceiling
-        # (mutating_ceiling_by_check.write_integrity) and a known restore route.
-        wi_cfg = cfg.get("write_integrity", {})
-        if wi_cfg.get("enabled", True):
-            from harness.config_schema import parse_validators_flags
-            self.validators["write_integrity"] = WriteIntegrityValidator(
-                allowed_hosts=_allowed, restore_routes=wi_cfg.get("restore_routes") or (),
-                allow_writes=parse_validators_flags(cfg)["allow_mutating_replay"])
-        # R11-7 business flows -- checkout tamper, coupon misuse, 2FA disable without
-        # step-up, replayed from the run's own captured flow on run-owned identities.
-        # Sends nothing unless allow_mutating_replay, active_enabled and an explicit
-        # mutating_ceiling_by_check.business_flow entry are all set.
-        bf_cfg = cfg.get("business_flow", {}) or {}
-        if bf_cfg.get("enabled", True):
-            from harness.config_schema import parse_validators_flags
-            from .business_flow_validator import BusinessFlowValidator
-            self.validators["business_flow"] = BusinessFlowValidator(
-                allowed_hosts=_allowed, read_backs=bf_cfg.get("read_backs") or (),
-                coupons=bf_cfg.get("coupons") or {},
-                mfa_status_reads=bf_cfg.get("mfa_status_reads") or (),
-                settlement_race=bf_cfg.get("settlement_race") is True,
-                race_copies=int(bf_cfg.get("race_copies", 2) or 2),
-                max_variants=int(bf_cfg.get("max_variants", 2) or 2),
-                allow_writes=parse_validators_flags(cfg)["allow_mutating_replay"])
-
-        # DOM-based XSS leg -- drives a real browser with the payload in the URL
-        # FRAGMENT (never sent to the server), so execution proves a client-side
-        # source->sink taint. Same browser seam as browser_xss; active.
-        dom_cfg = cfg.get("dom_xss", {})
-        if dom_cfg.get("enabled", True):
-            self.validators["dom_xss"] = DomXssValidator(
-                timeout=float(dom_cfg.get("timeout", 15.0)),
-                allowed_hosts=config.get("server", {}).get("allowed_hosts", []),
-                wait_ms=int(dom_cfg.get("wait_ms", 1200)),
-                max_visits=int(dom_cfg.get("max_visits", 8)),
-                cdp_endpoint=dom_cfg.get("cdp_endpoint") or None)
-
-        # Verbose error / stack trace / debug info validator (passive -- no network).
-        verbose_cfg = cfg.get("verbose_error", {})
-        if verbose_cfg.get("enabled", True):
-            self.validators["verbose_error"] = VerboseErrorValidator()
-
-        # WSTG-CONF-14 coverage adapter (passive -- judges captured response headers).
-        if cfg.get("security_headers", {}).get("enabled", True):
-            self.validators["security_headers"] = SecurityHeadersValidator()
-
-        # WSTG-ERRH-01 coverage adapter (passive -- judges captured error responses).
-        if cfg.get("error_handling", {}).get("enabled", True):
-            self.validators["error_handling"] = ErrorHandlingValidator()
-
-        # AV-EXPOSURE-01 coverage adapter (passive -- judges captured 2xx bodies).
-        if cfg.get("content_exposure", {}).get("enabled", True):
-            self.validators["content_exposure"] = ContentExposureValidator()
-
-        # r9 exposure leads (AV-EXPOSURE-02/03/04, AV-FILTER-01, AV-WELLKNOWN-01): GET-only
-        # legs that fetch what a listing or metrics capture points at, and the origin's
-        # .well-known files. Active: they run only under validators.active_enabled.
-        from .exposure_leads import (FilterBypassValidator, ListingExposureValidator,
-                                     MetricsExposureValidator, SensitiveFileValidator,
-                                     WellKnownValidator)
-        le_cfg = cfg.get("listing_exposure", {})
-        if le_cfg.get("enabled", True):
-            self.validators["listing_exposure"] = ListingExposureValidator(
-                allowed_hosts=_allowed, timeout=float(le_cfg.get("timeout", 10.0)))
-        fb_cfg = cfg.get("filter_bypass", {})
-        if fb_cfg.get("enabled", True):
-            self.validators["filter_bypass"] = FilterBypassValidator(
-                allowed_hosts=_allowed, timeout=float(fb_cfg.get("timeout", 10.0)))
-        me_cfg = cfg.get("metrics_exposure", {})
-        if me_cfg.get("enabled", True):
-            self.validators["metrics_exposure"] = MetricsExposureValidator(
-                allowed_hosts=_allowed, timeout=float(me_cfg.get("timeout", 10.0)))
-        sf_cfg = cfg.get("sensitive_file", {})
-        if sf_cfg.get("enabled", True):
-            self.validators["sensitive_file"] = SensitiveFileValidator(
-                allowed_hosts=_allowed, timeout=float(sf_cfg.get("timeout", 10.0)))
-        wk_cfg = cfg.get("well_known", {})
-        if wk_cfg.get("enabled", True):
-            self.validators["well_known"] = WellKnownValidator(
-                allowed_hosts=_allowed, timeout=float(wk_cfg.get("timeout", 10.0)))
-
-        # Browser-driven XSS validator (A2) -- active: loads candidate URLs in a
-        # real headless browser and confirms only on observed script execution.
-        # Enabled here just registers it; it still only RUNS when
-        # validators.active_enabled is set (active=True) AND a browser engine is
-        # installed (else it skips). Scope comes from server.allowed_hosts.
-        bxss_cfg = cfg.get("browser_xss", {})
-        if bxss_cfg.get("enabled", True):
-            self.validators["browser_xss"] = BrowserXssValidator(
-                timeout=float(bxss_cfg.get("timeout", 15.0)),
-                allowed_hosts=config.get("server", {}).get("allowed_hosts", []),
-                wait_ms=int(bxss_cfg.get("wait_ms", 1200)),
-                max_visits=int(bxss_cfg.get("max_visits", 8)),
-                cdp_endpoint=bxss_cfg.get("cdp_endpoint") or None,
-            )
+        for name in SPECS:
+            if name != "cross_identity" and self.factory.enabled(name):
+                self.validators[name] = self.factory.build(name)
 
         # Cross-identity (Autorize-style) access-control validator. DEFAULT OFF
         # (opt-in): it sends live requests and needs tester-supplied identities.
@@ -474,32 +65,28 @@ class ValidatorRegistry:
             self.validators["cross_identity"] = self._build_cross_identity()
 
     def _build_cross_identity(self) -> CrossIdentityValidator:
-        return CrossIdentityValidator(
-            allowed_hosts=self._allowed_hosts,
-            timeout=float(self._xid_cfg.get("timeout", 10.0)),
-            max_identities=int(self._xid_cfg.get("max_identities", 3)),
-            ownership=self.ownership,
-            delete_restore_method=str(self._xid_cfg.get("delete_restore_method", "")),
-            allow_writes=getattr(self, "_allow_mutating_replay", False),
-        )
+        return self.factory.build("cross_identity", ownership=self.ownership)
 
     def set_ownership(self, ledger) -> None:
         """Inject the declared-ownership source (WL-04 / D1 seam). Applies to the
         registered and the auto-armed cross-identity validator alike; the cached
         auto-armed instance is rebuilt so a declaration made after arming counts."""
         self.ownership = ledger
-        for name in ("cross_identity", "idor_read", "write_integrity"):
-            validator = self.validators.get(name)
-            if validator is not None:
+        for validator in self.validators.values():
+            if getattr(validator, "takes_ownership", False):
                 validator.ownership = ledger
         self._auto_xid = None
 
-    def set_active_enabled(self, enabled: bool, *, source: str = "settings") -> None:
+    def set_active_enabled(self, enabled: bool, *, source: str = "settings",
+                           run_context=None) -> None:
         """Runtime toggle for the active-validator gate (validators.active_enabled).
         In-memory only; never written back to config. Does NOT persist across a
         server restart -- deliberately, like the identities it authorizes. ARC-11:
         the change is logged (safety_gate.record_active_enabled) so the manifest of
-        a run that was live at the time records it."""
+        a run that was live at the time records it. The mutating-replay warning
+        reads `run_context`'s gate when a run is armed through this call, else
+        the gate seeded from this registry's config (the /settings toggle has no
+        run: the next run's gate is built from that same config)."""
         self.active_enabled = bool(enabled)
         record_active_enabled(self.active_enabled, source=source)
         # Second-switch visibility: active_enabled ALONE does not exercise the
@@ -511,7 +98,8 @@ class ValidatorRegistry:
         # flows and the command-injection/SSTI/XXE/deserialization OOB sends were
         # all blocked at the gate. Warn up front, when the gate is armed, rather
         # than leaving the operator to infer it from per-send BLOCKED logs.
-        if enabled and not get_default_gate().config.allow_mutating_replay:
+        gate = run_context.gate if run_context is not None else get_default_gate()
+        if enabled and not gate.config.allow_mutating_replay:
             log.warning(
                 "active mode armed (validators.active_enabled=on) but "
                 "validators.allow_mutating_replay is OFF -- every validator whose "
@@ -552,42 +140,38 @@ class ValidatorRegistry:
             self._auto_xid = self._build_cross_identity()
         return self._auto_xid
 
+    def _leg_settings(self, name: str) -> dict:
+        """The leg's validators.<name> section ({} for a registry built without one)."""
+        factory = getattr(self, "factory", None)
+        return factory.section(name) if factory is not None else {}
+
     def capability_for_check(self, check, exchange, *, run_context=None, validator=None):
         """Exact procedure/readiness for catalog dispatch; performs no I/O.
 
-        Unrelated legacy adapters keep their existing class. This deliberately
-        does not make the broad auth taxonomy executable.
+        The generic gates are here; each leg's shape and permission gates are its
+        class's declarations (validators/readiness.py), the class factory.SPECS
+        names for the check's confirmation family. This deliberately does not make
+        the broad auth taxonomy executable.
         """
-        from urllib.parse import urlsplit
+        from .factory import SPECS, validator_class
+        from .readiness import MANUAL, ReadinessQuery, Ready
         family = check.confirmation
+        leg = validator_class(family) if family in SPECS else None
         # WG-2 (3): a shared-class row names the sub-check its leg runs (e.g.
         # username_enumeration for WSTG-IDNT-04), so the leg is handed that class.
-        finding_class = getattr(check, "leg_class", "") or check.vulnerability_class
-        mechanism = "legacy:" + family
+        q = ReadinessQuery(check=check, exchange=exchange, run_context=run_context,
+                           settings=self._leg_settings(family),
+                           mechanism="legacy:" + family,
+                           finding_class=getattr(check, "leg_class", "") or check.vulnerability_class)
+
         def decision(status, code, reason):
             return {"status": status, "reason_code": code, "reason": reason,
-                    "mechanism_id": mechanism if status != "unsupported" else None,
-                    "mechanism_version": 1, "finding_class": finding_class if status == "ready" else None}
-        unavailable = {
-            "WSTG-CONF-06": "method enumeration is not a security verdict",
-            "WSTG-CONF-07": "HTTP absence does not prove HTTPS HSTS policy",
-            "WSTG-INFO-02": "fingerprinting is reconnaissance, without this check adapter",
-            "WSTG-INFO-05": "comments alone do not establish sensitive disclosure",
-            "WSTG-ATHN-04": "generic authentication bypass has no exact bound procedure",
-            "WSTG-SESS-01": "generic session management has no exact bound procedure",
-        }
-        if check.id == "WSTG-CRYP-01":
-            if exchange is not None and urlsplit(exchange.url).scheme == "http":
-                return decision("unsupported", "protocol_inapplicable", "no TLS surface on this HTTP target")
-            return decision("unsupported", "check_adapter_missing", "no TLS configuration adapter is bound")
-        if (check.id == "WSTG-CONF-07" and exchange is not None
-                and urlsplit(exchange.url).scheme == "http"):
-            # RFC 6797 8.1: a browser ignores Strict-Transport-Security over plain HTTP.
-            return decision("unsupported", "protocol_inapplicable",
-                            "HSTS applies to HTTPS responses; this target is plain HTTP")
-        if check.id in unavailable:
-            return decision("unsupported", "check_adapter_missing", unavailable[check.id])
-        if family == "manual":
+                    "mechanism_id": q.mechanism if status != "unsupported" else None,
+                    "mechanism_version": 1, "finding_class": q.finding_class if status == "ready" else None}
+        refusal = leg.check_precondition(q) if leg is not None else None
+        if refusal is not None:
+            return decision(*refusal)
+        if family == MANUAL:
             return decision("unsupported", "manual_required", "operator verification is required")
         if validator is None:
             validator = self.validators.get(family)
@@ -605,208 +189,18 @@ class ValidatorRegistry:
         # rule here too (r9 spent about 2 h of its drive on these legs).
         from harness.volatile_params import is_polling_transport
         if (is_polling_transport(exchange.url or "")
-                and {family, getattr(validator, "name", "")} & POLLING_EXCLUDED_VALIDATORS):
+                and (getattr(leg, "polling_excluded", False)
+                     or getattr(validator, "polling_excluded", False))):
             return decision("unsupported", "protocol_inapplicable",
                             "a long-polling transport request carries framing, not application input")
-        if check.id == "WSTG-SESS-07":
-            # R11-8 (b): decodes the session JWTs the run already holds; sends nothing,
-            # so it needs no mutating-replay permission, and no JWT means no case.
-            from .auth_sequence_validator import _session_jwts
-            if not _session_jwts(exchange, run_context):
-                return decision("needs_prerequisite", "missing_credentials",
-                                "no session JWT in the capture or the run's identities")
-            return decision("ready", "ready", "decode-only token expiry check") | {
-                "mechanism_id": "auth.token_expiry"}
-        if check.id == "AV-PWCHANGE-01":
-            from .password_change_validator import change_shape
-            if change_shape(exchange) is None:
-                return decision("unsupported", "unsupported_boundary",
-                                "needs a captured change-password request")
-            gate = getattr(run_context, "gate", None)
-            if gate is None or not gate.config.allow_mutating_replay or \
-                    gate.mutating_headroom(None, "password_change_session")[2] < 2:
-                return decision("policy_denied", "mutating_policy_denied",
-                                "the change and its restore need allow_mutating_replay and "
-                                "mutating_ceiling_by_check.password_change_session >= 2")
-            return decision("ready", "ready", "password change with restore") | {
-                "mechanism_id": "auth.password_change_session"}
-        method = (exchange.method or "GET").upper()
-        path = urlsplit(exchange.url).path.lower()
-        if check.id in {"WSTG-ATHN-07", "WSTG-SESS-03", "WSTG-IDNT-04", "WSTG-ATHN-11", "WSTG-SESS-06"}:
-            from .auth_sequence_validator import _parse_body, _find_key, _PASS_KEYS, _USER_KEYS
-            from .auth_sequence_validator import _query_identifier
-            fields, _kind = _parse_body(exchange)
-            password, user = _find_key(fields, _PASS_KEYS), _find_key(fields, _USER_KEYS)
-            if (check.id == "WSTG-IDNT-04" and method == "GET"
-                    and _query_identifier(exchange) is not None):
-                # R11-8 (c): a GET lookup that takes the account identifier in its
-                # query (a recovery lookup). r11 never dispatched one: only a
-                # captured credential write passed this gate.
-                return decision("ready", "ready", "identifier lookup") | {
-                    "mechanism_id": "auth.account_lookup"}
-            if method not in {"POST", "PUT"}:
-                return decision("unsupported", "unsupported_method", "auth procedure needs a captured credential write")
-            if check.id == "WSTG-ATHN-07":
-                if not any(word in path for word in ("regist", "signup", "sign-up")):
-                    return decision("unsupported", "unsupported_boundary", "weak-password procedure requires registration")
-                finding_class, mechanism = "weak_password_policy", "auth.weak_password_policy"
-            elif check.id == "WSTG-ATHN-11":
-                # WG-2 row: the MFA leg replays a step-1 login, never a registration.
-                if (any(word in path for word in ("regist", "signup", "sign-up"))
-                        or not any(word in path for word in ("login", "signin", "sign-in", "session", "auth"))):
-                    return decision("unsupported", "unsupported_boundary", "MFA procedure requires an observed login")
-                mechanism = "auth.mfa_bypass"
-            elif check.id == "WSTG-IDNT-04":
-                # WG-2 row: the enumeration leg swaps the captured username (the
-                # password is optional), so a capture without one must not spend budget.
-                mechanism = "auth.username_enumeration"
-                if not user or not str(fields.get(user) or "").strip():
-                    return decision("needs_prerequisite", "missing_credentials",
-                                    "a captured username/email field is required")
-            elif check.id == "WSTG-SESS-06":
-                # WG-3: the logout leg mints its own throwaway login from the
-                # captured one, so it needs that login, as session fixation does.
-                if not any(word in path for word in ("login", "signin", "sign-in", "session")):
-                    return decision("unsupported", "unsupported_boundary", "logout invalidation requires an observed login")
-                mechanism = "auth.logout_invalidation"
-            else:
-                if not any(word in path for word in ("login", "signin", "sign-in", "session")):
-                    return decision("unsupported", "unsupported_boundary", "session fixation requires an observed login")
-                finding_class, mechanism = "session_fixation", "auth.session_fixation"
-            if check.id != "WSTG-IDNT-04" and (not password or not user):
-                return decision("needs_prerequisite", "missing_credentials", "captured username/password fields are required")
-        if family == "nosql":
-            from .nosql_validator import _login_boundary, operator_targets, path_id_segments
-            if _login_boundary(exchange):
-                mechanism = "nosql.login_operator"
-            elif operator_targets(exchange) or path_id_segments(exchange):
-                # r7: the finding's own request, one parameter at a time.
-                mechanism = "nosql.operator_differential"
-            else:
-                return decision("needs_prerequisite", "missing_parameter",
-                                "a captured query or body parameter is required")
-        if family == "csp":
-            content_type = next((str(v).lower() for k,v in exchange.response_headers.items()
-                                 if k.lower() == "content-type"), "")
-            if not content_type:
-                return decision("needs_prerequisite", "missing_response_media_type", "observed response media type is required")
-            if "html" not in content_type:
-                return decision("unsupported", "non_html_response", "this CSP procedure requires an HTML response")
-        if family in {"listing_exposure", "filter_bypass", "metrics_exposure",
-                      "sensitive_file"} and method != "GET":
-            return decision("unsupported", "unsupported_method", "this procedure replays a captured GET")
-        if family in {"listing_exposure", "filter_bypass"}:
-            from .exposure_leads import parse_listing
-            if not parse_listing(exchange):
-                return decision("unsupported", "not_a_listing",
-                                "the captured response is not a directory listing")
-        if family == "metrics_exposure":
-            from .exposure_leads import is_metrics_exposition
-            if not is_metrics_exposition(exchange.response_status, exchange.response_headers,
-                                         exchange.response_body or ""):
-                return decision("unsupported", "not_metrics",
-                                "the captured response is not a metrics exposition")
-        if family == "sensitive_file":
-            from .exposure_leads import direct_file_sensitivity
-            if direct_file_sensitivity(exchange) is None:
-                return decision("unsupported", "not_a_sensitive_file",
-                                "the captured response is not a sensitive file")
-        if family == "jwt_forge":
-            from .jwt_forge_validator import _extract_jwt, _decode
-            if method != "GET":
-                return decision("unsupported", "unsupported_method", "JWT forge replay is GET-only")
-            token = _extract_jwt(exchange.request_headers)
-            if not token:
-                return decision("needs_prerequisite", "missing_jwt", "an observed JWT is required")
-            if not _decode(token[1]):
-                return decision("needs_prerequisite", "undecodable_jwt", "a complete decodable observed JWT is required")
-        if family == "cross_identity" and run_context is not None and not any(
-                s.headers and s.principal_id != "anonymous" and s.health != "expired"
-                for s in run_context.sessions.identities()):
-            return decision("needs_prerequisite", "missing_principal", "a registered non-expired authenticated principal is required")
-        if family == "cross_identity" and run_context is not None and not any(
-                s.principal_id == "anonymous" and s.health != "expired"
-                for s in run_context.sessions.identities()):
-            return decision("needs_prerequisite", "missing_anonymous_control", "an explicit anonymous control session is required")
-        if family == "cross_identity" and method not in {"GET", "PUT", "PATCH", "DELETE"}:
-            return decision("unsupported", "unsupported_method", "cross-identity supports GET and reversible object writes")
-        if family == "cross_identity" and method in {"PUT", "PATCH", "DELETE"}:
-            if run_context is None or not run_context.gate.config.allow_mutating_replay:
-                return decision("policy_denied", "mutating_policy_denied", "write authorization requires explicit mutating replay permission")
-            if method == "DELETE" and str(self._xid_cfg.get("delete_restore_method", "")).upper() != "PUT":
-                return decision("needs_prerequisite", "missing_restore_contract", "DELETE requires an explicit PUT recreation contract")
-        if family == "write_integrity":
-            from .write_integrity_validator import (BUSINESS_RULE_TAMPER, FORGED_AUTHORSHIP,
-                                                    UNAUTHORIZED_UPDATE, kind_for,
-                                                    _is_create, _json_object)
-            kind = kind_for(finding_class, exchange)
-            if method not in {"POST", "PUT", "PATCH"} or kind is None:
-                return decision("unsupported", "unsupported_method", "write checks need a captured JSON create or update")
-            if _json_object(exchange.request_body) is None:
-                return decision("needs_prerequisite", "missing_json_body", "a captured JSON object body is required")
-            if not _is_create(exchange) and kind not in (BUSINESS_RULE_TAMPER, FORGED_AUTHORSHIP,
-                                                         UNAUTHORIZED_UPDATE):
-                return decision("unsupported", "unsupported_method", "this write check needs a POST create to a collection")
-            if run_context is None or not run_context.gate.config.allow_mutating_replay:
-                return decision("policy_denied", "mutating_policy_denied", "write checks require explicit mutating replay permission")
-            mechanism = "write_integrity." + kind
-        if family == "client_trust":
-            # WG-2 item 5: the tamper is a write and a granted plan/membership may
-            # have no undo, so the drive needs explicit mutating permission too.
-            from .client_trust_validator import has_trust_shape
-            if method not in {"POST", "PUT", "PATCH"}:
-                return decision("unsupported", "unsupported_method",
-                                "client-trust tampers a captured POST/PUT/PATCH write")
-            if not has_trust_shape(exchange):
-                return decision("unsupported", "no_trust_field",
-                                "the captured body has no server-owned field to tamper")
-            if run_context is None or not run_context.gate.config.allow_mutating_replay:
-                return decision("policy_denied", "mutating_policy_denied",
-                                "client-trust tampers require explicit mutating replay permission")
-            mechanism = "client_trust.tamper"
-        if family == "business_flow":
-            from .business_flow_validator import kind_for
-            if method not in {"POST", "PUT", "PATCH"}:
-                return decision("unsupported", "unsupported_method",
-                                "a business flow replays a captured POST/PUT/PATCH write")
-            if kind_for(finding_class, exchange) is None:
-                return decision("unsupported", "no_flow_shape",
-                                "the capture has no checkout, coupon or 2FA-disable shape for this check")
-            gate = run_context.gate.config if run_context is not None else None
-            if gate is None or not gate.allow_mutating_replay:
-                return decision("policy_denied", "mutating_policy_denied",
-                                "business flows require explicit mutating replay permission")
-            if "business_flow" not in (gate.mutating_ceiling_by_check or {}):
-                return decision("policy_denied", "mutating_ceiling_missing",
-                                "business flows need an explicit mutating_ceiling_by_check.business_flow")
-            mechanism = "business_flow." + kind_for(finding_class, exchange)
-        if family == "websocket":
-            # Cross-site hijacking rides the cookie a browser attaches on its own;
-            # a long-poll capture is not a WebSocket handshake.
-            from .websocket_validator import ambient_cookie
-            if is_polling_transport(exchange.url or ""):
-                return decision("unsupported", "polling_transport",
-                                "the capture is a long-polling request, not a WebSocket handshake")
-            if not ambient_cookie(exchange):
-                return decision("unsupported", "no_ambient_credential",
-                                "cross-site WebSocket hijacking needs a cookie-bearing handshake")
-            mechanism = "websocket.cross_origin_handshake"
-        if family == "oauth":
-            from .oauth_validator import has_oauth_shape
-            if not has_oauth_shape(exchange):
-                return decision("unsupported", "not_an_oauth_request",
-                                "no OAuth authorization or token parameters in the captured URL")
-            mechanism = "oauth.flow_checks"
-        if check.id == "WSTG-ATHZ-04":
-            from .idor_read_validator import _locate_id
-            if not _locate_id(exchange):
-                return decision("needs_prerequisite", "missing_object_id", "an observed object identifier is required")
-        if ((family == "auth_sequence" or (family == "nosql" and method not in {"GET", "HEAD"}))
-                and run_context is not None and not run_context.gate.config.allow_mutating_replay):
-            return decision("policy_denied", "mutating_policy_denied", "this procedure needs explicit mutating replay permission")
+        verdict = leg.readiness(q) if leg is not None else None
+        if isinstance(verdict, Ready):
+            return decision("ready", "ready", verdict.reason)
+        if verdict is not None:
+            return decision(*verdict)
         return decision("ready", "ready", "exact procedure and known inputs are available")
 
-    def for_finding(self, finding, exchange, agent=None):
+    def for_finding(self, finding, exchange, agent=None, *, run_context=None):
         if not self.enabled:
             return []
         # Phase 2.2 route-by-agent: the producing agent (AgentReport.agent) is set
@@ -833,8 +227,7 @@ class ValidatorRegistry:
         # thousands of requests per run. Websocket and passive legs still apply.
         from harness.volatile_params import is_polling_transport
         if is_polling_transport(getattr(exchange, "url", "") or ""):
-            matched = [v for v in matched
-                       if getattr(v, "name", "") not in POLLING_EXCLUDED_VALIDATORS]
+            matched = [v for v in matched if not getattr(v, "polling_excluded", False)]
         # W-12: within an active, scoped engagement, auto-arm cross-identity for
         # applicable object-scoped requests when registered identities exist for
         # the host -- no separate cross_identity.enabled opt-in required.
@@ -849,7 +242,7 @@ class ValidatorRegistry:
             host = urlsplit(exchange.url).hostname or ""
             xid = self._auto_cross_identity()
             applies_xid = any(xid.applies(c, exchange) for c in candidates)
-            if identity_headers.has_identities(host):
+            if identity_headers.has_identities(host, lease=identity_headers.lease_of(run_context)):
                 if applies_xid:
                     matched.append(xid)
             elif applies_xid:
@@ -898,10 +291,9 @@ class ValidatorRegistry:
 
     def header_audit_validators(self) -> list[Validator]:
         """Return validators suitable for a universal header audit pass
-        (CORS, CSP, verbose_error). These are run against every captured
+        (those declaring header_audit: CORS, CSP, verbose_error). These are run against every captured
         exchange regardless of whether any agent flagged their class --
         closing the passive analysis gap where header-level issues are
         missed because the LLM never labelled them."""
-        names = {"cors", "csp", "verbose_error"}
-        return [v for n, v in self.validators.items()
-                if n in names and (not v.active or self.active_enabled)]
+        return [v for v in self.validators.values()
+                if getattr(v, "header_audit", False) and (not v.active or self.active_enabled)]

@@ -33,11 +33,8 @@ import json
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
-try:
-    from harness.categories import canonicalize as _canon
-except Exception:  # pragma: no cover - categories is always present in the harness
-    def _canon(x):  # type: ignore
-        return (x or "").lower().strip() or None
+from harness.categories import canonicalize as _canon
+from harness.telemetry import record_error
 
 _SEV_W = {"critical": 1.0, "high": 0.75, "medium": 0.5, "low": 0.25, "info": 0.1}
 # Presentation assets: nothing in them takes input (is_parameterless_static).
@@ -53,32 +50,11 @@ _PRIVILEGED = re.compile(
     re.IGNORECASE,
 )
 
-# WL-02: the ONE object-id path-segment rule shared by role_crawl's matrix rows
-# and this module's endpoint keys (normalize_path / path_id_values). A whole
-# segment is an object id when it is all digits, 12+ contiguous hex characters
-# (a Mongo ObjectId, a hex digest), or a canonical hyphenated UUID. Before this,
-# role_crawl templated digits only and normalize_path digits plus long hex, and
-# neither recognized a UUID, so one object mapped to different keys and a
-# UUID-addressed object was never object-scoped. Kept free of other imports so
-# role_crawl can use it without a cycle. (allocation_prioritizer and store keep
-# their own, separately-owned rules.)
-_UUID_SEGMENT = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
-_OBJECT_ID_SEGMENT = re.compile(rf"\d+|[0-9a-fA-F]{{12,}}|{_UUID_SEGMENT}")
-
-
-def is_object_id_segment(segment: str) -> bool:
-    """True when one path segment is an object id under the shared rule."""
-    return bool(_OBJECT_ID_SEGMENT.fullmatch(segment or ""))
-
-
-def template_object_ids(path: str) -> str:
-    """Replace every object-id path segment with `{id}` (/orders/42 ->
-    /orders/{id}, /vehicles/<uuid>/location -> /vehicles/{id}/location). Only a
-    segment that follows a "/" is a candidate, and anything else (an existing
-    `{id}`, a route word, a query glued to the last segment) is left as is."""
-    segments = (path or "").split("/")
-    return "/".join(seg if i == 0 or not is_object_id_segment(seg) else "{id}"
-                    for i, seg in enumerate(segments))
+# The shared object-id path-segment rule and the endpoint key live in
+# harness/path_keys.py (no harness imports, so protected_routes and the config
+# validation it serves can use them without importing this module).
+from harness.path_keys import (  # noqa: E402,F401
+    _OBJECT_ID_SEGMENT, _UUID_SEGMENT, is_object_id_segment, normalize_path, template_object_ids)
 
 # 2026-09-17 coverage-recovery plan, Step 2: a percent-encoded byte surviving
 # INTO the normalized path is a discovery artifact (an encoded traversal probe,
@@ -92,23 +68,6 @@ _PERCENT_ENCODED = re.compile(r"%[0-9a-fA-F]{2}")
 
 def _looks_malformed_or_encoded(path: str) -> bool:
     return bool(_PERCENT_ENCODED.search(path or ""))
-
-
-def normalize_path(url_or_path: str) -> str:
-    """A stable key that aligns a crawl's normalized path with a finding's
-    concrete URL: strip scheme/host/query, collapse object-id segments (digits,
-    long hex, UUIDs -- the shared rule above) to {id} (so /orders/42 and
-    /orders/{id} map together)."""
-    s = url_or_path or ""
-    if "://" in s:
-        parts = urlsplit(s)
-        s = parts.path or "/"
-    else:
-        s = s.split("?", 1)[0].split("#", 1)[0]
-    s = template_object_ids(s)
-    if len(s) > 1 and s.endswith("/"):
-        s = s[:-1]
-    return s or "/"
 
 
 def path_id_values(url_or_path: str) -> list[str]:
@@ -144,7 +103,7 @@ def leaf_object_id_index(path: str) -> int | None:
     return found
 
 
-# R11-9: `template["body_source"]` of a write body built from the object's observed
+# `template["body_source"]` of a write body built from the object's observed
 # read (settable fields only), not a captured request's body.
 READ_BUILT_BODY = "read"
 
@@ -165,7 +124,7 @@ def _body_quality(template: dict | None) -> int:
 
 
 def template_from_exchange(ex) -> dict:
-    """A compact, replayable request TEMPLATE captured from a real exchange (R05):
+    """A compact, replayable request TEMPLATE captured from a real exchange:
     method, query string, request body, content-type, and the observed leaf object
     id -- the detail the graph otherwise fabricates away (empty body, {id}->1, query
     stripped). Accepts an HttpExchange or a dict."""
@@ -406,7 +365,7 @@ PRINCIPAL_CELL_SOURCE_ROLE_VIEW = "role_view"   # adopted from a role-only recor
 
 def principal_cell(*, role: str, status, reachable: bool, session_ref: str | None = None,
                    observed_at: float | None = None, source: str = "") -> dict:
-    """One principal's observation of one endpoint operation (WL-02)."""
+    """One principal's observation of one endpoint operation."""
     return {"status": status, "role": role or "", "reachable": bool(reachable),
             "session_ref": session_ref, "observed_at": observed_at, "source": source or ""}
 
@@ -506,19 +465,19 @@ class SurfaceEndpoint:
     object_scoped: bool = False
     findings: list = field(default_factory=list)         # [{class, severity, confidence, confirmed}]
     status: str = "discovered"        # discovered | analyzed | validated
-    # Captured request TEMPLATE (R05): the real query/body/content-type/object-id
+    # Captured request TEMPLATE: the real query/body/content-type/object-id
     # observed for this endpoint, so the graph + coverage replay its actual shape
     # instead of fabricating an empty body, a stripped query, and id=1. None until
     # a capture is recorded (record_template); replay falls back to fabrication.
     template: dict | None = None
-    # P2-1: business-impact contribution from the Application Semantic Model,
+    # business-impact contribution from the Application Semantic Model,
     # set by EngagementState.apply_semantic_model (default-off business-context
     # pass). None until an ASM is applied -- and while None, fused_score() adds
     # NOTHING for it, so a run without the ASM ranks byte-for-byte as before (the
     # negative control). Never a confirmation; only re-ranking.
     business_score: float | None = None
     business_reasons: list = field(default_factory=list)
-    # WL-02: the authoritative per-principal access record (principal_id ->
+    # The authoritative per-principal access record (principal_id ->
     # principal_cell) and the principals that reached this operation. The role
     # view above is derived from these.
     access_by_principal: dict = field(default_factory=dict)
@@ -533,7 +492,7 @@ class SurfaceEndpoint:
                                      reachable: bool, session_ref: str | None = None,
                                      observed_at: float | None = None,
                                      source: str = "") -> bool:
-        """Merge one principal's observation of this operation (WL-02) and
+        """Merge one principal's observation of this operation and
         re-derive the role view. Other principals' cells are kept; see
         merge_principal_cell for the same-principal time rule."""
         self._adopt_role_only_entries()
@@ -572,7 +531,7 @@ class SurfaceEndpoint:
 
     def merge_access_record(self, by_principal=None, by_role=None, reachable_roles=None) -> None:
         """Merge one matrix record (an EndpointAccess.to_dict(), another state's
-        endpoint, or a legacy role-only record) into this endpoint (WL-02).
+        endpoint, or a legacy role-only record) into this endpoint.
 
         Principal cells merge per principal. Roles of the record that no cell
         covers (role-only data) are kept as cells keyed by the role label; a role
@@ -616,7 +575,7 @@ class SurfaceEndpoint:
         if not self.access or self.reachable_roles:
             return False
         # a role-view value is a status, or the list of distinct statuses its
-        # principals observed (WL-02); every one must be an error for "dead".
+        # principals observed; every one must be an error for "dead".
         return all(v is None or (isinstance(v, int) and v >= 500)
                    for value in self.access.values() for v in _status_values(value))
 
@@ -655,7 +614,7 @@ class SurfaceEndpoint:
             f.get("confidence", 0.0)))
 
     def add_finding(self, f: dict) -> None:
-        """Attach a finding, de-duped by vulnerability_class, MONOTONICALLY (R07).
+        """Attach a finding, de-duped by vulnerability_class, MONOTONICALLY.
 
         A CONFIRMED finding is proof. It is never overwritten or downgraded by a
         later UNCONFIRMED hypothesis, whatever the hypothesis's model confidence
@@ -685,7 +644,7 @@ class SurfaceEndpoint:
         for k in ("evidence", "summary", "url", "confirmation_method",
                   "validator", "identity", "basis", "proof_id", "case_id",
                   "confirmed_by_leg", "header_fingerprint",
-                  # R11-10: a verdict on another identity's capture says so.
+                  # A verdict on another identity's capture says so.
                   "replayed_from_identity", "credential_substitution"):
             if f.get(k):
                 slim[k] = f[k]
@@ -698,7 +657,7 @@ class SurfaceEndpoint:
                 continue
             ex_conf = bool(existing.get("confirmed"))
             new_conf = slim["confirmed"]
-            # A proof is never downgraded by an unconfirmed hypothesis (R07).
+            # A proof is never downgraded by an unconfirmed hypothesis.
             if ex_conf and not new_conf:
                 return
             stronger = (
@@ -767,7 +726,7 @@ class SurfaceEndpoint:
             score += 0.3
             reasons.append(f"captured parameter(s) {', '.join(params[:3])} -- injection point")
 
-        # P2-1: business impact from the Application Semantic Model (a
+        # Business impact from the Application Semantic Model (a
         # value-bearing checkout/payment/role endpoint outranks a generic static
         # page). Additive and STRICTLY OPT-IN: None (no ASM applied) adds nothing,
         # so the ranking is unchanged without the business-context pass. Placed
@@ -817,11 +776,11 @@ class SurfaceEndpoint:
             # proved dead or malformed.
             "dead_endpoint": self.is_repeat_5xx_artifact(),
             "malformed_or_encoded": self.is_malformed_or_encoded(),
-            # P2-1: surfaced only when an ASM was applied (None otherwise), so a
+            # Surfaced only when an ASM was applied (None otherwise), so a
             # dict consumer / the report can see WHY an endpoint was re-ranked.
             "business_score": self.business_score,
             "business_reasons": self.business_reasons,
-            # WL-02: the authoritative per-principal access record; `access` and
+            # The authoritative per-principal access record; `access` and
             # `reachable_roles` above are the role view derived from it.
             "access_by_principal": self.access_by_principal,
             "reachable_principals": self.reachable_principals,
@@ -939,7 +898,7 @@ def needs_human_review(finding_class: str, url: str) -> dict | None:
     try:
         from harness.confirmation_gate import leg_tier
         tier = leg_tier(finding_class)
-    except Exception:  # pragma: no cover - confirmation_gate always importable
+    except Exception:  # boundary: fails closed: unknown tier = no leg  # pragma: no cover
         tier = "none"
     if tier != "none":
         return None  # a leg exists (live or provisional) -> confirmation path owns it
@@ -1012,7 +971,7 @@ class EngagementState:
     # replacing the old flat queue. Never holds a credential value -- only the
     # fact one was learned and where.
     graph: "object" = None
-    # RV-S: operator-declared protected path patterns for this engagement's target
+    # operator-declared protected path patterns for this engagement's target
     # (protected_routes.py has the syntax). Only an operator sets it; nothing
     # derived from target content or a model writes here. The missing-auth leg
     # confirms only a route listed here or in config authz.protected_paths.
@@ -1053,7 +1012,7 @@ class EngagementState:
         return n
 
     def merge_from(self, other: "EngagementState") -> int:
-        """Fold another engagement's discoveries into this one (R19).
+        """Fold another engagement's discoveries into this one.
 
         The closed-loop re-crawl builds a SEPARATE state (`st2`) as a newly-leaked
         identity; without merging, the surface and findings reachable only as that
@@ -1071,7 +1030,7 @@ class EngagementState:
                 continue
             for f in ep.findings or []:
                 mine.add_finding(f)
-            # WL-02: merge per principal (and any role-only entries), never
+            # Merge per principal (and any role-only entries), never
             # replacing another principal's observation.
             mine.merge_access_record(ep.access_by_principal, ep.access, ep.reachable_roles)
             if ep.template and not mine.template:
@@ -1102,7 +1061,7 @@ class EngagementState:
         """From /crawl-roles: the access matrix + object-scoping per endpoint,
         plus the derived IDOR findings.
 
-        WL-02: the matrix is MERGED per principal (`by_principal` cells), not
+        The matrix is MERGED per principal (`by_principal` cells), not
         replaced: a later crawl that saw only bob never erases alice's cell, and a
         newer observation of the same principal/operation updates it (see
         merge_principal_cell). A role-only record (no `by_principal`, e.g. an
@@ -1140,7 +1099,7 @@ class EngagementState:
 
     def record_template(self, url: str, method: str, exchange) -> None:
         """Attach the captured request TEMPLATE to the endpoint so the graph and
-        coverage replay its real shape instead of fabricating (R05). When several
+        coverage replay its real shape instead of fabricating. When several
         captures map to one endpoint, keep the most informative (a body/query/
         object-id beats an empty one)."""
         ep = self._ep(method, normalize_path(url))
@@ -1152,7 +1111,7 @@ class EngagementState:
         def _richness(t: dict | None) -> tuple:
             if not t:
                 return (-1, 0)
-            # R11-9: at equal richness a captured body beats one built from a read,
+            # At equal richness a captured body beats one built from a read,
             # which beats the crawler's guess, so a real body always takes over.
             return ((1 if t.get("body") else 0) + (1 if t.get("query") else 0)
                     + (1 if t.get("object_id") else 0), _body_quality(t))
@@ -1162,7 +1121,7 @@ class EngagementState:
         self._read_built_writes(normalize_path(url))
 
     def _read_built_writes(self, path: str) -> None:
-        """R11-9: give each PUT/PATCH of one object at `path` whose only body is the
+        """Give each PUT/PATCH of one object at `path` whose only body is the
         crawler's guess a template body built from the object's observed
         GET: its settable fields only (`read_body.body_from_read`), marked
         `body_source="read"` (not captured). A captured body is never replaced."""
@@ -1315,8 +1274,8 @@ class EngagementState:
                        needs=spec["needs"], source=url)
         return True
 
-    def apply_semantic_model(self, asm, *, ledger=None, experiments=None) -> int:
-        """P2-1: fold an Application Semantic Model into the surface + graph.
+    def apply_semantic_model(self, asm, *, ledger=None, experiments=None, run_id: str = "") -> int:
+        """Fold an Application Semantic Model into the surface + graph.
 
         Two effects, both additive and reversible, NEITHER a confirmation:
           1. RE-RANK: stamp each endpoint's `business_score`/`business_reasons`
@@ -1332,7 +1291,7 @@ class EngagementState:
         `asm` is duck-typed (anything with `business_impact_for` +
         `chaining_hypotheses`), so this never hard-imports the ASM module.
         Returns the number of endpoints that received a positive business score.
-        Sends nothing.
+        Sends nothing. A recorded error counts in run `run_id`'s telemetry.
 
         `experiments` (Ticket G, default None = off) is a dict {"expectations",
         "sessions", optional "values"/"base_url"}. When given, each IDOR/BOLA
@@ -1347,7 +1306,8 @@ class EngagementState:
         for ep in self.endpoints.values():
             try:
                 score, reasons = asm.business_impact_for(ep.method, ep.path)
-            except Exception:
+            except Exception as e:  # boundary: ranking only; the endpoint keeps score 0, recorded
+                record_error("apply_semantic_model.business_impact", e, detail=f"{ep.method} {ep.path}", run_id=run_id)
                 continue
             ep.business_score = score
             ep.business_reasons = list(reasons)
@@ -1360,7 +1320,9 @@ class EngagementState:
                 if experiments is not None and _experiment.supports(hyp):
                     continue   # evaluate_experiments below records it, gated on its experiment
                 add_chain_hypothesis_task(self.graph, hyp)
-            except Exception:
+            except Exception as e:  # boundary: a proposal that cannot be filed is recorded, never dropped silently
+                record_error("apply_semantic_model.chain_hypothesis", e, run_id=run_id,
+                             detail=str(getattr(hyp, "id", "") or ""))
                 continue
         if experiments is not None:
             try:
@@ -1368,8 +1330,8 @@ class EngagementState:
                     self, asm, experiments.get("expectations") or [],
                     experiments.get("sessions") or [], experiments.get("values"),
                     base_url=experiments.get("base_url", ""))
-            except Exception:
-                # Never lose a proposal: fall back to the blanket disposition.
+            except Exception as e:  # boundary: falls back to the blanket disposition, recorded
+                record_error("apply_semantic_model.experiments", e, run_id=run_id)
                 for hyp in getattr(asm, "chaining_hypotheses", []) or []:
                     if _experiment.supports(hyp):
                         add_chain_hypothesis_task(self.graph, hyp)

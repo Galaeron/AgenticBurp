@@ -56,7 +56,7 @@ import httpx
 
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import get_default_gate
+from .routing import LabelRule
 from .base import Validator, ValidationResult
 
 # Language / signals that a rate limit or lockout DID engage -- any of these on
@@ -67,6 +67,16 @@ _THROTTLE_MARKERS = re.compile(
     r"throttl|429|retry.?after",
     re.IGNORECASE,
 )
+
+
+def is_throttle_signal(status_code: int | None, retry_after_present: bool, body: str) -> bool:
+    """Whether one answered attempt shows a rate limit or lockout engaging:
+    429/503, a Retry-After header, or throttle/lockout wording in the body.
+    Pure; the local burst and the Burp plane's posted burst
+    (plane_observations) are judged by it."""
+    if status_code in (429, 503) or retry_after_present:
+        return True
+    return bool(_THROTTLE_MARKERS.search(body or ""))
 
 
 _ANSWER_KEY = re.compile(r"answer", re.I)
@@ -107,6 +117,8 @@ def _rejected(resp) -> bool:
 
 class RateLimitValidator(Validator):
     name = "rate_limit"
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("rate limit", "rate_limit", "lockout", "brute"))
     finding_classes = {"rate_limit", "rate limit", "no rate limiting", "missing rate limit",
                        "missing rate limiting", "brute force", "brute_force", "brute-force",
                        "account lockout", "weak lockout", "lockout", "no lockout"}
@@ -131,28 +143,24 @@ class RateLimitValidator(Validator):
     def _throttled(self, resp) -> bool:
         if resp is None:
             return False
-        if resp.status_code in (429, 503):
-            return True
         headers = getattr(resp, "headers", {}) or {}
-        if any(k.lower() == "retry-after" for k in headers):
-            return True
-        return bool(_THROTTLE_MARKERS.search(resp.text or ""))
+        return is_throttle_signal(resp.status_code, any(k.lower() == "retry-after" for k in headers),
+                                  resp.text or "")
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
             return self._skip(f"host {host!r} out of scope")
         method = (exchange.method or "POST").upper()
-        if self.run_context is not None:
-            from .owned_login import owned_login_for
-            login = owned_login_for(self.run_context, exchange)
-            if login is not None:
-                return await self._failed_login_burst(login)
+        from .owned_login import owned_login_for
+        login = owned_login_for(self.run_context, exchange)
+        if login is not None:
+            return await self._failed_login_burst(login)
         shape = reset_answer_shape(exchange)
         if shape is not None:
             return await self._reset_answer_burst(exchange, method, *shape)
 
-        gate = self.run_context.gate if self.run_context is not None else get_default_gate()
+        gate = self.run_context.gate
         decision = gate.authorize_burst(
             validator_name=self.name, method=method, url=exchange.url,
             requested_burst_size=self.min_attempts, body=exchange.request_body)
@@ -173,50 +181,40 @@ class RateLimitValidator(Validator):
         # (RV-P P4): a dropped or refused attempt may itself be the throttle.
         refused, errors = "", []
         try:
-            client = None if self.run_context is not None else httpx.AsyncClient(
-                timeout=self.timeout, follow_redirects=False, verify=False)
-            try:
-                for attempt in range(1, allowed + 1):
-                    try:
-                        if self.run_context is not None:
-                            from types import SimpleNamespace
-                            from harness.run_context import TypedRequest
-                            from .transport import bind_session
-                            session_ref, request_headers = bind_session(self.run_context, headers)
-                            result = await self.run_context.executor().execute(
-                                TypedRequest(method, exchange.url, headers=request_headers,
-                                             body=content),
-                                capability=self.name, session_ref=session_ref)
-                            if not result.executed:
-                                # Nothing more can send once the run refuses (budget, scope).
-                                refused = result.outcome
-                                break
-                            if not result.ok:
-                                errors.append(f"attempt {attempt}: "
-                                              f"{getattr(result.artifact, 'transport_outcome', '') or result.error}")
-                                continue
-                            resp = SimpleNamespace(status_code=result.status,
-                                                   text=result.body, headers=result.headers)
-                        else:
-                            await global_throttle.acquire()
-                            resp = await client.request(method, exchange.url,
-                                                        headers=headers or None, content=content)
-                    except httpx.HTTPError as e:
-                        errors.append(f"attempt {attempt}: {e.__class__.__name__}")
+            for attempt in range(1, allowed + 1):
+                try:
+                    # Refactor item 4: only through the run (Validator's no-run guard).
+                    from types import SimpleNamespace
+                    from harness.run_context import TypedRequest
+                    from .transport import bind_session
+                    session_ref, request_headers = bind_session(self.run_context, headers)
+                    result = await self.run_context.executor().execute(
+                        TypedRequest(method, exchange.url, headers=request_headers,
+                                     body=content),
+                        capability=self.name, session_ref=session_ref)
+                    if not result.executed:
+                        # Nothing more can send once the run refuses (budget, scope).
+                        refused = result.outcome
+                        break
+                    if not result.ok:
+                        errors.append(f"attempt {attempt}: "
+                                      f"{getattr(result.artifact, 'transport_outcome', '') or result.error}")
                         continue
-                    completed += 1
-                    statuses[resp.status_code] = statuses.get(resp.status_code, 0) + 1
-                    if self._throttled(resp):
-                        return ValidationResult(
-                            self.name, "not_confirmed", "rate_limit", confidence=0.2, confirmed=False,
-                            summary=f"Rate limiting / lockout engaged after {completed} attempt(s) -- "
-                                    f"the endpoint IS limited.",
-                            evidence=f"Attempt {completed} returned a throttle signal "
-                                     f"(status/Retry-After/marker). Status distribution: {statuses}.")
-            finally:
-                if client is not None:
-                    await client.aclose()
-        except Exception as e:
+                    resp = SimpleNamespace(status_code=result.status,
+                                           text=result.body, headers=result.headers)
+                except httpx.HTTPError as e:
+                    errors.append(f"attempt {attempt}: {e.__class__.__name__}")
+                    continue
+                completed += 1
+                statuses[resp.status_code] = statuses.get(resp.status_code, 0) + 1
+                if self._throttled(resp):
+                    return ValidationResult(
+                        self.name, "not_confirmed", "rate_limit", confidence=0.2,
+                        summary=f"Rate limiting / lockout engaged after {completed} attempt(s) -- "
+                                f"the endpoint IS limited.",
+                        evidence=f"Attempt {completed} returned a throttle signal "
+                                 f"(status/Retry-After/marker). Status distribution: {statuses}.")
+        except Exception as e:  # boundary: reported as skipped with the error type, not a negative
             return self._skip(f"burst failed: {e.__class__.__name__}")
 
         if completed < 2:
@@ -225,7 +223,7 @@ class RateLimitValidator(Validator):
             failed = len(errors) + (allowed - completed - len(errors) if refused else 0)
             why = "; ".join(([f"refused by the run ({refused})"] if refused else []) + errors[:3])
             return ValidationResult(
-                self.name, "inconclusive", "rate_limit", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "rate_limit", confidence=0.0,
                 summary=f"Rate-limit check incomplete: {failed} of {allowed} attempt(s) got no "
                         f"response ({why}); not a negative result",
                 evidence=f"{completed} answered attempt(s) carried no 429/Retry-After/lockout "
@@ -244,7 +242,7 @@ class RateLimitValidator(Validator):
         # LIVE set if promoted).
         return ValidationResult(
             self.name, "not_confirmed", "rate_limit",
-            confidence=0.3 if completed >= self.min_attempts else 0.15, confirmed=False,
+            confidence=0.3 if completed >= self.min_attempts else 0.15,
             summary=f"OBSERVATION (not confirmed): {completed} rapid {method} attempts to "
                     f"{exchange.url} reached the server with no 429/Retry-After/lockout signal. "
                     f"This is NOT a confirmed rate-limit bypass -- replaying a VALID request "
@@ -287,7 +285,7 @@ class RateLimitValidator(Validator):
                 break
             if not _rejected(resp):
                 return ValidationResult(
-                    self.name, "inconclusive", fc, confidence=0.0, confirmed=False,
+                    self.name, "inconclusive", fc, confidence=0.0,
                     summary=f"Failed-login check stopped at {where}: wrong password {completed} for "
                             f"run identity {account!r} was not rejected (HTTP {resp.status_code}).",
                     evidence=f"Status distribution: {statuses}. Credentials redacted.",
@@ -295,7 +293,7 @@ class RateLimitValidator(Validator):
         if refused or errors or (completed < 2 and not throttled_at):
             why = "; ".join(([refused] if refused else []) + errors[:3])
             return ValidationResult(
-                self.name, "inconclusive", fc, confidence=0.0, confirmed=False,
+                self.name, "inconclusive", fc, confidence=0.0,
                 summary=f"Failed-login check incomplete at {where}: {completed} of {allowed} "
                         f"wrong-password login(s) answered" + (f" ({why})" if why else ""),
                 evidence=f"Status distribution: {statuses}.")
@@ -314,7 +312,7 @@ class RateLimitValidator(Validator):
                           "throttled_at": throttled_at, "real_login_ok": real_ok})
         if not real_ok:
             return ValidationResult(
-                self.name, "not_confirmed", fc, confidence=0.0, confirmed=False,
+                self.name, "not_confirmed", fc, confidence=0.0,
                 summary=f"Failed logins are limited at {where}: after {completed} wrong password(s) "
                         f"the real login for run identity {account!r} did not succeed. The account "
                         f"{account!r} is left locked (or throttled) by this check.",
@@ -323,20 +321,20 @@ class RateLimitValidator(Validator):
                            f"fail until the lockout expires or it is unlocked")
         if throttled_at:
             return ValidationResult(
-                self.name, "not_confirmed", fc, confidence=0.1, confirmed=False,
+                self.name, "not_confirmed", fc, confidence=0.1,
                 summary=f"Failed logins are limited at {where}: a throttle or lockout signal after "
                         f"{throttled_at} wrong password(s); the real login still works.",
                 evidence=evidence, raw_output=raw)
         if completed >= self.min_attempts:
             return ValidationResult(
-                self.name, "confirmed", fc, confidence=0.8, confirmed=True,
+                self.name, "confirmed", fc, confidence=0.8,
                 summary=f"No lockout or rate limit on failed logins at {where}: {completed} wrong "
                         f"passwords in a row for run identity {account!r} were each rejected with "
                         f"no throttle, and the real login still succeeded.",
                 evidence=evidence, raw_output=raw)
         why = f"only {completed} of min_attempts {self.min_attempts} attempts were allowed"
         return ValidationResult(
-            self.name, "not_confirmed", fc, confidence=0.4, confirmed=False,
+            self.name, "not_confirmed", fc, confidence=0.4,
             summary=f"Lead, not confirmed ({why}): {completed} wrong passwords at {where} drew no "
                     f"throttle and the real login still succeeded.",
             evidence=evidence, raw_output=raw, limitation=why,
@@ -416,14 +414,14 @@ class RateLimitValidator(Validator):
             statuses[resp.status_code] = statuses.get(resp.status_code, 0) + 1
             if self._throttled(resp):
                 return ValidationResult(
-                    self.name, "not_confirmed", fc, confidence=0.2, confirmed=False,
+                    self.name, "not_confirmed", fc, confidence=0.2,
                     summary=f"Reset-answer guessing is limited at {where}: a throttle signal "
                             f"after {completed} wrong answer(s).",
                     evidence=f"Status distribution: {statuses}.")
             if not _rejected(resp):
                 # Stop at once: the server took a wrong answer (or says nothing).
                 return ValidationResult(
-                    self.name, "not_confirmed", fc, confidence=0.4, confirmed=False,
+                    self.name, "not_confirmed", fc, confidence=0.4,
                     summary=f"Lead, not confirmed: {where} accepted wrong answer {completed} "
                             f"(HTTP {resp.status_code}, no rejection). The burst stopped there; "
                             f"the answer may not be checked at all.",
@@ -433,7 +431,7 @@ class RateLimitValidator(Validator):
         if completed < 2 or refused or errors:
             why = "; ".join(([f"refused by the run ({refused})"] if refused else []) + errors[:3])
             return ValidationResult(
-                self.name, "inconclusive", fc, confidence=0.0, confirmed=False,
+                self.name, "inconclusive", fc, confidence=0.0,
                 summary=f"Reset-answer guessing check incomplete at {where}: {completed} of "
                         f"{allowed} wrong answer(s) answered" + (f" ({why})" if why else ""),
                 evidence=f"Status distribution: {statuses}.")
@@ -442,7 +440,7 @@ class RateLimitValidator(Validator):
                     f"(status distribution: {statuses}, burst ceiling {allowed}).")
         if self.confirm_reset_answer and completed >= self.min_attempts:
             return ValidationResult(
-                self.name, "confirmed", fc, confidence=0.75, confirmed=True,
+                self.name, "confirmed", fc, confidence=0.75,
                 summary=f"No limit on reset-answer guessing at {where}: {completed} wrong answers "
                         f"in a row were each rejected with no throttle or lockout.",
                 evidence=evidence)
@@ -450,7 +448,7 @@ class RateLimitValidator(Validator):
                if not self.confirm_reset_answer else
                f"only {completed} of min_attempts {self.min_attempts} attempts were allowed")
         return ValidationResult(
-            self.name, "not_confirmed", fc, confidence=0.5, confirmed=False,
+            self.name, "not_confirmed", fc, confidence=0.5,
             summary=f"Lead, not confirmed ({why}): {completed} wrong reset answers at {where} were "
                     f"each rejected with no throttle or lockout.",
             evidence=evidence, limitation=why,

@@ -25,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * ARC-4: HarnessClient.dispatchPlan asks the harness for a plan's dispatch
+ * HarnessClient.dispatchPlan asks the harness for a plan's dispatch
  * and reads its nonce and live policy fail-closed. A loopback stub harness
  * records each request.
  */
@@ -83,7 +83,7 @@ public final class HarnessClientDispatchTest {
         assertThrows(HarnessClient.HarnessException.class, () -> client.dispatchPlan("p1", "hash-1"));
     }
 
-    // ---------------------------------------------------------------- ARC-12
+    // --------------------------------------------------------------
     /** The harness's status for each refusal code (server._PLANE_REFUSALS). */
     private static final java.util.Map<String, Integer> STATUS = java.util.Map.ofEntries(
             java.util.Map.entry("unknown_plan", 404),
@@ -91,7 +91,8 @@ public final class HarnessClientDispatchTest {
             java.util.Map.entry("duplicate_submission", 409), java.util.Map.entry("plan_terminal", 409),
             java.util.Map.entry("dispatch_nonce_required", 422), java.util.Map.entry("wrong_execution_plane", 422),
             java.util.Map.entry("binding_mismatch", 422), java.util.Map.entry("executor_mismatch", 422),
-            java.util.Map.entry("capability_cannot_confirm", 422), java.util.Map.entry("confirmed_status_invalid", 422));
+            java.util.Map.entry("capability_cannot_confirm", 422), java.util.Map.entry("confirmed_status_invalid", 422),
+            java.util.Map.entry("observation_mismatch", 422), java.util.Map.entry("observations_required", 422));
 
     private void refuseWith(String reason) {
         status = STATUS.get(reason);

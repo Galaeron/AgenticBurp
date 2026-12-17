@@ -1,4 +1,4 @@
-"""OPS-4: SECURITY.md, CHANGELOG.md and docs/RELEASING.md exist and say what the audit asks.
+"""SECURITY.md, CHANGELOG.md and docs/RELEASING.md exist and say what the audit asks.
 
 - SECURITY.md routes reports to GitHub private vulnerability reporting and carries no e-mail address
   (a contact, if the owner wants one, is a placeholder and an owner decision).

@@ -1,4 +1,4 @@
-"""ARC-13: verify that the durable evidence ledger has not been edited.
+"""Verify that the durable evidence ledger has not been edited.
 
     python tools/verify_evidence_ledger.py                      # the live store
     python tools/verify_evidence_ledger.py --db path/to/harness_state.db
@@ -76,7 +76,7 @@ def main(argv=None) -> int:
     except (OSError, ValueError) as exc:
         print(f"cannot read the store: {exc}", file=sys.stderr)
         return 2
-    except Exception as exc:       # sqlite3.DatabaseError and friends: a damaged file
+    except Exception as exc:  # boundary: sqlite3.DatabaseError and friends: a damaged file
         print(f"cannot verify the store: {type(exc).__name__}: {exc}", file=sys.stderr)
         return 2
     print(json.dumps(report, indent=2, sort_keys=True) if args.json else _render(report))

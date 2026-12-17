@@ -72,6 +72,8 @@ class FindingsTests(unittest.TestCase):
         self.assertEqual(len(findings), 1)
         self.assertTrue(findings[0].confirmed)
         self.assertEqual(findings[0].vulnerability_class, "verbose_error_disclosure")
+        # Confirmed through the one writer, which names the leg.
+        self.assertEqual(findings[0].confirmed_by_leg, "verbose_error_validator")
 
     def test_no_finding_for_clean_response(self):
         findings = findings_from_exchange(_ex('{"ok": true}'))

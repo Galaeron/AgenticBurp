@@ -32,12 +32,12 @@ import json
 import sys
 from pathlib import Path
 
-# P1-3: precision/recall/f1 arithmetic lives once in testing/eval_metrics.py.
+# precision/recall/f1 arithmetic lives once in testing/eval_metrics.py.
 # Bare top-level import (not `from testing import eval_metrics`) to match how
 # this module itself is always loaded -- as a bare `score` module with
 # `testing/` on sys.path (e.g. testing/test_score.py, testing/nightly_precision.py,
 # `python score.py`), and ALSO as a dotted `testing.score` import (e.g.
-# harness/ablation_harness.py, which puts the repo root -- not testing/ -- on
+# evaluation/ablation_harness.py, which puts the repo root -- not testing/ -- on
 # sys.path). The guarded sys.path insert below makes the bare `import
 # eval_metrics` resolve in both cases, mirroring testing/strict_score.py's
 # proven approach for the same edge.
@@ -102,7 +102,7 @@ def classify(vulnerability_class: str) -> str | None:
     return None
 
 
-# W-8/W-23: this scorer answers ONE question -- did the harness produce a
+# This scorer answers ONE question -- did the harness produce a
 # finding of the right CLASS for a labeled exchange? It never looks at a
 # proof_id/case_id, so it cannot tell a proof-backed confirmation from a bare
 # vulnerability_class string. Its precision/recall is exchange-level raw
@@ -202,7 +202,7 @@ async def _collect_from_fixture(labels, refresh: bool, corpus: str,
 
     Returns (label -> classes, the fixture's own CACHE_PATH or None) -- the
     cache path is the actual "inputs" this scoring run reads, so the caller
-    can bind a provenance hash to it (R01/R05)."""
+    can bind a provenance hash to it."""
     sys.path.insert(0, str(Path(__file__).resolve().parent / corpus))
     import detection_fixture as fx
     from harness import access_control_gate as acg
@@ -241,7 +241,7 @@ def _model_from_config() -> str:
 
 
 def freshness_label(refresh: bool) -> str:
-    """W-8/W-23: neither of score.py's two paths carries an invocation/
+    """Neither of score.py's two paths carries an invocation/
     revision/artifact-hash manifest (see evaluation_integrity/provenance.py
     for that contract), so neither may claim to be a fresh end-to-end
     pipeline run -- only the honest label differs between them."""
@@ -267,7 +267,7 @@ def _ensure_harness_importable() -> None:
     """score.py is deliberately harness-free at import time (kept cheap/GPU-
     free for callers like testing/test_score.py that only need the pure
     scoring math); the repo root is only added to sys.path lazily, right
-    before the one thing that needs harness.score_provenance (R01)."""
+    before the one thing that needs evaluation.score_provenance."""
     repo_root = str(Path(__file__).resolve().parent.parent)
     if repo_root not in sys.path:
         sys.path.insert(0, repo_root)
@@ -281,8 +281,8 @@ UNRECORDED_CACHE_REVISION = "unrecorded-historical-cache"
 
 def _score_provenance(*, corpus: str, conf: float, min_severity: str,
                       n_exchanges: int, cache_path: Path | None, refresh: bool) -> dict:
-    """R01/R05/R45: bind this score artifact to an auditable ScoreProvenance
-    record -- the actual production consumer of harness.score_provenance,
+    """Bind this score artifact to an auditable ScoreProvenance
+    record -- the actual production consumer of evaluation.score_provenance,
     replacing "a score file exists" with an explicit fresh/historical/invalid
     label. `complete` is n_exchanges > 0 (the run actually scored something);
     `inputs_hash` is over the fixture's own real cache file when resolvable,
@@ -306,7 +306,7 @@ def _score_provenance(*, corpus: str, conf: float, min_severity: str,
       nested "fresh" beside the outer historical-cache label."""
     import uuid
     _ensure_harness_importable()
-    from harness.score_provenance import ScoreProvenance, freshness_label as _score_freshness
+    from evaluation.score_provenance import ScoreProvenance, freshness_label as _score_freshness
 
     inputs_hash = ""
     if cache_path is not None and cache_path.exists():
@@ -332,11 +332,11 @@ def _score_provenance(*, corpus: str, conf: float, min_severity: str,
 
 
 def compute_inputs_hash(paths):
-    """Lazily delegates to harness.score_provenance -- imported here (not at
+    """Lazily delegates to evaluation.score_provenance -- imported here (not at
     module load) so score.py's own import stays GPU/harness-free for callers
     that only need the pure scoring math (e.g. testing/test_score.py)."""
     _ensure_harness_importable()
-    from harness.score_provenance import compute_inputs_hash as _cih
+    from evaluation.score_provenance import compute_inputs_hash as _cih
     return _cih(paths)
 
 
@@ -368,7 +368,7 @@ def main() -> int:
     labeled, cache_path = asyncio.run(
         _collect_from_fixture(None, args.refresh, args.corpus, args.conf, args.min_severity))
     report = score(labeled)
-    # W-8/W-23: `--from-cache` (the only wired mode) reads detection_fixture.py's
+    # `--from-cache` (the only wired mode) reads detection_fixture.py's
     # saved cache; `--refresh` forces a live re-run of every label through the
     # real agents, but even then this has no manifest binding (invocation id,
     # git revision, config fingerprint -- see evaluation_integrity/provenance.py
@@ -381,7 +381,7 @@ def main() -> int:
                             "freshness": freshness,
                             "freshness_note": "not a fresh end-to-end pipeline run; "
                                               "no invocation/revision/artifact-hash manifest is bound to this result"}
-    # R01/R05: the auditable evaluation_integrity contract's own freshness
+    # The auditable evaluation_integrity contract's own freshness
     # label, bound to a real git revision, a fresh run_id, and a content hash
     # of the fixture cache file this run actually read -- score_provenance.py's
     # real production consumer, not just a hermetically-tested helper.

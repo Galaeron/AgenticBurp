@@ -13,7 +13,7 @@ log = logging.getLogger("harness.github_advisories")
 
 _API_BASE = "https://api.github.com"
 
-# WL-11: telemetry counter label for this module's outbound calls. Service name
+# Telemetry counter label for this module's outbound calls. Service name
 # only (never component names or URLs); see telemetry.record_event.
 _SERVICE = "github_advisories"
 EXTERNAL_LOOKUP_EVENT = f"external_lookup:{_SERVICE}"
@@ -133,10 +133,11 @@ class GitHubAdvisoryClient:
             return LookupResult(component=component, status="matched", matches=matches, detail=source)
         return LookupResult(component=component, status="no_known_advisory", detail=source)
 
-    async def lookup(self, component: ComponentCandidate) -> LookupResult:
+    async def lookup(self, component: ComponentCandidate, *, run_id: str = "") -> LookupResult:
+        """A network lookup made here is counted in run `run_id`'s telemetry."""
         if not component.name:
             return LookupResult(component=component, status="skipped_no_name")
-        # Privacy gate (WL-11): no network. Only a local snapshot may answer;
+        # Privacy gate: no network. Only a local snapshot may answer;
         # without one NO check ran, which must not read as "no known advisory".
         if not self.external_lookups:
             if self.snapshot:
@@ -148,7 +149,7 @@ class GitHubAdvisoryClient:
         # Offline mode: never touch the network -- the snapshot is the source.
         if self.offline:
             return self._snapshot_result(component, source="offline snapshot (offline mode)")
-        result = await self._lookup_network(component)
+        result = await self._lookup_network(component, run_id=run_id)
         # Fallback: a live lookup that ERRORED (rate-limited / network) still
         # yields known-vuln matches if the snapshot has them (Phase 3.3).
         if result.status == "error" and self.snapshot:
@@ -158,7 +159,7 @@ class GitHubAdvisoryClient:
                 return snap
         return result
 
-    async def _lookup_network(self, component: ComponentCandidate) -> LookupResult:
+    async def _lookup_network(self, component: ComponentCandidate, *, run_id: str = "") -> LookupResult:
         # Second, independent gate at the only network site (defence in depth:
         # a caller that reaches here directly still cannot egress).
         if not self.external_lookups:
@@ -173,7 +174,7 @@ class GitHubAdvisoryClient:
                 resp = None
                 for attempt in range(3):
                     try:
-                        telemetry.record_event(EXTERNAL_LOOKUP_EVENT)
+                        telemetry.record_event(EXTERNAL_LOOKUP_EVENT, run_id=run_id)
                         resp = await client.get(f"{_API_BASE}/advisories", params=params, headers=self._headers())
                     except httpx.RequestError as e:
                         if attempt == 2:
@@ -184,7 +185,7 @@ class GitHubAdvisoryClient:
                     if resp.status_code not in (429, 500, 502, 503, 504) or attempt == 2:
                         break
                     await asyncio.sleep(0.25 * (2 ** attempt))
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             return LookupResult(component=component, status="error", detail=f"GitHub lookup failed: {e}")
 
         if resp is None:
@@ -201,7 +202,7 @@ class GitHubAdvisoryClient:
 
         try:
             data = resp.json()
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             return LookupResult(component=component, status="error",
                                  detail=f"could not parse GitHub API response: {e}")
 

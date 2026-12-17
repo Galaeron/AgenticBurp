@@ -1,4 +1,4 @@
-"""HU-5: the end-of-run handoff and the target change log, at the caller level.
+"""The end-of-run handoff and the target change log, at the caller level.
 
 * Through the real engagement entry (Orchestrator.investigate_engagement, with a
   RunContext built and given a handoff the way server.engagement_investigate does)
@@ -33,7 +33,7 @@ _HARNESS = Path(__file__).resolve().parent
 
 class PhaseListTest(unittest.TestCase):
     def test_run_phases_match_the_phases_investigate_engagement_opens(self):
-        # ARC-9: the stages run in this order; each module holds its stages in source order.
+        # The stages run in this order; each module holds its stages in source order.
         src = "\n".join((_HARNESS / f"{stage}.py").read_text(encoding="utf-8") for stage in (
             "orchestrator_chain_discovery", "orchestrator_chain_legs", "orchestrator_chain_worklist",
             "orchestrator_chain_coverage", "orchestrator_chain_finish"))
@@ -210,7 +210,7 @@ def _item_app(fail_delete=False):
         srv.server_close()
 
 
-def _workflow(base, *, write=True):
+def _workflow(base, *, write=True, delete_as_cleanup=True):
     from harness.workflow_engine import (Assertion, Extractor, ExtractorKind, Workflow,
                                          WorkflowStep)
     if not write:
@@ -221,7 +221,7 @@ def _workflow(base, *, write=True):
                           content_type="application/json",
                           extractors=(Extractor("id", ExtractorKind.JSON_POINTER, "/id"),))
     delete = WorkflowStep("delete", "DELETE", f"{base}/items/{{{{id}}}}", "alice",
-                          prerequisites=("create",), cleanup=True)
+                          prerequisites=("create",), cleanup=delete_as_cleanup)
     return Workflow("create-then-clean", (create, delete))
 
 
@@ -266,6 +266,16 @@ class ChangeLogTest(unittest.TestCase):
         self.assertEqual(delete["object_ref"], "101")
         self.assertEqual(delete["restore_status"], run_handoff.RESTORE_SEND)
         self.assertEqual(handoff.snapshot()["changes"]["restore_failed"], 0)
+
+    def test_negative_control_ordinary_delete_step_is_not_a_restore_send(self):
+        # The restore_send mark comes from the cleanup's explicit restore_ref on its
+        # request, not from the verb: the same DELETE as an ordinary step is a write.
+        with _item_app() as (base, _app):
+            rc, _handoff, _ = _run_workflow(base, self.out, _workflow(base, delete_as_cleanup=False))
+        delete = [e for e in self._persisted(rc) if e["method"] == "DELETE"]
+        self.assertEqual(len(delete), 1)
+        self.assertEqual(delete[0]["restore_status"], run_handoff.RESTORE_NONE)
+        self.assertEqual(delete[0]["restore_detail"], "")
 
     def test_negative_control_get_only_run_records_no_change(self):
         with _item_app() as (base, _app):

@@ -1,19 +1,18 @@
-"""Code review 02, batch RV-R: two owner decisions of 2026-10-21 (CURRENT_STATE
-"Owner decisions") on questions batch RV-L recorded.
+"""Two owner decisions (CURRENT_STATE "Owner decisions"):
 
-R1 An MFA step-up redirect is not a denial. The MFA-bypass anonymous control
-   takes the healthy-denial rule session fixation uses (RV-E2 E3): HTTP 401/403,
+1. An MFA step-up redirect is not a denial. The MFA-bypass anonymous control
+   takes the healthy-denial rule session fixation uses: HTTP 401/403,
    a redirect to a login path or a 2xx login page. A redirect to a step-up page
    is never a login path here, even under a login-looking path. Any other answer
    (another 3xx, a 429, an empty 200) leaves a candidate that names it.
-R2 CORS origin reflection without Access-Control-Allow-Credentials still
+2. CORS origin reflection without Access-Control-Allow-Credentials still
    confirms, with a note: a cross-origin page reads the response only as a
    visitor without the user's cookies, so the impact is limited to data the
    server returns without credentials. With credentials allowed, the wording
    says the authenticated response is readable cross-origin.
 
-Each test drives the production caller. R1 runs Orchestrator._validate_findings
-against RV-L's owned loopback app; R2 runs it with the transport faked below the
+Each test drives the production caller. (1) runs Orchestrator._validate_findings
+against an owned loopback app; (2) runs it with the transport faked below the
 gated client, and follows the confirmed finding through Orchestrator.analyze
 into a temporary store and back out of every export.
 """
@@ -26,18 +25,22 @@ from unittest.mock import patch
 import httpx
 
 from harness import evidence_ledger, report_generator, sarif_adapter, store
-from harness.models import AgentReport, StageOutcome
+from harness.models import AgentReport
 from harness.test_confirmation_soundness_rve import _CallerBase, _finding, _json_exchange, _verdicts
 from harness.test_default_history_caller import _exchange
 from harness.test_unsent_not_negative_rvl import _MfaApp, _text
 from harness.validators.auth_sequence_validator import AuthSequenceValidator
 from harness.validators.cors_validator import CorsValidator
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['shop.invalid'])
 
 
-# ------------------------------------------- R1 MFA step-up is not a denial
+# ---------------------------------------------- MFA step-up is not a denial
 # unittest.TestCase is named explicitly (already in _CallerBase's MRO) so the
 # static collection guard in test_no_orphan_test_files sees this as a test case.
-class MfaStepUpRedirectTests(_CallerBase, unittest.TestCase):
+class MfaStepUpRedirectTests(_CallerBase, _RunCase, unittest.TestCase):
     """The step-1-only session reaches the account page in every case below;
     only the answer to the same path with no session changes."""
 
@@ -60,7 +63,7 @@ class MfaStepUpRedirectTests(_CallerBase, unittest.TestCase):
         self.assertEqual([r.status for r in reports], ["confirmed"], _text(reports))
         self.assertIn(f"was denied ({denial}", _text(reports))
 
-    # Reproductions: each confirmed before R1.
+    # Reproductions: a step-up redirect alone must not confirm.
     def test_step_up_redirect_is_a_candidate(self):
         self._assert_candidate(self._run((302, {"Location": "/2fa/verify"}, "")),
                                "HTTP 302", "/2fa/verify", "second-factor step")
@@ -95,7 +98,7 @@ class MfaStepUpRedirectTests(_CallerBase, unittest.TestCase):
         self._assert_confirmed(self._run((200, {}, page)), "HTTP 200 login page")
 
 
-# ------------------------------------- R2 CORS reflection: the impact note
+# ---------------------------------------- CORS reflection: the impact note
 _LIMITED = "without the user's cookies"
 _CREDENTIALED = "authenticated response"
 
@@ -119,7 +122,7 @@ def _cors_server(*, credentials, reflect=True, wildcard=False):
     return request, sent
 
 
-class CorsReflectionNoteTests(_CallerBase, unittest.TestCase):
+class CorsReflectionNoteTests(_CallerBase, _RunCase, unittest.TestCase):
     def _run(self, **policy):
         """Reports from the caller, plus the Origin Reflection probe's own record
         from the ValidationResult's raw output (a ValidationReport drops it)."""
@@ -181,7 +184,7 @@ class CorsReflectionNoteTests(_CallerBase, unittest.TestCase):
         self.assertNotIn(_LIMITED, _text(reports))
 
 
-class CorsNoteStorageExportTests(_CallerBase, unittest.TestCase):
+class CorsNoteStorageExportTests(_CallerBase, _RunCase, unittest.TestCase):
     """Where the note is persisted and exported. analyze() writes to the
     temporary store _CallerBase installs, and each reader below comes back out
     of SQLite.
@@ -208,8 +211,7 @@ class CorsNoteStorageExportTests(_CallerBase, unittest.TestCase):
         finding = _finding("cors").model_copy(update={"evidence": finding_evidence})
 
         async def pipeline(*args, **kwargs):
-            return ([AgentReport(agent="cors", model="fake", findings=[finding])], 0, 0,
-                    StageOutcome(name="critique", status="skipped", reason="fixture"))
+            return [AgentReport(agent="cors", model="fake", findings=[finding])]
         request, sent = _cors_server(credentials=credentials)
         with patch("harness.analysis_pipeline.AnalysisPipeline.run_full_analysis", pipeline), \
                 patch.object(httpx.AsyncClient, "request", request):

@@ -86,7 +86,7 @@ _LOOKUP_IDENTIFIERS = ("username", "user", "email", "login", "userid", "user_nam
 
 def _has_auth_endpoint_or_lookup(endpoint: dict) -> tuple[bool, str]:
     """An auth endpoint, or a GET whose capture names an account in its query (a
-    recovery lookup such as ?email=). R11-8 (c): r11 never opened the enumeration
+    recovery lookup such as ?email=). r11 never opened the enumeration
     cell on a lookup whose path names no auth word."""
     hit, reason = _has_auth_endpoint(endpoint)
     if hit:
@@ -302,7 +302,7 @@ class Check:
     # WG-2 (3): the class the coverage driver hands the leg. Empty = vulnerability_class.
     # Lets a shared-class row route to its own sub-check (e.g. auth_sequence's enum leg).
     leg_class: str = ""
-    # R11-10: True when the check's verdict on an endpoint does not depend on who
+    # True when the check's verdict on an endpoint does not depend on who
     # sends the request (injection, error handling, client policy headers ...). Then
     # one identity's run of the check on an endpoint stands for every identity's
     # cell there, and an identity with no capture of that endpoint is not a gap
@@ -350,5 +350,3 @@ class Check:
         return f"{self.id} (internal scenario)"
 
     # Back-compat alias; only meaningful for genuine WSTG ids.
-    def wstg_ref(self) -> str:
-        return self.reference_label()

@@ -45,6 +45,7 @@ from fastapi.routing import APIRoute
 
 from harness import (global_throttle, iterative_agent, run_context, safety_gate,
                      server_admission, store)
+from harness.testing_fixtures.server_app import app_server
 from harness.test_no_run_route_callers import _IN_SCOPE, _Target, _page
 
 _MISSING = object()
@@ -200,6 +201,21 @@ class TrafficScan:
         return found
 
 
+_ADMISSION_NAMES = ("require_active_traffic", "_ACTIVE_TRAFFIC", "ACTIVE_TRAFFIC_ROUTES",
+                    "ACTIVE_TRAFFIC_WHEN", "PASSIVE_RUN_ROUTES")
+
+
+def _server_under_test(test) -> types.SimpleNamespace:
+    """The test's own app (srv: its HarnessServer; its routes, orchestrator, token), the router modules and
+    the admission registry, under the names these checks read."""
+    import harness.server as server
+    srv = app_server(test)
+    return types.SimpleNamespace(
+        srv=srv, app=srv.app, orchestrator=srv.orchestrator, _mutation_token=srv._mutation_token,
+        ROUTER_MODULES=server.router_modules(),
+        **{name: getattr(server_admission, name) for name in _ADMISSION_NAMES})
+
+
 def _unregistered(server, scanned) -> set:
     """Scanned traffic routes the admission registry does not list."""
     registered = (set(server.ACTIVE_TRAFFIC_ROUTES) | set(server.ACTIVE_TRAFFIC_WHEN)
@@ -208,7 +224,7 @@ def _unregistered(server, scanned) -> set:
 
 
 def _synthetic_router(srv, *, gated: bool) -> APIRouter:
-    """A router module's shape: one handler, a closure over the server module,
+    """A router module's shape: one handler, a closure over the HarnessServer,
     that reaches standalone_context through srv.orchestrator.run_active_probe."""
     router = APIRouter()
 
@@ -254,9 +270,8 @@ def _without_admission(server, path: str) -> list:
 
 class _AdmissionFixture(unittest.TestCase):
     def setUp(self):
-        import harness.server as server
         from fastapi.testclient import TestClient
-        self.server = server
+        server = self.server = _server_under_test(self)
         orchestrator = server.orchestrator
         tmp = tempfile.mkdtemp(prefix="arc1_admission_")
         self.addCleanup(shutil.rmtree, tmp, True)
@@ -336,8 +351,7 @@ class TrafficRouteRegistryTests(unittest.TestCase):
     carries the shared dependency."""
 
     def setUp(self):
-        import harness.server as server
-        self.server = server
+        self.server = _server_under_test(self)
 
     def test_every_route_reaching_a_run_is_registered(self):
         scanned = TrafficScan().traffic_routes(self.server.app, self.server.orchestrator)
@@ -392,19 +406,15 @@ class TrafficRouteRegistryTests(unittest.TestCase):
         self.assertEqual(lazy, [])
         scan = TrafficScan()
         registered, included = FastAPI(), FastAPI()
-        registered.router.routes.extend(_synthetic_router(self.server, gated=False).routes)
-        included.include_router(_synthetic_router(self.server, gated=False))
+        registered.router.routes.extend(_synthetic_router(app_server(self), gated=False).routes)
+        included.include_router(_synthetic_router(app_server(self), gated=False))
         self.assertIn(("POST", "/synthetic-traffic"),
                       scan.traffic_routes(registered, self.server.orchestrator))
         self.assertEqual(scan.traffic_routes(included, self.server.orchestrator), {})
 
     def test_admission_is_single_sourced(self):
         """ARC-9: the dependency, the master switch and the registry are defined
-        once, in harness.server_admission; server re-exports, routers import."""
-        for name in ("require_active_traffic", "_ACTIVE_TRAFFIC", "ACTIVE_TRAFFIC_ROUTES",
-                     "ACTIVE_TRAFFIC_WHEN", "PASSIVE_RUN_ROUTES"):
-            self.assertIs(getattr(self.server, name), getattr(server_admission, name), name)
-        self.assertFalse(hasattr(self.server, "_admit_active_traffic"))
+        once, in harness.server_admission; routers import them."""
         for module in self.server.ROUTER_MODULES:
             for name in ("require_active_traffic", "_admit_active_traffic", "_ACTIVE_TRAFFIC"):
                 if hasattr(module, name):
@@ -434,7 +444,7 @@ class TrafficRouteRegistryTests(unittest.TestCase):
         registry but still ungated, the dependency check reports it; its gated twin
         passes both."""
         app_routes = list(self.server.app.routes)
-        ungated = _synthetic_router(self.server, gated=False).routes
+        ungated = _synthetic_router(app_server(self), gated=False).routes
         scanned = TrafficScan().traffic_routes(types.SimpleNamespace(routes=app_routes + ungated),
                                                self.server.orchestrator)
         self.assertIn("ConfirmMixin.run_active_probe", scanned[("POST", "/synthetic-traffic")])
@@ -443,7 +453,7 @@ class TrafficRouteRegistryTests(unittest.TestCase):
         with patch.object(self.server, "ACTIVE_TRAFFIC_ROUTES", listed):
             self.assertEqual(_ungated(self.server, app_routes + ungated),
                              [("POST", "/synthetic-traffic")])
-            gated = _synthetic_router(self.server, gated=True).routes
+            gated = _synthetic_router(app_server(self), gated=True).routes
             self.assertEqual(_ungated(self.server, app_routes + gated), [])
 
 
@@ -532,7 +542,7 @@ class ActiveProbeEmptyScopeTests(_AdmissionFixture):
             patches.append(patch.object(orchestrator_confirm.ConfirmMixin, "_standalone_probe_gate",
                                         lambda self: safety_gate.get_default_gate()))
         if not route:
-            patches.append(patch.object(self.server, "_require_active_scope", lambda *a, **k: None))
+            patches.append(patch.object(self.server.srv, "_require_active_scope", lambda *a, **k: None))
         if not orchestrator:
             patches.append(patch.object(orchestrator_confirm, "_require_standalone_probe_scope",
                                         lambda *a, **k: None))

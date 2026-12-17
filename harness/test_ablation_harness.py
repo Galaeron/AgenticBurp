@@ -1,8 +1,8 @@
-"""W-22/RB-7: the A-F ablation harness runs variants reproducibly and
+"""The A-F ablation harness runs variants reproducibly and
 tabulates mean +/- variance across repeats -- verified without a live model
 via a stub runner (VariantDefinitionTests/RunAndAggregateTests), AND, since
-RB-7, wired to the REAL `harness.orchestrator.Orchestrator.analyze()` entry
-point for variants B/C/D/F (never a parallel reimplementation of routing):
+Wired to the REAL `harness.orchestrator.Orchestrator.analyze()` entry
+point for variants B/C/F/P (never a parallel reimplementation of routing):
   - VariantConfigOverrideTests: each variant's config_transform/
     variant_analyze_kwargs produces the right runtime override, pure config,
     no orchestrator needed.
@@ -12,9 +12,10 @@ point for variants B/C/D/F (never a parallel reimplementation of routing):
     the stubbed model "returns" for routing. A, on the SAME exchange shape,
     dispatches >=1 agent -- the negative control proving C's zero is the
     override actually taking effect, not an inert/signal-free exchange.
-  - VariantCritiqueTests: D's `critique.enabled=False` override actually
-    stops the critique pass (findings_reviewed stays 0) versus A on the same
-    forced dispatch -- the second negative-control flavor.
+  - VariantFanOutTests: P's `routing_mode="agents"` makes one model call per
+    dispatched agent where A (family routing, the default since batch I2)
+    makes one per family, on the same forced dispatch -- the second
+    negative-control flavor.
   - MetricsTableTests: `orchestrator_variant_runner()` + `run_ablation` +
     `render_table` emit RB-7's required schema (precision/recall/FP/tokens/
     wall-clock) through the completed scaffold, reusing testing.score.score()
@@ -42,15 +43,15 @@ from pathlib import Path
 
 import yaml
 
-import harness.ablation_harness as ah
-from harness.ablation_harness import RunMetrics, Variant, run_ablation
+import evaluation.ablation_harness as ah
+from evaluation.ablation_harness import RunMetrics, Variant, run_ablation
 
 _HARNESS_DIR = Path(__file__).resolve().parent
 
 # Per-test unique subdomains keep each test's findings out of the others'
 # prior_findings_summary/store reads within the class-scoped temp DB (the same
 # rationale test_smoke_detection.py documents for its own host parametrization).
-# NOTE: scope is exact-host-only now (docs/SCOPE_POLICY.md, W-17) -- a bare root
+# NOTE: scope is exact-host-only now (docs/SCOPE_POLICY.md) -- a bare root
 # entry does NOT match these subdomains, so each analyze()-calling test scopes
 # its config to the exact hosts it targets via _config_scoped(), not this root.
 _ROOT_HOST = "ablation-harness-test.local"
@@ -119,7 +120,6 @@ def _benign_exchange(host: str) -> dict:
 # prompt also contains "SQL injection", so a looser match would misfire).
 _SQLI_ANCHOR = "SQL injection. Look at parameters"
 _COORDINATOR_ANCHOR = "coordinator in a security-testing harness"
-_CRITIQUE_ANCHOR = "adversarial reviewer in this security-testing harness"
 
 _SQLI_FINDING = {
     "vulnerability_class": "sql_injection",
@@ -136,31 +136,27 @@ _SQLI_FINDING = {
 
 class _StubOllama:
     """Returns the canned SQLi finding for the sqli specialist's own prompt,
-    a fixed ['sqli'] routing decision for the coordinator's own prompt, and a
-    "survived" verdict for the adversarial-critique prompt (so a baseline
-    variant's critique pass actually REVIEWS the candidate, not just runs and
-    finds nothing to say -- otherwise variant A's findings_reviewed would
-    read 0 for the same reason variant D's does, defeating the negative
-    control). Every other agent prompt gets no findings. Variants B/C never
+    and a fixed ['sqli'] routing decision for the coordinator's own prompt;
+    every other agent prompt gets no findings. `agent_calls` counts the
+    non-routing calls (one per agent or per family). Variants B/C never
     reach the coordinator/agent boundary for ROUTING (B forces the agent
     directly, C empties available_agents before any model call could matter
     for routing), so this stub's coordinator answer only matters for the
-    variant A/D baselines below."""
+    variant A/P baselines below."""
+
+    def __init__(self):
+        self.agent_calls = 0
 
     async def chat_json_metered(self, model, system_prompt, user_prompt, temperature=0.1):
         from harness.ollama_client import OllamaResult
+        if _COORDINATOR_ANCHOR not in system_prompt:
+            self.agent_calls += 1
         if _SQLI_ANCHOR in system_prompt:
             return OllamaResult(data={"findings": [dict(_SQLI_FINDING)], "components": []},
                                  prompt_tokens=5, completion_tokens=5)
         if _COORDINATOR_ANCHOR in system_prompt:
             return OllamaResult(data={"dispatch": ["sqli"], "reason": "stub routing"},
                                  prompt_tokens=1, completion_tokens=1)
-        if _CRITIQUE_ANCHOR in system_prompt:
-            return OllamaResult(
-                data={"reviews": [{"index": 0, "verdict": "survived",
-                                    "note": "stub critique: independent read matches evidence",
-                                    "adjusted_confidence": 0.9}]},
-                prompt_tokens=2, completion_tokens=2)
         return OllamaResult(data={"findings": [], "components": []},
                              prompt_tokens=1, completion_tokens=1)
 
@@ -182,7 +178,7 @@ def _build(key: str, base_config: dict):
 def _config_scoped(*hosts: str) -> dict:
     """_base_config() scoped to the EXACT fixture hosts a test analyzes.
 
-    The scope policy is exact-host-only (docs/SCOPE_POLICY.md, W-17): a bare
+    The scope policy is exact-host-only (docs/SCOPE_POLICY.md): a bare
     root entry no longer matches its subdomains, so each per-variant unique host
     the test targets must be listed explicitly or orchestrator_detect refuses it
     as out of scope. Declaring them per-test keeps this from going stale as
@@ -222,27 +218,29 @@ class _TempStoreCase(unittest.IsolatedAsyncioTestCase):
 # ---------------------------------------------------------------------------
 
 class VariantDefinitionTests(unittest.TestCase):
-    def test_all_seven_variants_present_and_tagged(self):
-        # AR-1 added "G" (agent-families) alongside the original A-F.
+    def test_variants_present_and_tagged(self):
+        # Batch I2 retired D (critique removed) and G (families is now A) and
+        # added P (per-agent fan-out).
         keys = [v.key for v in ah.VARIANTS]
-        self.assertEqual(keys, ["A", "B", "C", "D", "E", "F", "G"])
+        self.assertEqual(keys, ["A", "B", "C", "E", "F", "P"])
+        self.assertEqual(ah.LIVE_VARIANTS, "ABCFP")
 
     def test_config_transforms_tag_and_do_not_mutate_base(self):
-        base = {"critique": {"enabled": True}}
+        base = {"coordinator": {"routing_mode": "families"}}
         for v in ah.VARIANTS:
             cfg = v.config_transform(base)
             self.assertEqual(cfg[ah.MARKER], v.key)
         # base untouched (deepcopy)
-        self.assertTrue(base["critique"]["enabled"])
+        self.assertEqual(base["coordinator"]["routing_mode"], "families")
 
-    def test_minus_critique_is_pure_config(self):
-        d = _variant("D")
-        cfg = d.config_transform({"critique": {"enabled": True}})
-        self.assertFalse(cfg["critique"]["enabled"])
-        self.assertFalse(d.needs_implementation)
+    def test_per_agent_is_pure_config(self):
+        p = _variant("P")
+        cfg = p.config_transform({"coordinator": {"routing_mode": "families"}})
+        self.assertEqual(cfg["coordinator"]["routing_mode"], "agents")
+        self.assertFalse(p.needs_implementation)
 
     def test_seam_variants_no_longer_flagged(self):
-        """RB-7: B/C/F now have a real runtime seam wired below (per-call
+        """B/C/F now have a real runtime seam wired below (per-call
         kwarg for B, agent-disable config for C, curated fail-open for F),
         so the table must not flag them as unmeasured any more."""
         for key in ("B", "C", "F"):
@@ -262,7 +260,7 @@ class RunAndAggregateTests(unittest.TestCase):
 
         def runner(variant: Variant, config: dict, corpus) -> RunMetrics:
             calls["n"] += 1
-            base_tp = {"A": 10, "B": 8, "C": 5, "D": 9, "E": 6, "F": 9, "G": 9}[variant.key]
+            base_tp = {"A": 10, "B": 8, "C": 5, "E": 6, "F": 9, "P": 9}[variant.key]
             spread = calls["n"] % 2  # 0 or 1
             return RunMetrics(tp=base_tp + spread, fp=2, fn=13 - base_tp,
                               confirmed_tp=base_tp - 2, confirmed_fp=1,
@@ -273,7 +271,7 @@ class RunAndAggregateTests(unittest.TestCase):
 
     def test_run_ablation_runs_every_variant_repeatedly(self):
         results = run_ablation("corpus", self._stub_runner(), repeats=3)
-        self.assertEqual(len(results), 7)
+        self.assertEqual(len(results), 6)
         for r in results:
             self.assertEqual(len(r.runs), 3)
 
@@ -312,7 +310,7 @@ class RunAndAggregateTests(unittest.TestCase):
         results = run_ablation("corpus", self._stub_runner(), repeats=1)
         table = ah.render_table(results)
         lines = {r["variant"]: r for r in (ah.aggregate(x) for x in results)}
-        for key in ("A", "B", "C", "D", "F", "G"):
+        for key in ("A", "B", "C", "F", "P"):
             self.assertFalse(lines[key]["needs_implementation"], key)
         self.assertTrue(lines["E"]["needs_implementation"])
 
@@ -324,11 +322,11 @@ class RunAndAggregateTests(unittest.TestCase):
             return RunMetrics()
 
         run_ablation("corpus", runner, repeats=1)
-        self.assertEqual(seen, {k: k for k in ("A", "B", "C", "D", "E", "F", "G")})
+        self.assertEqual(seen, {k: k for k in ("A", "B", "C", "E", "F", "P")})
 
 
 # ---------------------------------------------------------------------------
-# RB-7: pure config/kwarg seam checks (no orchestrator, no store/cache needed)
+# Pure config/kwarg seam checks (no orchestrator, no store/cache needed)
 # ---------------------------------------------------------------------------
 
 class VariantConfigOverrideTests(unittest.TestCase):
@@ -339,9 +337,11 @@ class VariantConfigOverrideTests(unittest.TestCase):
             v.config_transform(base)
         self.assertEqual(base, snapshot)
 
-    def test_variant_d_disables_critique_only(self):
-        cfg = _variant("D").config_transform(_base_config())
-        self.assertFalse(cfg["critique"]["enabled"])
+    def test_variant_p_sets_per_agent_routing_only(self):
+        base = _base_config()
+        self.assertEqual(base["coordinator"]["routing_mode"], "families")  # the shipped default
+        cfg = _variant("P").config_transform(base)
+        self.assertEqual(cfg["coordinator"]["routing_mode"], "agents")
 
     def test_variant_f_sets_curated_fail_open(self):
         cfg = _variant("F").config_transform(_base_config())
@@ -371,7 +371,7 @@ class VariantConfigOverrideTests(unittest.TestCase):
                           {"force_agents": ["xss"]})
 
     def test_other_variants_have_no_call_kwargs(self):
-        for key in ("A", "C", "D", "E", "F"):
+        for key in ("A", "C", "E", "F", "P"):
             self.assertEqual(ah.variant_analyze_kwargs(key), {}, key)
 
     def test_no_graph_residual_is_documented(self):
@@ -437,30 +437,34 @@ class VariantDispatchTests(_TempStoreCase):
 
 
 # ---------------------------------------------------------------------------
-# Second negative-control flavor: D's critique toggle actually bites.
+# Second negative-control flavor: P's per-agent fan-out actually bites.
 # ---------------------------------------------------------------------------
 
-class VariantCritiqueTests(_TempStoreCase):
+class VariantFanOutTests(_TempStoreCase):
 
-    async def test_variant_d_disables_critique_versus_variant_a_baseline(self):
-        base = _config_scoped(f"var-crit-a.{_ROOT_HOST}", f"var-crit-d.{_ROOT_HOST}")
-
-        orch_a = _build("A", base)
+    async def test_variant_p_makes_one_call_per_agent_versus_family_default(self):
+        base = _config_scoped(f"var-fan-a.{_ROOT_HOST}", f"var-fan-p.{_ROOT_HOST}")
+        # sqli and xss are both in the "injection" family.
+        orch_a = ah.build_variant_orchestrator(_variant("A"), base)
+        stub_a = _StubOllama()
+        ah.install_stub_model(orch_a, stub_a)
         resp_a = await orch_a.analyze(
-            ah._exchange_from_dict(_sqli_exchange(f"var-crit-a.{_ROOT_HOST}")),
-            force_agents=["sqli"])
-        self.assertGreaterEqual(
-            resp_a.findings_reviewed, 1,
-            "sanity: baseline variant A must actually run critique on >=1 "
-            "finding for variant D's override to be a real (non-vacuous) "
-            "negative control")
+            ah._exchange_from_dict(_sqli_exchange(f"var-fan-a.{_ROOT_HOST}")),
+            force_agents=["sqli", "xss"])
 
-        orch_d = _build("D", base)
-        resp_d = await orch_d.analyze(
-            ah._exchange_from_dict(_sqli_exchange(f"var-crit-d.{_ROOT_HOST}")),
-            force_agents=["sqli"])
-        self.assertEqual(resp_d.findings_reviewed, 0)
-        self.assertEqual(resp_d.findings_rejected, 0)
+        orch_p = ah.build_variant_orchestrator(_variant("P"), base)
+        stub_p = _StubOllama()
+        ah.install_stub_model(orch_p, stub_p)
+        resp_p = await orch_p.analyze(
+            ah._exchange_from_dict(_sqli_exchange(f"var-fan-p.{_ROOT_HOST}")),
+            force_agents=["sqli", "xss"])
+
+        self.assertEqual(stub_a.agent_calls, 1, "family default: one composed call")
+        self.assertEqual(stub_p.agent_calls, 2, "per-agent: one call per agent")
+        # Same detection either way on this fixture.
+        for resp in (resp_a, resp_p):
+            self.assertTrue(any(f.vulnerability_class for r in resp.agent_reports
+                                for f in r.findings), resp.summary)
 
 
 # ---------------------------------------------------------------------------
@@ -502,7 +506,7 @@ class MetricsTableTests(_TempStoreCase):
             return runner_inner(variant, config, exchanges)
 
         results = run_ablation(None, variant_runner, base_config=base, repeats=1)
-        self.assertEqual([r.variant.key for r in results], list("ABCDEFG"))
+        self.assertEqual([r.variant.key for r in results], list("ABCEFP"))
 
         table = ah.render_table(results)
         for v in ah.VARIANTS:
@@ -513,6 +517,137 @@ class MetricsTableTests(_TempStoreCase):
         self.assertIn("| tokens |", table)
         self.assertIn("| wall(s) |", table)
         self.assertIn("needs runner impl", table)  # E, and only E
+
+
+# ---------------------------------------------------------------------------
+# The live CLI path -- per-run state isolation, forced-passive
+# config, corpus loading and per-agent attribution.
+# ---------------------------------------------------------------------------
+class _PromptRecordingStub(_StubOllama):
+    def __init__(self):
+        super().__init__()
+        self.user_prompts: list[str] = []
+
+    async def chat_json_metered(self, model, system_prompt, user_prompt, temperature=0.1):
+        if _SQLI_ANCHOR in system_prompt:
+            self.user_prompts.append(user_prompt)
+        return await super().chat_json_metered(model, system_prompt, user_prompt, temperature)
+
+
+class RunIsolationTests(_TempStoreCase):
+    """Two runs of one variant over the same exchange. With isolation (the
+    default) the second run's sqli prompt is built from the exchange alone;
+    sharing the process-wide state (negative control) feeds it the findings
+    the first run stored, so the runs are not independent."""
+
+    _PRIOR = "PRIOR FINDINGS ON THIS HOST"
+
+    def _second_run_prompts(self, host: str, **runner_kw) -> tuple[list[str], list[str]]:
+        stubs: list[_PromptRecordingStub] = []
+
+        def factory():
+            stubs.append(_PromptRecordingStub())
+            return stubs[-1]
+        runner = ah.orchestrator_variant_runner(model_stub_factory=factory, **runner_kw)
+        cfg = _variant("A").config_transform(_config_scoped(host))
+        # The stub answers only the per-agent sqli prompt: pin per-agent
+        # routing (families are the shipped default since the 2026-12-14 trim).
+        cfg["coordinator"]["routing_mode"] = "agents"
+        # Two URLs on one host: within a run the second exchange may see the
+        # first's findings (intended); the first exchange of a run must not.
+        other = dict(_sqli_exchange(host), url=f"http://{host}/api/orders?id=1'", label="sqli_2")
+        exchanges = [_sqli_exchange(host), other]
+        first = runner(_variant("A"), cfg, exchanges)
+        runner(_variant("A"), cfg, exchanges)
+        self.assertGreaterEqual(first.tp, 1)
+        return stubs[0].user_prompts, stubs[1].user_prompts
+
+    def test_each_run_starts_from_its_own_input(self):
+        first, second = self._second_run_prompts(f"iso-on.{_ROOT_HOST}")
+        self.assertTrue(first and second)
+        self.assertNotIn(self._PRIOR, first[0])
+        self.assertNotIn(self._PRIOR, second[0])
+
+    def test_control_shared_state_leaks_prior_findings_into_the_next_run(self):
+        first, second = self._second_run_prompts(f"iso-off.{_ROOT_HOST}", isolate_state=False)
+        self.assertNotIn(self._PRIOR, first[0])
+        self.assertIn(self._PRIOR, second[0])     # run 1's finding on the other URL
+
+    def test_isolation_restores_the_global_state(self):
+        from harness import cache, store
+        before = (store._DB_PATH, cache._cache)
+        with ah.isolated_state() as tmp:
+            self.assertNotEqual(store._DB_PATH, before[0])
+            self.assertTrue(str(store._DB_PATH).startswith(str(tmp)))
+        self.assertEqual((store._DB_PATH, cache._cache), before)
+
+    def test_per_label_attribution_and_errors_recorded(self):
+        host = f"attr.{_ROOT_HOST}"
+        runner = ah.orchestrator_variant_runner(model_stub_factory=_StubOllama)
+        cfg = _variant("B").config_transform(_config_scoped(host))
+        cfg["coordinator"]["routing_mode"] = "agents"   # attribution per agent, not family
+        m = runner(_variant("B"), cfg, [_sqli_exchange(host), _benign_exchange(host)])
+        row = m.per_label["sqli_shape"]
+        # The deterministic verbose-error detector also reports the MySQL error
+        # (pattern ported from Burp's info-disclosure check).
+        self.assertEqual(row["agents"], {"sqli": ["sql_injection"],
+                                         "verbose_error_detector": ["verbose_error_disclosure"]})
+        self.assertEqual(row["dispatched"], ["sqli"])
+        self.assertEqual(row["agent_errors"], {})
+        self.assertGreaterEqual(row["seconds"], 0)
+        self.assertEqual(sorted(m.per_label), ["benign", "sqli_shape"])
+
+
+class PassiveConfigTests(unittest.TestCase):
+    _corpus = [{"url": "http://127.0.0.1:5001/api/x"}, {"url": "http://127.0.0.1:5001/y"}]
+
+    def test_overlay_cannot_turn_an_active_key_back_on(self):
+        overlay = {"validators": {"active_enabled": True, "allow_mutating_replay": True},
+                   "autonomous_discovery": {"enabled": True},
+                   "ollama": {"base_url": "http://127.0.0.1:8089"}}
+        cfg = ah.passive_config(_base_config(), overlay, self._corpus)
+        self.assertEqual(ah.passive_problems(cfg), [])
+        self.assertFalse(cfg["validators"]["active_enabled"])
+        self.assertEqual(cfg["ollama"]["base_url"], "http://127.0.0.1:8089")   # overlay kept
+        self.assertEqual(cfg["server"]["allowed_hosts"], ["127.0.0.1:5001"])
+
+    def test_control_passive_problems_flags_an_active_config(self):
+        cfg = _base_config()
+        cfg["validators"]["active_enabled"] = True
+        self.assertIn("validators.active_enabled=True", ah.passive_problems(cfg))
+
+    def test_cli_refuses_nothing_when_passive_and_base_is_not_mutated(self):
+        base = _base_config()
+        snapshot = copy.deepcopy(base)
+        ah.passive_config(base, {"validators": {"active_enabled": True}}, self._corpus)
+        self.assertEqual(base, snapshot)
+
+
+class CorpusAndAttributionTests(unittest.TestCase):
+    def test_load_capture_corpus_keeps_scored_and_negative_labels(self):
+        import json
+        rows = [{"label": l, "url": "http://h/x", "method": "GET"} for l in
+                ("setup: alice login", "TP1: SQLi", "TP8: race", "TN2: safe", "TP3: IDOR")]
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "c.json"
+            path.write_text(json.dumps(rows), encoding="utf-8")
+            got = ah.load_capture_corpus(path, {"TP1": "A03:Injection", "TP3": "A01:Broken-Access-Control"})
+        self.assertEqual([e["label"] for e in got], ["TP1", "TN2", "TP3"])
+
+    def test_attribution_counts_unique_tp_and_fp(self):
+        truth = {"TP1": "A03:Injection"}
+        run = RunMetrics(per_label={
+            "TP1": {"agents": {"sqli": ["sql_injection"], "xss": ["reflected xss"],
+                               "cors": ["cors misconfiguration"]}, "agent_errors": {}},
+            "TN1": {"agents": {"cors": ["cors misconfiguration"]}, "agent_errors": {"jwt": "boom"}},
+        })
+        att = ah.per_agent_attribution([ah.VariantResult(_variant("A"), [run])], truth)
+        self.assertEqual(att["sqli"]["A"], {"tp": 1, "unique_tp": 0, "fp": 0, "errors": 0})
+        self.assertEqual(att["cors"]["A"]["fp"], 2)
+        self.assertEqual(att["jwt"]["A"]["errors"], 1)
+        run.per_label["TP1"]["agents"].pop("xss")
+        att = ah.per_agent_attribution([ah.VariantResult(_variant("A"), [run])], truth)
+        self.assertEqual(att["sqli"]["A"]["unique_tp"], 1)
 
 
 if __name__ == "__main__":

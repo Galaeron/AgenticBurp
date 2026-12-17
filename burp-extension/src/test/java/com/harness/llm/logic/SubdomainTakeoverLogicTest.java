@@ -23,7 +23,7 @@ public final class SubdomainTakeoverLogicTest {
 
     @Test
     void applicationProjectNotFoundIsNotConfirmed() {
-        // Code review 02 R29: an application's own 404 wording matches the
+        // An application's own 404 wording matches the
         // Surge.sh fingerprint; with no DNS/provider evidence it is a lead.
         Evidence ev = evaluate(404, "Project not found");
         assertFalse(ev.confirmed());

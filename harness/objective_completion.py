@@ -72,7 +72,7 @@ _ACTION_TEMPLATES: dict[str, dict] = {
             r"^<%=\s*File\.delete\('([^'\"<>;$`|&]+)'\)\s*rescue\s*nil;\s*"
             r"['\"]deleted['\"]\s*%>$"),
     },
-    # Non-destructive, read-only demonstrator (LB-6): a direct GET to the
+    # Non-destructive, read-only demonstrator: a direct GET to the
     # caller-declared target_path -- no injection point, no payload body, no
     # LLM-drafted content. `direct` marks it as bypassing the
     # injected-parameter flow below (see `_attempt_direct_read`). The
@@ -115,13 +115,12 @@ async def _propose_payload(provider, action_class: str, target_path: str,
         "Return strict JSON: {\"payload\": \"<the single template expression>\"}"
     )
     try:
-        from harness.ollama_client import model_stage
-        with model_stage("objective_completion"):
-            result = await provider.chat_json("", system, user, temperature=0.0)
+        from harness.ollama_client import staged
+        result = await staged(provider, "objective_completion").chat_json("", system, user, temperature=0.0)
         data = getattr(result, "data", None) or {}
         payload = data.get("payload")
         return payload if isinstance(payload, str) and payload.strip() else None
-    except Exception as exc:  # provider/network/parse failure never blocks completion
+    except Exception as exc:  # boundary: provider/network/parse failure never blocks completion
         log.warning("objective_completion: LLM proposal failed, using deterministic "
                     "fallback: %s", exc)
         return None
@@ -169,7 +168,7 @@ async def attempt_completion(task: ObjectiveTask | None, finding: Finding,
                                  summary=f"action_class {profile.action_class!r} has no "
                                          f"registered completion template")
     if profile.mutation_level != READ_ONLY and not task.destructive_opt_in:
-        # LB-6: a destructive objective stays OFF unless the run's caller opted
+        # A destructive objective stays OFF unless the run's caller opted
         # in explicitly; the safety gate authorizing mutating replay is not enough.
         return CompletionResult(NOT_ATTEMPTED, action_class=profile.action_class,
                                  summary=f"{profile.mutation_level} objective "

@@ -51,9 +51,16 @@ class Probe:
 class Evidence:
     verdict: Verdict
     confidence: float
+    # Derived from `verdict` (evidence.verdict_of_plane); kept positional
+    # for parity with the Java IdentityCompareLogic.Evidence. A contradiction is refused.
     confirmed: bool
     summary: str
     detail: str
+
+    def __post_init__(self) -> None:
+        from harness.evidence import verdict_of_plane
+        if bool(self.confirmed) != verdict_of_plane(self.verdict.value).confirms:
+            raise ValueError(f"confirmed={self.confirmed!r} contradicts verdict {self.verdict.value}")
 
 
 def _same_status(a: Probe, b: Probe) -> bool:

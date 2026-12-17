@@ -13,8 +13,8 @@ from harness.control_outcome import CONTROL_NOT_RUN
 from harness.models import Finding, HttpExchange, TestPlan
 from harness.planner import exchange_fingerprint, plan_key_fingerprint
 from harness.categories import canonicalize
+from .routing import LabelRule
 from .base import TOOL_REPORTED, Validator, ValidationResult
-from harness.safety_gate import get_default_gate
 # ARC-9: these helpers moved verbatim into sibling modules. The names below are what this
 # module's own code reads, or what callers import from it.
 from .sqlmap_policy import (
@@ -23,7 +23,7 @@ from .sqlmap_policy import (
     _UNION_PROBE_MIN_SENDS, WRITE_ENDPOINT_MAX_REQUESTS, WRITE_METHODS,
 )
 from .sqlmap_params import (
-    _addressable_params, _AUTH_REJECTION_CODES, _content_type_of, _csrf_field_name,
+    _addressable_params, _AUTH_REJECTION_CODES, boolean_probe_payloads, _content_type_of, _csrf_field_name,
     _error_probe_values, _extract_token, _form_top_level_params, _inferred_content_type_for_body,
     _json_top_level_params, _looks_like_auth_request, _looks_like_json, _marked_path_url,
     _mutate_form_param, _mutate_json_param, _mutate_query_param, _named_input,
@@ -50,6 +50,9 @@ class SqlmapValidator(Validator):
     No model-generated command line or URL is ever executed.
     """
     name = "sqlmap"
+    polling_excluded = True
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("sqli", "sql injection", "sql_injection"), excludes=("nosql",))
     finding_classes = {"sqli", "sql injection"}
     active = True
 
@@ -241,7 +244,7 @@ class SqlmapValidator(Validator):
             # side effects; anything else requires the same explicit,
             # separate opt-in the rest of this harness's mutating-replay
             # techniques require.
-            gate = self.run_context.gate if self.run_context is not None else get_default_gate()
+            gate = self.run_context.gate
             gate_decision = gate.authorize(
                 validator_name=self.name, method=exchange.method, url=exchange.url,
                 body=exchange.request_body,
@@ -311,8 +314,8 @@ class SqlmapValidator(Validator):
             if run is not None:
                 # Every proxied write is counted against the case's mutating ceiling,
                 # so the scan's cap is also what that ceiling has left.
-                from harness.run_context import current_case_ref
-                write_case = finding.finding_id or current_case_ref()
+                from harness.run_context import case_ref_of
+                write_case = finding.finding_id or case_ref_of(self.run_context)
                 left = (run.gate.mutating_headroom(write_case, _TOOL_CAPABILITY)[0]
                         if write_case else 0)
                 if left <= 0:
@@ -601,7 +604,7 @@ class SqlmapValidator(Validator):
                 return ValidationResult(self.name, "error", finding.vulnerability_class,
                                         summary=f"sqlmap timed out after {self.timeout_seconds}s",
                                         evidence=partial, raw_output=partial, command=cmd)
-            except Exception as exc:
+            except Exception as exc:  # boundary: error outcome recorded
                 from harness import tool_runner
                 if isinstance(exc, tool_runner.ToolCleanupFailed):
                     raise   # never report a clean result while sqlmap may still run
@@ -678,7 +681,7 @@ class SqlmapValidator(Validator):
                 # injectable") and stays not_confirmed below.
                 return ValidationResult(
                     self.name, "inconclusive", finding.vulnerability_class,
-                    confidence=0.0, confirmed=False,
+                    confidence=0.0,
                     summary=f"sqlmap exited {proc.returncode} without its parameter verdict "
                             "-- not a negative result",
                     evidence=verdict_evidence, raw_output=output, command=cmd,
@@ -693,7 +696,6 @@ class SqlmapValidator(Validator):
             return ValidationResult(
                 self.name, "not_confirmed", finding.vulnerability_class,
                 confidence=0.2 if proc.returncode == 0 else 0.0,
-                confirmed=False,
                 summary="sqlmap did not establish SQL injection for the captured request"
                         + (f" ({verdict_lines(output)[-1]})" if verdict else ""),
                 evidence=verdict_evidence, raw_output=output, command=cmd,
@@ -718,7 +720,7 @@ class SqlmapValidator(Validator):
         points = parse_injection_points(output)
         result = ValidationResult(
             self.name, "confirmed", finding.vulnerability_class,
-            confidence=0.98, confirmed=True,
+            confidence=0.98,
             summary="sqlmap independently reported the target as injectable",
             evidence=_points_evidence(points, output), raw_output=output, command=cmd,
             injection_points=tuple(points),
@@ -798,18 +800,16 @@ class SqlmapValidator(Validator):
         # case's mutating ceiling (SafetyGate._reserve_mutating, keyed by the case).
         # Without the whole minimum sequence's headroom nothing is sent; a refusal
         # part-way is a transport refusal below (the tool-reported lead stays).
-        case_key = ""
-        if self.run_context is not None:
-            from harness.run_context import current_case_ref
-            from harness.safety_gate import ActionRiskTier
-            case_key = finding.finding_id or current_case_ref()
-            gate = self.run_context.gate
-            if gate.classify(method) == ActionRiskTier.MUTATING:
-                if not case_key:
-                    return None
-                needed = _ERROR_PROBE_SENDS if technique == "error" else _UNION_PROBE_MIN_SENDS
-                if gate.mutating_headroom(case_key, _TECHNIQUE_PROBE_CAPABILITY)[0] < needed:
-                    return None
+        from harness.run_context import case_ref_of
+        from harness.safety_gate import ActionRiskTier
+        case_key = finding.finding_id or case_ref_of(self.run_context)
+        gate = self.run_context.gate
+        if gate.classify(method) == ActionRiskTier.MUTATING:
+            if not case_key:
+                return None
+            needed = _ERROR_PROBE_SENDS if technique == "error" else _UNION_PROBE_MIN_SENDS
+            if gate.mutating_headroom(case_key, _TECHNIQUE_PROBE_CAPABILITY)[0] < needed:
+                return None
 
         headers = {k: v for k, v in exchange.request_headers.items()
                    if k.lower() not in {"host", "content-length"}}
@@ -827,21 +827,17 @@ class SqlmapValidator(Validator):
                     probe_body = mutate(body, param, value)
                 if url is None or probe_body is None:
                     raise ValueError("the parameter could not be mutated")
-            if self.run_context is not None:
-                from harness.run_context import TypedRequest
-                from .transport import bind_session
-                session, request_headers = bind_session(self.run_context, headers)
-                answer = await self.run_context.executor().execute(
-                    TypedRequest(method, url, headers=request_headers, body=probe_body or None),
-                    capability=_TECHNIQUE_PROBE_CAPABILITY, session_ref=session,
-                    case_ref=case_key)
-                if not answer.ok:
-                    raise httpx.TransportError(answer.error or answer.outcome)
-                return answer.to_httpx_response(method, url)
-            from harness.safety_gate import GatedAsyncClient
-            async with GatedAsyncClient(get_default_gate(), self.name,
-                                        timeout=10, follow_redirects=False) as client:
-                return await client.request(method, url, headers=headers, content=probe_body or None)
+            # Refactor item 4: only through the run (Validator's no-run guard).
+            from harness.run_context import TypedRequest
+            from .transport import bind_session
+            session, request_headers = bind_session(self.run_context, headers)
+            answer = await self.run_context.executor().execute(
+                TypedRequest(method, url, headers=request_headers, body=probe_body or None),
+                capability=_TECHNIQUE_PROBE_CAPABILITY, session_ref=session,
+                case_ref=case_key)
+            if not answer.ok:
+                raise httpx.TransportError(answer.error or answer.outcome)
+            return answer.to_httpx_response(method, url)
 
         label = _point_label(point)
         try:
@@ -903,7 +899,7 @@ class SqlmapValidator(Validator):
         except (httpx.HTTPError, ValueError, TypeError):
             return None
         return ValidationResult(
-            self.name, "confirmed", finding.vulnerability_class, confirmed=True, confidence=0.9,
+            self.name, "confirmed", finding.vulnerability_class, confidence=0.9,
             summary=evidence, evidence=evidence,
             command=[f"{technique}-probe {method} {exchange.url} param={label}"],
         ).with_artifacts(baseline=baseline, attack=attack, controls=[control])
@@ -1002,7 +998,7 @@ class SqlmapValidator(Validator):
         errors: list[str] = []
         had_clean_comparison = False
         marker = "zq" + secrets.token_hex(4)
-        true_payload, false_payload = f"{marker}' OR '1'='1' -- ", f"{marker}' OR '1'='2' -- "
+        true_payload, false_payload = boolean_probe_payloads(marker)
 
         for location, param in candidates:
             if location == "query":
@@ -1022,49 +1018,39 @@ class SqlmapValidator(Validator):
             label = f"{location}:{param}"
             cmd_desc = [f"boolean-probe {exchange.method.upper()} {exchange.url} param={label}"]
             try:
-                if self.run_context is not None:
-                    from harness.run_context import TypedRequest
-                    from .transport import bind_session
+                # Refactor item 4: only through the run (Validator's no-run guard).
+                from harness.run_context import TypedRequest
+                from .transport import bind_session
 
-                    async def routed(url, probe_body):
-                        session_ref, request_headers = bind_session(self.run_context, headers)
-                        # CSRF/anti-forgery tokens are session-bound and often
-                        # single-use: the captured value is stale, so both probes
-                        # would fail identically and hide a real login injection.
-                        # Fetch a FRESH token in the SAME session (session_ref
-                        # keeps the cookie) and substitute it before sending.
-                        csrf = _csrf_field_name(probe_body or "", inferred_ct or content_type)
-                        if csrf and location == "body" and body_kind == "form":
-                            try:
-                                page = await self.run_context.executor().execute(
-                                    TypedRequest("GET", exchange.url, headers=request_headers),
-                                    capability="sqlmap_boolean_probe", session_ref=session_ref)
-                                tok = _extract_token(page.body or "", csrf) if page.ok else None
-                            except Exception:
-                                tok = None
-                            if tok:
-                                fresh = _mutate_form_param(probe_body, csrf, tok)
-                                if fresh is not None:
-                                    probe_body = fresh
-                        outcome = await self.run_context.executor().execute(
-                            TypedRequest(exchange.method.upper(), url,
-                                         headers=request_headers, body=probe_body or None),
-                            capability="sqlmap_boolean_probe", session_ref=session_ref)
-                        if not outcome.ok:
-                            raise httpx.TransportError(outcome.error or outcome.outcome)
-                        # RunContext exposes decoded text; the consumer view
-                        # drops wire framing so httpx does not decode it twice.
-                        return outcome.to_httpx_response(exchange.method.upper(), url)
-
-                else:
-                    from harness import global_throttle
-
-                    async def routed(url, probe_body):
-                        async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
-                            await global_throttle.acquire()
-                            return await client.request(
-                                exchange.method.upper(), url, headers=headers, content=probe_body,
-                            )
+                async def routed(url, probe_body):
+                    session_ref, request_headers = bind_session(self.run_context, headers)
+                    # CSRF/anti-forgery tokens are session-bound and often
+                    # single-use: the captured value is stale, so both probes
+                    # would fail identically and hide a real login injection.
+                    # Fetch a FRESH token in the SAME session (session_ref
+                    # keeps the cookie) and substitute it before sending.
+                    csrf = _csrf_field_name(probe_body or "", inferred_ct or content_type)
+                    if csrf and location == "body" and body_kind == "form":
+                        try:
+                            page = await self.run_context.executor().execute(
+                                TypedRequest("GET", exchange.url, headers=request_headers),
+                                capability="sqlmap_boolean_probe", session_ref=session_ref)
+                            tok = _extract_token(page.body or "", csrf) if page.ok else None
+                        except Exception:  # boundary: no CSRF token: sqlmap runs without it
+                            tok = None
+                        if tok:
+                            fresh = _mutate_form_param(probe_body, csrf, tok)
+                            if fresh is not None:
+                                probe_body = fresh
+                    outcome = await self.run_context.executor().execute(
+                        TypedRequest(exchange.method.upper(), url,
+                                     headers=request_headers, body=probe_body or None),
+                        capability="sqlmap_boolean_probe", session_ref=session_ref)
+                    if not outcome.ok:
+                        raise httpx.TransportError(outcome.error or outcome.outcome)
+                    # RunContext exposes decoded text; the consumer view
+                    # drops wire framing so httpx does not decode it twice.
+                    return outcome.to_httpx_response(exchange.method.upper(), url)
 
                 resp_a = await routed(target_a, body_a)
                 resp_b = await routed(target_b, body_b)
@@ -1095,18 +1081,16 @@ class SqlmapValidator(Validator):
             if not stable:
                 evidence += "; the repeated pair did not reproduce it (unstable endpoint)"
             elif _responses_differ(resp_a, resp_b) and not both_db_errors:
-                baseline = None
-                if self.run_context is not None:
-                    try:
-                        # The original value, replayed: the reference answer the
-                        # differential is audited against (Ticket 6 proof baseline).
-                        # Best effort: a proof send never changes the verdict.
-                        baseline = await routed(exchange.url, body)
-                    except Exception:
-                        baseline = None
+                try:
+                    # The original value, replayed: the reference answer the
+                    # differential is audited against (Ticket 6 proof baseline).
+                    # Best effort: a proof send never changes the verdict.
+                    baseline = await routed(exchange.url, body)
+                except Exception:  # boundary: no baseline: the differential cannot confirm
+                    baseline = None
                 return ValidationResult(
                     self.name, "confirmed", finding.vulnerability_class,
-                    confidence=0.85, confirmed=True,
+                    confidence=0.85,
                     summary=f"Boolean-differential probe confirmed SQL injection via the "
                             f"{label} parameter: flipping the injected predicate's truth "
                             f"value (same syntax, true vs. false) changed the response.",
@@ -1136,13 +1120,13 @@ class SqlmapValidator(Validator):
         if error_anomalies:
             return ValidationResult(
                 self.name, "inconclusive", finding.vulnerability_class,
-                confidence=0.3, confirmed=False,
+                confidence=0.3,
                 summary="SQL injection candidate: payloads produced database errors without a "
                         "independent truth-value differential; independent controlled evidence is required",
                 evidence="; ".join(error_anomalies), command=cmd_desc)
         return ValidationResult(
             self.name, "not_confirmed", finding.vulnerability_class,
-            confidence=0.1, confirmed=False,
+            confidence=0.1,
             summary="Boolean-differential probe did not establish SQL injection "
                     f"(no truth-value-dependent response difference observed across "
                     f"{len(attempts)} parameter(s) tested)",

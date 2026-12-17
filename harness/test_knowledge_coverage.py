@@ -1,4 +1,4 @@
-"""SKL-2: every registered specialist agent retrieves a built-in methodology note.
+"""Every registered specialist agent retrieves a built-in methodology note.
 
 Caller-level: agent names come from the live plugin registry (the same discovery
 `agent_families.verify_family_membership` uses), and retrieval goes through the

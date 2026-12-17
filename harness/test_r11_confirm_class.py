@@ -1,4 +1,4 @@
-"""R11-1: a confirmation counts only for the class whose mechanism it proves.
+"""A confirmation counts only for the class whose mechanism it proves.
 
 r11: findings of unrelated classes rode two shape-routed legs to "confirmed" --
 a published security.txt confirmed sqli/xss/jwt rows on /.well-known/*, and a
@@ -340,7 +340,7 @@ class JwtResetTokenClassTests(_Base):
     def validate_forged(self, finding):
         async def forged(leg, f, ex):
             return ValidationResult("jwt_forge", "confirmed", f.vulnerability_class,
-                                    confirmed=True, confidence=0.95, summary="forged token accepted")
+                                    confidence=0.95, summary="forged token accepted")
         with patch("harness.validators.jwt_forge_validator.JwtForgeValidator.validate", forged):
             return self.validate(self.exchange(), [finding], agent="auth")
 
@@ -381,7 +381,7 @@ class _Shape(Validator):
 
     async def validate(self, finding, exchange):
         return ValidationResult(self.name, "confirmed", finding.vulnerability_class,
-                                confirmed=True, confidence=0.9, summary="proof",
+                                confidence=0.9, summary="proof",
                                 mechanism_classes=self.proves, observation=self.observation)
 
 
@@ -407,7 +407,7 @@ class BindingRuleTests(unittest.TestCase):
         class Duck:
             def applies(self, finding, exchange):
                 return True
-        result = ValidationResult("duck", "confirmed", "x", confirmed=True)
+        result = ValidationResult("duck", "confirmed", "x")
         self.assertTrue(proves_finding_class(Duck(), result, _finding("sqli")))
 
 

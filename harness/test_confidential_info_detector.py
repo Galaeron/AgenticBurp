@@ -3,6 +3,7 @@ import unittest
 
 import harness.confidential_info_detector as cid
 from harness.models import HttpExchange
+from harness.testing_fixtures.server_app import make_app, server_of
 
 
 def _ex(body="", headers=None):
@@ -99,12 +100,12 @@ class FindingTests(unittest.TestCase):
 
 class ScanEndpointTests(unittest.TestCase):
     def setUp(self):
-        import harness.server as server_module
+        srv = server_of(make_app())
         from fastapi.testclient import TestClient
-        # RB-1: state-changing routes require the bearer token even from
+        # state-changing routes require the bearer token even from
         # loopback; attach the (ephemeral, in this test env) token.
-        self.client = TestClient(server_module.app, base_url="http://localhost",
-                                 headers={"Authorization": f"Bearer {server_module._mutation_token()}"})
+        self.client = TestClient(srv.app, base_url="http://localhost",
+                                 headers={"Authorization": f"Bearer {srv._mutation_token()}"})
 
     def test_scan_confidential_endpoint_redacts(self):
         secret = "AKIAIOSFODNN7EXAMPLE"

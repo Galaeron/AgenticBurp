@@ -1,4 +1,4 @@
-"""Code review 02, batch RV-I (I06/I07): surface discovery keeps the methods a route's Allow header lists (R13).
+"""Code review 02, batch RV-I: surface discovery keeps the methods a route's Allow header lists.
 
 Drives the production caller the way the reviewer's boundary_checks.py did, with
 the reviewer's control as the negative control. Nothing leaves the machine:
@@ -15,7 +15,7 @@ from harness.run_context import RunContext
 
 
 class AllowHeaderCaseTests(unittest.TestCase):
-    """R13: a valid ``Allow: GET, POST`` loses POST in surface discovery.
+    """A valid ``Allow: GET, POST`` loses POST in surface discovery.
 
     Through a RunContext the executor hands back response headers as a plain
     dict keyed by LOWERCASE names, so the ``Allow`` lookup never matched, whatever

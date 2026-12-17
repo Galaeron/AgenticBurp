@@ -1,11 +1,11 @@
 """Administration routes: health, pairing, telemetry, provenance, settings, models,
 activity, effort budget and the analysis cache.
 
-ARC-9: split out of harness/server.py. build_router(srv, router) adds these
-routes to `router` (harness.server passes app.router) and reads per-process
-state and the helpers tests patch through server module `srv`
-(srv.orchestrator, srv._require_auth, ...) at request time, so each server
-module gets its own state."""
+Split out of harness/server.py. build_router(srv, router) adds these
+routes to `router` (harness.server_app.build_app passes app.router) and reads per-process
+state and the helpers tests patch through the HarnessServer `srv`
+(srv.orchestrator, srv._require_auth, ...) at request time, so each app
+gets its own state."""
 from __future__ import annotations
 
 import secrets
@@ -13,6 +13,7 @@ import secrets
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel as _BaseModel, ConfigDict, Field, model_validator as _model_validator, StrictBool
 
+from harness.api_models import ActivitySnapshot, ModelsInfo, documented
 from harness import security
 from harness.models import EffortStatus
 
@@ -33,7 +34,7 @@ class _CoordinatorToggles(_BaseModel):
 
 
 def _non_finite_marked(value):
-    """ARC-15: NaN/Infinity (which the JSON parser accepts) become a marker string,
+    """NaN/Infinity (which the JSON parser accepts) become a marker string,
     so the field fails validation with a 422 that can itself be serialized: the
     default 422 body echoes the input, and a raw NaN there was a 500."""
     if isinstance(value, float) and (value != value or abs(value) == float("inf")):
@@ -46,7 +47,7 @@ def _non_finite_marked(value):
 
 
 class _RetryBudgetSettings(_BaseModel):
-    # ARC-15: a typed, bounded schema; a malformed policy is a 422, never applied.
+    # A typed, bounded schema; a malformed policy is a 422, never applied.
     # Unknown keys are refused. Bounds are owner values (see the b1 HANDOFF).
     model_config = ConfigDict(extra="forbid")
     max_retries: int | None = Field(None, ge=0, le=10, strict=True)
@@ -60,7 +61,7 @@ class _RetryBudgetSettings(_BaseModel):
 
 class SettingsRequest(_BaseModel):
     # Global outbound throttle ceiling (requests/sec; 0 = unlimited). None -> leave as-is.
-    # ARC-15: finite and >= 0 (a negative or NaN rate used to become "unlimited").
+    # Finite and >= 0 (a negative or NaN rate used to become "unlimited").
     throttle_rps: float | None = Field(None, ge=0.0, allow_inf_nan=False)
     # Removing a throttle that is on (throttle_rps 0) must be confirmed explicitly.
     confirm_unlimited: StrictBool = False
@@ -90,7 +91,7 @@ class SelectModelRequest(_BaseModel):
 
 
 def build_router(srv, router: APIRouter | None = None) -> APIRouter:
-    """The admin routes, bound to server module `srv`, added to `router`
+    """The admin routes, bound to the HarnessServer `srv`, added to `router`
     (a new APIRouter when none is given)."""
     router = APIRouter() if router is None else router
 
@@ -102,7 +103,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
 
     @router.get("/health")
     async def health():
-        """ARC-8: liveness only. Unauthenticated, so it makes no outbound request
+        """Liveness only. Unauthenticated, so it makes no outbound request
         (no model-server probe) and names no model or agent: {"status": "ok"}
         whenever this process serves requests. Readiness (model server reachable,
         configured local models pulled), the agent and model names and the model
@@ -111,7 +112,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
 
     @router.get("/health/details")
     async def health_details(authorization: str | None = Header(default=None)):
-        """Readiness, authenticated (ARC-8). `status` is "ok" only when the LLM
+        """Readiness, authenticated. `status` is "ok" only when the LLM
         backend is usable: reachable, with every configured LOCAL model pulled
         (cloud model tags are not pulled locally and are excluded); "degraded"
         otherwise, with `ollama` carrying the detail. The backend probe is cached
@@ -132,9 +133,6 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
 
         configured = {srv.orchestrator.coordinator_model}
         configured.update(a.model for a in srv.orchestrator.agent_manager.agents.values())
-        crit = (srv.config.get("critique") or {}).get("model")
-        if crit:
-            configured.add(crit)
         local_models = sorted(m for m in configured if m and not is_cloud_model(m))
         missing = [m for m in local_models if not _is_present(m)]
 
@@ -167,8 +165,8 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
             "probe_age_seconds": probe_age,
             "coordinator_fail_opens": coordinator.fail_open_stats(),
             "model_egress": model_egress.egress_state(
-                srv.config, model_egress.agent_models_of(srv.orchestrator.agent_manager)),
-            # OPS-3: installed-versus-lock mismatches found at startup (advisory).
+                srv.settings, model_egress.agent_models_of(srv.orchestrator.agent_manager)),
+            # installed-versus-lock mismatches found at startup (advisory).
             "dependency_lock": srv._dependency_lock,
         }
 
@@ -190,7 +188,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         srv._require_read_auth(authorization)
         from harness import coordinator
         import harness.telemetry as _telemetry
-        # W-11: the diagnostics snapshot answers "why did this target produce
+        # The diagnostics snapshot answers "why did this target produce
         # zero/few findings?" -- swallowed-exception counts (a validator crashing on
         # every exchange, a header audit that failed), scope-denial events, and the
         # coordinator fail-open counters -- without reading server logs.
@@ -227,7 +225,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
             # active-validator gate and the cross-identity arm at run time.
             "validators": srv.orchestrator.validator_registry.state(),
             # Cloud-coordinator reasoning seam (Phase 4): whether the iterative agent
-            # + critique run on the cloud model (sends real content off-host).
+            # runs on the cloud model (sends real content off-host).
             "coordinator": srv.orchestrator.cloud_reasoning_state(),
             # P2.2: redacted per-role provider diagnostics -- provider name, model,
             # whether a remote provider is configured, and whether its API-key env
@@ -235,9 +233,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
             # provider is actually active without exposing a secret.
             "llm_providers": {
                 "coordinator": _llm_provider.provider_diagnostics(
-                    srv.orchestrator.config.get("coordinator", {}) or {}),
-                "critique": _llm_provider.provider_diagnostics(
-                    srv.orchestrator.config.get("critique", {}) or {}),
+                    srv.orchestrator.settings.coordinator),
             },
         }
 
@@ -248,7 +244,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         srv._require_auth(authorization)
         from harness import global_throttle
         changed: dict = {}
-        # ARC-15: turning a live throttle OFF needs confirm_unlimited; refused before
+        # Turning a live throttle OFF needs confirm_unlimited; refused before
         # anything in the request is applied. Every change is logged (source
         # "settings") and copied into the manifest of each run live at the time.
         removing = (req.throttle_rps is not None and req.throttle_rps == 0
@@ -294,7 +290,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                                        "validators, and/or coordinator")
         return changed
 
-    @router.get("/models")
+    @router.get("/models", responses=documented(ModelsInfo))
     async def list_models(authorization: str | None = Header(default=None)):
         """Model choices for the tester's dropdowns: local Ollama tags + the cloud
         models config declares (not in /api/tags), plus the currently-selected
@@ -320,7 +316,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
             raise HTTPException(status_code=400, detail="nothing to set: provide coordinator and/or agent_model")
         return result
 
-    @router.get("/activity")
+    @router.get("/activity", responses=documented(ActivitySnapshot))
     async def activity(since: int = 0, limit: int = 100, authorization: str | None = Header(default=None)):
         """Live agent-activity feed (V1). Poll with the last seq you saw
         (`?since=N`) to get everything after it, plus the current latest_seq and a

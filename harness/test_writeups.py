@@ -19,6 +19,7 @@ import yaml
 from harness import report_generator, writeups
 from harness.run_context import SessionManager
 from harness import test_cross_identity_ownership_gate as xid
+from harness.testing_fixtures.server_app import app_server
 
 _CONFIG = Path(__file__).resolve().parent / "config.yaml"
 TWO_USERS = (("alice", "alice-token", "user"), ("bob", "bob-token", "user"))
@@ -175,7 +176,7 @@ class WriteupCallerTests(unittest.TestCase):
 
     def test_writeups_route_serves_files_only_when_enabled(self):
         from fastapi.testclient import TestClient
-        import harness.server as server
+        server = app_server(self)
         self._prove_cross_owner_read()
         host = self.h.fx.base.split("//", 1)[1]
         client = TestClient(server.app, base_url="http://localhost",

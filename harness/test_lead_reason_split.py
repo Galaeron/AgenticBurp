@@ -1,4 +1,4 @@
-"""EFF-5: LEAD is split by why it is LEAD -- refuted (a held negative control said
+"""LEAD is split by why it is LEAD -- refuted (a held negative control said
 no) vs untested (a live leg exists but none ran a held negative for this case),
 plus rejected-on-review and environment observations.
 

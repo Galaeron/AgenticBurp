@@ -24,27 +24,36 @@ from harness.ollama_client import (OllamaCloudModelRefusedError, cloud_refusal_r
 # Sections whose `model` key names an Ollama model a call is sent to.
 log = logging.getLogger(__name__)
 
-_MODEL_SECTIONS = ("coordinator", "agent_defaults", "critique", "surface_prioritization",
-                   "writeups")
+_MODEL_SECTIONS = ("coordinator", "agent_defaults", "surface_prioritization", "writeups")
 
 
-def allow_cloud_models(config: dict | None) -> bool:
-    """`ollama.allow_cloud_models`, strictly parsed (unset is false)."""
-    return parse_allow_cloud_models(((config or {}).get("ollama") or {}).get("allow_cloud_models"))
+def _settings(config):
+    """The typed settings: a dict is merged over config.yaml's values and parsed
+    strictly (a misspelt or wrong-typed key raises ConfigError)."""
+    from harness import config_model
+    return config_model.settings_from(config)
 
 
-def _routed_to_ollama(section: dict) -> bool:
-    """A role a config moved to another provider is not sent to Ollama."""
-    return str(section.get("provider", "ollama") or "ollama") == "ollama"
+def allow_cloud_models(config) -> bool:
+    """`ollama.allow_cloud_models` (a strict boolean in the typed config)."""
+    return parse_allow_cloud_models(_settings(config).ollama.allow_cloud_models)
 
 
-def model_slots(config: dict | None, agent_models: dict | None = None) -> list[dict]:
+def _routed_to_ollama(name: str, section) -> bool:
+    """A role a config moved to another provider is not sent to Ollama; only the
+    coordinator takes a `provider`."""
+    return name != "coordinator" or str(section.provider or "ollama") == "ollama"
+
+
+def model_slots(config, agent_models: dict | None = None) -> list[dict]:
     """Every slot that sends prompts to an Ollama model: [{slot, model}].
 
-    - `<section>.model` for the coordinator, agent defaults, critique, surface
+    `config` is typed settings, a LoadedConfig or a config dict (parsed strictly).
+
+    - `<section>.model` for the coordinator, agent defaults, surface
       prioritization and writeups;
     - `coordinator.cloud_model` only while `cloud_primary` (routing) or
-      `cloud_reasoning` (reasoning and critique) uses it;
+      `cloud_reasoning` (the iterative agent's reasoning) uses it;
     - `agents.<name>.model` for each agent not disabled;
     - `agent_models`, the models live agents resolved: {agent name: model}, or
       a list of models (the run manifest's model_versions.agents).
@@ -52,7 +61,7 @@ def model_slots(config: dict | None, agent_models: dict | None = None) -> list[d
     if isinstance(agent_models, (list, tuple, set, frozenset)):
         agent_models = {f"resolved[{i}]": m for i, m in enumerate(sorted(
             m for m in agent_models if isinstance(m, str)))}
-    config = config or {}
+    settings = _settings(config)
     slots: list[dict] = []
 
     def add(slot, model):
@@ -60,16 +69,15 @@ def model_slots(config: dict | None, agent_models: dict | None = None) -> list[d
             slots.append({"slot": slot, "model": model.strip()})
 
     for name in _MODEL_SECTIONS:
-        section = config.get(name) or {}
-        if isinstance(section, dict) and _routed_to_ollama(section):
-            add(f"{name}.model", section.get("model"))
-    coord = config.get("coordinator") or {}
-    if isinstance(coord, dict) and (coord.get("cloud_primary") or coord.get("cloud_reasoning")):
-        add("coordinator.cloud_model", coord.get("cloud_model"))
-    agents = config.get("agents") or {}
-    for name, settings in sorted(agents.items()) if isinstance(agents, dict) else ():
-        if isinstance(settings, dict) and settings.get("enabled", True) is not False:
-            add(f"agents.{name}.model", settings.get("model"))
+        section = getattr(settings, name)
+        if _routed_to_ollama(name, section):
+            add(f"{name}.model", section.model)
+    coord = settings.coordinator
+    if coord.cloud_primary or coord.cloud_reasoning:
+        add("coordinator.cloud_model", coord.cloud_model)
+    for name, agent in sorted(settings.agents.items()):
+        if agent.enabled is not False:
+            add(f"agents.{name}.model", agent.model)
     for name, model in sorted((agent_models or {}).items()):
         add(f"agent:{name}", model)
     seen, unique = set(), []
@@ -81,28 +89,22 @@ def model_slots(config: dict | None, agent_models: dict | None = None) -> list[d
     return unique
 
 
-def egress_state(config: dict | None, agent_models: dict | None = None) -> dict:
+def egress_state(config, agent_models: dict | None = None) -> dict:
     """{allow_cloud_models, cloud_slots: [{slot, model}], egress, refused}.
 
     `egress` is true when a run with this config sends prompts off-host (a
     cloud slot and the opt-in set); `refused` when such a run is refused (a
-    cloud slot without the opt-in). An invalid opt-in value counts as unset.
-    Remote providers (a role with `provider` other than ollama) are listed under
-    `remote_providers`."""
-    config = config or {}
-    try:
-        allowed, invalid = allow_cloud_models(config), False
-    except ValueError:
-        allowed, invalid = False, True
-    cloud = [row for row in model_slots(config, agent_models) if is_cloud_model(row["model"])]
-    remote = sorted(name for name in ("coordinator", "critique")
-                    if isinstance(config.get(name), dict) and not _routed_to_ollama(config[name]))
-    state = {"allow_cloud_models": allowed, "cloud_slots": cloud,
-             "egress": bool(cloud) and allowed, "refused": bool(cloud) and not allowed,
-             "remote_providers": remote}
-    if invalid:
-        state["allow_cloud_models_invalid"] = True
-    return state
+    cloud slot without the opt-in). The typed config holds the opt-in as a
+    strict boolean, so a quoted "true" never gets this far: building the
+    settings raises ConfigError. Remote providers (a role with `provider` other
+    than ollama) are listed under `remote_providers`."""
+    settings = _settings(config)
+    allowed = allow_cloud_models(settings)
+    cloud = [row for row in model_slots(settings, agent_models) if is_cloud_model(row["model"])]
+    remote = [] if _routed_to_ollama("coordinator", settings.coordinator) else ["coordinator"]
+    return {"allow_cloud_models": allowed, "cloud_slots": cloud,
+            "egress": bool(cloud) and allowed, "refused": bool(cloud) and not allowed,
+            "remote_providers": remote}
 
 
 def agent_models_of(agent_manager) -> dict:
@@ -112,11 +114,10 @@ def agent_models_of(agent_manager) -> dict:
             if isinstance(getattr(agent, "model", None), str)}
 
 
-def refuse_cloud_models(config: dict | None, agent_models: dict | None = None) -> dict:
+def refuse_cloud_models(config, agent_models: dict | None = None) -> dict:
     """Raise OllamaCloudModelRefusedError, naming each slot, when a slot holds a
     cloud model and `ollama.allow_cloud_models` is not true. Called at run start,
     before any model call. Returns the egress state otherwise."""
-    allow_cloud_models(config)  # an invalid opt-in value raises ValueError here
     state = egress_state(config, agent_models)
     if state["refused"]:
         slots = state["cloud_slots"]

@@ -1,5 +1,4 @@
 import asyncio
-import importlib
 import sqlite3
 import tempfile
 from pathlib import Path
@@ -25,7 +24,7 @@ def test_prompt_injection_is_data():
 
 
 def test_untrusted_block_is_nonce_fenced():
-    """W-6: the untrusted exchange content is wrapped in a per-call RANDOM
+    """The untrusted exchange content is wrapped in a per-call RANDOM
     nonce fence the model is told never to honor instructions from, so a
     static delimiter cannot be spoofed by attacker-controlled response text
     that simply includes the closing marker and its own 'instructions'."""
@@ -91,7 +90,7 @@ def test_fabricated_component_cannot_reach_advisory_lookup():
     from harness import orchestrator
     class FakeGHA:
         def __init__(self): self.calls = 0
-        async def lookup(self, component):
+        async def lookup(self, component, *, run_id=""):
             self.calls += 1
             raise AssertionError("unobserved component reached advisory lookup")
     o = object.__new__(orchestrator.Orchestrator)
@@ -124,7 +123,7 @@ def test_known_vuln_lookup_dedups_same_advisory_for_same_host():
         def __init__(self):
             self.calls = 0
 
-        async def lookup(self, component):
+        async def lookup(self, component, *, run_id=""):
             self.calls += 1
             return LookupResult(
                 component=component, status="matched",
@@ -163,7 +162,8 @@ def test_known_vuln_lookup_dedups_same_advisory_for_same_host():
 
 
 def test_non_loopback_auth_guard():
-    from harness import server
+    from harness.testing_fixtures.server_app import make_app, server_of
+    server = server_of(make_app())
     old_host, old_token = server._SERVER_HOST, server._BEARER_TOKEN
     try:
         server._SERVER_HOST = "0.0.0.0"

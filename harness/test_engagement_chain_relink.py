@@ -116,9 +116,11 @@ def _config() -> dict:
     with open(_HARNESS / "config.yaml") as f:
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
-    cfg.setdefault("critique", {})["enabled"] = False
     v = cfg.setdefault("validators", {})
     v["allow_mutating_replay"] = True  # gates the second-order block below
+    # Mutating replay without active validators is a config error (the server
+    # refuses it at startup; since G2 so does the Orchestrator).
+    v["active_enabled"] = True
     for k in ("autonomous_discovery", "github_advisories", "kev_check",
               "package_registry_checks"):
         cfg.setdefault(k, {})["enabled"] = False

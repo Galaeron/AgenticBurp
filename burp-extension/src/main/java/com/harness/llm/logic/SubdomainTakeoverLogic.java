@@ -51,7 +51,7 @@ public final class SubdomainTakeoverLogic {
         for (String[] fp : FINGERPRINTS) {
             if (low.contains(fp[0])) {
                 // A lead, never a confirmation: an application's own "not
-                // found" page can carry the same words (code review 02 R29).
+                // found" page can carry the same words.
                 // Takeover needs DNS/provider ownership evidence this passive
                 // check does not have.
                 return new Evidence(Verdict.SUPPORTED, 0.6, false,

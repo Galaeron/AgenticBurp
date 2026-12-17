@@ -12,6 +12,7 @@ import uuid
 from collections import deque
 
 from harness.coverage_model import CHECKS_BY_ID, CellStatus, Check
+from harness.coverage_model_cells import RESULT_CELL_STATUS
 
 
 _WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
@@ -180,36 +181,21 @@ def resume_context_key(config):
     source = source_fingerprint(Path(__file__).resolve().parents[1])
     return hashlib.sha256((source['sha256'] + config_fingerprint(config)).encode()).hexdigest()
 
-# A driven leg's result status -> its matrix cell status (R11). Only an EXECUTED
+# A driven leg's result status -> its matrix cell status. Only an EXECUTED
 # negative ("not_confirmed", or a validator's "safe") becomes NOT_DETECTED, i.e. tested
 # coverage. A leg that was blocked (budget, safety gate, scope), skipped, or gave no
 # verdict is untested. A status nobody mapped fails conservatively to INCONCLUSIVE,
-# never to an optimistic negative -- the same rule drive_coverage_cases applies (R06).
-_LEG_STATUS = {
-    "confirmed": CellStatus.CONFIRMED,
-    "not_confirmed": CellStatus.NOT_DETECTED,
-    "safe": CellStatus.NOT_DETECTED,
-    "controlled_negative": CellStatus.CONTROLLED_NEGATIVE,
-    "blocked": CellStatus.BLOCKED,
-    "inconclusive": CellStatus.INCONCLUSIVE,
-    "skipped": CellStatus.SKIPPED,
-    "error": CellStatus.ERROR,
-}
+# never to an optimistic negative -- the same rule drive_coverage_cases applies.
+_LEG_STATUS = RESULT_CELL_STATUS  # One map (coverage_model_cells)
 _LEG_STATUS_UNKNOWN = CellStatus.INCONCLUSIVE
-# The case driver's mapping: it keeps a validator's controlled_negative distinct.
-# A validator's "safe" is its executed negative here too, as in _LEG_STATUS (r3:
-# 208 CORS cases that sent their probes and passed stayed inconclusive without it).
-_CASE_STATUS = {"confirmed": CellStatus.CONFIRMED, "not_confirmed": CellStatus.NOT_DETECTED,
-                "safe": CellStatus.NOT_DETECTED,
-                "controlled_negative": CellStatus.CONTROLLED_NEGATIVE,
-                "blocked": CellStatus.BLOCKED, "inconclusive": CellStatus.INCONCLUSIVE,
-                "skipped": CellStatus.SKIPPED, "error": CellStatus.ERROR}
+# The case driver's mapping: the same one map (it keeps controlled_negative distinct).
+_CASE_STATUS = RESULT_CELL_STATUS
 # Cell statuses that mean the leg actually dispatched its comparison (an errored
 # attempt was dispatched; a blocked/skipped/no-verdict one was not).
 _LEG_EXECUTED = frozenset({CellStatus.CONFIRMED, CellStatus.NOT_DETECTED,
                            CellStatus.CONTROLLED_NEGATIVE, CellStatus.ERROR})
 
-# R11-10: the readiness codes (and restored cell-reason prefixes) that mean the
+# The readiness codes (and restored cell-reason prefixes) that mean the
 # cell's identity holds no capture of the endpoint.
 _NO_CAPTURE_CODES = ("missing_principal", "covered_by_identity")
 _CONCLUSIVE = frozenset({CellStatus.CONFIRMED, CellStatus.DETECTED, CellStatus.NOT_DETECTED,
@@ -235,7 +221,7 @@ def _trust(role: str) -> int:
 
 
 def _principal_of(r) -> str:
-    """The durable principal id for a role session (R02): the identity track's
+    """The durable principal id for a role session: the identity track's
     RoleSession.principal_id() when available, so two same-role accounts (Alice and
     Bob, both `user`) stay DISTINCT coverage identities. Falls back to role/str for
     plain stubs."""
@@ -245,7 +231,7 @@ def _principal_of(r) -> str:
             got = pid()
             if got:
                 return str(got)
-        except Exception:
+        except Exception:  # boundary: principal lookup for display only
             pass
     return getattr(r, "role", None) or (r if isinstance(r, str) else str(r))
 
@@ -271,9 +257,9 @@ _LEG_CONFIRMATIONS = {
     # WG-2 item 5. Each keeps its own gate: client_trust tampers are writes (readiness
     # needs active_enabled and allow_mutating_replay); websocket and oauth are active.
     "client_trust", "websocket", "oauth",
-    # R11-7: multi-step flows; needs an explicit mutating_ceiling_by_check.business_flow.
+    # multi-step flows; needs an explicit mutating_ceiling_by_check.business_flow.
     "business_flow",
-    # R11-8 (b): a write with its restore; readiness needs allow_mutating_replay and
+    # A write with its restore; readiness needs allow_mutating_replay and
     # mutating_ceiling_by_check.password_change_session >= 2 (capability_for_check).
     "password_change_session",
 }

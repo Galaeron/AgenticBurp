@@ -44,6 +44,7 @@ import re
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
+from harness import prompts
 from harness.principals import ANON, AuthzDecision, OwnershipFact
 
 log = logging.getLogger(__name__)
@@ -63,17 +64,7 @@ MAX_CANDIDATE_ROUTES = 50
 MAX_SAMPLES = 4
 MAX_AGENT_CALLS = 20
 
-ROUTE_CLASSIFIER_PROMPT = """You classify one HTTP route of a web application under test.
-You see the method, the route template ({id} marks an id segment) and the SHAPE of a JSON
-response (keys and value types, no values). Decide whether the route returns, to whoever
-calls it, an identifier of the CALLER'S OWN account or of an object the caller owns
-(e.g. "my profile", "my cart", "the order I just created").
-Answer JSON only:
-{"self_scoped": true|false, "kind": "account"|"own_object",
- "id_pointer": "<JSON pointer to that identifier, e.g. /data/id>",
- "collection": "<the path segment under which that object is addressed, e.g. users, baskets>"}
-Say self_scoped=false when unsure. Your answer is a hypothesis: the harness verifies it
-against the responses it observed before using it."""
+ROUTE_CLASSIFIER_PROMPT = prompts.section("self_ownership.md", "route_classifier")
 _EMAIL_KEYS = ("email", "umail", "mail")
 
 
@@ -146,7 +137,7 @@ def _skeleton(doc, depth: int = 4):
     return type(doc).__name__
 
 
-# TOK-7: the classifier's input cap, in characters of JSON text.
+# The classifier's input cap, in characters of JSON text.
 CLASSIFIER_INPUT_CHARS = 6000
 # (depth, keys per object) tried in order until the shape fits the cap.
 _SHAPE_STEPS = ((4, 20), (3, 20), (3, 10), (2, 10), (2, 5), (1, 5), (0, 0))
@@ -168,7 +159,7 @@ def _prune(shape, depth: int, width: int):
 def fit_classifier_payload(payload: dict, limit: int = CLASSIFIER_INPUT_CHARS) -> str:
     """The classifier payload as JSON text of at most `limit` characters.
 
-    TOK-7: cut structurally, never mid-token (a `[:limit]` slice of the JSON
+    Cut structurally, never mid-token (a `[:limit]` slice of the JSON
     text left the model an unterminated document). An oversized response shape
     is pruned shallower and narrower, then the route is shortened, and
     `response_shape_truncated` says the shape is incomplete."""
@@ -193,13 +184,12 @@ def fit_classifier_payload(payload: dict, limit: int = CLASSIFIER_INPUT_CHARS) -
                        "route_truncated": True})
 
 
-def ollama_route_classifier(ollama, model: str):
+def ollama_route_classifier(ollama, model: str, run=None):
     """The production classifier: the run's local agent model asked for JSON."""
     async def classify(payload: dict) -> dict:
-        from harness.ollama_client import model_stage
-        with model_stage("self_ownership"):
-            return await ollama.chat_json(model, ROUTE_CLASSIFIER_PROMPT,
-                                          fit_classifier_payload(payload), temperature=0.0)
+        from harness.ollama_client import staged
+        return await staged(ollama, "self_ownership", run=run).chat_json(model, ROUTE_CLASSIFIER_PROMPT,
+                                      fit_classifier_payload(payload), temperature=0.0)
     return classify
 
 
@@ -378,7 +368,7 @@ class SelfOwnership:
                        "response_shape": _skeleton(self._samples[key][0][1])}
             try:
                 proposal = await classify_fn(payload)
-            except Exception as exc:   # a model failure classifies nothing
+            except Exception as exc:  # boundary: a model failure classifies nothing
                 log.info("self_ownership: route classifier failed for %s %s: %s", method, template,
                          type(exc).__name__)
                 self._routes[key] = None
@@ -459,7 +449,7 @@ class SelfOwnership:
             store.save_ownership_fact(OwnershipFact(
                 object_ref=f"run:{self.run_id or 'legacy'}|app:{origin}|tenant:?|resource:{resource}",
                 owner_principal_id=owner.label, provenance=provenance))
-        except Exception as exc:   # an audit copy; never fail a send over it
+        except Exception as exc:  # boundary: an audit copy; never fail a send over it
             log.debug("self_ownership: audit persist failed: %s", exc)
 
     # -- deciding ----------------------------------------------------------------
@@ -529,7 +519,14 @@ class SelfOwnership:
         return AuthzDecision.UNKNOWN, provenance
 
 
-def enabled(config: dict | None) -> bool:
-    """`authz.self_observed_ownership` (absent = off, the shipped default)."""
-    authz = (config or {}).get("authz", {})
-    return isinstance(authz, dict) and authz.get("self_observed_ownership", False) is True
+def enabled(config) -> bool:
+    """`authz.self_observed_ownership` (off by default). `config` is typed
+    settings, a LoadedConfig or a config dict. From a dict only the authz
+    section is parsed (strictly: a misspelt or wrong-typed key raises
+    ConfigError) -- a run's config snapshot carries derived keys besides the
+    operator's config."""
+    from harness import config_model
+    if config is None or isinstance(config, dict):
+        return config_model.section_from(
+            "authz", (config or {}).get("authz")).self_observed_ownership
+    return config_model.settings_from(config).authz.self_observed_ownership

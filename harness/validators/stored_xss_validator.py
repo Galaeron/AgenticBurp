@@ -59,7 +59,7 @@ import httpx
 
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .base import Validator, ValidationResult
 from harness.validators.sqlmap import _looks_like_json, _content_type_of
 
@@ -214,6 +214,7 @@ def _plant_field_order(items) -> list[str]:
 
 class StoredXssValidator(Validator):
     name = "stored_xss"
+    polling_excluded = True
     finding_classes = {"xss", "stored xss", "stored_xss", "persistent xss", "persistent_xss",
                        "cross-site scripting", "cross_site_scripting", "second order xss",
                        "second_order_xss"}
@@ -238,7 +239,7 @@ class StoredXssValidator(Validator):
         """One throttled send, recorded in `attempts` as ("ok" | "blocked" |
         "error", description). Returns the response, or None when it got none.
         A gate or run refusal is recorded and re-raised: it refuses the rest too."""
-        await global_throttle.acquire()
+        await global_throttle.acquire(self.run_context)
         try:
             resp = await client.request(method, url, **kwargs)
         except SafetyGateBlocked as e:
@@ -259,7 +260,7 @@ class StoredXssValidator(Validator):
         failed = "; ".join(why for _, why in unsent[:4])
         return ValidationResult(
             self.name, "blocked" if refused and not answered else "inconclusive", "xss",
-            confidence=0.0, confirmed=False,
+            confidence=0.0,
             summary=f"Stored-XSS check incomplete: {len(unsent)} of {len(attempts)} send(s) got no "
                     f"response ({failed}); not a negative result",
             evidence=(f"Planted script-executable payloads via {method} {write_path}{via}; no "
@@ -437,11 +438,11 @@ class StoredXssValidator(Validator):
 
         candidate, via = None, ""
         try:
-            async with GatedAsyncClient(gate, self.name, timeout=self.timeout,
+            async with GatedAsyncClient(gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 found = await fetch_source_form(_Recorded(client, attempts, "source page GET"),
                                                 self._source_page_candidates(exchange),
-                                                read_headers, select)
+                                                read_headers, select, run=self.run_context)
                 if found is None:
                     return None  # no discoverable source form -> caller falls back
                 fresh, source_url = found.form, found.source_url
@@ -475,7 +476,7 @@ class StoredXssValidator(Validator):
                 if any(kind != "ok" for kind, _ in attempts):
                     return self._incomplete(attempts, method, action_path, via)
                 return ValidationResult(
-                    self.name, "not_confirmed", "xss", confidence=0.0, confirmed=False,
+                    self.name, "not_confirmed", "xss", confidence=0.0,
                     summary="No stored XSS: planted payloads were not reflected unescaped in an HTML render",
                     evidence=(f"Submitted a fresh CSRF-bound form at {action_path} and re-read the "
                               f"rendered page; the payload never returned unescaped in a text/html response."))
@@ -491,7 +492,7 @@ class StoredXssValidator(Validator):
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
             return self._skip(f"host {host!r} out of scope")
-        gate = self.run_context.gate if self.run_context is not None else get_default_gate()
+        gate = self.run_context.gate
         if not gate.config.allow_mutating_replay:
             return self._skip("stored-XSS plant is a mutating write; needs validators.allow_mutating_replay")
 
@@ -527,7 +528,7 @@ class StoredXssValidator(Validator):
         rejected: list[str] = []
         for payload in _payloads(a, b):
             try:
-                async with GatedAsyncClient(gate, self.name, timeout=self.timeout,
+                async with GatedAsyncClient(gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                             follow_redirects=False, verify=False) as client:
                     if await self._plant(client, exchange, method, payload, headers, attempts,
                                          write_path, chosen, rejected) is None:
@@ -570,7 +571,7 @@ class StoredXssValidator(Validator):
             return self._incomplete(attempts, method, write_path)
         if not chosen and rejected:
             return ValidationResult(
-                self.name, "inconclusive", "xss", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "xss", confidence=0.0,
                 summary=f"Stored-XSS check incomplete: the server rejected every plant "
                         f"({len(rejected)}); nothing was stored, so this is not a negative result",
                 evidence=(f"Planted script-executable payloads via {method} {write_path}, in "
@@ -582,7 +583,7 @@ class StoredXssValidator(Validator):
             return self._view_unproven(method, write_path, view, note)
         labels = sorted({_view_label(v) for v, _ in viewed})
         return ValidationResult(
-            self.name, "not_confirmed", "xss", confidence=0.0, confirmed=False,
+            self.name, "not_confirmed", "xss", confidence=0.0,
             summary="No stored XSS: planted payloads were not reflected unescaped in an HTML render"
                     + (", nor run by the client views that read the JSON API" if viewed else ""),
             evidence=f"Planted script-executable payloads via {method} and re-read {len(render_urls)} "
@@ -602,7 +603,7 @@ class StoredXssValidator(Validator):
             routes = stored_routes(api_url)
         try:
             views = routes.views_for_api("GET", api_url) if routes is not None else []
-        except Exception:
+        except Exception:  # boundary: no client views: API-only check
             return []
         return [v for v in views
                 if not self.allowed_hosts or scope_lock.host_in_scope(v, self.allowed_hosts)]
@@ -635,7 +636,7 @@ class StoredXssValidator(Validator):
         shown = " (shown by a dialog only)" if note.endswith(_DIALOG_ONLY) else ""
         api_path = urlsplit(api_url).path
         return ValidationResult(
-            self.name, "confirmed", "xss", confidence=0.95, confirmed=True,
+            self.name, "confirmed", "xss", confidence=0.95,
             summary=f"Stored XSS confirmed{shown}: a payload written via {method} {write_path} "
                     f"executed when the client view {_view_label(view)} rendered it from "
                     f"{api_path}.",
@@ -647,7 +648,7 @@ class StoredXssValidator(Validator):
                        note: str) -> ValidationResult:
         where = f"the client view {_view_label(view)}" if view else "a client view"
         return ValidationResult(
-            self.name, "inconclusive", "xss", confidence=0.4, confirmed=False,
+            self.name, "inconclusive", "xss", confidence=0.4,
             summary=f"Stored XSS candidate, not confirmed: a payload written via {method} {write_path} "
                     f"comes back in a JSON response that {where} reads, but execution was not "
                     f"observed.",
@@ -658,7 +659,7 @@ class StoredXssValidator(Validator):
                   via: str = "") -> ValidationResult:
         shown = " (shown by a dialog only)" if note.endswith(_DIALOG_ONLY) else ""
         return ValidationResult(
-            self.name, "confirmed", "xss", confidence=0.95, confirmed=True,
+            self.name, "confirmed", "xss", confidence=0.95,
             summary=f"Stored XSS confirmed{shown}: a payload written via {method} {write_path} "
                     f"executed when {urlsplit(rurl).path} was rendered on an independent read.",
             evidence=(f"Planted {payload!r}{via}; an independent GET of {rurl} returned it intact "
@@ -668,7 +669,7 @@ class StoredXssValidator(Validator):
     def _unproven(self, method: str, write_path: str, payload: str, rurl: str, note: str,
                   via: str = "") -> ValidationResult:
         return ValidationResult(
-            self.name, "inconclusive", "xss", confidence=0.5, confirmed=False,
+            self.name, "inconclusive", "xss", confidence=0.5,
             summary=f"Stored XSS candidate, not confirmed: a payload written via {method} {write_path} "
                     f"comes back unescaped in the HTML of {urlsplit(rurl).path}, but execution was not "
                     f"observed.",
@@ -701,7 +702,7 @@ class StoredXssValidator(Validator):
             if headers:
                 visit_kw["headers"] = headers
             obs = await driver.visit(url, wait_ms=wait_ms, **visit_kw)
-        except Exception as e:
+        except Exception as e:  # boundary: returns 'execution unproven' with the error type
             return None, f"The browser check of {url} failed ({type(e).__name__}); execution unproven."
         if getattr(obs, "load_error", None):
             return None, f"The browser could not load {url} ({obs.load_error}); execution unproven."

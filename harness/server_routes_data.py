@@ -2,11 +2,11 @@
 by default), identities and sessions, finding suppressions, retained observations and
 issue merges. Nothing here sends target traffic.
 
-ARC-9: split out of harness/server.py. build_router(srv, router) adds these
-routes to `router` (harness.server passes app.router) and reads per-process
-state and the helpers tests patch through server module `srv`
-(srv.orchestrator, srv._require_auth, ...) at request time, so each server
-module gets its own state."""
+Split out of harness/server.py. build_router(srv, router) adds these
+routes to `router` (harness.server_app.build_app passes app.router) and reads per-process
+state and the helpers tests patch through the HarnessServer `srv`
+(srv.orchestrator, srv._require_auth, ...) at request time, so each app
+gets its own state."""
 from __future__ import annotations
 
 import asyncio
@@ -16,6 +16,7 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel as _BaseModel, ConfigDict, Field
 
 import harness.identity as identity_mod
+from harness.api_models import IdentityInfo, SessionCreated, SessionInfo, documented
 from harness import security, store
 from harness.models import (IdentityCreateRequest, ObservationAttributionCorrection, SessionCreateRequest, SuppressFindingRequest)
 
@@ -35,7 +36,7 @@ class MergeIssuesRequest(_BaseModel):
 
 
 def build_router(srv, router: APIRouter | None = None) -> APIRouter:
-    """The data routes, bound to server module `srv`, added to `router`
+    """The data routes, bound to the HarnessServer `srv`, added to `router`
     (a new APIRouter when none is given)."""
     router = APIRouter() if router is None else router
 
@@ -62,12 +63,12 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         if not srv._WIPE_ENDPOINT_ENABLED:
             raise HTTPException(status_code=403, detail="wipe endpoint disabled (set server.enable_wipe_endpoint)")
         counts = await __import__("asyncio").to_thread(store.wipe_engagement, host)
-        # OPS-5: the wipe acts on the store this process uses ('' = legacy single store).
+        # The wipe acts on the store this process uses ('' = legacy single store).
         return {"host": host, "wiped": counts, "engagement_store": store.active_engagement()}
 
     @router.post("/engagements/close")
     async def close_engagement_store(req: CloseEngagementRequest, authorization: str | None = Header(default=None)):
-        """OPS-5: export, then remove, one engagement's data -- its own store
+        """Export, then remove, one engagement's data -- its own store
         (engagements/<key>/) and the rows the legacy single store attributes to it.
         Gated like the wipe route: the CSRF middleware's mutation token and
         _require_auth, the same server.enable_wipe_endpoint opt-in (ships false),
@@ -94,7 +95,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
             log.warning("close engagement failed: %s", type(exc).__name__)
             raise HTTPException(status_code=500, detail="close failed before removal; nothing was removed") from None
 
-    @router.post("/identities")
+    @router.post("/identities", responses=documented(IdentityInfo))
     async def create_identity(req: IdentityCreateRequest, authorization: str | None = Header(default=None)):
         """Registers a named test identity (see identity.py) -- replaces
         picking a captured exchange out of an unlabeled list at
@@ -108,13 +109,13 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         await __import__("asyncio").to_thread(store.save_identity, ident)
         return {"id": ident.id, "name": ident.name, "role": ident.role.value, "notes": ident.notes}
 
-    @router.get("/identities")
+    @router.get("/identities", responses=documented(list[IdentityInfo]))
     async def get_identities(authorization: str | None = Header(default=None)):
         srv._require_auth(authorization)
         srv._require_read_auth(authorization)
         return await __import__("asyncio").to_thread(store.list_identities)
 
-    @router.post("/sessions")
+    @router.post("/sessions", responses=documented(SessionCreated))
     async def create_session(req: SessionCreateRequest, authorization: str | None = Header(default=None)):
         """Links an identity to a captured exchange's fingerprint (never the
         credential itself -- see identity.Session's docstring)."""
@@ -127,7 +128,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         return {"id": sess.id, "identity_id": sess.identity_id, "host": sess.host,
                 "exchange_hash": sess.exchange_hash, "label": sess.label}
 
-    @router.get("/hosts/{host}/sessions")
+    @router.get("/hosts/{host}/sessions", responses=documented(list[SessionInfo]))
     async def sessions_for_host(host: str, authorization: str | None = Header(default=None)):
         srv._require_auth(authorization)
         srv._require_read_auth(authorization)
@@ -162,7 +163,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         srv._require_read_auth(authorization)
         return await __import__("asyncio").to_thread(store.list_suppressions)
 
-    # I02-C: analyst actions on retained observations (supplied captures that later
+    # Analyst actions on retained observations (supplied captures that later
     # analyses of the same endpoint are given). Each acts within one pile:
     # engagement_id '' is the site's shared pile. Nothing here sends traffic.
     @router.get("/observations/{observation_id}")

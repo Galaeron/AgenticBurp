@@ -1,5 +1,5 @@
 """
-principals.py -- explicit principal / session / ownership model (Astra T02, R27).
+principals.py -- explicit principal / session / ownership model (Astra T02).
 
 The harness has conflated three different things behind "identity":
 
@@ -307,9 +307,6 @@ class OwnershipLedger:
         not treat such an object as undeclared."""
         return (object_ref in self._by_ref or run_agnostic(object_ref) in self._by_ref
                 or bool(self._pattern_matches(object_ref, method)))
-
-    def owner_of(self, object_ref: str) -> OwnershipFact | None:
-        return self.lookup(object_ref)
 
     def authorization_source(self, principal: Principal, object_ref: str,
                              method: str = "GET") -> tuple[AuthzDecision, str, str]:

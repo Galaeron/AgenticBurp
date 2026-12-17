@@ -1,4 +1,4 @@
-"""OPS-2: the Gradle wrapper (distribution pinned by checksum), the Java 17 toolchain, and the CI
+"""The Gradle wrapper (distribution pinned by checksum), the Java 17 toolchain, and the CI
 job that builds through them.
 
 Each guard is a small function over text or parsed data, so every one has a negative control

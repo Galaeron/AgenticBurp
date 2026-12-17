@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from harness.ollama_client import OllamaClient
+from harness.testing_fixtures.server_app import make_app, server_of
 
 
 class ListModelsClientTests(unittest.TestCase):
@@ -45,8 +46,8 @@ class OrchestratorModelSelectionTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        import harness.server as server_module
-        cls.orch = server_module.orchestrator
+        srv = server_of(make_app())
+        cls.orch = srv.orchestrator
 
     def test_set_coordinator_model(self):
         original = self.orch.coordinator_model
@@ -88,17 +89,17 @@ class OrchestratorModelSelectionTests(unittest.TestCase):
 
 class ModelEndpointTests(unittest.TestCase):
     def setUp(self):
-        import harness.server as server_module
-        self.server_module = server_module
+        srv = server_of(make_app())
+        self.srv = srv
         from fastapi.testclient import TestClient
-        # RB-1: state-changing routes require the bearer token even from
+        # state-changing routes require the bearer token even from
         # loopback; attach the (ephemeral, in this test env) token.
-        self.client = TestClient(server_module.app, base_url="http://localhost",
-                                 headers={"Authorization": f"Bearer {server_module._mutation_token()}"})
+        self.client = TestClient(srv.app, base_url="http://localhost",
+                                 headers={"Authorization": f"Bearer {srv._mutation_token()}"})
 
     def test_get_models_merges_cloud(self):
         from unittest.mock import AsyncMock, patch
-        with patch.object(self.server_module.orchestrator.ollama, "list_models",
+        with patch.object(self.srv.orchestrator.ollama, "list_models",
                           AsyncMock(return_value=["qwen3:8b"])):
             resp = self.client.get("/models")
         self.assertEqual(resp.status_code, 200)
@@ -112,13 +113,13 @@ class ModelEndpointTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 400)
 
     def test_select_coordinator(self):
-        orig = self.server_module.orchestrator.coordinator_model
+        orig = self.srv.orchestrator.coordinator_model
         try:
             resp = self.client.post("/models/select", json={"coordinator": "gemma4:31b-cloud"})
             self.assertEqual(resp.status_code, 200)
             self.assertEqual(resp.json()["coordinator_model"], "gemma4:31b-cloud")
         finally:
-            self.server_module.orchestrator.set_coordinator_model(orig)
+            self.srv.orchestrator.set_coordinator_model(orig)
 
     def test_get_settings(self):
         r = self.client.get("/settings")
@@ -128,15 +129,15 @@ class ModelEndpointTests(unittest.TestCase):
 
     def test_update_settings_throttle_and_retry(self):
         from harness import global_throttle
-        orig_policy = self.server_module.orchestrator.retry_budget_policy
+        orig_policy = self.srv.orchestrator.retry_budget_policy
         try:
             r = self.client.post("/settings", json={"throttle_rps": 5.0,
                                                     "retry_budget": {"max_retries": 7}})
             self.assertEqual(r.status_code, 200)
-            self.assertEqual(self.server_module.orchestrator.retry_budget_policy.max_retries, 7)
+            self.assertEqual(self.srv.orchestrator.retry_budget_policy.max_retries, 7)
             self.assertTrue(global_throttle.throttle.enabled)
         finally:
-            self.server_module.orchestrator.retry_budget_policy = orig_policy
+            self.srv.orchestrator.retry_budget_policy = orig_policy
             global_throttle.configure(0)
 
     def test_update_settings_empty_is_400(self):

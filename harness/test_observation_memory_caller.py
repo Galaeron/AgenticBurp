@@ -34,6 +34,7 @@ import yaml
 from harness import cache, safety_gate, store
 from harness.models import HttpExchange
 from harness.ollama_client import OllamaResult
+from harness.testing_fixtures.server_app import make_app, server_of
 from harness.orchestrator import Orchestrator
 
 _HARNESS = Path(__file__).resolve().parent
@@ -74,7 +75,7 @@ def _config(*, hypothesis_cache: bool = False) -> dict:
     with open(_HARNESS / "config.yaml") as f:
         cfg = yaml.safe_load(f) or {}
     cfg.setdefault("coordinator", {})["cloud_primary"] = False
-    cfg.setdefault("critique", {})["enabled"] = False
+    cfg["coordinator"]["routing_mode"] = "agents"  # stub keyed on per-agent prompts
     cfg.setdefault("validators", {})["active_enabled"] = False   # passive: nothing sent
     for k in ("autonomous_discovery", "github_advisories", "kev_check", "package_registry_checks"):
         cfg.setdefault(k, {})["enabled"] = False
@@ -310,14 +311,12 @@ class CollisionIsolationTests(_CallerBase):
 class _ApiBase(_CallerBase):
     def setUp(self):
         super().setUp()
-        import importlib
-        import harness.server as server_module
-        importlib.reload(server_module)
-        self.server = server_module
-        self._orig_orchestrator = server_module.orchestrator
-        self.token = server_module._mutation_token()
+        srv = server_of(make_app())
+        self.server = srv
+        self._orig_orchestrator = srv.orchestrator
+        self.token = srv._mutation_token()
         from fastapi.testclient import TestClient
-        self.client = TestClient(server_module.app, base_url="http://localhost")
+        self.client = TestClient(srv.app, base_url="http://localhost")
 
     def tearDown(self):
         self.server.orchestrator = self._orig_orchestrator

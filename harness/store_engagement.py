@@ -1,9 +1,9 @@
 """Engagement-state repository of the harness state store.
 
 Engagement snapshots, knowledge notes, chain markers, the coverage ledger,
-identities, sessions, ownership facts and I16 declarations.
+identities, sessions, ownership facts and saved target declarations.
 
-Part of the ARC-9 split of harness.store. Import these names from harness.store, the facade,
+Part of the split of harness.store. Import these names from harness.store, the facade,
 not from this module. A function here reads every store-level name through the facade at
 call time (`_store.<name>`), so a patch or assignment on harness.store (`store._DB_PATH = ...`,
 `patch.object(store, "_connect")`) reaches it. The facade owns the mutable state; this
@@ -21,10 +21,69 @@ class EngagementRevisionConflict(ValueError):
     """A caller tried to replace an engagement snapshot using a stale revision."""
 
 
+# Snapshot keys whose dict value is stored one row per entry (see
+# store_migrations._ENGAGEMENT_PARTS_SCHEMA). The endpoints map is nearly all of a
+# real snapshot (101.7 of 104.4 KB, 150 endpoints); one passive exchange changes one
+# or two endpoints, so a save rewrites those rows, not the whole map.
+_SPLIT_KEYS = frozenset({"endpoints"})
+
+
+def _engagement_rows(state: dict) -> dict:
+    """{(part, item): (ord, split, value_json)} for one snapshot."""
+    rows = {}
+    for position, (key, value) in enumerate(state.items()):
+        if key in _store._SPLIT_KEYS and isinstance(value, dict):
+            rows[(key, "")] = (position, 1, "{}")
+            for index, (entry, entry_value) in enumerate(value.items()):
+                rows[(key, "/" + entry)] = (index, 0, json.dumps(entry_value))
+        else:
+            rows[(key, "")] = (position, 0, json.dumps(value))
+    return rows
+
+
+def _read_engagement_parts(conn, host: str, engagement_id: str) -> dict:
+    """Reassemble a snapshot stored as parts, keys and entries in their saved order."""
+    state, split = {}, {}
+    for part, item, _, is_split, value_json in conn.execute(
+            "SELECT part, item, ord, split, value_json FROM engagement_parts "
+            "WHERE engagement_id = ? AND host = ? ORDER BY item != '', ord",
+            (engagement_id, host)):
+        if not item:
+            state[part] = {} if is_split else json.loads(value_json)
+            if is_split:
+                split[part] = state[part]
+        elif part in split:
+            split[part][item[1:]] = json.loads(value_json)
+    return state
+
+
+def _write_engagement_parts(conn, host: str, engagement_id: str, state: dict) -> int:
+    """Store `state` as parts, writing only rows that changed; returns bytes written."""
+    stored = {(part, item): (ord_, is_split, value_json) for part, item, ord_, is_split, value_json in conn.execute(
+        "SELECT part, item, ord, split, value_json FROM engagement_parts WHERE engagement_id = ? AND host = ?",
+        (engagement_id, host))}
+    wanted = _store._engagement_rows(state)
+    changed = [(engagement_id, host, part, item, *row) for (part, item), row in wanted.items()
+               if stored.get((part, item)) != row]
+    gone = [(engagement_id, host, part, item) for (part, item) in stored if (part, item) not in wanted]
+    if changed:
+        conn.executemany(
+            "INSERT INTO engagement_parts (engagement_id, host, part, item, ord, split, value_json) "
+            "VALUES (?,?,?,?,?,?,?) ON CONFLICT(engagement_id, host, part, item) DO UPDATE SET "
+            "ord = excluded.ord, split = excluded.split, value_json = excluded.value_json", changed)
+    if gone:
+        conn.executemany("DELETE FROM engagement_parts WHERE engagement_id = ? AND host = ? "
+                         "AND part = ? AND item = ?", gone)
+    # ensure_ascii JSON: one byte per char. Keys count too: they are written with the row.
+    return sum(len(row[2]) + len(row[3]) + len(row[6]) for row in changed)
+
+
 def _read_engagement(conn, host: str, engagement_id: str) -> tuple[dict | None, int]:
     row = conn.execute(
         "SELECT state_json, revision FROM scoped_engagement_state WHERE engagement_id=? AND host=?",
         (engagement_id, host)).fetchone()
+    if row is not None and row[0] == "":
+        return _store._read_engagement_parts(conn, host, engagement_id), row[1]
     if row is None and not engagement_id:
         legacy = conn.execute("SELECT state_json FROM engagement_state WHERE host=?", (host,)).fetchone()
         row = (legacy[0], 0) if legacy else None
@@ -39,13 +98,12 @@ def _read_engagement(conn, host: str, engagement_id: str) -> tuple[dict | None, 
 def _write_engagement(conn, host, engagement_id, state, revision):
     snapshot = dict(state)
     snapshot.update(host=host, _engagement_id=engagement_id, _snapshot_revision=revision)
-    state_json = json.dumps(snapshot)
-    _store._ENGAGEMENT_WRITE.bytes = len(state_json)   # ensure_ascii: one byte per char
+    _store._ENGAGEMENT_WRITE.bytes = _store._write_engagement_parts(conn, host, engagement_id, snapshot)
     conn.execute(
         "INSERT INTO scoped_engagement_state (engagement_id,host,revision,state_json,updated_at) "
-        "VALUES (?,?,?,?,?) ON CONFLICT(engagement_id,host) DO UPDATE SET "
-        "revision=excluded.revision,state_json=excluded.state_json,updated_at=excluded.updated_at",
-        (engagement_id, host, revision, state_json, time.time()))
+        "VALUES (?,?,?,'',?) ON CONFLICT(engagement_id,host) DO UPDATE SET "
+        "revision=excluded.revision,state_json='',updated_at=excluded.updated_at",
+        (engagement_id, host, revision, time.time()))
     return snapshot
 
 
@@ -430,10 +488,10 @@ def sessions_for_host(host: str) -> list[dict]:
         conn.close()
 
 
-# --- T02: object-ownership facts + identity principal metadata --------------
+# --- object-ownership facts + identity principal metadata --------------
 
 def save_ownership_fact(fact) -> None:
-    """Persist an observed OwnershipFact (T02). `fact` is a principals.OwnershipFact.
+    """Persist an observed OwnershipFact. `fact` is a principals.OwnershipFact.
     INSERT OR REPLACE by object_ref: the latest observation of an object's ownership
     supersedes an earlier one (ownership can change as the crawl learns more)."""
     conn = _store._connect()
@@ -479,7 +537,7 @@ def ownership_facts_all() -> list[dict]:
 
 def set_identity_principal_meta(identity_id: str, *, tenant: str | None = None,
                                 permissions=None, trust: int = 1) -> None:
-    """Attach T02 principal metadata (tenant / declared permissions / trust) to an
+    """Attach principal metadata (tenant / declared permissions / trust) to an
     existing identity row -- additive, reusing the identities table. Permissions and
     tenant are operator-supplied facts, never inferred from role rank or URL."""
     conn = _store._connect()
@@ -505,8 +563,8 @@ def get_identity_principal_meta(identity_id: str) -> dict | None:
 
 def save_engagement_declarations(host: str, port: int, *, protected_paths: list[str],
                                  owners: list[dict]) -> None:
-    """Replace the saved declarations for one target (I16). Callers validate the
-    entries first (server.py does, against the RV-S/RV-T grammars); empty lists
+    """Replace the saved declarations for one target. Callers validate the
+    entries first (server.py does, against the declaration grammars); empty lists
     for both delete the row, so "save nothing" leaves nothing to opt in to."""
     host = (host or "").lower()
     if not host or not isinstance(port, int) or not 0 < port < 65536:

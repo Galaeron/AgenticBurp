@@ -13,6 +13,10 @@ from harness.models import Finding, HttpExchange
 from harness.validators.idor_read_validator import (
     IdorReadValidator, _locate_id, _foreign_ids, _with_id,
 )
+from harness.testing_fixtures.fake_run import enclosed_case, use_policy
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['t.test'])
 
 
 def _f():
@@ -20,17 +24,12 @@ def _f():
                    suggested_test="t", basis="derived")
 
 
-class _Gate(unittest.TestCase):
+class _Gate(_RunCase, unittest.TestCase):
     def setUp(self):
-        safety_gate.reset_default_gate()
-        safety_gate.get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
-                                      "allowed_hosts": ["t.test"]})
-
-    def tearDown(self):
-        safety_gate.reset_default_gate()
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
 
 
-class HelperTests(unittest.TestCase):
+class HelperTests(_RunCase, unittest.TestCase):
     def test_locate_query_id(self):
         ex = HttpExchange(url="http://t.test/my-account?id=wiener", method="GET",
                           request_headers={}, response_status=200)
@@ -59,13 +58,13 @@ class ReadDifferentialTests(_Gate):
 
     def test_username_idor_with_supplied_candidate_is_a_candidate(self):
         # Distinct account page per id; absent id -> not found. carlos supplied.
-        # R14: the account pages are protected -- without the session cookie the
+        # The account pages are protected -- without the session cookie the
         # app redirects to its login page, so only the session unlocks carlos.
         # RV-D2 V2: wiener's session alone cannot show carlos's page is not
         # wiener's to read, so it stays a candidate naming a second identity.
         async def app(self, method, url, headers=None, content=None):
             idv = parse_qs(urlsplit(url).query).get("id", [""])[0]
-            class _R: pass
+            class _R: headers = {}
             r = _R(); r.status_code = 200
             if "Cookie" not in (headers or {}):
                 r.status_code = 302; r.text = ""; r.headers = {"location": "/login"}
@@ -86,11 +85,11 @@ class ReadDifferentialTests(_Gate):
         self.assertNotIn("KEY-CARLOS", res.evidence)  # other object's data redacted
 
     def test_numeric_idor_via_neighbour_is_a_candidate(self):
-        # R14: orders are protected -- an unauthenticated read is refused.
+        # Orders are protected -- an unauthenticated read is refused.
         # RV-D2 V2: still one principal, so a candidate, not a confirmation.
         async def app(self, method, url, headers=None, content=None):
             seg = urlsplit(url).path.rsplit("/", 1)[-1]
-            class _R: pass
+            class _R: headers = {}
             r = _R(); r.status_code = 200
             if "Cookie" not in (headers or {}):
                 r.status_code = 401; r.text = "Please log in"
@@ -111,7 +110,7 @@ class ReadDifferentialTests(_Gate):
     def test_same_page_for_every_id_is_not_confirmed(self):
         # No real object behind the id: identical page for own, foreign, absent.
         async def app(self, method, url, headers=None, content=None):
-            class _R: pass
+            class _R: headers = {}
             r = _R(); r.status_code = 200
             r.text = "Welcome to the dashboard " + "z" * 80
             return r
@@ -123,7 +122,7 @@ class ReadDifferentialTests(_Gate):
     def test_foreign_id_denied_is_not_confirmed(self):
         async def app(self, method, url, headers=None, content=None):
             idv = parse_qs(urlsplit(url).query).get("id", [""])[0]
-            class _R: pass
+            class _R: headers = {}
             r = _R()
             if idv == "wiener":
                 r.status_code = 200; r.text = "Your account wiener " + "a" * 60

@@ -64,12 +64,13 @@ from harness.run_context_sessions import (  # noqa: E402
     HealthProbe, ManagedSession, SessionManager, _RouteState, TransportHealth,
 )
 from harness.run_context_requests import (  # noqa: E402
-    TypedRequest, ExecutionOutcome, _ambient_case_ref, _ambient_send_counters, count_sends,
-    current_case_ref, case_scope,
+    TypedRequest, ExecutionOutcome, CaseRun, bind_case, case_ref_of, _NEXT_COOKIE,
+    split_set_cookie, _CASE_BOUND, _case_bound_class,
 )
 from harness.run_context_destination import (  # noqa: E402
     DestinationBlocked, _default_resolver, _is_ip_literal, special_purpose_reason, AddressPins,
-    _PinnedBackend, _pinned_backend,
+    _PinnedBackend, _pinned_backend, _cookieless_jar, _target_client, _address_pins_from_config,
+    _CancelSafeBackend, _CancelSafeStream, _CancelSafeTransport,
 )
 
 # Redirect status codes and the ones that rewrite the method to GET.
@@ -122,6 +123,12 @@ def _response_size(resp) -> int:
     """Body bytes of a response; a stub client's response may carry only `.text`."""
     content = getattr(resp, "content", None)
     return len(content if content is not None else str(getattr(resp, "text", "")).encode("utf-8"))
+
+
+def _case_attribution(ctx, case_ref: str):
+    """The LedgerAttribution registered on the run for `case_ref`, or None (a send
+    outside an analysis' validation, or a run object without the map)."""
+    return (getattr(ctx, "case_attribution", None) or {}).get(case_ref) if case_ref else None
 
 
 def _session_expired_message(session) -> str:
@@ -205,7 +212,6 @@ class RequestBudget:
     def __init__(self, max_requests: int | None = None):
         self._max = max_requests
         self._used = 0
-        self._held = 0
         self._denied = 0
         self._by_label: dict[str, int] = {}
         self._lock = threading.Lock()
@@ -215,28 +221,13 @@ class RequestBudget:
         capability), so the count can be attributed afterwards; callers that do
         not know theirs leave it blank and are counted as "unlabelled"."""
         with self._lock:
-            if self._max is not None and self._used + n > self._max - self._held:
+            if self._max is not None and self._used + n > self._max:
                 self._denied += n
                 return False
             self._used += n
             key = label or "unlabelled"
             self._by_label[key] = self._by_label.get(key, 0) + n
             return True
-
-    def hold(self, n: int) -> int:
-        """Withhold up to `n` unspent requests from every reservation until
-        `release_hold`, so a later stage keeps a share of the ceiling. Returns
-        the amount actually held (0 for an unbounded budget)."""
-        with self._lock:
-            if self._max is None or n <= 0:
-                return 0
-            self._held = min(self._held + n, self._max - self._used)
-            return self._held
-
-    def release_hold(self) -> int:
-        with self._lock:
-            released, self._held = self._held, 0
-            return released
 
     @property
     def used(self) -> int:
@@ -250,7 +241,7 @@ class RequestBudget:
 
     @property
     def remaining(self) -> int | None:
-        return None if self._max is None else max(0, self._max - self._used - self._held)
+        return None if self._max is None else max(0, self._max - self._used)
 
     def state(self) -> dict:
         """ARC-3: the ceiling's outcome for the run manifest. `exhausted` once a
@@ -296,36 +287,29 @@ class TargetTransport:
 
     def __init__(self, ctx: "RunContext"):
         self.ctx = ctx
-        self._sent_count = contextvars.ContextVar("transport_observed_sends", default=0)
-
-    @property
-    def sent_count(self):
-        return self._sent_count.get()
-
-    @sent_count.setter
-    def sent_count(self, value):
-        self._sent_count.set(value)
 
     async def send(self, method: str, url: str, *, capability: str,
                    session_ref: str | None = None, headers: dict | None = None,
                    body: str | None = None, case_ref: str = "",
                    max_redirects: int = 5,
                    allow_cancelled_cleanup: bool = False,
-                   allow_framing_headers: bool = False) -> "ExecutionOutcome":
+                   allow_framing_headers: bool = False,
+                   restore_ref: str = "") -> "ExecutionOutcome":
         """Convenience wrapper over execute() for a single (method, url) send, so a
         raw `httpx` call site can migrate to the transport in one line. Pass
         max_redirects=0 to match a raw client's follow_redirects=False.
         `allow_framing_headers` is execute()'s per-call opt-in (ARC-6)."""
         return await self.execute(
             TypedRequest(method=(method or "GET").upper(), url=url,
-                         headers=dict(headers or {}), body=body),
+                         headers=dict(headers or {}), body=body, restore_ref=restore_ref),
             capability=capability, session_ref=session_ref, case_ref=case_ref,
             max_redirects=max_redirects, allow_cancelled_cleanup=allow_cancelled_cleanup,
             allow_framing_headers=allow_framing_headers)
 
     async def send_creds(self, method: str, url: str, *, capability: str,
                          headers: dict | None = None, body: str | None = None,
-                         case_ref: str = "", max_redirects: int = 0) -> "ExecutionOutcome":
+                         case_ref: str = "", max_redirects: int = 0,
+                         restore_ref: str = "") -> "ExecutionOutcome":
         """Send while forwarding any credential headers (Authorization/Cookie/...).
 
         The transport fails closed on a credential-bearing send with no session
@@ -351,7 +335,7 @@ class TargetTransport:
             hdrs = non_cred
         return await self.send(method, url, capability=capability, session_ref=session_ref,
                                headers=hdrs, body=body, case_ref=case_ref,
-                               max_redirects=max_redirects)
+                               max_redirects=max_redirects, restore_ref=restore_ref)
 
     def _artifact(self, url: str, outcome: str, session_ref: str | None,
                   status: int | None = None, case_ref: str = "", *,
@@ -433,7 +417,7 @@ class TargetTransport:
                         resp_bytes = json.dumps(resp_record, sort_keys=True).encode("utf-8")
                         data["request_blob"] = store.put_evidence_blob(req_bytes)
                         data["response_blob"] = store.put_evidence_blob(resp_bytes)
-                    except Exception:
+                    except Exception:  # boundary: evidence marked degraded (evidence_blob_degraded)
                         # Durable blob write failed: never break the send (this
                         # is a best-effort evidence enrichment). Mark the
                         # EXECUTION event degraded so evidence health -- never
@@ -444,8 +428,9 @@ class TargetTransport:
                     evidence_ledger.EventType.EXECUTION if executed
                     else evidence_ledger.EventType.AUTHORIZATION_DECISION,
                     finding_ref or case_ref, f"{outcome}: {url}"[:500], data=data,
-                    provenance=prov, case_ref=case_ref)
-            except Exception:
+                    provenance=prov, case_ref=case_ref, run_id=self.ctx.run_id,
+                    attribution=_case_attribution(self.ctx, case_ref))
+            except Exception:  # boundary: evidence-ledger bookkeeping; never changes the send
                 pass
         return artifact
 
@@ -470,7 +455,7 @@ class TargetTransport:
                                       allow_framing_headers=allow_framing_headers)
         from harness import run_handoff
         run_handoff.observe_execution(self.ctx, request, outcome, capability=capability,
-                                      case_ref=current_case_ref() or case_ref)
+                                      case_ref=case_ref_of(self.ctx) or case_ref)
         return outcome
 
     async def _execute(self, request: TypedRequest, *, capability: str,
@@ -480,9 +465,9 @@ class TargetTransport:
                        allow_framing_headers: bool = False) -> ExecutionOutcome:
         ctx = self.ctx
         # R16 accounting and the record's finding_ref: the caller's own case_ref,
-        # never ambient. The record's case: the enclosing case_scope, if any.
+        # never the view's. The record's case: the dispatch's CaseRun view, if any.
         mutation_key = case_ref
-        case_ref = current_case_ref() or case_ref
+        case_ref = case_ref_of(ctx) or case_ref
         finding_ref = mutation_key or case_ref
         session = ctx.sessions.get(session_ref)
         if session_ref and session is None:
@@ -525,8 +510,9 @@ class TargetTransport:
                 evidence_ledger.emit(
                     evidence_ledger.EventType.PLANNED_ACTION, finding_ref,
                     f"{method} {url}"[:500], data={"request": f"{method} {url}", "capability": capability},
-                    provenance=evidence_ledger.Provenance.capture(config=ctx.config), case_ref=case_ref)
-            except Exception:
+                    provenance=evidence_ledger.Provenance.capture(config=ctx.config), case_ref=case_ref,
+                    run_id=ctx.run_id, attribution=_case_attribution(ctx, case_ref))
+            except Exception:  # boundary: evidence-ledger bookkeeping; never changes the send
                 pass
 
         for _hop in range(max_redirects + 1):
@@ -565,7 +551,8 @@ class TargetTransport:
             #     (global_throttle), shared by every run and concurrent job, so the
             #     configured rate binds the target however many callers send. Each
             #     redirect hop is paced. A spent budget is refused at once, unpaced.
-            if getattr(ctx.budget, "remaining", None) != 0:
+            #     A pacing-exempt run (the leg self-test's loopback fixture) is not.
+            if getattr(ctx.budget, "remaining", None) != 0 and not global_throttle.pacing_exempt(ctx):
                 await global_throttle.acquire_origin(ScopePolicy.origin_of(url),
                                                      capability=capability)
                 if ctx.cancel.cancelled and not allow_cancelled_cleanup:
@@ -610,13 +597,12 @@ class TargetTransport:
                 return ExecutionOutcome(outcome="blocked", final_url=url, error=str(e),
                                         artifact=self._artifact(url, "destination_blocked", session_ref,
                                                                 case_ref=case_ref, finding_ref=finding_ref))
-            except Exception as e:  # transport error -> honest error artifact, never a crash
+            except Exception as e:  # boundary: transport error -> honest error artifact, never a crash
                 return ExecutionOutcome(outcome="error", final_url=url, error=str(e),
                                         artifact=self._artifact(url, f"error:{type(e).__name__}", session_ref, case_ref=case_ref, finding_ref=finding_ref))
 
             elapsed_ms = (time.perf_counter() - started) * 1000.0
-            self.sent_count += 1
-            for counter in _ambient_send_counters.get():
+            for counter in getattr(ctx, "send_counters", ()):
                 counter[0] += 1
             ctx.health.route_observed(route_key, resp.status_code,
                                       int(transport_cfg.get("route_5xx_threshold", 8)))
@@ -640,7 +626,7 @@ class TargetTransport:
                         request_body=body, response_headers=dict(resp.headers),
                         response_body=lambda: getattr(resp, "text", ""),
                         session=session if session and credential_destination else None)
-                except Exception:   # feedback is additive; never fail the send
+                except Exception:  # boundary: feedback is additive; never fail the send
                     pass
 
             observations = getattr(ctx, "observations", None)
@@ -651,7 +637,7 @@ class TargetTransport:
                     observations.observe(method=method, url=url, status=resp.status_code,
                                          headers=dict(resp.headers),
                                          body_fn=lambda: getattr(resp, "text", ""))
-                except Exception:   # feedback is additive; never fail the send
+                except Exception:  # boundary: passive observation; never fail the send
                     pass
             if resp.status_code in _REDIRECT_CODES and resp.headers.get("location") and _hop < max_redirects:
                 nxt = urljoin(url, resp.headers["location"])
@@ -715,30 +701,42 @@ class TargetTransport:
             session._refreshes += 1
             try:
                 fresh = await session._refresh_fn()
-            except Exception:
+            except Exception:  # boundary: a failed refresh is recorded below as a session event (ok=False)
                 fresh = None
             ok = isinstance(fresh, dict) and bool(fresh)
             if ok:
                 self.ctx.sessions.replace_headers(session.session_id, fresh)
             monitor.reset_window(session)
-            monitor.record("session_refresh", session, ok=ok, attempt=session._refreshes, **evidence)
-            self.ctx.health.record_event(
-                "session_refresh",
+            self._session_event(
+                monitor, "session_refresh", session,
                 f"session {session.name} looked stale ({evidence['denials']} denials on "
                 f"{evidence['denied_routes']} route(s) it was served before); refresh "
                 + ("succeeded" if ok else "failed"),
-                session=session.name, session_id=session.session_id, ok=ok,
-                attempt=session._refreshes, **evidence)
+                ok=ok, attempt=session._refreshes, **evidence)
             if ok or session._refreshes < limit:
                 return
         session.health = "stale"
-        monitor.record("session_stale", session, **evidence)
-        self.ctx.health.record_event(
-            "session_stale",
+        self._session_event(
+            monitor, "session_stale", session,
             f"session {session.name} is stale: {evidence['denials']} denials on "
             f"{evidence['denied_routes']} route(s) it was served before, and no refresh "
             "restored it; its sends are refused so denials are not read as access control",
-            session=session.name, session_id=session.session_id, **evidence)
+            **evidence)
+
+    def _session_event(self, monitor, kind: str, session: ManagedSession, message: str,
+                       **detail) -> None:
+        """Item 19: one `session.<kind>` event on the one stream (harness.events)
+        instead of two separate writes; its sink fills both readers' views, the
+        freshness log (report session_events) and the transport health events."""
+        from harness import events
+
+        def sink(_ev):
+            monitor.record(kind, session, **detail)
+            self.ctx.health.record_event(kind, message, session=session.name,
+                                         session_id=session.session_id, **detail)
+        events.emit("run_context", f"session.{kind}",
+                    {"session": session.name, "session_id": session.session_id, **detail},
+                    run_id=self.ctx.run_id, sink=sink)
 
     def _probe_for(self, session: ManagedSession, url: str) -> "HealthProbe | None":
         """The session's registered probe, else the one `transport.session_probe.path`
@@ -784,7 +782,7 @@ class TargetTransport:
                 session._refreshes += 1
                 try:
                     fresh = await session._refresh_fn()
-                except Exception:
+                except Exception:  # boundary: a failed refresh leaves the session suspect, re-checked on the next 401
                     fresh = None
                 if isinstance(fresh, dict) and fresh:
                     self.ctx.sessions.replace_headers(session.session_id, fresh)
@@ -806,10 +804,10 @@ class TargetTransport:
         """Send the probe once through `session`: "ok", "rejected" (the target answered
         with a status the probe does not expect) or "inconclusive" (unsent, a transport
         error, or a 5xx -- the target's trouble, not proof the credentials are bad)."""
-        with case_scope(""):    # a health check belongs to no case
-            out = await self.execute(TypedRequest(probe.method, probe.url),
-                                     capability=_HEALTH_CAPABILITY,
-                                     session_ref=session.session_id, max_redirects=0)
+        # A health check belongs to no case (its sends still count for the dispatch).
+        out = await TargetTransport(CaseRun(self.ctx, "")).execute(
+            TypedRequest(probe.method, probe.url), capability=_HEALTH_CAPABILITY,
+            session_ref=session.session_id, max_redirects=0)
         if not out.ok or out.status is None or out.status >= 500:
             return "inconclusive"
         return "ok" if out.status in probe.expect_status else "rejected"
@@ -818,27 +816,6 @@ class TargetTransport:
 # Back-compat alias: TargetTransport was named Executor through Astra T03-T08. The
 # 37 `.executor()` call sites and the existing `Executor(...)` references keep working.
 Executor = TargetTransport
-
-
-def _target_client(*, verify, timeout: float, http2: bool,
-                   pins: "AddressPins | None") -> httpx.AsyncClient:
-    """An httpx client for target traffic whose connections honour the run's pins.
-
-    ARC-14: trust_env=False on the client and its transport, so no environment
-    proxy (HTTP_PROXY, HTTPS_PROXY, ALL_PROXY), .netrc or SSL_CERT_* setting is
-    applied: every send connects to the pinned target address itself."""
-    transport = httpx.AsyncHTTPTransport(verify=verify, http2=http2, trust_env=False)
-    backend = _pinned_backend(pins)
-    if backend is not None:
-        transport._pool._network_backend = backend
-    return httpx.AsyncClient(follow_redirects=False, verify=verify, timeout=timeout,
-                             cookies=httpx.Cookies(), http2=http2, transport=transport,
-                             trust_env=False)
-
-
-def _address_pins_from_config(config: dict | None) -> "AddressPins | None":
-    security = (config or {}).get("security", {}) or {}
-    return AddressPins() if security.get("pin_connect_address", True) is not False else None
 
 
 def standalone_context(allowed_hosts, *, config: dict | None = None, gate=None,
@@ -892,8 +869,8 @@ def transport_for(run_context, *, allowed_hosts, config: dict | None = None, gat
 # I03: the run whose `async with` block is active, so a send site with no
 # run_context wiring of its own (safety_gate.GatedAsyncClient) still spends THIS
 # run's budget under its scope, cancellation and TLS trust instead of a private
-# client. Same plain get/set discipline as safety_gate.push_gate (a run may be
-# entered in one task and closed in another).
+# client, and safety_gate.get_default_gate() returns its gate. Plain get/set
+# rather than Token.reset: a run may be entered in one task and closed in another.
 _ambient_run: "contextvars.ContextVar[RunContext | None]" = contextvars.ContextVar(
     "harness_run_context_ambient", default=None)
 
@@ -934,27 +911,22 @@ class RunContext:
     # the external targets an endpoint redirected to, and public keys a body served.
     observations: RunObservations = field(default_factory=RunObservations, repr=False,
                                           compare=False)
-    # What safety_gate.push_gate returned when this run installed its gate as
-    # ambient -- the gate (or None) that was ambient before it, to restore on
-    # aclose(). Not a contextvars.Token: see push_gate's docstring for why.
-    _gate_restore: object = field(default=None, repr=False, compare=False)
-    _gate_pushed: bool = field(default=False, repr=False, compare=False)
+    # Item 4 (G part 8): True while this run is published, i.e. its gate is the
+    # ambient default gate (safety_gate.get_default_gate reads it from the
+    # enclosing run). A run made current without publishing (a test fixture)
+    # leaves the default gate to the process-wide fallback.
+    _gate_published: bool = field(default=False, repr=False, compare=False)
     # I03: the run that was ambient before this one entered (restored on aclose).
     _run_restore: object = field(default=None, repr=False, compare=False)
     _run_pushed: bool = field(default=False, repr=False, compare=False)
     # AR-2 (LOOP half): a per-run Ollama circuit breaker + fail-open counter,
-    # pushed ambient alongside the gate in __aenter__ and popped in aclose(),
-    # so concurrent/sequential runs cannot poison each other's model-backend
-    # state. Lazily constructed ONLY inside __aenter__ (never at plain
-    # create()/field-default time) so the ~70 existing tests that build a
-    # RunContext directly and never `async with` it see no new object at all,
-    # matching the same guard the gate push already relies on.
+    # built in __aenter__ and named explicitly by the run's model calls (see
+    # circuit_breaker.ollama_breaker_for, coordinator.counters_for), so
+    # concurrent/sequential runs cannot poison each other's model-backend
+    # state. Only an `async with`-entered run has them; any other run's calls
+    # use the shared breaker and counters.
     _ollama_breaker: object = field(default=None, repr=False, compare=False)
-    _ollama_breaker_restore: object = field(default=None, repr=False, compare=False)
-    _ollama_breaker_pushed: bool = field(default=False, repr=False, compare=False)
     fail_open_counters: object = field(default=None, repr=False, compare=False)
-    _fail_open_restore: object = field(default=None, repr=False, compare=False)
-    _fail_open_pushed: bool = field(default=False, repr=False, compare=False)
     # E4: the run's one validator-execution registry (execution_registry.py), set
     # by the engagement that owns the run; None means every path runs its own checks.
     execution_registry: object = field(default=None, repr=False, compare=False)
@@ -992,6 +964,14 @@ class RunContext:
     # by the server per job; None: no handoff is kept). Bookkeeping only.
     change_log: object = field(default=None, repr=False, compare=False)
     handoff: object = field(default=None, repr=False, compare=False)
+    # True only for the leg self-test's own run against its disposable loopback
+    # fixture: its sends skip the shared rate and per-origin pacing
+    # (global_throttle.pacing_exempt). Every other run is paced.
+    pacing_exempt: bool = field(default=False, repr=False, compare=False)
+    # identity_headers.Lease of the engagement running on this run (set and restored by
+    # identity_headers.leased), so its readers see the roles it registered. None: only
+    # the operator's identities.
+    identity_lease: object = field(default=None, repr=False, compare=False)
     _freshness: object = field(default=None, repr=False, compare=False)
     _freshness_built: bool = field(default=False, repr=False, compare=False)
 
@@ -1006,6 +986,11 @@ class RunContext:
     # The run's self_ownership.SelfOwnership (authz.self_observed_ownership), or
     # None: ownership facts observed from this run's own exchanges, never a model's.
     self_ownership: object = field(default=None, repr=False, compare=False)
+    # case_ref -> evidence_ledger.LedgerAttribution of the analyze() call that made
+    # the case, registered by _validate_findings before its validators run. The
+    # transport's ledger rows for a case look their owner up here: concurrent
+    # analyze() calls share this run, and a case belongs to exactly one of them.
+    case_attribution: dict = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
     def create(cls, *, run_id: str | None = None, allowed_hosts=None, gate_config: dict | None = None,
@@ -1090,36 +1075,20 @@ class RunContext:
         self._fixture_clients.clear()
         await self.sessions.aclose()
         self.experiment_context = None
-        if self._gate_pushed:
-            from harness.safety_gate import pop_gate
-            pop_gate(self._gate_restore)
-            self._gate_pushed = False
-            self._gate_restore = None
+        self._gate_published = False
         if self._run_pushed:
             _ambient_run.set(self._run_restore)
             self._run_pushed = False
             self._run_restore = None
-        if self._ollama_breaker_pushed:
-            from harness.circuit_breaker import pop_ollama_breaker
-            pop_ollama_breaker(self._ollama_breaker_restore)
-            self._ollama_breaker_pushed = False
-            self._ollama_breaker_restore = None
-        if self._fail_open_pushed:
-            from harness.coordinator import pop_fail_open_counters
-            pop_fail_open_counters(self._fail_open_restore)
-            self._fail_open_pushed = False
-            self._fail_open_restore = None
 
     def publish(self) -> "RunContext":
-        """Make this run the enclosing one for target sends (current_run_context) and
-        its gate the ambient default gate (get_default_gate), task-locally, until
-        aclose(). `async with` does this plus the per-run model-plane state; a caller
-        that owns a run but keeps the shared Ollama breaker and fail-open counters --
-        a standalone analyze (I05) -- publishes only."""
-        if not self._gate_pushed:
-            from harness.safety_gate import push_gate
-            self._gate_restore = push_gate(self.gate)
-            self._gate_pushed = True
+        """Make this run the enclosing one for target sends (current_run_context),
+        task-locally, until aclose(); its gate is then the ambient default gate
+        (safety_gate.get_default_gate reads it from the enclosing run). `async
+        with` does this plus the per-run model-plane state; a caller that owns a
+        run but keeps the shared Ollama breaker and fail-open counters -- a
+        standalone analyze (I05) -- publishes only."""
+        self._gate_published = True
         if not self._run_pushed:
             self._run_restore = _ambient_run.get()
             _ambient_run.set(self)
@@ -1140,19 +1109,18 @@ class RunContext:
         # stay exactly as they were -- no eager global side effect at construction
         # time that a test forgetting to call aclose() could leak into another.
         self.publish()
+        # The provenance snapshot (git subprocesses) once at run start, off the loop,
+        # instead of on the run's first analysis.
+        from harness import evidence_ledger
+        await asyncio.to_thread(evidence_ledger.take_run_snapshot)
 
-        # AR-2 (LOOP half): install this run's OWN Ollama circuit breaker and
-        # fail-open counters as ambient, alongside the gate above, so model-
-        # backend state cannot leak between concurrent/sequential runs.
-        # Constructed here (not at create()/field-default time) so a
-        # RunContext that is never `async with`-entered -- the ~70 existing
-        # tests that build one directly -- never allocates these at all,
-        # matching the gate's own lazy-push guard.
-        from harness.circuit_breaker import (
-            CircuitBreakerConfig,
-            OllamaCircuitBreaker,
-            push_ollama_breaker,
-        )
+        # AR-2 (LOOP half): this run's OWN Ollama circuit breaker and fail-open
+        # counters, so model-backend state cannot leak between concurrent or
+        # sequential runs. Model calls for the run name it (staged(..., run=),
+        # RunEffortBudget.run -> ollama_client.on_run / coordinator.counters_for).
+        # Constructed here (not at create()/field-default time) so a RunContext
+        # that is never `async with`-entered keeps the shared breaker/counters.
+        from harness.circuit_breaker import CircuitBreakerConfig, OllamaCircuitBreaker
         if self._ollama_breaker is None:
             # Same config OllamaClient.__init__ uses, so a per-run breaker
             # trips/heals identically to the shared singleton, including which
@@ -1168,15 +1136,10 @@ class RunContext:
                     excluded_exceptions=BREAKER_EXCLUDED_ERRORS,
                     enabled=True,
                 ),
+                run_id=self.run_id,
             )
-        self._ollama_breaker_restore = push_ollama_breaker(self._ollama_breaker)
-        self._ollama_breaker_pushed = True
-
-        from harness.coordinator import push_fail_open_counters
         if self.fail_open_counters is None:
             self.fail_open_counters = {"count": 0, "by_reason": {}}
-        self._fail_open_restore = push_fail_open_counters(self.fail_open_counters)
-        self._fail_open_pushed = True
 
         return self
 

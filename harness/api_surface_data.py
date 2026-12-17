@@ -194,7 +194,7 @@ class SurfaceResult:
     # run budget), and its hits the harness's own soft-404 fingerprint rejected.
     ffuf_requests: int = 0
     ffuf_soft404_disagreements: int = 0
-    # WL-05: one record per sensitive_file_hits entry -- the real status, content
+    # One record per sensitive_file_hits entry -- the real status, content
     # type, body length and fingerprint, and whether the body carries the
     # artifact's content signature (see sensitive_file_verdict). Never the body.
     sensitive_file_evidence: list[dict] = field(default_factory=list)
@@ -284,7 +284,7 @@ def _extract_html_links(html: str, base_url: str) -> list[str]:
 
     try:
         _P().feed(html or "")
-    except Exception:
+    except Exception:  # boundary: HTMLParser on hostile markup; mining keeps what it parsed
         pass
     return links
 

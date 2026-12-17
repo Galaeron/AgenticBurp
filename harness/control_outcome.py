@@ -1,4 +1,4 @@
-"""What a validator's negative control said about a `not_confirmed` verdict (EFF-1).
+"""What a validator's negative control said about a `not_confirmed` verdict.
 
 A `not_confirmed` status says only that the leg did not confirm. Whether that
 silence REFUTES the finding depends on whether the leg observed the defence hold

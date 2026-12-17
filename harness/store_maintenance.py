@@ -33,6 +33,7 @@ def purge_evidence_blobs_older_than(max_age_seconds: float, *, now: float | None
     """Delete evidence blobs whose created_at is older than `max_age_seconds`
     before `now` (defaults to time.time()). Returns the number of rows deleted.
     A max_age_seconds <= 0 is a no-op returning 0 (retention disabled)."""
+    _store.drain_deferred_writes()
     if max_age_seconds <= 0:
         return 0
     cutoff = (now if now is not None else time.time()) - max_age_seconds
@@ -55,11 +56,13 @@ def apply_retention_policy(retention_days: float, *, now: float | None = None) -
     return _store.purge_evidence_blobs_older_than(retention_days * 86400.0, now=now)
 
 
-def apply_retention_from_config(cfg: dict, *, now: float | None = None) -> int:
-    """Read store.evidence_retention_days (default 0 = disabled) from a config
-    dict and apply it. This is the config->mechanism consumer, so the config
-    key is not dead; the default 0 makes it a no-op (byte-identical to today)."""
-    days = float((cfg.get("store") or {}).get("evidence_retention_days", 0) or 0)
+def apply_retention_from_config(cfg, *, now: float | None = None) -> int:
+    """Read store.evidence_retention_days (config.yaml: 0 = disabled) from typed
+    settings, a LoadedConfig or a config dict and apply it. The shipped 0 makes
+    it a no-op. A dict is parsed strictly (a misspelt or wrong-typed key raises
+    ConfigError)."""
+    from harness import config_model
+    days = float(config_model.settings_from(cfg).store.evidence_retention_days)
     return _store.apply_retention_policy(days, now=now)
 
 
@@ -81,7 +84,8 @@ def apply_retention_from_config(cfg: dict, *, now: float | None = None) -> int:
 #     coverage_overrides     -- host
 #     sessions               -- host
 #     issue_merges           -- host
-#     engagement_state       -- host
+#     engagement_state       -- host (also scoped_engagement_state and its
+#                                engagement_parts, item 17)
 #     finding_suppressions   -- fingerprint (structurally host-scoped: `host`
 #                                is the first component hashed into
 #                                finding_fingerprint(), so two different
@@ -205,6 +209,7 @@ def wipe_engagement(host: str) -> dict:
     the end), so a shared evidence blob can never be dropped mid-wipe while
     another host still references it -- see the blob-guard comment above.
     """
+    _store.drain_deferred_writes()
     conn = _store._connect()
     try:
         # (a) The target host's identity sets, read from `findings` -- the
@@ -390,6 +395,8 @@ def wipe_engagement(host: str) -> dict:
         counts["engagement_state"] = cur.rowcount
         cur = conn.execute("DELETE FROM scoped_engagement_state WHERE host = ?", (host,))
         counts["scoped_engagement_state"] = cur.rowcount
+        cur = conn.execute("DELETE FROM engagement_parts WHERE host = ?", (host,))
+        counts["engagement_parts"] = cur.rowcount
         # I16: the operator's saved declarations for this host (any port when the
         # caller names the bare host, one port when it names host:port).
         cur = conn.execute(
@@ -460,6 +467,7 @@ def close_engagement(engagement_id: str, *, export_root: Path | str | None = Non
     new directory under `export_root` (default: engagement_exports/ beside the
     legacy store) and is complete before anything is removed. Removal deletes
     files and rows; it is not secure erasure (the disk must be encrypted)."""
+    _store.drain_deferred_writes()
     from harness import data_maintenance
     engagement_id = _store._named_engagement_id(engagement_id)
     if _store.active_engagement() == engagement_id:
@@ -499,13 +507,12 @@ def close_engagement(engagement_id: str, *, export_root: Path | str | None = Non
     return receipt
 
 
-def engagement_retention_days(cfg: dict) -> float:
-    """store.engagement_retention_days from a config dict: 0 (the shipped
-    default) or absent means engagement stores never expire."""
-    raw = (cfg.get("store") or {}).get("engagement_retention_days", 0)
-    if raw is None:
-        return 0.0
-    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not 0 <= raw < float("inf"):
+def engagement_retention_days(cfg) -> float:
+    """store.engagement_retention_days from typed settings, a LoadedConfig or a
+    config dict: 0 (the shipped value) means engagement stores never expire."""
+    from harness import config_model
+    raw = config_model.settings_from(cfg).store.engagement_retention_days
+    if not 0 <= raw < float("inf"):
         raise ValueError("store.engagement_retention_days must be a finite number >= 0")
     return float(raw)
 

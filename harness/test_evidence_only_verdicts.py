@@ -42,6 +42,10 @@ from harness.validators.base import ValidationResult
 from harness.validators.csp_validator import CspValidator
 from harness.validators.recon_validator import ReconValidator
 from harness.validators.sqlmap import SqlmapValidator
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['shop.invalid', '127.0.0.1', 'localhost'])
 
 HOST = "shop.invalid"
 BASE = f"http://{HOST}"
@@ -82,8 +86,8 @@ class _Target:
 
 
 class _Server:
-    """A real owned loopback server (127.0.0.1, free port) for the standalone
-    path, which uses no run transport: `respond(path, headers)` ->
+    """A real owned loopback server (127.0.0.1, free port) the run's transport
+    reaches: `respond(path, headers)` ->
     (status, headers, body), request headers lower-cased. Keeps every request."""
 
     def __init__(self, respond):
@@ -164,11 +168,11 @@ class _ConfirmingSqlmap(SqlmapValidator):
     async def validate(self, finding, exchange):
         return ValidationResult(
             validator=self.name, status="confirmed", finding_class=finding.vulnerability_class,
-            confidence=0.95, confirmed=True, summary="boolean differential",
+            confidence=0.95, summary="boolean differential",
             evidence="true/false responses differed")
 
 
-class _Caller(_CallerBase, unittest.TestCase):
+class _Caller(_CallerBase, _RunCase, unittest.TestCase):
     def _dispatch(self, key, validator, finding, exchange, target=None, *, sessions=None):
         """One validator through the production caller, inside an entered run.
         Returns (reports, proofs, target)."""
@@ -302,13 +306,13 @@ class ObservedPersistenceTests(_Caller):
             async def forced(self, finding, exchange):
                 return ValidationResult(
                     validator=self.name, status="confirmed",
-                    finding_class=finding.vulnerability_class, confidence=0.9, confirmed=True,
+                    finding_class=finding.vulnerability_class, confidence=0.9,
                     summary="forced confirmation", evidence="forced")
 
             confirming = copy.copy(validator)
             confirming.__class__ = type("Forced" + type(validator).__name__,
                                         (type(validator),), {"validate": forced})
-            with patch.object(registry, "for_finding", lambda f, e, agent=None: [confirming]):
+            with patch.object(registry, "for_finding", lambda f, e, agent=None, run_context=None: [confirming]):
                 async def go():
                     async with RunContext.create(allowed_hosts=[HOST], max_requests=50,
                                                  gate_config={"active_enabled": True}) as run:
@@ -616,37 +620,25 @@ class CspIdentityTests(_Caller):
         self.assertEqual((report.status, report.confirmed), ("skipped", False))
         self.assertTrue(report.summary.startswith("inconclusive: no HTTP status"), report.summary)
 
-    # Standalone (no RunContext, so no session registry decides where a credential
-    # may go): only User-Agent, Accept and Accept-Language are sent, and no
-    # redirect is followed. The in-scope server redirects to a second one (another
-    # port, standing in for an off-scope host) that would answer a CSP-less page:
-    # following would both forward the credentials there and decide the verdict on
-    # its headers.
-    _CREDENTIALS = {"Authorization": "Bearer alice-token", "Cookie": "sid=alice-session",
-                    "X-API-Key": "key-123", "X-Auth-Token": "tok-456",
-                    "Proxy-Authorization": "Basic cHJveHk6cHc=", "X-CSRF-Token": "csrf-789",
-                    "Ocp-Apim-Subscription-Key": "apim-1", "X-Functions-Key": "fn-2",
-                    "X-Access-Key": "access-3", "X-JWT-Assertion": "eyJhbGciOiJub25lIn0.e30.",
-                    "X-Password": "hunter2", "X-Sid": "sid-4"}
-    _CAPTURED = {**_CREDENTIALS, "Accept": "text/html", "Accept-Language": "en-US",
+    # The fresh GET goes only through the run (the standalone,
+    # header-allowlisted path is gone; a credential travels only under a registered
+    # session -- see the unregistered-credential test above). Inside the run the
+    # executor follows a redirect within scope, sends no captured header on a
+    # redirect hop, and a fetch that ends on another route is inconclusive. The
+    # in-scope server redirects to a second one (another port) that answers a
+    # CSP-less page: deciding the verdict on its headers would be wrong.
+    _CAPTURED = {"Accept": "text/html", "Accept-Language": "en-US",
                  "Referer": "http://shop.invalid/", "X-Request-Id": "req-5"}
-    _ALLOWED = {"user-agent", "accept", "accept-language"}
-    # Sent by the HTTP client itself, whatever the captured request said.
-    _TRANSPORT_GENERATED = {"host", "connection", "accept-encoding", "content-length"}
 
-    def _assert_only_allowlisted(self, sent):
-        self.assertEqual(sorted(set(sent) - self._ALLOWED - self._TRANSPORT_GENERATED), [])
-        self.assertEqual((sent["accept"], sent["accept-language"]), ("text/html", "en-US"))
-
-    def _standalone_redirect(self, claim="csp", location=None):
-        """A standalone check of a route whose in-scope server answers 302 to
-        `location(home, foreign)`: (result, home's requests, foreign's requests,
-        the foreign server's /landing URL). `foreign` stands in for an off-scope
-        host and answers a CSP-less HTML page on every path."""
+    def _run_redirect(self, claim="csp", location=None, home_respond=None):
+        """A check, inside the test's enclosing run, of a route whose server answers
+        302 to `location(home, foreign)`: (result, home's requests, foreign's
+        requests, the foreign server's /landing URL)."""
         location = location or (lambda home, foreign: foreign.url("/landing?token=SECRET123"))
         global_throttle.configure(0)
         with _Server(lambda path, headers: (200, _HTML, "<html>foreign</html>")) as foreign, \
-                _Server(lambda path, headers: (302, {"Location": location(home, foreign)}, "")) as home:
+                _Server(home_respond or (lambda path, headers: (
+                    302, {"Location": location(home, foreign)}, ""))) as home:
             exchange = HttpExchange(
                 url=home.url("/dashboard"), method="GET", request_headers=dict(self._CAPTURED),
                 response_status=200, response_headers=dict(_HTML), response_body="<html></html>")
@@ -654,98 +646,55 @@ class CspIdentityTests(_Caller):
                 _finding(claim), exchange))
             return result, list(home.requests), list(foreign.requests), foreign.url("/landing")
 
-    def test_standalone_fetch_sends_only_the_allowlisted_headers_and_follows_no_redirect(self):
+    def test_redirect_to_another_route_is_inconclusive_and_the_hop_carries_no_captured_header(self):
         for claim in ("csp", "clickjacking"):
             with self.subTest(claim=claim):
-                result, home, foreign, landing = self._standalone_redirect(claim)
-                self.assertEqual(foreign, [], "the redirect target was contacted")
+                result, home, foreign, landing = self._run_redirect(claim)
                 (_path, sent), = home
-                self.assertEqual([n.lower() for n in self._CREDENTIALS if n.lower() in sent], [])
-                self._assert_only_allowlisted(sent)
+                self.assertEqual((sent.get("referer"), sent.get("x-request-id")),
+                                 ("http://shop.invalid/", "req-5"))
+                (_path, hop), = foreign
+                self.assertEqual([h for h in ("referer", "x-request-id", "accept-language")
+                                  if h in hop], [], "a captured header followed the redirect")
                 # No verdict from the foreign page's (CSP-less) headers.
                 self.assertEqual((result.status, result.confirmed), ("skipped", False))
                 self.assertTrue(result.summary.startswith(f"inconclusive: redirected to {landing}"),
                                 result.summary)
                 self.assertNotIn("SECRET123", result.summary + result.evidence)
 
-    def test_defect_injection_standalone_credentials_and_redirect_are_detected(self):
-        # The old behaviour restored (every captured header replayed, redirects
-        # followed and not noticed): the off-scope server receives the X-API-Key
-        # and decides the verdict.
-        real_client = httpx.AsyncClient
-
-        def following(*args, **kwargs):
-            return real_client(*args, **{**kwargs, "follow_redirects": True})
-
-        class _Everything:
-            def __contains__(self, name):
-                return True
-
-        with patch("harness.validators.csp_validator._STANDALONE_HEADERS", _Everything()), \
-                patch("harness.validators.csp_validator._same_route", lambda url, final_url: True), \
-                patch.object(httpx, "AsyncClient", following):
-            result, home, foreign, _landing = self._standalone_redirect("csp")
-        (_path, sent), = home
-        self.assertEqual((sent["x-api-key"], sent["x-functions-key"], sent["x-password"]),
-                         ("key-123", "fn-2", "hunter2"))
-        (_path, forwarded), = foreign
-        self.assertEqual(forwarded["x-api-key"], "key-123")
+    def test_defect_injection_a_redirect_judged_as_the_route_is_detected(self):
+        # The route check removed: the foreign page's CSP-less headers decide.
+        with patch("harness.validators.csp_validator._same_route", lambda url, final_url: True):
+            result, _home, foreign, _landing = self._run_redirect("csp")
+        self.assertEqual(len(foreign), 1)
         self.assertEqual((result.status, result.confirmed), ("confirmed", True))
 
-    def test_standalone_fetch_without_a_redirect_is_judged_normally(self):
-        global_throttle.configure(0)
-        with _Server(lambda path, headers: (200, _HTML, "<html></html>")) as home:
-            exchange = HttpExchange(url=home.url("/dashboard"), method="GET",
-                                    request_headers=dict(self._CAPTURED),
-                                    response_status=200, response_headers=dict(_HTML))
-            result = asyncio.run(CspValidator(allowed_hosts=["127.0.0.1"]).validate(
-                _finding("csp"), exchange))
-        (_path, sent), = home.requests
-        self.assertEqual([n.lower() for n in self._CREDENTIALS if n.lower() in sent], [])
-        self._assert_only_allowlisted(sent)
+    def test_fetch_without_a_redirect_is_judged_normally(self):
+        result, home, foreign, _ = self._run_redirect(
+            home_respond=lambda path, headers: (200, _HTML, "<html></html>"))
+        self.assertEqual((len(home), foreign), (1, []))
         self.assertEqual((result.status, result.confirmed), ("confirmed", True))
         self.assertIn("source: fresh", result.evidence)
 
-    # A redirect that ends on the SAME path and differs in exactly one other
-    # component of the route is still a redirect: the other route's headers say
-    # nothing about this one. The Location is only read, never fetched.
-    def _assert_redirect_is_inconclusive(self, location):
-        """Returns (result, origin of the foreign server)."""
-        result, home, foreign, landing = self._standalone_redirect("csp", location)
-        self.assertEqual(len(home), 1, "the redirect was followed")
-        self.assertEqual(foreign, [], "the redirect target was contacted")
-        self.assertEqual((result.status, result.confirmed), ("skipped", False))
-        self.assertTrue(result.summary.startswith("inconclusive: redirected to "), result.summary)
-        self.assertTrue(result.summary.endswith("/dashboard"), result.summary)
-        return result, landing[:-len("/landing")]
-
     def test_redirect_to_another_port_on_the_same_path_is_inconclusive(self):
-        # Same scheme, host and path; only the port differs.
-        result, foreign_origin = self._assert_redirect_is_inconclusive(
-            lambda home, foreign: foreign.url("/dashboard"))
-        self.assertEqual(result.summary, f"inconclusive: redirected to {foreign_origin}/dashboard")
-
-    def test_redirect_to_another_host_on_the_same_path_is_inconclusive(self):
-        # Same scheme, port and path; only the host differs (never resolved or contacted).
-        result, _ = self._assert_redirect_is_inconclusive(
-            lambda home, foreign: f"http://localhost:{home.port}/dashboard")
-        self.assertTrue(result.summary.startswith("inconclusive: redirected to http://localhost:"),
-                        result.summary)
-
-    def test_redirect_to_another_scheme_on_the_same_path_is_inconclusive(self):
-        # Same host, port and path; only the scheme differs (no TLS server is needed).
-        result, _ = self._assert_redirect_is_inconclusive(
-            lambda home, foreign: f"https://127.0.0.1:{home.port}/dashboard")
-        self.assertTrue(result.summary.startswith("inconclusive: redirected to https://127.0.0.1:"),
-                        result.summary)
+        # Same scheme, host and path; only the port differs. (Host and scheme
+        # changes: test_same_route_compares_scheme_host_port_and_path.)
+        result, _home, _foreign, landing = self._run_redirect(
+            location=lambda home, foreign: foreign.url("/dashboard"))
+        self.assertEqual((result.status, result.confirmed), ("skipped", False))
+        self.assertEqual(result.summary,
+                         f"inconclusive: redirected to {landing[:-len('/landing')]}/dashboard")
 
     def test_redirect_that_changes_only_the_query_is_not_a_route_change(self):
         # Control: the same scheme, host, port and path (query aside) is the same route.
-        result, home, foreign, _landing = self._standalone_redirect(
-            "csp", lambda home, foreign: home.url("/dashboard?x=1"))
-        self.assertEqual((len(home), foreign), (1, []))
+        def home_respond(path, headers):
+            if path == "/dashboard":
+                return 302, {"Location": "/dashboard?x=1"}, ""
+            return 200, _HTML, "<html></html>"
+        result, home, foreign, _landing = self._run_redirect(home_respond=home_respond)
+        self.assertEqual(([p for p, _ in home], foreign), (["/dashboard", "/dashboard?x=1"], []))
         self.assertFalse(result.summary.startswith("inconclusive: redirected"), result.summary)
-        self.assertTrue(result.summary.startswith("not applicable: HTTP 302"), result.summary)
+        self.assertEqual((result.status, result.confirmed), ("confirmed", True))
 
     def test_same_route_compares_scheme_host_port_and_path(self):
         from harness.validators.csp_validator import _same_route

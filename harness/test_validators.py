@@ -7,6 +7,10 @@ from unittest.mock import patch
 from harness.models import Finding, HttpExchange, TestPlan
 from harness.validators.sqlmap import SqlmapValidator
 from harness.validators.registry import ValidatorRegistry
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# An active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['example.test', '127.0.0.1'])
 
 
 class FakeProc:
@@ -15,7 +19,7 @@ class FakeProc:
     stderr = ""
 
 
-class ValidatorTests(unittest.TestCase):
+class ValidatorTests(_RunCase, unittest.TestCase):
     def setUp(self):
         self.exchange = HttpExchange(
             url="https://example.test/item?id=7",
@@ -110,6 +114,23 @@ class ValidatorTests(unittest.TestCase):
                                                  "allow_mutating_replay": True}})
         with self.assertNoLogs("harness.validators.registry", level="WARNING"):
             reg.set_active_enabled(True)
+
+    def test_arming_under_a_run_warns_from_the_runs_gate(self):
+        # Armed through a run, the warning reads THAT run's gate, not the
+        # gate seeded from the registry's config (which allows replay here).
+        from harness.testing_fixtures.fake_run import make_run
+        reg = ValidatorRegistry({"validators": {"enabled": True, "active_enabled": False,
+                                                 "allow_mutating_replay": True}})
+        refusing = make_run(gate_config={"active_enabled": True, "allow_mutating_replay": False})
+        with self.assertLogs("harness.validators.registry", level="WARNING") as cm:
+            reg.set_active_enabled(True, run_context=refusing)
+        self.assertIn("allow_mutating_replay", "\n".join(cm.output))
+        # Control: a run whose gate allows replay draws no warning.
+        allowing = make_run(gate_config={"active_enabled": True, "allow_mutating_replay": True})
+        reg = ValidatorRegistry({"validators": {"enabled": True, "active_enabled": False,
+                                                 "allow_mutating_replay": False}})
+        with self.assertNoLogs("harness.validators.registry", level="WARNING"):
+            reg.set_active_enabled(True, run_context=allowing)
 
     def test_no_accounts_for_host_warns_on_access_control_finding(self):
         # Second crAPI failure mode: active armed + an IDOR candidate on a host
@@ -225,9 +246,11 @@ class ValidatorTests(unittest.TestCase):
         cmd = captured["cmd"]
         self.assertEqual(cmd[:3], [tool_runner.DOCKER, "run", "--rm"])   # ran in a container
         self.assertIn("harness/sqlmap:1.10.9", cmd)
-        # the -u target was rewritten so the container reaches the host service
+        # the -u target was rewritten so the container reaches the host side: inside
+        # a run that is the run's tool proxy on loopback, which carries the target path
         u = cmd[cmd.index("-u") + 1]
-        self.assertIn("host.docker.internal:5002", u)
+        self.assertTrue(u.startswith("http://host.docker.internal:"), u)
+        self.assertTrue(u.endswith("/api/item?id=7"), u)
         self.assertNotIn("127.0.0.1", u)
 
     def test_sqlmap_host_mode_unchanged_when_no_container_image(self):
@@ -306,7 +329,7 @@ class ValidatorTests(unittest.TestCase):
         self.assertEqual(result.evidence, "\n")
 
 
-class EveryActiveValidatorPlanMethodWorksTests(unittest.TestCase):
+class EveryActiveValidatorPlanMethodWorksTests(_RunCase, unittest.TestCase):
     """
     Regression test for a severe, previously-undiscovered bug found the
     first time this project ever actually flipped
@@ -424,7 +447,7 @@ class _FakeResponse:
         self.headers = headers
 
 
-class CorsWildcardGateTests(unittest.TestCase):
+class CorsWildcardGateTests(_RunCase, unittest.TestCase):
     """A bare `Access-Control-Allow-Origin: *` without credentials must NOT
     be reported as a vulnerability (Juice Shop full-run: this was 58 of 60
     false 'confirmed' findings). Wildcard with credentials is no exploit

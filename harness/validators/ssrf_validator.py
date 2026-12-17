@@ -23,7 +23,8 @@ import httpx
 import harness.collaborator as _collab
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
+from .routing import LabelRule
 from .base import SentAnswer, Validator, ValidationResult, artifact_id_of
 from .injection_targets import (param_targets, select_targets, coverage_note, tested_inputs,
                                 NAMED_PARAMETER_UNTESTED)
@@ -110,6 +111,8 @@ def _candidate_params(exchange: HttpExchange) -> list[tuple[str, str]]:
 
 class SsrfValidator(Validator):
     name = "ssrf"
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("ssrf", "server-side request", "server_side_request"))
     finding_classes = {"ssrf", "server_side_request_forgery"}
     active = True
 
@@ -147,12 +150,11 @@ class SsrfValidator(Validator):
         failure after the request was written. Read-only from the target's
         perspective -- it never posts to a destructive path, only swaps a URL value."""
         try:
-            await global_throttle.acquire()
-            from harness.run_context import current_run_context
-            run = current_run_context()
+            await global_throttle.acquire(self.run_context)
+            run = self.run_context
             if run is not None:
                 return await self._send_in_run(run, method, url, headers, body, unsent, label)
-            async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 resp = await client.request(method, url, headers=headers or None,
                                             content=body or None)
@@ -171,7 +173,7 @@ class SsrfValidator(Validator):
         unnamed and never changes the verdict the callback already established."""
         try:
             return await self._send(method, url, headers, body, None, label)
-        except Exception:
+        except Exception:  # boundary: proof artifact only; never changes the verdict
             return None
 
     @staticmethod
@@ -184,15 +186,9 @@ class SsrfValidator(Validator):
         """The path GatedAsyncClient takes inside an entered run, taken here
         because GatedAsyncClient reports every run transport failure as a
         ConnectError, and a lost response must be told apart from a refused
-        connection. Same policy: the default gate when it is not the run's own,
-        then the run transport's scope, gate and budget."""
+        connection. Same policy: the run transport's scope, the run's gate and
+        its budget."""
         url = str(httpx.URL(url))
-        gate = get_default_gate()
-        if gate is not run.gate:
-            decision = gate.authorize(validator_name=self.name, method=method, url=url,
-                                      body=body or None)
-            if not decision.allowed:
-                raise SafetyGateBlocked(decision)
         outcome = await run.target_transport().send_creds(
             method, url, capability=self.name, headers=dict(headers or {}), body=body or None,
             max_redirects=0)
@@ -232,7 +228,7 @@ class SsrfValidator(Validator):
             # origin's authorization too, so disabled callback policy skips the
             # entire SSRF leg before sending any probes or opening a listener.
             return ValidationResult(
-                self.name, "inconclusive", "ssrf", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "ssrf", confidence=0.0,
                 summary="SSRF check incomplete: its alternate-host probes and out-of-band callbacks are disabled by policy",
                 evidence=("This check requires a separately authorized internal-service or callback target. "
                           "No SSRF probe was sent and no callback listener was opened."))
@@ -277,7 +273,7 @@ class SsrfValidator(Validator):
                     control = await self._proof_send(method, ctrl_url, headers, ctrl_body,
                                                      "proof control")
                 return ValidationResult(
-                    self.name, "confirmed", "ssrf", confidence=0.95, confirmed=True,
+                    self.name, "confirmed", "ssrf", confidence=0.95,
                     summary=f"SSRF confirmed: the server fetched an attacker-controlled URL placed in "
                             f"the {loc} parameter {param!r}.",
                     evidence=f"Set {loc} param {param!r} to a unique collaborator URL; the target called "
@@ -290,7 +286,7 @@ class SsrfValidator(Validator):
         failed = "; ".join(w for _, w in unsent[:4])
         if inband is not None:
             return ValidationResult(
-                self.name, "inconclusive", "ssrf", confidence=0.4, confirmed=False,
+                self.name, "inconclusive", "ssrf", confidence=0.4,
                 summary="SSRF candidate (unconfirmed): the response depends on the URL supplied, "
                         "but no request from the target was observed",
                 evidence=inband + " A server that only validates the URL (for example, rejects "
@@ -303,7 +299,7 @@ class SsrfValidator(Validator):
             refused = any(kind == "blocked" for kind, _ in unsent)
             return ValidationResult(
                 self.name, "blocked" if refused and not answered else "inconclusive", "ssrf",
-                confidence=0.0, confirmed=False,
+                confidence=0.0,
                 summary=f"SSRF check incomplete: {len(unsent)} of {sends} send(s) got no response "
                         f"({failed}); not a negative result",
                 evidence=f"Tried {len(cands)} URL-shaped parameter(s); no collaborator hit was seen, "
@@ -312,7 +308,7 @@ class SsrfValidator(Validator):
         if unavailable is not None:
             return unavailable
         return ValidationResult(
-            self.name, "not_confirmed", "ssrf", confidence=0.0, confirmed=False,
+            self.name, "not_confirmed", "ssrf", confidence=0.0,
             summary="No out-of-band callback and no in-band fetch differential observed",
             evidence=f"Tried {len(cands)} parameter(s) "
                      f"({', '.join(repr(p) for _l, p in cands)}); no collaborator hit and the "

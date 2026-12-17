@@ -1,5 +1,5 @@
 """Apply the strict scorer to a saved run -- the runner that makes PR-3/PR-5
-load-bearing (NC-1, from re-review finding N01).
+load-bearing (from re-review finding N01).
 
 Why this exists: `testing/strict_score.py` (exact-class scorer + baselines) and
 `testing/eval_adapter.py` (`rescore_saved_run`) were built and tested in cycle 1,
@@ -131,7 +131,7 @@ def apply_strict_scorecard(
     """Recompute the strict scorecard for a saved run and certify it against the
     mandatory baselines. Raises `StrictScorecardError` if the baselines do not all
     fail their gates on this manifest. Raises `ManifestError` first if the
-    manifest's declared content hash does not match its records (R42): ground
+    manifest's declared content hash does not match its records: ground
     truth that was edited after it was hashed is not ground truth to score
     against. Read-only; calls no model/target/store."""
     manifest.validate()

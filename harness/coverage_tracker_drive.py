@@ -14,6 +14,7 @@ from itertools import chain
 
 from harness.client_routes import CLIENT_ROUTE_LEGS, CLIENT_ROUTE_LOCATIONS
 from harness.coverage_model import CHECKS_BY_ID, CellStatus
+from harness.coverage_model_cells import cell_status_of, status_word
 from harness.coverage_tracker_tables import (
     _CASE_STATUS, _LEG_CONFIRMATIONS, _PASSIVE_LEG_CONFIRMATIONS, _attempt_facts, _check_of,
     _covered_status, _passive_first,
@@ -77,7 +78,7 @@ class _DriveMixin:
             started = _ct.time.monotonic()
             try:
                 res = await run_leg(ident, method, path, check)
-            except Exception as e:  # a leg blowing up must not sink coverage
+            except Exception as e:  # boundary: a leg blowing up must not sink coverage
                 _ct.log.debug("drive_coverage_legs: %s on %s failed: %s", check.confirmation, ep_key, e)
                 self.matrix.record(ident, ep_key, check.id, status=CellStatus.ERROR,
                                    reason=f"validator dispatch failed: {type(e).__name__}",
@@ -94,7 +95,8 @@ class _DriveMixin:
         return spent
 
     def _record_leg_result(self, ident, ep_key, check, res) -> None:
-        status = _covered_status(res, _ct._LEG_STATUS.get(getattr(res, "status", ""), _ct._LEG_STATUS_UNKNOWN))
+        status = _covered_status(res, _ct._LEG_STATUS.get(status_word(getattr(res, "status", "")),
+                                                          _ct._LEG_STATUS_UNKNOWN))
         executed, fresh, referenced = _attempt_facts(res, status)
         self.matrix.record(
             ident, ep_key, check.id, status=status,
@@ -104,7 +106,7 @@ class _DriveMixin:
             evidence=(getattr(res, "evidence", "") or "")[:200],
             executed=executed, attempts=fresh, referenced_attempts=referenced)
 
-    # --- R11-4 final pass (harness/final_pass.py): the drive goes on, same tracker ---
+    # --- R11-4 final pass (harness/run_queue.py FinalPass): the drive goes on, same tracker ---
 
     def reopen_unattempted(self) -> int:
         """Put back to PENDING each queued cell the drive never attempted, which
@@ -159,8 +161,7 @@ class _DriveMixin:
     def expand_parameter_cases(self, endpoints: dict[str, dict], *,
                                driveable: set[str] | None = None,
                                per_cell_budget: int = 8) -> int:
-        """Enumerate the concrete input cases under each applicable+pending leg cell
-        (T05). A PARAMETER-phase check fans out over the endpoint template's real
+        """Enumerate the concrete input cases under each applicable+pending leg cell. A PARAMETER-phase check fans out over the endpoint template's real
         inputs (query/body/object-id); a domain/endpoint check, or a parameter check
         on an endpoint with no captured inputs, gets the single NO_PARAMETER_CASE so
         it is still exercised. Bounded per cell so a wide body cannot fan out
@@ -175,7 +176,7 @@ class _DriveMixin:
             # check additionally enumerates the endpoint's concrete inputs: a leg
             # that can test one input alone (`case_target`) is driven on each, and
             # for any other leg they are VISIBILITY, not per-parameter attribution
-            # (R01): a sibling input is left inconclusive rather than credited
+            # A sibling input is left inconclusive rather than credited
             # with the request-level verdict.
             # The request-level representative is ALWAYS registered (it is the case
             # the leg is actually driven on) -- it is never starved by the budget.
@@ -212,13 +213,13 @@ class _DriveMixin:
         """Fire each PENDING child case via the injected async
         `run_case(identity, method, path, check, case_key) -> result` (result
         exposing .status/.summary/..., or None when the leg produced no send),
-        recording the REAL per-case outcome (T05). This is the case-granular analogue
+        recording the REAL per-case outcome. This is the case-granular analogue
         of `drive_coverage_legs`: confirming one input marks only THAT case, never
         its siblings.
 
         A leg that cannot test one input on its own is driven ONCE PER CELL, on the
         request-level (no-parameter) representative, and the result binds to THAT
-        case (R01): its verdict is NOT stamped onto each enumerated parameter. Every
+        case: its verdict is NOT stamped onto each enumerated parameter. Every
         other (parameter) case in the cell is recorded INCONCLUSIVE with an explicit
         "no per-parameter attribution" reason -- visible, but never credited with the
         request-level verdict, proof, or a separate execution. A leg that can (see
@@ -227,12 +228,12 @@ class _DriveMixin:
         binds to that case only when the leg reports testing exactly that input.
 
         `budget` bounds DISPATCH ATTEMPTS -- one per `run_case` call, so a cell driven
-        per parameter spends one unit per input it dispatches (R05). A passive leg
+        per parameter spends one unit per input it dispatches. A passive leg
         (`_PASSIVE_LEG_CONFIRMATIONS`) runs first and spends none. A callback
         that RAISES records the representative ERROR (visible, never swallowed); one
         that returns None records INCONCLUSIVE (dispatched, no usable send). An
         unknown status fails conservatively to INCONCLUSIVE, not an optimistic
-        NOT_DETECTED (R06). `deadline`, a `time.monotonic()` value, stops new
+        NOT_DETECTED. `deadline`, a `time.monotonic()` value, stops new
         dispatches once passed. Returns the number of budgeted dispatch attempts
         made; passive judgements are counted in `passive_judged`."""
         # group pending cases by cell so each leg is driven once, at request level
@@ -304,11 +305,11 @@ class _DriveMixin:
         try:
             res = await (run_case(ident, method, path, check, rep, remainder_only=True)
                          if remainder_only else run_case(ident, method, path, check, rep))
-        except Exception as e:  # a leg blowing up is recorded, never swallowed
+        except Exception as e:  # boundary: a leg blowing up is recorded, never swallowed
             _ct.log.debug("drive_coverage_cases: %s on %s failed: %s", check.confirmation, ep_key, e)
             # An attempt was actually dispatched (run_case was invoked and
             # failed mid-flight) -- executed=True distinguishes this from
-            # the "no send at all" branch below (R07).
+            # the "no send at all" branch below.
             self.matrix.record_case(
                 ident, ep_key, check_id, rep, status=CellStatus.ERROR,
                 reason=f"{check.confirmation} attempt errored: {type(e).__name__}: {e}"[:180],
@@ -331,7 +332,7 @@ class _DriveMixin:
         _mark_siblings_inconclusive(no_attr_reason)
 
     def _record_case_result(self, ident, ep_key, check, case, res, default_reason) -> None:
-        status = _covered_status(res, _CASE_STATUS.get(getattr(res, "status", ""), CellStatus.INCONCLUSIVE))
+        status = _covered_status(res, cell_status_of(getattr(res, "status", ""), _CASE_STATUS))
         if status in (CellStatus.NOT_DETECTED, CellStatus.CONTROLLED_NEGATIVE) and (
                 getattr(res, "control_outcome", "") or "") not in ("", "control_held"):
             # The leg itself says this negative does not cover the case (a
@@ -353,7 +354,7 @@ class _DriveMixin:
         R01 rule: the case stays INCONCLUSIVE, never tested, and a confirmation
         it cannot place marks the request-level case instead. A result with no
         verdict (skipped, blocked, error, inconclusive) is recorded as it is."""
-        status = _CASE_STATUS.get(getattr(res, "status", ""), CellStatus.INCONCLUSIVE)
+        status = cell_status_of(getattr(res, "status", ""), _CASE_STATUS)
         tested = tuple(tuple(t) for t in (getattr(res, "tested_parameters", ()) or ()))
         if (status not in (CellStatus.CONFIRMED, CellStatus.NOT_DETECTED,
                            CellStatus.CONTROLLED_NEGATIVE)
@@ -414,7 +415,7 @@ class _DriveMixin:
             used += 1
             try:
                 res = await run_case(ident, method, path, check, case)
-            except Exception as e:  # recorded on this input only
+            except Exception as e:  # boundary: recorded on this input only
                 _ct.log.debug("drive_coverage_cases: %s on %s %s failed: %s",
                           check.confirmation, ep_key, case.label(), e)
                 self.matrix.record_case(

@@ -100,7 +100,7 @@ class HypothesisCacheEntry:
     """FR-7 (F11): a run-INDEPENDENT cache entry for the *pre-proof* half of an
     analysis -- the model-inference-derived `reports` (list[AgentReport]) plus
     exactly the tail metadata Orchestrator.analyze() needs to finish the run
-    (dispatch/reason/stage_outcomes/findings_reviewed/findings_rejected).
+    (dispatch/reason/stage_outcomes).
 
     This is deliberately NOT an AnalysisResponse and never carries one. It is
     captured at the point in analyze() BEFORE `_validate_findings` runs --
@@ -121,8 +121,6 @@ class HypothesisCacheEntry:
     dispatch: list[str]
     reason: str
     stage_outcomes: list[StageOutcome]
-    findings_reviewed: int
-    findings_rejected: int
     created_at: float
     ttl_seconds: float
     model: str
@@ -214,7 +212,7 @@ class ExchangeCache:
         self._TTL_SECONDS = ttl_seconds
         self._MAX_SIZE = max_size
         self._stats = CacheStats()
-        # FR-7: separate stats for the run-independent hypothesis cache
+        # Separate stats for the run-independent hypothesis cache
         # (get_hypothesis/put_hypothesis below) -- kept apart from the
         # full-response cache's own hits/misses/bypasses/evictions above so
         # a caller can tell "did the run-namespaced cache hit" from "did the
@@ -256,7 +254,7 @@ class ExchangeCache:
                     "INSERT OR IGNORE INTO cache_stats (key, value) VALUES (?, 0)",
                     (field,)
                 )
-            # FR-7: sibling table for the run-independent hypothesis cache.
+            # Sibling table for the run-independent hypothesis cache.
             # Separate from cache_entries above -- never stores a
             # response_json / AnalysisResponse, only the pre-proof payload
             # (see HypothesisCacheEntry / put_hypothesis). Keyed by
@@ -445,7 +443,7 @@ class ExchangeCache:
                     log.debug(f"Cache hit for exchange {exchange_hash[:16]}...")
                     return entry.response
                     
-            except Exception as e:
+            except Exception as e:  # boundary: logged
                 log.warning(f"Cache lookup failed: {e}")
                 self._stats.misses += 1
                 self._save_stats_to_db()
@@ -496,7 +494,7 @@ class ExchangeCache:
                     )
                     log.debug(f"Cached result for exchange {exchange_hash[:16]}...")
                     
-            except Exception as e:
+            except Exception as e:  # boundary: logged
                 log.warning(f"Cache store failed: {e}")
 
     # ------------------------------------------------------------------
@@ -504,7 +502,7 @@ class ExchangeCache:
     #
     # Sibling of get()/put() above, but keyed WITHOUT a run namespace and
     # storing only the pre-proof half of an analysis (reports/dispatch/
-    # reason/stage_outcomes/findings_reviewed/findings_rejected) instead of
+    # reason/stage_outcomes) instead of
     # a full AnalysisResponse. This is what lets two DIFFERENT runs (each
     # with their own cache_namespace) reuse the same model inference for
     # identical traffic, while proof/case/oracle identifiers are always
@@ -525,7 +523,7 @@ class ExchangeCache:
         """Look up a hypothesis-cache entry for this exchange. Returns None on
         a miss/expiry/staleness, exactly like get() above, but the returned
         entry (when present) carries `reports`/`dispatch`/`reason`/
-        `stage_outcomes`/`findings_reviewed`/`findings_rejected` only --
+        `stage_outcomes` only --
         never an AnalysisResponse, never a proof/case/oracle field."""
         if not self._enabled or bypass:
             with self._lock:
@@ -553,8 +551,6 @@ class ExchangeCache:
                         dispatch=list(payload["dispatch"]),
                         reason=payload["reason"],
                         stage_outcomes=[StageOutcome.model_validate(o) for o in payload["stage_outcomes"]],
-                        findings_reviewed=payload["findings_reviewed"],
-                        findings_rejected=payload["findings_rejected"],
                         created_at=row["created_at"],
                         ttl_seconds=row["ttl_seconds"],
                         model=row["model"],
@@ -601,7 +597,7 @@ class ExchangeCache:
                     log.debug(f"Hypothesis cache hit for exchange {exchange_hash[:16]}...")
                     return entry
 
-            except Exception as e:
+            except Exception as e:  # boundary: logged
                 log.warning(f"Hypothesis cache lookup failed: {e}")
                 self._hyp_stats.misses += 1
                 return None
@@ -614,8 +610,6 @@ class ExchangeCache:
         reason: str,
         reports: list[AgentReport],
         stage_outcomes: list[StageOutcome],
-        findings_reviewed: int,
-        findings_rejected: int,
         model: str,
         prompt_versions: dict[str, str],
         config_fingerprint: str,
@@ -643,8 +637,6 @@ class ExchangeCache:
             "dispatch": list(dispatch),
             "reason": reason,
             "stage_outcomes": [o.model_dump() for o in stage_outcomes],
-            "findings_reviewed": findings_reviewed,
-            "findings_rejected": findings_rejected,
         }
 
         with self._lock:
@@ -670,7 +662,7 @@ class ExchangeCache:
                     )
                     log.debug(f"Cached hypothesis for exchange {exchange_hash[:16]}...")
 
-            except Exception as e:
+            except Exception as e:  # boundary: logged
                 log.warning(f"Hypothesis cache store failed: {e}")
 
     @staticmethod
@@ -751,7 +743,7 @@ class ExchangeCache:
                         "UPDATE cache_stats SET value = ? WHERE key = ?",
                         (getattr(self._stats, field), field)
                     )
-        except Exception as e:
+        except Exception as e:  # boundary: logged
             log.warning(f"Failed to save cache stats: {e}")
     
     def _save_stats(self, conn: sqlite3.Connection) -> None:
@@ -771,7 +763,7 @@ class ExchangeCache:
                         "SELECT COUNT(*) as cnt FROM cache_entries"
                     ).fetchone()["cnt"]
                     conn.execute("DELETE FROM cache_entries")
-                    # R5: hypothesis reuse lives in its own table; a full clear
+                    # Hypothesis reuse lives in its own table; a full clear
                     # must miss on both.
                     hcount = conn.execute(
                         "SELECT COUNT(*) as cnt FROM hypothesis_cache_entries"
@@ -781,7 +773,7 @@ class ExchangeCache:
                     self._stats.evictions += count
                     self._save_stats(conn)
                 log.info("Cache cleared")
-            except Exception as e:
+            except Exception as e:  # boundary: logged
                 log.warning(f"Cache clear failed: {e}")
     
     def stats(self) -> CacheStats:
@@ -790,7 +782,7 @@ class ExchangeCache:
             try:
                 with self._connection() as conn:
                     self._load_stats(conn)
-            except Exception:
+            except Exception:  # boundary: cleanup
                 pass
             return CacheStats(
                 hits=self._stats.hits,
@@ -800,7 +792,7 @@ class ExchangeCache:
             )
     
     def size(self) -> int:
-        """Total cached entries (exchange cache + hypothesis cache, R5)."""
+        """Total cached entries (exchange cache + hypothesis cache)."""
         return self.exchange_size() + self.hypothesis_size()
 
     def exchange_size(self) -> int:
@@ -810,7 +802,7 @@ class ExchangeCache:
                 return conn.execute(
                     "SELECT COUNT(*) as cnt FROM cache_entries"
                 ).fetchone()["cnt"]
-        except Exception as e:
+        except Exception as e:  # boundary: logged
             log.warning(f"Cache size check failed: {e}")
             return 0
 
@@ -821,7 +813,7 @@ class ExchangeCache:
                 return conn.execute(
                     "SELECT COUNT(*) as cnt FROM hypothesis_cache_entries"
                 ).fetchone()["cnt"]
-        except Exception as e:
+        except Exception as e:  # boundary: logged
             log.warning(f"Hypothesis cache size check failed: {e}")
             return 0
     

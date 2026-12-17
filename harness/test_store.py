@@ -91,7 +91,7 @@ class TestFindingsPersistenceRoundTrip(unittest.TestCase):
 
 
 class TestExchangeProvenanceAR3(unittest.TestCase):
-    """AR-3 (LOOP half): findings carry the exact id of the exchange that
+    """Findings carry the exact id of the exchange that
     produced them (exchange_id), additively, instead of only the
     (method, url) coordinates the findings table already had. Covers the
     round-trip, re-observation-after-dedup, and back-compat/no-op cases the
@@ -187,7 +187,7 @@ class TestExchangeProvenanceAR3(unittest.TestCase):
 
     def test_pre_ar3_db_migrates_without_error(self):
         # NEGATIVE (migration/back-compat): a DB created by a build that
-        # predates AR-3 -- findings table with no exchange_id/run_id columns,
+        # predates exchange provenance -- findings table with no exchange_id/run_id columns,
         # no finding_observations table at all -- must migrate cleanly the
         # next time it is opened, with no destructive rewrite of existing
         # rows (they simply default to '').
@@ -573,7 +573,7 @@ class TestConnectConcurrentMigrationIsIdempotent(unittest.TestCase):
 
 
 class EvidenceBlobStoreTests(unittest.TestCase):
-    """FR-2 (F03): the content-addressed blob store P0-6 resolvability now depends
+    """The content-addressed blob store ledger resolvability depends
     on. Callers (run_context._artifact) are responsible for redacting bytes before
     calling put_evidence_blob -- this store only proves the put/get/verify contract:
     round-trip by hash, and honest False for a hash that was never stored or whose
@@ -630,7 +630,7 @@ class EvidenceBlobStoreTests(unittest.TestCase):
 
 
 class EvidenceRetentionPolicyTests(unittest.TestCase):
-    """P3-1 (partial): retention/expiry for evidence_blobs, config-gated OFF by
+    """Retention/expiry for evidence_blobs, config-gated OFF by
     default. Purging is safe -- evidence_blob_resolves() already reports a
     deleted blob as unresolved -- but must never fire when retention is
     disabled (the shipped default), so both a positive purge and a negative
@@ -706,7 +706,7 @@ class EvidenceRetentionPolicyTests(unittest.TestCase):
 
 
 class WipeEngagementTests(unittest.TestCase):
-    """P3-1 (partial): the explicit "wipe engagement" action -- host-scoped
+    """The explicit "wipe engagement" action -- host-scoped
     deletion of a host's persisted evidence. The load-bearing property under
     test is the evidence_blobs guard: evidence_blobs is content-addressed
     (sha256(bytes) is the primary key), so identical bytes referenced by two
@@ -803,7 +803,7 @@ class WipeEngagementTests(unittest.TestCase):
             conn.close()
 
     def test_wipe_cascades_into_validation_runs_and_spares_other_hosts(self):
-        # P3-1 orphan cascade (defect-injection): wiping a host must ALSO
+        # Orphan cascade (defect-injection): wiping a host must ALSO
         # remove the validation_runs rows hanging off that host's test_plans.
         # validation_runs has no host column, no ON DELETE CASCADE, and
         # _connect() leaves PRAGMA foreign_keys off, so without the explicit

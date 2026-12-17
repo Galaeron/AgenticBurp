@@ -38,7 +38,8 @@ HARNESS = Path(__file__).resolve().parent
 REPO = HARNESS.parent
 FACADES = {
     "run_context": ("_rc", ("run_context_sessions", "run_context_requests", "run_context_destination")),
-    "ollama_client": ("_oc", ("ollama_client_errors", "ollama_client_context", "ollama_client_wire")),
+    "ollama_client": ("_oc", ("ollama_client_errors", "ollama_client_context", "ollama_client_wire",
+                                       "ollama_client_window_guard")),
     "browser_driver": ("_bd", ("browser_driver_router", "browser_driver_uploads")),
 }
 # What the test suite patched on each facade when the split landed; the live scan must
@@ -139,7 +140,7 @@ _PATCHED_CACHE: dict[str, set[str]] = {}
 def patched_names(facade: str) -> set[str]:
     if facade not in _PATCHED_CACHE:
         names = set()
-        roots = [HARNESS, REPO / "testing", REPO / "evaluation_integrity"]
+        roots = [HARNESS, REPO / "testing", REPO / "evaluation_integrity", REPO / "evaluation"]
         for path in sorted(p for root in roots if root.is_dir() for p in root.rglob("test_*.py")
                            if "__pycache__" not in p.parts):
             text = path.read_text(encoding="utf-8-sig", errors="ignore")
@@ -351,7 +352,7 @@ class FacadeShapeTests(unittest.TestCase):
         siblings = {s for _a, sibs in FACADES.values() for s in sibs}
         skip = siblings | set(FACADES)
         offenders = []
-        roots = [HARNESS, REPO / "testing", REPO / "evaluation_integrity"]
+        roots = [HARNESS, REPO / "testing", REPO / "evaluation_integrity", REPO / "evaluation"]
         for path in sorted(p for root in roots if root.is_dir() for p in root.rglob("*.py")):
             if "__pycache__" in path.parts or path.name.startswith("test_") or path.stem in skip:
                 continue
@@ -577,16 +578,19 @@ class BrowserRouterReachTests(unittest.TestCase):
 
 
 class OllamaFacadeReachTests(unittest.TestCase):
-    """The moved ollama code reads no patched name; the patched names that moved are read by
-    OllamaClient (still in ollama_client.py) through the facade's own namespace, so a patch on
-    the facade replaces exactly the object that code reads."""
+    """The patched names that moved are read by OllamaClient (still in ollama_client.py) through
+    the facade's own namespace, or by a sibling as `_oc.<name>` (the window-guard mixin OllamaClient
+    inherits), so a patch on the facade replaces exactly the object that code reads."""
 
     def test_moved_patched_names_are_read_by_facade_code_through_its_namespace(self):
-        moved = {n for sib in FACADES["ollama_client"][1] for n in top_level_definitions(_source(sib))}
+        siblings = FACADES["ollama_client"][1]
+        moved = {n for sib in siblings for n in top_level_definitions(_source(sib))}
         names = patched_names("ollama_client") & moved
         self.assertTrue(names)
         readers = {ins.argval for code in _code_objects(ollama_client) for ins in dis.get_instructions(code)
                    if ins.opname in ("LOAD_GLOBAL", "LOAD_NAME")}
+        readers |= {n.attr for sib in siblings for n in ast.walk(ast.parse(_source(sib)))
+                    if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "_oc"}
         for name in sorted(names):
             with self.subTest(name=name):
                 self.assertIn(name, readers, "no facade code reads it; its patch reaches nothing")

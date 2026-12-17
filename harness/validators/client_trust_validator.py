@@ -51,8 +51,10 @@ import httpx
 
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
+from .routing import LabelRule
 from .base import Validator, ValidationResult
+from .readiness import Refusal, needs_writes
 from .injection_targets import replay_headers
 
 # Fields whose value the SERVER should own; a client-supplied one is the bug.
@@ -410,6 +412,31 @@ def _discounts(obj) -> dict:
             and isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0}
 
 
+def response_doc(text):
+    """The object a write's JSON response is about (the leg's echo), or None."""
+    return _unwrap(_json(text))
+
+
+def negative_amount(doc) -> str | None:
+    """Strong evidence that a quantity tamper took hold: the server computed a
+    negative amount (total, price, ...) in `doc`. Pure; item 12 (the Burp plane's
+    workflow_replay_compare judge) shares it with the leg."""
+    neg = {p: v for p, v in _money(doc).items() if v < 0}
+    if not neg:
+        return None
+    p, v = next(iter(neg.items()))
+    return f"the server computed a negative amount ({p}={v})"
+
+
+def echoed(echo, path: tuple, key: str, value) -> str | None:
+    """Weak evidence: the write's own response echoed the tampered value (no
+    independent read showed it stored). Pure; shared with the Burp plane's judge."""
+    found, got = _leaf(echo, path)
+    if found and _same(got, value):
+        return f"the response echoed {key}={got!r}, but no independent read showed it stored"
+    return None
+
+
 def _created_id(obj) -> str:
     if isinstance(obj, dict):
         for k, v in obj.items():
@@ -473,6 +500,25 @@ class _Obs:
 
 class ClientTrustValidator(Validator):
     name = "client_trust"
+
+    @classmethod
+    def readiness(cls, q):
+        # WG-2 item 5: the tamper is a write and a granted plan/membership may
+        # have no undo, so the drive needs explicit mutating permission too.
+        if q.method not in {"POST", "PUT", "PATCH"}:
+            return Refusal("unsupported", "unsupported_method",
+                           "client-trust tampers a captured POST/PUT/PATCH write")
+        if not has_trust_shape(q.exchange):
+            return Refusal("unsupported", "no_trust_field",
+                           "the captured body has no server-owned field to tamper")
+        refusal = needs_writes(q, "client-trust tampers require explicit mutating replay permission")
+        if refusal is not None:
+            return refusal
+        q.mechanism = "client_trust.tamper"
+        return None
+    # Engagement-path labels this leg confirms (validators/routing.py).
+    engagement_labels = LabelRule(phrases=("client_trust", "business", "client-side", "price",
+                                           "excessive trust", "logic_flaw"))
     finding_classes = {
         "business_logic", "business logic", "business logic vulnerability",
         "client_side_controls", "client-side controls", "excessive trust",
@@ -493,7 +539,7 @@ class ClientTrustValidator(Validator):
         return has_trust_shape(exchange)
 
     async def _send(self, client, method, url, headers, body):
-        await global_throttle.acquire()
+        await global_throttle.acquire(self.run_context)
         return await client.request(method, url, headers=headers or None, content=body or None)
 
     def _headers(self, exchange) -> dict:
@@ -504,7 +550,7 @@ class ClientTrustValidator(Validator):
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
             return self._skip(f"host {host!r} out of scope")
-        if not get_default_gate().config.allow_mutating_replay:
+        if not self.run_context.gate.config.allow_mutating_replay:
             return self._skip("client-trust tamper is a mutating write; needs validators.allow_mutating_replay")
         fields, kind = _parse(exchange.request_body or "")
         if _value_field(fields) is not None:
@@ -530,7 +576,7 @@ class ClientTrustValidator(Validator):
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
             return self._skip(f"host {host!r} out of scope")
-        if not get_default_gate().config.allow_mutating_replay:
+        if not self.run_context.gate.config.allow_mutating_replay:
             return self._skip("client-trust tamper is a mutating write; needs validators.allow_mutating_replay")
 
         fields, kind = _parse(exchange.request_body or "")
@@ -553,7 +599,7 @@ class ClientTrustValidator(Validator):
         refresh_failures: list[str] = []
         refused, errors = "", []
         try:
-            async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=True, verify=False) as client:
                 tampered = dict(fields)
                 tampered[vkey] = str(sentinel)
@@ -566,7 +612,7 @@ class ClientTrustValidator(Validator):
                                         self._headers(exchange), _encode(tampered, kind))
                 if resp.status_code >= 400 and refresh_failures:
                     return ValidationResult(
-                        self.name, "inconclusive", "business_logic", confidence=0.0, confirmed=False,
+                        self.name, "inconclusive", "business_logic", confidence=0.0,
                         summary=f"Client-trust check incomplete: the in-session CSRF token could not be "
                                 f"refreshed ({'; '.join(refresh_failures[:3])}), so the rejected write "
                                 f"(HTTP {resp.status_code}) may be the stale token; not a negative result",
@@ -575,7 +621,7 @@ class ClientTrustValidator(Validator):
                                  f"never answered.")
                 if resp.status_code >= 400:
                     return ValidationResult(
-                        self.name, "not_confirmed", "business_logic", confidence=0.0, confirmed=False,
+                        self.name, "not_confirmed", "business_logic", confidence=0.0,
                         summary=f"Tampered {vkey} write rejected (HTTP {resp.status_code}).",
                         evidence=f"POST {exchange.url} with {vkey}={sentinel} → {resp.status_code}.")
 
@@ -597,7 +643,7 @@ class ClientTrustValidator(Validator):
                         continue
         except SafetyGateBlocked as e:
             return ValidationResult(
-                self.name, "blocked", "business_logic", confidence=0.0, confirmed=False,
+                self.name, "blocked", "business_logic", confidence=0.0,
                 summary=f"Client-trust check incomplete: the tampered write was refused by the "
                         f"safety gate ({e.decision.reason}); not a negative result",
                 evidence=f"No tampered {vkey} write reached {exchange.url}.")
@@ -607,7 +653,7 @@ class ClientTrustValidator(Validator):
         for body in pages:
             if wanted[0] in body:  # the $DDD.CC rendering of the sentinel
                 return ValidationResult(
-                    self.name, "confirmed", "business_logic", confidence=0.9, confirmed=True,
+                    self.name, "confirmed", "business_logic", confidence=0.9,
                     summary=(f"Excessive trust in client-side controls confirmed: the server accepted a "
                              f"client-supplied {vkey} and reflected it back on an independent read."),
                     evidence=(f"The captured request set {vkey}={original}; replaying it with "
@@ -618,14 +664,14 @@ class ClientTrustValidator(Validator):
         if refused or errors:
             why = "; ".join(([f"refused by the safety gate ({refused})"] if refused else []) + errors[:3])
             return ValidationResult(
-                self.name, "inconclusive", "business_logic", confidence=0.0, confirmed=False,
+                self.name, "inconclusive", "business_logic", confidence=0.0,
                 summary=f"Client-trust check incomplete: {len(targets) - answered} of {len(targets)} "
                         f"read-back(s) got no response ({why}); not a negative result",
                 evidence=f"The write with {vkey}={sentinel} was accepted (HTTP {resp.status_code}); "
                          f"{answered} answered read-back(s) did not show ${wanted[0]}, but a page "
                          f"that never answered cannot show it.")
         return ValidationResult(
-            self.name, "not_confirmed", "business_logic", confidence=0.0, confirmed=False,
+            self.name, "not_confirmed", "business_logic", confidence=0.0,
             summary=f"Server did not reflect the tampered {vkey}; it appears to own the value.",
             evidence=f"Set {vkey}={sentinel} but ${wanted[0]} was not shown on re-read -- the server "
                      f"likely re-derives its own authoritative amount.")
@@ -684,7 +730,7 @@ class ClientTrustValidator(Validator):
                 errors.append(obs.error)
                 return
             obs.resp, obs.status = resp, resp.status_code
-            obs.echo = _unwrap(_json(resp.text))
+            obs.echo = response_doc(resp.text)
             obs.claims = _claims_in([resp.text or ""] + [v for k, v in resp.headers.multi_items()
                                                          if k.lower() in ("set-cookie", "authorization")])
             if not obs.ok:
@@ -709,7 +755,7 @@ class ClientTrustValidator(Validator):
             return _authority_state(obj) if isinstance(obj, dict) else None
 
         try:
-            async with GatedAsyncClient(get_default_gate(), self.name, timeout=self.timeout,
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=True, verify=False) as client:
                 await write(client, dict(fields), ctl)
                 # A usable baseline: a payment control the server refuses (the legitimate
@@ -811,12 +857,9 @@ class ClientTrustValidator(Validator):
                     strong.append(f"the read-back shows a changed standing ({'; '.join(el[:3])})")
         # A changed total: a negative amount after a quantity tamper.
         if cand.family == "quantity":
-            for src in (t.obj, t.echo):
-                neg = {p: v for p, v in _money(src).items() if v < 0}
-                if neg:
-                    p, v = next(iter(neg.items()))
-                    strong.append(f"the server computed a negative amount ({p}={v})")
-                    break
+            neg = negative_amount(t.obj) or negative_amount(t.echo)
+            if neg:
+                strong.append(neg)
         # A discount for a code that does not exist, or a total below the control's.
         if cand.family == "coupon":
             disc = _discounts(t.obj) or _discounts(t.echo)
@@ -829,9 +872,9 @@ class ClientTrustValidator(Validator):
                 strong.append(f"the total fell below the control's ({lower[0]}: "
                               f"{m_c[lower[0]]} -> {m_t[lower[0]]})")
         if not strong and not weak and cand.family != "payment" and t.echo is not None:
-            found, echoed = _leaf(t.echo, cand.path)
-            if found and _same(echoed, value):
-                weak.append(f"the response echoed {key}={echoed!r}, but no independent read showed it stored")
+            echo = echoed(t.echo, cand.path, key, value)
+            if echo:
+                weak.append(echo)
         return list(dict.fromkeys(strong)), list(dict.fromkeys(weak))
 
     def _state_verdict(self, exchange, cand, label, ctl, tries, leftovers, restored, errors,
@@ -868,7 +911,7 @@ class ClientTrustValidator(Validator):
 
         def result(status, summary, confidence=0.0, extra="", attack=None):
             return ValidationResult(
-                self.name, status, fc, confidence=confidence, confirmed=status == "confirmed",
+                self.name, status, fc, confidence=confidence,
                 summary=summary + cleanup, evidence=evidence + (" " + extra if extra else "")
             ).with_artifacts(attack=attack.resp if attack is not None else None, **artifacts)
 
@@ -956,7 +999,7 @@ class ClientTrustValidator(Validator):
 
         try:
             found = await fetch_source_form(client, [exchange.url], self._headers(exchange), select,
-                                            failures=failures)
+                                            failures=failures, run=self.run_context)
             if found is not None:
                 tok = next((fld.value for fld in found.form.fields
                             if _CSRF_KEYS.search(fld.name or "") and fld.value), None)
@@ -965,6 +1008,6 @@ class ClientTrustValidator(Validator):
                     return out
         except SafetyGateBlocked as e:
             failures.append(f"GET {exchange.url}: refused ({e.decision.reason})")
-        except Exception as e:
+        except Exception as e:  # boundary: error recorded in failures
             failures.append(f"GET {exchange.url}: {e.__class__.__name__}")
         return fields

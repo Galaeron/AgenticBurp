@@ -1,6 +1,6 @@
 """Explicit SQLite snapshot maintenance. No implicit paths or destructive commands.
 
-OPS-5: `close-engagement` exports, then removes, one engagement's store and its
+`close-engagement` exports, then removes, one engagement's store and its
 attributed rows in the legacy store; `retention` lists (and with --apply closes)
 engagement stores past store.engagement_retention_days. Both are explicit
 commands; nothing here runs on its own.
@@ -81,7 +81,7 @@ def inspect_database(conn: sqlite3.Connection) -> dict:
                         raise ValueError("Malformed evidence reference")
                     references.add(digest)
     if "exchange_observations" in tables:
-        # I02-C: an observation's sanitized-capture blob is a registered reference too.
+        # An observation's sanitized-capture blob is a registered reference too.
         for (digest,) in conn.execute(
                 "SELECT evidence_sha256 FROM exchange_observations WHERE evidence_sha256 != ''"):
             if not isinstance(digest, str) or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
@@ -144,9 +144,9 @@ def snapshot(source: Path, destination: Path, *, expected_sha256: str | None = N
         temporary.unlink(missing_ok=True)
 
 
-_CONTEXT_OWNED_TABLES = ("findings", "ledger_events", "scoped_engagement_state", "knowledge_notes",
-                         "work_items", "exchange_observations", "observation_attributions")
-# ARC-13: ledger_chain has no engagement_id; a context owns the chain rows of its events.
+_CONTEXT_OWNED_TABLES = ("findings", "ledger_events", "scoped_engagement_state", "engagement_parts",
+                         "knowledge_notes", "exchange_observations", "observation_attributions")
+# ledger_chain has no engagement_id; a context owns the chain rows of its events.
 _LEDGER_CHAIN = "ledger_chain"
 _CONTEXT_CHAIN_ROWS = "event_id IN (SELECT event_id FROM ledger_events WHERE engagement_id=?)"
 _SQLITE_SIDECARS = ("-wal", "-shm", "-journal")
@@ -192,7 +192,7 @@ def _delete_context(conn: sqlite3.Connection, engagement_id: str, inventory: dic
                     candidate: set, surviving: set) -> dict:
     counts = {}
     if _LEDGER_CHAIN in inventory["tables"]:
-        # ARC-13: an event's chain row goes with it (first: the subquery needs the events).
+        # An event's chain row goes with it (first: the subquery needs the events).
         counts[_LEDGER_CHAIN] = conn.execute(
             f"DELETE FROM {_LEDGER_CHAIN} WHERE {_CONTEXT_CHAIN_ROWS}", (engagement_id,)).rowcount
     for name in _CONTEXT_OWNED_TABLES:
@@ -238,7 +238,7 @@ def wipe_context(source: Path, engagement_id: str) -> dict:
 
 
 def context_row_count(source: Path, engagement_id: str) -> int:
-    """OPS-5: rows one database explicitly attributes to `engagement_id` (0 when
+    """Rows one database explicitly attributes to `engagement_id` (0 when
     the file is missing or has no ownership columns). Read-only."""
     engagement_id = _validated_context(engagement_id)
     source = Path(source)
@@ -308,7 +308,7 @@ def _extract_context(conn: sqlite3.Connection, engagement_id: str, inventory: di
         try:
             tables = [name for name in _CONTEXT_OWNED_TABLES if "engagement_id" in columns.get(name, set())]
             if _LEDGER_CHAIN in inventory["tables"]:
-                tables.append(_LEDGER_CHAIN)   # so the export's ledger still verifies (ARC-13)
+                tables.append(_LEDGER_CHAIN)   # so the export's ledger still verifies
             if "evidence_blobs" in inventory["tables"]:
                 tables.append("evidence_blobs")
             for name in tables:
@@ -339,7 +339,7 @@ def _extract_context(conn: sqlite3.Connection, engagement_id: str, inventory: di
 
 
 def close_context(source: Path, engagement_id: str, destination: Path) -> dict:
-    """OPS-5: export, then delete, the rows one database explicitly attributes to
+    """Export, then delete, the rows one database explicitly attributes to
     `engagement_id` (the wipe_context subset). Both run under one write lock, so
     the export at `destination` (a new file) holds exactly what was deleted."""
     engagement_id = _validated_context(engagement_id)
@@ -411,7 +411,7 @@ def _set_store_aside(store_dir: Path, closing: Path):
 
 def close_engagement_store(engagement_id: str, *, store_dir: Path | None, legacy_db: Path | None,
                            export_dir: Path) -> dict:
-    """OPS-5: export, then remove, one engagement's data.
+    """Export, then remove, one engagement's data.
 
     `store_dir` is the engagement's own store directory (or None); `legacy_db` a
     shared database whose rows attributed to the engagement are closed with

@@ -150,7 +150,7 @@ class SubdomainTakeoverValidator(Validator):
             if not candidates:
                 return ValidationResult(
                     validator=self.get_name(), status="skipped",
-                    finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                    finding_class=finding.vulnerability_class, confidence=0.0,
                     summary="No hostname in this exchange (its own URL, or referenced links) matches "
                             "any of this validator's watched third-party-service suffixes",
                     evidence="", raw_output="[]",
@@ -186,16 +186,15 @@ class SubdomainTakeoverValidator(Validator):
                 status="confirmed" if vulnerable else "not_confirmed",
                 finding_class=finding.vulnerability_class,
                 confidence=0.9 if vulnerable else 0.2,
-                confirmed=vulnerable,
                 summary=" ".join(summary_parts),
                 evidence=self._build_evidence(tests),
                 raw_output=self._build_raw_output(tests),
             )
-        except Exception as e:
+        except Exception as e:  # boundary: error outcome recorded
             log.error(f"Subdomain takeover validation error: {e}")
             return ValidationResult(
                 validator=self.get_name(), status="error",
-                finding_class=finding.vulnerability_class, confidence=0.0, confirmed=False,
+                finding_class=finding.vulnerability_class, confidence=0.0,
                 summary=f"Subdomain takeover validation failed: {e}", evidence="", raw_output=str(e),
             )
 
@@ -224,25 +223,17 @@ class SubdomainTakeoverValidator(Validator):
         url = self._fingerprint_url(host)
         outcome = None
         try:
-            if self.run_context is not None:
-                from types import SimpleNamespace
-                from harness.run_context import TypedRequest
-                outcome = await self.run_context.executor().execute(
-                    TypedRequest("GET", url, headers={"User-Agent": self.user_agent}),
-                    capability=self.get_name(), max_redirects=self.max_redirects)
-                if not outcome.ok:
-                    raise httpx.TransportError(outcome.error or outcome.outcome)
-                response = SimpleNamespace(status_code=outcome.status,
-                                           text=outcome.body, headers=outcome.headers)
-            else:
-                async with httpx.AsyncClient(
-                    timeout=self.timeout, follow_redirects=True,
-                    max_redirects=self.max_redirects,
-                ) as client:
-                    from harness import global_throttle
-                    await global_throttle.acquire()
-                    response = await client.get(url, headers={"User-Agent": self.user_agent})
-        except Exception as e:
+            # Refactor item 4: only through the run (Validator's no-run guard).
+            from types import SimpleNamespace
+            from harness.run_context import TypedRequest
+            outcome = await self.run_context.executor().execute(
+                TypedRequest("GET", url, headers={"User-Agent": self.user_agent}),
+                capability=self.get_name(), max_redirects=self.max_redirects)
+            if not outcome.ok:
+                raise httpx.TransportError(outcome.error or outcome.outcome)
+            response = SimpleNamespace(status_code=outcome.status,
+                                       text=outcome.body, headers=outcome.headers)
+        except Exception as e:  # boundary: logged at debug
             log.debug(f"Fingerprint fetch failed for {host}: {e}")
             return TakeoverTestResult(
                 f"Fingerprint: {host}", True, "low",

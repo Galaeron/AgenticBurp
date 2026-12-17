@@ -21,7 +21,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from harness import final_pass as final_pass_mod
+from harness import run_queue as final_pass_mod
 from harness.test_coverage_replay_dedupe import _seeded
 from harness.test_engagement_transport_callers import _ROLES, _EngagementCallerBase, _config
 from harness.validators.base import ValidationResult
@@ -46,12 +46,14 @@ class FinalPassDriveCallerTests(_EngagementCallerBase, unittest.TestCase):
         clock = _Clock()
         calls: list[dict] = []
         phase = {"name": "before"}
-        real_final = final_pass_mod.run_final_pass
+        real_drain = final_pass_mod.drain_job
 
-        async def final(*args, **kwargs):
+        async def final(queue, job, **kwargs):
+            if not isinstance(job, final_pass_mod.FinalPass):
+                return await real_drain(queue, job, **kwargs)
             phase["name"] = "final_pass"
             try:
-                return await real_final(*args, **kwargs)
+                return await real_drain(queue, job, **kwargs)
             finally:
                 phase["name"] = "after"
 
@@ -77,7 +79,7 @@ class FinalPassDriveCallerTests(_EngagementCallerBase, unittest.TestCase):
         fake_time = SimpleNamespace(monotonic=clock, time=time.time)
         patches = [patch("harness.engagement_builder.build_engagement", side_effect=_seeded(captures)),
                    patch("harness.worklist_investigator.investigate_worklist", worklist),
-                   patch("harness.final_pass.run_final_pass", final),
+                   patch("harness.run_queue.drain_job", final),
                    chain_patch("time", fake_time),
                    patch("harness.coverage_tracker.time", fake_time),
                    patch("harness.validators.cross_identity_validator.CrossIdentityValidator.validate",

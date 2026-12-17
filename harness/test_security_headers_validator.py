@@ -176,8 +176,7 @@ class PassiveLegCallerTest(unittest.TestCase):
             raise httpx.ConnectError("offline fixture", request=request)
 
         with patch("harness.engagement_builder.build_engagement", side_effect=state_fn), \
-                patch("httpx.AsyncClient.send", new=_send), \
-                patch("httpx.AsyncClient.get", new_callable=AsyncMock, side_effect=smoke._responder(False)):
+                patch("httpx.AsyncClient.send", new=_send):
             result = asyncio.run(orch.investigate_engagement(
                 smoke.BASE_URL, smoke.ROLES, max_nodes=0, step_budget=1, max_chain_rounds=0))
         rows = [r for r in result["coverage"]["phase_ledger"]["cells"] if r["check"] == check_id]

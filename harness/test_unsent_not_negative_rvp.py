@@ -42,6 +42,10 @@ from harness.validators.rate_limit_validator import RateLimitValidator
 from harness.validators.reset_token_validator import ResetTokenValidator
 from harness.validators.toctou_validator import ToctouValidator
 from harness.validators.verb_tamper_validator import VerbTamperValidator
+from harness.testing_fixtures.fake_run import enclosed_case
+
+# Refactor item 4: an active leg sends only through a run; each test runs in one.
+_RunCase = enclosed_case(['shop.invalid'])
 
 _HOSTS = ["shop.invalid"]
 
@@ -65,7 +69,6 @@ class _RvpBase(_RvlBase, unittest.TestCase):
         orch = super()._orch(hosts)
         # The burst legs (rate_limit, toctou) need a burst ceiling above the safe default of 1.
         orch.config["validators"]["max_burst_size"] = self.BURST
-        safety_gate.get_default_gate().config.max_burst_size = self.BURST
         return orch
 
     def _run_in(self, key, validator, finding, exchange, fake, *, max_requests=500, mutating=True):
@@ -211,7 +214,7 @@ class ClientTrustUnsentTests(_RvpBase):
 
 
 # -------------------------------------------------------------- P8 source_form
-class SourceFormFailuresTests(unittest.TestCase):
+class SourceFormFailuresTests(_RunCase, unittest.TestCase):
     """P8: fetch_source_form names the candidate pages that got no response."""
 
     def setUp(self):
@@ -359,20 +362,25 @@ class DeserializationOobUnsentTests(_RvpBase):
         self._assert_not_negative(self._run(fake, collab), "inconclusive")
 
     def _direct(self, fake, collab):
-        """Outside a run (a direct validate() caller): the transport's exception
-        class reaches the validator. Inside a run the gated client re-raises
-        every transport error as ConnectError (safety_gate keeps only the
-        message), so the in-run tests below cannot tell a timed-out beacon
-        from one that never connected."""
-        self._orch()
-        v = DeserializationOobValidator(allowed_hosts=_HOSTS, timeout=0.05, collaborator=collab)
-        with patch.object(httpx.AsyncClient, "request", fake):
-            return [asyncio.run(v.validate(_finding("deserialization"), self._ex()))]
+        """Inside a run (refactor item 4: no leg sends outside one) the transport's
+        exception class still reaches the validator (safety_gate._transport_error),
+        so a timed-out beacon is told from one that never connected."""
+        return self._run(fake, collab)
 
     def test_a_delivered_beacon_whose_response_timed_out_still_confirms(self):
         collab = _Collaborator()
         fake = _unpickling_target(collab, [], fail=lambda i, u: httpx.ReadTimeout)
         self._assert_confirmed(self._direct(fake, collab))
+
+    def test_control_a_run_that_reports_every_error_as_connect_error_loses_it(self):
+        # Defect injection: the run's client re-raising every transport error as
+        # ConnectError (as before A4) treats the delivered beacon as never sent.
+        collab = _Collaborator()
+        fake = _unpickling_target(collab, [], fail=lambda i, u: httpx.ReadTimeout)
+        with patch.object(safety_gate, "_transport_error",
+                          lambda outcome, request: httpx.ConnectError("x", request=request)):
+            reports = self._direct(fake, collab)
+        self.assertFalse(any(r.confirmed for r in reports), _verdicts(reports))
 
     def test_a_timed_out_beacon_without_callback_is_inconclusive(self):
         collab = _Collaborator()
