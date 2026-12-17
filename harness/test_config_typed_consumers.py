@@ -297,5 +297,48 @@ class RunAndReportConsumerTests(unittest.TestCase):
         self.assertEqual(app_map.report_section("h", config=build_config().typed), "")
 
 
+class OwnershipAndExperimentConsumerTests(unittest.TestCase):
+    """The authz ownership loader and the experiment cycle's reads of a run's
+    config parse the section strictly; each dict read used to default silently."""
+
+    def test_ownership_loader_fails_on_a_misspelt_or_wrong_typed_section(self):
+        from harness import ownership_declarations as od
+        identities = [{"name": "alice"}]
+        # Negative control: the dict read missed the typo (no owners declared).
+        self.assertEqual({"owner": {"app.test": []}}.get("owners", {}), {})
+        for authz in ({"owner": {"app.test": []}}, {"owners": ["app.test"]},
+                      {"owners": {"app.test": "alice"}}):
+            with self.subTest(authz=authz), self.assertRaises(ConfigError):
+                od.load_ownership({"authz": authz}, "https://app.test", identities)
+        entry = {"path": "/notes/{id}", "owner": "alice"}
+        for config in ({"authz": {"owners": {"app.test": [entry]}}},
+                       build_config({"authz": {"owners": {"app.test": [entry]}}}).typed):
+            with self.subTest(form=type(config).__name__):
+                ledger = od.load_ownership(config, "https://app.test", identities)
+                self.assertTrue(ledger._patterns)
+        # A run's snapshot carries derived keys: only its authz section is parsed.
+        self.assertIsNone(od.configured_owners({"transport_tls_provenance": {}}))
+
+    def test_experiment_reads_of_the_run_config_are_strict(self):
+        from types import SimpleNamespace
+        from harness import experiment
+        binding = {"mechanism": experiment.BROWSER_HASH, "hypothesis_id": "h1"}
+        run = SimpleNamespace(config={"engagement": {"browser_bindings": [binding]},
+                                      "transport_tls_provenance": {}})
+        self.assertEqual(experiment._browser_bindings(run), [binding])
+        self.assertEqual(experiment._browser_bindings(SimpleNamespace(config=None)), [])
+        for config in ({"engagement": {"browser_binding": [binding]}},
+                       {"engagement": {"browser_bindings": binding}},
+                       {"authz": {"owner": {}}}):
+            run = SimpleNamespace(config=config)
+            with self.subTest(config=config), self.assertRaises(ConfigError):
+                experiment._browser_bindings(run)
+                experiment._run_section(run, "authz")
+        # Caller level: translating a browser hypothesis reads the bindings first.
+        with self.assertRaises(ConfigError):
+            experiment.translate_browser("h1", SimpleNamespace(chaining_hypotheses=[]),
+                                         SimpleNamespace(config={"engagement": {"browser_binding": []}}))
+
+
 if __name__ == "__main__":
     unittest.main()

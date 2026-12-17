@@ -464,8 +464,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         if engagement_owners is None and origin in cached:
             ledger = cached[origin]
         else:
-            authz = self.config.get("authz", {}) or {}
-            configured = isinstance(authz, dict) and "owners" in authz
+            configured = self.settings.authz.owners is not None
             if not configured and not engagement_owners and self_observed is None \
                     and not getattr(self, "_managed_ownership", False):
                 return self.validator_registry.ownership  # preserve explicitly injected ledgers
@@ -473,7 +472,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
                 urlsplit(url).hostname or "", lease=identity_headers.lease_of(run_context))
             if run_context is not None:
                 identities += [{"name": session.principal_id} for session in run_context.sessions.identities()]
-            ledger = load_ownership(self.config, url, identities, engagement_owners=engagement_owners)
+            ledger = load_ownership(self.settings, url, identities, engagement_owners=engagement_owners)
             if run_context is not None:
                 cached[origin] = ledger
                 run_context._declared_ownership = cached
