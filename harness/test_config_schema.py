@@ -1,4 +1,4 @@
-"""W-20: config schema validation + reproducibility fingerprint."""
+"""Config schema validation + reproducibility fingerprint."""
 import unittest
 from pathlib import Path
 
@@ -90,7 +90,7 @@ class FingerprintTests(unittest.TestCase):
 
 
 class ParseValidatorsFlagsTests(unittest.TestCase):
-    """R01: this is the seam SafetyGateConfig.from_dict now routes through
+    """This is the seam SafetyGateConfig.from_dict now routes through
     instead of Python's naive bool(value)."""
 
     def test_quoted_false_string_coerces_to_false(self):
@@ -111,7 +111,7 @@ class ParseValidatorsFlagsTests(unittest.TestCase):
 
 
 class SafeDefaultGuardTests(unittest.TestCase):
-    """P0-4: CI guard against the COMMITTED harness/config.yaml drifting to an
+    """CI guard against the COMMITTED harness/config.yaml drifting to an
     unsafe default. Unlike validate_config above (type/coherence checks, not
     opinionated about which side of a boolean is "safe"), this asserts the
     actual safe-side value for each flag that sends live traffic or widens

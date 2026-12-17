@@ -1,4 +1,4 @@
-"""ARC-3: the outbound rate binds the TARGET, and a default run has a finite ceiling.
+"""The outbound rate binds the TARGET, and a default run has a finite ceiling.
 
 Real sockets: an owned loopback HTTP server records the arrival time of every
 request it receives. Two concurrent jobs (separate RunContexts, as two investigate
@@ -271,7 +271,7 @@ class DefaultRunCeilingRouteTests(unittest.TestCase):
                           for c in throttle["changes"]], [("settings", 40.0, 0.0)])
 
     def test_negative_control_without_a_ceiling_the_run_is_unbounded(self):
-        # An omitted key takes config.yaml's value (item 10); None states "no ceiling".
+        # An omitted key takes config.yaml's value; None states "no ceiling".
         runs = {**self.shipped_runs, "max_requests": None}
         result, manifest = self._run(runs, change_throttle=False)
         self.assertEqual(result["outcomes"], ["ok", "ok"])

@@ -1,6 +1,6 @@
-"""Code review 02, batch RV-E (I10): false confirmations in the API-security
+"""Code review 02, batch RV-E: false confirmations in the API-security
 (mass assignment), stored-XSS and auth-sequence (session fixation) validators,
-and the post-confirmation relabel in attribution.py (R18, R19, R20, R33).
+and the post-confirmation relabel in attribution.py.
 
 Each test drives the production caller -- ``Orchestrator._validate_findings`` or
 ``Orchestrator.analyze`` -- the way the reviewer's ``boundary_checks.py`` and
@@ -107,7 +107,7 @@ def _json_exchange(url, method, body):
 
 # ------------------------------------------------------- R18 mass assignment
 class MassAssignmentCallerTests(_CallerBase):
-    """R18: an echo of the probe field is not mass assignment. Confirmation
+    """An echo of the probe field is not mass assignment. Confirmation
     needs an accepted write and an independent read-back of persisted state."""
 
     def _run(self, exchange, fake_request=None, hosts=("shop.invalid",)):
@@ -213,7 +213,7 @@ def _note_server(state, render):
 
 
 class StoredXssCallerTests(_CallerBase):
-    """R19: an unescaped string in HTML is a candidate. Only the payload's own
+    """An unescaped string in HTML is a candidate. Only the payload's own
     nonce, observed executing in a browser, confirms stored XSS."""
 
     def _run(self, driver, render, url="http://shop.invalid/note"):
@@ -337,7 +337,7 @@ class StoredXssRealBrowserTests(_CallerBase):
 
 # --------------------------------------------------------- R20 session fixation
 class SessionFixationCallerTests(_CallerBase):
-    """R20: an unrotated pre-login cookie is not fixation by itself. The login
+    """An unrotated pre-login cookie is not fixation by itself. The login
     must succeed and the fixed identifier must then be used authenticated."""
 
     def _login_exchange(self, url="http://shop.invalid/login", body="username=alice&password=incorrect"):
@@ -375,11 +375,11 @@ class SessionFixationCallerTests(_CallerBase):
         reports, sent = self._reviewer(rotated=True)
         self.assertEqual(sent, ["GET", "POST"])
         self.assertEqual([v.status for v in reports], ["not_confirmed"], _verdicts(reports))
-        # EFF-1: a pre-login id replaced by a successful login is a held control.
+        # A pre-login id replaced by a successful login is a held control.
         self.assertEqual(reports[0].control_outcome, "control_held")
 
     def test_control_no_pre_login_cookie_is_not_a_held_rotation(self):
-        # EFF-1: with no pre-login cookie nothing was rotated, so the negative
+        # With no pre-login cookie nothing was rotated, so the negative
         # carries no held control and cannot refute.
         async def fake_request(client, method, url, **kwargs):
             headers = {} if method == "GET" else {"Set-Cookie": "session=authenticated-new; Path=/"}
@@ -519,7 +519,7 @@ class _ExecutedSqlmapLeg(Validator):
 
 
 class RelabelCallerTests(_CallerBase):
-    """R33: the class a confirmation proved comes from the leg that executed
+    """The class a confirmation proved comes from the leg that executed
     (confirmed_by_leg), never from an unexecuted validation hint."""
 
     def _relabelled(self, confirmed=True, hints=None):

@@ -24,7 +24,7 @@ def test_prompt_injection_is_data():
 
 
 def test_untrusted_block_is_nonce_fenced():
-    """W-6: the untrusted exchange content is wrapped in a per-call RANDOM
+    """The untrusted exchange content is wrapped in a per-call RANDOM
     nonce fence the model is told never to honor instructions from, so a
     static delimiter cannot be spoofed by attacker-controlled response text
     that simply includes the closing marker and its own 'instructions'."""

@@ -1,17 +1,17 @@
-"""Code review 02 batch RV-H (I02 follow-up): evidence states at their real callers.
+"""Code review 02 batch RV-H: evidence states at their real callers.
 
-R49: a stored confirmed, oracle-verified finding whose proof is missing is demoted
-by store.all_host_findings (I02-A). The demotion must take the oracle verdict with
+A stored confirmed, oracle-verified finding whose proof is missing is demoted
+by store.all_host_findings. The demotion must take the oracle verdict with
 it, so the Markdown report never shows "VERIFIED (oracle-reproduced)" for it.
 Driven through real SQLite storage and report_generator; issue export and SARIF
 are read back from the same store.
 
-R05: a standalone analyze() of a capture that carries a bearer token must let a
+A standalone analyze() of a capture that carries a bearer token must let a
 replaying validator send as that capture, and only to the captured origin. The
 validator, run context, executor and gate are real; only the LLM stage and the
 httpx send boundary are faked.
 
-R06: a validator that raises is recorded as an error proof AND returned as an
+A validator that raises is recorded as an error proof AND returned as an
 error validation report through Orchestrator._validate_findings.
 """
 from __future__ import annotations

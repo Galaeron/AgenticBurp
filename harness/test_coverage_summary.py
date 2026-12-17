@@ -121,7 +121,7 @@ class TestValidatorNameIsNotExecutionEvidence(unittest.TestCase):
         self.assertEqual(s["inferred"]["numerator"], 0)
 
     def test_executed_but_inconclusive_attempt_is_visible_as_a_real_attempt(self):
-        """R07: an executed-but-inconclusive/errored leg must not be invisible
+        """An executed-but-inconclusive/errored leg must not be invisible
         to the executed metric just because it landed in the
         not-a-clean-negative bucket -- it was a real attempt."""
         matrix = _matrix([

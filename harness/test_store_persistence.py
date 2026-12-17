@@ -1,4 +1,4 @@
-"""Review item 17: store persistence.
+"""Store persistence.
 
 1. Event-loop guard: a store connection opened on a thread running an asyncio
    loop raises (guard on), and the async paths fixed here (evidence_ledger.emit,

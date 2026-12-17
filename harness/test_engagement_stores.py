@@ -1,4 +1,4 @@
-"""OPS-5: per-engagement stores, close-with-export, and the optional retention TTL.
+"""per-engagement stores, close-with-export, and the optional retention TTL.
 
 Caller-level: the server's POST /engagements/close route, the
 data_maintenance CLI, and the store's own select/close/retention entry

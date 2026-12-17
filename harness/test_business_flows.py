@@ -1,4 +1,4 @@
-"""business_flow (R11-7): checkout tamper, payment skip, coupon misuse and 2FA
+"""business_flow: checkout tamper, payment skip, coupon misuse and 2FA
 disable without step-up, each against an owned loopback shop.
 
 Every case runs through the real registry (for_finding + bind_run_context) over

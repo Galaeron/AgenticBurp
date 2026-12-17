@@ -1,4 +1,4 @@
-"""ARC-6: the model may not set the headers the transport or the session manager own.
+"""The model may not set the headers the transport or the session manager own.
 
 Caller-level: the production probe (IterativeAgent.run) is driven by a scripted
 model; the wire is the fake at `httpx.AsyncClient.request`, so `net.sent` counts

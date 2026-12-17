@@ -1,4 +1,4 @@
-"""R11-8 (c): the three detection legs r11 never opened, each through the real
+"""The three detection legs r11 never opened, each through the real
 dispatch (shape_precondition_findings -> Orchestrator._validate_findings inside an
 entered RunContext) against an owned loopback app, with a matched negative.
 

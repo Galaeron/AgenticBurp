@@ -1,4 +1,4 @@
-"""Unit test for harness.driver_capture (LB-2) -- the capture shape itself.
+"""Unit test for harness.driver_capture -- the capture shape itself.
 
 Exercises capture_requests()/discover() against a tiny local page served by a
 bare stdlib HTTP server (no Flask dependency here -- the fixture-level

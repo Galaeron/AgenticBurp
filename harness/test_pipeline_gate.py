@@ -31,7 +31,7 @@ from harness.ollama_client import OllamaResult
 from harness.testing_fixtures.discovery_pipeline import DiscoveryPipelineFixture
 from harness.testing_fixtures.fake_run import enclosed_case
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['127.0.0.1', 'localhost'])
 
 
@@ -73,7 +73,7 @@ def _install_silent_model(orch: Orchestrator) -> None:
 DISCOVERY_PROBES = 80
 ALLOWED = ["127.0.0.1", "localhost"]
 
-# The principals are NAMED (WL-04): a declared owner is matched by account name,
+# The principals are NAMED: a declared owner is matched by account name,
 # and an unnamed role would only be known by a credential alias.
 ROLES = [
     RoleSession("anonymous", {}),
@@ -83,7 +83,7 @@ ROLES = [
 
 
 def _declared_ownership(fx: DiscoveryPipelineFixture) -> principals.OwnershipLedger:
-    """WL-04: the operator's declaration of who owns the fixture's notes (note 1 is
+    """The operator's declaration of who owns the fixture's notes (note 1 is
     alice's, note 2 is bob's). It names the application's objects, not a run, and
     seeds no discovery: the route still has to be FOUND before the leg can read it,
     and the leg still has to show the second principal received the owner's object."""
@@ -121,7 +121,7 @@ class _PipelineRun:
         self.mode = mode
         self.probes = probes
         self.defect = defect
-        # WL-04: a cross-identity match confirms only against declared ownership;
+        # A cross-identity match confirms only against declared ownership;
         # False runs the same pipeline with nothing declared (the lead-only case).
         self.declare_ownership = declare_ownership
         self.exact_port = exact_port
@@ -294,8 +294,7 @@ def _record_cross_identity_results(sink: list):
 
 class RealPipelineGateTest(unittest.TestCase):
     """The positive gate: real discovery -> real confirmation, against a fixture the
-    harness has to DISCOVER on its own. Ownership of the fixture's notes is declared
-    (WL-04); discovery and the cross-identity read stay real."""
+    harness has to DISCOVER on its own. Ownership of the fixture's notes is declared; discovery and the cross-identity read stay real."""
 
     def test_real_discovery_builds_the_get_post_and_object_surface(self):
         """Discovery liveness: with only /openapi.json advertised, the REAL discovery
@@ -543,7 +542,7 @@ def _get_only_crawl(orig_crawl):
     The crawl reports a method in three places: the access-matrix rows
     (`endpoints`), the per-identity probes it sent (`identity_probes`, folded in as
     replayable requests) and its substantive 2xx captures (`captured`, folded in as
-    templates). Inside a run (refactor item 4) the latter two carry the probe's
+    templates). Inside a run the latter two carry the probe's
     method too, so a method-losing crawl loses it in all three; neutering only the
     matrix rows would leave POST on the surface through the other two."""
     def _is_get(method) -> bool:

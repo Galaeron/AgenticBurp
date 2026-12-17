@@ -1,4 +1,4 @@
-"""I03: budget, cancellation, scope, gate and TLS at the real engagement callers.
+"""Budget, cancellation, scope, gate and TLS at the real engagement callers.
 
 The ARCH-1/ARCH-2 tests call `run_active_probe` and `second_order.send_through_run`
 directly. These drive `Orchestrator.investigate_engagement` itself -- entered as the

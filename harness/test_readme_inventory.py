@@ -1,4 +1,4 @@
-"""DOC-1: the README and LIMITATIONS carry no hard inventory counts, and the inventory they do list
+"""The README and LIMITATIONS carry no hard inventory counts, and the inventory they do list
 (the agent families) is the one the code defines.
 
 The audit found the README's counts wrong in every row (routes "about 50" vs 65, agents 36 vs 37,

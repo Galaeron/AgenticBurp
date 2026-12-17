@@ -1,4 +1,4 @@
-"""B1-T2: cross_identity write-side authorization leg with mandatory restore.
+"""cross_identity write-side authorization leg with mandatory restore.
 
 Every case runs against an owned loopback HTTP fixture (a generic JSON object
 store), dispatched through the real registry (for_finding + bind_run_context)
@@ -222,7 +222,7 @@ class WriteAuthorizationTests(_Fixture):
 
 
 class OwnershipMethodTests(_Fixture):
-    """Batch G (item 4): the ownership gate reads the validated exchange's method
+    """The ownership gate reads the validated exchange's method
     passed down explicitly (was a ContextVar set around validate())."""
 
     async def _methods_asked(self, method):

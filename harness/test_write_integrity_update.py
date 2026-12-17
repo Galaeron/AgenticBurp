@@ -1,4 +1,4 @@
-"""R11-5: an update of one object written by someone who should not make it,
+"""An update of one object written by someone who should not make it,
 read back as its owner or an admin, and written back.
 
 The loopback store is generic: objects under /api/<collection>/<id>, every answer

@@ -37,7 +37,7 @@ from harness.validators import route_candidates
 from harness.validators.dom_xss_validator import DomXssValidator
 from harness.testing_fixtures.fake_run import enclosed_case
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['lookup.test', 'bare.test', '127.0.0.1'])
 
 _SHELL = """<!doctype html><html><head><meta charset="utf-8"><title>Lookup</title></head>
@@ -193,7 +193,7 @@ class StandaloneCandidatesTest(_Store):
 
 
 class StoredRoutesOffTheLoopTest(_Store):
-    """Item 17: the stored-snapshot read is a store call, so an async validator makes
+    """The stored-snapshot read is a store call, so an async validator makes
     it off its event loop (route_candidates.resolve_routes). With the store's loop
     guard raising, the on-loop read fails (and stored_routes degrades it to "no
     map"), so the mapped page route is only loaded when the read left the loop."""

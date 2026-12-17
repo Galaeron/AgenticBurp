@@ -447,7 +447,7 @@ class IdleReviewBoundsCallerTest(unittest.TestCase):
         # The cancel lands once the idle review has finished its first analysis, while
         # the sweep is still sending (its window outlasts any first analysis; the
         # cancel ends it). Not a fixed delay: the first analysis pays a one-time
-        # provenance snapshot whose time varies (batch X).
+        # provenance snapshot whose time varies.
         result, facts = _Run(dict(IDLE), [("model", 2), ("send", LONG_WINDOW)],
                              cancel_on_first_analysis=10.0).run()
         self.assertNotIn("no_analysis_by_deadline", facts, "the idle review analyzed a capture")

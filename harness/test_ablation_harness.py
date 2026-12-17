@@ -1,7 +1,7 @@
-"""W-22/RB-7: the A-F ablation harness runs variants reproducibly and
+"""The A-F ablation harness runs variants reproducibly and
 tabulates mean +/- variance across repeats -- verified without a live model
 via a stub runner (VariantDefinitionTests/RunAndAggregateTests), AND, since
-RB-7, wired to the REAL `harness.orchestrator.Orchestrator.analyze()` entry
+Wired to the REAL `harness.orchestrator.Orchestrator.analyze()` entry
 point for variants B/C/F/P (never a parallel reimplementation of routing):
   - VariantConfigOverrideTests: each variant's config_transform/
     variant_analyze_kwargs produces the right runtime override, pure config,
@@ -51,7 +51,7 @@ _HARNESS_DIR = Path(__file__).resolve().parent
 # Per-test unique subdomains keep each test's findings out of the others'
 # prior_findings_summary/store reads within the class-scoped temp DB (the same
 # rationale test_smoke_detection.py documents for its own host parametrization).
-# NOTE: scope is exact-host-only now (docs/SCOPE_POLICY.md, W-17) -- a bare root
+# NOTE: scope is exact-host-only now (docs/SCOPE_POLICY.md) -- a bare root
 # entry does NOT match these subdomains, so each analyze()-calling test scopes
 # its config to the exact hosts it targets via _config_scoped(), not this root.
 _ROOT_HOST = "ablation-harness-test.local"
@@ -178,7 +178,7 @@ def _build(key: str, base_config: dict):
 def _config_scoped(*hosts: str) -> dict:
     """_base_config() scoped to the EXACT fixture hosts a test analyzes.
 
-    The scope policy is exact-host-only (docs/SCOPE_POLICY.md, W-17): a bare
+    The scope policy is exact-host-only (docs/SCOPE_POLICY.md): a bare
     root entry no longer matches its subdomains, so each per-variant unique host
     the test targets must be listed explicitly or orchestrator_detect refuses it
     as out of scope. Declaring them per-test keeps this from going stale as
@@ -240,7 +240,7 @@ class VariantDefinitionTests(unittest.TestCase):
         self.assertFalse(p.needs_implementation)
 
     def test_seam_variants_no_longer_flagged(self):
-        """RB-7: B/C/F now have a real runtime seam wired below (per-call
+        """B/C/F now have a real runtime seam wired below (per-call
         kwarg for B, agent-disable config for C, curated fail-open for F),
         so the table must not flag them as unmeasured any more."""
         for key in ("B", "C", "F"):
@@ -326,7 +326,7 @@ class RunAndAggregateTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# RB-7: pure config/kwarg seam checks (no orchestrator, no store/cache needed)
+# Pure config/kwarg seam checks (no orchestrator, no store/cache needed)
 # ---------------------------------------------------------------------------
 
 class VariantConfigOverrideTests(unittest.TestCase):
@@ -520,7 +520,7 @@ class MetricsTableTests(_TempStoreCase):
 
 
 # ---------------------------------------------------------------------------
-# Refactor item 13: the live CLI path -- per-run state isolation, forced-passive
+# The live CLI path -- per-run state isolation, forced-passive
 # config, corpus loading and per-agent attribution.
 # ---------------------------------------------------------------------------
 class _PromptRecordingStub(_StubOllama):
@@ -589,7 +589,7 @@ class RunIsolationTests(_TempStoreCase):
         m = runner(_variant("B"), cfg, [_sqli_exchange(host), _benign_exchange(host)])
         row = m.per_label["sqli_shape"]
         # The deterministic verbose-error detector also reports the MySQL error
-        # (pattern ported from Burp's info-disclosure check, batch F2).
+        # (pattern ported from Burp's info-disclosure check).
         self.assertEqual(row["agents"], {"sqli": ["sql_injection"],
                                          "verbose_error_detector": ["verbose_error_disclosure"]})
         self.assertEqual(row["dispatched"], ["sqli"])

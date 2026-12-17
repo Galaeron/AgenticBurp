@@ -1,4 +1,4 @@
-"""SKL-1: the race burst is prepared before one shared release, and its dispatch is timed."""
+"""The race burst is prepared before one shared release, and its dispatch is timed."""
 import ast
 import asyncio
 import re
@@ -11,7 +11,7 @@ from harness.validators import race_condition_validator as rcv
 from harness.validators.race_condition_validator import RaceConditionValidator
 from harness.testing_fixtures.fake_run import enclosed_case
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['app.test'])
 
 

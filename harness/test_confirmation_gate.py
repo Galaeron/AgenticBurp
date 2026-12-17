@@ -15,10 +15,10 @@ def _finding(vc, severity="high", confidence=0.85, confirmed=False):
 def _neg(finding_class, validator="v", parameter="", principal="", control_outcome="control_held"):
     """A ValidationReport representing a REAL controlled negative: a leg ran,
     returned not_confirmed AND observed its control hold (EFF-1: only
-    control_outcome="control_held" counts). This is what earns a REFUTED verdict (R08).
+    control_outcome="control_held" counts). This is what earns a REFUTED verdict.
     FR-5 (F09): `parameter` binds the negative to a specific case; the default
     ("") is a class-level negative, preserved for backward compatibility.
-    SC-3: `principal` binds the negative to the principal it ran under, so it
+    `principal` binds the negative to the principal it ran under, so it
     can't refute a finding discovered under a different, resolved principal."""
     return ValidationReport(validator=validator, status="not_confirmed",
                             finding_class=finding_class, confirmed=False,
@@ -29,7 +29,7 @@ def _neg(finding_class, validator="v", parameter="", principal="", control_outco
 def _finding_param(vc, parameter_name, severity="high", confidence=0.85, confirmed=False,
                     principal=""):
     """Like `_finding`, but with an explicit parameter_name -- FR-5 (F09) case
-    binding is keyed on this field. SC-3: `principal` sets principal_id."""
+    binding is keyed on this field. `principal` sets principal_id."""
     return Finding(vulnerability_class=vc, confidence=confidence, severity=severity,
                    summary=f"{vc} on /x param={parameter_name}", evidence="e",
                    suggested_test="t", basis="derived", confirmed=confirmed,
@@ -63,7 +63,7 @@ class TestConfirmationGate(unittest.TestCase):
         self.assertFalse(is_confirmable_class(""))
 
     def test_unconfirmed_idor_no_execution_is_capped_but_not_refuted(self):
-        """R08: with NO leg execution, an unconfirmed live-class finding is capped
+        """With NO leg execution, an unconfirmed live-class finding is capped
         for safety (low, <=0.35 -- the precision floor) but labelled UNVERIFIED,
         NOT refuted -- there was no controlled negative to refute it."""
         f = Finding(
@@ -88,7 +88,7 @@ class TestConfirmationGate(unittest.TestCase):
         self.assertTrue(f.summary.startswith("[Unverified] "))
 
     def test_unconfirmed_idor_with_controlled_negative_is_refuted(self):
-        """R08: a REAL controlled negative (a live leg ran, not_confirmed) earns a
+        """A REAL controlled negative (a live leg ran, not_confirmed) earns a
         REFUTED verdict."""
         f = _finding("idor", severity="high")
         report = AgentReport(agent="idor", model="test", findings=[f])
@@ -98,7 +98,7 @@ class TestConfirmationGate(unittest.TestCase):
         self.assertTrue(f.summary.startswith("[Hypothesis] "))
 
     def test_leg_error_is_inconclusive_not_refuted(self):
-        """R08: a leg that ERRORED (or was skipped) is not a controlled negative --
+        """A leg that ERRORED (or was skipped) is not a controlled negative --
         the finding stays UNVERIFIED, never labelled a false positive."""
         for status in ("error", "skipped"):
             f = _finding("sql_injection", severity="critical")
@@ -171,7 +171,7 @@ class TestLegAwareThreeState(unittest.TestCase):
             self.assertEqual(leg_tier(none), "none", none)
 
     def test_provisional_subclass_not_promoted_by_substring_of_live_class(self):
-        """R09: a provisional technique whose NAME contains a live class's name as
+        """A provisional technique whose NAME contains a live class's name as
         a substring must stay provisional, not inherit "live"."""
         # dom_xss ⊃ "xss" (live); must NOT be promoted to live by that substring.
         self.assertEqual(leg_tier("dom_xss"), "provisional")
@@ -193,7 +193,7 @@ class TestLegAwareThreeState(unittest.TestCase):
         self.assertEqual(leg_tier("dom_xss", live_verified_markers=promoted), "live")
 
     def test_refuted_live_class_demoted_to_low(self):
-        # a live leg ran and returned a controlled negative -> REFUTED (R08)
+        # a live leg ran and returned a controlled negative -> REFUTED
         f = _apply(_finding("sqli", severity="critical"), validation_reports=[_neg("sqli")])
         self.assertEqual(f.severity, "low")
         self.assertEqual(f.original_severity, "critical")
@@ -232,7 +232,7 @@ class TestLegAwareThreeState(unittest.TestCase):
         base = _apply(_finding("rate_limit", severity="high"))
         self.assertEqual(base.severity, "medium")  # provisional today
         promoted = LIVE_VERIFIED_MARKERS | {"rate_limit"}
-        # promoted to live AND a controlled negative present -> REFUTED (R08)
+        # promoted to live AND a controlled negative present -> REFUTED
         f = _apply(_finding("rate_limit", severity="high"),
                    live_verified_markers=promoted, validation_reports=[_neg("rate_limit")])
         self.assertEqual(f.severity, "low")
@@ -334,7 +334,7 @@ class CaseBoundNegativeEvidenceTests(unittest.TestCase):
         self.assertNotEqual(finding_c.review_verdict, "unconfirmed_hypothesis")
 
     def test_cross_principal_negative_does_not_refute(self):
-        """SC-3: a controlled negative bound to one principal ("admin") must
+        """A controlled negative bound to one principal ("admin") must
         not refute a finding of the SAME class and SAME parameter discovered
         under a DIFFERENT, resolved principal ("user") -- a control from a
         different principal is not evidence about this principal's case."""

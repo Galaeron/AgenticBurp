@@ -1,4 +1,4 @@
-"""HU-2: GET /engagement/{host}/leads and the report's reproduction text.
+"""GET /engagement/{host}/leads and the report's reproduction text.
 
 Caller level: an owned loopback app, the production producers (record_observation,
 persist_findings, the real TargetTransport ledger emission, Orchestrator.

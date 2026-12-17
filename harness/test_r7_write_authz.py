@@ -1,4 +1,4 @@
-"""r7 follow-ups to the cross_identity write-authorization leg (B1-T2).
+"""r7 follow-ups to the cross_identity write-authorization leg.
 
 The 8-hour r7 run sent no cross_identity write at all. These tests pin the four
 fixes against an owned, generic loopback JSON object store (the fixture of

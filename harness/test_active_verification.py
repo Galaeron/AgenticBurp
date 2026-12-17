@@ -67,7 +67,7 @@ class ActiveVerificationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_confirmed_submission_produces_no_next_step(self):
         # status == "confirmed" is what decide_next_step treats as "done, stop".
-        # Batch H: the flag must agree with the status, so a confirmed result is
+        # The flag must agree with the status, so a confirmed result is
         # submitted as confirmed=True (reflection_context_validation is on the
         # store's confirmation-capability allowlist, so the pair is accepted).
         plan = _make_plan()

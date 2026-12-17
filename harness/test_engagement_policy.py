@@ -1,4 +1,4 @@
-"""P1-6: EngagementPolicy tests.
+"""EngagementPolicy tests.
 
 Covers three things:
 1. Enumeration + safe defaults: on the committed harness/config.yaml, every
@@ -204,7 +204,7 @@ class ParityTests(unittest.TestCase):
         self.assertEqual(policy.coverage_drive_seconds, 900.0)
 
     def test_null_section_or_quoted_number_is_a_config_error(self):
-        """G2 (item 10): the policy is built from the strict typed config. A
+        """G2: the policy is built from the strict typed config. A
         null section or a quoted number is a ConfigError (as at server startup),
         where the old `(config.get("engagement", {}) or {}).get(...)` reads
         silently fell back to defaults / coerced the string (negative control)."""

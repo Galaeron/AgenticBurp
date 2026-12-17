@@ -14,7 +14,7 @@ from harness.models import Finding, HttpExchange
 from harness.validators.dom_xss_validator import DomXssValidator
 from harness.testing_fixtures.fake_run import enclosed_case
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['shop.test', '127.0.0.1'])
 
 # RV-L L7: a payload that runs logs the product a*b; that product, never the
@@ -132,7 +132,7 @@ class _PolicyAwareDomDriver:
 
 
 class DomXssRunContextWiringTests(_RunCase, unittest.TestCase):
-    """R7: see the identical test in test_browser_xss_validator.py -- a bound
+    """See the identical test in test_browser_xss_validator.py -- a bound
     RunContext's scope/gate/budget/cancel must reach the driver's own request
     interception, not just the top-level navigation."""
 
@@ -154,7 +154,7 @@ class DomXssRunContextWiringTests(_RunCase, unittest.TestCase):
         self.assertIs(call["cancel"], rc.cancel)
 
     def test_no_run_never_drives_the_browser(self):
-        """Refactor item 4: with no run (none bound, none enclosing) the leg skips
+        """With no run (none bound, none enclosing) the leg skips
         and never drives the browser. Negative control: the same leg inside the
         test's enclosing run drives it and forwards that run's policy."""
         from harness.validators.base import NO_RUN_SKIP

@@ -27,7 +27,7 @@ from harness.validators import file_upload_validator
 from harness.validators.file_upload_validator import FileUploadValidator
 from harness.testing_fixtures.fake_run import enclosed_case
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['127.0.0.1', 'localhost'])
 
 _HOST = "shop.invalid"
@@ -144,7 +144,7 @@ class FileUploadRunGateTests(_RunCase, unittest.TestCase):
 
 
 class FileUploadNoRunTests(_RunCase, unittest.TestCase):
-    """Refactor item 4: unbound and outside any run, the leg has no default-gate
+    """Unbound and outside any run, the leg has no default-gate
     path any more -- it skips with NO_RUN_SKIP, builds no client and sends nothing,
     even when the default gate would allow the write."""
 

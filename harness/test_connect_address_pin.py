@@ -1,4 +1,4 @@
-"""Connect-time address pinning (P1-10, superseded by I05-B's per-run pin).
+"""Connect-time address pinning (superseded by I05-B's per-run pin).
 
 P1-10 pinned each request hop to a fresh resolution by rewriting the URL; the next
 request or redirect hop resolved again, so a rebinding name could still move

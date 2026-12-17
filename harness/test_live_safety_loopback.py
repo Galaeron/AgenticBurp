@@ -1,4 +1,4 @@
-"""GAP-4: the live safety properties, each exercised over real loopback sockets.
+"""The live safety properties, each exercised over real loopback sockets.
 
 Every server here is an owned HTTP/1.0 recorder on 127.0.0.1 or 127.0.0.2 (one
 connection per request, so each send makes a fresh connect), and every name ends

@@ -204,7 +204,7 @@ class SavedDeclarationsReachTheChainTests(rvs._ChainCase, unittest.TestCase):  #
         self.server = fx.server
         self.server.orchestrator.allowed_hosts = ["captured.example"]
         self.server.orchestrator.config = self.server.config
-        # ARC-1: /investigate needs the master switch; the bridge below is the only
+        # /investigate needs the master switch; the bridge below is the only
         # double, and it runs the chain on RV-S's own loopback.
         self.server.orchestrator.validator_registry = SimpleNamespace(active_enabled=True)
         self.server.orchestrator.agent_manager.agents = {}
@@ -227,7 +227,7 @@ class SavedDeclarationsReachTheChainTests(rvs._ChainCase, unittest.TestCase):  #
             # The route's run (scoped to captured.example) is ambient here, and
             # to_thread would copy it into the worker. The double's chain targets
             # RV-S's loopback, so it runs in a fresh context: the probe's ambient-run
-            # lookup (ARC-7) must not pick up the route's run for another target.
+            # lookup must not pick up the route's run for another target.
             return {"summary": {}, "findings_q3": await asyncio.to_thread(
                 contextvars.Context().run, chain, declared)}
         self.server.orchestrator.investigate_engagement = bridge

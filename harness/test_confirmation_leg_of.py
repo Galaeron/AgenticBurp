@@ -1,7 +1,6 @@
 """confirmation_leg_of: which confirmation leg proved a finding (harness.attribution).
 
-The recall-benchmark scorer these tests used to sit beside was deleted as dead code
-(refactor item 14); the leg extraction it shared with attribution lives on there."""
+The recall-benchmark scorer these tests used to sit beside was deleted as dead code; the leg extraction it shared with attribution lives on there."""
 import unittest
 
 from harness.attribution import confirmation_leg_of

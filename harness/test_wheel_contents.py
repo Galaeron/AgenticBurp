@@ -1,4 +1,4 @@
-"""Refactor item 15: the wheel ships the runtime `harness` package, never its tests.
+"""The wheel ships the runtime `harness` package, never its tests.
 
 setup.py's build_py drops every `test_*` module and the listed test-only helpers;
 pyproject.toml excludes `harness.testing_fixtures`; evaluation tooling lives in the

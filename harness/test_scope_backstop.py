@@ -1,11 +1,11 @@
 """
-W-2 / W-17: central scope backstop in orchestrator validator dispatch.
+ Central scope backstop in orchestrator validator dispatch.
 
 `_validate_findings` is the one chokepoint every validator goes through. It
 must refuse to dispatch ANY validator against an out-of-scope exchange, so a
 single validator constructed without its own allowed_hosts (the pre-W-1 CORS
 bug) can never send unscoped live traffic. And with active mode on, an empty
-scope must fail closed (W-17) rather than authorize the whole internet.
+scope must fail closed rather than authorize the whole internet.
 
 These are hermetic: the backstop returns before any RunContext, store write,
 or network path, so nothing is sent.
@@ -69,7 +69,7 @@ class ScopeBackstopTests(unittest.TestCase):
         orch.validator_registry.for_finding.assert_called()
 
     def test_active_mode_empty_scope_fails_closed(self):
-        # W-17: active testing on + no configured scope must NOT authorize live
+        # Active testing on + no configured scope must NOT authorize live
         # dispatch. Passive analysis is unaffected; only this dispatch is gated.
         orch = Orchestrator(_config(allowed_hosts=[], active_enabled=True))
         orch.validator_registry.for_finding = MagicMock(

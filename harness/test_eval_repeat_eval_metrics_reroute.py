@@ -1,4 +1,4 @@
-"""P1-3: evaluation.eval_repeat's aggregation is routed through testing.eval_metrics.
+"""evaluation.eval_repeat's aggregation is routed through testing.eval_metrics.
 
 Golden dicts below were captured from the PRE-reroute driver (inline
 statistics.fmean/pstdev) and compared byte-for-byte (sorted-key JSON) against

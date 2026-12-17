@@ -1,4 +1,4 @@
-"""W-24: the append-only evidence ledger reconstructs a finding's causal chain."""
+"""The append-only evidence ledger reconstructs a finding's causal chain."""
 import shutil
 import tempfile
 import unittest
@@ -136,7 +136,7 @@ class ReconstructionTests(unittest.TestCase):
 
 
 class ReproductionRecipeBlobTests(unittest.TestCase):
-    """RA-1: reproduction_recipe must surface the actual replayable evidence
+    """reproduction_recipe must surface the actual replayable evidence
     blobs it claims exist -- method plus resolving request/response blob
     hashes and a per-step `replayable` flag -- rather than only the old
     reference-only `request`/`expected` strings, and its own top-level
@@ -277,7 +277,7 @@ class ReproductionRecipeBlobTests(unittest.TestCase):
 
 
 class SplitPairResolvabilityTests(unittest.TestCase):
-    """R01: two EXECUTION events for one finding where NO SINGLE execution has
+    """Two EXECUTION events for one finding where NO SINGLE execution has
     both its own resolving request_blob AND response_blob must NOT be
     resolvable, even though a request blob resolves on one execution and a
     response blob resolves on a (different) other one -- the cross-execution

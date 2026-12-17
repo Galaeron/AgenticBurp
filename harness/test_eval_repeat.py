@@ -1,4 +1,4 @@
-"""W-23: repeated eval reports variance and gates on the mean, not one run."""
+"""Repeated eval reports variance and gates on the mean, not one run."""
 import unittest
 
 from evaluation.eval_repeat import EvalReport, EvalRun, run_repeated

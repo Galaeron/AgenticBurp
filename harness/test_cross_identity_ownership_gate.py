@@ -1,4 +1,4 @@
-"""WL-04: a cross-identity (BOLA/BFLA) confirmation requires declared ownership
+"""A cross-identity (BOLA/BFLA) confirmation requires declared ownership
 evidence; a resource legitimately shared with every authenticated user is never
 confirmed.
 

@@ -1,4 +1,4 @@
-"""I04: the CSRF "NEEDS MANUAL CHECK" label survives real storage and every export.
+"""The CSRF "NEEDS MANUAL CHECK" label survives real storage and every export.
 
 test_csrf_reflection_control proves the validator never confirms CSRF on a
 reflecting endpoint and that Orchestrator.analyze returns the unconfirmed,

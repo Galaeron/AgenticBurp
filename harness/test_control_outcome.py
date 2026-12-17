@@ -1,4 +1,4 @@
-"""EFF-1: a validator's `not_confirmed` is tri-state on its control (held / failed /
+"""A validator's `not_confirmed` is tri-state on its control (held / failed /
 unknown), and only a held control refutes a finding.
 
 Before this, the confirmation gate counted `control_outcome in ("", "control_held")`

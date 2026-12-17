@@ -669,7 +669,7 @@ if __name__ == "__main__":
 
 
 class ReviewJobReapingTests(unittest.IsolatedAsyncioTestCase):
-    """Batch G (item 4): the engagement's review jobs are the list it hands its
+    """The engagement's review jobs are the list it hands its
     RunQueue (`review_jobs`), not a ContextVar; reaps_review_overlaps reaps it."""
 
     @staticmethod

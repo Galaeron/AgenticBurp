@@ -1,4 +1,4 @@
-"""DOC-2: the `dev` extra that makes `pip install -e ".[dev]"` cover the suite's test-only
+"""The `dev` extra that makes `pip install -e ".[dev]"` cover the suite's test-only
 imports, exact pins that agree with the CI lock, and the CI section of docs/TESTING.md.
 
 Each guard is a function over parsed data with a negative control that feeds it the broken

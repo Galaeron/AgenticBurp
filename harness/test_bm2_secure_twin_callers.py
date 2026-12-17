@@ -1,4 +1,4 @@
-"""BM-2: a secure endpoint of a class must not confirm; its vulnerable twin must.
+"""A secure endpoint of a class must not confirm; its vulnerable twin must.
 
 Each pair runs through the production caller, ``Orchestrator._validate_findings``,
 against an owned loopback server whose secure endpoint carries what makes a leg

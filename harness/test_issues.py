@@ -93,7 +93,7 @@ class GroupingTests(unittest.TestCase):
 
 
 class DependencyBannerDedupTests(unittest.TestCase):
-    """RB-3 (INV-4 fix): N identical dependency/banner findings (e.g. the same
+    """N identical dependency/banner findings (e.g. the same
     Werkzeug advisory re-observed passively across many exchanges/phases) must
     surface as ONE issue instead of one-per-finding_id -- while two genuinely
     distinct components on the same host stay distinct, and R04's protection
@@ -292,7 +292,7 @@ class ExportTests(unittest.TestCase):
         """R01/R06 reproduction: an oracle-verified finding's export must
         expose `oracle_verified`/`verification_state` -- previously omitted
         entirely, so `all_host_findings()` reporting verified had nowhere to
-        surface at the export boundary. AUDITED (R01/R02) against a real,
+        surface at the export boundary. AUDITED against a real,
         executed, CONFIRMED proof linked by case_id/proof_id -- not just the
         member's own self-reported claim."""
         verified_member = F("https://x/api/tickets/9", "idor", method="GET", confirmed=True,
@@ -372,7 +372,7 @@ class ExportTests(unittest.TestCase):
 
 
 class ReviewRegressionTests(unittest.TestCase):
-    """Direct regressions for the T05-T08 review (R03/R04/R08/R09/R10)."""
+    """Direct regressions for the T05-T08 review."""
 
     def test_different_targets_get_distinct_issue_ids(self):  # R04
         left = F("https://a.invalid/items/1", "idor")
@@ -562,7 +562,7 @@ class StoreExportIntegrationTests(unittest.TestCase):
         pids = {r["proof_id"] for r in exp["proof_references"]}
         self.assertEqual(pids, {p1, p2})                     # BOTH attempts preserved
         verdicts = {r["proof_id"]: r.get("verdict") for r in exp["proof_references"]}
-        self.assertEqual(verdicts[p1], "confirmed")          # exact verdict per proof (R09)
+        self.assertEqual(verdicts[p1], "confirmed")          # exact verdict per proof
         self.assertEqual(verdicts[p2], "inconclusive")
 
 

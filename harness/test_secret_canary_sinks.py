@@ -1,4 +1,4 @@
-"""Per-sink secret-canary tests (NC-4, R09 residual).
+"""Per-sink secret-canary tests (R09 residual).
 
 PR-9 wired secret redaction into the model-prompt path and made audit sanitization
 recursive. NC-4 asserts the SAME guarantee holds at every other place engagement

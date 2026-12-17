@@ -1,4 +1,4 @@
-"""Tests for the ledger reproducibility assessment (P0-6 / R10; FR-2 / F03).
+"""Tests for the ledger reproducibility assessment (FR-2 / F03).
 
 `complete` (a verdict was reached) is deliberately separate from whether a tester
 can independently reproduce a finding. FR-2 tightened `resolvable` further: it now

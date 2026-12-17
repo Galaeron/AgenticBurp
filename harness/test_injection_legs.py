@@ -15,7 +15,7 @@ from harness.run_context import RunContext
 from harness.testing_fixtures.sent_probe import CountingResponder, seed_gate_scope
 from harness.testing_fixtures.fake_run import enclosed_case
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['t.test'])
 
 

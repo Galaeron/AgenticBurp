@@ -1,4 +1,4 @@
-"""ARC-14: target traffic never follows an HTTP(S)_PROXY / ALL_PROXY from the environment.
+"""Target traffic never follows an HTTP(S)_PROXY / ALL_PROXY from the environment.
 
 Real sockets: an owned loopback target and an owned loopback "proxy" that
 records whatever reaches it. The environment points HTTP_PROXY, HTTPS_PROXY and

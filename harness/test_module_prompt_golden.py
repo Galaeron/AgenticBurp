@@ -1,4 +1,4 @@
-"""Golden test: the non-agent LLM prompts stay byte-identical (refactor item 13, batch I4).
+"""Golden test: the non-agent LLM prompts stay byte-identical.
 
 The fixture `harness/testing_fixtures/module_prompt_golden.json` was recorded from the
 prompts as they were written inline in coordinator.py, iterative_agent.py,

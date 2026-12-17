@@ -1,4 +1,4 @@
-"""Batch RV-S (I10): the operator declares which routes are protected.
+"""The operator declares which routes are protected.
 
 RV-M stopped the engagement chain from treating a model label or a privileged-looking
 path as a protection declaration, so the chain could no longer confirm missing
@@ -438,7 +438,7 @@ class MalformedEntriesTests(_ChainCase):
             7: ["/admin/report"]}),
     }
 
-    # Structural type errors: since G2 (item 10) the typed config refuses these
+    # Structural type errors: since G2 the typed config refuses these
     # when the orchestrator is built, as the server already did at startup.
     _TYPE_ERRORS = frozenset({"host value not a list", "protected_paths not a mapping",
                               "authz not a mapping", "malformed host key"})

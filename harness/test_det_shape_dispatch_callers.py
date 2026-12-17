@@ -1,4 +1,4 @@
-"""I09: deterministic shape dispatch at the real engagement caller.
+"""Deterministic shape dispatch at the real engagement caller.
 
 DET-SQLI-POST: a captured body-only POST must reach the SQLi leg with its BODY as
 the injection target and no model label; an empty-body capture must not.
@@ -188,7 +188,7 @@ class ConfirmationCacheWiringCallerTests(_EngagementCallerBase, unittest.TestCas
                           same_case.control_artifact_ids), ("art-b", "art-a", ("art-c",)))
         self.assertEqual((other_case.baseline_artifact_id, other_case.attack_artifact_id,
                           other_case.control_artifact_ids), ("", "", ()))
-        # E4: another case's copy is no confirmation of its own; batch H: its
+        # E4: another case's copy is no confirmation of its own; its
         # confirmed status reads inconclusive with the flag (they never disagree).
         self.assertEqual(other_case.status, "inconclusive")
         self.assertFalse(other_case.confirmed)

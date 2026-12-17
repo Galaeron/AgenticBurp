@@ -161,7 +161,7 @@ class TestAgentConcurrencyLimit(unittest.TestCase):
 
 
 class TestOrchestratorConcurrencyCaller(unittest.TestCase):
-    """W-13: prove the manager-scoped bound through the production caller.
+    """Prove the manager-scoped bound through the production caller.
 
     Two top-level ``Orchestrator.analyze`` invocations overlap, each dispatching
     two inert agents. A per-exchange semaphore would allow a peak of four; the

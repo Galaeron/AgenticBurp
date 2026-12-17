@@ -35,7 +35,7 @@ from harness.validators import command_injection_validator as cmdi
 from harness.validators.command_injection_validator import CommandInjectionValidator
 from harness.testing_fixtures.fake_run import enclosed_case
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['127.0.0.1', 't.test'])
 
 def _sent_text(proof, artifact_id) -> str:

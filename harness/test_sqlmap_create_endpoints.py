@@ -23,7 +23,7 @@ from harness.validators.sqlmap import (LIGHT_TECHNIQUES, SqlmapValidator,
                                        create_endpoint_reason)
 from harness.testing_fixtures.fake_run import enclosed_case
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['127.0.0.1'])
 
 
@@ -105,7 +105,7 @@ class LightCappedSqlmapTests(_AccountingFixture, unittest.TestCase):
         self.assertNotIn("cap reached", result.limitation)
 
     def test_without_a_run_a_create_endpoint_is_not_scanned(self):
-        # Refactor item 4: with no run the leg never launches (the no-run guard
+        # With no run the leg never launches (the no-run guard
         # answers before the create-endpoint cap is consulted).
         from harness import run_context as rc
         from harness.validators.base import NO_RUN_SKIP

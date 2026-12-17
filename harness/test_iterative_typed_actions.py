@@ -91,7 +91,7 @@ class _LoopBase(unittest.IsolatedAsyncioTestCase):
 
     async def _drive(self, actions, exchange):
         ollama = _ScriptedOllama(actions + [_STOP])
-        # ARC-11: the gate is injected through the run context, not patched in.
+        # The gate is injected through the run context, not patched in.
         ctx = standalone_context(["127.0.0.1"], gate=self.gate)
         agent = IterativeAgent(ollama, "m", ["127.0.0.1"], run_context=ctx)
         try:

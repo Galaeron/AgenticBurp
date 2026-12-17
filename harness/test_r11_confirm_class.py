@@ -1,4 +1,4 @@
-"""R11-1: a confirmation counts only for the class whose mechanism it proves.
+"""A confirmation counts only for the class whose mechanism it proves.
 
 r11: findings of unrelated classes rode two shape-routed legs to "confirmed" --
 a published security.txt confirmed sqli/xss/jwt rows on /.well-known/*, and a

@@ -18,7 +18,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from harness import browser_driver
 from harness.testing_fixtures.fake_run import enclosed_case
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['shop.test', 'localhost', '127.0.0.1'])
 
 
@@ -35,7 +35,7 @@ def _fake_playwright():
     browser.close = AsyncMock()
     context.new_page = AsyncMock(return_value=page)
     context.close = AsyncMock()
-    context.route = AsyncMock()  # PR-10: visit() now registers per-request interception
+    context.route = AsyncMock()  # visit() now registers per-request interception
     context.route_web_socket = AsyncMock()
     context.add_cookies = AsyncMock()
     page.goto = AsyncMock()
@@ -130,7 +130,7 @@ class ValidatorThreadingTest(_RunCase, unittest.TestCase):
 
 
 class ExtraHeadersAndCookiesTests(_RunCase, unittest.TestCase):
-    """R25: splitting an identity's headers into Playwright's two channels."""
+    """Splitting an identity's headers into Playwright's two channels."""
 
     def test_authorization_goes_to_extra_headers_cookie_to_cookies(self):
         from harness.browser_driver import _extra_headers_and_cookies

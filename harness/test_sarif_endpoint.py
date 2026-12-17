@@ -1,5 +1,5 @@
 """
-RA-3: HTTP-level tests for server.py's GET /report/sarif endpoint --
+ HTTP-level tests for server.py's GET /report/sarif endpoint --
 sarif_adapter.py (export_issues_to_sarif/validate_sarif_shape) was fully
 built and tested (test_sarif_adapter.py) but had no production caller
 anywhere. This wires it up as a read-only offline export, same
@@ -19,7 +19,7 @@ which silently dropped the persisted proof-attempt history and any
 operator merge override that report_generator.export_issues_for_host (the
 canonical enriched export the Markdown /report and the MCP issues
 resource already use) applies, and ignored the reporting.* surfacing
-gates /report honors (RA-5). The added tests cover:
+gates /report honors. The added tests cover:
   - enrichment: a manual issue merge (store.record_issue_merge) collapses
     two findings into ONE SARIF result, and a case's full persisted proof
     history (an original attempt + a retest, store.persist_proof_record)
@@ -58,7 +58,7 @@ class SarifReportEndpointTests(unittest.TestCase):
         srv = server_of(make_app())
         self.server = srv
         from fastapi.testclient import TestClient
-        # R03: use the paired token for normal export callers. Auth controls
+        # Use the paired token for normal export callers. Auth controls
         # remove the header explicitly to retain their rejection checks.
         self.client = TestClient(srv.app, base_url="http://localhost",
                                  headers=self._auth_header())
@@ -139,7 +139,7 @@ class SarifReportEndpointTests(unittest.TestCase):
         url_b = f"https://{host}/api/legacy-orders"
 
         # One case, two persisted proof ATTEMPTS -- an original confirmation
-        # plus a later retest (append-only attempt history, R08/T06).
+        # plus a later retest (append-only attempt history).
         case = TestCaseRef(run_id="run-merge-1", request_template_id="tmpl-1",
                             check_id="sqlmap-check")
         proof1 = ProofRecord(proof_id="", case=case, validator="sqlmap_validator",
