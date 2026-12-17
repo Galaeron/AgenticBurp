@@ -1,9 +1,9 @@
 """Connection and schema of the harness state store.
 
 Every DDL string (run by the numbered migrations in store_migrations), the
-connect path (E9 one-time setup per file) and the item 17 event-loop guard.
+connect path (one-time setup per file) and the event-loop guard.
 
-Part of the ARC-9 split of harness.store. Import these names from harness.store, the facade,
+Part of the split of harness.store. Import these names from harness.store, the facade,
 not from this module. A function here reads every store-level name through the facade at
 call time (`_store.<name>`), so a patch or assignment on harness.store (`store._DB_PATH = ...`,
 `patch.object(store, "_connect")`) reaches it. The facade owns the mutable state; this
@@ -128,7 +128,7 @@ CREATE INDEX IF NOT EXISTS idx_sessions_identity ON sessions(identity_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_host ON sessions(host);
 """
 
-# Astra T01: case-bound structured proof records. Additive -- a new table, so a
+# Case-bound structured proof records. Additive -- a new table, so a
 # database created by an earlier build gets it via CREATE TABLE IF NOT EXISTS on
 # the next _connect() (legacy rows in other tables are untouched and stay readable).
 # Append-only: proof_id is unique per attempt, so a later re-run never overwrites an
@@ -196,12 +196,12 @@ CREATE TABLE IF NOT EXISTS proof_evidence_source (
 );
 """
 
-# I16 persistence: the operator's per-target declarations (protected_paths and
+# Persistence of the operator's per-target declarations (protected_paths and
 # authz.owners-shaped entries), saved only by an explicit save and read only when a
 # request opts in (server: PUT /engagement/{host}/declarations, investigate's
 # use_saved_declarations). Paths and identity labels only -- entries are validated
-# against the RV-S/RV-T grammars before they are written, so no header, cookie,
-# token or body can be stored. Versioned additive migration in AR-08a's pattern: a
+# against the declaration grammars before they are written, so no header, cookie,
+# token or body can be stored. Versioned additive migration (side-table pattern): a
 # NEW side table plus the 'engagement-declarations-schema' marker in state_metadata;
 # no legacy table is altered and PRAGMA user_version stays the fingerprint re-key's.
 # Keyed on (lower-cased host, effective port), so two services on one host never
@@ -224,7 +224,7 @@ CREATE TABLE IF NOT EXISTS engagement_declarations (
 # Finding dedup (2026-11-03): the input a finding names (parameter_location/
 # parameter_name), so a finding with no proof record still reports it -- the
 # fingerprint always hashed it, but nothing read it back. Versioned additive
-# migration in AR-08a's pattern: a NEW side table keyed on the findings row's
+# migration (side-table pattern): a NEW side table keyed on the findings row's
 # unique key (fingerprint, case_id) plus the 'finding-inputs-schema' marker in
 # state_metadata; findings itself is not altered. Nothing is backfilled: a finding
 # with no row here and no proof record was written before this table and reads as
@@ -257,7 +257,7 @@ CREATE TABLE IF NOT EXISTS plan_dispatch_notes (
 );
 """
 
-# ARC-4 (2026-11-21): the Burp plane's single-use dispatch nonce. One row per
+# The Burp plane's single-use dispatch nonce. One row per
 # plan holds the sha256 of the nonce POST /test-plans/{id}/dispatch last issued
 # (never the nonce itself), the policy handed to the plane, and when a
 # /validation-results submission consumed it. Versioned additive side table
@@ -296,7 +296,7 @@ CREATE TABLE IF NOT EXISTS ledger_events (
 );
 CREATE INDEX IF NOT EXISTS idx_ledger_finding_ref ON ledger_events(finding_ref);
 """
-# ARC-13 (2026-11-23): tamper evidence for ledger_events. One ledger_chain row per
+# Tamper evidence for ledger_events. One ledger_chain row per
 # chained event (keyed on ledger_events.event_id) holds `seq` (a store-wide,
 # increasing append number), `prev_hash` (the `row_hash` of the previous chained
 # event of the SAME finding_ref; '' for the first) and `row_hash` (sha256 over the
@@ -318,7 +318,7 @@ CREATE TABLE IF NOT EXISTS ledger_chain (
 CREATE INDEX IF NOT EXISTS idx_ledger_chain_seq ON ledger_chain(seq);
 """
 
-# FR-2 (F03): content-addressed, ALREADY-REDACTED request/response evidence blobs.
+# Content-addressed, ALREADY-REDACTED request/response evidence blobs.
 # This is a NEW persistence sink for exchange bodies/headers (today only a URL and
 # an "HTTP {status}" string are ever stored) -- callers (run_context._artifact) MUST
 # redact with harness.security before calling put_evidence_blob; this table stores
@@ -327,7 +327,7 @@ CREATE INDEX IF NOT EXISTS idx_ledger_chain_seq ON ledger_chain(seq);
 # of content identity: evidence_blob_resolves() recomputes the hash of whatever is on
 # disk and compares, so a corrupted/truncated row is honestly reported as unresolved
 # rather than silently served. Purely additive and read-only from every verdict/
-# severity/scope decision's perspective -- only the P0-6 resolvability assessment
+# severity/scope decision's perspective -- only the resolvability assessment
 # (evidence_ledger._assess_completeness) and report/API display consult it.
 _EVIDENCE_BLOB_SCHEMA = """
 CREATE TABLE IF NOT EXISTS evidence_blobs (
@@ -337,7 +337,7 @@ CREATE TABLE IF NOT EXISTS evidence_blobs (
 );
 """
 
-# Astra T02: observed object-ownership facts (who owns / can reach an object), with
+# Observed object-ownership facts (who owns / can reach an object), with
 # provenance. Additive; unknown ownership is simply absent (never guessed). The
 # principal metadata (tenant/permissions/trust) is added to the existing identities
 # table via migration in _connect() -- reusing that storage, not a second registry.
@@ -457,7 +457,7 @@ def _db_identity(conn: sqlite3.Connection) -> tuple[str, tuple] | None:
 
 
 def timing_snapshot() -> dict:
-    """Plain-data view of connection and snapshot-write timing (E9)."""
+    """Plain-data view of connection and snapshot-write timing."""
     with _store._STATS_LOCK:
         connect = {k: (round(v, 3) if isinstance(v, float) else v) for k, v in _store._CONNECT_STATS.items()}
         save = {k: (round(v, 3) if isinstance(v, float) else v) for k, v in _store._SAVE_ENGAGEMENT_STATS.items()}

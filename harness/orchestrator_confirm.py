@@ -1,4 +1,4 @@
-"""orchestrator_confirm.py -- ConfirmMixin mixin for Orchestrator (W-15 decomposition).
+"""orchestrator_confirm.py -- ConfirmMixin mixin for Orchestrator.
 
 Confirmation/validation: coverage-proof binding, the _validate_findings
 fan-out (with its nested _confirm/_cached_validate dispatch), and the
@@ -50,12 +50,12 @@ def _fallback_result_binds(result, routed) -> bool:
 
 
 class ProbeScopeRefused(PermissionError):
-    """ARC-2: a standalone active probe was refused for scope. Its message names
+    """A standalone active probe was refused for scope. Its message names
     only the host and the configured scope, so a route may return it verbatim."""
 
 
 def _require_standalone_probe_scope(url: str, allowed_hosts) -> None:
-    """ARC-2: a standalone probe (no owning run) sends requests the model chooses,
+    """A standalone probe (no owning run) sends requests the model chooses,
     so it needs an explicit scope that covers the probed exchange. Unlike passive
     review, an empty allowed_hosts refuses here instead of admitting any host."""
     from harness import scope_lock
@@ -70,7 +70,7 @@ def _require_standalone_probe_scope(url: str, allowed_hosts) -> None:
 
 class ConfirmMixin:
     async def get_run_derived_live_markers(self):
-        """P0-2: the run-derived confirmation-trust-tier override.
+        """The run-derived confirmation-trust-tier override.
 
         Off unless `leg_self_test.enabled` is set in config -- the static
         LIVE_VERIFIED_MARKERS table (confirmation_gate.py) stays the offline
@@ -96,7 +96,7 @@ class ConfirmMixin:
 
         The per-case report (`run_self_test(report_out=...)`) is kept on
         `self.leg_self_test_report`, so a class left out because its tool is
-        unavailable says so (RV-O O6); it never changes the markers."""
+        unavailable says so; it never changes the markers."""
         if not self.settings.leg_self_test.enabled:
             return None  # override absent -- confirmation_gate uses its static offline default
         cached = getattr(self, "_leg_self_test_cache", None)
@@ -156,7 +156,7 @@ class ConfirmMixin:
         oracle_framework.stamp_finding(finding, capsule)
 
     def _standalone_probe_gate(self):
-        """ARC-11: a SafetyGate of this probe's own -- never the process-wide default
+        """A SafetyGate of this probe's own -- never the process-wide default
         gate, whose policy is frozen at startup (it misses the /settings
         active_enabled toggle) and whose audit log and per-finding mutation counts
         every standalone probe shared. The validators policy with the LIVE
@@ -206,21 +206,21 @@ class ConfirmMixin:
         # the cloud model when the seam is toggled on (else local).
         chosen_model = model or self.reasoning_model()
         effective_budget = step_budget or self.iterative_agent_max_steps
-        # ARCH-1: the probe must spend the OWNING run's budget and travel its ONE
+        # The probe must spend the OWNING run's budget and travel its ONE
         # TargetTransport. Inside an engagement, run_context is the engagement's
         # (passed by investigate_engagement), and the agent borrows it. A
         # standalone probe (e.g. the /active-probe endpoint, which passes no
         # run_context) owns ONE properly-configured context for the WHOLE probe,
         # with an explicit request ceiling, closed in the finally below -- never
-        # a throwaway per-send client that escaped all accounting (the ARCH-1
-        # defect). The ceiling defaults to a generous multiple of the step budget
+        # a throwaway per-send client that escapes all accounting.
+        # The ceiling defaults to a generous multiple of the step budget
         # (each step issues at most one send) and is overridable via
         # config iterative_agent.max_requests.
         owned_ctx = None
         probe_ctx = run_context
         _ia_cfg = self.settings.iterative_agent
         if probe_ctx is None:
-            # ARC-2: no owning run means no run scope to inherit; refuse before
+            # No owning run means no run scope to inherit; refuse before
             # building the context or calling the model.
             _require_standalone_probe_scope(exchange.url, self.allowed_hosts)
             _cfg_max = _ia_cfg.max_requests
@@ -239,7 +239,7 @@ class ConfirmMixin:
             experiment_handoff=experiment_handoff,
             experiment_catalog=lambda: self._experiment_catalog(probe_ctx),
             model_error_retries=_ia_cfg.model_error_retries, deadline=deadline,
-            history_window=_ia_cfg.history_window,  # TOK-3
+            history_window=_ia_cfg.history_window,
         )
 
         # Publish each step to the live feed (V1), and still call any caller-
@@ -271,7 +271,7 @@ class ConfirmMixin:
                                                    review=_review, run_id=getattr(run_context, "run_id", "") or "")
             return {"iterative_result": result.to_dict(), "integration": outcome.to_dict()}
         finally:
-            # ARCH-1: close ONLY a context this call owns (the standalone probe).
+            # Close ONLY a context this call owns (the standalone probe).
             # A context borrowed from an engagement is never closed here -- its
             # lifetime belongs to investigate_engagement.
             if owned_ctx is not None:
@@ -310,7 +310,7 @@ class ConfirmMixin:
         for f in findings:
             if not f.case_id and f.finding_id in cases:
                 f.case_id = cases[f.finding_id]
-        # R11-1: a proof of another class than the finding it was routed for was
+        # A proof of another class than the finding it was routed for was
         # filed by _validate_findings as its own confirmed finding, in a report
         # appended to the batch. `findings` is the held list the caller persists
         # after this review (pivot_memory.integrate), so the filed finding is
@@ -406,8 +406,8 @@ class ConfirmMixin:
     async def _coverage_proof(self, *, identity: str, check, exchange,
                               result, case_key=None, run_context=None, case=None) -> tuple[str, str]:
         """Build and persist a case-bound ProofRecord for a coverage-DRIVEN leg
-        result (T05/R26), so a coverage-driven confirmation is evidence with a
-        stable case id -- the same T01 contract the captured-exchange path uses --
+        result, so a coverage-driven confirmation is evidence with a
+        stable case id -- the same case contract the captured-exchange path uses --
         instead of only a matrix cell. The case coordinates carry the concrete
         parameter (`case_key`) when the driver fanned out to one, else the
         endpoint/no-parameter case. Returns (proof_id, case_id), or ("","") if the
@@ -443,15 +443,14 @@ class ConfirmMixin:
         expected_invariant: str = "", proof_artifacts: dict | None = None,
         limitation: str = "", run_id: str = "", attribution=None,
     ) -> tuple[bool, dict | None, str]:
-        """RB-4/INV-2 shared proof+ledger persistence.
+        """Shared proof+ledger persistence.
 
         The ONE place a case-bound ProofRecord is built/persisted
         (store.persist_proof_record) and the matching evidence_ledger
         VALIDATION_DECISION is emitted, so every confirmation call site --
         PASS1's _validate_findings below, AND PASS2's engagement graph loop
         (orchestrator_chain.py::_apply) -- reuses the SAME mechanism instead of
-        a second, divergent implementation (the exact hazard INV-2 warns
-        against: no 2nd ledger).
+        a second, divergent implementation (no second ledger).
 
         Returns (ok, proof.to_dict() or None, reason). Read-only w.r.t.
         verdict/severity/scope/gate: this only ever adds a durable record. The
@@ -485,13 +484,13 @@ class ConfirmMixin:
             return True, pr.to_dict(), reason
         return False, None, reason
 
-    # ER-4: names scoped for the reproduction-replay determinism gate. A
+    # Names scoped for the reproduction-replay determinism gate. A
     # single successful observation can confirm one of these active legs; a
     # flaky one-shot confirmation would not reproduce, inflating precision.
     _CONFIRM_REPLAY_SCOPE = frozenset({"ssrf", "ssti", "command_injection"})
 
     async def _maybe_replay(self, validator, finding, exchange):
-        """ER-4: optional determinism gate wrapping validator.validate().
+        """Optional determinism gate wrapping validator.validate().
 
         DEFAULT OFF (self.confirm_replay false, or not set on this instance):
         awaits validate() exactly ONCE and returns that result object
@@ -539,7 +538,7 @@ class ConfirmMixin:
 
     async def _file_split_offs(self, exchange, reports, split_offs, case_for, run_context,
                                output, proofs, attribution=None) -> None:
-        """R11-1: file each proof a validator reached for a finding of another class
+        """File each proof a validator reached for a finding of another class
         as one finding of the class it proves, in its own report appended to
         `reports` -- once per (validator, class, proof) per run, and not when a
         finding of that class in `reports` already rests on that validator."""
@@ -647,7 +646,7 @@ class ConfirmMixin:
         the coverage ledger: a real, live-confirmed SQL injection would
         have been indistinguishable from "never tested" to that ledger.
         """
-        # W-2: central scope backstop. No validator is dispatched against an
+        # Central scope backstop. No validator is dispatched against an
         # exchange whose host is out of scope -- regardless of whether each
         # validator also self-enforces. Self-enforcement is defense-in-depth,
         # not the boundary: one validator constructed without allowed_hosts
@@ -655,7 +654,7 @@ class ConfirmMixin:
         # traffic. analyze()'s entry-point check covers the captured-exchange
         # path; this guards every other route into validator dispatch (the
         # graph loop, autonomous discovery, credential re-tests).
-        # active_mode=True here makes an EMPTY scope fail closed (W-17): live
+        # active_mode=True here makes an EMPTY scope fail closed: live
         # validators must never dispatch against an undeclared scope once active
         # testing is on. Passive analysis (the agent path) is unaffected -- only
         # this live-send dispatch is gated.
@@ -668,7 +667,7 @@ class ConfirmMixin:
                 "(active_mode=%s)",
                 (urlparse(exchange.url).hostname or ""), _active,
             )
-            # W-11: a run producing no confirmations because everything was out
+            # A run producing no confirmations because everything was out
             # of scope should say so at /telemetry, not silently.
             from harness import telemetry
             telemetry.record_event("validator_dispatch_scope_denied",
@@ -735,7 +734,7 @@ class ConfirmMixin:
                 if bind_context is not None:
                     validators = bind_context(validators, run_context)
                 if not validators and only_validators is None:
-                    # P0-1: an honest "never tested" record -- this finding's class
+                    # An honest "never tested" record -- this finding's class
                     # has no applicable confirmation leg, so no VALIDATION_DECISION
                     # will ever be emitted for it below. Recorded as an OBSERVATION
                     # (never VALIDATION_DECISION/FINDING_REVISION), so
@@ -789,30 +788,30 @@ class ConfirmMixin:
                     metas.append((finding, validator, case, routed))
         if not jobs:
             return [], []
-        # R29: bound this phase's concurrency instead of firing every
+        # Bound this phase's concurrency instead of firing every
         # finding x validator job at once. Unbounded fan-out let dozens of live
         # probes hit the target simultaneously (agent concurrency did not cover
         # this phase). Mutating validators already serialise through the safety
-        # gate's per-finding budget (R16).
+        # gate's per-finding budget.
         # getattr default tolerates test instances built via object.__new__
         # (which bypass __init__); real, config-constructed instances carry the
-        # config value set in __init__ (W-13).
+        # config value set in __init__.
         results = await bounded_gather(jobs, getattr(self, "max_concurrent_validations", 6))
         output: list[ValidationReport] = []
         proofs: list[dict] = []
-        split_offs: list = []  # R11-1: (proof, validator, source finding, proved class)
+        split_offs: list = []  # (proof, validator, source finding, proved class)
         for result, plan, meta in zip(results, plans, metas):
             finding, validator, case, routed = meta
             if isinstance(result, Exception):
                 log.warning("validator failed: %s", result)
-                # W-11: count the crashed leg so a run where a validator throws on
+                # Count the crashed leg so a run where a validator throws on
                 # every exchange (and thus confirms nothing) is visible at
                 # /telemetry, not just in the logs.
                 from harness import telemetry
                 telemetry.record_swallowed_exception(
                     f"validator_dispatch.{getattr(validator, 'name', 'validator')}", result,
                     run_id=getattr(run_context, "run_id", "") or "")
-                # Preserve the operational failure as an ERROR proof (R30/T01): a
+                # Preserve the operational failure as an ERROR proof: a
                 # crashed leg is recorded honestly, never dropped and never read as
                 # a boundary that held.
                 summary = f"validator failed: {type(result).__name__}: {result}"[:300]
@@ -832,7 +831,7 @@ class ConfirmMixin:
                 except Exception as e:  # boundary: proof bookkeeping must never break analysis
                     log.warning("proof bookkeeping failed for errored validator: %s", e)
                     summary = f"proof persistence failed: {e}"
-                # R06: return the failed attempt on the same path that records it,
+                # Return the failed attempt on the same path that records it,
                 # so the operator sees why confirmation did not run.
                 output.append(ValidationReport(
                     validator=getattr(validator, "name", "validator"), status="error",
@@ -880,7 +879,7 @@ class ConfirmMixin:
                     )
                 else:
                     result = replace(result, finding_class=finding.vulnerability_class)
-            # R11-1: a confirmation is this finding's proof only when the validator's
+            # A confirmation is this finding's proof only when the validator's
             # mechanism is the finding's class. A leg routed here by path or
             # response evidence (the .well-known probe, the exposure oracle) that
             # proved something else leaves this finding's verdict open; its proof
@@ -904,20 +903,20 @@ class ConfirmMixin:
                 confirmed=result.confirmed,
                 summary=result.summary,
                 evidence=result.evidence,
-                # FR-5 (F09): case identity for this validation attempt -- lets the
+                # Case identity for this validation attempt -- lets the
                 # confirmation gate bind a controlled negative to the SAME
                 # parameter it actually tested, not just the class.
                 url=getattr(exchange, "url", ""),
                 method=getattr(exchange, "method", ""),
                 parameter=getattr(finding, "parameter_name", ""),
-                # SC-3: bind this validation attempt to the principal it ran
+                # Bind this validation attempt to the principal it ran
                 # under, so the gate can't let a negative from one principal
                 # suppress a finding discovered under a different principal.
                 principal_id=getattr(finding, "principal_id", ""),
                 control_outcome=getattr(result, "control_outcome", "") or "",
                 manual_verification=getattr(result, "manual_verification", "") or "",
             ))
-            # I04: a check that cannot confirm automatically but leaves a
+            # A check that cannot confirm automatically but leaves a
             # human-verifiable candidate surfaces its steps as the finding's next
             # step (Burp details pane, reports, API). Guidance, never authority.
             if getattr(result, "manual_verification", "") and not result.confirmed:
@@ -926,7 +925,7 @@ class ConfirmMixin:
                 finding.suggested_test = result.manual_verification + (
                     f"\n\nAgent suggestion: {_previous}"
                     if _previous and result.manual_verification not in _previous else "")
-            # P0-1/T01 (RB-4 shared helper): VALIDATION_DECISION -- "why was it
+            # VALIDATION_DECISION -- "why was it
             # concluded (vulnerable or not)" -- plus the case-bound structured
             # proof for this attempt, built/persisted together by
             # _persist_confirmation_proof so PASS1 (here) and PASS2
@@ -935,9 +934,7 @@ class ConfirmMixin:
             # skipped), not only confirmations, so a REFUTED/UNVERIFIED
             # finding's reconstruction is just as complete, and each attempt
             # gets its OWN proof (unique proof_id). Additive -- the class-keyed
-            # confirmed-flag binding below stays as the compatibility view
-            # during migration (full case-bound confirmation is sequenced with
-            # issue identity, T06).
+            # confirmed-flag binding below stays as the compatibility view.
             try:
                 ok, proof_dict, reason = await self._persist_confirmation_proof(
                     case=case, validator_name=result.validator, run_id=getattr(run_context, "run_id", "") or "",
@@ -960,7 +957,7 @@ class ConfirmMixin:
                 if ok:
                     proofs.append(proof_dict)
                     if result.confirmed:
-                        # Batch H: confirmed, proof_id, case_id and confirmed_by_leg
+                        # Confirmed, proof_id, case_id and confirmed_by_leg
                         # (Step 4: the STRUCTURED leg name, not regex-parsed evidence)
                         # are set together by the one writer.
                         confirmation_gate.confirm_finding(
@@ -1053,7 +1050,7 @@ class ConfirmMixin:
         # denial rule. Cap confidence and severity so the guess stops reading as
         # actionable, while keeping it (at low) for audit.
         #
-        # RA-7: cross_identity_validator returns status="not_confirmed" for
+        # cross_identity_validator returns status="not_confirmed" for
         # THREE distinct outcomes -- a genuine control-held reject (every
         # considered identity + anon denied), an ownership-authorized
         # observation, and a BFLA reached-but-unproven observation. Only the

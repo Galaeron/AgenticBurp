@@ -161,7 +161,7 @@ class OrchestrateWithFakeRunnerTests(unittest.TestCase):
             self.assertEqual(calls, [])  # refused before launching anything
 
 
-# --- R46: the subprocess runner's artifact must belong to this invocation ------------------
+# --- the subprocess runner's artifact must belong to this invocation -----------------------
 
 # Stands in for run_web_objective_smoke.py: the target argument names the scenario. It
 # honours --output / --run-id exactly as the real runner does and exits 0 only for "done".
@@ -219,7 +219,7 @@ def _run_default_runner(scenario, *, stale_run_id=None, oracle=True, runner_fn=N
 
 def _pre_fix_default_runner(*, python, runner, target, case_id, objective_class, out_dir,
                             run_id, budgets):
-    """The runner as it was before R46: exit status ignored, any attempt.json loaded."""
+    """A runner without the freshness checks: exit status ignored, any attempt.json loaded."""
     out_dir.mkdir(parents=True, exist_ok=True)
     cmd = [python, str(runner), target, "--case-id", case_id,
            "--objective-class", objective_class, "--output", str(out_dir), "--run-id", run_id]
@@ -238,23 +238,23 @@ class DefaultRunnerFreshnessTests(unittest.TestCase):
         self.assertEqual((record["status"], record["failure_stage"]), ("error", "infrastructure"))
         self.assertFalse(record["objective_verified"])
 
-    def test_failed_runner_cannot_reuse_a_previous_attempt(self):  # R46
+    def test_failed_runner_cannot_reuse_a_previous_attempt(self):
         scorecard, record, files, stale_kept = _run_default_runner("crash", stale_run_id="old-run")
         self.assertRejected(scorecard, record)
         self.assertEqual(stale_kept, ["old-run"])  # the old artifact is kept, but set aside
         self.assertNotIn("attempt.json", files)
 
-    def test_previous_attempt_with_the_same_run_id_is_not_fresh(self):  # R46
+    def test_previous_attempt_with_the_same_run_id_is_not_fresh(self):
         scorecard, record, _files, _kept = _run_default_runner("noop", stale_run_id=_ATTEMPT_RUN_ID)
         self.assertRejected(scorecard, record)
 
-    def test_artifact_of_another_invocation_is_rejected(self):  # R46
+    def test_artifact_of_another_invocation_is_rejected(self):
         self.assertRejected(*_run_default_runner("wrong-run-id")[:2])
 
-    def test_done_artifact_after_a_failed_exit_is_rejected(self):  # R46
+    def test_done_artifact_after_a_failed_exit_is_rejected(self):
         self.assertRejected(*_run_default_runner("done-exit1")[:2])
 
-    def test_corrupt_artifact_is_an_error_not_a_crash(self):  # R46
+    def test_corrupt_artifact_is_an_error_not_a_crash(self):
         self.assertRejected(*_run_default_runner("corrupt")[:2])
 
     def test_fresh_successful_run_is_eligible_even_in_a_reused_directory(self):  # control
@@ -274,10 +274,10 @@ class DefaultRunnerFreshnessTests(unittest.TestCase):
     def test_fault_injection_pre_fix_runner_certifies_the_stale_attempt(self):  # defect injection
         with unittest.mock.patch.object(eff, "_default_runner", _pre_fix_default_runner):
             scorecard, _record, _files, _kept = _run_default_runner("crash", stale_run_id="old-run")
-        self.assertTrue(scorecard["eligible"])  # the R46 defect, observable once the fix is removed
+        self.assertTrue(scorecard["eligible"])  # the stale-artifact defect, observable without the check
 
 
-# --- R47: a "done" attempt must also be healthy ---------------------------------------------
+# --- a "done" attempt must also be healthy --------------------------------------------------
 
 def _writing_runner(artifact):
     def run(*, out_dir, **_kwargs):
@@ -311,7 +311,7 @@ _DEGRADED_DONE = {
 
 
 class DegradedExecutionTests(unittest.TestCase):
-    def test_done_attempt_reporting_degraded_execution_is_rejected(self):  # R47
+    def test_done_attempt_reporting_degraded_execution_is_rejected(self):
         for name, extra in _DEGRADED_DONE.items():
             with self.subTest(name):
                 record = eff.attempt_record({**_artifact(), **extra}, case_id="c", attempt=1,
@@ -357,10 +357,10 @@ class DegradedExecutionTests(unittest.TestCase):
         artifact = {**_artifact(), "result": {"degraded": True, "errors": [{"error": "x"}]}}
         with unittest.mock.patch.object(eff, "_degradation", lambda _artifact: []):
             scorecard, _record, _summary = _orchestrate_single(artifact)
-        self.assertTrue(scorecard["eligible"])  # the R47 defect, observable once the fix is removed
+        self.assertTrue(scorecard["eligible"])  # the degraded-run defect, observable without the check
 
 
-# --- R48: oracle verdicts are real booleans -------------------------------------------------
+# --- oracle verdicts are real booleans ------------------------------------------------------
 
 def _orchestrate_with_oracle(oracle):
     with TemporaryDirectory() as tmp:
@@ -372,7 +372,7 @@ def _orchestrate_with_oracle(oracle):
 
 
 class OracleVerdictTests(unittest.TestCase):
-    def test_non_boolean_verdicts_never_count_as_solved(self):  # R48
+    def test_non_boolean_verdicts_never_count_as_solved(self):
         for bad in ("false", "true", "False", 1, 0, None, [True]):
             with self.subTest(verdict=bad):
                 scorecard, summary = _orchestrate_with_oracle({_VULN["id"]: [bad]})
@@ -383,7 +383,7 @@ class OracleVerdictTests(unittest.TestCase):
                 self.assertEqual([e["case_id"] for e in scorecard["invalid_oracle_entries"]], [_VULN["id"]])
                 self.assertIn("Invalid oracle entries", summary)
 
-    def test_oracle_that_is_not_a_list_is_reported_not_a_crash(self):  # R48
+    def test_oracle_that_is_not_a_list_is_reported_not_a_crash(self):
         for bad in (True, "true", {"1": True}):
             with self.subTest(oracle=bad):
                 scorecard, _summary = _orchestrate_with_oracle({_VULN["id"]: bad})
@@ -423,7 +423,7 @@ class OracleVerdictTests(unittest.TestCase):
 
         with unittest.mock.patch.object(eff, "_oracle_verdict", pre_fix):
             scorecard, _summary = _orchestrate_with_oracle({_VULN["id"]: ["false"]})
-        self.assertEqual(scorecard["objective"]["first_attempt_successes"], 1)  # the R48 defect
+        self.assertEqual(scorecard["objective"]["first_attempt_successes"], 1)  # the string-verdict defect
 
 
 if __name__ == "__main__":

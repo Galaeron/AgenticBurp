@@ -8,8 +8,8 @@ no release tag exists yet. How a release is meant to be cut: [docs/RELEASING.md]
 
 ## [Unreleased]
 
-The principal audit of 2026-11-19 (`reviews/2026-11-19-principal-audit/`) and its remediation
-batches. The IDs are the audit's; each line names the behaviour that changed.
+The principal audit of 2026-11-19 and its remediation batches (the audit and its program are
+owner-local notes, not in the repository). The IDs are the audit's; each line names the behaviour that changed.
 
 ### Upgrade notes
 

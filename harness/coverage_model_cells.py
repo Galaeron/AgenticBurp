@@ -1,7 +1,7 @@
 """Coverage data model: phases, cell statuses and results, the (parameter, location) case
 key and the derivation of input cases from a captured request or a client route template.
 
-Part of the ARC-9 split of harness.coverage_model. Import these names from
+Part of the split of harness.coverage_model. Import these names from
 harness.coverage_model, the facade, not from this module.
 """
 from __future__ import annotations
@@ -102,7 +102,7 @@ _OPEN_STATUSES = frozenset({
 })
 # Cells `CoverageMatrix.not_tested()` lists: never attempted (not applicable,
 # skipped, still pending), attempted without an executed verdict (blocked,
-# inconclusive, errored) or still running when the report was taken (RV-O O6).
+# inconclusive, errored) or still running when the report was taken.
 # The fallback reasons cover a cell recorded without one.
 _NOT_TESTED_STATUSES = frozenset({
     CellStatus.NOT_APPLICABLE, CellStatus.SKIPPED,
@@ -211,14 +211,14 @@ class CellResult:
 # check: SQLi on `?search=` and SQLi on `?sort=` are different scenarios, and
 # confirming one must not mark the other tested. A `CaseKey` names the concrete
 # input (or explicit no-parameter value for a domain/endpoint check), aligned
-# field-for-field with `evidence.TestCaseRef` so a coverage case and its T01
+# field-for-field with `evidence.TestCaseRef` so a coverage case and its
 # proof share one identity:
 #
 #   parameter_location  ""|"query"|"body_json"|"body_form"|"header"|"path"
 #   parameter_name      the identity name -- a raw name, a JSON Pointer, or a
 #                       case-folded header name (originals kept in display_name)
 #   occurrence          0-based index so a repeated `?id=&id=` yields two cases
-#   workflow_state_id   optional T07 state ("" until a workflow supplies it)
+#   workflow_state_id   optional workflow state ("" until a workflow supplies it)
 #
 # `display_name` preserves the ORIGINAL replay representation (a header's real
 # casing, the raw parameter spelling) so an export can replay the exact request
@@ -227,7 +227,7 @@ class CellResult:
 
 # Header names that are transport/hop-by-hop plumbing, not user-controllable
 # application input -- excluded from derived header cases so coverage does not
-# invent parameters (T05: "derive testable inputs ... not invented parameters").
+# invent parameters (testable inputs are derived, never invented).
 _NON_INPUT_HEADERS = frozenset({
     "host", "content-length", "connection", "accept-encoding", "accept-language",
     "te", "trailer", "transfer-encoding", "upgrade", "keep-alive", "proxy-authorization",
@@ -241,7 +241,7 @@ class CaseKey:
     parameter_location: str = ""      # "" = the whole request (no-parameter case)
     parameter_name: str = ""          # raw name | JSON Pointer | folded header name
     occurrence: int = 0               # occurrence identity for a repeated name
-    workflow_state_id: str = ""       # T07 fills this
+    workflow_state_id: str = ""       # a workflow fills this
     display_name: str = ""            # original replay spelling (not identity)
 
     def coord_id(self) -> str:
@@ -262,7 +262,7 @@ class CaseKey:
         TestCaseRef.case_ids even though TestCaseRef has no occurrence field -- the
         coverage identity and the proof identity stay 1:1. The encoding is
         `<name>[occ:<n>]`, a structured token that does NOT collide with a literal
-        parameter named `<name>[<n>]` (the previous `id[1]` form did -- review R07)."""
+        parameter named `<name>[<n>]` (an `id[1]` form would)."""
         if self.occurrence:
             return f"{self.parameter_name}[occ:{self.occurrence}]"
         return self.parameter_name
@@ -298,7 +298,7 @@ NO_PARAMETER_CASE = CaseKey()
 
 
 def _json_pointers(obj, prefix: str = "") -> list[str]:
-    """RFC 6901 JSON Pointers to every LEAF of a parsed JSON body (T05: nested
+    """RFC 6901 JSON Pointers to every LEAF of a parsed JSON body (nested
     body fields use JSON Pointer). `~` and `/` in a key are escaped `~0`/`~1`.
     An empty container is itself a testable leaf (you can send a value there)."""
     def esc(token: str) -> str:

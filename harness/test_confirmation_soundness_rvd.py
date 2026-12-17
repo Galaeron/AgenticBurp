@@ -1,7 +1,5 @@
-"""Code review 02, batch RV-D: false confirmations in the CORS, IDOR,
-open-redirect and SSRF validators. Batch RV-D2 adds
-the residuals an independent verification found (V1, V2, V3 in
-reviews/2026-10-20-rv-implementation-verification/REPORT.md): an anonymous 5xx is
+"""False confirmations in the CORS, IDOR, open-redirect and SSRF validators,
+plus three residual cases: an anonymous 5xx is
 not a denial, single-principal IDOR never confirms, and a wildcard origin with
 credentials grants no credentialed read.
 
@@ -75,7 +73,7 @@ def _verdicts(reports):
 
 # --------------------------------------------------------------------- CORS
 class CorsCallerTests(_CallerBase):
-    """R09 (fixed trusted origin) and R08 (budget-blocked probe), via analyze()."""
+    """A fixed trusted origin and a budget-blocked probe, via analyze()."""
 
     def _analyze(self, headers, max_requests=50):
         from harness.models import StageOutcome
@@ -102,7 +100,6 @@ class CorsCallerTests(_CallerBase):
                                               force_agents=["cors"], bypass_cache=True))
         return result, sent
 
-    # R09
     def test_fixed_trusted_cors_origin_is_not_confirmed(self):
         result, sent = self._analyze({"Access-Control-Allow-Origin": "https://trusted.invalid",
                                       "Access-Control-Allow-Credentials": "true",
@@ -139,7 +136,6 @@ class CorsCallerTests(_CallerBase):
         self.assertTrue(confirmed, _verdicts(result.validation_reports))
         self.assertIn("Origin Reflection", confirmed[0].summary)
 
-    # RV-D2 V3
     def test_wildcard_with_credentials_does_not_confirm_credentialed_read(self):
         # The Fetch standard's CORS check fails a credentialed request answered
         # with Access-Control-Allow-Origin: *, so the probe origin reads nothing
@@ -155,7 +151,7 @@ class CorsCallerTests(_CallerBase):
         self.assertNotIn("appears secure", reports[0].summary)
 
     def test_wildcard_with_credentials_does_not_unlock_header_weaknesses(self):
-        # V3 with R09's rule: header weaknesses stay informational because the
+        # Wildcard with credentials, fixed-origin rule: header weaknesses stay informational because the
         # wildcard grants the probe origin no credentialed access.
         result, sent = self._analyze({"Access-Control-Allow-Origin": "*",
                                       "Access-Control-Allow-Credentials": "true",
@@ -166,14 +162,13 @@ class CorsCallerTests(_CallerBase):
                          _verdicts(result.validation_reports))
 
     def test_no_cors_headers_negative_control(self):
-        # R08 control: every probe ran and found nothing -> still a negative.
+        # Control for the budget case: every probe ran and found nothing -> still a negative.
         result, sent = self._analyze({})
         self.assertTrue(sent)
         self.assertFalse(any(v.confirmed for v in result.validation_reports))
         self.assertEqual([v.status for v in result.validation_reports], ["safe"],
                          _verdicts(result.validation_reports))
 
-    # R08
     def test_budget_blocked_cors_is_not_reported_safe(self):
         result, sent = self._analyze({}, max_requests=0)
         self.assertEqual(sent, [])
@@ -241,9 +236,9 @@ class IdorCallerTests(_CallerBase):
         return reports, sent
 
     def test_protected_object_read_by_one_principal_is_only_a_candidate(self):
-        # RV-D2 V2: alice's session reads bob's order, which is refused (login
-        # redirect) without a session. RV-D confirmed this. To this validator it
-        # is the same evidence as alice reading her own second order (V2), so it
+        # Alice's session reads bob's order, which is refused (login
+        # redirect) without a session. To this validator it
+        # is the same evidence as alice reading her own second order, so it
         # stays a candidate naming the missing second identity. IDOR read cannot
         # confirm alone; cross_identity is the two-principal proof.
         reports, sent = self._orders_verdict(protected=True)
@@ -264,8 +259,7 @@ class IdorCallerTests(_CallerBase):
 
 
 class IdorResidualCallerTests(_CallerBase):
-    """RV-D2 V1 and V2 (reviews/2026-10-20-rv-implementation-verification):
-    a failed anonymous control is not a denial, and one principal reading
+    """A failed anonymous control is not a denial, and one principal reading
     another protected object never confirms IDOR on its own."""
 
     def _verdict(self, anon_status, owner="alice", anon_text="temporary upstream failure",
@@ -470,7 +464,7 @@ class SsrfCallerTests(_CallerBase):
         self.assertTrue(any("/check?" in p for p in seen))
 
     def test_owned_loopback_url_validator_is_only_a_candidate(self):
-        # The R17 shape on a real socket: the app validates the URL and never
+        # The validate-but-never-fetch shape on a real socket: the app validates the URL and never
         # fetches it, so no callback arrives; the 400-vs-200 difference stays a
         # candidate.
         reports, seen = self._loopback_verdict("syntax", timeout=1.0)
@@ -482,7 +476,7 @@ class SsrfCallerTests(_CallerBase):
 class _UrlCheckApp:
     """Owned loopback app with ``GET /check?url=...``. Mode "fetch" really fetches
     the URL (no proxy, 2 s timeout); mode "syntax" only validates it, rejecting
-    ports other than 80/443 as the reviewer's R17 fixture does."""
+    ports other than 80/443."""
 
     def __init__(self, mode: str):
         import http.server

@@ -35,7 +35,7 @@ plus the assembly. Behavior is unchanged -- the methods moved verbatim and every
   active-probe and retry-agent entry points.
 - orchestrator_chain.py   (ChainMixin)   -- the graph-driven engagement loop
   (plan/run_engagement, auto-escalation, the investigate_engagement driver); the
-  investigate_engagement stages are the orchestrator_chain_*.py mixins (ARC-9).
+  investigate_engagement stages are the orchestrator_chain_*.py mixins.
 - orchestrator_report.py  (ReportMixin)  -- allocation planning, cost estimation,
   and the model/agent/effort management surface.
 """
@@ -79,7 +79,7 @@ from harness.validators import ValidatorRegistry
 
 
 # Names other modules and tests import from `harness.orchestrator` (it used to expose the whole
-# orchestrator_helpers namespace through a star import). ARC-9: the surface is now this explicit list;
+# orchestrator_helpers namespace through a star import). The surface is now this explicit list;
 # add a name here only for an importer that cannot take it from its defining module.
 __all__ = [
     "Orchestrator",
@@ -152,7 +152,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
                 back to resolve_operating_profile's documented no-provenance
                 heuristic -- see its docstring for the residual limitation.
         """
-        # P1-4: resolve the named operating profile (config["operating_profile"],
+        # Resolve the named operating profile (config["operating_profile"],
         # default "none") FIRST, before anything below reads `config`. This isn't
         # just about the attributes this method sets on self below -- AgentManager,
         # ValidatorRegistry, Coordinator, and AnalysisPipeline further down all take
@@ -165,7 +165,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         # engagement/cloud knobs off unconditionally, and explicit_keys above lets
         # an enabling profile respect an explicit operator disable).
         #
-        # G2 (item 10): a plain dict (a test, a tool) is merged over config.yaml's
+        # A plain dict (a test, a tool) is merged over config.yaml's
         # shipped values and parsed strictly (config_model.build_config); the
         # server passes its LoadedConfig, used as is. `self.settings` is the typed
         # model every reader uses; `self.config` the same values as a dict.
@@ -206,7 +206,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         self.max_body_chars = self.settings.server.max_body_chars
         self.allowed_hosts = self.settings.server.allowed_hosts
 
-        # W-13: concurrency caps read from ONE config block instead of magic
+        # Concurrency caps read from ONE config block instead of magic
         # numbers scattered through the dispatch code. max_concurrent_validations
         # bounds the per-exchange validator fan-out (was a getattr-default of 6,
         # ignoring config); early_termination_batch_size is the first-agent batch
@@ -215,7 +215,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         self.max_concurrent_validations = max(1, _conc.max_concurrent_validations)
         self.early_termination_batch_size = max(1, _conc.early_termination_batch_size)
 
-        # ER-4: reproduction-replay determinism gate. DEFAULT OFF -- when a
+        # Reproduction-replay determinism gate. DEFAULT OFF -- when a
         # scoped active leg (ssrf/ssti/command_injection) confirms, replaying
         # its confirming request once and requiring both runs to agree guards
         # against a flaky one-shot confirmation inflating precision. Off ships
@@ -245,7 +245,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
             offline=gha_cfg.offline,
             external_lookups=self.external_lookups_enabled)
         if not self.external_lookups_enabled:
-            # WL-11: with lookups off only a local snapshot can answer (it makes
+            # With lookups off only a local snapshot can answer (it makes
             # no network call). Without one the stage is OFF, so
             # _resolve_known_vulnerabilities returns None -- no report at all,
             # never an empty "checked, nothing found" one.
@@ -259,7 +259,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
             external_lookups=self.external_lookups_enabled,
         )
         if not self.external_lookups_enabled:
-            # WL-11: no local alternative exists for registry age, so the stage
+            # No local alternative exists for registry age, so the stage
             # is OFF (_check_registry_ages returns None: no claim).
             self.registry_checks_enabled = False
 
@@ -282,7 +282,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
             external_lookups=self.external_lookups_enabled,
         )
         if not self.external_lookups_enabled and not kev_cfg.local_file:
-            # WL-11: the CISA feed would have to be downloaded, so the KEV
+            # The CISA feed would have to be downloaded, so the KEV
             # escalation is OFF. A configured local_file is read locally and
             # stays on (no egress).
             self.kev_enabled = False
@@ -342,7 +342,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
             set(self.agent_manager.get_enabled_agents())
         )
 
-        # P1-6: one policy object for every active/engagement toggle below
+        # One policy object for every active/engagement toggle below
         # (adaptive_respin.*, iterative_agent.*, engagement.*) -- see
         # engagement_policy.py for the field-by-field default/coercion this
         # replaces (each was read inline here before). Built from the SAME
@@ -414,7 +414,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         # by coverage_leg_budget. Legs are still gated by active_enabled + scope.
         self.engagement_coverage_drive = self.engagement_policy.engagement_coverage_drive
         self.coverage_leg_budget = self.engagement_policy.coverage_leg_budget
-        # T05/R26: drive coverage at CONCRETE-INPUT granularity -- fan each parameter
+        # Drive coverage at CONCRETE-INPUT granularity -- fan each parameter
         # leg over the endpoint template's real inputs (query/body/object-id) so a
         # confirmation binds to the exact parameter case, and un-run inputs stay
         # visibly pending instead of a coarse endpoint-wide verdict. DEFAULT OFF
@@ -435,7 +435,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         self.coverage_drive_seconds = self.engagement_policy.coverage_drive_seconds
         self.coverage_endpoint_check_share = self.engagement_policy.coverage_endpoint_check_share
         self.coverage_identity_substitution = self.engagement_policy.coverage_identity_substitution
-        # P2-1: business-context planning agent (BusinessContextAgent). DEFAULT
+        # Business-context planning agent (BusinessContextAgent). DEFAULT
         # OFF. When on, investigate_engagement runs ONE application-context pass
         # that builds an Application Semantic Model (roles/objects/workflows/
         # value-flows/sinks + ranked chaining HYPOTHESES) and uses it to RE-RANK

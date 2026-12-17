@@ -650,7 +650,7 @@ def is_low_confidence_generic_guess(finding, floor: float = 0.5, generic_classes
     return _generic_class_key(vc) in generic_classes
 
 
-# 2026-09-25 FR-4 (supersedes BM-1): offline re-score of the captured
+# An offline re-score of the captured
 # benchmark findings (reviews/2026-09-25/benchmark/*_strict_3x.json) showed
 # confidence is the WRONG lever for exactly two catch-all classes --
 # `misconfig` and `info_disclosure` are 69 of 101 pooled FPs but only 8 of 30
@@ -719,16 +719,16 @@ def is_uncorroborated_catchall_guess(finding, catchall_classes=None) -> bool:
 
 
 def _controlled_negatives(validation_reports: list | None) -> dict:
-    """Case-aware collector (FR-5/F09) of controlled NEGATIVEs: validators that
+    """Case-aware collector of controlled NEGATIVEs: validators that
     actually ran, returned `not_confirmed` AND observed their control hold
-    (EFF-1: `control_outcome == "control_held"`) -- as opposed to a leg that
+    (`control_outcome == "control_held"`) -- as opposed to a leg that
     never produced a verdict (skipped / error / disabled / absent), or one that
     returned `not_confirmed` with no held control (an empty outcome, a failed
     control, a tool that did not run). Neither is evidence of a false positive,
     so neither may be labelled as one: the finding stays UNVERIFIED.
 
     Returns {canonical_class: {(parameter_or_empty, principal_or_empty), ...}}.
-    A negative whose `ValidationReport.parameter` is empty (the pre-FR-5
+    A negative whose `ValidationReport.parameter` is empty (the
     default, or a genuinely non-parameter-scoped check) is recorded as a
     CLASS-LEVEL negative -- kept under the empty-parameter tuple -- and
     continues to refute any same-class finding with an EMPTY parameter_name
@@ -736,8 +736,8 @@ def _controlled_negatives(validation_reports: list | None) -> dict:
     negative with a NON-EMPTY parameter only refutes a finding with that SAME
     parameter_name: one parameter's controlled negative must not demote a
     different, untested parameter of the same class to "likely false
-    positive" (SC-3: nor an unknown/empty parameter -- the empty string is no
-    longer a wildcard that matches everything).
+    positive" (nor an unknown/empty parameter -- the empty string is not
+    a wildcard that matches everything).
 
     Each entry also carries the `principal_id` the validator ran under,
     so a negative recorded for one principal cannot be used to refute a
@@ -759,18 +759,18 @@ def _controlled_negatives(validation_reports: list | None) -> dict:
 
 def _has_controlled_negative(
         negatives: dict, fc_canon: str, parameter_name: str, principal_id: str = "") -> bool:
-    """FR-5/SC-3 (F09): True when `negatives` (from `_controlled_negatives`)
+    """True when `negatives` (from `_controlled_negatives`)
     contains a controlled negative that REFUTES a finding of class
     `fc_canon`, parameter `parameter_name`, and principal `principal_id`.
 
     A negative (neg_param, neg_principal) matches iff:
-      - neg_param == parameter_name (exact match; SC-3 retires the old
-        `"" in params` wildcard -- an empty-parameter negative no longer
-        refutes a finding whose OWN parameter is a specific, known value; it
+      - neg_param == parameter_name (exact match; no
+        `"" in params` wildcard -- an empty-parameter negative does not
+        refute a finding whose OWN parameter is a specific, known value; it
         only refutes another empty-parameter [genuinely endpoint-level]
         finding), AND
-      - principal_id matches exactly (R3: an unknown/empty principal on one
-        side no longer wildcards a resolved principal on the other).
+      - principal_id matches exactly (an unknown/empty principal on one
+        side does not wildcard a resolved principal on the other).
 
     A same-class negative recorded under a DIFFERENT non-empty parameter, or
     under a different resolved principal, does NOT match here -- that is the
@@ -808,10 +808,10 @@ def apply_confirmation_suppression(
       in `validation_reports`): the leg actually ran against this finding's own
       parameter (or a class-level/parameter-less negative -- backward compat for
       non-parameter-scoped checks), said no, AND reported its control held
-      (EFF-1: `control_outcome == "control_held"`) -> likely false positive.
+      (`control_outcome == "control_held"`) -> likely false positive.
       A `not_confirmed` with an empty / failed / not-run control is UNVERIFIED.
       severity -> "low", confidence <= 0.35, verdict "unconfirmed_hypothesis",
-      prefix "[Hypothesis]". FR-5 (F09): a controlled negative recorded against a
+      prefix "[Hypothesis]". A controlled negative recorded against a
       DIFFERENT parameter of the same class does NOT refute this finding.
     - UNVERIFIED (live-verified leg but NO controlled negative for this case
       executed -- the leg was skipped / errored / disabled / not run for this
@@ -872,7 +872,7 @@ def apply_confirmation_suppression(
 
             if tier == "live":
                 fc_canon = _canon(finding.vulnerability_class) or (finding.vulnerability_class or "").lower()
-                # FR-5 (F09): bind the negative to the SAME case (parameter), not
+                # Bind the negative to the SAME case (parameter), not
                 # just the class -- a controlled negative on parameter A must not
                 # refute an untested parameter B of the same class.
                 has_controlled_negative = _has_controlled_negative(

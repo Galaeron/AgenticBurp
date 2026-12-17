@@ -14,9 +14,9 @@ def _finding(vc, severity="high", confidence=0.85, confirmed=False):
 
 def _neg(finding_class, validator="v", parameter="", principal="", control_outcome="control_held"):
     """A ValidationReport representing a REAL controlled negative: a leg ran,
-    returned not_confirmed AND observed its control hold (EFF-1: only
+    returned not_confirmed AND observed its control hold (only
     control_outcome="control_held" counts). This is what earns a REFUTED verdict.
-    FR-5 (F09): `parameter` binds the negative to a specific case; the default
+    `parameter` binds the negative to a specific case; the default
     ("") is a class-level negative, preserved for backward compatibility.
     `principal` binds the negative to the principal it ran under, so it
     can't refute a finding discovered under a different, resolved principal."""
@@ -28,7 +28,7 @@ def _neg(finding_class, validator="v", parameter="", principal="", control_outco
 
 def _finding_param(vc, parameter_name, severity="high", confidence=0.85, confirmed=False,
                     principal=""):
-    """Like `_finding`, but with an explicit parameter_name -- FR-5 (F09) case
+    """Like `_finding`, but with an explicit parameter_name -- case
     binding is keyed on this field. `principal` sets principal_id."""
     return Finding(vulnerability_class=vc, confidence=confidence, severity=severity,
                    summary=f"{vc} on /x param={parameter_name}", evidence="e",
@@ -186,7 +186,7 @@ class TestLegAwareThreeState(unittest.TestCase):
 
     def test_explicit_override_still_promotes_provisional_subclass(self):
         """The Phase-2 promotion seam must still work: an explicit override that
-        names dom_xss promotes it to live (R09 must not break deliberate promotion)."""
+        names dom_xss promotes it to live (the gate must not break deliberate promotion)."""
         from harness.confirmation_gate import LIVE_VERIFIED_MARKERS
         self.assertEqual(leg_tier("dom_xss"), "provisional")
         promoted = LIVE_VERIFIED_MARKERS | {"dom_xss"}
@@ -245,15 +245,14 @@ class TestLegAwareThreeState(unittest.TestCase):
 
 
 class CaseBoundNegativeEvidenceTests(unittest.TestCase):
-    """FR-5 (F09): a controlled negative must refute only the SAME CASE
+    """A controlled negative must refute only the SAME CASE
     (class + parameter) it actually tested, not every same-class finding.
-    Before this fix, `_controlled_negative_classes` keyed purely on
-    canonicalize(finding_class), so one parameter's controlled negative
-    demoted ALL same-class unconfirmed findings -- including a different,
+    Keyed purely on canonicalize(finding_class), one parameter's controlled
+    negative would demote ALL same-class unconfirmed findings -- including a different,
     never-tested parameter -- to "likely false positive"."""
 
     def test_negative_on_parameter_A_does_not_refute_parameter_B(self):
-        """Caller test (the F09 fix): two unconfirmed sqli findings on the same
+        """Caller test: two unconfirmed sqli findings on the same
         exchange, one per parameter. A controlled negative for parameter A
         refutes A, but B -- a different, untested parameter of the SAME class --
         must stay UNVERIFIED, never demoted to "likely false positive"."""
@@ -289,21 +288,18 @@ class CaseBoundNegativeEvidenceTests(unittest.TestCase):
         self.assertEqual(finding_a.severity, "low")
 
     def test_negative_control_2_parameter_less_negative_refutes_parameter_less_finding(self):
-        """NEGATIVE CONTROL 2 -- SC-3 defect-correction (REVIEW.md A3): this
-        test used to pin the DEFECT itself. It asserted that a parameter-LESS
-        negative (parameter="") refuted a finding with a SPECIFIC, known
-        parameter ("C") -- i.e. it used the empty string as a wildcard that
-        matched every case, including one that was never tested. That was
-        exactly the "unknown-parameter hazard" SC-3 closes: an empty
-        parameter on the NEGATIVE side does double duty as both "genuinely
-        endpoint-level" and "the tested finding's parameter was unknown", and
-        the old code could not tell those apart.
+        """NEGATIVE CONTROL 2 -- the unknown-parameter hazard: a parameter-LESS
+        negative (parameter="") must not act as a wildcard that matches every
+        case, including one that was never tested. An empty parameter on the
+        NEGATIVE side would do double duty as both "genuinely endpoint-level"
+        and "the tested finding's parameter was unknown", which cannot be told
+        apart.
 
-        Corrected behaviour: a parameter-LESS negative still refutes a
+        Behaviour: a parameter-LESS negative still refutes a
         parameter-LESS finding (a genuinely endpoint/non-parameter-scoped
         check refuting a same-shaped finding) -- that is the real backward-
         compatible case this control is meant to protect, and it is
-        PRESERVED. It no longer reaches across to refute a finding that DOES
+        PRESERVED. It does not reach across to refute a finding that DOES
         have a specific parameter -- see
         `test_parameter_less_negative_does_not_refute_specific_parameter_finding`
         for that hazard-closed case."""
@@ -318,10 +314,10 @@ class CaseBoundNegativeEvidenceTests(unittest.TestCase):
         self.assertEqual(finding_empty.severity, "low")
 
     def test_parameter_less_negative_does_not_refute_specific_parameter_finding(self):
-        """SC-3 hazard-closed test: a parameter-LESS negative (parameter="")
+        """Hazard-closed test: a parameter-LESS negative (parameter="")
         must NOT refute a finding with a SPECIFIC, known parameter ("C") --
-        this is the wildcard defect `_has_controlled_negative` used to have
-        (`if "" in params: return True`). The finding's own parameter was
+        an empty-string wildcard (`if "" in params: return True`) would
+        refute it. The finding's own parameter was
         never actually tested by this negative, so it must fall through to
         UNVERIFIED, not be demoted to "likely false positive"."""
         finding_c = _finding_param("sqli", "C", severity="critical")
@@ -362,24 +358,23 @@ class CaseBoundNegativeEvidenceTests(unittest.TestCase):
         self.assertEqual(finding_user.severity, "low")
 
     def test_r3_unknown_principal_negative_is_not_a_wildcard(self):
-        """R3 (residual A3/SC-3): the four probes.py `suppression_*` cases as a
+        """The four probes.py `suppression_*` cases as a
         caller test. A finding discovered under a RESOLVED principal ("alice")
         on parameter "id" is confronted with one not_confirmed control that
         varies by (parameter, principal). Only a control bound to the SAME
         parameter AND the SAME principal refutes it.
 
         The load-bearing case is `unknown_principal`: an UNKNOWN/empty control
-        principal must NOT wildcard onto "alice". Pre-R3 that empty principal
-        was treated as a match (probes.json recorded it as
-        `unconfirmed_hypothesis` -- wrongly refuted); the fix makes it
+        principal must NOT wildcard onto "alice": treated as a match it would
+        give `unconfirmed_hypothesis` (wrongly refuted); it gives
         `inconclusive_unverified`. The existing cross/same-principal tests use
-        two RESOLVED principals (admin/user) and so passed even before R3 --
-        they never exercised the empty-principal wildcard this pins. The other
+        two RESOLVED principals (admin/user) and so do not
+        exercise the empty-principal wildcard this pins. The other
         three cases mirror the review's probe verbatim as regression guards."""
         cases = [
             # (label, neg_parameter, neg_principal, expected_verdict)
             ("empty_param", "", "alice", "inconclusive_unverified"),
-            ("unknown_principal", "id", "", "inconclusive_unverified"),  # R3 fix (was unconfirmed_hypothesis)
+            ("unknown_principal", "id", "", "inconclusive_unverified"),  # not unconfirmed_hypothesis
             ("other_principal", "id", "bob", "inconclusive_unverified"),
             ("matching", "id", "alice", "unconfirmed_hypothesis"),
         ]

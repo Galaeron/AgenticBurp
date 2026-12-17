@@ -1,4 +1,4 @@
-"""Code review 02, batch RV-L: a check whose sends were refused or failed is not
+"""A check whose sends were refused or failed is not
 a negative, and an execution or size signal must be the one the check controls.
 
 L1 ssrf, L2 open_redirect, L3 ssti and L4 api_security returned a negative when
@@ -505,8 +505,7 @@ class _SourceEchoDriver:
 
 class _DialogOnlyDriver(_SourceEchoDriver):
     """A page whose alert fired with the computed product, but whose console
-    stayed silent (RV-O O8: was an alert of the nonce, which the payloads no
-    longer carry)."""
+    stayed silent (the payloads carry no nonce)."""
 
     async def visit(self, url, **kwargs):
         self.visits.append(url)
@@ -523,8 +522,8 @@ class _ComputingDriver(_SourceEchoDriver):
 
 
 class ExecutionChallengeTests(_RvlBase):
-    """L7: only an exact console event equal to the product a*b confirms (RV-O
-    O8 added an exact dialog). The payload carries the operands, never the
+    """L7: only an exact console event equal to the product a*b confirms (so does
+    an exact dialog). The payload carries the operands, never the
     product, so an echo cannot match."""
 
     def _browser(self, driver):
@@ -535,8 +534,8 @@ class ExecutionChallengeTests(_RvlBase):
         return self._validate("dom_xss", DomXssValidator(allowed_hosts=["shop.invalid"], driver=driver),
                               _finding("dom_xss"), _exchange("http://shop.invalid/page?ref=1"))
 
-    # RV-O O8, owner decision 2026-10-21: an echo in a dialog, or a page error,
-    # is a candidate to check by hand (inconclusive), no longer not_confirmed.
+    # Owner decision: an echo in a dialog, or a page error, is a candidate
+    # to check by hand (inconclusive), not not_confirmed.
     # A console echo keeps its verdict, and no echo ever confirms.
     _ECHO = {"console": "not_confirmed", "dialogs": "inconclusive", "page_errors": "inconclusive"}
 
@@ -558,9 +557,7 @@ class ExecutionChallengeTests(_RvlBase):
                 self._assert_unconfirmed(self._dom(d), d, self._ECHO[sinks[0]])
 
     def test_browser_xss_dialog_alone_with_the_product_confirms(self):
-        # RV-O O8, owner decision 2026-10-21 (was
-        # test_browser_xss_dialog_alone_does_not_confirm, which wanted
-        # not_confirmed): a dialog showing exactly the computed product is
+        # Owner decision: a dialog showing exactly the computed product is
         # execution, and the report says it was shown by the dialog only.
         d = _DialogOnlyDriver("query")
         reports = self._browser(d)
@@ -580,7 +577,7 @@ class ExecutionChallengeTests(_RvlBase):
             for mod in (browser_xss_validator, dom_xss_validator):
                 a, b, expected = mod._challenge()
                 self.assertEqual(expected, str(a * b))
-                payloads = (mod._payloads(a, b) if mod is browser_xss_validator  # RV-O O8: no nonce
+                payloads = (mod._payloads(a, b) if mod is browser_xss_validator  # no nonce
                             else mod._fragment_payloads(a, b))
                 for payload in payloads:
                     self.assertNotIn(expected, payload)

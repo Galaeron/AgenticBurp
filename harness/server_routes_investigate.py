@@ -1,4 +1,4 @@
-"""The flagship investigation job routes: start (P1-7 pre-admission, then the P1-8
+"""The flagship investigation job routes: start (pre-admission, then the
 bounded admission), list, poll, fetch the result and cancel. The job registry itself
 stays in harness.server: one shared state.
 
@@ -69,7 +69,7 @@ class InvestigateRequest(_BaseModel):
     # shared_with}). Malformed entries are ignored with a warning, never confirm.
     protected_paths: list[str] = Field(default_factory=list, max_length=1000)
     owners: list[dict] = Field(default_factory=list, max_length=1000)
-    # I16 persistence: opt in to the declarations saved for this target with
+    # Opt in to the declarations saved for this target with
     # PUT /engagement/{host}/declarations. Off by default: saved lists never apply
     # to a request that did not ask. Per field, a non-empty request list REPLACES
     # the saved one (never merged); an empty request field takes the saved list.
@@ -101,7 +101,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         from harness.run_context import RunContext
         from urllib.parse import urlsplit
 
-        # P1-7 pre-admission check -- runs BEFORE any job/task is created or any
+        # Pre-admission check -- runs BEFORE any job/task is created or any
         # target request is made. An investigation start request must use scope
         # that is ALREADY pre-authorized (orchestrator.allowed_hosts, sourced from
         # config.yaml server.allowed_hosts); it may never grant new scope by the
@@ -136,7 +136,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                 detail=f"target {req.base_url!r} is not in pre-authorized scope "
                        f"(server.allowed_hosts); investigate cannot grant new scope")
 
-        # I16 persistence, opt-in only: resolve the saved declarations into the request
+        # Opt-in only: resolve the saved declarations into the request
         # before anything reads its lists (journal key, kwargs), so a run that opted in
         # behaves exactly like one that sent the same lists itself.
         declarations_source = None
@@ -156,8 +156,8 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
             if update:
                 req = req.model_copy(update=update)
 
-        # P1-8 admission bound -- an ADDITIONAL gate that runs strictly AFTER
-        # P1-7's route/base_url-consistency and pre-authorized-scope checks
+        # Admission bound -- an ADDITIONAL gate that runs strictly AFTER
+        # the route/base_url-consistency and pre-authorized-scope checks
         # above, never before or in place of them. First release any terminal
         # jobs past their retention window (frees capacity room), then reject if
         # concurrent running/cancelling jobs are already at the cap. This is a
@@ -274,7 +274,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                             # remote provider. Read from config, not from a live
                             # provider object, so this never touches an API key.
                             "coordinator_provider": srv.settings.coordinator.provider,
-                            # AR-10 P2: whether Ollama calls ran with thinking on
+                            # Whether Ollama calls ran with thinking on
                             # (ollama.think); "off" means no reasoning-mode result.
                             "think": __import__("harness.ollama_client", fromlist=["think_setting"]).think_setting(
                                 srv.settings.ollama.think),

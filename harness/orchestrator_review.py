@@ -162,7 +162,7 @@ async def review_captured_exchanges(orch, state, captured, *, max_reviews: int =
             model_failed=model_failed, journal_key=journal_key,
             should_stop=should_stop, outcome_out=outcome_out, groups=groups,
             report_left=report_left)
-    # HU-5: whatever ends the review (a bound, an error, a cancellation), the handoff
+    # Whatever ends the review (a bound, an error, a cancellation), the handoff
     # gets the captures it left unreviewed. Bookkeeping only.
     seen = seen if seen is not None else set()
     _handoff.attach_state(state)
@@ -248,7 +248,7 @@ async def _review_captured_exchanges(orch, state, captured, *, max_reviews, run_
             reviewed += 1
             tier = assessment_health.TIER_NAMES[assessment_health.capture_tier(ex)]
             tier_counts[tier] += 1
-            # R05: record the captured request template on its endpoint so the graph +
+            # Record the captured request template on its endpoint so the graph +
             # coverage replay the real body/query/content-type/object-id, not an empty
             # fabricated shape. Cheap and additive; failure must not sink the review.
             try:
@@ -346,7 +346,7 @@ async def universal_header_audit(orch, state, captured, *, max_exchanges: int = 
     if not hasattr(orch, 'validator_registry') or orch.validator_registry is None:
         return 0
 
-    # HU-5: every capture starts out unreviewed in the run's handoff, so a run that
+    # Every capture starts out unreviewed in the run's handoff, so a run that
     # stops before capture review still names them. Bookkeeping only.
     try:
         from harness import run_handoff
@@ -361,7 +361,7 @@ async def universal_header_audit(orch, state, captured, *, max_exchanges: int = 
     if not audit_validators:
         return 0
     if run_context is not None:
-        # I03: the audit's active probes spend the owning run's transport.
+        # The audit's active probes spend the owning run's transport.
         audit_validators = orch.validator_registry.bind_run_context(audit_validators, run_context)
 
     from harness.validators.verbose_error_validator import (

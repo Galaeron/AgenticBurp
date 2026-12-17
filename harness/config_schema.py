@@ -12,7 +12,7 @@ This module:
     it can be logged at startup without breaking a run; pass strict=True to raise.
   - config_fingerprint(cfg): a stable hash of the effective config, so a run's
     manifest can prove WHICH configuration produced it and a silent config change
-    is not mistaken for a target change (reproducibility, W-20 / feeds W-24).
+    is not mistaken for a target change (reproducibility).
   - redacted_effective_config(cfg): the merged config with secrets removed, for
     an effective-config dump.
 
@@ -34,7 +34,7 @@ _log = logging.getLogger("harness.config_schema")
 
 
 _VALID_FAIL_OPEN_MODES = {"all", "curated"}
-# AR-1 (LOOP half): agent-family routing mode. "agents" (default, shipped) is
+# Agent-family routing mode. "agents" (default, shipped) is
 # today's per-agent fan-out. "families" collapses dispatched agents into
 # per-family composed calls (harness/agent_families.py) -- NOT a safety flag
 # (it only reduces model-call count; sends no live traffic, widens no
@@ -256,7 +256,7 @@ from harness.config_fingerprint import (  # noqa: E402,F401
 # SafeDefaultGuardTests-covered flags in that committed file are untouched
 # no matter which profiles exist here.
 #
-# P0-5 composition rule (supersedes the original P1-4 rule below it -- see
+# Composition rule (see
 # the module-level docstring on resolve_operating_profile for the full
 # writeup). Two guarantees now hold, in this order:
 #
@@ -277,8 +277,8 @@ from harness.config_fingerprint import (  # noqa: E402,F401
 #      knob. "Explicitly set" is now sourced from `explicit_keys` when the
 #      caller provides it -- the set of dotted paths the operator actually
 #      wrote (e.g. the keys present in the git-ignored config.local.yaml
-#      overlay; see harness/server.py's load_config()). This replaces the
-#      original "current != shipped baseline" heuristic, which could not
+#      overlay; see harness/server.py's load_config()). The
+#      "current != shipped baseline" heuristic alone cannot
 #      tell an explicit value that happens to EQUAL the baseline (e.g. an
 #      operator writing `validators.active_enabled: false` in
 #      config.local.yaml, same as the shipped default) from a knob the
@@ -286,20 +286,20 @@ from harness.config_fingerprint import (  # noqa: E402,F401
 #      an explicit safety disable back on. When `explicit_keys` is None (no
 #      provenance available to this call -- e.g. a caller that hasn't
 #      adopted the seam, or a config assembled ad hoc in a test), resolution
-#      falls back to the original "current != baseline" heuristic; this is
+#      falls back to the "current != baseline" heuristic; this is
 #      strictly a fallback and is the documented residual limitation: an
 #      explicit-but-baseline-equal disable in that no-provenance case is
 #      indistinguishable from an untouched default and CAN be turned on by
-#      an enabling profile, same as before P0-5. It never gets less safe
-#      than that pre-P0-5 behavior.
+#      an enabling profile. It is never less safe than the heuristic
+#      alone.
 # ---------------------------------------------------------------------------
 
 # Every active/mutating/discovery/engagement/cloud knob a SAFETY-AUTHORITATIVE
 # profile (passive-only) must force off. Deliberately broader than any single
 # profile's preset dict above -- it also covers engagement.* and
 # coordinator.cloud_* knobs that passive-only's preset never mentioned, which
-# is exactly the gap P0-5 closes (those could previously be left ON by
-# passive-only). Kept in lockstep with P0-4's SafeDefaultGuardTests.SAFE_CHECKS
+# a preset-only rule would leave ON under passive-only. Kept in lockstep with
+# SafeDefaultGuardTests.SAFE_CHECKS
 # (everything there except server.allowed_hosts, which is a scope declaration,
 # not an active/mutating/discovery/engagement/cloud toggle).
 _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
@@ -374,7 +374,7 @@ def _get_dotted(d: dict, dotted_path: str):
 
 
 def flatten_explicit_keys(overlay: dict, prefix: str = "") -> set[str]:
-    """P0-5 provenance helper: turn a config overlay (e.g. the parsed
+    """Provenance helper: turn a config overlay (e.g. the parsed
     contents of the git-ignored config.local.yaml, BEFORE it's merged into
     the base config) into the set of dotted leaf paths it sets. This is the
     `explicit_keys` provenance source resolve_operating_profile accepts --
@@ -505,8 +505,7 @@ def resolve_operating_profile(
     *,
     explicit_keys: set[str] | None = None,
 ) -> dict:
-    """Apply a named operating profile (P1-4, safety contract tightened by
-    P0-5) to `config`, returning the EFFECTIVE config used to build the
+    """Apply a named operating profile to `config`, returning the EFFECTIVE config used to build the
     orchestrator and its sub-components (AgentManager, ValidatorRegistry,
     Coordinator, AnalysisPipeline all read straight from this same dict, not
     just orchestrator instance attributes, so the profile must be applied to
@@ -558,7 +557,7 @@ def resolve_operating_profile(
             is_explicit = dotted_path in explicit_keys
         else:
             # Fallback (documented residual limitation -- see module
-            # comment): no provenance, so fall back to the original P1-4
+            # comment): no provenance, so fall back to the baseline
             # heuristic. Cannot distinguish an explicit value equal to the
             # baseline from an untouched default.
             current = _get_dotted(config, dotted_path)
@@ -572,7 +571,7 @@ def resolve_operating_profile(
         _set_dotted(result, dotted_path, preset_value)
 
     if name in _SAFETY_AUTHORITATIVE_PROFILES:
-        # P0-5 core safety guarantee: passive-only (and any future
+        # Core safety guarantee: passive-only (and any future
         # safety-authoritative profile) must NEVER leave an active/mutating/
         # discovery/engagement/cloud flag on, even if the incoming config had
         # it explicitly True and even for knobs the preset dict above never

@@ -15,7 +15,7 @@ from harness.validators.idor_read_validator import (
 )
 from harness.testing_fixtures.fake_run import enclosed_case, use_policy
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['t.test'])
 
 
@@ -58,7 +58,7 @@ class ReadDifferentialTests(_Gate):
 
     def test_username_idor_with_supplied_candidate_is_a_candidate(self):
         # Distinct account page per id; absent id -> not found. carlos supplied.
-        # R14: the account pages are protected -- without the session cookie the
+        # The account pages are protected -- without the session cookie the
         # app redirects to its login page, so only the session unlocks carlos.
         # RV-D2 V2: wiener's session alone cannot show carlos's page is not
         # wiener's to read, so it stays a candidate naming a second identity.
@@ -85,7 +85,7 @@ class ReadDifferentialTests(_Gate):
         self.assertNotIn("KEY-CARLOS", res.evidence)  # other object's data redacted
 
     def test_numeric_idor_via_neighbour_is_a_candidate(self):
-        # R14: orders are protected -- an unauthenticated read is refused.
+        # Orders are protected -- an unauthenticated read is refused.
         # RV-D2 V2: still one principal, so a candidate, not a confirmation.
         async def app(self, method, url, headers=None, content=None):
             seg = urlsplit(url).path.rsplit("/", 1)[-1]

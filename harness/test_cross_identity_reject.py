@@ -1,4 +1,4 @@
-"""B2-4(a): offline proof that the deterministic cross-identity REJECT ->
+"""Offline proof that the deterministic cross-identity REJECT ->
 downgrade path in harness/orchestrator_confirm.py:_validate_findings (the
 block right after the proof-persistence loop, guarded by
 `result.validator == "cross_identity" and result.status == "not_confirmed"
@@ -63,7 +63,7 @@ class _CrossIdentityNotConfirmedValidator:
     a GENUINE control-held reject: every other configured identity and the
     anonymous baseline were denied, so it reports not_confirmed/confirmed=False
     WITH control_outcome="control_held" -- the exact signal the deterministic
-    downgrade block keys on (RA-7: this is one of the two "rejects ==
+    downgrade block keys on (this is one of the two "rejects ==
     considered" return sites in cross_identity_validator.py, which are the
     only sites that set control_outcome)."""
     name = "cross_identity"
@@ -84,12 +84,12 @@ class _CrossIdentityNotConfirmedValidator:
 
 
 class _CrossIdentityBflaReachedUnprovenValidator:
-    """RA-7 NEGATIVE CONTROL stub: models cross_identity_validator's BFLA
+    """NEGATIVE CONTROL stub: models cross_identity_validator's BFLA
     reached-but-unproven observation (_confirm_bfla, ~340-349) -- a
     non-privileged identity REACHED an admin-namespaced function but this leg
     could not prove it returned the same privileged data an admin sees. This
     is status="not_confirmed" with control_outcome="inconclusive" (matching the
-    real validator per R2, NOT a control-held reject) -- "a lead, not proof".
+    real validator, NOT a control-held reject) -- "a lead, not proof".
     Must NOT be capped/demoted at _validate_findings, nor refuted at the gate."""
     name = "cross_identity"
     version = ""
@@ -111,12 +111,12 @@ class _CrossIdentityBflaReachedUnprovenValidator:
 
 
 class _CrossIdentityOwnershipAuthorizedValidator:
-    """RA-7 NEGATIVE CONTROL stub: models cross_identity_validator's
+    """NEGATIVE CONTROL stub: models cross_identity_validator's
     ownership-authorized observation (~452-460) -- a principal reached the
     object but OwnershipLedger says it was explicitly authorized (own /
     shared / public), so this is authorized sharing, not BOLA. Also
     status="not_confirmed" with control_outcome="inconclusive" (matching the
-    real validator per R2). Must NOT be capped/demoted, nor refuted at the gate."""
+    real validator). Must NOT be capped/demoted, nor refuted at the gate."""
     name = "cross_identity"
     version = ""
 
@@ -270,7 +270,7 @@ class CrossIdentityRejectTests(unittest.TestCase):
         self.assertIsNone(finding.original_confidence)
 
     def test_bfla_reached_unproven_does_not_downgrade(self):
-        """RA-7 NEGATIVE CONTROL: cross_identity returns not_confirmed for the
+        """NEGATIVE CONTROL: cross_identity returns not_confirmed for the
         BFLA reached-but-unproven observation (confidence 0.4, control_outcome
         UNSET -- a non-admin REACHED an admin function but this leg couldn't
         prove privileged data was returned: "a lead, not proof"). This must
@@ -297,7 +297,7 @@ class CrossIdentityRejectTests(unittest.TestCase):
         self.assertNotIn("every configured other", finding.review_note or "")
 
     def test_ownership_authorized_observation_does_not_downgrade(self):
-        """RA-7 NEGATIVE CONTROL: cross_identity returns not_confirmed for the
+        """NEGATIVE CONTROL: cross_identity returns not_confirmed for the
         ownership-authorized observation (confidence 0.3, control_outcome
         UNSET -- a principal REACHED the object but OwnershipLedger says it
         was explicitly authorized/shared/public, so this is authorized
@@ -324,7 +324,7 @@ class CrossIdentityRejectTests(unittest.TestCase):
 
 
 class CrossIdentityAnalyzeLevelControlOutcomeTests(unittest.IsolatedAsyncioTestCase):
-    """R2/RA-7 (residual): drive the FULL Orchestrator.analyze() path -- not just
+    """Drive the FULL Orchestrator.analyze() path -- not just
     _validate_findings, which the tests above stop at -- and prove the
     confirmation-SUPPRESSION gate (a later stage than the _validate_findings
     REJECT block) honours control_outcome. A cross_identity not_confirmed with

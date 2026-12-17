@@ -791,7 +791,7 @@ class InvestigateJobEndpointTests(unittest.TestCase):
         self.assertEqual(manifest["completion_status"], "done")
         self.assertEqual(manifest["cache_namespace"], f"test-isolated:{job_id}")
         self.assertEqual(manifest["request_count"], 0)
-        # AR-10 P2: the manifest says whether this run measured reasoning mode.
+        # The manifest says whether this run measured reasoning mode.
         self.assertEqual(manifest["model_versions"]["think"], {"setting": "off", "stages": []})
 
     def test_manifest_id_is_passed_in_an_invocation_local_context(self):
@@ -852,10 +852,9 @@ class InvestigateJobEndpointTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 403)
 
     def test_unauthorized_destination_rejected_before_job_creation(self):
-        # P1-7 NEGATIVE: "evil.test" is never added to orchestrator.allowed_hosts
-        # (setUp only authorizes "shop.test"). The old behaviour auto-added
-        # whatever host appeared in base_url to the run's scope -- this asserts
-        # that implicit self-authorization is gone.
+        # NEGATIVE: "evil.test" is never added to orchestrator.allowed_hosts
+        # (setUp only authorizes "shop.test"). A host that appears in base_url is
+        # never auto-added to the run's scope: no implicit self-authorization.
         from unittest.mock import patch, AsyncMock
         before = dict(self.server._INVESTIGATE_JOBS)
         with patch.object(self.server.orchestrator, "investigate_engagement",
@@ -869,7 +868,7 @@ class InvestigateJobEndpointTests(unittest.TestCase):
         mock_investigate.assert_not_called()
 
     def test_inconsistent_route_host_and_base_url_rejected(self):
-        # P1-7 NEGATIVE: route {host} ("shop.test", authorized) does not match
+        # NEGATIVE: route {host} ("shop.test", authorized) does not match
         # base_url's hostname ("other.test", not authorized either, but the
         # point of this control is the CONSISTENCY check, not the scope check --
         # it must fire even for a route host that IS itself authorized).
@@ -884,7 +883,7 @@ class InvestigateJobEndpointTests(unittest.TestCase):
         mock_investigate.assert_not_called()
 
     def test_authorized_consistent_investigation_still_starts(self):
-        # P1-7 POSITIVE control: an authorized ("shop.test" is in
+        # POSITIVE control: an authorized ("shop.test" is in
         # orchestrator.allowed_hosts per setUp), route/base_url-consistent
         # request still starts and returns a job_id exactly as before.
         from unittest.mock import patch, AsyncMock
@@ -1269,7 +1268,7 @@ class ReadAuthTests(unittest.TestCase):
         resp = self.client.get("/health")
         self.assertEqual(resp.status_code, 200)
 
-    # --- RA-2: newly-gated sensitive GET reads ------------------------------
+    # --- gated sensitive GET reads ------------------------------------------
 
     def test_engagement_view_requires_token_when_enabled(self):
         self.server._READ_AUTH_ENABLED = True
@@ -1334,12 +1333,12 @@ class ReadAuthTests(unittest.TestCase):
         body = resp.json()
         self.assertEqual(body["reconstruction"]["event_count"], 1)
 
-    # --- R06: sensitive reads FR-8/RA-2 still missed ------------------------
+    # --- more gated sensitive reads ----------------------------------------
 
     def test_r06_reads_require_token_when_enabled(self):
-        # R06 (founder-refresh): knowledge notes (tester-authored/remembered),
-        # the live activity feed, and the investigation job LIST (exposes base
-        # URL / error / manifest path) called only _require_auth. Each must now
+        # Knowledge notes (tester-authored/remembered), the live activity feed,
+        # and the investigation job LIST (exposes base URL / error / manifest
+        # path) need more than _require_auth: each must
         # require the effective token when the opt-in is armed.
         self.server._READ_AUTH_ENABLED = True
         for path in ("/knowledge", "/activity", "/engagement/shop.test/investigate"):

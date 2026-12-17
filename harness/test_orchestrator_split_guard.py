@@ -1,4 +1,4 @@
-"""ARC-9 guard: no star imports, orchestrator modules under the size limit, a size ratchet
+"""Split guard: no star imports, orchestrator modules under the size limit, a size ratchet
 for the rest, and patch targets that name a module which really looks the name up.
 
 Why these checks exist: `orchestrator_chain.py` was 3,790 lines with `investigate_engagement`
@@ -20,11 +20,10 @@ HARNESS = Path(__file__).resolve().parent
 REPO = HARNESS.parent
 MODULE_LINE_LIMIT = 1200
 
-# Modules over the limit, at their size when ARC-9's orchestrator part landed (b7492ca8 plus the
-# orchestrator split, with ARC-13 and OPS-5 at the wave-5 merge).
+# Modules over the limit, at their recorded size.
 # A module may shrink and then drops out of the table; it may not grow.
-# Raise a ceiling only with the owner's say-so. The table lists the remaining ARC-9 splits.
-# ARC-9 wave 6 split twelve modules into facades over sibling modules; they left the table.
+# Raise a ceiling only with the owner's say-so. The table lists the modules still to split.
+# Modules split into facades over sibling modules have left the table.
 # The tests that prove patches still reach the moved code: server.py (test_server_router_split),
 # store.py (test_store_facade), coverage_model.py, coverage_tracker.py, api_surface_discovery.py
 # (test_coverage_split), the four validators (test_validator_split), run_context.py,
