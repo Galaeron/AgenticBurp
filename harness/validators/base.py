@@ -232,12 +232,6 @@ def no_run_result(validator, finding) -> ValidationResult:
         control_outcome="not_run")
 
 
-def _enclosing_run():
-    """The entered RunContext enclosing this call, if any (I05)."""
-    from harness.run_context import current_run_context
-    return current_run_context()
-
-
 class Validator(ABC):
     name: str = "base"
     finding_classes: set[str] = set()
@@ -279,13 +273,10 @@ class Validator(ABC):
 
     @property
     def run_context(self):
-        """I05: the run this validator sends under. An explicitly bound run wins;
-        an unbound validator dispatched inside an entered run uses that run, so its
-        plain-client fallback cannot escape the run's budget, scope, cancellation
-        and TLS policy (the same rule as I03's GatedAsyncClient routing)."""
-        if self._bound_run is not None:
-            return self._bound_run
-        return _enclosing_run()
+        """The run this validator sends under: the one bound to it (the validator
+        factory, ValidatorRegistry.bind_run_context, or a caller's assignment), else
+        None. An entered run never binds a validator implicitly."""
+        return self._bound_run
 
     @run_context.setter
     def run_context(self, value) -> None:
