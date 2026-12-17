@@ -1,7 +1,7 @@
 """Mining of SurfaceDiscovery: sensitive-file probes and records, and the routes mined from
 responses, subresources, nested ids, query parameters and actions.
 
-Part of the ARC-9 split of harness.api_surface_discovery. Import these names from
+Split out of harness.api_surface_discovery. Import these names from
 harness.api_surface_discovery, the facade, not from this module.
 
 `_host_in_scope` and `sensitive_file_verdict` are read as `_asd.<name>` at call time (tests

@@ -60,7 +60,7 @@ def specific_class_token(text: str) -> str:
 
 
 def shared_class_specificity_problems(checks=None) -> list[str]:
-    """WG-2 (4) guard, pure so a test can inject a bad row set. Returns one message
+    """Shared-class specificity guard, pure so a test can inject a bad row set. Returns one message
     per problem (empty = sound):
     - every row whose canonical class is shared by another row declares
       `specific_classes`;
@@ -618,7 +618,7 @@ class CoverageMatrix:
 
     def cases_not_tested(self) -> list[dict]:
         """Every child case that was NOT conclusively tested, with its reason
-        (T05: budget-exhausted/pending/blocked cases stay visible and honest)."""
+        (budget-exhausted/pending/blocked cases stay visible and honest)."""
         out: list[dict] = []
         for (identity, ep_key, check_id), bucket in self._cases.items():
             for _cid, (ck, res) in bucket.items():
@@ -633,9 +633,9 @@ class CoverageMatrix:
         return out
 
     def not_tested(self) -> list[dict]:
-        """Cells that were NOT tested, with the reason (I2/I5). A leg that was
-        blocked, gave no verdict or errored is listed too (RV-M M2),
-        and so is a cell still pending or running (RV-O O6): only an executed
+        """Cells that were NOT tested, with the reason. A leg that was
+        blocked, gave no verdict or errored is listed too,
+        and so is a cell still pending or running: only an executed
         verdict is tested, so the list must name those cells. A pending parent
         whose detail lives in child cases is left to `cases_not_tested`,
         which names each open case, as finalize_pending_reasons leaves it."""

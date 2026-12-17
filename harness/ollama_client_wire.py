@@ -1,6 +1,6 @@
 """Wire-format helpers: the parsed result, lenient JSON, inline-thinking
 strip, backend/think/rate-limit settings and the OpenAI-compatible
-envelope, split from ollama_client.py (ARC-9). Import these names from
+envelope, split from ollama_client.py. Import these names from
 harness.ollama_client.
 """
 from __future__ import annotations

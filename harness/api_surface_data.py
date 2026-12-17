@@ -2,7 +2,7 @@
 Route and SurfaceResult records, the scope and not-found helpers, and the HTML / OpenAPI
 spec parsing helpers.
 
-Part of the ARC-9 split of harness.api_surface_discovery. Import these names from
+Split out of harness.api_surface_discovery. Import these names from
 harness.api_surface_discovery, the facade, not from this module.
 """
 from __future__ import annotations

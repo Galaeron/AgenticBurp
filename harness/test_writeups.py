@@ -1,4 +1,4 @@
-"""HU-6: write-ups for proof-bound issues, bound to the proof facts.
+"""Write-ups for proof-bound issues, bound to the proof facts.
 
 Caller-level: a real cross-identity confirmation is produced through
 Orchestrator.analyze against an owned loopback fixture (the WL-04 harness in

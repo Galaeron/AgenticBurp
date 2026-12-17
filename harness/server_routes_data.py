@@ -42,14 +42,14 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
 
     @router.delete("/engagement/{host}/evidence")
     async def wipe_engagement_evidence(host: str, authorization: str | None = Header(default=None)):
-        """P3-1 (partial): opt-in, auth-gated wipe of everything this store
-        persisted for `host`, via the already-landed callable-only
+        """Opt-in, auth-gated wipe of everything this store
+        persisted for `host`, via
         store.wipe_engagement(host) -- see that function's docstring for the
         table-by-table scope and the blob-sharing guard. Ships OFF
         (server.enable_wipe_endpoint: false); an operator must deliberately
         flip it (git-ignored config.local.yaml overlay) to arm this endpoint.
-        No scheduler/retention-apply wiring here -- those are separate
-        follow-ons; this is a single explicit, destructive, auth-gated action.
+        No scheduler or retention policy runs here: this is a single explicit,
+        destructive, auth-gated action.
 
         Auth: gated the same as every other mutating route by
         _csrf_defense_middleware's Control 1 (the _mutation_token() bearer,

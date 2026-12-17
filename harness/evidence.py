@@ -1,5 +1,5 @@
 """
-evidence.py -- case-bound structured proof (Astra T01).
+evidence.py -- case-bound structured proof.
 
 The confirmation layer already produces a per-validator `ValidationResult`
 (status + boolean + confidence + mostly free-text evidence) and a
@@ -7,7 +7,7 @@ The confirmation layer already produces a per-validator `ValidationResult`
 *which concrete test scenario* was run and *what was proved*, so:
 
   - two same-class hypotheses on the same endpoint both inherit one class-keyed
-    confirmation (the remaining R28 gap), and
+    confirmation, and
   - "confirmed" mixes a leg that actually executed a controlled comparison with a
     leg that merely errored, skipped, or was gate-blocked.
 
@@ -36,7 +36,7 @@ case," append-only: a later INCONCLUSIVE attempt never erases an earlier CONFIRM
 one. Persistence (store.py) mirrors these semantics in SQLite.
 
 Issue identity is deliberately OUT of scope here: proof ids identify attempts, case
-ids identify scenarios, and issue ids (Astra T06) are separate so retesting a case
+ids identify scenarios, and issue ids (issues.py) are separate so retesting a case
 never spawns a new issue. Pure/deterministic; no network, no model call.
 """
 from __future__ import annotations
@@ -152,8 +152,8 @@ class TestCaseRef:
 
     `case_id` is derived from the identity-bearing fields, so it is stable across
     re-tests of the same scenario and distinct across parameters/principals. Empty
-    optional fields collapse to the endpoint/parameter-agnostic case (R26 fills the
-    input location/name later; T07 fills workflow_state_id)."""
+    optional fields collapse to the endpoint/parameter-agnostic case (the input
+    location/name and workflow_state_id are filled when known)."""
     run_id: str
     request_template_id: str
     check_id: str

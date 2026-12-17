@@ -1,4 +1,4 @@
-"""R11-10: an identity's missing capture is not a gap for a caller-independent check.
+"""An identity's missing capture is not a gap for a caller-independent check.
 
 The coverage matrix has one cell per (identity, endpoint, check). An identity with no
 capture of an endpoint used to end every one of its cells there as

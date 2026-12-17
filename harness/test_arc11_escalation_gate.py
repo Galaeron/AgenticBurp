@@ -1,4 +1,4 @@
-"""ARC-11: no shared default gate on the probe paths; the escalation cap holds
+"""No shared default gate on the probe paths; the escalation cap holds
 under concurrency; an active_enabled toggle during a run is in its manifest.
 
 Caller-level throughout:

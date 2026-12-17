@@ -1,4 +1,4 @@
-"""SEC-1: a -cloud/:cloud model is refused in every slot unless
+"""A -cloud/:cloud model is refused in every slot unless
 ollama.allow_cloud_models opts in, before any model call, and the run manifest
 records the egress state.
 
@@ -84,7 +84,7 @@ class DefaultConfigTests(unittest.TestCase):
         self.assertEqual(state["remote_providers"], ["coordinator"])
 
     def test_a_removed_critique_section_is_no_slot(self):
-        # Batch I2 removed the critique pass: an old `critique.model` sends nothing.
+        # There is no critique pass: a leftover `critique.model` sends nothing.
         cfg = _with(_default_config(), critique={"model": CLOUD})
         state = model_egress.refuse_cloud_models(cfg)
         self.assertEqual((state["cloud_slots"], state["refused"]), ([], False))
@@ -223,7 +223,7 @@ class RunStartRefusalTests(_FreshBreaker, unittest.TestCase):
 
 
 class ServerRefusalTests(_FreshBreaker, unittest.TestCase):
-    """SEC-1 at the API: the default config with a cloud model in a slot gets
+    """The cloud-slot refusal at the API: the default config with a cloud model in a slot gets
     409 with the refusal reason from /analyze and /engagement/{host}/investigate,
     never a generic 500, and no request reaches the model server."""
 
@@ -259,8 +259,8 @@ class ServerRefusalTests(_FreshBreaker, unittest.TestCase):
             refresh_settings(orch)
 
     def _arm_active(self):
-        # /engagement/{host}/investigate sends target traffic, so ARC-1 admission
-        # (403 while validators.active_enabled is off) runs before the SEC-1 check.
+        # /engagement/{host}/investigate sends target traffic, so active-traffic admission
+        # (403 while validators.active_enabled is off) runs before the cloud-slot check.
         # Arm it so these tests reach the cloud-slot refusal they exercise.
         registry = self.server.orchestrator.validator_registry
         self.addCleanup(registry.set_active_enabled, registry.active_enabled)

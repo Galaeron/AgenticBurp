@@ -1,4 +1,4 @@
-"""FR-6 (F10) tests: `_credential_grants_access` must require a differential
+"""Tests: `_credential_grants_access` must require a differential
 between the credentialed response and BOTH an anonymous and an invalid-token
 control on the same URL, not just a single <400 response.
 
@@ -22,7 +22,7 @@ from harness.config_model import attach_settings
 class _FakeTransport:
     """Canned-response stand-in for TargetTransport. `send` always answers the
     "anonymous" probe; `send_creds` answers "credentialed" unless the forwarded
-    headers carry the FR-6 invalid-token sentinel, in which case it answers
+    headers carry the invalid-token sentinel, in which case it answers
     "invalid". Call counts let a test prove the early-exit path never spends
     the two control probes."""
 
@@ -166,7 +166,7 @@ class CredentialGrantDifferentialTests(unittest.TestCase):
         self.assertTrue(_run_grant(ft))
 
     def test_dissimilar_status_without_denial_returns_no_grant(self):
-        """R1 (SC-2 residual): status jitter across controls (200/202/203),
+        """Status jitter across controls (200/202/203),
         none of which is an actual denial, must not be treated as a grant
         even though `_responses_materially_same` sees them as different."""
         ft = _FakeTransport(
@@ -177,7 +177,7 @@ class CredentialGrantDifferentialTests(unittest.TestCase):
         self.assertFalse(_run_grant(ft))
 
     def test_only_one_control_denied_returns_no_grant(self):
-        """R1 core guarantee: a grant requires BOTH controls to be actually
+        """Core guarantee: a grant requires BOTH controls to be actually
         denied. Here the anonymous probe is denied (401) but the invalid-token
         probe still succeeds (200) on a distinct public body, so the
         credentialed 200 is NOT proven to be credential-driven access. Pins the
@@ -219,7 +219,7 @@ class CredentialGrantDifferentialTests(unittest.TestCase):
         self.assertFalse(_run_grant(ft))
 
     def test_genuinely_different_privileged_body_vs_denied_controls_returns_grant(self):
-        """SC-2 paired positive: a genuinely different privileged body (not
+        """Paired positive: a genuinely different privileged body (not
         merely a differing nonce on an otherwise-shared page) against denied
         controls must still count as a grant under the noise-tolerant check."""
         ft = _FakeTransport(

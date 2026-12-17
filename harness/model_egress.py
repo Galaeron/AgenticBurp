@@ -1,4 +1,4 @@
-"""SEC-1: which model slots send prompts off-host, and the run-start refusal.
+"""Which model slots send prompts off-host, and the run-start refusal.
 
 An Ollama model whose name ends in `-cloud` or `:cloud` runs on Ollama's cloud,
 not on this machine, so the sanitised but real exchange content in each prompt

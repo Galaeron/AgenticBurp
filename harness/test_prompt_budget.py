@@ -112,7 +112,7 @@ def _sent(system: str, user: str) -> int:
 class _RecordingOllama:
     """Silent model that records every prompt it is sent, with the stage its caller
     named through `ollama_client.staged` (batch G: the stage is a call argument).
-    `window` is the context window its server reports (TOK-4); None = unknown."""
+    `window` is the context window its server reports; None = unknown."""
 
     def __init__(self, window=None):
         self.calls: list[dict] = []
@@ -406,7 +406,7 @@ class CaptureReviewElisionTest(unittest.TestCase):
         self.assertEqual(stats["elided"], [])
 
     def test_unknown_window_falls_back_and_fits(self):
-        # TOK-4: no num_ctx and no reported window: fitted to the 4096 fallback.
+        # No num_ctx and no reported window: fitted to the 4096 fallback.
         orch, stats, agent_calls = self._review(None)
         self.assertTrue(all(a.prompt_budget.configured is None
                             for a in orch.agent_manager.agents.values()))

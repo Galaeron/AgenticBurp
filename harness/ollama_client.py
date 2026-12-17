@@ -155,7 +155,7 @@ class OllamaClient(_ContextWindowGuard):
         self.allow_cloud_models = parse_allow_cloud_models(allow_cloud_models)
         self.model_cloud_refused_count = 0
         self._cloud_refusal_warned: set[str] = set()
-        # AR-10 P2: opt-in thinking mode (`ollama.think`, see
+        # Opt-in thinking mode (`ollama.think`, see
         # parse_think_setting). Default off, so every payload keeps
         # `"think": False` byte-identical unless a config sets it.
         self.think = parse_think_setting(think)
@@ -190,7 +190,7 @@ class OllamaClient(_ContextWindowGuard):
         # reports a call that did not fit either way.
         self.num_ctx = int(num_ctx) if num_ctx else None
 
-        # Pure instrumentation (added for the P2-2 ablation cost axis): count
+        # Pure instrumentation (the ablation cost axis): count
         # model calls and accumulate the real prompt/completion token usage this
         # client already reads off each response for logging. Every model call in
         # the harness (agents, coordinator) goes through one
@@ -215,7 +215,7 @@ class OllamaClient(_ContextWindowGuard):
         # per LOGICAL call so run accounting is unchanged by retries.
         self.model_retry_count = 0
         self.model_retry_recovered_count = 0
-        # AR-10 P2: calls that sent `"think": True`, and the reasoning traces
+        # Calls that sent `"think": True`, and the reasoning traces
         # that came back. Counts and lengths only -- the trace text is dropped.
         self.model_think_call_count = 0
         self.model_thinking_trace_count = 0
@@ -559,8 +559,8 @@ class OllamaClient(_ContextWindowGuard):
             # being disabled. Harmless no-op for non-thinking models
             # (llama3.1:8b, gemma2:9b) -- verified directly too, identical
             # output and latency with or without it.
-            # AR-10 P2: True only when `ollama.think` opts this call in (all
-            # calls, or listed model_stage labels); False otherwise, as before.
+            # True only when `ollama.think` opts this call in (all
+            # calls, or listed model_stage labels); False otherwise.
             "think": think,
         }
         url = f"{self.base_url}/api/chat"
@@ -596,7 +596,7 @@ class OllamaClient(_ContextWindowGuard):
         """One logical call: breaker, rate limiter and bounded transient retry
         around _send_once, shared by both wire protocols."""
         # Use circuit breaker and rate limiter. `breaker` is the calling run's own
-        # (AR-2; staged(client, label, run=run)); without one, the shared singleton
+        # (staged(client, label, run=run)); without one, the shared singleton
         # resolved at call time (not self.circuit_breaker, cached at __init__).
         #
         # E6 bounded transient retry: the retry loop lives INSIDE the breaker
@@ -828,7 +828,7 @@ class OllamaClient(_ContextWindowGuard):
         if prompt_tokens is None or completion_tokens is None:
             self.model_unknown_usage_count += 1
         self.rate_limiter.record_usage(prompt_tokens, completion_tokens)
-        # AR-10 P2: a reasoning trace is never the answer and is never kept.
+        # A reasoning trace is never the answer and is never kept.
         # Ollama returns it as message.thinking (think on) or, for some models,
         # inline as a leading <think> block in content. Drop it from the raw
         # envelope handed back to callers and keep only its length.

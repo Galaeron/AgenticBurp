@@ -9,7 +9,7 @@ prompt that only just fits leaves no room for the answer.
 
 `from_config` derives a budget from the configured context: `ollama.num_ctx` when
 set, else `prompt_budget.model_context_tokens`, minus `prompt_budget.answer_tokens`
-for the answer. TOK-4: agents use `for_run`, a DiscoveredBudget
+for the answer. Agents use `for_run`, a DiscoveredBudget
 resolved before each prompt against the window the model's server reports
 (llama-server GET /props n_ctx, Ollama GET /api/ps, POST /api/show for a cloud
 model). A smaller reported window overrides the configured one; with neither, the
@@ -124,7 +124,7 @@ def _answer_tokens(pb) -> int:
     return max(0, int(pb.answer_tokens))
 
 
-# TOK-4: the window a prompt is fitted to when none is configured and none is
+# The window a prompt is fitted to when none is configured and none is
 # discovered: Ollama's default context on 0.40.13 (a model not yet loaded loads
 # at it unless OLLAMA_CONTEXT_LENGTH is set). Owner value:
 # prompt_budget.unknown_context_tokens.
@@ -148,7 +148,7 @@ def unknown_context_tokens(config) -> int:
 
 @dataclass(frozen=True)
 class DiscoveredBudget:
-    """TOK-4: a prompt budget seeded per call from the context window the
+    """A prompt budget seeded per call from the context window the
     model's server reports (OllamaClient.discovered_context_window), so no
     prompt is sent unfitted. `configured` (ollama.num_ctx or
     prompt_budget.model_context_tokens) is an operator-declared ceiling: a

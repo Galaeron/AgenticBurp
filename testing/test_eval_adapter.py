@@ -432,7 +432,7 @@ class AttributionNegativeControlTests(unittest.TestCase):
 class ExchangeFirstAttributionCallerLevelTests(unittest.TestCase):
     """Real end-to-end: two exchanges sharing the IDENTICAL (method, url)
     both independently produce the SAME idor finding (one fingerprint,
-    dedup-collapsed store row) -- AR-3's finding_observations correctly
+    dedup-collapsed store row) -- finding_observations correctly
     records BOTH exchanges as real observers, and attribute_findings
     attributes the prediction to EACH of its own exchanges (not "mis-joined"
     to a third, uninvolved one, and not silently dropped to just one)."""
@@ -643,7 +643,7 @@ class RescorePreservesCompletionTests(unittest.TestCase):
                 self.assertIs(self._rescore(provenance)["provenance"]["complete"], False)
 
     def test_quoted_booleans_follow_the_provenance_contract(self):
-        """R05's ScoreProvenance contract: the exact strings 'true'/'false'
+        """The ScoreProvenance contract: the exact strings 'true'/'false'
         are accepted, and the string 'false' is never truthy."""
         self.assertIs(self._rescore(_source_provenance(complete="false"))["provenance"]["complete"], False)
         self.assertIs(self._rescore(_source_provenance(complete="true"))["provenance"]["complete"], True)
@@ -761,7 +761,7 @@ class ComputeStagesUnitTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# FR-4 (2026-09-25): gate_uncorroborated_catchall stage-split tests. Mirrors
+# gate_uncorroborated_catchall stage-split tests. Mirrors
 # harness/test_gate_generic_guesses.py's caller-level report tests, but at
 # the eval_adapter stage-split level -- the two must never disagree (see
 # compute_stages' docstring: it applies the SAME predicates, in the SAME

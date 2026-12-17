@@ -191,7 +191,7 @@ class ToolTrafficAccountingTests(_AccountingFixture, unittest.TestCase):
                            "bypassing the proxy is no longer visible -- the control is vacuous")
 
 
-# --- R34: a redirect is followed on the address the tool can reach -----------------------
+# --- A redirect is followed on the address the tool can reach -----------------------
 _REDIRECT_TOOL = r'''
 import http.client, json, os, sys
 from urllib.parse import urljoin, urlsplit
@@ -307,9 +307,9 @@ class ToolProxyRedirectCallerTests(_AccountingFixture, unittest.TestCase):
         self.assertFalse([r for r in self.target.requests if r[1].startswith("/landed")])
 
 
-# --- R35: a stalled client cannot hold the proxy or its caller --------------------------
+# --- A stalled client cannot hold the proxy or its caller --------------------------
 async def _pre_r35_close(proxy):
-    """The close() before R35: stop listening, then wait for every client to finish."""
+    """A naive close(): stop listening, then wait for every client to finish."""
     server, proxy._server = proxy._server, None
     if server is not None:
         server.close()

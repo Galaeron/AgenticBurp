@@ -1,6 +1,6 @@
-"""Item 4 (G part 7, slice A): every event a run's work emits names that run.
+"""Every event a run's work emits names that run.
 
-Since `events._current_run` went (part 6), an event carries the run id its writer
+There is no ambient current run: an event carries the run id its writer
 passes and "" otherwise; a per-run event view drops "" events. This drives the
 real writers under one RunContext -- the phase recorder, the coordinator's
 fail-open note, the model client's context-window warning, the confirmation path

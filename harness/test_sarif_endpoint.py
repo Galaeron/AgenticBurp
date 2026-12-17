@@ -13,13 +13,12 @@ read-auth gate (server._READ_AUTH_ENABLED True/False, mirroring
 test_server.py::ReadAuthTests' own per-route tests), and that /report's
 existing Markdown contract is untouched by this change.
 
-R07/RA-6 (added below): the endpoint was originally built directly on
-group_findings_into_issues/export_issue -- the raw, un-enriched chain --
-which silently dropped the persisted proof-attempt history and any
-operator merge override that report_generator.export_issues_for_host (the
-canonical enriched export the Markdown /report and the MCP issues
-resource already use) applies, and ignored the reporting.* surfacing
-gates /report honors. The added tests cover:
+Enrichment and visibility: the endpoint builds on
+report_generator.export_issues_for_host (the canonical enriched export the
+Markdown /report and the MCP issues resource use), not on the raw
+group_findings_into_issues/export_issue chain, so it keeps the persisted
+proof-attempt history and any operator merge override, and honors the
+reporting.* surfacing gates /report honors. The tests cover:
   - enrichment: a manual issue merge (store.record_issue_merge) collapses
     two findings into ONE SARIF result, and a case's full persisted proof
     history (an original attempt + a retest, store.persist_proof_record)
@@ -131,7 +130,7 @@ class SarifReportEndpointTests(unittest.TestCase):
         self.assertEqual(resp.headers["content-type"].split(";")[0], "text/markdown")
         self.assertIn("sqli", resp.text)
 
-    # --- R07: enrichment -- proof history + operator merges -----------------
+    # --- Enrichment -- proof history + operator merges -----------------
 
     def test_sarif_reflects_merges_and_proof_history_matching_canonical_export(self):
         host = "merge-test.example.com"
@@ -217,7 +216,7 @@ class SarifReportEndpointTests(unittest.TestCase):
         # identical to the canonical enriched export.
         self.assertEqual(result["properties"]["evidence_refs"], canonical[0]["proof_references"])
 
-    # --- RA-6: visibility -- reporting.* gates omit a demoted catch-all -----
+    # --- Visibility -- reporting.* gates omit a demoted catch-all -----
 
     def test_gate_uncorroborated_catchall_omits_demoted_finding_keeps_concrete(self):
         host = "gate-test.example.com"

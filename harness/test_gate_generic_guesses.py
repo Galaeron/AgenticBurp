@@ -1,20 +1,18 @@
 """Tests for confirmation_gate.is_low_confidence_generic_guess and
-confirmation_gate.is_uncorroborated_catchall_guess (2026-09-25).
+confirmation_gate.is_uncorroborated_catchall_guess.
 
-B2-5 gates UNCONFIRMED, low-confidence (< floor) findings in a narrow set of
+The generic-class gate moves UNCONFIRMED, low-confidence (< floor) findings in a narrow set of
 generic vulnerability classes -- the scorecard's dominant FP driver -- into
 the same `leads` bucket generate_markdown_report already builds for
 quarantine_unverified_leads. It must NEVER suppress a confirmed finding or a
 high-confidence one (hard recall guard), and it ships OFF: with the flag
-False, generate_markdown_report's output must be byte-for-byte identical to
-before this feature existed.
+False, generate_markdown_report's output is byte-for-byte identical to a
+report rendered without the gate parameters.
 
-FR-4 fixes two linked defects verified by an offline re-score of captured
-benchmark findings: (a) the generic-class gate's normalization missed the
-model's actual dominant spellings (snake_case `security_misconfiguration`,
-and every `info_disclosure` variant) because `categories.canonicalize()`
-didn't fold them and the raw-lowercase fallback didn't match either; (b)
-confidence is the wrong lever for these two catch-all classes specifically
+Two rules come from an offline re-score of captured benchmark findings: (a) the
+generic-class gate's normalization folds the model's actual dominant spellings
+(snake_case `security_misconfiguration`, and every `info_disclosure` variant)
+through `categories.canonicalize()`; (b) confidence is the wrong lever for these two catch-all classes specifically
 (most already sit at confidence >= 0.5) -- the measured effective lever is
 requiring a confirming leg (confirmed OR oracle_verified) before a
 `misconfig`/`info_disclosure` finding is surfaced, regardless of confidence.
@@ -143,15 +141,15 @@ class TestIsLowConfidenceGenericGuess(unittest.TestCase):
 
     def test_default_generic_classes_are_narrow(self):
         # Reviewability guard: the default set stays small and explicit.
-        # FR-4 (2026-09-25): info_disclosure joins the set now that its
-        # spelling variants actually fold to one canonical key -- see
+        # info_disclosure is in the set because its spelling variants fold to
+        # one canonical key -- see
         # TestGenericClassNormalizationFR4 below.
         self.assertEqual(DEFAULT_GENERIC_CLASSES, frozenset({
             "misconfig", "broken access control (workflow bypass)", "sqli",
             "info_disclosure",
         }))
 
-    # --- FR-4 normalization: the model's actual dominant spellings ---------
+    # --- Normalization: the model's actual dominant spellings ---------
 
     def test_snake_case_security_misconfiguration_is_gated(self):
         # Verified defect: canonicalize("security_misconfiguration") used to
@@ -192,9 +190,9 @@ class TestIsLowConfidenceGenericGuess(unittest.TestCase):
             _finding_dict(vulnerability_class="Information Disclosure", confidence=0.4), floor=0.5))
 
     def test_ambiguous_owasp_heading_still_returns_none(self):
-        # MUST still hold after the FR-4 synonym additions -- canonicalize()'s
+        # Holds alongside the spelling synonyms: canonicalize()'s
         # "return None rather than guess" guarantee for a genuinely ambiguous
-        # OWASP Top 10 heading is untouched by this change.
+        # OWASP Top 10 heading.
         self.assertIsNone(canonicalize("Broken Access Control"))
 
 
@@ -310,7 +308,7 @@ class TestGateGenericGuessesReportIntegration(unittest.TestCase):
         # Mixed fixture: confirmed, high-confidence unconfirmed, and a
         # low-confidence generic-class guess that WOULD be gated if the flag
         # were on. With the flag off, output must be identical to calling
-        # generate_markdown_report with none of the B2-5 params at all.
+        # generate_markdown_report with none of the gate params at all.
         findings = [
             _finding_dict(vulnerability_class="Security misconfiguration", confidence=0.4,
                          confirmed=True, url="https://test.host/api/a"),

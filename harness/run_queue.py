@@ -1,9 +1,8 @@
 """
-One prioritized work queue for the whole engagement run (architecture review item 6).
+One prioritized work queue for the whole engagement run.
 
-The engagement grew nine run-time scheduling mechanisms, each added after a run that
-failed a different way (the inventory is in the refactor's batch D HANDOFF). They are
-one idea: items of work, a run-wide deadline, and rules for who may take time and
+The engagement's run-time scheduling rules, each added after a run that failed a
+different way, are one idea: items of work, a run-wide deadline, and rules for who may take time and
 requests. `RunQueue` holds that idea once:
 
 - an item is `(phase, kind, key)` (identity `kind/key`) with a priority, an attempt count, a `not_before`
@@ -342,7 +341,7 @@ class RunQueue:
                 stopped[item.phase] = self.outcomes[item.identity]["reason"]
 
     def carry_over(self, src: str, dst: str, *, priority: float | None = None) -> int:
-        """Hand the items `src` left queued to the later phase `dst` (R11: drive legs
+        """Hand the items `src` left queued to the later phase `dst` (drive legs
         never attempted, replays a share held). Returns how many."""
         moved = 0
         for item in self.queued(src):
@@ -867,8 +866,8 @@ class ReviewOverlap(_ReviewJob):
     order beside the request-bound phases.
 
     `review(captured, *, deadline, should_stop, outcome_out)` is one
-    review_captured_exchanges call over `captured` with everything else bound. A
-    batch cut by the review limit moves on to the next; one cut by the deadline or a
+    review_captured_exchanges call over `captured` with everything else bound.
+    After a cut by the review limit the next queued one runs; one cut by the deadline or a
     stop ends the review."""
     PHASE = "capture_review"
 
@@ -925,7 +924,7 @@ class ReviewOverlap(_ReviewJob):
         return done
 
     async def _wait_for_batch(self) -> bool:
-        """No batch queued: wait for one. False when the review ends instead."""
+        """Nothing queued for review: wait for the next one. False when the review ends instead."""
         self._idle.set()
         self._wake.clear()
         remaining = None if self.deadline is None else self.deadline - self.clock()

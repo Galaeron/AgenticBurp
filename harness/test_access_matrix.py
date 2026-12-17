@@ -1,4 +1,4 @@
-"""HU-1: the operator access matrix, caller level.
+"""The operator access matrix, caller level.
 
 A real ThreadingHTTPServer on 127.0.0.1 plays a generic two-role application:
 notes are private to their creator (an owner-only object) and items are a shared

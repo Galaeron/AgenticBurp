@@ -13,11 +13,11 @@ point for variants B/C/F/P (never a parallel reimplementation of routing):
     dispatches >=1 agent -- the negative control proving C's zero is the
     override actually taking effect, not an inert/signal-free exchange.
   - VariantFanOutTests: P's `routing_mode="agents"` makes one model call per
-    dispatched agent where A (family routing, the default since batch I2)
+    dispatched agent where A (family routing, the default)
     makes one per family, on the same forced dispatch -- the second
     negative-control flavor.
   - MetricsTableTests: `orchestrator_variant_runner()` + `run_ablation` +
-    `render_table` emit RB-7's required schema (precision/recall/FP/tokens/
+    `render_table` emit the required metrics schema (precision/recall/FP/tokens/
     wall-clock) through the completed scaffold, reusing testing.score.score()
     for precision/recall/fp rather than reinventing scoring.
 
@@ -214,13 +214,13 @@ class _TempStoreCase(unittest.IsolatedAsyncioTestCase):
 
 
 # ---------------------------------------------------------------------------
-# Original W-22 coverage: harness logic, verified without a live model.
+# Harness logic, verified without a live model.
 # ---------------------------------------------------------------------------
 
 class VariantDefinitionTests(unittest.TestCase):
     def test_variants_present_and_tagged(self):
-        # Batch I2 retired D (critique removed) and G (families is now A) and
-        # added P (per-agent fan-out).
+        # No D (there is no critique pass) and no G (family routing is A);
+        # P is per-agent fan-out.
         keys = [v.key for v in ah.VARIANTS]
         self.assertEqual(keys, ["A", "B", "C", "E", "F", "P"])
         self.assertEqual(ah.LIVE_VARIANTS, "ABCFP")
@@ -299,7 +299,7 @@ class RunAndAggregateTests(unittest.TestCase):
             self.assertIn(v.name, table)
         self.assertIn("needs runner impl", table)  # E flagged honestly
         self.assertIn("conf TP", table)            # confirmed-TP column present
-        # RB-7 required schema columns are present in the header.
+        # The required schema columns are present in the header.
         self.assertIn("| precision |", table)
         self.assertIn("| recall |", table)
         self.assertIn("| FP |", table)
@@ -469,7 +469,7 @@ class VariantFanOutTests(_TempStoreCase):
 
 # ---------------------------------------------------------------------------
 # The completed scaffold's orchestrator-backed variant_runner + run_ablation
-# + render_table, end to end, emitting RB-7's required schema.
+# + render_table, end to end, emitting the required metrics schema.
 # ---------------------------------------------------------------------------
 
 class MetricsTableTests(_TempStoreCase):
