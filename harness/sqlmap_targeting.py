@@ -144,10 +144,22 @@ def _transport_key(url: str) -> str:
 
 
 def configured_family_seconds(run_context, default=None) -> float:
-    """validators.sqlmap.endpoint_family_seconds from the run's config, else `default`."""
-    cfg = getattr(run_context, "config", None) or {}
-    sql = ((cfg.get("validators", {}) or {}).get("sqlmap", {}) or {}) if isinstance(cfg, dict) else {}
-    value = sql.get("endpoint_family_seconds")
+    """validators.sqlmap.endpoint_family_seconds of the run's config when the
+    run's config sets it, else `default` (else DEFAULT_ENDPOINT_FAMILY_SECONDS,
+    config.yaml's value). The run's validators section is parsed strictly: a
+    misspelt or wrong-typed key raises ConfigError."""
+    from harness import config_model
+    cfg = getattr(run_context, "config", None) if run_context is not None else None
+    value = None
+    if isinstance(cfg, dict):
+        validators = cfg.get("validators")
+        sql = validators.get("sqlmap") if isinstance(validators, dict) else None
+        if isinstance(sql, dict) and "endpoint_family_seconds" in sql:
+            value = config_model.section_from("validators", validators).sqlmap.endpoint_family_seconds
+        elif validators is not None:
+            config_model.section_from("validators", validators)  # strict even when unset
+    elif cfg is not None:
+        value = config_model.settings_from(cfg).validators.sqlmap.endpoint_family_seconds
     if value is None:
         value = DEFAULT_ENDPOINT_FAMILY_SECONDS if default is None else default
     value = float(value)

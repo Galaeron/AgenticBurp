@@ -380,8 +380,8 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         # how much one vulnerability may consume (retries/agents/tokens); a
         # /retry-agents request can tighten or loosen it per call.
         from harness import resource_governor
-        self.retry_budget_policy = resource_governor.VulnBudgetPolicy.from_dict(
-            config.get("retry_budget", {}))
+        self.retry_budget_policy = resource_governor.VulnBudgetPolicy.from_config(
+            self.settings.retry_budget)
 
         # Engagement closed-loop auto-escalation (engagement.py, slice 2). When a
         # finding yields a replayable credential, re-crawl the origin as that new

@@ -340,5 +340,63 @@ class OwnershipAndExperimentConsumerTests(unittest.TestCase):
                                          SimpleNamespace(config={"engagement": {"browser_binding": []}}))
 
 
+class RunBudgetAndResumeConsumerTests(unittest.TestCase):
+    """The retry budget, the cross-site PoC self-test gate, sqlmap's per-family
+    share and the resume context key read the typed config."""
+
+    def test_retry_budget_is_strict_and_matches_config_yaml(self):
+        from harness.resource_governor import VulnBudgetPolicy
+        self.assertEqual(VulnBudgetPolicy.from_config(None), VulnBudgetPolicy())
+        self.assertEqual(VulnBudgetPolicy.from_config(build_config().typed.retry_budget),
+                         VulnBudgetPolicy())
+        # Negative control: the dict read took the quoted number as a count.
+        self.assertEqual(int({"max_retries": "5"}.get("max_retries", 2)), 5)
+        for section in ({"max_retries": "5"}, {"max_retrys": 5}, {"stop_on_found": "no"}):
+            with self.subTest(section=section), self.assertRaises(ConfigError):
+                VulnBudgetPolicy.from_config(section)
+
+    def test_cross_site_poc_gate_reads_the_typed_config_and_fails_safe(self):
+        from unittest import mock
+        from harness import leg_self_test
+        on = build_config({"cross_site_poc": {"enabled": True}})
+        with mock.patch.object(config_model, "load_config", return_value=on):
+            self.assertTrue(leg_self_test._cross_site_poc_enabled())
+        with mock.patch.object(config_model, "load_config", return_value=build_config()):
+            self.assertFalse(leg_self_test._cross_site_poc_enabled())
+        bad = ConfigError(["cross_site_poc.enabled: wrong type"])
+        with mock.patch.object(config_model, "load_config", side_effect=bad):
+            self.assertFalse(leg_self_test._cross_site_poc_enabled())
+
+    def test_sqlmap_family_seconds_is_strict(self):
+        from types import SimpleNamespace
+        from harness import sqlmap_targeting as st
+
+        def run(validators):
+            return SimpleNamespace(config={"validators": validators})
+        self.assertEqual(st.configured_family_seconds(run({"sqlmap": {"endpoint_family_seconds": 60}})), 60.0)
+        self.assertEqual(st.configured_family_seconds(run({}), 30), 30.0)
+        self.assertEqual(st.configured_family_seconds(None), st.DEFAULT_ENDPOINT_FAMILY_SECONDS)
+        self.assertEqual(st.configured_family_seconds(SimpleNamespace(config=build_config().typed)),
+                         st.DEFAULT_ENDPOINT_FAMILY_SECONDS)
+        # Negative control: the dict read missed the typo and used the default.
+        self.assertIsNone({"endpoint_family_secs": 60}.get("endpoint_family_seconds"))
+        for validators in ({"sqlmap": {"endpoint_family_secs": 60}},
+                           {"sqlmap": {"endpoint_family_seconds": "60"}},
+                           {"max_burst_sise": 1}):
+            with self.subTest(validators=validators), self.assertRaises(ConfigError):
+                st.configured_family_seconds(run(validators))
+
+    def test_resume_context_key_is_one_key_per_config(self):
+        from harness.coverage_tracker import resume_context_key
+        loaded = build_config({"server": {"port": 8788}})
+        key = resume_context_key(loaded)
+        self.assertEqual(resume_context_key({"server": {"port": 8788}}), key)
+        self.assertEqual(resume_context_key(copy.deepcopy(loaded.data)), key)
+        self.assertEqual(resume_context_key(loaded.typed), key)
+        self.assertNotEqual(resume_context_key(None), key)
+        with self.assertRaises(ConfigError):
+            resume_context_key({"server": {"prot": 8788}})
+
+
 if __name__ == "__main__":
     unittest.main()

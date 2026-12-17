@@ -138,9 +138,8 @@ def _cross_site_poc_enabled() -> bool:
     as "not enabled", never as "enabled" -- same fail-safe-by-construction
     rule as every other `available` gate in this module."""
     try:
-        from harness.server import load_config
-        cfg, _ = load_config()
-        return bool((cfg.get("cross_site_poc", {}) or {}).get("enabled", False))
+        from harness.config_model import load_config
+        return load_config().typed.cross_site_poc.enabled is True
     except Exception:  # boundary: fails safe: unreadable config = PoC not enabled
         return False
 
