@@ -124,6 +124,11 @@ jobs:
         env:
           PYTHONPATH: ${{ github.workspace }}
         run: python tools/error_policy.py
+      - name: History references (comments describe current behaviour; tools/history_refs.py)
+        if: success() || failure()
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: python tools/history_refs.py
 
   # P3-2: supply chain. Emits the offline CycloneDX SBOM (harness.supply_chain, stdlib
   # only) and reports whether tool base images are digest-pinned -- both blocking only
