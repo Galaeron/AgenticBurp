@@ -59,7 +59,7 @@ import httpx
 
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .base import Validator, ValidationResult
 from harness.validators.sqlmap import _looks_like_json, _content_type_of
 

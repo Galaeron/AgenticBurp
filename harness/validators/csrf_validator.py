@@ -23,7 +23,7 @@ import httpx
 
 from harness import browser_driver, global_throttle
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
 from .base import Validator, ValidationResult
 from .injection_targets import replay_headers

@@ -69,7 +69,6 @@ class _RvpBase(_RvlBase, unittest.TestCase):
         orch = super()._orch(hosts)
         # The burst legs (rate_limit, toctou) need a burst ceiling above the safe default of 1.
         orch.config["validators"]["max_burst_size"] = self.BURST
-        safety_gate.get_default_gate().config.max_burst_size = self.BURST
         return orch
 
     def _run_in(self, key, validator, finding, exchange, fake, *, max_requests=500, mutating=True):

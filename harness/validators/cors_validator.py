@@ -26,7 +26,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .base import Validator, ValidationResult, artifact_id_of, header_fingerprint
 
 if TYPE_CHECKING:

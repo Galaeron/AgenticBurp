@@ -15,7 +15,6 @@ from harness.planner import exchange_fingerprint, plan_key_fingerprint
 from harness.categories import canonicalize
 from .routing import LabelRule
 from .base import TOOL_REPORTED, Validator, ValidationResult
-from harness.safety_gate import get_default_gate
 # ARC-9: these helpers moved verbatim into sibling modules. The names below are what this
 # module's own code reads, or what callers import from it.
 from .sqlmap_policy import (

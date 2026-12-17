@@ -129,7 +129,7 @@ class CorsDecodedResponseTests(EvidenceCase):
                 await ctx.aclose()
 
         try:
-            with patch.object(cors, "get_default_gate", return_value=ctx.gate), patch.object(cors, "_note_probe", side_effect=observe_probe), patch.object(
+            with patch.object(cors, "_note_probe", side_effect=observe_probe), patch.object(
                     cors, "_note_policy", side_effect=observe_policy):
                 if conversion_error:
                     # Leave the real executor and HTTP client intact; fail only
