@@ -52,7 +52,7 @@ class HelperTests(_RunCase, unittest.TestCase):
 
 class ReadDifferentialTests(_Gate):
     def _run(self, app, exchange, candidate_ids=None):
-        v = IdorReadValidator(allowed_hosts=["t.test"], candidate_ids=candidate_ids)
+        v = self.leg(IdorReadValidator(allowed_hosts=["t.test"], candidate_ids=candidate_ids))
         with patch("httpx.AsyncClient.request", app):
             return asyncio.run(v.validate(_f(), exchange))
 
@@ -135,7 +135,7 @@ class ReadDifferentialTests(_Gate):
         self.assertEqual(res.status, "not_confirmed")
 
     def test_non_get_is_skipped(self):
-        v = IdorReadValidator(allowed_hosts=["t.test"])
+        v = self.leg(IdorReadValidator(allowed_hosts=["t.test"]))
         ex = HttpExchange(url="http://t.test/my-account?id=1", method="POST",
                           request_headers={}, request_body="x=1", response_status=200)
         self.assertFalse(v.applies(_f(), ex))

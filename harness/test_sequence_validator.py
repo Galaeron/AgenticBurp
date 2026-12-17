@@ -56,12 +56,12 @@ class SequenceValidatorTests(_RunCase, unittest.TestCase):
         # The run's gate (scope: target.test) decides the write step.
         use_policy(self, {"active_enabled": True, "allow_mutating_replay": allow_mutating})
         state = {"written": False, "vulnerable": vulnerable}
-        v = SequenceValidator(allowed_hosts=["target.test"])
+        v = self.leg(SequenceValidator(allowed_hosts=["target.test"]))
         with patch.object(httpx.AsyncClient, "request", _fake_request(state)):
             return asyncio.run(v.validate(_FINDING, _EXCHANGE))
 
     def test_applies_only_to_writable_json(self):
-        v = SequenceValidator()
+        v = self.leg(SequenceValidator())
         self.assertTrue(v.applies(_FINDING, _EXCHANGE))
         get_ex = HttpExchange(url="http://target.test/x", method="GET",
                               request_headers={}, request_body="")
@@ -93,7 +93,7 @@ class SequenceValidatorTests(_RunCase, unittest.TestCase):
 
     def test_out_of_scope_host_skipped(self):
         use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
-        v = SequenceValidator(allowed_hosts=["other.test"])
+        v = self.leg(SequenceValidator(allowed_hosts=["other.test"]))
         res = asyncio.run(v.validate(_FINDING, _EXCHANGE))
         self.assertEqual(res.status, "skipped")
 

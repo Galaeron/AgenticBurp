@@ -139,7 +139,7 @@ class InferredContentTypeTests(_RunCase, unittest.TestCase):
 
 class BooleanProbeFallbackTests(_RunCase, unittest.IsolatedAsyncioTestCase):
     def _validator(self):
-        return SqlmapValidator(binary="sqlmap")
+        return self.leg(SqlmapValidator(binary="sqlmap"))
 
     async def test_run_context_actual_probe_preserves_session_and_budget(self):
         fixture = _Fixture()
@@ -419,7 +419,7 @@ class SqlmapValidatorFallsBackWhenBinaryMissingTests(_RunCase, unittest.Isolated
         use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
 
     async def test_missing_binary_falls_back_to_boolean_probe(self):
-        v = SqlmapValidator(binary="definitely-not-a-real-sqlmap-binary-xyz")
+        v = self.leg(SqlmapValidator(binary="definitely-not-a-real-sqlmap-binary-xyz"))
         exchange = _login_exchange()
         resp_a = httpx.Response(200, request=httpx.Request("POST", exchange.url))
         resp_b = httpx.Response(401, request=httpx.Request("POST", exchange.url))
@@ -429,14 +429,14 @@ class SqlmapValidatorFallsBackWhenBinaryMissingTests(_RunCase, unittest.Isolated
         self.assertTrue(result.confirmed)
 
     async def test_missing_binary_with_no_mutable_parameter_reports_plain_error(self):
-        v = SqlmapValidator(binary="definitely-not-a-real-sqlmap-binary-xyz")
+        v = self.leg(SqlmapValidator(binary="definitely-not-a-real-sqlmap-binary-xyz"))
         exchange = HttpExchange(url="http://localhost:3000/rest/user/whoami", method="GET")
         result = await v.validate(_finding(), exchange)
         self.assertEqual(result.status, "error")
         self.assertIn("sqlmap executable not found", result.summary)
 
     async def test_get_query_boolean_preflight_confirms_without_launching_sqlmap(self):
-        v = SqlmapValidator(binary="sqlmap")
+        v = self.leg(SqlmapValidator(binary="sqlmap"))
         exchange = HttpExchange(
             url="https://x.test/filter?category=Pets", method="GET",
             response_status=200, response_body="baseline")
@@ -456,7 +456,7 @@ class SqlmapValidatorFallsBackWhenBinaryMissingTests(_RunCase, unittest.Isolated
         sqlmap_run.assert_not_called()
 
     async def test_quick_only_inconclusive_get_does_not_launch_sqlmap(self):
-        v = SqlmapValidator(binary="sqlmap", quick_only=True)
+        v = self.leg(SqlmapValidator(binary="sqlmap", quick_only=True))
         exchange = HttpExchange(
             url="https://x.test/product?productId=18", method="GET",
             response_status=200, response_body="baseline")
@@ -515,7 +515,7 @@ class SqlmapAuthLoginTuningTests(_RunCase, unittest.IsolatedAsyncioTestCase):
         use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
 
     async def test_ignore_code_includes_auth_rejection_codes_for_login(self):
-        v = SqlmapValidator(binary="sqlmap")
+        v = self.leg(SqlmapValidator(binary="sqlmap"))
         exchange = _login_exchange()  # POST, 2xx baseline, password field
         same = httpx.Response(200, content=b"x" * 100, request=httpx.Request("POST", exchange.url))
         with patch("harness.tool_runner.run_process",
@@ -528,7 +528,7 @@ class SqlmapAuthLoginTuningTests(_RunCase, unittest.IsolatedAsyncioTestCase):
         self.assertIn("403", codes)
 
     async def test_boolean_probe_secondary_confirms_when_sqlmap_misses_login(self):
-        v = SqlmapValidator(binary="sqlmap")
+        v = self.leg(SqlmapValidator(binary="sqlmap"))
         exchange = _login_exchange()
         big = httpx.Response(200, content=b"x" * 500, request=httpx.Request("POST", exchange.url))
         small = httpx.Response(401, content=b"y" * 5, request=httpx.Request("POST", exchange.url))
@@ -542,7 +542,7 @@ class SqlmapAuthLoginTuningTests(_RunCase, unittest.IsolatedAsyncioTestCase):
 
     async def test_sqlmap_confirmation_is_not_overridden_by_secondary(self):
         # If sqlmap DOES confirm, that result stands -- the secondary never runs.
-        v = SqlmapValidator(binary="sqlmap")
+        v = self.leg(SqlmapValidator(binary="sqlmap"))
         exchange = _login_exchange()
         with patch("harness.tool_runner.run_process",
                    return_value=_FakeProc(returncode=0, stdout="parameter is vulnerable")), \
@@ -553,7 +553,7 @@ class SqlmapAuthLoginTuningTests(_RunCase, unittest.IsolatedAsyncioTestCase):
         mock_req.assert_not_called()  # secondary probe never fired
 
     async def test_non_auth_endpoint_gets_no_auth_rejection_codes(self):
-        v = SqlmapValidator(binary="sqlmap")
+        v = self.leg(SqlmapValidator(binary="sqlmap"))
         url = "https://x.test/api/products?id=1"
         exchange = HttpExchange(url=url, method="GET", response_status=200)
         same = httpx.Response(200, content=b"same", request=httpx.Request("GET", url))
@@ -616,7 +616,7 @@ class SqlmapLoginDiscriminationTests(_RunCase, unittest.IsolatedAsyncioTestCase)
 
     async def _validate(self, login, exchange=None):
         self.addCleanup(login.db.close)   # the fixture's in-memory table
-        v = SqlmapValidator(binary="sqlmap")
+        v = self.leg(SqlmapValidator(binary="sqlmap"))
         with patch("harness.tool_runner.run_process",
                    return_value=_FakeProc(returncode=1, stdout=_SQLMAP_NEGATIVE)), \
              patch("httpx.AsyncClient.request", new_callable=AsyncMock, side_effect=login.request):
@@ -635,7 +635,7 @@ class SqlmapLoginDiscriminationTests(_RunCase, unittest.IsolatedAsyncioTestCase)
         self.assertNotIn("--code", result.command)
         url = "http://localhost/api/products?id=1"
         same = httpx.Response(200, content=b"same", request=httpx.Request("GET", url))
-        v = SqlmapValidator(binary="sqlmap")
+        v = self.leg(SqlmapValidator(binary="sqlmap"))
         with patch("harness.tool_runner.run_process",
                    return_value=_FakeProc(returncode=1, stdout="not vulnerable")), \
              patch("httpx.AsyncClient.request", new_callable=AsyncMock, return_value=same):
@@ -671,8 +671,8 @@ class ContainerEgressRoutingTests(_RunCase, unittest.IsolatedAsyncioTestCase):
 
     async def test_container_run_routes_through_tool_runner_with_enforced_egress(self):
         from harness import tool_runner
-        validator = SqlmapValidator(binary="sqlmap", container_image="sqlmap:test",
-                                    allowed_hosts=["127.0.0.1"])
+        validator = self.leg(SqlmapValidator(binary="sqlmap", container_image="sqlmap:test",
+                                    allowed_hosts=["127.0.0.1"]))
         exchange = HttpExchange(url="http://127.0.0.1:5000/item?id=1", method="GET",
                                 request_headers={}, response_status=200)
         captured = {}
@@ -727,8 +727,8 @@ class SqlmapVerdictEvidenceTests(_RunCase, unittest.IsolatedAsyncioTestCase):
         from harness import tool_runner
         self.assertGreater(len(self._LOG), 4000)
         self.assertNotIn("all tested parameters", self._LOG[:1000])
-        validator = SqlmapValidator(binary="sqlmap", container_image="sqlmap:test",
-                                    allowed_hosts=["127.0.0.1"])
+        validator = self.leg(SqlmapValidator(binary="sqlmap", container_image="sqlmap:test",
+                                    allowed_hosts=["127.0.0.1"]))
         exchange = HttpExchange(url="http://127.0.0.1:5000/item?id=1", method="GET",
                                 request_headers={}, response_status=200)
         with patch.object(tool_runner, "available", return_value=(True, "27")), \
@@ -747,8 +747,8 @@ class SqlmapVerdictEvidenceTests(_RunCase, unittest.IsolatedAsyncioTestCase):
     async def test_negative_control_a_log_without_verdict_lines_is_left_as_is(self):
         from harness import tool_runner
         log = "\n".join(f"[12:00:{i:02d}] [INFO] testing 'variant {i}'" for i in range(40))
-        validator = SqlmapValidator(binary="sqlmap", container_image="sqlmap:test",
-                                    allowed_hosts=["127.0.0.1"])
+        validator = self.leg(SqlmapValidator(binary="sqlmap", container_image="sqlmap:test",
+                                    allowed_hosts=["127.0.0.1"]))
         exchange = HttpExchange(url="http://127.0.0.1:5000/item?id=1", method="GET",
                                 request_headers={}, response_status=200)
         with patch.object(tool_runner, "available", return_value=(True, "27")), \
@@ -773,7 +773,7 @@ class SqlmapNonzeroExitTests(_RunCase, unittest.IsolatedAsyncioTestCase):
         same = httpx.Response(200, content=b"same", request=httpx.Request("GET", self.URL))
         with patch("harness.tool_runner.run_process", return_value=proc), \
              patch("httpx.AsyncClient.request", new_callable=AsyncMock, return_value=same):
-            return await SqlmapValidator(binary="sqlmap").validate(
+            return await self.leg(SqlmapValidator(binary="sqlmap")).validate(
                 _finding(), HttpExchange(url=self.URL, method="GET", response_status=200))
 
     @staticmethod

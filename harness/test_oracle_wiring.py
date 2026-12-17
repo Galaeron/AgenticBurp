@@ -167,7 +167,7 @@ class TestOracleGateDisabledByDefault(_RunCase, unittest.TestCase):
         oracle must NEVER be invoked -- the validator sees exactly the ONE
         call _validate_findings itself makes, not the N reproduction calls
         an active oracle would add."""
-        validator = ConfirmingValidator()
+        validator = self.leg(ConfirmingValidator())
         h = Harness(validator, config={})
         report = _report()
         p1, p2, p3 = _patch_persistence()
@@ -182,7 +182,7 @@ class TestOracleGateDisabledByDefault(_RunCase, unittest.TestCase):
         self.assertEqual(validator.calls, 1)
 
     def test_explicit_false_also_sends_zero_extra_probes(self):
-        validator = ConfirmingValidator()
+        validator = self.leg(ConfirmingValidator())
         h = Harness(validator, config={"oracle": {"enabled": False}})
         report = _report()
         p1, p2, p3 = _patch_persistence()
@@ -194,7 +194,7 @@ class TestOracleGateDisabledByDefault(_RunCase, unittest.TestCase):
 
 class TestOracleGateEnabled(_RunCase, unittest.TestCase):
     def test_enabled_and_reproduces_promotes_to_verified(self):
-        validator = ConfirmingValidator()
+        validator = self.leg(ConfirmingValidator())
         h = Harness(validator, config={"oracle": {"enabled": True, "n_required": 2}})
         report = _report()
         p1, p2, p3 = _patch_persistence()
@@ -213,7 +213,7 @@ class TestOracleGateEnabled(_RunCase, unittest.TestCase):
         dispatch (not_confirmed) must never reach the oracle gate at all --
         _oracle_gate is only invoked inside the `if result.confirmed:`
         branch."""
-        validator = NeverConfirmingValidator()
+        validator = self.leg(NeverConfirmingValidator())
         h = Harness(validator, config={"oracle": {"enabled": True, "n_required": 3}})
         report = _report()
         p1, p2, p3 = _patch_persistence()
@@ -238,7 +238,7 @@ class TestOracleGateNegativeControlTerminalStatuses(_RunCase, unittest.TestCase)
         control_result = ValidationResult(
             "sqlmap", status, "sqli", confidence=0.0,
             summary=f"control probe ended: {status}")
-        validator = SqlmapWiringValidator(control_result)
+        validator = self.leg(SqlmapWiringValidator(control_result))
         h = Harness(validator, config={"oracle": {"enabled": True, "n_required": 2}})
         report = _sqli_report()
         p1, p2, p3 = _patch_persistence()

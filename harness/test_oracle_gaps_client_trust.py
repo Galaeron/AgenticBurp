@@ -148,7 +148,7 @@ class _Fixture(_RunCase, unittest.TestCase):
                           response_status=status)
         finding = Finding(vulnerability_class="client-side controls", confidence=0.5, summary="x",
                           evidence="capture", suggested_test="tamper", basis="derived")
-        leg = ClientTrustValidator(allowed_hosts=["127.0.0.1"])
+        leg = self.leg(ClientTrustValidator(allowed_hosts=["127.0.0.1"]))
         self.assertTrue(leg.applies(finding, ex))
         result = asyncio.run(leg.validate(finding, ex))
         text = result.summary + result.evidence

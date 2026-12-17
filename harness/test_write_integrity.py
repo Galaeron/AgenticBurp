@@ -519,7 +519,7 @@ class SequenceHandoffTests(_Fixture):
     async def test_sequence_hands_a_collection_create_to_write_integrity_without_writing(self):
         from harness.validators.sequence_validator import SequenceValidator
         finding, ex = self.capture("mass_assignment", "/api/accounts", _ACCOUNT)
-        result = await SequenceValidator(allowed_hosts=["127.0.0.1"]).validate(finding, ex)
+        result = await self.leg(SequenceValidator(allowed_hosts=["127.0.0.1"])).validate(finding, ex)
         self.assertEqual(result.status, "skipped", result.summary)
         self.assertIn("handed to write_integrity", result.summary)
         self.assertEqual(self.writes(), [])

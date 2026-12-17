@@ -607,7 +607,7 @@ class SqlmapParameterOnlyTest(_RunCase, unittest.TestCase):
         exchange = HttpExchange(method="GET", url=self.url, request_headers={}, request_body="",
                                 response_status=200, response_headers={}, response_body="")
         with patch.object(tool_runner, "run_process", side_effect=fake_run):
-            res = asyncio.run(SqlmapValidator(allowed_hosts=["127.0.0.1"]).validate(finding, exchange))
+            res = asyncio.run(self.leg(SqlmapValidator(allowed_hosts=["127.0.0.1"])).validate(finding, exchange))
         return res, argv
 
     def test_named_parameter_only(self):

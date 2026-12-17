@@ -104,7 +104,7 @@ class OpenRedirectSliceTest(_RunCase, EvidenceCase):
         finding = Finding(vulnerability_class="open_redirect", confidence=0.5,
                           summary="open-redirect hypothesis", evidence="",
                           suggested_test="", basis="derived")
-        v = OpenRedirectValidator(allowed_hosts=[HOST], timeout=HTTP_TIMEOUT)
+        v = self.leg(OpenRedirectValidator(allowed_hosts=[HOST], timeout=HTTP_TIMEOUT))
 
         async def scenario():
             return await asyncio.wait_for(v.validate(finding, exchange), VALIDATE_TIMEOUT)

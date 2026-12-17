@@ -161,7 +161,7 @@ class StandaloneCandidatesTest(_Store):
 
     def _visited(self, run_context=None):
         rec = _Recorder()
-        v = DomXssValidator(driver=rec, allowed_hosts=["lookup.test"], max_visits=12, wait_ms=100)
+        v = self.leg(DomXssValidator(driver=rec, allowed_hosts=["lookup.test"], max_visits=12, wait_ms=100))
         if run_context is not None:
             v.run_context = run_context
         asyncio.run(v.validate(_finding(), _api_exchange(self.BASE)))
@@ -208,7 +208,7 @@ class StoredRoutesOffTheLoopTest(_Store):
 
     def _visited(self):
         rec = _Recorder()
-        v = DomXssValidator(driver=rec, allowed_hosts=["lookup.test"], max_visits=12, wait_ms=100)
+        v = self.leg(DomXssValidator(driver=rec, allowed_hosts=["lookup.test"], max_visits=12, wait_ms=100))
         asyncio.run(v.validate(_finding(), _api_exchange(self.BASE)))
         return [u for u in rec.visited if "#/lookup?" in u]
 
@@ -255,7 +255,7 @@ class StandaloneRealBrowserTest(_Store):
         cls.server.server_close()
 
     def _validate(self):
-        v = DomXssValidator(allowed_hosts=["127.0.0.1"], max_visits=8, wait_ms=600)
+        v = self.leg(DomXssValidator(allowed_hosts=["127.0.0.1"], max_visits=8, wait_ms=600))
         return asyncio.run(v.validate(_finding(), _api_exchange(self.base)))
 
     def test_the_api_exchange_is_confirmed_through_the_stored_page_route(self):

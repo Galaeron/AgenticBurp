@@ -110,7 +110,7 @@ class ValidatorThreadingTest(_RunCase, unittest.TestCase):
         from harness.models import Finding, HttpExchange
         from harness.validators.browser_xss_validator import BrowserXssValidator
 
-        v = BrowserXssValidator(allowed_hosts=["localhost"], cdp_endpoint="ws://c:3000")
+        v = self.leg(BrowserXssValidator(allowed_hosts=["localhost"], cdp_endpoint="ws://c:3000"))
         captured = {}
 
         def fake_default_driver(cdp_endpoint=None):

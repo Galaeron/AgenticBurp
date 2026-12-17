@@ -22,7 +22,7 @@ class CorsTransportTests(_RunCase, unittest.TestCase):
         outside allowed_hosts it returns skipped without ever attempting a send
         (so an unscoped construction can't leak live traffic)."""
         from harness.models import Finding, HttpExchange
-        validator = CorsValidator(allowed_hosts=["good.example"])
+        validator = self.leg(CorsValidator(allowed_hosts=["good.example"]))
         finding = Finding(vulnerability_class="cors", confidence=0.5, summary="s",
                           evidence="e", suggested_test="t", basis="assumed")
         exchange = HttpExchange(url="http://evil.example/api", method="GET")
