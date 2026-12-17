@@ -98,6 +98,14 @@ _SHIPPED_TYPES: dict[str, Any] = {
     "engagement.investigation_seconds": _Number,
     "engagement.coverage_drive_seconds": _Number,
     "engagement.review_on_idle_seconds": _Number,
+    # Shipped as 0 but read as a number of days (a fraction is valid).
+    "store.evidence_retention_days": _Number,
+    "store.engagement_retention_days": _Number,
+    # Shipped as integers but read as numbers (a fraction is valid).
+    "engagement.retry_rounds.growth": _Number,
+    "engagement.retry_rounds.reserve_seconds": _Number,
+    "engagement.retry_rounds.breaker_wait_seconds": _Number,
+    "engagement.final_pass.reserve_seconds": _Number,
     # null = no ceiling (RunContext); a consumer then falls back to analyze.max_requests.
     "runs.max_requests": Optional[StrictInt],
     "validators.write_integrity.restore_routes": list[StrictStr],
@@ -160,6 +168,13 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     "coordinator.max_body_chars": (StrictInt, 6000),
     # A remote provider's endpoint (llm_provider.build_provider; "" = the SDK default).
     "coordinator.base_url": (StrictStr, ""),
+    # TargetRequestPolicy: send only to captured routes / never to these prefixes.
+    "transport.captured_only": (StrictBool, False),
+    "transport.excluded_path_prefixes": (list[StrictStr], []),
+    # Pin each connection to the address checked at admission (run_context_destination).
+    "security.pin_connect_address": (StrictBool, True),
+    # Ownership the harness observes for a second principal (self_ownership.enabled).
+    "authz.self_observed_ownership": (StrictBool, False),
     # Sections config.yaml does not ship: consumers read them with
     # these defaults, but the strict parse refused the section, so an operator
     # could not turn them on at all.

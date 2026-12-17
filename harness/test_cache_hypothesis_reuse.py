@@ -296,7 +296,8 @@ class HypothesisCacheNegativeControlTests(_HypothesisCacheTestBase):
         # The hypothesis-cache hook reads config_fingerprint(self.config) --
         # the ORCHESTRATOR's own config, independent of either RunContext --
         # so mutating it here changes the fingerprint between the two calls.
-        orch.config["_fr7_negative_control_marker"] = "changed"
+        # A declared key: the strict config refuses an unknown one.
+        orch.config["coordinator"]["seed"] = 7
 
         rc2 = _fresh_run_context(orch, host)
         await orch.analyze(exchange, run_context=rc2, engagement_id=host)

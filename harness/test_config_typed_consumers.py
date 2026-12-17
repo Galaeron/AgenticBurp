@@ -233,5 +233,69 @@ class ModelConsumerTests(unittest.TestCase):
                 build_config({"engagement": {"max_precondition_legs": bad}})
 
 
+class RunAndReportConsumerTests(unittest.TestCase):
+    """Run-queue, re-crawl, transport-policy, report and retention consumers
+    parse a dict strictly; each case's dict read used to default silently."""
+
+    def test_run_queue_reads_fail_on_typos_and_wrong_types(self):
+        from harness import run_queue
+        from harness.route_feed import RecrawlConfig
+        cases = [
+            lambda: run_queue.RetryRoundsConfig.from_config(
+                {"engagement": {"retry_rounds": {"enabeld": True}}}),
+            lambda: run_queue.FinalPassConfig.from_config(
+                {"engagement": {"final_pass": {"enabled": "true"}}}),
+            lambda: run_queue.RunQueue.from_config(
+                {"engagement": {"phase_slices": {"endpoint": "0.5"}}}, None),
+            lambda: run_queue.review_idle_seconds(
+                {"engagement": {"review_on_idle_seconds": "30"}}),
+            lambda: run_queue.review_overlap_enabled({"engagement": {"review_overlap": "no"}}),
+            lambda: RecrawlConfig.from_config({"engagement": {"recrawl": {"max_round": 5}}}),
+        ]
+        # Negative control: the retry-rounds dict read missed the typo (off).
+        self.assertFalse({"enabeld": True}.get("enabled", False))
+        for i, case in enumerate(cases):
+            with self.subTest(case=i), self.assertRaises(ConfigError):
+                case()
+        typed = build_config({"engagement": {"recrawl": {"enabled": True, "max_rounds": 5},
+                                             "review_on_idle_seconds": 2.5}}).typed
+        self.assertEqual(RecrawlConfig.from_config(typed).max_rounds, 5)
+        self.assertEqual(run_queue.review_idle_seconds(typed), 2.5)
+
+    def test_transport_policies_are_settable_and_strict(self):
+        from harness.target_request_policy import TargetRequestPolicy
+        from harness.tls_policy import TLSPolicy
+        policy = TargetRequestPolicy.from_config(
+            {"transport": {"captured_only": True, "excluded_path_prefixes": ["/admin/"]}})
+        self.assertEqual((policy.captured_only, policy.excluded_path_prefixes), (True, ("/admin",)))
+        with self.assertRaises(ConfigError):
+            TargetRequestPolicy.from_config({"transport": {"captured_onyl": True}})
+        with self.assertRaises(ConfigError):
+            TLSPolicy.from_config({"transport": {"tls": {"verify": False}}})
+        # Read by the run context and ownership, refused by the strict parse
+        # before they were declared: now settable, with the readers' defaults.
+        from harness import self_ownership
+        typed = build_config().typed
+        self.assertEqual((typed.security.pin_connect_address,
+                          typed.authz.self_observed_ownership), (True, False))
+        self.assertTrue(self_ownership.enabled(
+            build_config({"authz": {"self_observed_ownership": True}}).typed))
+
+    def test_report_and_retention_reads_fail_on_typos(self):
+        from harness import access_matrix, app_map, store_maintenance, writeups
+        cases = [
+            lambda: access_matrix.report_section("h", config={"access_matrix": {"report_sections": True}}),
+            lambda: app_map.report_section("h", config={"app_map": {"report_section": "true"}}),
+            lambda: writeups.settings({"writeups": {"model_phrase": True}}),
+            lambda: store_maintenance.engagement_retention_days({"store": {"engagement_retention_days": "1"}}),
+        ]
+        for i, case in enumerate(cases):
+            with self.subTest(case=i), self.assertRaises(ConfigError):
+                case()
+        self.assertEqual(store_maintenance.engagement_retention_days(
+            {"store": {"engagement_retention_days": 1.5}}), 1.5)
+        self.assertEqual(app_map.report_section("h", config=build_config().typed), "")
+
+
 if __name__ == "__main__":
     unittest.main()

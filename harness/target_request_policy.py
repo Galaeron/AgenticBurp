@@ -57,23 +57,17 @@ class TargetRequestPolicy:
 
     @classmethod
     def from_config(cls, config=None):
-        config = config or {}
-        transport = config.get('transport', {})
-        if not isinstance(transport, dict):
-            raise ValueError('transport must be a mapping')
-        captured = transport.get('captured_only', False)
-        if not isinstance(captured, bool):
-            raise ValueError('transport.captured_only must be a boolean')
-        profile = config.get('operating_profile', 'none')
-        if not isinstance(profile, str):
-            raise ValueError('operating_profile must be a string')
-        captured = captured or profile.strip().lower() == 'passive-only'
-        prefixes = transport.get('excluded_path_prefixes', [])
-        if not isinstance(prefixes, (list, tuple)):
-            raise ValueError('transport.excluded_path_prefixes must be a list')
+        """The policy from transport.captured_only / excluded_path_prefixes and
+        operating_profile of typed settings, a LoadedConfig or a config dict
+        (merged over config.yaml's values and parsed strictly: a misspelt or
+        wrong-typed key raises ConfigError)."""
+        from harness import config_model
+        settings = config_model.settings_from(config)
+        transport = settings.transport
+        captured = transport.captured_only or settings.operating_profile.strip().lower() == 'passive-only'
         normalized = []
-        for prefix in prefixes:
-            if not isinstance(prefix, str) or '?' in prefix or '#' in prefix:
+        for prefix in transport.excluded_path_prefixes:
+            if '?' in prefix or '#' in prefix:
                 raise ValueError('excluded path prefix must be an absolute path')
             try:
                 path = _canonical_path(prefix)
