@@ -323,21 +323,27 @@ class OwnershipAndExperimentConsumerTests(unittest.TestCase):
         from types import SimpleNamespace
         from harness import experiment
         binding = {"mechanism": experiment.BROWSER_HASH, "hypothesis_id": "h1"}
+        no_hypotheses = SimpleNamespace(chaining_hypotheses=[])
+        plan = SimpleNamespace(hypothesis_id="h1", kind=experiment.BROWSER_HASH)
+        # A valid run snapshot (with a derived key) is read: the cycle reaches its
+        # own checks (a blocked plan, an unavailable private binding).
         run = SimpleNamespace(config={"engagement": {"browser_bindings": [binding]},
                                       "transport_tls_provenance": {}})
-        self.assertEqual(experiment._browser_bindings(run), [binding])
-        self.assertEqual(experiment._browser_bindings(SimpleNamespace(config=None)), [])
+        self.assertEqual(experiment.translate_browser("h1", no_hypotheses, run).status, "blocked")
+        with self.assertRaisesRegex(ValueError, "declared browser binding unavailable"):
+            experiment._browser_private_binding(
+                plan, SimpleNamespace(config={"engagement": {"browser_bindings": []}}))
         for config in ({"engagement": {"browser_binding": [binding]}},
-                       {"engagement": {"browser_bindings": binding}},
-                       {"authz": {"owner": {}}}):
+                       {"engagement": {"browser_bindings": binding}}):
             run = SimpleNamespace(config=config)
-            with self.subTest(config=config), self.assertRaises(ConfigError):
-                experiment._browser_bindings(run)
-                experiment._run_section(run, "authz")
-        # Caller level: translating a browser hypothesis reads the bindings first.
+            with self.subTest(config=config):
+                with self.assertRaises(ConfigError):
+                    experiment.translate_browser("h1", no_hypotheses, run)
+                with self.assertRaises(ConfigError):
+                    experiment._browser_private_binding(plan, run)
+        self.assertIsNone(config_model.section_of({"transport_tls_provenance": {}}, "authz").owners)
         with self.assertRaises(ConfigError):
-            experiment.translate_browser("h1", SimpleNamespace(chaining_hypotheses=[]),
-                                         SimpleNamespace(config={"engagement": {"browser_binding": []}}))
+            config_model.section_of({"authz": {"owner": {}}}, "authz")
 
 
 class RunBudgetAndResumeConsumerTests(unittest.TestCase):
@@ -396,6 +402,34 @@ class RunBudgetAndResumeConsumerTests(unittest.TestCase):
         self.assertNotEqual(resume_context_key(None), key)
         with self.assertRaises(ConfigError):
             resume_context_key({"server": {"prot": 8788}})
+
+
+class RunSnapshotSectionConsumerTests(unittest.TestCase):
+    """Readers handed a run's config snapshot parse only their own section."""
+
+    def test_section_reads_are_strict_and_accept_a_run_snapshot(self):
+        from harness import scanner_overlap
+        from harness.session_freshness import FreshnessConfig
+        snapshot = {"transport_tls_provenance": {"source": "default"},
+                    "reporting": {"scanner_overlap_appendix": True},
+                    "transport": {"session_freshness": {"enabled": True, "window": 0}}}
+        self.assertTrue(scanner_overlap.enabled(snapshot))
+        fresh = FreshnessConfig.from_config(snapshot)
+        self.assertEqual((fresh.enabled, fresh.window, fresh.min_denials), (True, 1, 6))
+        self.assertFalse(scanner_overlap.enabled(build_config().typed))
+        self.assertFalse(FreshnessConfig.from_config(None).enabled)
+        # Negative control: the dict read took the quoted "false" as on.
+        self.assertTrue(bool({"scanner_overlap_appendix": "false"}.get("scanner_overlap_appendix")))
+        cases = [
+            lambda: scanner_overlap.enabled({"reporting": {"scanner_overlap_appendix": "false"}}),
+            lambda: scanner_overlap.enabled({"reporting": {"scanner_overlap_apendix": True}}),
+            lambda: FreshnessConfig.from_config({"transport": {"session_freshness": {"enabeld": True}}}),
+            lambda: FreshnessConfig.from_config({"transport": {"session_freshness": {"window": "20"}}}),
+            lambda: FreshnessConfig.from_config({"transport": {"session_freshness": True}}),
+        ]
+        for i, case in enumerate(cases):
+            with self.subTest(case=i), self.assertRaises(ConfigError):
+                case()
 
 
 if __name__ == "__main__":

@@ -97,9 +97,12 @@ _CREDENTIALED_CORS = (
 )
 
 
-def enabled(config: dict | None) -> bool:
-    """`reporting.scanner_overlap_appendix` from an effective config (default False)."""
-    return bool(((config or {}).get("reporting") or {}).get("scanner_overlap_appendix", False))
+def enabled(config) -> bool:
+    """`reporting.scanner_overlap_appendix` (config.yaml: false) of typed settings,
+    a LoadedConfig or a config dict (only its reporting section parsed, strictly:
+    a misspelt or wrong-typed key raises ConfigError)."""
+    from harness import config_model
+    return config_model.section_of(config, "reporting").scanner_overlap_appendix
 
 
 def _norm(text) -> str:

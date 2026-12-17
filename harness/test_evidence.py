@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 from harness import evidence
 from harness import store
+from harness.config_model import attach_settings
 from harness.evidence import ExchangeArtifact, ProofLedger, ProofRecord, TestCaseRef, Verdict
 
 
@@ -283,7 +284,7 @@ class ValidateFindingsWiringTests(unittest.TestCase):
 
     def _run(self, reports, exchange, registry):
         from harness import orchestrator
-        orch = orchestrator.Orchestrator.__new__(orchestrator.Orchestrator)
+        orch = attach_settings(orchestrator.Orchestrator.__new__(orchestrator.Orchestrator))
         orch.validator_registry = registry
         return asyncio.run(orch._validate_findings(exchange, reports))
 
@@ -435,7 +436,7 @@ class ValidateFindingsWiringTests(unittest.TestCase):
         from harness.run_context import RunContext
         reg = _FakeRegistry({"sqli": _FakeValidator("sqlmap", "confirmed", True)})
         from harness import orchestrator
-        orch = orchestrator.Orchestrator.__new__(orchestrator.Orchestrator)
+        orch = attach_settings(orchestrator.Orchestrator.__new__(orchestrator.Orchestrator))
         orch.validator_registry = reg
 
         async def scenario():
@@ -455,7 +456,7 @@ class ValidateFindingsWiringTests(unittest.TestCase):
     def test_overlapping_invocations_do_not_mutate_orchestrator_run_id(self):
         from harness.run_context import RunContext
         from harness import orchestrator
-        orch = orchestrator.Orchestrator.__new__(orchestrator.Orchestrator)
+        orch = attach_settings(orchestrator.Orchestrator.__new__(orchestrator.Orchestrator))
         orch.validator_registry = _FakeRegistry(
             {"sqli": _FakeValidator("sqlmap", "confirmed", True)})
 

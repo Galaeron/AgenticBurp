@@ -41,6 +41,7 @@ from dataclasses import asdict, dataclass, field, replace
 
 from harness import task_graph
 from harness.application_semantic_model import endpoint_key
+from harness.config_model import section_of
 from harness.evidence import ProofRecord, TestCaseRef, Verdict, confirm_finding
 from harness.principals import ANON, AuthzDecision, OwnershipFact, Principal, object_reference
 from harness.workflow_engine import (
@@ -1087,23 +1088,6 @@ def selected_experiment_tasks(state, hypothesis_ids=None) -> list:
     return [t for t in tasks if t.meta.get("hypothesis_id") in selected or t.id in aliases]
 
 
-def _run_section(run_context, name):
-    """The typed `name` section of the run's config: config.yaml's values with the
-    run's snapshot merged over them, parsed strictly (a misspelt or wrong-typed key
-    raises ConfigError). Only the section is parsed: the snapshot also carries keys
-    the run derives (transport_tls_provenance)."""
-    from harness import config_model
-    cfg = getattr(run_context, 'config', None)
-    if cfg is None or isinstance(cfg, dict):
-        return config_model.section_from(name, (cfg or {}).get(name))
-    return getattr(config_model.settings_from(cfg), name)
-
-
-def _browser_bindings(run_context):
-    """engagement.browser_bindings of the run's config ([] when unset)."""
-    return _run_section(run_context, 'engagement').browser_bindings or []
-
-
 def _relevant_policy(plan, run_context):
     gate = run_context.gate.config
     if plan.kind == BROWSER_HASH:
@@ -1116,7 +1100,7 @@ def _relevant_policy(plan, run_context):
     from urllib.parse import urlsplit
     route = urlsplit(plan.read_url_template)
     prefix = route.path.split('{', 1)[0]
-    owners = _run_section(run_context, 'authz').owners or {}
+    owners = section_of(run_context.config, 'authz').owners or {}
     selected = {}
     for host, entries in owners.items():
         if host not in (route.netloc, route.hostname, '*'):
@@ -1402,7 +1386,7 @@ def project_proofs(state, run_context):
 def translate_browser(hypothesis_id, asm, run_context, *, check_cost=True):
     from urllib.parse import urlsplit, parse_qsl, urlencode, urlunsplit
     from harness.run_context import ScopePolicy
-    bindings = [b for b in _browser_bindings(run_context) if b.get('hypothesis_id') == hypothesis_id]
+    bindings = [b for b in section_of(run_context.config, 'engagement').browser_bindings or [] if b.get('hypothesis_id') == hypothesis_id]
     kind = bindings[0].get('mechanism', '') if len(bindings) == 1 else ''
     eid = experiment_id(kind, hypothesis_id, 'browser')
     def blocked(reason):
@@ -1510,7 +1494,7 @@ def translate_browser(hypothesis_id, asm, run_context, *, check_cost=True):
 
 def _evaluate_browser(state, asm, run_context):
     from harness.engagement import add_chain_hypothesis_task
-    bindings = _browser_bindings(run_context)
+    bindings = section_of(run_context.config, 'engagement').browser_bindings or []
     selected = {b.get('hypothesis_id') for b in bindings}
     selected.update(h.id for h in getattr(asm, 'chaining_hypotheses', []) if set(h.classes or []) & {'dom_xss','stored_xss'})
     for hyp in getattr(asm, 'chaining_hypotheses', []):
@@ -1726,7 +1710,7 @@ def _browser_capture(run_context,index):
 
 
 def _browser_private_binding(plan,run_context):
-    bindings=_browser_bindings(run_context)
+    bindings=section_of(run_context.config, 'engagement').browser_bindings or []
     matches=[b for b in bindings if b.get('hypothesis_id') == plan.hypothesis_id and b.get('mechanism') == plan.kind]
     if len(matches) != 1:
         raise ValueError('declared browser binding unavailable')

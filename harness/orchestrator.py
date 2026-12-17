@@ -488,8 +488,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
     async def _validate_findings(self, exchange, reports, *, run_context=None, only_validators=None,
                                  attribution=None):
         from copy import copy
-        authz = (getattr(self, "config", {}) or {}).get("authz", {}) or {}
-        declared = isinstance(authz, dict) and "owners" in authz
+        declared = self.settings.authz.owners is not None
         if not declared and not getattr(run_context, "_declared_ownership", None) \
                 and getattr(run_context, "self_ownership", None) is None:
             # Keep the original registry protocol for callers without declarations,
