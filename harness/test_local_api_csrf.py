@@ -21,7 +21,7 @@ Two independent, additive controls now close that gap (see
 Same isolated-DB + fresh-module-reload pattern as test_server.py, so every
 test gets its own freshly-generated ephemeral token; no operator
 auth_token/HARNESS_BEARER_TOKEN is configured in this test environment, so
-server.py always takes the ephemeral-generation branch RB-1 added.
+server.py always takes the ephemeral-token generation branch.
 """
 import tempfile
 import unittest
@@ -79,7 +79,7 @@ class LocalApiCsrfDefenseTests(unittest.TestCase):
         self.assertEqual(resp.json()["status"], "ok")
 
     def test_health_open_and_sensitive_reads_require_token(self):
-        # R03 keeps liveness public and requires pairing for sensitive reads.
+        # Liveness stays public and requires pairing for sensitive reads.
         resp = self.client.get("/health")
         self.assertEqual(resp.status_code, 200)
         self.assertEqual(self.client.get("/telemetry").status_code, 401)
@@ -112,19 +112,18 @@ class LocalApiCsrfDefenseTests(unittest.TestCase):
         self.assertEqual(resp.status_code, 200)
 
     def test_no_origin_request_with_valid_token_is_not_rejected_by_origin_middleware(self):
-        # NEGATIVE CONTROL (regression guard), matching the RB-1 acceptance
-        # criteria verbatim: curl and the Burp extension send NO Origin
-        # header and NO Sec-Fetch-Site header at all today. A missing Origin
+        # NEGATIVE CONTROL (regression guard): curl and the Burp extension
+        # send NO Origin header and NO Sec-Fetch-Site header at all. A missing Origin
         # must never be treated as cross-site by the middleware -- only an
         # ACTUALLY cross-site Origin/Sec-Fetch-Site value is rejected. This
         # is what keeps every existing same-origin/no-Origin caller working.
         resp = self.client.post("/cache/clear", headers={"Authorization": f"Bearer {self.token}"})
         self.assertEqual(resp.status_code, 200)
 
-    # --- FR-8 regression guard: server.require_read_auth must not touch mutations ---
+    # --- Regression guard: server.require_read_auth must not touch mutations ---
 
     def test_mutation_gating_unaffected_by_read_auth_flag(self):
-        # FR-8 added a SEPARATE, opt-in gate (_require_read_auth /
+        # A SEPARATE, opt-in gate (_require_read_auth /
         # server._READ_AUTH_ENABLED) for sensitive GET reads. It must never
         # change this class's existing mutation-auth behavior -- the
         # token-less-401 / valid-token-200 result on a state-changing route

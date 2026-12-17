@@ -442,7 +442,7 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
     `gate_uncorroborated_catchall`: when True, UNCONFIRMED, non-oracle-verified
     findings matching `confirmation_gate.is_uncorroborated_catchall_guess`
     (ONLY the two catch-all classes `misconfig`/`info_disclosure`, regardless
-    of confidence) are ALSO routed to the leads bucket -- the FR-4 lever:
+    of confidence) are ALSO routed to the leads bucket -- the corroboration lever:
     confidence is the wrong signal for these two classes specifically, so
     this ignores confidence and requires a confirming leg or oracle
     verification instead. SHIPPED OFF (False) so a fully-confirmed run, and
@@ -530,8 +530,8 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
             ownership["captured_principal"] = captured_principal
         recon_map = evidence_ledger.reconstruct_persisted_many(_recon_finding_ids, **ownership)
     except Exception:  # boundary: report enrichment; the finding renders without ownership
-        # Best-effort, same as the per-finding lookup this replaces: a total
-        # batch failure degrades to an empty map, and _render_finding's own
+        # Best-effort, same as the per-finding lookup this replaces: a failure
+        # of the whole lookup degrades to an empty map, and _render_finding's own
         # per-finding fallback (see below) still reconstructs each finding
         # individually rather than losing the evidence-chain line entirely.
         recon_map = {}
@@ -742,7 +742,7 @@ _STATE_BADGE = {
     "CONFIRMED": "✅ CONFIRMED",
     # SUSPECTED: a still-open hypothesis (no leg, or a not-yet-live-verified
     # leg). LEAD: a reliable check had its shot and the finding did not hold --
-    # refuted by a held control, or left untested (EFF-5 splits these). Both are
+    # refuted by a held control, or left untested (LEAD_REASONS splits these). Both are
     # unconfirmed, but they are not the same thing to an analyst deciding what to
     # look at first.
     "SUSPECTED": "❓ SUSPECTED (unconfirmed)",
@@ -1043,7 +1043,7 @@ def _demoted_by_reporting_gates(finding: dict, reporting) -> bool:
 
 def export_issues_for_host(url: str, *, config: dict | None = None, engagement_id: str = "",
                           captured_principal: str | None = None) -> list[dict]:
-    """Convenience: pull a host's findings from store.py and return their T06 issue
+    """Convenience: pull a host's findings from store.py and return their issue
     exports, enriched with the FULL append-only proof-attempt history per case
     (store.proofs_for_case) -- so every attempt, including a patched-fixture retest,
     is preserved with its own proof id and verdict (T06 history preservation).

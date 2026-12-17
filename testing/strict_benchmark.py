@@ -88,7 +88,7 @@ def _hosts(exchanges: list[dict]) -> list[str]:
 
 async def _one_run(exchanges, config, *, force_agents=None):
     """Run `exchanges` through one fresh orchestrator and RETURN the per-
-    exchange outcomes (FR-1 / F04) -- the caller (`run_corpus_strict`) needs
+    exchange outcomes -- the caller (`run_corpus_strict`) needs
     them to certify whether this run is healthy, so a discarded return value
     here would silently hide any analyze() failure again. Closes/cleans up
     the orchestrator afterward if it exposes a close/aclose/cleanup method
@@ -112,7 +112,7 @@ async def _one_run(exchanges, config, *, force_agents=None):
 
 
 def assess_run_health(outcomes, stored_findings, *, n_expected: int) -> dict:
-    """PURE run-health certification (FR-1 / F04): no IO, no model, no store
+    """PURE run-health certification: no IO, no model, no store
     access of its own -- takes exactly what the caller already has (the
     per-exchange `ExchangeOutcome`s `run_exchanges` returned, and the
     findings actually persisted for this run) and decides whether the run
@@ -187,7 +187,7 @@ def assess_run_health(outcomes, stored_findings, *, n_expected: int) -> dict:
 
 def _inputs_identity(corpus_path, manifest, config, *, git_revision: str,
                       model_digest: str | None = None) -> dict:
-    """Deterministic run-inputs identity (FR-1 / F04), computed entirely
+    """Deterministic run-inputs identity, computed entirely
     OFFLINE: corpus bytes + the resolved config dict + the manifest's own
     content hash + git revision (+ a dirty-worktree flag) + a model digest
     WHEN one is actually supplied -- never fabricated; recorded as the
@@ -220,7 +220,7 @@ def run_corpus_strict(corpus_path, manifest_path, *, config=None, n_runs=3,
     {corpus, host, runs:[artifact,...], baseline_controls, aggregate,
     inputs_identity, certified, all_runs_eligible}.
 
-    FR-1 / F04: each run is health-certified from its OWN outcomes + what it
+    Each run is health-certified from its OWN outcomes + what it
     actually persisted (see `assess_run_health`) -- a run where any exchange
     failed, where fewer exchanges ran than expected, or that persisted
     nothing at all, is passed to `build_eval_artifact` as `complete=False`

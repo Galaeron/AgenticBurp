@@ -150,7 +150,7 @@ def template_from_exchange(ex) -> dict:
 
 # Request headers that never say who is calling. Every other header may carry an
 # identity: capture_identity_key hashes them, and the missing-auth probe's anonymous
-# replay drops them (RV-S residual 3).
+# replay drops them.
 PUBLIC_REQUEST_HEADERS = frozenset({
     "host", "content-type", "content-length", "accept", "accept-encoding",
     "accept-language", "user-agent", "connection", "referer", "origin",
@@ -230,7 +230,7 @@ def identity_variants(ep, identity_key: str) -> list:
     its access-matrix probe unless a full capture already holds the same request
     (the full one also carries the response). Empty when the identity was never
     observed on this endpoint. Only observed requests count; nothing is built.
-    (R11-10's credential substitution, `substituted_variant`, is separate: the
+    (Credential substitution, `substituted_variant`, is separate: the
     coverage drive asks for it only when this is empty.)"""
     mine = [v for v in (getattr(ep, "capture_variants", None) or [])
             if v.get("identity_key") == identity_key]
@@ -251,7 +251,7 @@ def replayable_variants(ep, identity_key: str) -> list:
 
 
 
-# R11-10 (owner decision 2026-11-19): credential substitution. A query or body
+# Credential substitution (an owner decision). A query or body
 # field whose name says it carries a credential; a capture holding one is not
 # replayed under another identity (it would send the source identity's secret).
 _CREDENTIAL_FIELD = re.compile(
@@ -338,7 +338,7 @@ def persist_surface(state):
     return store.mutate_engagement(state.host, merge)
 
 
-# --- WL-02: principal-keyed access cells and the derived role view -----------
+# --- Principal-keyed access cells and the derived role view -----------
 #
 # The AUTHORITATIVE access record is per principal (RoleSession.principal_id()):
 # one cell per (endpoint operation, principal) holding
@@ -639,7 +639,7 @@ class SurfaceEndpoint:
             "confirmed": confirmed,
         }
         # Carry proof/context when present -- never fabricate empty keys.
-        # (T04: proof_id/case_id link a finding to its case-bound structured proof so
+        # (proof_id/case_id link a finding to its case-bound structured proof so
         # the link survives ingestion into state and the report projection.)
         for k in ("evidence", "summary", "url", "confirmation_method",
                   "validator", "identity", "basis", "proof_id", "case_id",
