@@ -50,32 +50,11 @@ _PRIVILEGED = re.compile(
     re.IGNORECASE,
 )
 
-# The ONE object-id path-segment rule shared by role_crawl's matrix rows
-# and this module's endpoint keys (normalize_path / path_id_values). A whole
-# segment is an object id when it is all digits, 12+ contiguous hex characters
-# (a Mongo ObjectId, a hex digest), or a canonical hyphenated UUID. Before this,
-# role_crawl templated digits only and normalize_path digits plus long hex, and
-# neither recognized a UUID, so one object mapped to different keys and a
-# UUID-addressed object was never object-scoped. Kept free of other imports so
-# role_crawl can use it without a cycle. (allocation_prioritizer and store keep
-# their own, separately-owned rules.)
-_UUID_SEGMENT = r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
-_OBJECT_ID_SEGMENT = re.compile(rf"\d+|[0-9a-fA-F]{{12,}}|{_UUID_SEGMENT}")
-
-
-def is_object_id_segment(segment: str) -> bool:
-    """True when one path segment is an object id under the shared rule."""
-    return bool(_OBJECT_ID_SEGMENT.fullmatch(segment or ""))
-
-
-def template_object_ids(path: str) -> str:
-    """Replace every object-id path segment with `{id}` (/orders/42 ->
-    /orders/{id}, /vehicles/<uuid>/location -> /vehicles/{id}/location). Only a
-    segment that follows a "/" is a candidate, and anything else (an existing
-    `{id}`, a route word, a query glued to the last segment) is left as is."""
-    segments = (path or "").split("/")
-    return "/".join(seg if i == 0 or not is_object_id_segment(seg) else "{id}"
-                    for i, seg in enumerate(segments))
+# The shared object-id path-segment rule and the endpoint key live in
+# harness/path_keys.py (no harness imports, so protected_routes and the config
+# validation it serves can use them without importing this module).
+from harness.path_keys import (  # noqa: E402,F401
+    _OBJECT_ID_SEGMENT, _UUID_SEGMENT, is_object_id_segment, normalize_path, template_object_ids)
 
 # 2026-09-17 coverage-recovery plan, Step 2: a percent-encoded byte surviving
 # INTO the normalized path is a discovery artifact (an encoded traversal probe,
@@ -89,23 +68,6 @@ _PERCENT_ENCODED = re.compile(r"%[0-9a-fA-F]{2}")
 
 def _looks_malformed_or_encoded(path: str) -> bool:
     return bool(_PERCENT_ENCODED.search(path or ""))
-
-
-def normalize_path(url_or_path: str) -> str:
-    """A stable key that aligns a crawl's normalized path with a finding's
-    concrete URL: strip scheme/host/query, collapse object-id segments (digits,
-    long hex, UUIDs -- the shared rule above) to {id} (so /orders/42 and
-    /orders/{id} map together)."""
-    s = url_or_path or ""
-    if "://" in s:
-        parts = urlsplit(s)
-        s = parts.path or "/"
-    else:
-        s = s.split("?", 1)[0].split("#", 1)[0]
-    s = template_object_ids(s)
-    if len(s) > 1 and s.endswith("/"):
-        s = s[:-1]
-    return s or "/"
 
 
 def path_id_values(url_or_path: str) -> list[str]:

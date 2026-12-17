@@ -93,27 +93,36 @@ def _require_env(var_name: str, provider_name: str) -> str:
 _API_KEY_ENV_VAR = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
 
 
-def provider_diagnostics(role_config: dict) -> dict:
+def _role(role_config):
+    """The typed coordinator section: a dict is merged over config.yaml's values
+    and parsed strictly (a misspelt or wrong-typed key raises ConfigError)."""
+    from harness import config_model
+    return config_model.section_from("coordinator", role_config)
+
+
+def provider_diagnostics(role_config) -> dict:
     """Redacted, safe-to-expose diagnostics for one role's provider config
     (P2.2) -- for a `/settings`-style operator surface. NEVER includes an
     API key value, only whether the env var it would read is present. Pure:
     reads `role_config` and `os.environ` presence only, makes no network call,
-    and never raises (unlike build_provider, this must be safe to call just
-    to render a status panel even when a key is missing or misconfigured)."""
-    provider_name = str((role_config or {}).get("provider", "ollama") or "ollama").lower()
+    and, given typed settings, never raises (unlike build_provider, this must be
+    safe to call just to render a status panel even when a key is missing). A
+    dict is parsed strictly, so a misspelt key raises ConfigError."""
+    role = _role(role_config)
+    provider_name = str(role.provider or "ollama").lower()
     env_var = _API_KEY_ENV_VAR.get(provider_name, "")
     return security.sanitize_data({
         "provider": provider_name,
-        "model": (role_config or {}).get("model", ""),
+        "model": role.model,
         "remote": provider_name != "ollama",
         "api_key_env_var": env_var,
         "api_key_present": bool(env_var and os.environ.get(env_var)),
     })
 
 
-def build_provider(role_config: dict, *, ollama_client: OllamaClient) -> Provider:
-    """Build the Provider for one role (the coordinator) from its own
-    config block, e.g. `config.get("coordinator", {})`.
+def build_provider(role_config, *, ollama_client: OllamaClient) -> Provider:
+    """Build the Provider for one role (the coordinator) from its typed config
+    section (`settings.coordinator`; a dict is parsed strictly).
 
     - No `provider` key, or `provider: ollama` (the default): OllamaProvider
       wrapping `ollama_client` -- exactly today's behavior, zero config
@@ -123,7 +132,8 @@ def build_provider(role_config: dict, *, ollama_client: OllamaClient) -> Provide
     - `provider: anthropic`: requires $ANTHROPIC_API_KEY, same contract.
     - Anything else: ProviderConfigError (unknown provider name).
     """
-    provider_name = str((role_config or {}).get("provider", "ollama") or "ollama").lower()
+    role = _role(role_config)
+    provider_name = str(role.provider or "ollama").lower()
 
     if provider_name == "ollama":
         return OllamaProvider(ollama_client)
@@ -131,12 +141,12 @@ def build_provider(role_config: dict, *, ollama_client: OllamaClient) -> Provide
     if provider_name == "openai":
         from harness.openai_provider import OpenAiProvider
         api_key = _require_env("OPENAI_API_KEY", "openai")
-        return OpenAiProvider(api_key=api_key, base_url=role_config.get("base_url", ""))
+        return OpenAiProvider(api_key=api_key, base_url=role.base_url)
 
     if provider_name == "anthropic":
         from harness.anthropic_provider import AnthropicProvider
         api_key = _require_env("ANTHROPIC_API_KEY", "anthropic")
-        return AnthropicProvider(api_key=api_key, base_url=role_config.get("base_url", ""))
+        return AnthropicProvider(api_key=api_key, base_url=role.base_url)
 
     raise ProviderConfigError(
         f"unknown provider {provider_name!r} -- expected 'ollama', 'openai', or 'anthropic'")

@@ -92,20 +92,22 @@ async def discover_from_scope_change(
     case, not an error); only construction-level misconfiguration (a
     missing config section) is allowed to surface as an exception.
     """
-    discovery_cfg = config.get("autonomous_discovery", {})
+    from harness import config_model
     from harness.target_request_policy import TargetRequestPolicy
-    target_policy = TargetRequestPolicy.from_config(config)
+    settings = config_model.settings_from(config)  # a dict is parsed strictly
+    discovery_cfg = settings.autonomous_discovery
+    target_policy = TargetRequestPolicy.from_config(settings)
     if target_policy.captured_only:
         return []
-    if not discovery_cfg.get("enabled", False):
+    if not discovery_cfg.enabled:
         return []
 
-    trigger_categories = discovery_cfg.get("trigger_categories", [])
+    trigger_categories = discovery_cfg.trigger_categories
     if not _should_trigger(findings, trigger_categories):
         return []
 
-    candidate_paths = discovery_cfg.get("candidate_paths", [])
-    max_requests = discovery_cfg.get("max_new_requests_per_trigger", 5)
+    candidate_paths = discovery_cfg.candidate_paths
+    max_requests = discovery_cfg.max_new_requests_per_trigger
 
     parsed = urlparse(exchange.url)
     base = f"{parsed.scheme}://{parsed.netloc}"

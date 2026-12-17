@@ -45,9 +45,12 @@ from harness.application_semantic_model import (
 log = logging.getLogger("harness.business_context_agent")
 
 
-def enabled(config: dict | None) -> bool:
-    """Whether the business-context pass is on. DEFAULT OFF."""
-    return bool((config or {}).get("business_context", {}).get("enabled", False))
+def enabled(config) -> bool:
+    """`business_context.enabled` (config.yaml ships false). `config` is typed
+    settings, a LoadedConfig or a config dict (parsed strictly: a misspelt or
+    wrong-typed key raises ConfigError)."""
+    from harness import config_model
+    return config_model.settings_from(config).business_context.enabled
 
 
 # --- vocabularies (names/shapes only; no response prose) ---------------------

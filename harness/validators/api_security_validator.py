@@ -700,7 +700,7 @@ class ApiSecurityValidator(Validator):
         object for a secret about the caller itself (_SELF_SECRETS). Two replays as
         the caller (baseline, attack) must show the same value, so a per-response
         nonce is never a stored secret; an anonymous replay is the control."""
-        from harness.run_context import TypedRequest, current_run_context
+        from harness.run_context import TypedRequest
         from harness.security import is_identity_credential_header
         from .cross_identity_validator import (CrossIdentityValidator, _auth_signature,
                                                 _principal_for, _source_identity)
@@ -717,7 +717,7 @@ class ApiSecurityValidator(Validator):
 
         if (exchange.method or "GET").upper() != "GET":
             return result("skipped", "Sensitive-field exposure is checked on a captured GET only")
-        run = self.run_context or current_run_context()
+        run = self.run_context
         if run is None:
             return result("skipped", "Sensitive-field exposure needs a run with registered sessions")
         cross = _build_validator("cross_identity", run_context=run, allowed_hosts=[])
@@ -896,10 +896,9 @@ class ApiSecurityValidator(Validator):
         create with the canonical privileged fields (role/isAdmin/...), each read
         back and deleted again under its restore rule. A create this harness
         cannot undo is not sent here."""
-        from harness.run_context import current_run_context
         from .write_integrity_validator import MASS_ASSIGNMENT_CREATE, WriteIntegrityValidator
         name = "Mass Assignment Probe"
-        run = self.run_context or current_run_context()
+        run = self.run_context
         if run is None:
             return _incomplete(name, "blocked", "A replayed create needs a run (sessions, change "
                                                 "log, restore); nothing was written")

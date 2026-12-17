@@ -591,11 +591,12 @@ def render_markdown(app_map: dict, *, limit: int = 50) -> str:
     return "\n".join(lines)
 
 
-def report_section(host: str, *, config: dict | None = None, engagement_id: str = "") -> str:
+def report_section(host: str, *, config=None, engagement_id: str = "") -> str:
     """The report's application-map section, or "" unless `app_map.report_section`
-    is on (it ships off, so a default report is unchanged)."""
-    cfg = ((config or {}).get("app_map") or {})
-    if cfg.get("report_section", False) is not True:
+    is on (it ships off, so a default report is unchanged). `config` is typed
+    settings, a LoadedConfig or a config dict (parsed strictly)."""
+    from harness import config_model
+    if not config_model.settings_from(config).app_map.report_section:
         return ""
     from harness import security
     try:

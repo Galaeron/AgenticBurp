@@ -32,7 +32,7 @@ import httpx
 from harness import global_throttle
 from harness.categories import canonicalize
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked, ActionRiskTier
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked, ActionRiskTier
 from .routing import LabelRule
 from .base import Validator, ValidationResult
 from .injection_targets import (param_targets, mutate, replay_headers, select_targets, coverage_note,

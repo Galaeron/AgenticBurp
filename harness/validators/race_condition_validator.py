@@ -61,7 +61,6 @@ import httpx
 from .routing import LabelRule
 from .base import Validator, ValidationResult
 from .send_failures import SendFailures
-from harness.safety_gate import get_default_gate
 
 if TYPE_CHECKING:
     from harness.models import Finding, HttpExchange

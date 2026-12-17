@@ -4,7 +4,7 @@
 harness/__init__.py 1
 harness/access_matrix.py 1
 harness/agent_families.py 3
-harness/agent_manager.py 5
+harness/agent_manager.py 4
 harness/agents/base_agent.py 1
 harness/agents/graphql_agent.py 1
 harness/analysis_pipeline.py 3
@@ -338,7 +338,7 @@ harness/validators/crypto_validator.py 1
 harness/validators/csp_validator.py 4
 harness/validators/csrf_validator.py 8
 harness/validators/deserialization_oob_validator.py 2
-harness/validators/dom_xss_validator.py 11
+harness/validators/dom_xss_validator.py 10
 harness/validators/exposure_leads.py 1
 harness/validators/factory.py 1
 harness/validators/file_upload_validator.py 3

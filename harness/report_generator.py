@@ -940,6 +940,13 @@ def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None
     return lines
 
 
+def _reporting(config):
+    """The typed reporting section: a dict is merged over config.yaml's values
+    and parsed strictly (a misspelt or wrong-typed key raises ConfigError)."""
+    from harness import config_model
+    return config_model.settings_from(config).reporting
+
+
 def generate_report_for_host(url: str, effort_ledger: EffortLedger | None = None,
                              *, config: dict | None = None, engagement_id: str = "",
                              captured_principal: str | None = None) -> str:
@@ -968,16 +975,16 @@ def generate_report_for_host(url: str, effort_ledger: EffortLedger | None = None
                                                      captured_principal=captured_principal, include_chains=True)
     suppressed_count = len(all_including_suppressed) - len(findings)
     host = store.host_of(url)
-    reporting = (config or {}).get("reporting") or {}
+    reporting = _reporting(config)
     report = generate_markdown_report(
         host, findings, effort_ledger=effort_ledger, suppressed_count=suppressed_count,
-        quarantine_leads=bool(reporting.get("quarantine_unverified_leads", False)),
-        gate_low_confidence_generic=bool(reporting.get("gate_low_confidence_generic", False)),
-        generic_confidence_floor=float(reporting.get("generic_confidence_floor", 0.5)),
-        gate_uncorroborated_catchall=bool(reporting.get("gate_uncorroborated_catchall", False)),
+        quarantine_leads=reporting.quarantine_unverified_leads,
+        gate_low_confidence_generic=reporting.gate_low_confidence_generic,
+        generic_confidence_floor=float(reporting.generic_confidence_floor),
+        gate_uncorroborated_catchall=reporting.gate_uncorroborated_catchall,
         engagement_id=engagement_id,
         captured_principal=captured_principal,
-        scanner_overlap_appendix=bool(reporting.get("scanner_overlap_appendix", False)),
+        scanner_overlap_appendix=reporting.scanner_overlap_appendix,
     )
     from harness import access_matrix, app_map, run_handoff
     # HU-1 / HU-5 / HU-3: each section is "" unless its report option is on.
@@ -1006,7 +1013,7 @@ def issue_exports(findings: list[dict], proofs_by_case: dict | None = None,
     return [issues.export_issue(i, proofs_by_case=proofs_by_case) for i in grouped]
 
 
-def _demoted_by_reporting_gates(finding: dict, reporting: dict) -> bool:
+def _demoted_by_reporting_gates(finding: dict, reporting) -> bool:
     """R07/RA-6: shared predicate factored out of generate_markdown_report's own
     leads-bucketing branch (see its `if quarantine_leads ... elif
     gate_low_confidence_generic ... elif gate_uncorroborated_catchall` chain
@@ -1027,12 +1034,12 @@ def _demoted_by_reporting_gates(finding: dict, reporting: dict) -> bool:
         should_quarantine_as_lead, is_low_confidence_generic_guess,
         is_uncorroborated_catchall_guess,
     )
-    if reporting.get("quarantine_unverified_leads") and should_quarantine_as_lead(finding):
+    if reporting.quarantine_unverified_leads and should_quarantine_as_lead(finding):
         return True
-    if reporting.get("gate_low_confidence_generic") and is_low_confidence_generic_guess(
-            finding, float(reporting.get("generic_confidence_floor", 0.5))):
+    if reporting.gate_low_confidence_generic and is_low_confidence_generic_guess(
+            finding, float(reporting.generic_confidence_floor)):
         return True
-    if reporting.get("gate_uncorroborated_catchall") and is_uncorroborated_catchall_guess(finding):
+    if reporting.gate_uncorroborated_catchall and is_uncorroborated_catchall_guess(finding):
         return True
     return False
 
@@ -1057,13 +1064,13 @@ def export_issues_for_host(url: str, *, config: dict | None = None, engagement_i
     from harness import store
     findings = store.all_host_findings(url, engagement_id=engagement_id, captured_principal=captured_principal,
                                        include_chains=True)
-    reporting = (config or {}).get("reporting") or {}
+    reporting = _reporting(config)
     # HU-8: the Markdown report moves scanner-equivalent rows to its appendix
     # before the lead gates; the export makes the same split. Appendix rows are
     # grouped on their own and tagged (report_section), so every issue sits
     # wholly in the section its rows sit in on the report.
     appendix_rows: list = []
-    if bool(reporting.get("scanner_overlap_appendix", False)):
+    if reporting.scanner_overlap_appendix:
         routed = [_routes_to_scanner_appendix(f) for f in findings]
         appendix_rows = [f for f, moved in zip(findings, routed) if moved]
         findings = [f for f, moved in zip(findings, routed) if not moved]

@@ -20,6 +20,13 @@ if TYPE_CHECKING:
 log = logging.getLogger("harness.agent_manager")
 
 
+def _agent_entry(name: str, values: dict):
+    """The typed agents.<name> entry for `values` (enabled/model/temperature),
+    parsed strictly: an unknown key or a wrong type raises ConfigError."""
+    from harness import config_model
+    return config_model.build_config({"agents": {name: dict(values)}}).typed.agents[name]
+
+
 class AgentManager:
     """
     Manages the lifecycle of security testing agents.
@@ -33,30 +40,32 @@ class AgentManager:
     - Support dynamic agent registration
     """
     
-    def __init__(self, config: dict, ollama: OllamaClient):
+    def __init__(self, config, ollama: OllamaClient):
         """
         Initialize the agent manager.
         
         Args:
-            config: Full application configuration
+            config: The typed config (settings), a LoadedConfig, or a config
+                dict -- merged over config.yaml's values and parsed strictly,
+                so a misspelt or wrong-typed key raises ConfigError.
             ollama: Ollama client for LLM access
         """
+        from harness import config_model
         self.config = config
+        self.settings = config_model.settings_from(config)
         self.ollama = ollama
         self.agents: dict[str, BaseAgent] = {}
-        self._agent_configs = config.get("agents", {})
+        # agent name -> its typed agents.<name> entry (register_agent adds to it).
+        self._agent_configs = dict(self.settings.agents)
+        self._unconfigured_agent = _agent_entry("unconfigured", {})
         self._plugin_system = None
 
-        # AR-1 (LOOP half): opt-in agent-family routing. SHIPS OFF -- absent
-        # or "agents" (the default) is today's per-agent fan-out, unchanged.
-        # "families" collapses the model-call FAN-OUT in run_multiple_agents
-        # below; it never touches _choose_agents/dispatch (agent SELECTION
-        # stays byte-for-byte identical in both modes -- see
-        # harness/agent_families.py's module docstring). Schema-validated by
-        # config_schema._VALID_ROUTING_MODES; read here defensively (falls
-        # back to "agents") so a config assembled ad hoc in a test/caller
-        # that skips validate_config() still gets the safe default.
-        self.routing_mode = (config.get("coordinator", {}) or {}).get("routing_mode", "families")
+        # coordinator.routing_mode (config.yaml ships "families"): "families"
+        # collapses the model-call FAN-OUT in run_multiple_agents below, "agents"
+        # makes one call per dispatched agent. Agent SELECTION (_choose_agents/
+        # dispatch) is the same in both modes -- see harness/agent_families.py.
+        # Schema-validated by config_schema._VALID_ROUTING_MODES.
+        self.routing_mode = self.settings.coordinator.routing_mode
 
         # Bound how many agents run concurrently against Ollama through THIS
         # AgentManager instance.  The application orchestrator owns one manager,
@@ -71,7 +80,7 @@ class AgentManager:
         # disk-backed memory rather than actually running in parallel.
         # None or 0 means unbounded (the old behavior), for anyone who
         # knows their hardware can genuinely handle it.
-        max_parallel = config.get("concurrency", {}).get("max_parallel_agents")
+        max_parallel = self.settings.concurrency.max_parallel_agents
         self._max_parallel = max_parallel if max_parallel and max_parallel > 0 else 0
         self._agent_semaphore = (
             asyncio.Semaphore(max_parallel) if self._max_parallel else None
@@ -120,8 +129,8 @@ class AgentManager:
         # Initialize enabled agents
         for name in agent_names:
             # Check if agent is enabled in config
-            acfg = self._agent_configs.get(name, {})
-            if not acfg.get("enabled", True):
+            acfg = self._agent_configs.get(name) or self._unconfigured_agent
+            if acfg.enabled is False:
                 log.debug(f"Agent {name} is disabled in configuration")
                 continue
             
@@ -140,13 +149,13 @@ class AgentManager:
                 # it silently will NOT follow a later change to the default, so an
                 # operator who "switches the model" leaves these agents behind on
                 # the old one. Warn so the pin is visible (see config.yaml note).
-                default_model = (self.config.get("agent_defaults") or {}).get("model")
-                if isinstance(acfg, dict) and acfg.get("model") and acfg.get("model") == default_model:
+                default_model = self.settings.agent_defaults.model
+                if acfg.model and acfg.model == default_model:
                     log.warning(
                         "Agent %s pins model %r, identical to agent_defaults.model -- a "
                         "redundant override that will NOT follow a change to the default. "
                         "Remove the per-agent `model` unless it is meant to differ.",
-                        name, acfg.get("model"))
+                        name, acfg.model)
             except Exception as e:
                 log.error(f"Failed to initialize agent {name}: {e}")
                 raise
@@ -154,14 +163,15 @@ class AgentManager:
     def _create_agent(self, agent_class, agent_config):
         """One configuration contract for initial, dynamic and recreated agents."""
         from harness import prompt_budget
-        defaults = self.config.get("agent_defaults", {})
+        defaults = self.settings.agent_defaults
         agent = agent_class(
             ollama=self.ollama,
-            model=agent_config.get("model", defaults.get("model", "qwen3:8b")),
-            temperature=agent_config.get("temperature", defaults.get("temperature", 0.1)),
+            model=agent_config.model if agent_config.model is not None else defaults.model,
+            temperature=(agent_config.temperature if agent_config.temperature is not None
+                         else defaults.temperature),
         )
         # TOK-4: resolved before each prompt from the discovered window.
-        agent.prompt_budget = prompt_budget.for_run(self.config)
+        agent.prompt_budget = prompt_budget.for_run(self.settings)
         return agent
     
     def get_agent(self, name: str) -> BaseAgent | None:
@@ -203,7 +213,8 @@ class AgentManager:
         if name in self.agents:
             log.warning("Agent %s already registered", name)
             return False
-        acfg = dict(config) if config is not None else self._agent_configs.get(name, {})
+        acfg = (_agent_entry(name, config) if config is not None
+                else self._agent_configs.get(name) or self._unconfigured_agent)
         try:
             agent = self._create_agent(agent_class, acfg)
         except Exception as exc:  # boundary: logged

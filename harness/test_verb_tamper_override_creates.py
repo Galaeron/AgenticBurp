@@ -23,7 +23,6 @@ import httpx
 
 from harness.models import Finding, HttpExchange
 from harness.run_context import RunContext
-from harness.safety_gate import SafetyGate, SafetyGateConfig, gate_scope
 from harness.validators.verb_tamper_validator import VerbTamperValidator, _created
 from harness.testing_fixtures.fake_run import enclosed_case
 
@@ -105,19 +104,14 @@ def _run(*, mutating=True, max_requests=60) -> RunContext:
                              gate_config={"active_enabled": True, "allow_mutating_replay": mutating})
 
 
-def _validate(api, *, run=None, exchange=None, before=None, **kwargs):
-    """Validate inside the (entered) run, or unbound under an allowing default gate."""
+def _validate(api, *, run, exchange=None, before=None, **kwargs):
+    """Validate inside the (entered) run."""
     validator = VerbTamperValidator(allowed_hosts=[_HOST], timeout=1.0, run_context=run, **kwargs)
 
     async def go():
-        if run is not None:
-            async with run:
-                if before is not None:
-                    before(run)
-                return await validator.validate(_finding(), exchange or _exchange())
-        gate = SafetyGate(SafetyGateConfig(active_enabled=True, allow_mutating_replay=True,
-                                           allowed_hosts=frozenset({_HOST})))
-        with gate_scope(gate):
+        async with run:
+            if before is not None:
+                before(run)
             return await validator.validate(_finding(), exchange or _exchange())
 
     async def transport(client, method, url, **kw):

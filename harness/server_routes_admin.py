@@ -165,7 +165,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
             "probe_age_seconds": probe_age,
             "coordinator_fail_opens": coordinator.fail_open_stats(),
             "model_egress": model_egress.egress_state(
-                srv.config, model_egress.agent_models_of(srv.orchestrator.agent_manager)),
+                srv.settings, model_egress.agent_models_of(srv.orchestrator.agent_manager)),
             # installed-versus-lock mismatches found at startup (advisory).
             "dependency_lock": srv._dependency_lock,
         }
@@ -233,7 +233,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
             # provider is actually active without exposing a secret.
             "llm_providers": {
                 "coordinator": _llm_provider.provider_diagnostics(
-                    srv.orchestrator.config.get("coordinator", {}) or {}),
+                    srv.orchestrator.settings.coordinator),
             },
         }
 

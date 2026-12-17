@@ -56,11 +56,13 @@ def apply_retention_policy(retention_days: float, *, now: float | None = None) -
     return _store.purge_evidence_blobs_older_than(retention_days * 86400.0, now=now)
 
 
-def apply_retention_from_config(cfg: dict, *, now: float | None = None) -> int:
-    """Read store.evidence_retention_days (default 0 = disabled) from a config
-    dict and apply it. This is the config->mechanism consumer, so the config
-    key is not dead; the default 0 makes it a no-op (byte-identical to today)."""
-    days = float((cfg.get("store") or {}).get("evidence_retention_days", 0) or 0)
+def apply_retention_from_config(cfg, *, now: float | None = None) -> int:
+    """Read store.evidence_retention_days (config.yaml: 0 = disabled) from typed
+    settings, a LoadedConfig or a config dict and apply it. The shipped 0 makes
+    it a no-op. A dict is parsed strictly (a misspelt or wrong-typed key raises
+    ConfigError)."""
+    from harness import config_model
+    days = float(config_model.settings_from(cfg).store.evidence_retention_days)
     return _store.apply_retention_policy(days, now=now)
 
 
@@ -505,13 +507,12 @@ def close_engagement(engagement_id: str, *, export_root: Path | str | None = Non
     return receipt
 
 
-def engagement_retention_days(cfg: dict) -> float:
-    """store.engagement_retention_days from a config dict: 0 (the shipped
-    default) or absent means engagement stores never expire."""
-    raw = (cfg.get("store") or {}).get("engagement_retention_days", 0)
-    if raw is None:
-        return 0.0
-    if isinstance(raw, bool) or not isinstance(raw, (int, float)) or not 0 <= raw < float("inf"):
+def engagement_retention_days(cfg) -> float:
+    """store.engagement_retention_days from typed settings, a LoadedConfig or a
+    config dict: 0 (the shipped value) means engagement stores never expire."""
+    from harness import config_model
+    raw = config_model.settings_from(cfg).store.engagement_retention_days
+    if not 0 <= raw < float("inf"):
         raise ValueError("store.engagement_retention_days must be a finite number >= 0")
     return float(raw)
 

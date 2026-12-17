@@ -40,7 +40,6 @@ import httpx
 
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import get_default_gate
 from .routing import LabelRule
 from .base import Validator, ValidationResult
 # reuse the sequence leg's authority-field machinery so routing/detection agree
