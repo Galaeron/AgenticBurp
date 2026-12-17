@@ -122,14 +122,14 @@ class ReportFinding:
     is_chain: bool = False
     fingerprint: str = ""
     duplicate_count: int = 1   # how many raw findings collapsed into this survivor
-    # T06: the concrete case coordinates + stable issue identity.
+    # The concrete case coordinates + stable issue identity.
     method: str = ""
     parameter_location: str = ""
     parameter_name: str = ""
     issue_id: str = ""
-    # W-7: explicit CONFIRMED/SUSPECTED/LEAD state (from confirmation_gate).
+    # Explicit CONFIRMED/SUSPECTED/LEAD state (from confirmation_gate).
     lifecycle_state: str = "SUSPECTED"
-    # EFF-5: why a LEAD is LEAD (confirmation_gate.LEAD_REASONS); "" otherwise.
+    # Why a LEAD is LEAD (confirmation_gate.LEAD_REASONS); "" otherwise.
     lead_reason: str = ""
     # Oracle-verification axis (precision items #1/#2): "verified" only when the
     # oracle reproduced the finding N-of-N with a clean negative control; else
@@ -144,7 +144,7 @@ class ReportFinding:
     # kind of claim; bundling them under one "confirmed" count inflated the
     # headline number without the reader being able to tell which is which.
     is_observation: bool = False
-    # P0-1: the EvidenceLedger's finding_ref -- lets the report point the
+    # The EvidenceLedger's finding_ref -- lets the report point the
     # reader at the full request/response/why-concluded reconstruction for
     # this exact finding instead of only the summarized evidence above.
     finding_id: str = ""
@@ -152,7 +152,7 @@ class ReportFinding:
     triage_priority: str = "manual_verification"
     impact_severity: str = "info"
     captured_principal_id: str = ""
-    # AR-08b: the issue-key inputs of a route-independent mechanism (issues.py), so
+    # The issue-key inputs of a route-independent mechanism (issues.py), so
     # the Markdown collapse groups exactly as the issue export, and the locations a
     # collapsed survivor stands for.
     validator: str = ""
@@ -223,7 +223,7 @@ def _from_store_dict(d: dict) -> ReportFinding:
 
 
 def _model_score(confidence: float) -> str:
-    """EFF-4: numeric confidence as text. It is an uncalibrated model score (the
+    """Numeric confidence as text. It is an uncalibrated model score (the
     larger of the model's value and a fixed per-validator constant), so it is never
     worded as a probability or a likelihood; the evidence tier is the signal."""
     return f"{float(confidence):.2f} (uncalibrated, not a probability)"
@@ -313,7 +313,7 @@ def _rank_unconfirmed_by_value_density(
 
 
 def _dedup_key(f: "ReportFinding") -> tuple:
-    """The identity a duplicate shares (T06, conservative): endpoint FAMILY (object
+    """The identity a duplicate shares (conservative): endpoint FAMILY (object
     ids collapsed to {id}, so /tickets/1 and /tickets/2 are one family), method,
     canonical class, affected input, and authorization boundary. This is what makes
     the same IDOR proven on ticket 1..8 collapse to one issue about /tickets/{id},
@@ -435,7 +435,7 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
     confirming leg) are ALSO routed to the same leads bucket as
     `quarantine_leads` -- down-ranked out of the surfaced set rather than
     reported as findings. SHIPPED OFF (False) so a fully-confirmed run, and
-    any run that doesn't opt in, is byte-for-byte unaffected (B2-5). Never
+    any run that doesn't opt in, is byte-for-byte unaffected. Never
     routes a confirmed or oracle-verified finding, nor one at/above the floor
     -- see `is_low_confidence_generic_guess`'s own recall-guard docstring.
 
@@ -449,7 +449,7 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
     any run that doesn't opt in, is byte-for-byte unaffected. Deliberately
     narrow -- never a global leg requirement; every other class is untouched.
 
-    `scanner_overlap_appendix` (HU-8): when True, scanner-equivalent findings
+    `scanner_overlap_appendix`: when True, scanner-equivalent findings
     (scanner_overlap.SCANNER_OVERLAP_CLASSES: headers, CSP, CORS, framing, cookie
     flags, verbose errors, banners, JWT header hygiene) leave the main sections for
     a counted appendix at the end, unless a recorded proof shows impact
@@ -481,7 +481,7 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
     # unchanged output.
     leads_bucket: list = []
     individual: list = []
-    # HU-8: scanner-equivalent findings, routed before the lead gates so an item
+    # Scanner-equivalent findings, routed before the lead gates so an item
     # is counted in exactly one place. Empty unless the option is on.
     appendix: list = []
     for raw, f in individual_pairs:
@@ -513,7 +513,7 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
     if effort_ledger is not None and unconfirmed:
         unconfirmed = _rank_unconfirmed_by_value_density(unconfirmed, effort_ledger)
 
-    # RA-4: reconstruct every rendered finding's evidence-chain summary ONCE,
+    # Reconstruct every rendered finding's evidence-chain summary ONCE,
     # up front, via a single batched store read -- rather than each
     # _render_finding call below doing its own reconstruct_persisted, which
     # opens a fresh SQLite connection for the events query plus another per
@@ -645,11 +645,9 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
             lines.append("")
             lines.append(f"**Severity if confirmed:** {_SEVERITY_BADGE.get(f.severity, f.severity)}")
             lines.append("")
-            # R03/NC-4: this chains render path shared _render_finding's leak --
-            # a captured ?token=/Authorization-shaped value interpolated into a
-            # chain's evidence/suggested_test reached the report unredacted here,
-            # even though _render_finding already masks the same fields. Redact at
-            # this boundary with the same issues.redact so export parity holds.
+            # A chain's evidence/suggested_test can quote a captured
+            # ?token=/Authorization-shaped value; redact it at this boundary with
+            # the same issues.redact _render_finding uses, so export parity holds.
             lines.append(issues.redact(f.evidence))
             lines.append("")
             lines.append(f"**Suggested verification:** {issues.redact(f.suggested_test)}")
@@ -678,13 +676,13 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
     return security.sanitize_text("\n".join(lines))
 
 
-# HU-8: the export tag (issue `report_section`, SARIF `reportSection`) of an item
+# The export tag (issue `report_section`, SARIF `reportSection`) of an item
 # the report moves to its scanner-equivalent appendix.
 SCANNER_APPENDIX_SECTION = "scanner_overlap_appendix"
 
 
 def _routes_to_scanner_appendix(raw: dict) -> bool:
-    """HU-8: scanner_overlap.routes_to_appendix for a store row. A confirmed CORS
+    """scanner_overlap.routes_to_appendix for a store row. A confirmed CORS
     row with a case also reads its confirmed proofs' observed_result, where the
     CORS leg records a credentialed grant when the row kept the agent's evidence."""
     from harness import scanner_overlap
@@ -706,7 +704,7 @@ _SCANNER_APPENDIX_LIST_CAP = 100
 
 
 def _render_scanner_appendix(appendix: list[ReportFinding]) -> list[str]:
-    """HU-8: per-class counts plus one compact line per collapsed item."""
+    """Per-class counts plus one compact line per collapsed item."""
     from harness import issues, scanner_overlap
     by_class: dict[str, list[ReportFinding]] = {}
     for f in appendix:
@@ -746,11 +744,11 @@ _STATE_BADGE = {
     # leg). LEAD: a reliable check had its shot and the finding did not hold --
     # refuted by a held control, or left untested (EFF-5 splits these). Both are
     # unconfirmed, but they are not the same thing to an analyst deciding what to
-    # look at first (W-7).
+    # look at first.
     "SUSPECTED": "❓ SUSPECTED (unconfirmed)",
     "LEAD": "🔻 LEAD (demoted, unconfirmed)",
 }
-# EFF-5: a LEAD reads by its reason -- a refuted finding (a held negative control
+# A LEAD reads by its reason -- a refuted finding (a held negative control
 # said no) is not an untested one (no leg ran a held negative for this case).
 _LEAD_BADGE = {
     "refuted": "🔻 LEAD -- refuted (a held negative control did not reproduce it)",
@@ -765,7 +763,7 @@ _LEAD_REASON_WORDS = (("refuted", "refuted by a held negative control"),
 
 
 def _lifecycle_line(findings: "list[ReportFinding]") -> str:
-    """The headline's lifecycle totals, LEAD split by reason (EFF-5)."""
+    """The headline's lifecycle totals, LEAD split by reason."""
     from harness.confirmation_gate import lifecycle_counts
     counts = lifecycle_counts([{"lifecycle_state": f.lifecycle_state, "lead_reason": f.lead_reason,
                                 "confirmed": f.confirmed} for f in findings])
@@ -777,7 +775,7 @@ def _lifecycle_line(findings: "list[ReportFinding]") -> str:
 
 
 def _units_line(records: list[dict], confirmed: list[dict]) -> str:
-    """The headline's three counts, each with its unit (EFF-3, issues.ISSUE_UNITS):
+    """The headline's three counts, each with its unit (issues.ISSUE_UNITS):
     records, issue_key groups and root_cause_key groups, before any section routing
     or duplicate collapse, plus the root causes a confirmed record shows."""
     from harness.issues import count_units
@@ -798,11 +796,10 @@ _VERIFICATION_BADGE = {
 
 
 def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None) -> list[str]:
-    # R03: this Markdown path did not share issues.py's redaction (redact/
-    # redact_url) with the structured issue-export path -- a captured
-    # ?token=... query string or an Authorization/Cookie-shaped value quoted
-    # into evidence/summary/suggested_test survived here even though the
-    # separate JSON export already masked it. Redact at this render boundary
+    # The Markdown path applies the structured issue export's redaction
+    # (issues.redact/redact_url), so a captured ?token=... query string or an
+    # Authorization/Cookie-shaped value quoted into evidence/summary/
+    # suggested_test is masked here as it is in the JSON export. Redact at this render boundary
     # (not earlier in ReportFinding construction) so URL-based dedup/grouping
     # upstream still sees the real, unredacted URL.
     from harness import issues
@@ -818,7 +815,7 @@ def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None
     verification = _VERIFICATION_BADGE.get(f.verification_state, "🧪 CANDIDATE")
     lines.append(f"### {f.vulnerability_class} -- {url}")
     lines.append("")
-    # EFF-4: the evidence tier leads; the model score trails and is never a probability.
+    # The evidence tier leads; the model score trails and is never a probability.
     lines.append(f"**Status:** {status} &nbsp;|&nbsp; **Evidence maturity:** {f.evidence_maturity} "
                  f"&nbsp;|&nbsp; **Verification:** {verification} "
                  f"&nbsp;|&nbsp; **Severity:** {_SEVERITY_BADGE.get(f.severity, f.severity)}")
@@ -830,7 +827,7 @@ def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None
                      "Preserve the captured observation and verify manually; impact and model confidence do not prove it._")
     if f.duplicate_count > 1 and issues._route_independent_identity(
             {"validator": f.validator, "policy_fingerprint": f.policy_fingerprint}):
-        # AR-08b: one host trust policy proven on several routes.
+        # One host trust policy proven on several routes.
         lines.append(f"**Also observed on {f.duplicate_count - 1} other instance(s)** under the same "
                      f"{f.validator} policy -- collapsed into this one finding. Locations: "
                      + ", ".join(f"`{issues.redact_url(u)}`" for u in f.locations))
@@ -874,7 +871,7 @@ def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None
     if evidence:
         lines.append("**Evidence:**")
         lines.append("```")
-        # R03: captured/model text inside a code fence must not be able to
+        # Captured/model text inside a code fence must not be able to
         # break OUT of that fence -- a literal ``` in evidence would close it
         # early and let the rest render as ordinary (attacker-influenced)
         # Markdown/HTML instead of a fenced block.
@@ -882,7 +879,7 @@ def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None
         lines.append("```")
         lines.append("")
     # Weakness #5: keep the reproduction field ACTUAL reproduction, not remediation.
-    # HU-2 (c): the ledger's reproduction recipe when it recorded a send, else an
+    # The ledger's reproduction recipe when it recorded a send, else an
     # explicit "no reproducible request recorded" -- never a generic replay hint.
     from harness import leads
     lines.extend(leads.report_repro_lines(
@@ -901,12 +898,12 @@ def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None
     if f.fingerprint:
         lines.append(f"_Fingerprint: `{f.fingerprint[:16]}` -- use this to suppress if this is a "
                       f"false positive, so it doesn't resurface on a future scan of this host._")
-    # P0-1: the evidence ledger's audit-grade reconstruction of this exact
+    # The evidence ledger's audit-grade reconstruction of this exact
     # finding (what was sent, what came back, why it was concluded), when the
     # ledger actually has a chain for it. Best-effort/read-only -- a ledger
     # lookup failure never blocks the rest of the report.
     #
-    # RA-4: `recon_map` (built once, up front, in generate_markdown_report via
+    # `recon_map` (built once, up front, in generate_markdown_report via
     # evidence_ledger.reconstruct_persisted_many) replaces the per-finding
     # reconstruct_persisted call this used to make -- one fewer round of fresh
     # SQLite connections per finding. A finding_id the map doesn't have (batch
@@ -921,7 +918,7 @@ def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None
                 recon = evidence_ledger.reconstruct_persisted(f.finding_id)
             if recon.get("event_count"):
                 verdict = "complete" if recon.get("complete") else "partial"
-                # P0-6/R10: state reproducibility honestly -- a recorded verdict is
+                # State reproducibility honestly -- a recorded verdict is
                 # not the same as an independently re-runnable request/response.
                 comp = recon.get("completeness") or {}
                 if comp.get("resolvable"):
@@ -987,7 +984,7 @@ def generate_report_for_host(url: str, effort_ledger: EffortLedger | None = None
         scanner_overlap_appendix=reporting.scanner_overlap_appendix,
     )
     from harness import access_matrix, app_map, run_handoff
-    # HU-1 / HU-5 / HU-3: each section is "" unless its report option is on.
+    # Each section is "" unless its report option is on.
     return (report
             + access_matrix.report_section(host, config=config, engagement_id=engagement_id)
             + run_handoff.report_section(host, config)
@@ -997,7 +994,7 @@ def generate_report_for_host(url: str, effort_ledger: EffortLedger | None = None
 def issue_exports(findings: list[dict], proofs_by_case: dict | None = None,
                    merges: dict[str, str] | None = None) -> list[dict]:
     """Group store-shaped findings into stable issues and render each as a
-    reproducible, secret-free export (T06). This is the machine-readable
+    reproducible, secret-free export. This is the machine-readable
     counterpart to the Markdown report: it keeps EVERY affected case/instance
     (not just a winner + count) and links case/proof ids, so an issue exported
     from one run maps to the same issue id on a patched-fixture retest.
@@ -1014,7 +1011,7 @@ def issue_exports(findings: list[dict], proofs_by_case: dict | None = None,
 
 
 def _demoted_by_reporting_gates(finding: dict, reporting) -> bool:
-    """R07/RA-6: shared predicate factored out of generate_markdown_report's own
+    """Shared predicate factored out of generate_markdown_report's own
     leads-bucketing branch (see its `if quarantine_leads ... elif
     gate_low_confidence_generic ... elif gate_uncorroborated_catchall` chain
     above) -- True when `finding` is one the reporting.* surfacing gates would
@@ -1052,7 +1049,7 @@ def export_issues_for_host(url: str, *, config: dict | None = None, engagement_i
     is preserved with its own proof id and verdict (T06 history preservation).
     Also applies any operator-declared merge overrides for this host (P1.8).
 
-    `config` (R07/RA-6): optional effective config. When supplied, applies the
+    `config`: optional effective config. When supplied, applies the
     SAME reporting.* surfacing gates generate_report_for_host honors on the
     Markdown report to THIS export -- a finding the operator's config would
     demote to the Markdown leads bucket is instead OMITTED from the returned
@@ -1065,7 +1062,7 @@ def export_issues_for_host(url: str, *, config: dict | None = None, engagement_i
     findings = store.all_host_findings(url, engagement_id=engagement_id, captured_principal=captured_principal,
                                        include_chains=True)
     reporting = _reporting(config)
-    # HU-8: the Markdown report moves scanner-equivalent rows to its appendix
+    # The Markdown report moves scanner-equivalent rows to its appendix
     # before the lead gates; the export makes the same split. Appendix rows are
     # grouped on their own and tagged (report_section), so every issue sits
     # wholly in the section its rows sit in on the report.
@@ -1089,7 +1086,7 @@ def export_issues_for_host(url: str, *, config: dict | None = None, engagement_i
                 proofs_by_case[cid] = attempts
     # Legacy host-wide overrides have no engagement authority.
     merges = store.all_issue_merges(store.host_of(url)) if not engagement_id else {}
-    from harness import writeups   # HU-6: no-op unless writeups.export_markdown is on
+    from harness import writeups   # no-op unless writeups.export_markdown is on
     exports = issue_exports(findings, proofs_by_case=proofs_by_case, merges=merges)
     if appendix_rows:
         from harness import scanner_overlap

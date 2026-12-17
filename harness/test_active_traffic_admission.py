@@ -1,7 +1,7 @@
 """ARC-1 and ARC-2 (2026-11-19 principal audit): admission for routes that send
 target traffic.
 
-ARC-1. A static call-graph scan of `app.routes` finds every handler that reaches
+A static call-graph scan of `app.routes` finds every handler that reaches
 `RunContext.create`, `standalone_context` or `transport_for`; server's admission
 registry must list exactly those routes. Each gated route carries the one shared
 dependency, `require_active_traffic`, and with validators.active_enabled=false
@@ -9,14 +9,14 @@ each answers 403 while an owned loopback target counts zero requests.
 Negative control: strip the dependency from one route; the structural check
 reports it, the behavioural check fails, and that route then sends.
 
-ARC-9. The routes live in router modules (harness/server_routes_*.py) whose
+The routes live in router modules (harness/server_routes_*.py) whose
 handlers are closures over the server module, so the scan resolves closure
 variables too, and every router module's routes are in app.routes. Admission is
 single-sourced in harness.server_admission. Negative controls: a router route that
 reaches a send path without the dependency fails the scan; a scan without closure
 resolution misses the router routes; an included (lazy) router hides its routes.
 
-ARC-2. With iterative_agent.enabled and server.allowed_hosts=[], POST /active-probe
+With iterative_agent.enabled and server.allowed_hosts=[], POST /active-probe
 answers 403 and the target receives nothing. Each layer refuses on its own: the
 route's active scope admission, run_active_probe's standalone admission, and the
 standalone context's active default (its transport refuses the send).
@@ -384,7 +384,7 @@ class TrafficRouteRegistryTests(unittest.TestCase):
         self.assertEqual(_ungated(self.server, stripped), [("POST", "/probe-missing-auth")])
 
     def test_the_scan_covers_every_router_module(self):
-        """ARC-9: every harness/server_routes_*.py is registered on the app, each
+        """Every harness/server_routes_*.py is registered on the app, each
         router contributes routes, and the scanned traffic routes come from them."""
         files = {f"harness.{path.stem}" for path in Path(__file__).parent.glob("server_routes_*.py")}
         self.assertEqual({module.__name__ for module in self.server.ROUTER_MODULES}, files)
@@ -413,7 +413,7 @@ class TrafficRouteRegistryTests(unittest.TestCase):
         self.assertEqual(scan.traffic_routes(included, self.server.orchestrator), {})
 
     def test_admission_is_single_sourced(self):
-        """ARC-9: the dependency, the master switch and the registry are defined
+        """The dependency, the master switch and the registry are defined
         once, in harness.server_admission; routers import them."""
         for module in self.server.ROUTER_MODULES:
             for name in ("require_active_traffic", "_admit_active_traffic", "_ACTIVE_TRAFFIC"):
@@ -536,7 +536,7 @@ class ActiveProbeEmptyScopeTests(_AdmissionFixture):
         from harness import orchestrator_confirm
         patches = []
         if not probe_gate:
-            # ARC-11: the pre-fix gate -- the process-wide default, seeded from
+            # The pre-fix gate -- the process-wide default, seeded from
             # server.allowed_hosts at startup -- instead of the probe's own gate,
             # which is scoped to the orchestrator's (here empty) hosts.
             patches.append(patch.object(orchestrator_confirm.ConfirmMixin, "_standalone_probe_gate",
@@ -592,7 +592,7 @@ class ActiveProbeEmptyScopeTests(_AdmissionFixture):
         self.assertEqual(self.site.requests, [])
 
     def test_per_call_probe_gate_alone_blocks_the_send(self):
-        """ARC-11: the standalone probe's own gate is scoped to the orchestrator's
+        """The standalone probe's own gate is scoped to the orchestrator's
         hosts, so with every other layer off the empty scope still sends nothing."""
         response = self._run(route=False, orchestrator=False, active_default=False)
         self.assertEqual(response.status_code, 200, response.text)

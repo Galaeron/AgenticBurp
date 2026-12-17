@@ -1,4 +1,4 @@
-"""SEC-1: a -cloud/:cloud model is refused in every slot unless
+"""A -cloud/:cloud model is refused in every slot unless
 ollama.allow_cloud_models opts in, before any model call, and the run manifest
 records the egress state.
 

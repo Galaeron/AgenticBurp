@@ -1,4 +1,4 @@
-"""P2-1: BusinessContextAgent + Application Semantic Model tests.
+"""BusinessContextAgent + Application Semantic Model tests.
 
 Covers every acceptance criterion in IMPROVEMENT_BACKLOG.md's P2-1:
 

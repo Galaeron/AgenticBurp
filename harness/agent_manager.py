@@ -170,7 +170,7 @@ class AgentManager:
             temperature=(agent_config.temperature if agent_config.temperature is not None
                          else defaults.temperature),
         )
-        # TOK-4: resolved before each prompt from the discovered window.
+        # Resolved before each prompt from the discovered window.
         agent.prompt_budget = prompt_budget.for_run(self.settings)
         return agent
     
@@ -349,8 +349,8 @@ class AgentManager:
         Run multiple agents on an exchange. With `coordinator.routing_mode`
         "families" (the default since refactor batch I2) dispatched
         agents that belong to a `harness.agent_families.DEFAULT_FAMILIES`
-        family are collapsed into one composed model call per routed family
-        (AR-1); "agents" runs one model call per agent. Either way, agent SELECTION (`agent_names`, produced by
+        family are collapsed into one composed model call per routed family;
+        "agents" runs one model call per agent. Either way, agent SELECTION (`agent_names`, produced by
         `_choose_agents`/dispatch upstream) is untouched -- only the number
         of model calls the dispatched set produces changes. Return shape
         (list of AgentReport) is identical in both modes.

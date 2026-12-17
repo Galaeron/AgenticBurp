@@ -1,4 +1,4 @@
-"""RB-5/INV-3: investigate_engagement must re-link chains after the second-order
+"""investigate_engagement must re-link chains after the second-order
 and coverage phases, not only from the pre-those-phases snapshot the 741/771
 links compute.
 
