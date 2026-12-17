@@ -1,15 +1,15 @@
-"""I16 wiring (Python side): operator declarations reach the engagement, and a
+"""Declaration wiring (Python side): operator declarations reach the engagement, and a
 finding's next step reaches every export.
 
-RV-S made an engagement's `protected_paths` confirmable and RV-T did the same for
-`owners`, but nothing set either list: `investigate_engagement` builds its state
-fresh, so only the config source was live. The investigate request now carries both
-lists to `investigate_engagement`, which merges them into the state after discovery.
+An engagement's `protected_paths` and `owners` are confirmable, and
+`investigate_engagement` builds its state fresh, so the lists must arrive with the
+request: the investigate request carries both lists to `investigate_engagement`,
+which merges them into the state after discovery.
 
 The chain cases drive the real `investigate_engagement`, `_confirm` dispatcher and
-`missing_auth_probe` against RV-S's owned loopback server, passing the lists as the
-new keyword arguments (the builder double no longer seeds the state). Ownership uses
-RV-T's X2 fixture. The route cases go through `POST /engagement/{host}/investigate`.
+`missing_auth_probe` against test_protected_routes_rvs's owned loopback server, passing
+the lists as keyword arguments (no builder double seeds the state). Ownership uses
+test_cross_request_decisions_rvt's X2 fixture. The route cases go through `POST /engagement/{host}/investigate`.
 
 W1  a route listed in the request's `protected_paths` confirms (source "engagement").
 W2  an unlisted route stays a candidate, and its next step says how to declare it.
@@ -112,7 +112,7 @@ _OWNERS = [{"path": "/api/invoices/*", "owner": "alice"},
 
 
 class OwnersReachTheChainTests(unittest.TestCase):
-    """RV-T's X2 app through the real `investigate_engagement`, with `owners` passed
+    """test_cross_request_decisions_rvt's X2 app through the real `investigate_engagement`, with `owners` passed
     as the engagement's declaration instead of seeded by a builder double."""
 
     def _fixture(self):

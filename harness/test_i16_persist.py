@@ -1,4 +1,4 @@
-"""I16 persistence: saved per-target declarations, applied only on opt-in.
+"""Declaration persistence: saved per-target declarations, applied only on opt-in.
 
 Owner decision (2026-11-02): an operator's `protected_paths` and `owners` may be
 SAVED per target (PUT /engagement/{host}/declarations), but are NEVER loaded by
@@ -15,7 +15,7 @@ P5  save validates: malformed or non-declaration entries are 422 and nothing is
     stored; out-of-scope 403; route/base_url mismatch 400; empty lists clear.
 P6  the journal key of an opt-in run equals that of a run sending the same lists.
 P7  end to end: a saved list reaches the real `investigate_engagement` and the
-    missing-auth confirmation (RV-S loopback) only when the request opts in.
+    missing-auth confirmation (test_protected_routes_rvs loopback) only when the request opts in.
 P8  store: additive versioned side table, legacy DB unchanged, rollback, version
     mismatch reads as nothing saved, wipe_engagement removes a host's rows only.
 """
@@ -192,7 +192,7 @@ class SavedDeclarationsRouteTests(_RouteCase):
 class SavedDeclarationsReachTheChainTests(rvs._ChainCase, unittest.TestCase):  # P7
     # unittest.TestCase is listed so test_no_orphan_test_files proves the ancestry statically.
     """The investigate route hands what it resolved to the real
-    `investigate_engagement`, run (in a worker thread) on RV-S's loopback with the
+    `investigate_engagement`, run (in a worker thread) on test_protected_routes_rvs's loopback with the
     production `_confirm` dispatcher and missing-auth probe. The route's target is
     the synthetic captured.example; the bridge is the only double between them."""
 
@@ -205,7 +205,7 @@ class SavedDeclarationsReachTheChainTests(rvs._ChainCase, unittest.TestCase):  #
         self.server.orchestrator.allowed_hosts = ["captured.example"]
         self.server.orchestrator.config = self.server.config
         # /investigate needs the master switch; the bridge below is the only
-        # double, and it runs the chain on RV-S's own loopback.
+        # double, and it runs the chain on test_protected_routes_rvs's own loopback.
         self.server.orchestrator.validator_registry = SimpleNamespace(active_enabled=True)
         self.server.orchestrator.agent_manager.agents = {}
         set_section(self.server, "runs", {"output_dir": fx.tmp.name})
@@ -226,7 +226,7 @@ class SavedDeclarationsReachTheChainTests(rvs._ChainCase, unittest.TestCase):  #
             declared = {k: kwargs[k] for k in ("protected_paths", "owners") if k in kwargs}
             # The route's run (scoped to captured.example) is ambient here, and
             # to_thread would copy it into the worker. The double's chain targets
-            # RV-S's loopback, so it runs in a fresh context: the probe's ambient-run
+            # test_protected_routes_rvs's loopback, so it runs in a fresh context: the probe's ambient-run
             # lookup must not pick up the route's run for another target.
             return {"summary": {}, "findings_q3": await asyncio.to_thread(
                 contextvars.Context().run, chain, declared)}
@@ -256,7 +256,7 @@ class SavedDeclarationsReachTheChainTests(rvs._ChainCase, unittest.TestCase):  #
 
 
 class DeclarationsStoreMigrationTests(unittest.TestCase):  # P8
-    """The frozen pre-I02-C schema opened by this build (AR-08a's pattern)."""
+    """A frozen older schema (no declarations table) opened by this build."""
 
     def setUp(self):
         self._tmp = tempfile.mkdtemp(prefix="i16_persist_")

@@ -14,7 +14,7 @@ runs in the writer thread's own context, not the caller's. Every reader of the
 deferred tables calls `drain_deferred_writes()` first, so a reader on any other
 thread sees every write queued before it.
 
-Part of the ARC-9 split of harness.store: import these names from harness.store.
+Split out of harness.store: import these names from harness.store.
 The facade owns the mutable state (`_WRITE_BEHIND*`, `_DB_OVERRIDE`).
 """
 from __future__ import annotations

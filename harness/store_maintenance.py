@@ -3,7 +3,7 @@
 Evidence-blob retention, the host-scoped wipe, and listing, closing and
 expiring per-engagement stores.
 
-Part of the ARC-9 split of harness.store. Import these names from harness.store, the facade,
+Split out of harness.store. Import these names from harness.store, the facade,
 not from this module. A function here reads every store-level name through the facade at
 call time (`_store.<name>`), so a patch or assignment on harness.store (`store._DB_PATH = ...`,
 `patch.object(store, "_connect")`) reaches it. The facade owns the mutable state; this
@@ -19,14 +19,12 @@ from pathlib import Path
 
 
 # ---------------------------------------------------------------------------
-# P3-1 (partial): retention/expiry for evidence_blobs. Config-gated, OFF by
-# default (evidence_retention_days=0 => keep-forever, today's current
-# behavior, byte-identical). Purging is safe because evidence_blob_resolves()
+# Retention/expiry for evidence_blobs. Config-gated, OFF by default
+# (evidence_retention_days=0 => keep forever). Purging is safe because evidence_blob_resolves()
 # (store_proofs) already reports a deleted (or corrupted) blob as unresolved, and
 # blobs are read-only w.r.t. every verdict/severity/scope decision (see the
-# _EVIDENCE_BLOB_SCHEMA comment). Nothing calls these automatically yet --
-# wiring this to a scheduler/endpoint, and a "wipe engagement" action, are
-# later P3-1 slices.
+# _EVIDENCE_BLOB_SCHEMA comment). No scheduler or endpoint calls these
+# automatically; they are explicit maintenance seams.
 # ---------------------------------------------------------------------------
 
 def purge_evidence_blobs_older_than(max_age_seconds: float, *, now: float | None = None) -> int:
@@ -49,8 +47,8 @@ def purge_evidence_blobs_older_than(max_age_seconds: float, *, now: float | None
 def apply_retention_policy(retention_days: float, *, now: float | None = None) -> int:
     """Explicit maintenance seam: purge evidence blobs older than
     `retention_days`. retention_days <= 0 (the shipped default) => disabled,
-    no-op returning 0. Returns rows deleted. Wiring this to a scheduler/endpoint
-    is a later P3-1 slice."""
+    no-op returning 0. Returns rows deleted. No scheduler or endpoint calls
+    it."""
     if retention_days <= 0:
         return 0
     return _store.purge_evidence_blobs_older_than(retention_days * 86400.0, now=now)
@@ -67,11 +65,10 @@ def apply_retention_from_config(cfg, *, now: float | None = None) -> int:
 
 
 # ---------------------------------------------------------------------------
-# P3-1 (partial): the explicit "wipe engagement" action -- host-scoped
-# deletion of a host's persisted evidence. Callable-only: nothing in this
-# codebase invokes it automatically (no server endpoint/startup wiring --
-# that wiring, if ever wanted, is a later P3-1 slice), mirroring the already-
-# landed retention functions above.
+# The explicit "wipe engagement" action -- host-scoped deletion of a host's
+# persisted evidence. Nothing invokes it automatically: its only caller is the
+# opt-in, auth-gated DELETE /engagement/{host}/evidence route
+# (server_routes_data, off unless server.enable_wipe_endpoint is set).
 #
 # Table inventory (every CREATE TABLE in store_schema was checked; each is
 # either touched below via a column CONFIRMED to exist on it, or deliberately
@@ -85,7 +82,7 @@ def apply_retention_from_config(cfg, *, now: float | None = None) -> int:
 #     sessions               -- host
 #     issue_merges           -- host
 #     engagement_state       -- host (also scoped_engagement_state and its
-#                                engagement_parts, item 17)
+#                                engagement_parts)
 #     finding_suppressions   -- fingerprint (structurally host-scoped: `host`
 #                                is the first component hashed into
 #                                finding_fingerprint(), so two different
@@ -102,7 +99,7 @@ def apply_retention_from_config(cfg, *, now: float | None = None) -> int:
 #     proof_identity         -- proof_id no longer in proof_records
 #     finding_inputs         -- fingerprint (finding dedup; same fingerprints
 #                                as finding_observations)
-#     engagement_declarations -- host, or host:port (I16 persistence)
+#     engagement_declarations -- host, or host:port (saved declarations)
 #     ledger_events          -- finding_ref (sizes case_ids UNION finding_ids
 #                                of the target host's findings -- see the
 #                                blob-guard comment below for why)
@@ -273,8 +270,8 @@ def wipe_engagement(host: str) -> dict:
         else:
             counts["evidence_blobs"] = 0
 
-        # (d) ledger_events -- finding_ref IN (case_ids UNION finding_ids). ARC-13:
-        # their ledger_chain rows go first (the subquery needs the events).
+        # (d) ledger_events -- finding_ref IN (case_ids UNION finding_ids).
+        # Their ledger_chain rows go first (the subquery needs the events).
         if target_refs:
             placeholders = ",".join("?" for _ in target_refs)
             counts["ledger_chain"] = conn.execute(
