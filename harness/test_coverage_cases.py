@@ -1,4 +1,4 @@
-"""T05/R26 regressions: concrete per-input/per-state coverage CASE keys.
+"""Regressions: concrete per-input/per-state coverage CASE keys.
 
 These exercise the child-case layer added to `coverage_model`:
 
@@ -10,7 +10,7 @@ These exercise the child-case layer added to `coverage_model`:
   * the new blocked/inconclusive/controlled-negative semantics, and that an old
     `not_detected` is never re-read as a controlled negative;
   * additive serialization (an old matrix with no `cases` key still loads);
-  * 1:1 alignment with evidence.TestCaseRef so a case id flows to a T01 proof.
+  * 1:1 alignment with evidence.TestCaseRef so a case id flows to a proof.
 
 The handoff's explicit test list is annotated inline.
 """
@@ -322,7 +322,7 @@ class SerializationTests(unittest.TestCase):
 
 
 # --------------------------------------------------------------------------- #
-# Alignment with evidence.TestCaseRef (the T01 proof identity)
+# Alignment with evidence.TestCaseRef (the proof identity)
 # --------------------------------------------------------------------------- #
 
 class TestCaseRefAlignmentTests(unittest.TestCase):

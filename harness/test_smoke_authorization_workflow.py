@@ -1,10 +1,10 @@
 """
-Astra T04 -- authorization vertical slice over ACTUAL HTTP.
+Authorization vertical slice over ACTUAL HTTP.
 
 Drives the REAL cross-identity confirmation path against a local vulnerable/patched
 fixture: real socket transport (no mock), the real CrossIdentityValidator, the real
-T03 RunContext Executor (scope + gate + budget, per-hop redirect re-check), the real
-T02 ownership decision, and real T01 proof persistence + finding ingestion.
+RunContext Executor (scope + gate + budget, per-hop redirect re-check), the real
+ownership decision, and real proof persistence + finding ingestion.
 
 Seeded + model-stubbed, honestly: discovery is supplied (the object endpoint and the
 other identity are seeded via identity_headers, the tester-fed seed interface), and

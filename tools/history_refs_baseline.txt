@@ -20,13 +20,11 @@ harness/browser_driver.py 6
 harness/browser_driver_router.py 1
 harness/business_context_agent.py 1
 harness/cache.py 3
-harness/categories.py 4
 harness/circuit_breaker.py 1
 harness/collaborator.py 2
 harness/config_model.py 3
 harness/coordinator.py 1
 harness/coverage_manifest.py 2
-harness/coverage_model.py 4
 harness/coverage_model_catalog.py 2
 harness/coverage_model_checks.py 1
 harness/coverage_summary.py 3
@@ -75,7 +73,6 @@ harness/pivot_memory.py 1
 harness/plane_arms.py 2
 harness/plane_observations.py 3
 harness/plane_verdict.py 1
-harness/principals.py 4
 harness/protected_routes.py 3
 harness/report_generator.py 1
 harness/resource_governor.py 1
@@ -92,7 +89,6 @@ harness/scope_lock.py 2
 harness/server_admission.py 2
 harness/server_app.py 3
 harness/server_routes_admin.py 3
-harness/server_routes_engagement.py 4
 harness/server_routes_ingest.py 2
 harness/spa_navigation.py 1
 harness/sqlmap_targeting.py 1
@@ -103,7 +99,6 @@ harness/store_plans.py 2
 harness/store_writer.py 1
 harness/surface_prioritizer.py 1
 harness/telemetry.py 1
-harness/test_active_traffic_admission.py 4
 harness/test_agent_families.py 3
 harness/test_agent_routing_caller.py 1
 harness/test_analysis_pipeline.py 2
@@ -132,10 +127,8 @@ harness/test_confirmation_legs.py 3
 harness/test_confirmed_golden.py 1
 harness/test_connect_address_pin.py 3
 harness/test_coverage_blocked_leg_rvf.py 8
-harness/test_coverage_cases.py 4
 harness/test_coverage_drive_throughput.py 1
 harness/test_coverage_manifest.py 2
-harness/test_coverage_model.py 4
 harness/test_coverage_shared_class_attribution.py 3
 harness/test_coverage_split.py 1
 harness/test_coverage_summary.py 2
@@ -160,14 +153,12 @@ harness/test_engagement_escalation.py 2
 harness/test_engagement_policy.py 3
 harness/test_eval_health.py 2
 harness/test_eval_repeat.py 1
-harness/test_evidence.py 4
 harness/test_evidence_audit.py 3
 harness/test_evidence_exports_passive.py 1
 harness/test_evidence_ledger.py 3
 harness/test_evidence_ledger_chain.py 2
 harness/test_evidence_ledger_wiring.py 3
 harness/test_evidence_provenance_passive.py 1
-harness/test_evidence_state_callers.py 4
 harness/test_experimental_modules.py 4
 harness/test_external_lookup_privacy.py 1
 harness/test_family_knowledge.py 2
@@ -190,8 +181,6 @@ harness/test_knowledge_off_loop.py 1
 harness/test_ledger_attribution.py 2
 harness/test_leg_self_test.py 11
 harness/test_lifecycle_state.py 1
-harness/test_missing_auth_probe.py 4
-harness/test_model_egress.py 4
 harness/test_observation_memory_caller.py 3
 harness/test_observation_store.py 3
 harness/test_offscope_host_lock.py 1
@@ -205,7 +194,6 @@ harness/test_orchestrator_detect.py 2
 harness/test_pairing_contract.py 1
 harness/test_param_dispatch_caller.py 1
 harness/test_pattern_memory.py 3
-harness/test_plane_arms.py 4
 harness/test_principal_matrix_readers.py 2
 harness/test_principals.py 3
 harness/test_prompt_budget.py 1
@@ -213,7 +201,7 @@ harness/test_prompt_injection_isolation.py 1
 harness/test_proof_artifacts.py 1
 harness/test_proof_binding_storage_export.py 2
 harness/test_proof_identity.py 1
-harness/test_protected_routes_rvs.py 4
+harness/test_protected_routes_rvs.py 1
 harness/test_provider_egress.py 1
 harness/test_quarantine_leads.py 1
 harness/test_r11_10_identity_credit.py 2
@@ -241,7 +229,6 @@ harness/test_runtime_provenance.py 1
 harness/test_runtime_split_facade.py 1
 harness/test_safety_gate.py 11
 harness/test_sarif_adapter.py 2
-harness/test_sarif_endpoint.py 4
 harness/test_scanner_overlap_appendix.py 1
 harness/test_scope_discovery.py 5
 harness/test_score_provenance.py 3
@@ -251,7 +238,6 @@ harness/test_sensitive_file_confirmation.py 1
 harness/test_server_create_app.py 2
 harness/test_server_router_split.py 1
 harness/test_shell_document_cover.py 1
-harness/test_smoke_authorization_workflow.py 4
 harness/test_smoke_detection.py 2
 harness/test_smuggling_transport.py 1
 harness/test_sqlmap_points.py 1
@@ -274,7 +260,6 @@ harness/test_tool_broker.py 2
 harness/test_tool_process_lifecycle.py 3
 harness/test_tool_traffic_accounting.py 3
 harness/test_traversal_write_allowance.py 1
-harness/test_unsent_not_negative_rvo.py 4
 harness/test_unsent_not_negative_rvp.py 7
 harness/test_validator_capability_golden.py 1
 harness/test_validator_no_run_guard.py 1
@@ -370,7 +355,6 @@ testing/corpus_holdout.py 2
 testing/corpus_sanitize.py 3
 testing/egress_probe.py 2
 testing/labels/manifest.py 1
-testing/leg-verification/vuln_fixture.py 4
 testing/nightly_precision.py 1
 testing/pool_strict_runs.py 2
 testing/reconcile_benchmark.py 2

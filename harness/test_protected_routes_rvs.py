@@ -1,8 +1,7 @@
 """The operator declares which routes are protected.
 
-RV-M stopped the engagement chain from treating a model label or a privileged-looking
-path as a protection declaration, so the chain could no longer confirm missing
-authentication at all. The owner decided (2026-10-21) that protected routes come from
+The engagement chain never treats a model label or a privileged-looking path as a
+protection declaration. The owner decided that protected routes come from
 an operator list of path patterns per target: ``authz.protected_paths`` in
 config.local.yaml, keyed by host (or host:port), plus an optional list on the
 engagement. A listed route goes to the missing-auth probe as declared protected with
@@ -256,7 +255,7 @@ class ListedRouteConfirmsTests(_ChainCase):
 # ------------------------------------------------------------------ S2
 class UnlistedRouteStaysCandidateTests(_ChainCase):
     """S2: with credentials available and the payload leaking, an unlisted route is
-    still not confirmed and no baseline is spent on it. RV-M's
+    still not confirmed and no baseline is spent on it.
     ChainMissingAuthDeclarationTests keep covering the anonymous-only case."""
 
     def test_route_outside_the_list_stays_a_candidate(self):
@@ -327,7 +326,7 @@ class ListedRouteDeniedTests(_ChainCase):
 
 # ------------------------------------------------------------------ S3c
 class CustomHeaderIdentityTests(_ChainCase):
-    """RV-S residual 2: an identity that authenticates only through a custom header
+    """An identity that authenticates only through a custom header
     can confirm a listed route. The baseline borrows the identity's own credential
     headers (the H1 rule, plus any non-public header the identity sets), and the
     anonymous replay carries none of them. Public headers are never credentials."""

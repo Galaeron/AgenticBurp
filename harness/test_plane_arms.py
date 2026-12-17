@@ -1,4 +1,4 @@
-"""Item 12 (part 8): the arms judged in harness.plane_arms, through the
+"""The arms judged in harness.plane_arms, through the
 route (dispatch -> POST /test-plans/{id}/observations -> recorded verdict).
 
 Each arm: the former Java Logic test's cases, Python's rule where it differs
@@ -145,7 +145,7 @@ class OAuthArmTests(ArmRouteBase):
         self.assertEqual(_runs("oa-1"), [("supported", 0)])
 
     def test_a_same_origin_error_naming_the_uri_is_not_a_redirect_there(self):
-        # Former R31 / OAuthFlowLogicTest: parsed, not searched (Python: Location must START with it).
+        # Formerly OAuthFlowLogicTest: parsed, not searched (Python: Location must START with it).
         for plan_id, location in (("oa-2", "/error?rejected_redirect_uri=" + self.TAMPERED),
                                   ("oa-3", "https://idp.invalid/error?uri=" + self.TAMPERED),
                                   ("oa-4", "/error?reason=invalid_redirect"), ("oa-5", None)):
@@ -238,7 +238,7 @@ class SqlInjectionArmTests(ArmRouteBase):
         self.assertEqual(self._sqli("sq-2", (200, "welcome"), (401, "no"))["status"], "confirmed")
 
     def test_an_unreproduced_differential_is_not_confirmed(self):
-        # BM-2 (Python's rule; Java confirmed on the first pair): the reversed repeat must
+        # (Python's rule; Java confirmed on the first pair): the reversed repeat must
         # answer as the first pair did and still differ.
         body = self._sqli("sq-3", (200, self.MANY), (200, self.NONE), b2=(200, self.MANY))
         self.assertEqual((body["status"], body["confirmed"]), ("rejected", False))

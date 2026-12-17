@@ -1,5 +1,4 @@
-"""ARC-1 and ARC-2 (2026-11-19 principal audit): admission for routes that send
-target traffic.
+"""Admission for routes that send target traffic.
 
 A static call-graph scan of `app.routes` finds every handler that reaches
 `RunContext.create`, `standalone_context` or `transport_for`; server's admission
@@ -343,7 +342,7 @@ class _AdmissionFixture(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# ARC-1
+# Admission on the active routes
 # ---------------------------------------------------------------------------
 
 class TrafficRouteRegistryTests(unittest.TestCase):
@@ -501,7 +500,7 @@ class TrafficRouteAdmissionTests(_AdmissionFixture):
 
 
 # ---------------------------------------------------------------------------
-# ARC-2
+# Empty scope on the active-probe route
 # ---------------------------------------------------------------------------
 
 def _old_default_standalone(real):

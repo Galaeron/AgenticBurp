@@ -130,7 +130,7 @@ def make_app(file_base: str | None = None) -> Flask:
         return Response(f"url noted: {html.escape(request.args.get('url', ''))}",  # never fetched
                         mimetype="text/plain")
 
-    # --- XXE via a JS-built XML body (LB-2 driver-capture fixture) ------------
+    # --- XXE via a JS-built XML body (driver-capture fixture) -----------------
     #     The source page's inline JS POSTs an XML document via fetch() -- there
     #     is no <form> and no server-rendered link to /xxe/parse, so a passive/
     #     HTML-only crawl never sees this request's real shape (nothing to
@@ -289,7 +289,7 @@ def make_app(file_base: str | None = None) -> Flask:
 
     # session fixation: TP reuses the presented sid across login; control rotates it.
     # A real login (alice / x) that binds a sid to the account, and an account
-    # page that only an authenticated sid can read (R20: the leg must prove the
+    # page that only an authenticated sid can read (the leg must prove the
     # fixed id is USED authenticated, not just that it was not rotated).
     fixation_sessions: dict[str, str] = {}
 
@@ -603,7 +603,7 @@ def make_app(file_base: str | None = None) -> Flask:
         s = mfa["sessions"].get(request.cookies.get("session", ""))
         if not s:
             # No session -> the login wall. A redirect to the 2FA step is not a
-            # denial for the MFA-bypass control (owner decision 2026-10-21, RV-R R1).
+            # denial for the MFA-bypass control (an owner decision).
             return redirect("/login", code=302)
         if s["mode"] == "safe" and not s["verified"]:
             return redirect("/2fa/verify", code=302)  # ENFORCING: 2nd factor required
