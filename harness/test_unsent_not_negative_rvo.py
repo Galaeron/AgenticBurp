@@ -558,7 +558,7 @@ class LiveMarkerReportTests(_RvoBase):
     def _markers(self, fake):
         orch = self._orch()
         orch.config["leg_self_test"] = {"enabled": True}
-        refresh_settings(orch)  # the mixins read the typed settings (item 10)
+        refresh_settings(orch)  # the mixins read the typed settings
         with patch.object(leg_self_test, "run_self_test", fake):
             return orch, asyncio.run(orch.get_run_derived_live_markers())
 

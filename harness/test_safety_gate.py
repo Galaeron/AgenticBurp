@@ -668,7 +668,7 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             src = (here / "validators" / name).read_text()
             self.assertIn("GatedAsyncClient", src,
                           f"{name} replays exchange.method but doesn't route through GatedAsyncClient")
-            # Item 4: a swapped leg's client carries its run's gate.
+            # A swapped leg's client carries its run's gate.
             self.assertRegex(src, r"GatedAsyncClient\(self\.run_context\.gate|get_default_gate", name)
 
     def test_sqlmap_command_never_contains_destructive_flags(self):

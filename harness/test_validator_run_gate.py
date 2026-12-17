@@ -1,4 +1,4 @@
-"""Item 4 (G part 10): a validator's sends are decided by ITS run's gate, one gate
+"""A validator's sends are decided by ITS run's gate, one gate
 per run as in production -- not by the process-wide fallback gate.
 
 Caller level: a bound SequenceValidator under a run whose gate refuses mutating

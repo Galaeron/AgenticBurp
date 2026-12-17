@@ -51,7 +51,7 @@ class InferredExpectationTests(_CycleCase):
         engagement = orch.config.setdefault("engagement", {})
         engagement["experiments"] = {"enabled": True, "max_runs": 4, "planner": False}
         engagement["access_expectations"] = list(expectations)
-        refresh_settings(orch)  # the mixins read the typed settings (item 10)
+        refresh_settings(orch)  # the mixins read the typed settings
         asm, state = _asm(), EngagementState(host="127.0.0.1")
         out = SimpleNamespace(app=app, state=state)
 

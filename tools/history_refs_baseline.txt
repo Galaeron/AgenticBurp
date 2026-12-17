@@ -24,7 +24,7 @@ harness/cache.py 3
 harness/categories.py 4
 harness/circuit_breaker.py 1
 harness/collaborator.py 2
-harness/config_model.py 5
+harness/config_model.py 3
 harness/config_schema.py 13
 harness/confirmation_gate.py 12
 harness/coordinator.py 1

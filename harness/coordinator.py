@@ -153,7 +153,7 @@ def reasoning_model(coord) -> str:
     /settings), never a silent default. Reads config live so the /settings toggle
     takes effect without a restart.
 
-    `coord` is the typed coordinator section (`settings.coordinator`, item 10)."""
+    `coord` is the typed coordinator section (`settings.coordinator`)."""
     if coord.cloud_reasoning and coord.cloud_model:
         return coord.cloud_model
     return coord.model or ""

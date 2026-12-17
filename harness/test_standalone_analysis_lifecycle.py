@@ -102,7 +102,7 @@ class StandaloneAnalyzeLifecycleTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             await host.analyze(_exchange())
         self.assertEqual(self.created, {})
-        # G2 (item 10): a wrong-typed ceiling is refused when the config is parsed.
+        # A wrong-typed ceiling is refused when the config is parsed.
         from harness.config_model import ConfigError
         for value in (True, 1.5, "bad"):
             with self.subTest(value=value), self.assertRaises(ConfigError):

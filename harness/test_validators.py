@@ -116,7 +116,7 @@ class ValidatorTests(_RunCase, unittest.TestCase):
             reg.set_active_enabled(True)
 
     def test_arming_under_a_run_warns_from_the_runs_gate(self):
-        # Item 4: armed through a run, the warning reads THAT run's gate, not the
+        # Armed through a run, the warning reads THAT run's gate, not the
         # gate seeded from the registry's config (which allows replay here).
         from harness.testing_fixtures.fake_run import make_run
         reg = ValidatorRegistry({"validators": {"enabled": True, "active_enabled": False,

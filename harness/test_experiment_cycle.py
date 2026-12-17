@@ -260,7 +260,7 @@ class _CycleCase(_CallerBase, unittest.TestCase):
         engagement = orch.config.setdefault("engagement", {})
         engagement["experiments"] = {"enabled": enabled, "max_runs": max_runs, "planner": planner}
         engagement["access_expectations"] = expectations
-        refresh_settings(orch)  # the mixins read the typed settings (item 10)
+        refresh_settings(orch)  # the mixins read the typed settings
         if authz is not None:
             orch.config["authz"] = authz
         if inject is not None:
@@ -1052,7 +1052,7 @@ class NegativeControlTests(_CycleCase):
     def test_no_owning_run_means_no_experiments(self):
         orch = self._orch(hosts=("127.0.0.1",))
         orch.config.setdefault("engagement", {})["experiments"] = {"enabled": True}
-        refresh_settings(orch)  # the mixins read the typed settings (item 10)
+        refresh_settings(orch)  # the mixins read the typed settings
         self.assertIsNone(asyncio.run(orch._run_experiments(
             EngagementState(host="x"), _asm(), None, base_url="http://127.0.0.1:1")))
 
@@ -1085,7 +1085,7 @@ class InconclusiveCycleTests(_CycleCase):
         orch = self._orch(hosts=("127.0.0.1",))
         orch.config.setdefault("engagement", {})["experiments"] = {"enabled": True}
         orch.config["engagement"]["access_expectations"] = [_note_expectation()]
-        refresh_settings(orch)  # the mixins read the typed settings (item 10)
+        refresh_settings(orch)  # the mixins read the typed settings
         state = EngagementState(host="127.0.0.1")
 
         async def go():
@@ -1565,7 +1565,7 @@ class PlannerTests(_CycleCase):
             orch.coordinator_model = "claude-cloud-opus"
             orch.config["coordinator"].update(model="claude-cloud-opus",
                                               cloud_model="claude-cloud-opus", cloud_primary=True)
-            refresh_settings(orch)  # the mixins read the typed settings (item 10)
+            refresh_settings(orch)  # the mixins read the typed settings
         capture = HttpExchange(url=f"{app.base}/api/notes", method="POST", response_status=201,
                                response_body='{"data": {"id": 5}}')
         with patch.object(experiment_planner, "ollama_propose_fn", side_effect=factory):
@@ -1578,7 +1578,7 @@ class PlannerTests(_CycleCase):
 
     @staticmethod
     def _no_local_model(orch):
-        # An empty agent_defaults would take config.yaml's model (item 10): blank it.
+        # An empty agent_defaults would take config.yaml's model: blank it.
         orch.config["agent_defaults"] = {"model": ""}
         refresh_settings(orch)
 
@@ -1634,7 +1634,7 @@ class InvestigateWiringTests(_CycleCase):
             orch.config["authz"] = authz
         orch.config.setdefault("engagement", {})["experiments"] = {"enabled": enabled}
         orch.config["engagement"]["access_expectations"] = [_note_expectation()]
-        refresh_settings(orch)  # the mixins read the typed settings (item 10)
+        refresh_settings(orch)  # the mixins read the typed settings
         orch.business_context_enabled = True
         orch.run_active_probe = AsyncMock(return_value={
             "iterative_result": {"stop_reason": "gave_up", "findings": []}, "integration": {}})

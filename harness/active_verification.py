@@ -75,7 +75,7 @@ def _resolve_escalation_model(escalation_model: str, config) -> str:
     silently sending payload requests to a model the operator never selected."""
     if escalation_model:
         return escalation_model
-    if config is not None:  # the typed settings (item 10)
+    if config is not None:  # the typed settings
         return coordinator.reasoning_model(config.coordinator) or ""
     return ""
 

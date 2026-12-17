@@ -58,7 +58,7 @@ class FinalExperimentPassTests(_CycleCase):
         engagement = orch.config.setdefault("engagement", {})
         engagement["experiments"] = {"enabled": enabled, "max_runs": max_runs}
         engagement["access_expectations"] = [_note_expectation(), _comment_expectation()]
-        refresh_settings(orch)  # the mixins read the typed settings (item 10)
+        refresh_settings(orch)  # the mixins read the typed settings
         asm = _asm(comments=True)
         if profile:
             _with_profile(asm)

@@ -102,7 +102,7 @@ def _probe_kwargs(capture_config) -> dict:
 def _typed_capture_config(value):
     """The typed driver_capture section: a dict (a test, a tool) is merged over
     config.yaml's values and parsed strictly, so a misspelt or wrong-typed key
-    raises ConfigError (item 10); a typed section is used as is; None is off."""
+    raises ConfigError; a typed section is used as is; None is off."""
     from harness import config_model
     if value is None:
         return None

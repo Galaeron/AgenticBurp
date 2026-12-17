@@ -27,14 +27,14 @@ class ReasoningModelTests(unittest.TestCase):
         self.assertEqual(coordinator.reasoning_model(_coord(cloud_reasoning=True)), "cloud-frontier")
 
     def test_enabled_without_cloud_model_is_refused(self):
-        # G2 (item 10): the dict is parsed strictly, and config_schema refuses the
+        # The dict is parsed strictly, and config_schema refuses the
         # seam on with no cloud model (it used to fall back to the local model).
         from harness.config_model import ConfigError
         with self.assertRaises(ConfigError):
             _coord(cloud_reasoning=True, cloud_model="")
 
     def test_missing_coordinator_block_uses_config_yaml(self):
-        # G2 (item 10): an omitted section takes config.yaml's values (seam off).
+        # An omitted section takes config.yaml's values (seam off).
         from harness.config_model import shipped_config
         self.assertEqual(coordinator.reasoning_model(typed_section("coordinator")),
                          shipped_config()["coordinator"]["model"])

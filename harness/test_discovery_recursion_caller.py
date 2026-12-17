@@ -301,7 +301,7 @@ class DiscoveryRecursionConfigTests(unittest.TestCase):
                 self.assertEqual(self._kw(engagement), {})
 
     def test_a_wrong_typed_depth_is_refused(self):
-        # G2 (item 10): the typed config refuses these (they used to read as off).
+        # The typed config refuses these (they used to read as off).
         from harness.config_model import ConfigError
         for depth in ("deep", False, True):
             with self.subTest(depth=depth), self.assertRaises(ConfigError):

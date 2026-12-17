@@ -274,7 +274,7 @@ class PatchedNameReachTests(_RunCase, unittest.TestCase):
         return asyncio.run(validator.validate(_finding("session_fixation"), exchange))
 
     def test_auth_sequence_reads_its_runs_gate(self):
-        # Item 4: the run's gate (no mutating replay) decides, though the process
+        # The run's gate (no mutating replay) decides, though the process
         # fallback gate would allow it.
         allowing = SafetyGate(SafetyGateConfig(active_enabled=True, allow_mutating_replay=True))
         with gate_scope(allowing):

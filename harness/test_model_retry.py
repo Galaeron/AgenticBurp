@@ -699,7 +699,7 @@ class EscalationModelTests(unittest.IsolatedAsyncioTestCase):
         return row, submission
 
     async def _escalate(self, **kwargs):
-        if isinstance(kwargs.get("config"), dict):  # the typed settings (item 10)
+        if isinstance(kwargs.get("config"), dict):  # the typed settings
             kwargs["config"] = build_config(kwargs["config"]).typed
         row, submission = await self._lineage_at_escalation()
         client = AsyncMock()

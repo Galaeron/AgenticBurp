@@ -15,7 +15,7 @@ load_config() raises ConfigError naming every problem by its dotted path, and th
 server refuses to start on it (harness.server.main exits non-zero).
 
 The typed model gives attribute access (`loaded.typed.server.port`). Consumers
-read it (refactor batch G2) instead of the plain merged dict (`loaded.data`, kept
+read it instead of the plain merged dict (`loaded.data`, kept
 for the few dict-shaped APIs); build_config() below is how anything other than
 the server's startup load makes one.
 
@@ -144,7 +144,7 @@ _OPTIONAL_KEYS: dict[str, Any] = {
 
 # Keys config.yaml does not ship but consumers read with a fixed default:
 # dotted path -> (type, default). The default lives here, not at each read
-# (refactor batch G2); an operator may set the key in config.local.yaml.
+# an operator may set the key in config.local.yaml.
 _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     "runs.request_timeout_seconds": (_Number, 15.0),
     "coordinator.provider": (StrictStr, "ollama"),
@@ -152,7 +152,7 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     "engagement.coverage_drive_cases": (StrictBool, False),
     "engagement.coverage_case_budget": (StrictInt, 8),
     "coordinator.max_body_chars": (StrictInt, 6000),
-    # Sections config.yaml does not ship (G2 part 2): consumers read them with
+    # Sections config.yaml does not ship: consumers read them with
     # these defaults, but the strict parse refused the section, so an operator
     # could not turn them on at all.
     "leg_self_test.enabled": (StrictBool, False),
@@ -461,7 +461,7 @@ def attach_settings(host: Any, config: dict | None = None) -> Any:
 def refresh_settings(owner: Any) -> Any:
     """Re-parse `owner.config` (an Orchestrator's or stub host's dict, changed in
     place after build by a test or tool) into `owner.settings`, strictly. Writing
-    the dict alone no longer reaches code that reads `settings` (item 10).
+    the dict alone no longer reaches code that reads `settings`.
     Returns the new settings."""
     owner.settings = build_config(owner.config).typed
     return owner.settings

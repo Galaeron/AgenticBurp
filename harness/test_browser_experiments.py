@@ -27,7 +27,7 @@ class BrowserExperimentCallerTests(_CycleCase):
             binding.update(route=app.base+'/dom#/search?q=initial',location='fragment_query',parameter='q')
         else:binding.update(write_capture=0,pointer='/text',consumer_url=app.base+'/messages/board')
         eng=orch.config.setdefault('engagement',{});eng.update(experiments={'enabled':True,'max_runs':2},browser_bindings=[binding])
-        refresh_settings(orch)  # the mixins read the typed settings (item 10)
+        refresh_settings(orch)  # the mixins read the typed settings
         state=EngagementState('127.0.0.1')
         asm=ApplicationSemanticModel(chaining_hypotheses=[ChainingHypothesis(id='browser:input',source='declared input',target='browser',rationale='observed input',rank=.8,classes=['dom_xss' if kind==experiment.BROWSER_HASH else 'stored_xss'])])
         state.apply_semantic_model(asm)
@@ -192,7 +192,7 @@ class BrowserExperimentCallerTests(_CycleCase):
         if kind==experiment.BROWSER_HASH:binding.update(route=app.base+'/dom#/search?q=initial',location='fragment_query',parameter='q')
         else:binding.update(write_capture=0,pointer='/text',consumer_url=app.base+'/messages/board')
         orch.config['engagement'].update(experiments={'enabled':True,'max_runs':1},browser_bindings=[binding])
-        refresh_settings(orch)  # the mixins read the typed settings (item 10)
+        refresh_settings(orch)  # the mixins read the typed settings
         asm=ApplicationSemanticModel(chaining_hypotheses=[ChainingHypothesis(id='browser:input',source='explicit input',target='browser',rationale='observed input',rank=.8,classes=['dom_xss' if kind==experiment.BROWSER_HASH else 'stored_xss'])])
         roles=[RoleSession('anonymous',{}),RoleSession('user',{'Authorization':'Bearer owned-alice'},name='alice')]
         capture=HttpExchange(url=app.base+'/api/messages',method='POST',request_headers={'Content-Type':'application/json'},request_body='{"text":"initial"}')
