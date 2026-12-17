@@ -1,4 +1,4 @@
-"""orchestrator_confirm.py -- ConfirmMixin mixin for Orchestrator (W-15 decomposition).
+"""orchestrator_confirm.py -- ConfirmMixin mixin for Orchestrator.
 
 Confirmation/validation: coverage-proof binding, the _validate_findings
 fan-out (with its nested _confirm/_cached_validate dispatch), and the
@@ -96,7 +96,7 @@ class ConfirmMixin:
 
         The per-case report (`run_self_test(report_out=...)`) is kept on
         `self.leg_self_test_report`, so a class left out because its tool is
-        unavailable says so (RV-O O6); it never changes the markers."""
+        unavailable says so; it never changes the markers."""
         if not self.settings.leg_self_test.enabled:
             return None  # override absent -- confirmation_gate uses its static offline default
         cached = getattr(self, "_leg_self_test_cache", None)
@@ -212,8 +212,8 @@ class ConfirmMixin:
         # standalone probe (e.g. the /active-probe endpoint, which passes no
         # run_context) owns ONE properly-configured context for the WHOLE probe,
         # with an explicit request ceiling, closed in the finally below -- never
-        # a throwaway per-send client that escaped all accounting (the ARCH-1
-        # defect). The ceiling defaults to a generous multiple of the step budget
+        # a throwaway per-send client that escapes all accounting.
+        # The ceiling defaults to a generous multiple of the step budget
         # (each step issues at most one send) and is overridable via
         # config iterative_agent.max_requests.
         owned_ctx = None
@@ -239,7 +239,7 @@ class ConfirmMixin:
             experiment_handoff=experiment_handoff,
             experiment_catalog=lambda: self._experiment_catalog(probe_ctx),
             model_error_retries=_ia_cfg.model_error_retries, deadline=deadline,
-            history_window=_ia_cfg.history_window,  # TOK-3
+            history_window=_ia_cfg.history_window,
         )
 
         # Publish each step to the live feed (V1), and still call any caller-
@@ -407,7 +407,7 @@ class ConfirmMixin:
                               result, case_key=None, run_context=None, case=None) -> tuple[str, str]:
         """Build and persist a case-bound ProofRecord for a coverage-DRIVEN leg
         result, so a coverage-driven confirmation is evidence with a
-        stable case id -- the same T01 contract the captured-exchange path uses --
+        stable case id -- the same case contract the captured-exchange path uses --
         instead of only a matrix cell. The case coordinates carry the concrete
         parameter (`case_key`) when the driver fanned out to one, else the
         endpoint/no-parameter case. Returns (proof_id, case_id), or ("","") if the
@@ -443,15 +443,14 @@ class ConfirmMixin:
         expected_invariant: str = "", proof_artifacts: dict | None = None,
         limitation: str = "", run_id: str = "", attribution=None,
     ) -> tuple[bool, dict | None, str]:
-        """RB-4/INV-2 shared proof+ledger persistence.
+        """Shared proof+ledger persistence.
 
         The ONE place a case-bound ProofRecord is built/persisted
         (store.persist_proof_record) and the matching evidence_ledger
         VALIDATION_DECISION is emitted, so every confirmation call site --
         PASS1's _validate_findings below, AND PASS2's engagement graph loop
         (orchestrator_chain.py::_apply) -- reuses the SAME mechanism instead of
-        a second, divergent implementation (the exact hazard INV-2 warns
-        against: no 2nd ledger).
+        a second, divergent implementation (no second ledger).
 
         Returns (ok, proof.to_dict() or None, reason). Read-only w.r.t.
         verdict/severity/scope/gate: this only ever adds a durable record. The
@@ -904,7 +903,7 @@ class ConfirmMixin:
                 confirmed=result.confirmed,
                 summary=result.summary,
                 evidence=result.evidence,
-                # FR-5 (F09): case identity for this validation attempt -- lets the
+                # Case identity for this validation attempt -- lets the
                 # confirmation gate bind a controlled negative to the SAME
                 # parameter it actually tested, not just the class.
                 url=getattr(exchange, "url", ""),
@@ -926,7 +925,7 @@ class ConfirmMixin:
                 finding.suggested_test = result.manual_verification + (
                     f"\n\nAgent suggestion: {_previous}"
                     if _previous and result.manual_verification not in _previous else "")
-            # P0-1/T01 (RB-4 shared helper): VALIDATION_DECISION -- "why was it
+            # VALIDATION_DECISION -- "why was it
             # concluded (vulnerable or not)" -- plus the case-bound structured
             # proof for this attempt, built/persisted together by
             # _persist_confirmation_proof so PASS1 (here) and PASS2
@@ -935,9 +934,7 @@ class ConfirmMixin:
             # skipped), not only confirmations, so a REFUTED/UNVERIFIED
             # finding's reconstruction is just as complete, and each attempt
             # gets its OWN proof (unique proof_id). Additive -- the class-keyed
-            # confirmed-flag binding below stays as the compatibility view
-            # during migration (full case-bound confirmation is sequenced with
-            # issue identity, T06).
+            # confirmed-flag binding below stays as the compatibility view.
             try:
                 ok, proof_dict, reason = await self._persist_confirmation_proof(
                     case=case, validator_name=result.validator, run_id=getattr(run_context, "run_id", "") or "",
