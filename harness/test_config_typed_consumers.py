@@ -13,7 +13,7 @@ import copy
 import unittest
 
 from harness import config_model
-from harness.config_model import ConfigError, build_config
+from harness.config_model import ConfigError, build_config, typed_section
 
 
 class BuildConfigTests(unittest.TestCase):
@@ -153,6 +153,84 @@ class ServerSettingsTests(unittest.TestCase):
         self.assertTrue(bool({"enable_wipe_endpoint": "false"}.get("enable_wipe_endpoint", False)))
         with self.assertRaises(ConfigError):
             self._srv({"server": {"enable_wipe_endpoint": "false"}})
+
+
+class ModelConsumerTests(unittest.TestCase):
+    """The model-side consumers (agents, prompt budget, provider, backend,
+    egress, business context, callback listener) parse a dict strictly."""
+
+    def test_prompt_budget_misspelt_key_fails(self):
+        from harness import prompt_budget
+        cfg = {"prompt_budget": {"unknown_context_token": 512}}
+        # Negative control: the dict read ignored the typo and used 4096.
+        self.assertIsNone(cfg["prompt_budget"].get("unknown_context_tokens"))
+        with self.assertRaises(ConfigError):
+            prompt_budget.for_run(cfg)
+        self.assertEqual(prompt_budget.for_run(
+            {"prompt_budget": {"unknown_context_tokens": 512}}).fallback_tokens, 512)
+
+    def test_agent_manager_wrong_typed_concurrency_fails(self):
+        from unittest.mock import MagicMock
+
+        from harness.agent_manager import AgentManager
+        with self.assertRaises(ConfigError):
+            AgentManager({"concurrency": {"max_parallel_agents": "2"}}, MagicMock())
+        with self.assertRaises(ConfigError):
+            AgentManager({"agents": {"sqli": {"enabeld": False}}}, MagicMock())
+        manager = AgentManager(build_config({"agents": {"sqli": {"enabled": False}}}), MagicMock())
+        self.assertNotIn("sqli", manager.agents)
+        with self.assertRaises(ConfigError):
+            manager.register_agent("extra", MagicMock(), {"temprature": 0.5})
+
+    def test_provider_misspelt_key_fails_instead_of_falling_back_to_ollama(self):
+        from harness import llm_provider
+        role = {"provdier": "openai"}
+        # Negative control: the dict read missed the typo and built Ollama.
+        self.assertEqual(role.get("provider", "ollama"), "ollama")
+        with self.assertRaises(ConfigError):
+            llm_provider.build_provider(role, ollama_client=object())
+        typed = typed_section("coordinator", {"provider": "openai", "base_url": "http://x"})
+        self.assertEqual(llm_provider.provider_diagnostics(typed)["provider"], "openai")
+
+    def test_backend_options_misspelt_key_fails(self):
+        from harness.ollama_client import backend_options
+        with self.assertRaises(ConfigError):
+            backend_options({"max_output_token": 64})
+        options = backend_options(typed_section("ollama", {"max_output_tokens": 64}))
+        self.assertEqual(options["max_output_tokens"], 64)
+        self.assertEqual(options["rate_limit"],
+                         config_model.shipped_config()["ollama"]["rate_limit"])
+
+    def test_business_context_quoted_false_fails(self):
+        from harness import business_context_agent
+        cfg = {"business_context": {"enabled": "false"}}
+        # Negative control: bool("false") is True -- the dict read turned it on.
+        self.assertTrue(bool(cfg["business_context"]["enabled"]))
+        with self.assertRaises(ConfigError):
+            business_context_agent.enabled(cfg)
+        self.assertFalse(business_context_agent.enabled(build_config().typed))
+
+    def test_collaborator_section_is_settable_and_strict(self):
+        from harness.collaborator import Settings
+        loaded = Settings.load({"collaborator": {"port": 8999}}, environ={})
+        self.assertEqual((loaded.port, loaded.bind_host), (8999, "127.0.0.1"))
+        with self.assertRaises(ConfigError):
+            Settings.load({"collaborator": {"prot": 8999}}, environ={})
+        # The environment still overrides the config.
+        self.assertEqual(Settings.load({"collaborator": {"port": 8999}},
+                                       environ={"AGENTICVIBE_OOB_PORT": "9001"}).port, 9001)
+
+    def test_max_precondition_legs_takes_a_word_or_a_number(self):
+        from harness import worklist_investigator
+        resolve = worklist_investigator.resolve_precondition_legs
+        for value, expected in (("auto", 24), ("unlimited", None), (3, 3), (0, 0)):
+            with self.subTest(value=value):
+                typed = build_config({"engagement": {"max_precondition_legs": value}}).typed
+                self.assertEqual(resolve(typed.engagement.max_precondition_legs,
+                                         time_boxed=False), expected)
+        for bad in (True, 2.5, ["auto"]):
+            with self.subTest(bad=bad), self.assertRaises(ConfigError):
+                build_config({"engagement": {"max_precondition_legs": bad}})
 
 
 if __name__ == "__main__":

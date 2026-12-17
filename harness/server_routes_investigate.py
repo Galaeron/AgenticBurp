@@ -91,7 +91,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         try:  # Refuse before a job exists, so the client sees why (409)
             from harness import model_egress
             model_egress.refuse_cloud_models(
-                srv.orchestrator.config, model_egress.agent_models_of(srv.orchestrator.agent_manager))
+                srv.orchestrator.settings, model_egress.agent_models_of(srv.orchestrator.agent_manager))
         except OllamaCloudModelRefusedError as e:
             raise srv._cloud_run_refused(e)
         srv._require_target_fetch(req.base_url, bulk=True)
@@ -281,7 +281,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                             # Which wire protocol served the model calls (ollama.api) and
                             # the output cap / reasoning effort it ran with.
                             "model_backend": __import__("harness.ollama_client", fromlist=["backend_setting"]).backend_setting(
-                                srv.config.get("ollama"))})
+                                srv.settings.ollama)})
         except Exception:
             job.update(status='error', finished_at=_time.time(),
                        error='job manifest initialization failed; no work was scheduled')

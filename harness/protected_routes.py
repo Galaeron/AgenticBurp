@@ -38,7 +38,7 @@ import re
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
-from harness.engagement import normalize_path
+from harness.path_keys import normalize_path
 
 log = logging.getLogger("harness.protected_routes")
 

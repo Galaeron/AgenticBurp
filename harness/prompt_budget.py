@@ -98,23 +98,30 @@ class PromptBudget:
                 "budget_tokens": self.prompt_tokens, "original_tokens": original_tokens}
 
 
-def from_config(config: dict | None) -> PromptBudget | None:
-    """The prompt budget the config implies, or None when no context is configured."""
-    config = config or {}
-    pb = config.get("prompt_budget") or {}
-    num_ctx = (config.get("ollama") or {}).get("num_ctx")
+def _settings(config):
+    """The typed settings: a dict is merged over config.yaml's values and parsed
+    strictly (a misspelt or wrong-typed key raises ConfigError)."""
+    from harness import config_model
+    return config_model.settings_from(config)
+
+
+def from_config(config) -> PromptBudget | None:
+    """The prompt budget the config implies, or None when no context is configured.
+    `config` is typed settings, a LoadedConfig or a config dict."""
+    settings = _settings(config)
+    pb = settings.prompt_budget
+    num_ctx = settings.ollama.num_ctx
     if num_ctx:
         context, source = int(num_ctx), "ollama.num_ctx"
-    elif pb.get("model_context_tokens"):
-        context, source = int(pb["model_context_tokens"]), "prompt_budget.model_context_tokens"
+    elif pb.model_context_tokens:
+        context, source = int(pb.model_context_tokens), "prompt_budget.model_context_tokens"
     else:
         return None
     return PromptBudget(context_tokens=context, answer_tokens=_answer_tokens(pb), source=source)
 
 
-def _answer_tokens(pb: dict) -> int:
-    answer = pb.get("answer_tokens")
-    return DEFAULT_ANSWER_TOKENS if answer is None else max(0, int(answer))
+def _answer_tokens(pb) -> int:
+    return max(0, int(pb.answer_tokens))
 
 
 # TOK-4: the window a prompt is fitted to when none is configured and none is
@@ -129,12 +136,10 @@ def _positive_int(value) -> int | None:
     return value if type(value) is int and value > 0 else None
 
 
-def unknown_context_tokens(config: dict | None) -> int:
-    """`prompt_budget.unknown_context_tokens` (default UNKNOWN_CONTEXT_TOKENS);
-    anything but a positive integer is a config fault."""
-    value = ((config or {}).get("prompt_budget") or {}).get("unknown_context_tokens")
-    if value is None:
-        return UNKNOWN_CONTEXT_TOKENS
+def unknown_context_tokens(config) -> int:
+    """`prompt_budget.unknown_context_tokens`; anything but a positive integer
+    is a config fault."""
+    value = _settings(config).prompt_budget.unknown_context_tokens
     if _positive_int(value) is None:
         raise ValueError("invalid prompt_budget config: unknown_context_tokens must be a "
                          f"positive integer, got {value!r}")
@@ -185,12 +190,12 @@ class DiscoveredBudget:
                             "fallback:prompt_budget.unknown_context_tokens")
 
 
-def for_run(config: dict | None) -> DiscoveredBudget:
+def for_run(config) -> DiscoveredBudget:
     """The budget spec agents resolve before each prompt."""
-    config = config or {}
-    return DiscoveredBudget(answer_tokens=_answer_tokens(config.get("prompt_budget") or {}),
-                            fallback_tokens=unknown_context_tokens(config),
-                            configured=from_config(config))
+    settings = _settings(config)
+    return DiscoveredBudget(answer_tokens=_answer_tokens(settings.prompt_budget),
+                            fallback_tokens=unknown_context_tokens(settings),
+                            configured=from_config(settings))
 
 
 async def resolve(budget, client, model: str) -> "PromptBudget | None":
