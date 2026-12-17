@@ -324,7 +324,8 @@ class _EarlyEmptyJob:
 # --- sqlmap on the host ----------------------------------------------------------------
 class SqlmapHostLifecycleTests(_ToolFixture, unittest.TestCase):
     def _validator(self, **kw):
-        return SqlmapValidator(binary=_FAKE_SQLMAP, allowed_hosts=["shop.test"], **kw)
+        v = SqlmapValidator(binary=_FAKE_SQLMAP, allowed_hosts=["shop.test"], **kw)
+        return v if v.run_context is not None else self.leg(v)
 
     def test_timeout_leaves_no_survivor(self):
         result = asyncio.run(self._validator(timeout_seconds=2).validate(_sqli(), _exchange()))
@@ -507,8 +508,8 @@ class JobObjectFailureLifecycleTests(_ToolFixture, unittest.TestCase):
         self.env.update(I05C_SLEEP="0", I05C_CHILD_SLEEP="30", I05C_WAIT_CHILD="1")
 
     def _sqlmap(self):
-        return asyncio.run(SqlmapValidator(binary=_FAKE_SQLMAP, timeout_seconds=30,
-                                           allowed_hosts=["shop.test"]).validate(_sqli(), _exchange()))
+        return asyncio.run(self.leg(SqlmapValidator(binary=_FAKE_SQLMAP, timeout_seconds=30,
+                                           allowed_hosts=["shop.test"])).validate(_sqli(), _exchange()))
 
     def test_job_failure_refuses_the_host_sqlmap_tool(self):
         with _job_creation_fails():

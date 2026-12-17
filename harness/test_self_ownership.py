@@ -268,7 +268,7 @@ class IdorReadConsumesSelfOwnershipTests(_RunCase, unittest.TestCase):
 
         ex = HttpExchange(url=f"{APP}/rest/basket/7", method="GET",
                           request_headers={"Authorization": "Bearer bob"}, response_status=200)
-        v = IdorReadValidator(allowed_hosts=["t.test"], ownership=ledger)
+        v = self.leg(IdorReadValidator(allowed_hosts=["t.test"], ownership=ledger))
         # The capture's credentials travel only under a run
         # session; the engagement registers it as "captured" (_bind_captured_session).
         v.run_context.sessions.register("captured", BOB, {"Authorization": "Bearer bob"},
@@ -319,7 +319,7 @@ class CrossIdentityConsumesSelfOwnershipTests(_RunCase, unittest.TestCase):
                 return identity_compare.Probe(403, "Forbidden")
         ex = HttpExchange(url=f"{APP}/api/tickets/7", method="GET", request_headers={},
                           response_status=200, response_body="ALICE-TICKET-7-PRIVATE-NOTES-12345")
-        v = V(allowed_hosts=["t.test"], ownership=ledger)
+        v = self.leg(V(allowed_hosts=["t.test"], ownership=ledger))
         register_identities(v.run_context, ex.url)   # as the engagement does
         return asyncio.run(v.validate(_finding("insecure_direct_object_reference"), ex))
 

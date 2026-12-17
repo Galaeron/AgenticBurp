@@ -122,7 +122,7 @@ class CallbackConfigurationTests(_RunCase, unittest.TestCase):
     def run_ssrf(self, callback):
         reg = self.registry({"server": {"allowed_hosts": ["target.test"]},
                              "validators": {"active_enabled": True, "ssrf": {"timeout": 0.01}}})
-        validator = reg.validators["ssrf"]
+        validator = self.leg(reg.validators["ssrf"])
         sent = []
 
         async def send(client, method, url, **kwargs):
