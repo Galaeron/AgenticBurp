@@ -330,6 +330,10 @@ class _AdmissionFixture(unittest.TestCase):
                 "exchange": self.exchange(), "hypothesis": "idor on report id", "specialty": "idor"}),
             ("POST", "/engagement/{host}/run"): (f"/engagement/{_IN_SCOPE}/run", {
                 "base_url": origin + "/", "execute": True, "max_targets": 1, "max_rounds": 1}),
+            # The web UI's per-run operating profile start (an enabling profile, too).
+            ("POST", "/ui/api/engagement/{host}/investigate"): (
+                f"/ui/api/engagement/{_IN_SCOPE}/investigate",
+                {"base_url": origin + "/", "operating_profile": "deep-assessment"}),
         }
 
     def assert_refused_without_sends(self, key):

@@ -36,7 +36,7 @@ HARNESS_DIR = Path(__file__).resolve().parent
 # The router modules, in registration order.
 ROUTER_MODULE_NAMES = ("server_routes_admin", "server_routes_ingest", "server_routes_active",
                        "server_routes_engagement", "server_routes_reports",
-                       "server_routes_investigate", "server_routes_data")
+                       "server_routes_investigate", "server_routes_data", "server_routes_ui")
 
 
 def router_modules() -> tuple:
@@ -52,7 +52,10 @@ def _is_loopback(host: str) -> bool:
 _MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 # GET/HEAD routes readable without the token: liveness, pairing, API docs.
 _PUBLIC_READS = frozenset({"/health", "/pairing/check", "/docs", "/docs/oauth2-redirect",
-                           "/redoc", "/openapi.json"})
+                           "/redoc", "/openapi.json",
+                           # The web UI's static page (server_routes_ui.UI_FILES): no data in it;
+                           # every /ui/api read and every write still needs the token.
+                           "/ui", "/ui/app.js", "/ui/app.css"})
 
 # The HTTP status and wording of each Burp-plane refusal code
 # (store.PLANE_REFUSAL_REASONS). 404 is an unknown plan and nothing else; a

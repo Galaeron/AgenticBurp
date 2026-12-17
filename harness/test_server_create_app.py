@@ -106,6 +106,24 @@ ROUTE_TABLE_BEFORE_CREATE_APP = sorted([
 ])
 
 
+# The web UI's routes (harness/server_routes_ui.py), added after create_app().
+WEB_UI_ROUTES = [
+    ('GET', '/ui', 'server_routes_ui', 'ui_index_html'),
+    ('GET', '/ui/app.css', 'server_routes_ui', 'ui_app_css'),
+    ('GET', '/ui/app.js', 'server_routes_ui', 'ui_app_js'),
+    ('GET', '/ui/api/agents', 'server_routes_ui', 'ui_agents'),
+    ('GET', '/ui/api/catalog', 'server_routes_ui', 'ui_catalog'),
+    ('GET', '/ui/api/overview', 'server_routes_ui', 'ui_overview'),
+    ('GET', '/ui/api/runs', 'server_routes_ui', 'ui_runs'),
+    ('GET', '/ui/api/runs/{job_id}', 'server_routes_ui', 'ui_run'),
+    ('GET', '/ui/api/runs/{job_id}/artifacts/{kind}', 'server_routes_ui', 'ui_run_artifact'),
+    ('GET', '/ui/api/runs/{job_id}/events', 'server_routes_ui', 'ui_run_events'),
+    ('GET', '/ui/api/runs/{job_id}/findings', 'server_routes_ui', 'ui_run_findings'),
+    ('GET', '/ui/api/runs/{job_id}/reports', 'server_routes_ui', 'ui_run_reports'),
+    ('POST', '/ui/api/engagement/{host}/investigate', 'server_routes_ui', 'ui_profile_investigate'),
+]
+
+
 def _route_table(app) -> list:
     return sorted((method, r.path, r.endpoint.__module__.split(".")[-1], r.endpoint.__name__)
                   for r in app.routes if isinstance(r, APIRoute) for method in r.methods)
@@ -124,13 +142,13 @@ class CreateAppTests(_TempStore):
     def test_create_app_serves_the_route_table_from_before_the_factory(self):
         from harness import server
         app = server.create_app(publish_token=lambda token: False)
-        self.assertEqual(_route_table(app), ROUTE_TABLE_BEFORE_CREATE_APP)
+        self.assertEqual(_route_table(app), sorted(ROUTE_TABLE_BEFORE_CREATE_APP + WEB_UI_ROUTES))
 
     def test_negative_control_a_missing_router_changes_the_table(self):
         from harness import server
         routers = tuple(m for m in server.router_modules() if not m.__name__.endswith("_data"))
         app = server.create_app(publish_token=lambda token: False, routers=routers)
-        self.assertNotEqual(_route_table(app), ROUTE_TABLE_BEFORE_CREATE_APP)
+        self.assertNotEqual(_route_table(app), sorted(ROUTE_TABLE_BEFORE_CREATE_APP + WEB_UI_ROUTES))
 
     def test_the_burp_extension_paths_are_served(self):
         paths = {path for _, path, _, _ in ROUTE_TABLE_BEFORE_CREATE_APP}

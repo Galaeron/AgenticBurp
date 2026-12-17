@@ -3059,6 +3059,111 @@
         "title": "PrioritizeResultItem",
         "type": "object"
       },
+      "ProfileRunRequest": {
+        "description": "POST /engagement/{host}/investigate's body plus the run's operating profile.",
+        "properties": {
+          "active_discovery": {
+            "default": true,
+            "title": "Active Discovery",
+            "type": "boolean"
+          },
+          "base_url": {
+            "title": "Base Url",
+            "type": "string"
+          },
+          "discovery_max_endpoints": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Discovery Max Endpoints"
+          },
+          "discovery_max_probes": {
+            "default": 6000,
+            "title": "Discovery Max Probes",
+            "type": "integer"
+          },
+          "max_chain_rounds": {
+            "default": 2,
+            "title": "Max Chain Rounds",
+            "type": "integer"
+          },
+          "max_nodes": {
+            "default": 8,
+            "title": "Max Nodes",
+            "type": "integer"
+          },
+          "operating_profile": {
+            "title": "Operating Profile",
+            "type": "string"
+          },
+          "owners": {
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "maxItems": 1000,
+            "title": "Owners",
+            "type": "array"
+          },
+          "protected_paths": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 1000,
+            "title": "Protected Paths",
+            "type": "array"
+          },
+          "resume_job_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resume Job Id"
+          },
+          "roles": {
+            "default": [],
+            "items": {
+              "additionalProperties": true,
+              "type": "object"
+            },
+            "title": "Roles",
+            "type": "array"
+          },
+          "seed_exchanges": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/HttpExchange"
+            },
+            "title": "Seed Exchanges",
+            "type": "array"
+          },
+          "step_budget": {
+            "default": 16,
+            "title": "Step Budget",
+            "type": "integer"
+          },
+          "use_saved_declarations": {
+            "default": false,
+            "title": "Use Saved Declarations",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "base_url",
+          "operating_profile"
+        ],
+        "title": "ProfileRunRequest",
+        "type": "object"
+      },
       "RaceAttemptObservation": {
         "description": "One concurrent replay: status_code -1 = no response; body capped at 16384.",
         "properties": {
@@ -8480,6 +8585,563 @@
           }
         },
         "summary": "Tools Recommend"
+      }
+    },
+    "/ui/api/agents": {
+      "get": {
+        "description": "The agent roster (name, model, specialty) and each agent's last activity.",
+        "operationId": "ui_agents_ui_api_agents_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ui Agents"
+      }
+    },
+    "/ui/api/catalog": {
+      "get": {
+        "description": "Every API route with whether it sends live target traffic or changes state.",
+        "operationId": "ui_catalog_ui_api_catalog_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ui Catalog"
+      }
+    },
+    "/ui/api/engagement/{host}/investigate": {
+      "post": {
+        "description": "Start an investigation job under another operating profile (owner decision\n2026-12-15). The server's master switch is checked first (the shared admission\ndependency), then the profile's own validators.active_enabled.",
+        "operationId": "ui_profile_investigate_ui_api_engagement__host__investigate_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "host",
+            "required": true,
+            "schema": {
+              "title": "Host",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProfileRunRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ui Profile Investigate"
+      }
+    },
+    "/ui/api/overview": {
+      "get": {
+        "description": "Scope, the operating profiles, run limits and the live master switch.",
+        "operationId": "ui_overview_ui_api_overview_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ui Overview"
+      }
+    },
+    "/ui/api/runs": {
+      "get": {
+        "description": "The run manager: every investigation job, running and finished, newest first,\nwith progress and counts; then the past runs known only by their run manifest.",
+        "operationId": "ui_runs_ui_api_runs_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ui Runs"
+      }
+    },
+    "/ui/api/runs/{job_id}": {
+      "get": {
+        "description": "One run, its live progress, and once it is terminal its result.",
+        "operationId": "ui_run_ui_api_runs__job_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ui Run"
+      }
+    },
+    "/ui/api/runs/{job_id}/artifacts/{kind}": {
+      "get": {
+        "description": "One file the run wrote in runs.output_dir (manifest, handoff or change log),\nredacted. `run_id` picks an attempt of a resumed run; default: the run itself.",
+        "operationId": "ui_run_artifact_ui_api_runs__job_id__artifacts__kind__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "title": "Kind",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "run_id",
+            "required": false,
+            "schema": {
+              "default": "",
+              "maxLength": 64,
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ui Run Artifact"
+      }
+    },
+    "/ui/api/runs/{job_id}/events": {
+      "get": {
+        "description": "The run's event log since `since` (this process; redacted).",
+        "operationId": "ui_run_events_ui_api_runs__job_id__events_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "since",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Since",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 500,
+              "maximum": 2000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ui Run Events"
+      }
+    },
+    "/ui/api/runs/{job_id}/findings": {
+      "get": {
+        "description": "The findings stored for this run's attempts so far (also while it runs), each\nwith the lifecycle_state and proof_status the store gives it, and their counts.",
+        "operationId": "ui_run_findings_ui_api_runs__job_id__findings_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ui Run Findings"
+      }
+    },
+    "/ui/api/runs/{job_id}/reports": {
+      "get": {
+        "description": "The report outputs for this run and the existing route that serves each one.",
+        "operationId": "ui_run_reports_ui_api_runs__job_id__reports_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "title": "Job Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ui Run Reports"
       }
     },
     "/validation-results": {

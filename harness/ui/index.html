@@ -1,0 +1,33 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AgenticVibe harness</title>
+<link rel="stylesheet" href="/ui/app.css">
+<script src="/ui/app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <div class="brand">AgenticVibe harness</div>
+  <nav id="tabs" class="tabs" aria-label="Sections">
+    <button type="button" data-tab="runs" class="tab">Run manager</button>
+    <button type="button" data-tab="start" class="tab">New run</button>
+    <button type="button" data-tab="agents" class="tab">Agents</button>
+    <button type="button" data-tab="settings" class="tab">Settings</button>
+    <button type="button" data-tab="tools" class="tab">Tools</button>
+    <button type="button" data-tab="connection" class="tab">Connection</button>
+  </nav>
+  <div id="status" class="status" role="status" aria-live="polite"></div>
+</header>
+<main>
+  <section id="view-runs" class="view" hidden></section>
+  <section id="view-start" class="view" hidden></section>
+  <section id="view-agents" class="view" hidden></section>
+  <section id="view-settings" class="view" hidden></section>
+  <section id="view-tools" class="view" hidden></section>
+  <section id="view-connection" class="view" hidden></section>
+</main>
+<noscript>This page needs JavaScript.</noscript>
+</body>
+</html>
