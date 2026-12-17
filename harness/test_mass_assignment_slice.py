@@ -41,7 +41,7 @@ from harness.testing_fixtures.mass_assignment import (
     MassAssignmentFixture, PROTECTED_FIELDS, WRITABLE_FIELDS,
 )
 from harness.validators.sequence_validator import SequenceValidator
-from harness.testing_fixtures.fake_run import enclosed_case
+from harness.testing_fixtures.fake_run import enclosed_case, use_policy
 
 # Refactor item 4: an active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['127.0.0.1', 'localhost'])
@@ -73,10 +73,7 @@ class MassAssignmentSliceTest(_RunCase, EvidenceCase):
         # production: the gate fails closed on an empty active scope (commit
         # 3c622c3), so without this the send to 127.0.0.1 is refused with
         # SafetyGateBlocked before the SequenceValidator can exercise the fixture.
-        self.addCleanup(safety_gate.reset_default_gate)
-        safety_gate.reset_default_gate()
-        safety_gate.get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
-                                      "allowed_hosts": [HOST]})
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
 
     def _fixture(self, mode):
         fx = MassAssignmentFixture(mode)

@@ -25,7 +25,7 @@ from harness import scope_lock
 from harness.safety_gate import (SafetyGate, SafetyGateConfig, ActionRiskTier,
                                  GatedAsyncClient, SafetyGateBlocked, gate_scope)
 from harness.validators.registry import ValidatorRegistry
-from harness.testing_fixtures.fake_run import enclosed_case
+from harness.testing_fixtures.fake_run import enclosed_case, use_policy
 
 # Refactor item 4: an active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['127.0.0.1'])
@@ -143,8 +143,8 @@ class TestActiveValidatorAudit(_RunCase, unittest.TestCase):
         failures = []
         with mock.patch.object(httpx.AsyncClient, "send", raise_send), \
              mock.patch.object(httpx.AsyncClient, "request", raise_send), \
-             mock.patch.object(socket, "create_connection", raise_send), \
-             gate_scope(gate):
+             mock.patch.object(socket, "create_connection", raise_send):
+            use_policy(self, gate=gate)   # one gate: the registry's, as the run's
             for name, validator in active:
                 fc = sorted(validator.finding_classes)[0] if validator.finding_classes else "sqli"
                 finding = Finding(vulnerability_class=fc, confidence=0.9, summary="s",

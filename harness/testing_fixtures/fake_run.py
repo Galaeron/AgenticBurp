@@ -10,10 +10,12 @@ it a run, built here:
     run = bind_run(self, validator, handler=fn)     # fake transport: fn(httpx.Request) -> httpx.Response
 
 The run is a real `RunContext.create(allowed_hosts=...)`, so scope, the run's gate,
-the request budget and evidence capture apply exactly as in an engagement. Its
-gate admits active and mutating sends inside the hosts by default (a validator's
-own GatedAsyncClient gate still restricts on top of it, as before); pass `gate=`
-or `gate_config=` to state another policy.
+the request budget and evidence capture apply exactly as in an engagement. One
+gate per run, as in production: the run's gate is the test's safety policy. A
+test states it with `use_policy(self, {...})` (every run of the test, the
+enclosing one included, gets a gate built from it with that run's scope) or per
+run with `gate=` / `gate_config=`; a test that states none gets PERMISSIVE_GATE
+(active and mutating sends inside the hosts).
 
 The test's existing send doubles keep working: the run transport sends with
 `httpx.AsyncClient.request`, so `patch("httpx.AsyncClient.request", ...)` and a
@@ -31,6 +33,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from harness.run_context import RunContext
+from harness.safety_gate import SafetyGate, SafetyGateConfig, gate_scope
 
 PERMISSIVE_GATE = {"active_enabled": True, "allow_mutating_replay": True}
 
@@ -69,10 +72,51 @@ def fake_transport(test, handler: Callable[[httpx.Request], httpx.Response]) -> 
     test.addCleanup(patcher.stop)
 
 
+def gate_for(run: RunContext, gate_config: dict) -> SafetyGate:
+    """A gate from `gate_config` with `run`'s scope folded in, as RunContext.create
+    builds a run's own gate."""
+    return SafetyGate(SafetyGateConfig.from_dict({
+        **gate_config, "allowed_hosts": sorted(run.scope.allowed_hosts),
+        "target_policy": run.target_policy}))
+
+
+def _runs_of(test) -> list[RunContext]:
+    runs: list[RunContext] = test.__dict__.setdefault("_fake_runs", [])
+    enclosed = getattr(test, "enclosed_run", None)
+    return ([enclosed] if enclosed is not None and enclosed not in runs else []) + runs
+
+
+def use_policy(test, gate_config: dict | None = None, *, gate: SafetyGate | None = None
+               ) -> SafetyGate:
+    """State `test`'s safety policy (a gate config, or one `gate`): every run of the
+    test -- the enclosing one (enclosed_case) and those run_for/bind_run made or will
+    make without their own `gate`/`gate_config` -- gets a gate built from it with
+    that run's scope. The enclosing run's gate (else the policy's own) is also the
+    process-wide fallback gate for the test, for code with no run of its own.
+    Returns that gate."""
+    if (gate_config is None) == (gate is None):
+        raise TypeError("use_policy takes a gate_config or a gate")
+    test._run_policy = {"gate": gate} if gate is not None else {"gate_config": dict(gate_config)}
+    for run in _runs_of(test):
+        run.gate = gate if gate is not None else gate_for(run, gate_config)
+    enclosed = getattr(test, "enclosed_run", None)
+    fallback = enclosed.gate if enclosed is not None else (
+        gate if gate is not None else SafetyGate(SafetyGateConfig.from_dict(dict(gate_config))))
+    scope = gate_scope(fallback)
+    scope.__enter__()
+    test.addCleanup(scope.__exit__, None, None, None)
+    return fallback
+
+
 def run_for(test, allowed_hosts: Iterable[str] = ("127.0.0.1",), *, handler=None,
             **kwargs) -> RunContext:
-    """make_run(), closed when `test` ends; `handler` installs a fake transport."""
+    """make_run(), closed when `test` ends; `handler` installs a fake transport.
+    With neither `gate` nor `gate_config`, the run takes the test's policy
+    (use_policy) if it stated one."""
+    if kwargs.get("gate") is None and kwargs.get("gate_config") is None:
+        kwargs.update(getattr(test, "_run_policy", None) or {})
     run = make_run(allowed_hosts, **kwargs)
+    test.__dict__.setdefault("_fake_runs", []).append(run)
     test.addCleanup(_close, run)
     if handler is not None:
         fake_transport(test, handler)
@@ -132,8 +176,9 @@ def register_identities(run: RunContext, url: str) -> None:
 def enclosed_case(allowed_hosts: Iterable[str] = ("127.0.0.1", "localhost"), **kwargs):
     """A TestCase mixin: every test runs with a fresh run enclosing it, as an
     engagement encloses its legs (current_run_context), so an unbound leg the test
-    builds sends through that run. Only the run is made current, not its gate:
-    get_default_gate() answers as the test configured it. `allowed_hosts`/kwargs as
+    builds sends through that run. Only the run is made current, not published:
+    the test states its policy with use_policy(self, ...), which sets this run's
+    gate (and makes it get_default_gate()'s answer). `allowed_hosts`/kwargs as
     make_run(); a class sets `enclosed_hosts = None` to run with no run at all.
 
         _RunCase = enclosed_case(["t.test"])

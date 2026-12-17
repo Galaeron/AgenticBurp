@@ -20,7 +20,7 @@ from harness import global_throttle, safety_gate
 from harness.models import Finding, HttpExchange
 from harness.orchestrator_helpers import _has_client_trust_shape
 from harness.validators.client_trust_validator import ClientTrustValidator, has_trust_shape, trust_fields
-from harness.testing_fixtures.fake_run import enclosed_case
+from harness.testing_fixtures.fake_run import enclosed_case, use_policy
 
 # Refactor item 4: an active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['127.0.0.1'])
@@ -135,12 +135,9 @@ class _Fixture(_RunCase, unittest.TestCase):
         srv.modes, srv.received = set(), []
         threading.Thread(target=srv.serve_forever, daemon=True).start()
         self.origin = f"http://127.0.0.1:{srv.server_port}"
-        safety_gate.reset_default_gate()
-        safety_gate.get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
-                                      "allowed_hosts": ["127.0.0.1"]})
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
 
     def tearDown(self):
-        safety_gate.reset_default_gate()
         self.server.shutdown()
         self.server.server_close()
 

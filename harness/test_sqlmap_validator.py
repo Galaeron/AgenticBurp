@@ -8,7 +8,6 @@ from unittest.mock import AsyncMock, patch
 import httpx
 
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import get_default_gate, reset_default_gate
 from harness.run_context import ExecutionOutcome, RunContext, ScopePolicy
 from harness.test_run_context import _Fixture
 from harness.validators.sqlmap import (
@@ -24,7 +23,7 @@ from harness.validators.sqlmap import (
     _inferred_content_type_for_body,
     _looks_like_auth_request,
 )
-from harness.testing_fixtures.fake_run import enclosed_case
+from harness.testing_fixtures.fake_run import enclosed_case, use_policy
 
 # Refactor item 4: an active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['x.test', 'localhost', '127.0.0.1', 'lab.test'])
@@ -417,14 +416,7 @@ class SqlmapValidatorFallsBackWhenBinaryMissingTests(_RunCase, unittest.Isolated
     rather than just returning the old bare error."""
 
     def setUp(self):
-        reset_default_gate()
-        # Seed the fixture host so the boolean-probe fallback clears the fail-closed
-        # gate (3c622c3) instead of being refused out-of-scope before it runs.
-        get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
-                          "allowed_hosts": ["localhost"]})
-
-    def tearDown(self):
-        reset_default_gate()
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
 
     async def test_missing_binary_falls_back_to_boolean_probe(self):
         v = SqlmapValidator(binary="definitely-not-a-real-sqlmap-binary-xyz")
@@ -520,14 +512,7 @@ class SqlmapAuthLoginTuningTests(_RunCase, unittest.IsolatedAsyncioTestCase):
     directly) when sqlmap still misses."""
 
     def setUp(self):
-        reset_default_gate()
-        # Seed the fixture host so the boolean-probe fallback clears the fail-closed
-        # gate (3c622c3) instead of being refused out-of-scope before it runs.
-        get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
-                          "allowed_hosts": ["localhost"]})
-
-    def tearDown(self):
-        reset_default_gate()
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
 
     async def test_ignore_code_includes_auth_rejection_codes_for_login(self):
         v = SqlmapValidator(binary="sqlmap")
@@ -627,12 +612,7 @@ class SqlmapLoginDiscriminationTests(_RunCase, unittest.IsolatedAsyncioTestCase)
     _ACCOUNTS = [("admin@x.test", "admin123"), ("bob@bob.com", "bobbob"), ("", "")]
 
     def setUp(self):
-        reset_default_gate()
-        get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
-                          "allowed_hosts": ["localhost"]})
-
-    def tearDown(self):
-        reset_default_gate()
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
 
     async def _validate(self, login, exchange=None):
         self.addCleanup(login.db.close)   # the fixture's in-memory table
@@ -787,11 +767,7 @@ class SqlmapNonzeroExitTests(_RunCase, unittest.IsolatedAsyncioTestCase):
     URL = "http://localhost/api/products?id=1"
 
     def setUp(self):
-        reset_default_gate()
-        get_default_gate({"active_enabled": True, "allowed_hosts": ["localhost"]})
-
-    def tearDown(self):
-        reset_default_gate()
+        use_policy(self, {"active_enabled": True})
 
     async def _run(self, proc):
         same = httpx.Response(200, content=b"same", request=httpx.Request("GET", self.URL))

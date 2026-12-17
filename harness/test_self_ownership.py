@@ -19,7 +19,7 @@ from harness.principals import AuthzDecision, OwnershipFact, Principal
 from harness.self_ownership import SelfOwnership, enabled
 from harness.validators.cross_identity_validator import CrossIdentityValidator
 from harness.validators.idor_read_validator import IdorReadValidator
-from harness.testing_fixtures.fake_run import enclosed_case, register_identities
+from harness.testing_fixtures.fake_run import enclosed_case, register_identities, use_policy
 
 # Refactor item 4: an active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['t.test'])
@@ -250,11 +250,7 @@ class IdorReadConsumesSelfOwnershipTests(_RunCase, unittest.TestCase):
     """bob's capture reads his basket 7; the neighbour 6 is alice's (self-observed)."""
 
     def setUp(self):
-        safety_gate.reset_default_gate()
-        safety_gate.get_default_gate({"active_enabled": True, "allowed_hosts": ["t.test"]})
-
-    def tearDown(self):
-        safety_gate.reset_default_gate()
+        use_policy(self, {"active_enabled": True})
 
     def _run(self, ledger, *, anon_served=False):
         bodies = {"6": "basket of alice: apple juice x2 " + "a" * 40,
