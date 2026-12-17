@@ -437,9 +437,8 @@ class SequenceValidator(Validator):
                     f"restore_succeeded={str(restore_ok).lower()}")
         try:
             from harness import run_handoff
-            from harness.run_context import current_run_context
             ids = [i for i in [artifact_id_of(wrote)] if i]
-            run_handoff.mark_restore(current_run_context(), ids, ok=restore_ok,
+            run_handoff.mark_restore(self.run_context, ids, ok=restore_ok,
                                      detail=f"sequence restore {'verified' if restore_ok else 'NOT verified'} "
                                             f"on {path}")
         except Exception:  # boundary: handoff bookkeeping; never decides a result

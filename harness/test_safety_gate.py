@@ -623,19 +623,19 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
 
         self.assertIn("authorize_burst", race,
                        "race_condition_validator.py uses exchange.method but doesn't call authorize_burst")
-        self.assertIn("get_default_gate", race)
+        self.assertIn("self.run_context.gate", race)
 
         rate = (here / "validators" / "rate_limit_validator.py").read_text()
         self.assertIn("authorize_burst", rate,
                        "rate_limit_validator.py replays the captured method but doesn't call authorize_burst")
-        self.assertIn("get_default_gate", rate)
+        self.assertIn("self.run_context.gate", rate)
 
         toctou = (here / "validators" / "toctou_validator.py").read_text()
         self.assertIn("authorize_burst", toctou,
                        "toctou_validator.py fires a burst but doesn't call authorize_burst")
-        self.assertIn("get_default_gate", toctou)
+        self.assertIn("self.run_context.gate", toctou)
 
-        self.assertIn("get_default_gate", sqlmap_src,
+        self.assertIn("self.run_context.gate", sqlmap_src,
                        "sqlmap.py uses exchange.method for --method but doesn't call the safety gate")
         self.assertIn(".authorize(", sqlmap_src)
 
@@ -668,8 +668,11 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             src = (here / "validators" / name).read_text()
             self.assertIn("GatedAsyncClient", src,
                           f"{name} replays exchange.method but doesn't route through GatedAsyncClient")
-            # A swapped leg's client carries its run's gate.
-            self.assertRegex(src, r"GatedAsyncClient\(self\.run_context\.gate|get_default_gate", name)
+            # Each leg sends under its run: a client carrying the run's gate, or the
+            # run's own executor.
+            self.assertRegex(src, r"GatedAsyncClient\(self\.run_context\.gate|"
+                                  r"run_context=self\.run_context|"
+                                  r"self\.run_context\.executor\(\)\.execute\(", name)
 
     def test_sqlmap_command_never_contains_destructive_flags(self):
         import pathlib
