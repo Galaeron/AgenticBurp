@@ -1,9 +1,9 @@
 """Findings repository of the harness state store.
 
-Finding identity (W-9 fingerprint), persistence, reads, suppressions and
+Finding identity (fingerprint), persistence, reads, suppressions and
 issue merges.
 
-Part of the ARC-9 split of harness.store. Import these names from harness.store, the facade,
+Part of the split of harness.store. Import these names from harness.store, the facade,
 not from this module. A function here reads every store-level name through the facade at
 call time (`_store.<name>`), so a patch or assignment on harness.store (`store._DB_PATH = ...`,
 `patch.object(store, "_connect")`) reaches it. The facade owns the mutable state; this
@@ -89,7 +89,7 @@ def persist_findings(exchange: HttpExchange, agent_name: str, findings: list[Fin
     # identity. The default-pile fingerprint is unchanged (dedupe/suppression).
     captured_principal = _store.captured_principal_id(exchange)
     now = time.time()
-    # AR-3 (LOOP half): exact provenance. Prefer the capture driver's own id
+    # Exact provenance. Prefer the capture driver's own id
     # (trusted transport field, not agent JSON); fall back to a stable content
     # hash of the exchange -- the same hash orchestrator_detect.py already uses
     # at :460/:944, so two exchanges with identical method+url but different
@@ -160,7 +160,7 @@ def bind_confirmation_proof(exchange: HttpExchange, finding: Finding, agent_name
     unconfirmed). This marks confirmed only the UNCONFIRMED rows on the same
     host, method and route (`_normalize_endpoint`: query values dropped, names
     kept, the endpoint the fingerprint keys on) whose class is the proof's own
-    class (categories.finding_class, the reading the R11-1 class gate uses)
+    class (categories.finding_class, the reading the confirmation class gate uses)
     and whose recorded parameter is the proven one, or is unnamed. A row of any
     other class or another parameter is never touched. When no row matches and
     none is already confirmed, the proven finding is persisted as its own row.
@@ -191,7 +191,7 @@ def bind_confirmation_proof(exchange: HttpExchange, finding: Finding, agent_name
     from harness.categories import finding_class
 
     def _check(cls: str) -> str:
-        # The class reading the R11-1 gate uses, so a proof binds the rows
+        # The class reading the confirmation class gate uses, so a proof binds the rows
         # the gate would let it confirm ("potential_idor" beside "idor"). The
         # fingerprint keeps legacy_canonicalize; this only picks rows to bind.
         return finding_class(cls)
@@ -271,8 +271,7 @@ def bind_confirmation_proof(exchange: HttpExchange, finding: Finding, agent_name
 
 
 def finding_observations(fingerprints: list[str] | None = None) -> dict[str, list[str]]:
-    """fingerprint -> the list of exchange_ids that produced it (AR-3 LOOP
-    half), read from the finding_observations link table -- NOT from
+    """fingerprint -> the list of exchange_ids that produced it, read from the finding_observations link table -- NOT from
     findings.exchange_id, which only keeps the first-seen exchange for a
     finding that dedup collapsed (see persist_findings). This is how a
     caller (e.g. testing/blind-target-2/run_blind_eval.py's build_scorecard)
@@ -418,7 +417,7 @@ def all_host_findings(url: str, include_suppressed: bool = False, *, engagement_
     finally:
         conn.close()
     # method + the finding's case coordinates (parameter_location/parameter_name/
-    # principal_id, from its linked proof) are surfaced for T06 issue grouping and
+    # principal_id, from its linked proof) are surfaced for issue grouping and
     # export -- additive keys; existing consumers read by name and are unaffected.
     from harness import confirmation_gate, security
     results = [
@@ -448,7 +447,7 @@ def all_host_findings(url: str, include_suppressed: bool = False, *, engagement_
          # every finding to "candidate" regardless of what was persisted.
          "oracle_verified": bool(oracle_verified), "verification_state": vstate or "candidate",
          "oracle_capsule_id": capsule_id or "",
-         # AR-3 (LOOP half): exact finding->exchange/run provenance. Additive
+         # Exact finding->exchange/run provenance. Additive
          # keys; '' for legacy rows persisted before this column existed.
          "exchange_id": exchange_id or "", "run_id": run_id or "", "engagement_id": engagement_id,
          # The linked proof's mechanism, workflow state and persisted policy

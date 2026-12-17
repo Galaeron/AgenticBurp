@@ -23,10 +23,10 @@ end the transaction) -- use _run_script.
   (dropped by hand or by a test) re-runs the idempotent migrations, recording
   nothing, so the store heals as it did before versioning.
 
-PRAGMA user_version stays the finding-fingerprint algorithm version (W-9 re-key
-in migration 1), as before.
+PRAGMA user_version stays the finding-fingerprint algorithm version (re-keyed
+in migration 1).
 
-Part of the ARC-9 split of harness.store: import these names from harness.store.
+Part of the split of harness.store: import these names from harness.store.
 """
 from __future__ import annotations
 import json
@@ -64,7 +64,7 @@ def _run_script(conn: sqlite3.Connection, script: str) -> None:
 
 def _m1_baseline(conn: sqlite3.Connection) -> None:
     """Every table, column and marker of the last pre-versioning build (the steps
-    _initialise_connection ran on each setup until item 17), minus SC-12's
+    _initialise_connection used to run on each setup), minus the
     work_items (migration 3). Each step is guarded, so it is safe on a database
     from any earlier build and on an empty one."""
     _store._run_script(conn, _store._SCHEMA)
@@ -87,7 +87,7 @@ def _m1_baseline(conn: sqlite3.Connection) -> None:
     _store._run_script(conn, _store._OBSERVATION_SCHEMA)
     conn.execute("CREATE TABLE IF NOT EXISTS state_metadata (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
     conn.execute("INSERT OR IGNORE INTO state_metadata VALUES ('principal-hmac-v1', ?)", (secrets.token_hex(32),))
-    # I02-C schema marker. PRAGMA user_version is reserved for the fingerprint
+    # Schema marker. PRAGMA user_version is reserved for the fingerprint
     # re-key below; bumping it here would make a future re-key skip.
     conn.execute("INSERT OR IGNORE INTO state_metadata VALUES ('observation-schema', '1')")
     conn.execute("INSERT OR IGNORE INTO state_metadata VALUES ('proof-identity-schema', ?)",
@@ -181,7 +181,7 @@ def _m1_baseline(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE findings ADD COLUMN verification_state TEXT NOT NULL DEFAULT 'candidate'")
     if "oracle_capsule_id" not in cols:
         conn.execute("ALTER TABLE findings ADD COLUMN oracle_capsule_id TEXT NOT NULL DEFAULT ''")
-    # AR-3 (LOOP half): exact finding->exchange provenance, additive. `exchange_id`
+    # Exact finding->exchange provenance, additive. `exchange_id`
     # is the capture-driver-supplied HttpExchange.capture_id (or, when absent, a
     # stable content hash -- see persist_findings) and `run_id` the run that
     # produced the finding (from telemetry's ambient current-run binding). Neither
@@ -304,7 +304,7 @@ def _m1_baseline(conn: sqlite3.Connection) -> None:
     if "engagement_id" not in knowledge_cols:
         conn.execute("ALTER TABLE knowledge_notes ADD COLUMN engagement_id TEXT NOT NULL DEFAULT ''")
 
-    # AR-3 (LOOP half): finding -> exchange provenance link table. One row per
+    # Finding -> exchange provenance link table. One row per
     # (finding, exchange) OBSERVATION -- so a finding that is deduped by the
     # findings table's (fingerprint, case_id) unique index (INSERT OR IGNORE)
     # still records every distinct exchange that produced it, not just the
@@ -361,8 +361,8 @@ def _m2_engagement_parts(conn: sqlite3.Connection) -> None:
 
 
 def _m3_drop_work_items(conn: sqlite3.Connection) -> None:
-    """SC-12's work_items queue: harness.work_queue, its only caller, was deleted
-    (refactor D2) and nothing reads the table (Python, Java or tests)."""
+    """The work_items queue: harness.work_queue, its only caller, is gone
+    and nothing reads the table (Python, Java or tests)."""
     conn.execute("DROP INDEX IF EXISTS idx_work_items_lease")
     conn.execute("DROP TABLE IF EXISTS work_items")
 

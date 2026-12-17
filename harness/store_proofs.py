@@ -2,7 +2,7 @@
 
 Structured proof records and the content-addressed evidence blob store.
 
-Part of the ARC-9 split of harness.store. Import these names from harness.store, the facade,
+Part of the split of harness.store. Import these names from harness.store, the facade,
 not from this module. A function here reads every store-level name through the facade at
 call time (`_store.<name>`), so a patch or assignment on harness.store (`store._DB_PATH = ...`,
 `patch.object(store, "_connect")`) reaches it. The facade owns the mutable state; this
@@ -16,7 +16,7 @@ import json
 
 
 def persist_proof_record(proof) -> tuple[bool, str]:
-    """Persist one structured proof attempt (Astra T01), append-only.
+    """Persist one structured proof attempt, append-only.
 
     Rejects a proof whose case ref is inconsistent -- a forged/unknown case whose
     case_id does not match its own identity-bearing fields. Uses INSERT OR IGNORE
@@ -105,7 +105,7 @@ def best_proof_for_case(case_id: str) -> dict | None:
 
 
 # ---------------------------------------------------------------------------
-# FR-2 (F03): content-addressed evidence blob store. Callers MUST redact a
+# Content-addressed evidence blob store. Callers MUST redact a
 # blob's bytes (harness.security.redact_secrets_in_url / redact_headers /
 # redact_secrets_in_body) BEFORE calling put_evidence_blob -- this store has
 # no redaction logic of its own and persists exactly what it is given.
@@ -209,7 +209,7 @@ def get_evidence_blob(h: str, *, conn: "sqlite3.Connection | None" = None) -> by
     presence check that resolvability depends on.
 
     `conn`: optional already-open connection to run this lookup on, instead
-    of opening (and closing) a fresh one just for this one hash (RA-4: lets
+    of opening (and closing) a fresh one just for this one hash (lets
     a batched report reuse ONE connection across every blob hash it needs to
     resolve, rather than one fresh connection per hash). Omitted (the
     default, and what every existing caller gets) preserves the exact prior
@@ -233,13 +233,13 @@ def get_evidence_blob(h: str, *, conn: "sqlite3.Connection | None" = None) -> by
 
 def evidence_blob_resolves(h: str, *, conn: "sqlite3.Connection | None" = None) -> bool:
     """True iff a blob is present for hash `h` AND its bytes still hash to
-    `h`. This is the storage-backed check FR-2's resolvability depends on --
+    `h`. This is the storage-backed check ledger resolvability depends on --
     a present-but-corrupted row (or one that was deleted) resolves False,
     same as a hash that was never stored at all.
 
     `conn`: optional shared connection, forwarded to get_evidence_blob (see
-    its docstring) -- RA-4 batched-report perf. Omitted (the default)
-    preserves the exact prior one-connection-per-call behavior."""
+    its docstring) -- for batched reports. Omitted (the default),
+    each call opens its own connection."""
     data = _store.get_evidence_blob(h, conn=conn)
     if data is None:
         return False

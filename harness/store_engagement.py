@@ -1,9 +1,9 @@
 """Engagement-state repository of the harness state store.
 
 Engagement snapshots, knowledge notes, chain markers, the coverage ledger,
-identities, sessions, ownership facts and I16 declarations.
+identities, sessions, ownership facts and saved target declarations.
 
-Part of the ARC-9 split of harness.store. Import these names from harness.store, the facade,
+Part of the split of harness.store. Import these names from harness.store, the facade,
 not from this module. A function here reads every store-level name through the facade at
 call time (`_store.<name>`), so a patch or assignment on harness.store (`store._DB_PATH = ...`,
 `patch.object(store, "_connect")`) reaches it. The facade owns the mutable state; this
@@ -488,7 +488,7 @@ def sessions_for_host(host: str) -> list[dict]:
         conn.close()
 
 
-# --- T02: object-ownership facts + identity principal metadata --------------
+# --- object-ownership facts + identity principal metadata --------------
 
 def save_ownership_fact(fact) -> None:
     """Persist an observed OwnershipFact. `fact` is a principals.OwnershipFact.
@@ -537,7 +537,7 @@ def ownership_facts_all() -> list[dict]:
 
 def set_identity_principal_meta(identity_id: str, *, tenant: str | None = None,
                                 permissions=None, trust: int = 1) -> None:
-    """Attach T02 principal metadata (tenant / declared permissions / trust) to an
+    """Attach principal metadata (tenant / declared permissions / trust) to an
     existing identity row -- additive, reusing the identities table. Permissions and
     tenant are operator-supplied facts, never inferred from role rank or URL."""
     conn = _store._connect()
@@ -564,7 +564,7 @@ def get_identity_principal_meta(identity_id: str) -> dict | None:
 def save_engagement_declarations(host: str, port: int, *, protected_paths: list[str],
                                  owners: list[dict]) -> None:
     """Replace the saved declarations for one target. Callers validate the
-    entries first (server.py does, against the RV-S/RV-T grammars); empty lists
+    entries first (server.py does, against the declaration grammars); empty lists
     for both delete the row, so "save nothing" leaves nothing to opt in to."""
     host = (host or "").lower()
     if not host or not isinstance(port, int) or not 0 < port < 65536:
