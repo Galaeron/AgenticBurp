@@ -1,7 +1,7 @@
 """Build hook: the wheel ships the runtime `harness` package, never its tests.
 
 All metadata lives in pyproject.toml. This file only swaps in a `build_py` that drops
-test modules and test-only helpers (refactor item 15): the 485 `harness/test_*.py`
+test modules and test-only helpers: the 485 `harness/test_*.py`
 modules stay next to the code they test, but an installed copy must not carry them.
 `harness/testing_fixtures/` is excluded at the package level in pyproject.toml.
 
@@ -12,7 +12,7 @@ without setuptools; setuptools is imported only when a build runs it as __main__
 # Test-only helpers that live in `harness/` but production code never imports.
 TEST_ONLY_MODULES = frozenset({
     "suite",               # the test-suite runner (python -m harness.suite)
-    "chain_stage_patch",   # patch helper for engagement-stage tests (ARC-9)
+    "chain_stage_patch",   # patch helper for engagement-stage tests
     "transport_inventory",  # call-site inventory read only by guard tests
 })
 

@@ -1,5 +1,5 @@
 """
-Caller-level + negative-control tests for testing/eval_adapter.py (PR-5, BP-2).
+Caller-level + negative-control tests for testing/eval_adapter.py.
 
 Discovered both via `python -m unittest discover -s testing -p test_*.py`
 (harness.suite's smoke/full tiers) and directly via
@@ -587,7 +587,7 @@ class RescoreSavedRunTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# R41: a rescore carries the SOURCE run's completion status; it never promotes
+# A rescore carries the SOURCE run's completion status; it never promotes
 # an incomplete capture to complete. Synthetic saved runs only.
 # ---------------------------------------------------------------------------
 
@@ -611,7 +611,7 @@ def _source_provenance(**over):
 
 
 class RescorePreservesCompletionTests(unittest.TestCase):
-    """R41. `rescore_saved_run` used to pass complete=True unconditionally."""
+    """`rescore_saved_run` used to pass complete=True unconditionally."""
 
     def _rescore(self, provenance):
         manifest = _manifest([_record("ex-0", expected=("idor",))])
@@ -650,7 +650,7 @@ class RescorePreservesCompletionTests(unittest.TestCase):
 
 
 # ---------------------------------------------------------------------------
-# R43: one case record per case identity, every proof attempt retained. The
+# One case record per case identity, every proof attempt retained. The
 # adapter used to emit one (identical) case record per proof attempt, which the
 # evidence auditor then rejected as an ambiguous duplicate case id.
 # ---------------------------------------------------------------------------

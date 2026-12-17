@@ -61,7 +61,7 @@ def _armed_registry(writes=True):
     return reg
 
 
-# B1-T2: with mutating replay on, an object WRITE (PUT/PATCH; DELETE only with a
+# With mutating replay on, an object WRITE (PUT/PATCH; DELETE only with a
 # declared recreation contract) arms the write-authorization leg too. A POST is
 # never armed: it creates rather than modifies a named object.
 _WRITE_LEG = {"GET", "PUT", "PATCH"}

@@ -1,4 +1,4 @@
-"""RB-8 (INV-1 fix): offline regression coverage for
+"""Offline regression coverage for
 testing/blind-target-2/run_blind_eval.py.
 
 INV-1 (verified problem): the blind-eval driver ran the real orchestrator
@@ -420,7 +420,7 @@ class IssueLevelControlsCleanTests(unittest.TestCase):
         self.runner = _load_runner_module()
 
     def test_same_dependency_advisory_across_two_control_urls_collapses_to_one_issue(self):
-        # (item 10, renamed/re-documented) NOT a "duplicate findings on one
+        # NOT a "duplicate findings on one
         # control" case -- this proves the fingerprint MERGES the same
         # host-wide dependency/banner advisory when it is independently
         # observed on two DIFFERENT control urls (harness.issues groups
@@ -440,7 +440,7 @@ class IssueLevelControlsCleanTests(unittest.TestCase):
         # Raw metric counts every dirty url separately.
         self.assertEqual(len(sc["dirty_controls"]), 2, sc["dirty_controls"])
         self.assertFalse(sc["controls_clean"])
-        # Item 12: a host-wide dependency/banner finding never dirties a
+        # A host-wide dependency/banner finding never dirties a
         # specific control -- both controls stay clean at the issue level,
         # and the merged advisory shows up in host_level_issues_on_controls.
         self.assertTrue(sc["controls_clean_issue_level"], sc["per_control_drivers"])
@@ -452,7 +452,7 @@ class IssueLevelControlsCleanTests(unittest.TestCase):
                                [_CLEAN_CONTROL_URL, _DIRTY_CONTROL_URL])
 
     def test_delete_control_sharing_url_with_get_vuln_stays_clean_when_only_vuln_has_finding(self):
-        # (item 2, rewritten) GET vuln vs DELETE control on the SAME url --
+        # GET vuln vs DELETE control on the SAME url --
         # not GET/GET, which would bake the old url-only bug into the test.
         # The DELETE control IS counted in the fair denominator (its
         # (method, url) pair differs from the vuln's), and stays CLEAN
@@ -480,7 +480,7 @@ class IssueLevelControlsCleanTests(unittest.TestCase):
         self.assertEqual(sc["per_control_drivers"], [])
 
     def test_delete_control_with_own_finding_on_shared_url_is_caught_not_hidden(self):
-        # (item 3, NEW -- hidden-FP regression guard) GET vuln exchange PLUS
+        # (hidden-FP regression guard) GET vuln exchange PLUS
         # a DELETE control that has its OWN surfaced finding on the SAME
         # url. The old url-only logic treated the shared url as "ambiguous"
         # and excluded it from the denominator entirely, silently hiding a
@@ -525,7 +525,7 @@ class IssueLevelControlsCleanTests(unittest.TestCase):
                     "host_level_issues_on_controls", "n_controls_issue_level",
                     "n_controls_clean_issue_level", "n_controls_excluded_ambiguous"):
             self.assertIn(key, sc)
-        self.assertNotIn("dirty_controls_issue_level", sc)  # item 9: duplicate key removed
+        self.assertNotIn("dirty_controls_issue_level", sc)
         self.assertIsInstance(sc["per_control_drivers"], list)
         self.assertIsInstance(sc["host_level_issues_on_controls"], list)
         self.assertTrue(sc["controls_clean"])
@@ -551,7 +551,7 @@ class IssueLevelControlsCleanTests(unittest.TestCase):
         self.assertIn("idor", [vc.lower() for vc in sc["per_control_drivers"][0]["vulnerability_classes"]][0])
 
     def test_host_wide_finding_on_control_excluded_endpoint_scoped_finding_still_dirties(self):
-        # (item 12, NEW) A host-wide dependency/banner finding on a control
+        # A host-wide dependency/banner finding on a control
         # url must NOT mark that control dirty -- it goes into
         # host_level_issues_on_controls instead -- while an endpoint-scoped
         # finding on a (different) control url DOES dirty it, in the same run.
@@ -659,7 +659,7 @@ class IssueLevelControlsCleanTests(unittest.TestCase):
         self.assertEqual(sc["per_control_drivers"][0]["url"], _DIRTY_CONTROL_URL)
 
     def test_inconclusive_exchange_sharing_pair_with_control_does_not_exclude_it(self):
-        # (item 4, NEW) An 'inconclusive'-labeled exchange sharing the SAME
+        # An 'inconclusive'-labeled exchange sharing the SAME
         # (method, url) as a control must NOT remove that control from the
         # fair denominator -- only the fixed _VULN_LABELS allow-set does.
         exchanges = [

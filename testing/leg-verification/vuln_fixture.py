@@ -631,7 +631,7 @@ def make_app(file_base: str | None = None) -> Flask:
         # price, so a tampered value is never reflected back.
         return Response(f"<html><body>Cart total: ${_fmt(133700)}</body></html>", mimetype="text/html")
 
-    # --- Cross-site browser PoC for CSRF confirmation (LB-5) -------------------
+    # --- Cross-site browser PoC for CSRF confirmation -------------------
     #     Each variant pairs a state-changing, cookie-authenticated POST with a
     #     GET-only readback of the SAME state, so the leg's "independent GET-only
     #     verification" is a real differential, not a trust-the-POST's-own-

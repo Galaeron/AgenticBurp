@@ -16,7 +16,7 @@ Layout:
   * ``AblationHarnessAgreementTests`` -- builds a synthetic
     ``ablation_harness.VariantResult`` and asserts ``aggregate()``'s
     precision/recall/tp/fp/fn output agrees with BOTH pinned hand-computed
-    numbers AND a direct call into ``eval_metrics`` (item 2). If
+    numbers AND a direct call into ``eval_metrics``. If
     ``ablation_harness`` ever grows a divergent private copy of this
     arithmetic again, its output will stop matching the hand-computed
     numbers pinned here and this test fails.

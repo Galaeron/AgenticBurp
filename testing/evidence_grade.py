@@ -1,7 +1,7 @@
 """
-evidence_grade.py -- evidence-supported grading tier adapter (PR-4, BP-1b).
+evidence_grade.py -- evidence-supported grading tier adapter.
 
-Populates ``strict_score.py``'s (PR-3) ``evidence_supported`` metric family
+Populates ``strict_score.py``'s ``evidence_supported`` metric family
 from REAL evidence grading, by adapting
 ``evaluation_integrity/evidence_audit.py``'s ``audit_findings`` (the
 confirmation-claim auditor) into ``strict_score``'s ``EvidenceGradeHook``

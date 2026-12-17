@@ -1,4 +1,4 @@
-"""R17 - scoring contract and evaluation eligibility (synthetic only).
+"""Scoring contract and evaluation eligibility (synthetic only).
 
 Black-box contract tests for ``testing.web_objective_benchmark.score`` and its
 efficacy-orchestrator caller.  Everything here is a benign in-memory manifest or

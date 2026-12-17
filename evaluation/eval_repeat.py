@@ -1,6 +1,6 @@
-"""Repeated / blind evaluation program (W-23).
+"""Repeated / blind evaluation program.
 
-Extends W-8's single scored run into a REPEATED one: run the same seeded eval
+Extends testing/score.py's single scored run into a REPEATED one: run the same seeded eval
 N (>=5) times, report mean +/- variance per metric so a headline number is never
 trusted on a single run's luck (full-pipeline recall has swung 8/13 -> 7/13 on
 variance alone), and gate on a recall AND precision floor. Variance is
@@ -8,7 +8,7 @@ QUANTIFIED (stdev/min/max), so it is explained rather than observed anecdotally,
 and a run whose spread is too wide to trust the mean is flagged.
 
 This is the harness; the runs themselves need the GPU corpus, and the scored CI
-tier (W-8) is its enforcement point. The per-run scorer is injectable, so the
+tier is its enforcement point. The per-run scorer is injectable, so the
 aggregation + floor logic is tested without a live model; a real program plugs
 testing/score.py in, once per seed.
 """
@@ -40,7 +40,7 @@ class EvalReport:
     precision_floor: float | None = None
 
     def _agg(self, select) -> dict:
-        # P1-3: mean/pstdev arithmetic lives once in testing.eval_metrics.summarize;
+        # mean/pstdev arithmetic lives once in testing.eval_metrics.summarize;
         # this driver keeps its own 4dp rounding, min/max, empty-run convention and
         # high-variance flag (on the ROUNDED stdev) so its output stays byte-identical.
         from testing import eval_metrics
@@ -92,7 +92,7 @@ class EvalReport:
 
     def fully_labeled(self) -> bool:
         """True only when every run in this report carries a non-empty
-        corpus_id. A report is REJECTED as a partial-label report (R08) if
+        corpus_id. A report is REJECTED as a partial-label report if
         even one run is unlabeled -- an unlabeled run is not evidence it
         matches anything, so it must never be silently dropped from the
         comparison instead of disqualifying it."""
@@ -102,7 +102,7 @@ class EvalReport:
         """Compare this report's summary against another's (e.g. two model
         variants, or before/after a change), honestly labelling whether the
         delta is comparable under checked (corpus-matched) conditions -- NOT
-        a claim of causal model attribution (P1.7/R08). `attributable_to_model_only`
+        a claim of causal model attribution. `attributable_to_model_only`
         is True only when BOTH reports are `fully_labeled()` (every run
         carries a non-empty corpus_id -- a report with even one unlabeled
         run is rejected outright, never partially credited) AND their

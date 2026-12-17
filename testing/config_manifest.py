@@ -1,4 +1,4 @@
-"""Regenerable safety-defaults manifest for harness/config.yaml (NC-3, R14 residual).
+"""Regenerable safety-defaults manifest for harness/config.yaml (R14 residual).
 
 PR-6 reconciled SAVED benchmark runs against config.yaml (run-vs-config drift). This
 module guards a different axis: the shipped config's own safety/profile defaults. It

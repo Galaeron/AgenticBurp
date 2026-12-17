@@ -1,4 +1,4 @@
-"""Tests for testing/corpus_sanitize.py (PR-13). Offline, deterministic.
+"""Tests for testing/corpus_sanitize.py. Offline, deterministic.
 
 Synthetic tests (always run) prove the sanitizer removes ground-truth annotations
 while preserving realistic disclosed source, plus the mandatory byte-identical

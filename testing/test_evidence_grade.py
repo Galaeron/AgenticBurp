@@ -1,5 +1,5 @@
 """
-Caller-level tests for testing/evidence_grade.py (PR-4, BP-1b).
+Caller-level tests for testing/evidence_grade.py.
 
 Discovered both via `python -m unittest discover -s testing -p test_*.py`
 (harness.suite's smoke/full tiers) and directly via
@@ -139,7 +139,7 @@ class GradeFindingsTests(unittest.TestCase):
         graded = grade_findings(findings, proofs, [_case()], [_artifact("a1"), _artifact(" a1 ")])
         self.assertEqual(graded["f1"]["tier"], "captured")
 
-    def test_same_exchange_as_both_sides_reaches_the_score_as_captured_not_differential(self):  # R40, caller
+    def test_same_exchange_as_both_sides_reaches_the_score_as_captured_not_differential(self):  # caller
         findings = [_finding("f1", "EX1", "sql injection")]
         proofs = [_proof(baseline_artifact_id="a1", attack_artifact_id="a1")]
         _hook, report = build_evidence_grade_hook(findings, proofs, [_case()], [_artifact("a1")])
@@ -289,7 +289,7 @@ class NegativeControlTests(unittest.TestCase):
 
     def test_no_hook_sentinel_still_reaches_strict_score_unchanged(self):
         # build_evidence_grade_hook's None branch must compose transparently
-        # with strict_score's own pre-existing (PR-3) no-hook behaviour.
+        # with strict_score's own pre-existing no-hook behaviour.
         manifest = _manifest([_record("EX1", expected=["sqli"])])
         hook, tier_report = build_evidence_grade_hook([], [], [], [])
         self.assertIsNone(hook)

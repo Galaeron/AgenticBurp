@@ -1,4 +1,4 @@
-"""DOC-5: the open view of the improvement backlog.
+"""The open view of the improvement backlog.
 
 `docs/IMPROVEMENT_BACKLOG_ARCHIVE.md` holds the full text of every backlog item, open or
 closed, as the single file `IMPROVEMENT_BACKLOG.md` held it before the split (about 470,000

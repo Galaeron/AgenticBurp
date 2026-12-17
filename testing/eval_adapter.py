@@ -1,5 +1,5 @@
 """
-eval_adapter.py -- shared eval artifact adapter (PR-5, BP-2).
+eval_adapter.py -- shared eval artifact adapter.
 
 `testing/blind-target-2/run_blind_eval.py` and `testing/test-target/
 run_ablation_live.py` are two independent drivers that each hand-roll their
@@ -29,7 +29,7 @@ REUSE (not reimplemented here):
   * `testing.strict_score` / `testing.evidence_grade`      -- all scoring.
   * `testing.labels.manifest.Manifest`                     -- ground truth.
   * `harness.store.finding_observations` / `all_host_findings` -- exact
-    per-exchange attribution (AR-3) and the store's own raw findings.
+    per-exchange attribution and the store's own raw findings.
   * `harness.confirmation_gate.should_quarantine_as_lead` /
     `is_low_confidence_generic_guess` / `is_uncorroborated_catchall_guess` --
     the SAME three predicates `harness.report_generator.generate_markdown_report`
@@ -121,7 +121,7 @@ def _slim(f: dict) -> dict:
 
 
 def _dedupe_cases(cases: list[dict]) -> list[dict]:
-    """One case record per case identity (R43), preserving first-seen order.
+    """One case record per case identity, preserving first-seen order.
 
     `build_eval_artifact` gathers `cases` from the proof rows, and every proof
     row embeds its own copy of its case -- so a case with a retest history
@@ -468,7 +468,7 @@ def _finalize_artifact(
 # ---------------------------------------------------------------------------
 
 def _source_complete(saved: dict) -> bool:
-    """Completion status of the SOURCE run, exactly as it recorded it (R41).
+    """Completion status of the SOURCE run, exactly as it recorded it.
 
     A rescore recomputes numbers; it cannot make an interrupted capture
     complete, so it carries this forward. Anything the source does not state
@@ -509,7 +509,7 @@ def rescore_saved_run(
 
     Marked `historical`/rescored in the return value's `kind` and
     `provenance` -- never presented as a fresh run. `provenance.complete` is
-    the source run's own completion status (R41), never promoted. Invokes no model, no
+    the source run's own completion status, never promoted. Invokes no model, no
     target, no network -- and, unlike `build_eval_artifact`, no
     `harness.store` either: everything comes out of `saved` and `manifest`.
     """

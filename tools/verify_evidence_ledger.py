@@ -1,4 +1,4 @@
-"""ARC-13: verify that the durable evidence ledger has not been edited.
+"""Verify that the durable evidence ledger has not been edited.
 
     python tools/verify_evidence_ledger.py                      # the live store
     python tools/verify_evidence_ledger.py --db path/to/harness_state.db
