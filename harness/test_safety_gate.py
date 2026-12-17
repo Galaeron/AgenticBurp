@@ -10,17 +10,17 @@ class TestSafetyGateConfigFromDict(unittest.TestCase):
     """R01: config validation parsed a typed view but `from_dict` re-read the
     ORIGINAL untyped dict with Python's naive bool(value) -- where bool("false")
     is True, since any nonempty string is truthy. A quoted `active_enabled:
-    "false"` in config.local.yaml was therefore interpreted as enabled."""
+    "false"` in config.local.yaml was therefore interpreted as enabled. The
+    policy is now read from the strictly typed `validators` section: only a real
+    boolean is a safety flag, any string is refused."""
 
-    def test_quoted_false_string_is_not_interpreted_as_enabled(self):
-        cfg = SafetyGateConfig.from_dict({"active_enabled": "false", "allow_mutating_replay": "false"})
-        self.assertFalse(cfg.active_enabled)
-        self.assertFalse(cfg.allow_mutating_replay)
-
-    def test_quoted_true_string_is_interpreted_as_enabled(self):
-        cfg = SafetyGateConfig.from_dict({"active_enabled": "true", "allow_mutating_replay": "true"})
-        self.assertTrue(cfg.active_enabled)
-        self.assertTrue(cfg.allow_mutating_replay)
+    def test_quoted_flag_strings_are_refused_not_read_as_enabled(self):
+        from harness.config_model import ConfigError
+        self.assertTrue(bool("false"))  # negative control: the old naive read
+        for value in ("false", "true", "no", "yes", "0", "1", "disabled"):
+            for flag in ("active_enabled", "allow_mutating_replay"):
+                with self.subTest(flag=flag, value=value), self.assertRaises(ConfigError):
+                    SafetyGateConfig.from_dict({flag: value})
 
     def test_real_booleans_pass_through_unchanged(self):
         cfg = SafetyGateConfig.from_dict({"active_enabled": True, "allow_mutating_replay": False})
@@ -31,23 +31,46 @@ class TestSafetyGateConfigFromDict(unittest.TestCase):
         cfg = SafetyGateConfig.from_dict({})
         self.assertFalse(cfg.active_enabled)
         self.assertFalse(cfg.allow_mutating_replay)
+        self.assertEqual((cfg.max_burst_size, cfg.max_mutating_requests_per_finding), (1, 1))
 
     def test_ambiguous_string_value_raises_instead_of_guessing(self):
         with self.assertRaises(ValueError):
             SafetyGateConfig.from_dict({"active_enabled": "disabled"})
 
-    def test_numeric_and_extended_vocabulary_strings_are_coerced(self):
-        # yes/no/on/off/1/0 are the same vocabulary an operator plausibly
-        # writes by hand and that pydantic's own lax bool validation accepts.
-        self.assertFalse(SafetyGateConfig.from_dict({"active_enabled": "no"}).active_enabled)
-        self.assertTrue(SafetyGateConfig.from_dict({"active_enabled": "yes"}).active_enabled)
-        self.assertFalse(SafetyGateConfig.from_dict({"active_enabled": "0"}).active_enabled)
-        self.assertTrue(SafetyGateConfig.from_dict({"active_enabled": "1"}).active_enabled)
+    def test_misspelt_or_wrong_typed_policy_keys_raise(self):
+        from harness.config_model import ConfigError
+        self.assertEqual({"max_burst_sise": 5}.get("max_burst_size", 1), 1)  # negative control
+        for cfg in ({"max_burst_sise": 5}, {"max_burst_size": "5"},
+                    {"mutating_ceiling_by_check": {"second_order_plant": "2"}},
+                    {"active_enabeld": True}):
+            with self.subTest(cfg=cfg), self.assertRaises(ConfigError):
+                SafetyGateConfig.from_dict(cfg)
 
-    def test_numeric_thresholds_still_come_from_raw_dict(self):
-        cfg = SafetyGateConfig.from_dict({"max_burst_size": 5, "max_mutating_requests_per_finding": 3})
+    def test_numeric_thresholds_come_from_the_section(self):
+        cfg = SafetyGateConfig.from_dict({"max_burst_size": 5, "max_mutating_requests_per_finding": 3,
+                                          "allowed_hosts": ["x.example"]})
         self.assertEqual(cfg.max_burst_size, 5)
         self.assertEqual(cfg.max_mutating_requests_per_finding, 3)
+        self.assertEqual(cfg.allowed_hosts, frozenset({"x.example"}))
+
+    def test_live_policy_with_active_off_and_mutating_on_is_a_policy_not_an_error(self):
+        # A run's gate takes the registry's live active_enabled: an operator who
+        # turns active testing off keeps allow_mutating_replay on. The config FILE
+        # refuses that combination; the gate policy is built and refuses sends.
+        from harness.config_model import ConfigError, build_config
+        with self.assertRaises(ConfigError):
+            build_config({"validators": {"active_enabled": False, "allow_mutating_replay": True}})
+        cfg = SafetyGateConfig.from_dict({"active_enabled": False, "allow_mutating_replay": True,
+                                          "allowed_hosts": ["x.example"]})
+        self.assertFalse(SafetyGate(cfg).authorize(validator_name="v", method="POST",
+                                                   url="https://x.example/a", finding_id="f").allowed)
+
+    def test_typed_section_gives_the_same_policy(self):
+        from harness.config_model import build_config
+        typed = build_config({"validators": {"active_enabled": True, "max_burst_size": 2}}).typed
+        self.assertEqual(SafetyGateConfig.from_settings(typed.validators, allowed_hosts=["x.example"]),
+                         SafetyGateConfig.from_dict({"active_enabled": True, "max_burst_size": 2,
+                                                     "allowed_hosts": ["x.example"]}))
 
 
 class TestSafetyGateClassification(unittest.TestCase):

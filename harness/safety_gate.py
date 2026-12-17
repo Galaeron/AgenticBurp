@@ -113,6 +113,10 @@ class AuthorizationDecision:
     allowed_burst_size: int = 1
 
 
+# Gate-config keys that are the run's scope, not `validators:` settings.
+_RUN_SCOPE_KEYS = frozenset({"allowed_hosts", "target_policy"})
+
+
 @dataclass
 class SafetyGateConfig:
     """
@@ -137,23 +141,37 @@ class SafetyGateConfig:
 
     @classmethod
     def from_dict(cls, cfg: dict) -> "SafetyGateConfig":
-        # R01: active_enabled/allow_mutating_replay are safety-critical -- route
-        # them through config_schema's strict bool coercion, not Python's naive
-        # bool(value) (bool("false") is True). See parse_validators_flags's
-        # docstring for the exact defect this closes.
-        from harness.config_schema import parse_validators_flags
+        """A gate policy from a `validators:` section dict plus the run's scope:
+        `allowed_hosts` and `target_policy` are taken out, the rest is the
+        section (see from_settings), type-checked without the config file's
+        cross-field rules (a live gate may have active_enabled off and
+        allow_mutating_replay on)."""
+        from harness import config_model
+        section = {k: v for k, v in (cfg or {}).items() if k not in _RUN_SCOPE_KEYS}
+        return cls.from_settings(config_model.section_types_only("validators", section),
+                                 allowed_hosts=(cfg or {}).get("allowed_hosts"),
+                                 target_policy=(cfg or {}).get("target_policy"))
+
+    @classmethod
+    def from_settings(cls, validators, *, allowed_hosts=None,
+                      target_policy: TargetRequestPolicy | None = None) -> "SafetyGateConfig":
+        """A gate policy from the typed `validators` section (config.yaml's
+        values for what a dict leaves out). The section is parsed strictly, so the
+        safety-critical flags are real booleans: a quoted "false" for
+        active_enabled or allow_mutating_replay raises ConfigError instead of
+        reading as enabled, and so does a misspelt or wrong-typed key."""
         from harness.scope_lock import configured_entries
-        flags = parse_validators_flags(cfg)
+        per_finding = validators.max_mutating_requests_per_finding
         return cls(
-            active_enabled=flags["active_enabled"],
-            allow_mutating_replay=flags["allow_mutating_replay"],
-            max_burst_size=int(cfg.get("max_burst_size", 1)),
-            max_mutating_requests_per_finding=int(cfg.get("max_mutating_requests_per_finding", 1)),
+            active_enabled=validators.active_enabled,
+            allow_mutating_replay=validators.allow_mutating_replay,
+            max_burst_size=validators.max_burst_size,
+            max_mutating_requests_per_finding=1 if per_finding is None else per_finding,
             mutating_ceiling_by_check={
                 **DEFAULT_MUTATING_CEILING_BY_CHECK,
-                **{str(k): int(v) for k, v in (cfg.get("mutating_ceiling_by_check") or {}).items()}},
-            allowed_hosts=configured_entries(cfg.get("allowed_hosts")),
-            target_policy=cfg.get('target_policy') or TargetRequestPolicy(),
+                **{str(k): v for k, v in (validators.mutating_ceiling_by_check or {}).items()}},
+            allowed_hosts=configured_entries(allowed_hosts),
+            target_policy=target_policy or TargetRequestPolicy(),
         )
 
 

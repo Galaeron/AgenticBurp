@@ -495,6 +495,26 @@ def section_from(name: str, value: Any) -> Settings:
     raise ConfigError([f"{name} must be a mapping, got {type(value).__name__}"])
 
 
+def section_types_only(name: str, value: Any) -> Settings:
+    """section_from without config_schema's cross-field rules: `value` (a dict or
+    None) merged over config.yaml's `name` section and parsed strictly for
+    unknown keys and types only. For a policy assembled at run time rather than
+    read from a config file -- a run's safety gate, whose live active_enabled may
+    be off while allow_mutating_replay stays on (the gate then refuses mutating
+    sends; validate_config refuses that combination in a config file)."""
+    if isinstance(value, BaseModel):
+        return value
+    if value is not None and not isinstance(value, dict):
+        raise ConfigError([f"{name} must be a mapping, got {type(value).__name__}"])
+    merged = shipped_config()
+    deep_merge(merged, {name: copy.deepcopy(value or {})})
+    try:
+        typed = config_model().model_validate(_without_deprecated(merged))
+    except ValidationError as e:
+        raise ConfigError(_problems(e)) from None
+    return getattr(typed, name)
+
+
 def attach_settings(host: Any, config: dict | None = None) -> Any:
     """Give `host` -- an object built without its __init__ (`object.__new__`, a
     test's stub host for an orchestrator mixin) -- the config attributes the
