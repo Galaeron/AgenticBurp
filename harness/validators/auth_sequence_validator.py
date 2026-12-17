@@ -53,7 +53,7 @@ import httpx
 from harness import global_throttle
 from harness.control_outcome import CONTROL_HELD
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
 from .base import Validator, ValidationResult
 from .readiness import Ready, Refusal
@@ -288,7 +288,7 @@ class AuthSequenceValidator(Validator):
         if checks == ["expiry"]:
             # Decode only: no send, so no mutating-replay permission is needed.
             return self._check_token_expiry(exchange)
-        if not get_default_gate().config.allow_mutating_replay:
+        if not self.run_context.gate.config.allow_mutating_replay:
             return self._skip("auth-mechanism probes send POSTs; need validators.allow_mutating_replay")
         if not checks:
             return self._skip(
@@ -331,7 +331,7 @@ class AuthSequenceValidator(Validator):
         every pre-login cookie is the negative."""
         fc = "session_fixation"
         method = (exchange.method or "POST").upper()
-        async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context,
+        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
                                     timeout=self.timeout,
                                     follow_redirects=False, verify=False) as client:
             # 1. establish a pre-auth session by hitting the origin root.
@@ -453,7 +453,7 @@ class AuthSequenceValidator(Validator):
             if url in seen:
                 continue
             seen.add(url)
-            async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context,
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
                                     timeout=self.timeout,
                                         follow_redirects=False, verify=False) as fixed_client:
                 try:
@@ -466,7 +466,7 @@ class AuthSequenceValidator(Validator):
             # E3: a timeout or an HTTP 500 is not the anonymous request being
             # denied. Only a completed, interpretable denial shows the page needs
             # the session.
-            async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context,
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
                                     timeout=self.timeout,
                                         follow_redirects=False, verify=False) as anon:
                 try:
@@ -565,7 +565,7 @@ class AuthSequenceValidator(Validator):
                         f"username+password login. Re-run on the captured login request.")
 
         # 1. Fresh throwaway login (_headers never forwards the captured Cookie).
-        async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context,
+        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
                                     timeout=self.timeout,
                                     follow_redirects=False, verify=False) as client:
             body = await self._refresh_login_body(client, exchange)
@@ -614,7 +614,7 @@ class AuthSequenceValidator(Validator):
         lo_headers = dict(headers, Cookie=cookie)
         if lo_body is not None:
             lo_headers["Content-Type"] = "application/x-www-form-urlencoded"
-        async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context,
+        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
                                     timeout=self.timeout,
                                     follow_redirects=False, verify=False) as lo_client:
             logout = await self._send(lo_client, lo_method, lo_url, lo_headers, lo_body)
@@ -631,7 +631,7 @@ class AuthSequenceValidator(Validator):
                         f"shown to have run.")
 
         # 5. (c) Replay the authenticated request with the same pre-logout cookie(s).
-        async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context,
+        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
                                     timeout=self.timeout,
                                     follow_redirects=False, verify=False) as replay_client:
             after = await self._send(replay_client, "GET", page, dict(headers, Cookie=cookie), None)
@@ -677,7 +677,7 @@ class AuthSequenceValidator(Validator):
                 if sends >= _MAX_TOKEN_READS:
                     return None, failed
                 sends += 1
-                async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context,
+                async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
                                     timeout=self.timeout,
                                             follow_redirects=False, verify=False) as client:
                     try:
@@ -688,7 +688,7 @@ class AuthSequenceValidator(Validator):
                     break  # no such read here; another carrier would not change that
                 if not _shows_account(got, identifiers):
                     continue
-                async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context,
+                async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
                                     timeout=self.timeout,
                                             follow_redirects=False, verify=False) as anon:
                     try:
@@ -761,7 +761,7 @@ class AuthSequenceValidator(Validator):
         lo_headers = _carry(headers, carrier, token)
         if lo_body is not None:
             lo_headers["Content-Type"] = "application/x-www-form-urlencoded"
-        async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context,
+        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
                                     timeout=self.timeout,
                                     follow_redirects=False, verify=False) as lo_client:
             logout = await self._send(lo_client, lo_method, lo_url, lo_headers, lo_body)
@@ -771,7 +771,7 @@ class AuthSequenceValidator(Validator):
             return done("inconclusive",
                         f"Logout invalidation not tested: {lo_method} {lo_path} ({lo_where}) answered "
                         f"HTTP {logout.status_code}, so the logout itself did not complete.")
-        async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context,
+        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
                                     timeout=self.timeout,
                                     follow_redirects=False, verify=False) as replay_client:
             after = await self._send(replay_client, "GET", page, _carry(headers, carrier, token), None)
@@ -821,7 +821,7 @@ class AuthSequenceValidator(Validator):
         p = urlsplit(exchange.url)
         origin = f"{p.scheme}://{p.netloc}"
 
-        async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context,
+        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
                                     timeout=self.timeout,
                                     follow_redirects=False, verify=False) as client:
             # Step 1: submit username + password. A CSRF-bound login needs a token
@@ -871,7 +871,7 @@ class AuthSequenceValidator(Validator):
                 # Control: the same resource with NO session must be denied, else it is
                 # simply public (not a bypass).
                 anon_answer, denial = "", ""
-                async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context,
+                async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
                                     timeout=self.timeout,
                                             follow_redirects=False, verify=False) as anon:
                     try:
@@ -980,7 +980,7 @@ class AuthSequenceValidator(Validator):
             if ek and ek != ukey:
                 probe[ek] = f"qaprobe{nonce}@example.com"
         method = (exchange.method or "POST").upper()
-        async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context,
+        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
                                     timeout=self.timeout,
                                     follow_redirects=False, verify=False) as client:
             resp = await self._send(client, method, exchange.url,
@@ -1049,7 +1049,7 @@ class AuthSequenceValidator(Validator):
                 f[pkey] = wrong_pw
             return await self._send(client, method, exchange.url, headers, _encode(f, kind))
 
-        async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context,
+        async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
                                     timeout=self.timeout,
                                     follow_redirects=False, verify=False) as client:
             r_valid = await _probe(client, valid_user)
@@ -1083,7 +1083,7 @@ class AuthSequenceValidator(Validator):
                           else f"nouser_{secrets.token_hex(4)}")
             control = None
             try:
-                async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context,
+                async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context,
                                     timeout=self.timeout,
                                             follow_redirects=False, verify=False) as client:
                     control = await _probe(client, other_user)

@@ -77,12 +77,16 @@ class ValidatorRegistry:
                 validator.ownership = ledger
         self._auto_xid = None
 
-    def set_active_enabled(self, enabled: bool, *, source: str = "settings") -> None:
+    def set_active_enabled(self, enabled: bool, *, source: str = "settings",
+                           run_context=None) -> None:
         """Runtime toggle for the active-validator gate (validators.active_enabled).
         In-memory only; never written back to config. Does NOT persist across a
         server restart -- deliberately, like the identities it authorizes. ARC-11:
         the change is logged (safety_gate.record_active_enabled) so the manifest of
-        a run that was live at the time records it."""
+        a run that was live at the time records it. The mutating-replay warning
+        reads `run_context`'s gate when a run is armed through this call, else
+        the gate seeded from this registry's config (the /settings toggle has no
+        run: the next run's gate is built from that same config)."""
         self.active_enabled = bool(enabled)
         record_active_enabled(self.active_enabled, source=source)
         # Second-switch visibility: active_enabled ALONE does not exercise the
@@ -94,7 +98,8 @@ class ValidatorRegistry:
         # flows and the command-injection/SSTI/XXE/deserialization OOB sends were
         # all blocked at the gate. Warn up front, when the gate is armed, rather
         # than leaving the operator to infer it from per-send BLOCKED logs.
-        if enabled and not get_default_gate().config.allow_mutating_replay:
+        gate = run_context.gate if run_context is not None else get_default_gate()
+        if enabled and not gate.config.allow_mutating_replay:
             log.warning(
                 "active mode armed (validators.active_enabled=on) but "
                 "validators.allow_mutating_replay is OFF -- every validator whose "

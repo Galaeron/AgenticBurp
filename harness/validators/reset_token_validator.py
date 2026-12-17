@@ -30,7 +30,7 @@ import httpx
 
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
 from .base import Validator, ValidationResult
 
@@ -196,7 +196,7 @@ class ResetTokenValidator(Validator):
         # evidence the tokens are random. A refusal stops sampling.
         refused, errors, answered = "", [], 0
         try:
-            async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 for i in range(1, self.samples + 1):
                     await global_throttle.acquire(self.run_context)

@@ -619,7 +619,7 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
 
         self.assertIn("GatedAsyncClient", api_sec,
                        "api_security_validator.py uses exchange.method but doesn't import GatedAsyncClient")
-        self.assertIn("get_default_gate", api_sec)
+        self.assertIn("self.run_context.gate, self.get_name()", api_sec)
 
         self.assertIn("authorize_burst", race,
                        "race_condition_validator.py uses exchange.method but doesn't call authorize_burst")
@@ -668,7 +668,8 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             src = (here / "validators" / name).read_text()
             self.assertIn("GatedAsyncClient", src,
                           f"{name} replays exchange.method but doesn't route through GatedAsyncClient")
-            self.assertIn("get_default_gate", src)
+            # Item 4: a swapped leg's client carries its run's gate.
+            self.assertRegex(src, r"GatedAsyncClient\(self\.run_context\.gate|get_default_gate", name)
 
     def test_sqlmap_command_never_contains_destructive_flags(self):
         import pathlib

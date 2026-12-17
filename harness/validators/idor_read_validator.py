@@ -54,7 +54,7 @@ import httpx
 from harness import access_control_gate, global_throttle
 from harness.missing_auth_probe import _AUTH_HEADERS
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .base import Validator, ValidationResult
 from .send_failures import SendFailures
 
@@ -318,7 +318,7 @@ class IdorReadValidator(Validator):
             failures.attempted += 1
         try:
             await global_throttle.acquire(self.run_context)
-            async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 resp = await client.request("GET", url, headers=headers or None)
             location = (getattr(resp, "headers", None) or {}).get("location", "") or ""

@@ -262,14 +262,12 @@ class ChallengeEchoValidator(Validator):
 
     async def _active(self, exchange, submissions, where) -> ValidationResult:
         from harness.run_context import TypedRequest
-        from harness.safety_gate import get_default_gate
         from .auth_sequence_validator import _encode
         from .transport import bind_session
         run = self.run_context
         if run is None:
             return self._result("skipped", "the active challenge check needs a run context")
-        gate = getattr(run, "gate", None) or get_default_gate()
-        if not gate.config.allow_mutating_replay:
+        if not run.gate.config.allow_mutating_replay:
             return self._result("skipped", "the active challenge check submits writes; needs "
                                            "validators.allow_mutating_replay")
         executor = run.executor()

@@ -38,7 +38,7 @@ import httpx
 import harness.collaborator as _collab
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
 from .base import Validator, ValidationResult
 from .injection_targets import replay_headers
@@ -188,7 +188,7 @@ class DeserializationOobValidator(Validator):
             return self._skip(f"host {host!r} out of scope")
         # Executing code on the target is strictly stronger than a read, so require
         # the mutating opt-in regardless of the HTTP method carrying the cookie.
-        if not get_default_gate().config.allow_mutating_replay:
+        if not self.run_context.gate.config.allow_mutating_replay:
             return self._skip("deserialization RCE beacon requires validators.allow_mutating_replay")
         sinks = self._sink_candidates(exchange)
         if not sinks:
@@ -210,7 +210,7 @@ class DeserializationOobValidator(Validator):
                 sends += 1
                 try:
                     await global_throttle.acquire(self.run_context)
-                    async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
+                    async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                                 follow_redirects=False, verify=False) as client:
                         await client.request(method, url, headers=headers or None,
                                              content=body or None)

@@ -53,7 +53,7 @@ from urllib.parse import urljoin, urlparse, parse_qs, urlunparse
 
 from .factory import build_validator as _build_validator
 from .base import Validator, ValidationResult
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 
 if TYPE_CHECKING:
     from harness.models import Finding, HttpExchange
@@ -948,7 +948,7 @@ class ApiSecurityValidator(Validator):
         unread = ""  # L4: an accepted write's read-back that got no response
         try:
             async with GatedAsyncClient(
-                get_default_gate(), self.get_name(), run_context=self.run_context,
+                self.run_context.gate, self.get_name(), run_context=self.run_context,
                 timeout=self.timeout, follow_redirects=False, max_redirects=self.max_redirects,
             ) as client:
                 from harness import global_throttle
@@ -1105,7 +1105,7 @@ class ApiSecurityValidator(Validator):
             # I05: the gated client, like the mass-assignment probe, so inside an
             # entered run this probe spends that run (budget, scope, cancellation, TLS).
             async with GatedAsyncClient(
-                get_default_gate(), self.get_name(), run_context=self.run_context,
+                self.run_context.gate, self.get_name(), run_context=self.run_context,
                 timeout=self.timeout, follow_redirects=False, max_redirects=self.max_redirects,
             ) as client:
                 from harness import global_throttle
