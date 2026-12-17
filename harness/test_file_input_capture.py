@@ -47,7 +47,7 @@ from harness.role_crawl import RoleSession
 from harness.spa_navigation import UPLOAD_CAPABILITY, crawl_views, view_key
 from harness.testing_fixtures.fake_run import enclosed_case
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['desk.test', 'target.test', '127.0.0.1'])
 
 _HARNESS = Path(__file__).resolve().parent
@@ -435,7 +435,7 @@ class FileUploadValidatorCapturedFieldTest(_RunCase, unittest.TestCase):
             stored[f"/uploads/{fname}"] = marker
             return httpx.Response(200, json={"url": f"/uploads/{fname}"})
 
-        # Refactor item 4: the leg sends through its run, whose transport is
+        # The leg sends through its run, whose transport is
         # `handler` and whose gate is the test's policy (use_policy).
         from harness.testing_fixtures.fake_run import bind_run
         finding = Finding(vulnerability_class="file_upload", severity="medium", confidence=0.7,

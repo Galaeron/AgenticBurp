@@ -3,7 +3,7 @@ lifted out of orchestrator.py (W-15 decomposition).
 
 LEAF MODULE: it imports only external / sibling modules, never the mixin modules or
 the Orchestrator class, so orchestrator_detect/confirm/chain*/report and orchestrator.py
-can import from it with no import cycle. ARC-9: every consumer imports the names it uses
+can import from it with no import cycle. Every consumer imports the names it uses
 explicitly (the old star-import namespace is gone); the capture-review passes now live in
 orchestrator_review.py.
 """
@@ -89,10 +89,6 @@ Respond with ONLY a JSON object of this shape, no prose outside it:
 
 Only use agent names from the provided list.
 """
-
-
-# The adversarial critique pass (and the copy of its prompt this module once
-# held) was removed in refactor batch I2 (item 13).
 
 
 _REDISCOVERY_SYSTEM_PROMPT = """
@@ -184,7 +180,7 @@ def _jwt_identity(node: dict, roles):
     from harness import worklist_investigator
     from harness.engagement import principal_reached
     from harness.coverage_tracker import _principal_of
-    # Each session is matched by its own principal cell (WL-02), so a same-role
+    # Each session is matched by its own principal cell, so a same-role
     # principal that was denied is not chosen because another one reached.
     cells = node.get("access_by_principal") or {}
     reach = node.get("reachable_roles") or []
@@ -255,7 +251,7 @@ def _has_settable_body(exchange: HttpExchange) -> bool:
 
 
 def _read_body_mass_assignment(exchange: HttpExchange) -> bool:
-    """R11-6: a PUT/PATCH of one object with NO captured body (seen only through its
+    """A PUT/PATCH of one object with NO captured body (seen only through its
     route or GET). The sequence leg builds its body from the object's own read, so
     it gets a mass-assignment leg too (a guessed body already passes
     `_has_settable_body` and is routed to the same read-built path)."""
@@ -321,7 +317,7 @@ def _email_change_race_candidate(exchange: HttpExchange) -> bool:
 def _identity_signature(request_headers: dict | None) -> str:
     """A stable fingerprint of the PRINCIPAL a request authenticates as -- its
     Authorization value plus its Cookie header. Part of the confirmation cache key
-    so the same URL/body probed AS DIFFERENT identities does not collide (R03)."""
+    so the same URL/body probed AS DIFFERENT identities does not collide."""
     import hashlib
     hdrs = request_headers or {}
     auth = "".join(f"{(k or '').lower()}={v};" for k, v in hdrs.items()
@@ -332,7 +328,7 @@ def _identity_signature(request_headers: dict | None) -> str:
 def confirmation_cache_key(validator_name: str, exchange: HttpExchange,
                            finding_class: str | None = None,
                            parameter: tuple[str, str] = ("", "")) -> tuple:
-    """The within-run memoisation key for a confirmation leg (R03).
+    """The within-run memoisation key for a confirmation leg.
 
     Includes the IDENTITY (auth headers) and the finding CLASS/subtype, not just
     (validator, method, url, body): different cookies/bearer tokens, and different
@@ -354,7 +350,7 @@ def confirmation_cache_key(validator_name: str, exchange: HttpExchange,
 
 
 async def bounded_gather(coros, limit: int, *, return_exceptions: bool = True):
-    """asyncio.gather with a concurrency CAP (R29): at most `limit` coroutines run
+    """asyncio.gather with a concurrency CAP: at most `limit` coroutines run
     at once. Preserves input order in the results, like gather."""
     sem = asyncio.Semaphore(max(1, int(limit)))
 
@@ -365,7 +361,7 @@ async def bounded_gather(coros, limit: int, *, return_exceptions: bool = True):
 
 
 def second_order_identities(roles) -> tuple[dict, dict | None]:
-    """Pick the (planter, other) identities for a second-order confirmation (R13).
+    """Pick the (planter, other) identities for a second-order confirmation.
 
     The planter is the first AUTHENTICATED role -- the attacker/owner that PLANTS
     the stored value (anonymously planting is not a valid authenticated workflow);
@@ -386,7 +382,7 @@ def second_order_identities(roles) -> tuple[dict, dict | None]:
 
 def coverage_confirmation_finding(res, check, url: str, identity: str) -> dict | None:
     """Map a CONFIRMED coverage-driven ValidationResult to a finding dict for the
-    NORMAL ingestion path (R06). Returns None unless the result is a confirmation.
+    NORMAL ingestion path. Returns None unless the result is a confirmation.
 
     A coverage-driven leg that confirms must reach state/worklist/report/persistence
     like any other confirmed finding -- recording only a matrix cell left a
@@ -691,7 +687,7 @@ def shape_precondition_findings(exchange: HttpExchange) -> list[Finding]:
 
 
 def _r11_detection_shapes(exchange: HttpExchange) -> list[Finding]:
-    """R11-8 (c): the three legs r11 never opened. A challenge-shaped JSON GET
+    """The three legs r11 never opened. A challenge-shaped JSON GET
     (challenge_echo reads the captured pairs; it sends nothing by default), a GET
     lookup naming an account in its query (username enumeration), and a
     reset/recovery-answer write (wrong-answer rate limit). Each leg records a

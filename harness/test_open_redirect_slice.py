@@ -34,7 +34,7 @@ from harness.testing_fixtures.open_redirect import OpenRedirectFixture
 from harness.validators.open_redirect_validator import OpenRedirectValidator
 from harness.testing_fixtures.fake_run import enclosed_case, use_policy
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['127.0.0.1', 'localhost'])
 
 HOST = "127.0.0.1"

@@ -25,7 +25,7 @@ from harness.validators.sqlmap import (
 )
 from harness.testing_fixtures.fake_run import enclosed_case, use_policy
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['x.test', 'localhost', '127.0.0.1', 'lab.test'])
 
 
@@ -195,7 +195,7 @@ class BooleanProbeFallbackTests(_RunCase, unittest.IsolatedAsyncioTestCase):
                 outcome="ok", status=200, body="x" * 10,
                 headers={"Content-Encoding": "gzip", "Content-Length": "23"}),
         ]
-        # BM-2: a differential is repeated in reverse order before it confirms.
+        # A differential is repeated in reverse order before it confirms.
         transport.execute = AsyncMock(side_effect=answers + answers[::-1])
         ctx.executor = lambda: transport
         validator = SqlmapValidator(binary="sqlmap", run_context=ctx)
@@ -491,7 +491,7 @@ class AuthRequestDetectionTests(_RunCase, unittest.TestCase):
             self.assertFalse(_looks_like_auth_request(ex), url)
 
 
-# sqlmap's real negative ending: it exits 1 with this verdict (EFF-1). A nonzero
+# sqlmap's real negative ending: it exits 1 with this verdict. A nonzero
 # exit WITHOUT it is a tool error, which the validator reports as inconclusive.
 _SQLMAP_NEGATIVE = ("[CRITICAL] all tested parameters do not appear to be injectable. "
                     "Try to increase values for '--level'/'--risk' options")
@@ -665,7 +665,7 @@ if __name__ == "__main__":
 
 
 class ContainerEgressRoutingTests(_RunCase, unittest.IsolatedAsyncioTestCase):
-    """PR-11/R02: the containerised sqlmap path routes through tool_runner.run
+    """The containerised sqlmap path routes through tool_runner.run
     (force-clean wrapper) with an enforced per-run egress policy, NOT a bare
     docker_cmd + subprocess.run. Docker is fully mocked -- no real container."""
 
@@ -759,7 +759,7 @@ class SqlmapVerdictEvidenceTests(_RunCase, unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("sqlmap verdict:", result.evidence)
 
 class SqlmapNonzeroExitTests(_RunCase, unittest.IsolatedAsyncioTestCase):
-    """EFF-1: a sqlmap that exits nonzero without its own tested-parameter verdict
+    """A sqlmap that exits nonzero without its own tested-parameter verdict
     (a crash, a bad option, a tool error) compared nothing, so it is inconclusive,
     never a negative. sqlmap's normal negative also exits 1 but carries the verdict;
     it stays not_confirmed, with no held control, so the gate does not refute it."""
