@@ -205,7 +205,7 @@ class PlaneDispatchRouteTests(_PlaneRouteFixture):
         self._check_protocol()
         store.persist_retry_plan(_plan("plane-plan-2"))
 
-        def legacy(submission):  # what /validation-results called before ARC-4
+        def legacy(submission):  # what /validation-results called without the dispatch binding
             return store.persist_validation_submission(submission)
 
         with patch.object(store, "persist_plane_submission", legacy):
@@ -216,7 +216,7 @@ class PlaneDispatchRouteTests(_PlaneRouteFixture):
                                     409, "duplicate_submission")
         self.assertEqual(self._plan_status("plane-plan-2"), "confirmed")  # the overwrite
 
-    # -- ARC-12: one status per refusal reason -------------------------------
+    # -- one status per refusal reason ---------------------------------------
     def _refusals(self):
         """Every refusal code, reached through the routes; each consumes nothing."""
         seen = {}
@@ -241,7 +241,7 @@ class PlaneDispatchRouteTests(_PlaneRouteFixture):
         seen["capability_cannot_confirm"] = (self._submit(
             plan_id="fixation-plan", nonce=self._nonce("fixation-plan"), status="confirmed",
             executor="burp:session_fixation_compare"),)
-        # Item 12 step 3: a moved capability's verdict on /validation-results.
+        # A moved capability's verdict on /validation-results.
         store.persist_retry_plan(_plan("csp-plan", capability="csp_clickjacking_validation"))
         seen["observations_required"] = (self._submit(
             plan_id="csp-plan", nonce=self._nonce("csp-plan"), status="supported",
@@ -311,7 +311,7 @@ class PlaneDispatchRouteTests(_PlaneRouteFixture):
         from fastapi import HTTPException
         server = self.server  # the fixture's own copy of the route module
 
-        def legacy(reason):  # ARC-4's mapping: 400 for a binding, 404 for any other content refusal
+        def legacy(reason):  # the coarse mapping: 400 for a binding, 404 for any other content refusal
             status = {"unknown_plan": 404, "not_dispatched": 409, "dispatch_nonce_mismatch": 409,
                       "duplicate_submission": 409, "plan_terminal": 409,
                       "dispatch_nonce_required": 422, "wrong_execution_plane": 422}.get(
@@ -324,7 +324,7 @@ class PlaneDispatchRouteTests(_PlaneRouteFixture):
             self._check_refusal_statuses(seen)
 
     def test_control_the_shared_model_accepts_any_status(self):
-        # The base model the route took before ARC-4 has no status set: an
+        # The shared base model has no status set: an
         # unknown status reached the store and was persisted as given.
         store.persist_retry_plan(_plan("plane-plan-3"))
         ok, _ = store.persist_validation_submission(ValidationSubmission(**{
@@ -335,7 +335,7 @@ class PlaneDispatchRouteTests(_PlaneRouteFixture):
 
 
 class VerdictAllowlistTests(_PlaneRouteFixture):
-    """Item 12 step 3: /validation-results takes a verdict only from the arms waiting
+    """/validation-results takes a verdict only from the arms waiting
     on an owner decision; a capability Python judges from observations may post there
     only the plumbing statuses (no typed executor -> inconclusive; refused -> error)."""
 

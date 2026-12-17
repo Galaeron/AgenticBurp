@@ -1,7 +1,7 @@
-"""T08 verification: the transport inventory is complete, current, and enforced.
+"""The transport inventory is complete, current, and enforced.
 
 Two guards. The module registry (`TRANSPORT_SITES`) keeps every production module that
-opens an outbound channel named and owned. ARC-7 adds a FUNCTION-level guard: an AST walk
+opens an outbound channel named and owned. A FUNCTION-level guard: an AST walk
 finds every raw httpx client construction by (module, qualified function) and the paired
 tests require it to equal `RAW_CLIENT_ALLOWLIST` exactly, so a new raw client -- in any
 function, aliased or not, or a second one inside an allowed function -- fails here until
@@ -56,8 +56,8 @@ class InventoryEnforcementTests(unittest.TestCase):
     def test_http_sites_actually_use_httpx(self):
         """An HTTP site must actually do HTTP -- catch a module mis-classified as
         HTTP. A site that constructs its OWN client references httpx directly. A
-        fully-routed site (constructs_client=False, e.g. cors_validator after W-1 or
-        orchestrator_chain/iterative_agent after W-16) delegates client construction
+        fully-routed site (constructs_client=False, e.g. cors_validator or
+        orchestrator_chain/iterative_agent) delegates client construction
         to the run-scoped transport, so it must instead reference that transport."""
         root = ti.harness_dir()
         routed_markers = ("run_context", "transport_for", "target_transport",
@@ -121,7 +121,7 @@ class RawClientGuardTests(unittest.TestCase):
     def test_target_clients_are_only_the_listed_legacy_and_gate_sites(self):
         """Egress and llm sites talk to non-target services; infra is the transport
         itself. Everything else that can reach a target is named as gate or
-        legacy_no_run, so the open ARC-7 list is exactly this set."""
+        legacy_no_run, so the open raw-client list is exactly this set."""
         open_items = {s.module for s in ti.RAW_CLIENT_ALLOWLIST
                       if s.category in (ti.RAW_GATE, ti.RAW_LEGACY_NO_RUN)}
         self.assertIn("safety_gate.py", open_items)
@@ -300,7 +300,7 @@ class RoutingAuditTests(unittest.TestCase):
         self.assertEqual(by_mod["validators/web_cache_poisoning_validator.py"].routing,
                          ti.ROUTING_EXECUTOR)
 
-    # ARC-9 wave 6 split these registered modules into a facade plus siblings. The
+    # These registered modules are split into a facade plus siblings. The
     # registry must name each file that now holds a send, not only the facade.
     _ARC9_FAMILIES = {
         # prefix: (facade, modules expected to send, routing they must be registered with)
@@ -365,7 +365,7 @@ class RoutingAuditTests(unittest.TestCase):
         self.assertGreater(s["by_scope"].get(ti.SCOPE_TARGET, 0), 0)
 
     def test_w16_no_target_routing_gaps_remain(self):
-        """W-16 full closure: every target-directed send is on the single
+        """Full closure: every target-directed send is on the single
         TargetTransport, so the inventory has ZERO routing gaps. The last two
         migrated modules are executor-routed and construct no client of their own."""
         self.assertEqual(list(ti.routing_gaps()), [],
