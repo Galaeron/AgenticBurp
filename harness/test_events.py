@@ -179,7 +179,7 @@ class StoreWritersMovedTest(_Tapped):
         import json
         from pathlib import Path
         from harness.run_manifest import RunManifest
-        run = RunManifest.start(run_id="r-ev", target_identifier="t", config={"api_key": "x"},
+        run = RunManifest.start(run_id="r-ev", target_identifier="t", config={"runs": {"max_requests": 5}},
                                 output_dir=self.dir)
         ledger = [json.loads(l) for l in run.ledger_path.read_text().splitlines()]
         self.assertEqual(ledger, [json.loads(Path(run.path).read_text())])
