@@ -12,12 +12,9 @@ Pins:
   - negative controls: an id in neither the current list nor the alias table is
     rejected (never silently aliased), and a current WSTG id with no catalog row
     is not mapped onto a neighbouring row;
-  - the requirement manifest still has one requirement per catalog row (67: 38 from
-    The 11 WG-2 rows, WG-3's SESS-06, WG-2's BUSL-08, the 11 internal
-    rows main added before the port, R11-7's BUSL-10, BUSL-06 and AV-BUSL-COUPON-01,
-    and R11-8(b)'s SESS-07 and AV-PWCHANGE-01).
+  - the requirement manifest still has one requirement per catalog row (67).
 
-A row added later must be added to the hand-checked tables below (WG-2's rows are in
+A row added later must be added to the hand-checked tables below (the added WSTG rows are in
 ADDED_ROWS; internal AV-* rows are in INTERNAL_ROWS).
 """
 from __future__ import annotations
@@ -118,7 +115,7 @@ ADDED_ROWS: dict[str, tuple[str, str, str]] = {
 }
 
 
-# Internal scenarios main added after WG-1 was written (exposure legs, the
+# Internal scenarios (exposure legs, the
 # filter-bypass leg, .well-known, the write-integrity legs). They make no WSTG claim.
 # id -> (row class, confirmation kind).
 INTERNAL_ROWS: dict[str, tuple[str, str]] = {
@@ -240,7 +237,7 @@ class ResolveTests(unittest.TestCase):
     def test_unknown_id_is_rejected_not_aliased(self):
         # Neither a current catalog id nor an alias: a typo, a made-up v4.2-style id,
         # and a REAL current WSTG id with no catalog row (search-engine recon,
-        # INFO-01; ATHN-11 played this part until WG-2 gave it a row). None
+        # INFO-01). None
         # may land on a neighbouring row.
         for bad in ("WSTG-INPV-99", "WSTG-INJT-5", "wstg-injt-05", "WSTG-INFO-01", ""):
             with self.subTest(bad=bad):

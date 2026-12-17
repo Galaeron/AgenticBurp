@@ -188,7 +188,7 @@ class _PipelineRun:
             if self.defect is not None:
                 stack.append(self.defect())
             async def investigate():
-                # As the server's engagement job (refactor item 4: legs send only
+                # As the server's engagement job (legs send only
                 # through a run): the run's own context and gate.
                 from harness.orchestrator_helpers import per_run_gate_config
                 from harness.run_context import RunContext
@@ -344,7 +344,7 @@ class RealPipelineGateTest(unittest.TestCase):
         self.assertTrue(any(f.get("confirmed") for f in confirmed))
 
     def test_undeclared_ownership_leaves_the_crossing_unconfirmed(self):
-        """WL-04 negative control through the engagement caller: the same real
+        """Ownership negative control through the engagement caller: the same real
         discovery and the same real leg, but NO ownership declaration. The vulnerable
         fixture then yields a `supported` lead from the leg and no confirmed IDOR -- a
         resource shared with every account would produce the same cross-identity
@@ -378,14 +378,13 @@ class RealPipelineGateTest(unittest.TestCase):
             "was still reported as a confirmed IDOR.")
 
     def test_engagement_confirmed_idor_persists_proof_and_ledger(self):
-        """RB-4/INV-2 acceptance test: a confirmed=True finding produced by the
+        """Acceptance test: a confirmed=True finding produced by the
         ENGAGEMENT path (orchestrator_chain._apply, the graph-loop/PASS2
         confirmation -- NOT orchestrator_confirm._validate_findings/PASS1) must
         resolve to a persisted ProofRecord AND a durable evidence_ledger
         VALIDATION_DECISION -- exactly like PASS1 -- not merely a free-text
-        evidence stamp. Before RB-4 this is the documented INV-2 gap
-        (docs/investigations/INV-2-proof-gap.md): GT04/05/06 dropped from the
-        proof-linked audit because this exact path never persisted a proof."""
+        evidence stamp. Without that, GT04/05/06 drop from the proof-linked
+        audit (docs/investigations/INV-2-proof-gap.md)."""
         # store/evidence_ledger reads below must happen while this run's own
         # temp DB is still live -- run_live() only restores store._DB_PATH to
         # the shared dev DB, and deletes the temp dir, on exit from this
@@ -488,7 +487,7 @@ class RealPipelineGateDefectInjectionTest(unittest.TestCase):
             "actually come from those legs")
 
     def test_suppressed_confirmation_leg_persists_no_orphan_proof(self):
-        """RB-4/INV-2 negative control: persistence must be additive to a GENUINE
+        """Negative control: persistence must be additive to a GENUINE
         confirmation only. When the cross-identity leg is suppressed (never
         confirms, same defect injection as
         test_suppressing_the_confirmation_leg_kills_the_gate above), the

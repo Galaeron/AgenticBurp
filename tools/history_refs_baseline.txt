@@ -144,7 +144,6 @@ harness/test_config_schema.py 2
 harness/test_confirm_finding_writers.py 1
 harness/test_confirm_replay.py 2
 harness/test_confirmation_legs.py 3
-harness/test_confirmation_soundness_rve.py 9
 harness/test_confirmed_golden.py 1
 harness/test_connect_address_pin.py 3
 harness/test_coverage_blocked_leg_rvf.py 8
@@ -224,7 +223,6 @@ harness/test_ollama_breaker_default.py 2
 harness/test_ollama_client.py 1
 harness/test_ollama_context_window.py 3
 harness/test_ollama_think_mode.py 1
-harness/test_operating_profiles.py 8
 harness/test_oracle_gaps_auth_tokens.py 1
 harness/test_oracle_wiring.py 3
 harness/test_orchestrator_detect.py 2
@@ -232,10 +230,8 @@ harness/test_orchestrator_split_guard.py 6
 harness/test_pairing_contract.py 1
 harness/test_param_dispatch_caller.py 1
 harness/test_pattern_memory.py 3
-harness/test_pipeline_gate.py 8
 harness/test_plane_arms.py 4
 harness/test_plane_dispatch.py 6
-harness/test_plane_observations.py 8
 harness/test_principal_access_matrix.py 6
 harness/test_principal_matrix_readers.py 2
 harness/test_principals.py 3
@@ -280,13 +276,11 @@ harness/test_second_order.py 1
 harness/test_second_order_transport.py 1
 harness/test_secret_canary_sinks.py 7
 harness/test_sensitive_file_confirmation.py 1
-harness/test_server.py 9
 harness/test_server_create_app.py 2
 harness/test_server_router_split.py 1
 harness/test_shell_document_cover.py 1
 harness/test_smoke_authorization_workflow.py 4
 harness/test_smoke_detection.py 2
-harness/test_smoke_investigate.py 8
 harness/test_smuggling_transport.py 1
 harness/test_sqlmap_points.py 1
 harness/test_sqlmap_rescan.py 1
@@ -325,7 +319,6 @@ harness/test_wipe_endpoint.py 2
 harness/test_worklist_nested_ids_rvi.py 1
 harness/test_write_integrity_update.py 1
 harness/test_writeups.py 2
-harness/test_wstg_catalog_ids.py 8
 harness/testing_fixtures/authorization_workflow.py 1
 harness/testing_fixtures/fake_model.py 1
 harness/testing_fixtures/fake_run.py 1
