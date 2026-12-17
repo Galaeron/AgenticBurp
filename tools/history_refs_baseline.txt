@@ -54,7 +54,7 @@ harness/iterative_agent.py 1
 harness/kev_check.py 1
 harness/leads.py 1
 harness/leg_self_test.py 16
-harness/missing_auth_probe.py 11
+harness/missing_auth_probe.py 3
 harness/model_egress.py 1
 harness/models.py 11
 harness/ollama_client.py 6
@@ -156,7 +156,6 @@ harness/test_confirmation_soundness_rve.py 9
 harness/test_confirmed_golden.py 1
 harness/test_connect_address_pin.py 3
 harness/test_coverage_blocked_leg_rvf.py 8
-harness/test_coverage_capabilities.py 10
 harness/test_coverage_cases.py 4
 harness/test_coverage_drive_throughput.py 1
 harness/test_coverage_manifest.py 2
@@ -167,7 +166,6 @@ harness/test_coverage_summary.py 2
 harness/test_coverage_tracker.py 2
 harness/test_credential_grant_differential.py 6
 harness/test_cross_identity_ownership_gate.py 1
-harness/test_cross_identity_reject.py 10
 harness/test_cross_identity_unsent_rvf.py 2
 harness/test_cross_identity_validator.py 4
 harness/test_cross_request_decisions_rvt.py 1
@@ -221,13 +219,11 @@ harness/test_job_status_passive.py 1
 harness/test_jwt_tokenless_first.py 1
 harness/test_knowledge_off_loop.py 1
 harness/test_ledger_attribution.py 2
-harness/test_ledger_completeness.py 10
 harness/test_leg_self_test.py 11
 harness/test_lifecycle_state.py 1
 harness/test_local_api_csrf.py 5
 harness/test_missing_auth_probe.py 4
 harness/test_model_egress.py 5
-harness/test_no_run_route_callers.py 11
 harness/test_observation_memory_caller.py 3
 harness/test_observation_migration.py 8
 harness/test_observation_store.py 3
@@ -241,7 +237,6 @@ harness/test_oracle_gaps_auth_tokens.py 1
 harness/test_oracle_wiring.py 3
 harness/test_orchestrator_detect.py 2
 harness/test_orchestrator_split_guard.py 6
-harness/test_owner_decisions_rvr.py 11
 harness/test_pairing_contract.py 1
 harness/test_param_dispatch_caller.py 1
 harness/test_pattern_memory.py 3
@@ -350,7 +345,6 @@ harness/testing_fixtures/polling.py 2
 harness/testing_fixtures/server_app.py 2
 harness/tool_proxy.py 1
 harness/tool_runner.py 2
-harness/transport_inventory.py 11
 harness/validators/api_security_validator.py 10
 harness/validators/auth_sequence_support.py 4
 harness/validators/auth_sequence_validator.py 19
