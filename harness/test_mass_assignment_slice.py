@@ -155,7 +155,7 @@ class MassAssignmentSliceTest(_RunCase, EvidenceCase):
         finding = Finding(vulnerability_class="mass_assignment", confidence=0.5,
                           severity="high", summary="mass-assignment hypothesis",
                           evidence="", suggested_test="", basis="derived")
-        v = SequenceValidator(allowed_hosts=[HOST], timeout=HTTP_TIMEOUT)
+        v = self.leg(SequenceValidator(allowed_hosts=[HOST], timeout=HTTP_TIMEOUT))
 
         async def scenario():
             return await asyncio.wait_for(v.validate(finding, exchange), VALIDATE_TIMEOUT)

@@ -158,12 +158,12 @@ class JwtForgeTests(_RunCase, unittest.TestCase):
             if alg == "none":
                 return 200, '{"ok":1}'      # forged alg:none accepted -> vuln
             return 200, "orig"
-        r = asyncio.run(_StubJwt(responder, allowed_hosts=["t.test"]).validate(_f("jwt"), self._exchange()))
+        r = asyncio.run(self.leg(_StubJwt(responder, allowed_hosts=["t.test"])).validate(_f("jwt"), self._exchange()))
         self.assertEqual(r.status, "confirmed")
         self.assertTrue(r.confirmed)
 
     def test_skips_when_garbage_token_also_accepted(self):
-        r = asyncio.run(_StubJwt(lambda a: (200, "always ok"), allowed_hosts=["t.test"])
+        r = asyncio.run(self.leg(_StubJwt(lambda a: (200, "always ok"), allowed_hosts=["t.test"]))
                         .validate(_f("jwt"), self._exchange()))
         self.assertEqual(r.status, "skipped")  # endpoint ignores the token entirely
 
@@ -183,7 +183,7 @@ class JwtForgeTests(_RunCase, unittest.TestCase):
             if alg == "HS256" and payload.get("role") == "user" and sig == "c2lnbmF0dXJl":
                 return 200, "original ok"
             return 401, ""
-        r = asyncio.run(_StubJwt(responder, allowed_hosts=["t.test"]).validate(_f("jwt"), self._exchange()))
+        r = asyncio.run(self.leg(_StubJwt(responder, allowed_hosts=["t.test"])).validate(_f("jwt"), self._exchange()))
         self.assertEqual(r.status, "not_confirmed")
 
     def test_forge_alg_none_is_unsigned_and_elevates_role(self):
@@ -243,7 +243,7 @@ class SsrfTests(_GateAllowsMutating):
                             request_body='{"url":"http://example.com"}', response_status=200, response_body="{}")
 
     def test_confirms_on_callback(self):
-        v = SsrfValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=True))
+        v = self.leg(SsrfValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=True)))
         responder = CountingResponder(_noop_request)
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("ssrf"), self._exchange()))
@@ -252,7 +252,7 @@ class SsrfTests(_GateAllowsMutating):
         self.assertGreaterEqual(responder.count, 1, responder.why())
 
     def test_not_confirmed_without_callback(self):
-        v = SsrfValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=False))
+        v = self.leg(SsrfValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=False)))
         responder = CountingResponder(_noop_request)
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("ssrf"), self._exchange()))
@@ -262,7 +262,7 @@ class SsrfTests(_GateAllowsMutating):
     def test_skips_without_url_param(self):
         ex = HttpExchange(url="http://t.test/api/x", method="GET", request_headers={},
                           request_body="", response_status=200, response_body="{}")
-        v = SsrfValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=True))
+        v = self.leg(SsrfValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=True)))
         self.assertFalse(v.applies(_f("ssrf"), ex))
 
     def _stock_form_exchange(self):
@@ -282,7 +282,7 @@ class SsrfTests(_GateAllowsMutating):
         self.assertIn(("body", "stockApi"), cands)
 
     def test_applies_and_confirms_on_stock_form_callback(self):
-        v = SsrfValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=True))
+        v = self.leg(SsrfValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=True)))
         ex = self._stock_form_exchange()
         self.assertTrue(v.applies(_f("ssrf"), ex))
         responder = CountingResponder(_noop_request)
@@ -306,7 +306,7 @@ class SsrfTests(_GateAllowsMutating):
             else:
                 r.text = "<html><body>Internal service dashboard: 42 widgets</body></html>"
             return r
-        v = SsrfValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=False))
+        v = self.leg(SsrfValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=False)))
         responder = CountingResponder(fetching_app)
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("ssrf"), self._stock_form_exchange()))
@@ -326,7 +326,7 @@ class SsrfTests(_GateAllowsMutating):
             r.status_code = 200
             r.text = f"No stock information for URL {url} body {content}"
             return r
-        v = SsrfValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=False))
+        v = self.leg(SsrfValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=False)))
         responder = CountingResponder(echo_app)
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("ssrf"), self._stock_form_exchange()))
@@ -350,7 +350,7 @@ class XxeTests(_GateAllowsMutating):
                             request_body="<?xml version='1.0'?><r>x</r>", response_status=200, response_body="{}")
 
     def test_confirms_on_callback(self):
-        v = XxeValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=True))
+        v = self.leg(XxeValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=True)))
         responder = CountingResponder(_noop_request)
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("xxe"), self._exchange()))
@@ -358,7 +358,7 @@ class XxeTests(_GateAllowsMutating):
         self.assertGreaterEqual(responder.count, 1, responder.why())
 
     def test_not_confirmed_without_callback(self):
-        v = XxeValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=False))
+        v = self.leg(XxeValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=False)))
         responder = CountingResponder(_noop_request)
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("xxe"), self._exchange()))
@@ -369,7 +369,7 @@ class XxeTests(_GateAllowsMutating):
         ex = HttpExchange(url="http://t.test/api/x", method="POST",
                           request_headers={"Content-Type": "application/json"},
                           request_body='{"a":1}', response_status=200, response_body="{}")
-        v = XxeValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=True))
+        v = self.leg(XxeValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=True)))
         r = asyncio.run(v.validate(_f("xxe"), ex))
         self.assertEqual(r.status, "skipped")
 
@@ -402,7 +402,7 @@ class XxeTests(_GateAllowsMutating):
             else:
                 r.text = "ok"
             return r
-        v = XxeValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=False))
+        v = self.leg(XxeValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=False)))
         responder = CountingResponder(reading_app)
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("xxe"), self._stock_xml_exchange()))
@@ -415,7 +415,7 @@ class XxeTests(_GateAllowsMutating):
 
     def test_inband_no_reflection_and_no_oob_is_not_confirmed(self):
         # Entities disabled: no passwd signature reflected and no OOB hit.
-        v = XxeValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=False))
+        v = self.leg(XxeValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=False)))
         responder = CountingResponder(_noop_request)
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("xxe"), self._stock_xml_exchange()))

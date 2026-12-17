@@ -645,6 +645,7 @@ class ConfirmationCacheProofTests(_ProofCallerBase):
 
         async def go():
             async with RunContext.create(allowed_hosts=list(self.HOSTS), max_requests=100) as run:
+                validator.run_context = run   # the drive's leg, bound to the run
                 cache = _ConfirmationCache(run, lambda cls, exchange: f"derived-{cls}")
                 return [await cache.validate(validator, _finding("xss"), exchange, case_ref=ref)
                         for exchange, ref in steps]

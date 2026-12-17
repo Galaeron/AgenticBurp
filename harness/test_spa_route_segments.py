@@ -233,9 +233,10 @@ def _segment(name):
     return dict(parameter_location=SEGMENT, parameter_name=name, parameter_only=True)
 
 
-def _validate(validator_cls, url, *, driver=None, max_visits=4, **finding_kw):
+def _validate(test, validator_cls, url, *, driver=None, max_visits=4, **finding_kw):
     v = validator_cls(driver=driver, allowed_hosts=["127.0.0.1", "shelf.test"],
                       max_visits=max_visits, wait_ms=600)
+    test.leg(v)
     cls = "dom_xss" if validator_cls is DomXssValidator else "xss"
     ex = HttpExchange(url=url, method="GET", response_status=200, response_headers={})
     return asyncio.run(v.validate(_finding(cls, **finding_kw), ex))
@@ -245,7 +246,7 @@ class SegmentCandidateTest(_RunCase, unittest.TestCase):
     def test_a_segment_dispatch_replaces_the_segment_only(self):
         for validator_cls in (DomXssValidator, BrowserXssValidator):
             rec = _Recorder()
-            res = _validate(validator_cls, "http://shelf.test/#/item/:id?tab=1", driver=rec,
+            res = _validate(self, validator_cls, "http://shelf.test/#/item/:id?tab=1", driver=rec,
                             **_segment("id"))
             self.assertTrue(rec.visited, validator_cls.__name__)
             for url in rec.visited:
@@ -258,7 +259,7 @@ class SegmentCandidateTest(_RunCase, unittest.TestCase):
     def test_control_a_name_without_a_segment_is_not_tested(self):
         for validator_cls in (DomXssValidator, BrowserXssValidator):
             rec = _Recorder()
-            res = _validate(validator_cls, "http://shelf.test/#/item/7", driver=rec,
+            res = _validate(self, validator_cls, "http://shelf.test/#/item/7", driver=rec,
                             **_segment("id"))
             self.assertEqual(res.status, "skipped", validator_cls.__name__)
             self.assertEqual(res.control_outcome, NAMED_PARAMETER_UNTESTED)
@@ -273,22 +274,22 @@ class SegmentCandidateTest(_RunCase, unittest.TestCase):
 @unittest.skipUnless(_CHROMIUM, "headless Chromium is not installed")
 class RealBrowserSegmentTest(_Server):
     def test_a_history_route_segment_written_to_the_dom_is_dom_xss(self):
-        res = _validate(DomXssValidator, f"{self.base}/page/:slug", **_segment("slug"))
+        res = _validate(self, DomXssValidator, f"{self.base}/page/:slug", **_segment("slug"))
         self.assertEqual(res.status, "confirmed", res.summary)
         self.assertIn("route path segment :slug", res.summary)
         self.assertIn("location.pathname", res.evidence)
 
     def test_a_server_reflected_segment_is_browser_xss_not_dom_xss(self):
-        res = _validate(BrowserXssValidator, f"{self.base}/echo/:slug", **_segment("slug"))
+        res = _validate(self, BrowserXssValidator, f"{self.base}/echo/:slug", **_segment("slug"))
         self.assertEqual(res.status, "confirmed", res.summary)
         self.assertIn("route path segment :slug", res.summary)
-        res = _validate(DomXssValidator, f"{self.base}/echo/:slug", **_segment("slug"))
+        res = _validate(self, DomXssValidator, f"{self.base}/echo/:slug", **_segment("slug"))
         self.assertEqual(res.status, "inconclusive", res.summary)
         self.assertIn("reflected XSS", res.summary + res.evidence)
 
     def test_control_an_escaped_segment_executes_nothing(self):
         for validator_cls in (DomXssValidator, BrowserXssValidator):
-            res = _validate(validator_cls, f"{self.base}/text/:slug", **_segment("slug"))
+            res = _validate(self, validator_cls, f"{self.base}/text/:slug", **_segment("slug"))
             self.assertEqual(res.status, "not_confirmed", f"{validator_cls.__name__}: {res.summary}")
 
 

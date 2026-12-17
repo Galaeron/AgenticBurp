@@ -74,7 +74,7 @@ class DomXssValidatorTests(_RunCase, unittest.TestCase):
         global_throttle.configure(0)
 
     def _validate(self, driver, exchange=None, **kw):
-        v = DomXssValidator(allowed_hosts=["shop.test"], driver=driver, **kw)
+        v = self.leg(DomXssValidator(allowed_hosts=["shop.test"], driver=driver, **kw))
         return asyncio.run(v.validate(_finding(), exchange or _exchange()))
 
     def test_confirms_dom_sink_execution_from_fragment(self):
@@ -106,7 +106,7 @@ class DomXssValidatorTests(_RunCase, unittest.TestCase):
         # No injected driver: either no browser is installed (-> skipped) or a real
         # browser is present but the fake host doesn't resolve (-> error/not_confirmed).
         # The contract is that it returns a clean result and never confirms/crashes.
-        v = DomXssValidator(allowed_hosts=["shop.test"], driver=None)
+        v = self.leg(DomXssValidator(allowed_hosts=["shop.test"], driver=None))
         r = asyncio.run(v.validate(_finding(), _exchange()))
         self.assertIn(r.status, ("skipped", "not_confirmed", "error"))
         self.assertFalse(r.confirmed)
@@ -154,23 +154,18 @@ class DomXssRunContextWiringTests(_RunCase, unittest.TestCase):
         self.assertIs(call["cancel"], rc.cancel)
 
     def test_no_run_never_drives_the_browser(self):
-        """With no run (none bound, none enclosing) the leg skips
-        and never drives the browser. Negative control: the same leg inside the
-        test's enclosing run drives it and forwards that run's policy."""
+        """With no run bound the leg skips and never drives the browser, though
+        the test owns a run. Negative control: the same leg bound to the test's
+        run drives it and forwards that run's policy."""
         from harness.validators.base import NO_RUN_SKIP
-        from harness import run_context as _rc
-        token = _rc._ambient_run.set(None)
-        try:
-            driver = _PolicyAwareDomDriver()
-            v = DomXssValidator(allowed_hosts=["shop.test"], driver=driver)
-            r = asyncio.run(v.validate(_finding(), _exchange()))
-        finally:
-            _rc._ambient_run.reset(token)
+        driver = _PolicyAwareDomDriver()
+        v = DomXssValidator(allowed_hosts=["shop.test"], driver=driver)
+        r = asyncio.run(v.validate(_finding(), _exchange()))
         self.assertEqual(r.status, "skipped")
         self.assertTrue(r.summary.startswith(NO_RUN_SKIP))
         self.assertEqual(driver.calls, [])
         driver = _PolicyAwareDomDriver()
-        v = DomXssValidator(allowed_hosts=["shop.test"], driver=driver)
+        v = self.leg(DomXssValidator(allowed_hosts=["shop.test"], driver=driver))
         r = asyncio.run(v.validate(_finding(), _exchange()))
         self.assertEqual(r.status, "confirmed")
         self.assertIs(driver.calls[0]["scope"], self.enclosed_run.scope)

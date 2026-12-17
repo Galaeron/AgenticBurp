@@ -141,9 +141,10 @@ class TransportCheckTests(unittest.TestCase):
                                     response_headers={"Set-Cookie": cookies})
             async def go():  # plain HTTP: no TLS socket; the no-run guard needs a run
                 from harness.run_context import RunContext
-                async with RunContext.create(allowed_hosts=["plane-observe.invalid"]):
-                    return await CryptoValidator(allowed_hosts=["plane-observe.invalid"]).validate(
-                        finding, exchange)
+                async with RunContext.create(allowed_hosts=["plane-observe.invalid"]) as run:
+                    validator = CryptoValidator(allowed_hosts=["plane-observe.invalid"])
+                    validator.run_context = run
+                    return await validator.validate(finding, exchange)
             return asyncio.run(go()).summary
         hardened = "a=1; Secure; HttpOnly; SameSite=Lax"
         self.assertIn("Cookie Attributes", verdict(hardened + "\nb=2; HttpOnly; SameSite=Lax"))

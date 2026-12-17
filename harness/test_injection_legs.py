@@ -65,7 +65,7 @@ class CommandInjectionTests(_GateAllowsMutating):
                             request_body='{"host":"127.0.0.1"}', response_status=200, response_body="{}")
 
     def test_confirms_on_callback(self):
-        v = CommandInjectionValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=True))
+        v = self.leg(CommandInjectionValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=True)))
         responder = CountingResponder(_noop_request)
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("command injection"), self._exchange()))
@@ -77,7 +77,7 @@ class CommandInjectionTests(_GateAllowsMutating):
         self.assertGreaterEqual(responder.count, 1, responder.why())
 
     def test_not_confirmed_without_callback(self):
-        v = CommandInjectionValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=False))
+        v = self.leg(CommandInjectionValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=False)))
         responder = CountingResponder(_noop_request)
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("command injection"), self._exchange()))
@@ -89,11 +89,11 @@ class CommandInjectionTests(_GateAllowsMutating):
     def test_skips_without_params(self):
         ex = HttpExchange(url="http://t.test/api/x", method="GET", request_headers={},
                           request_body="", response_status=200, response_body="{}")
-        v = CommandInjectionValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=True))
+        v = self.leg(CommandInjectionValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(hit=True)))
         self.assertFalse(v.applies(_f("command injection"), ex))
 
     def test_out_of_scope_host_skipped(self):
-        v = CommandInjectionValidator(allowed_hosts=["only.test"], collaborator=_FakeCollab(hit=True))
+        v = self.leg(CommandInjectionValidator(allowed_hosts=["only.test"], collaborator=_FakeCollab(hit=True)))
         responder = CountingResponder(_noop_request)
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("command injection"), self._exchange()))
@@ -139,7 +139,7 @@ class SstiTests(_GateAllowsMutating):
                             request_body='{"q":"hello"}', response_status=200, response_body="")
 
     def test_confirms_on_evaluated_expression(self):
-        v = SstiValidator(allowed_hosts=["t.test"])
+        v = self.leg(SstiValidator(allowed_hosts=["t.test"]))
         responder = CountingResponder(_ssti_responder(evaluate=True))
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("ssti"), self._exchange()))
@@ -149,7 +149,7 @@ class SstiTests(_GateAllowsMutating):
 
     def test_not_confirmed_on_literal_reflection(self):
         # Reflected but NOT evaluated (e.g. reflected-XSS sink) must not confirm SSTI.
-        v = SstiValidator(allowed_hosts=["t.test"])
+        v = self.leg(SstiValidator(allowed_hosts=["t.test"]))
         responder = CountingResponder(_ssti_responder(evaluate=False))
         with patch("httpx.AsyncClient.request", responder):
             r = asyncio.run(v.validate(_f("ssti"), self._exchange()))
@@ -275,7 +275,7 @@ class SstiTests(_GateAllowsMutating):
     def test_skips_without_params(self):
         ex = HttpExchange(url="http://t.test/x", method="GET", request_headers={},
                           request_body="", response_status=200, response_body="")
-        v = SstiValidator(allowed_hosts=["t.test"])
+        v = self.leg(SstiValidator(allowed_hosts=["t.test"]))
         self.assertFalse(v.applies(_f("ssti"), ex))
 
     def test_run_context_zero_budget_prevents_network_send(self):

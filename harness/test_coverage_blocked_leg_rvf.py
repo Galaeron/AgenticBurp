@@ -20,7 +20,7 @@ from harness import cache, store
 from harness.models import Finding
 from harness.orchestrator import Orchestrator
 from harness.test_default_history_caller import _config, _exchange
-from harness.testing_fixtures.fake_run import enclosed_case
+from harness.testing_fixtures.fake_run import PERMISSIVE_GATE, enclosed_case, run_for
 
 # Refactor item 4: an active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['shop.invalid'])
@@ -261,6 +261,9 @@ class CoverageSharedAuthLegEngagementTests(_RunCase, unittest.TestCase):
             return [c for c in real_pending(self_, driveable) if c[2].confirmation == "auth_sequence"]
 
         orch = Orchestrator(smoke._test_config())
+        # The engagement's run. Its gate allows mutating replay: the login sub-checks
+        # replay POSTs, which a gate built from this config (no mutating replay) refuses.
+        run = run_for(self, ["localhost"], gate_config=PERMISSIVE_GATE)
         orch.engagement_coverage_drive = True
         orch.engagement_coverage_case_drive = False
         orch.run_active_probe = AsyncMock(return_value={
@@ -279,7 +282,8 @@ class CoverageSharedAuthLegEngagementTests(_RunCase, unittest.TestCase):
               patch.object(asv.AuthSequenceValidator, "_check_logout_invalidation",
                            sub_check("logout", "session_timeout"))):
             result = asyncio.run(orch.investigate_engagement(
-                smoke.BASE_URL, smoke.ROLES, max_nodes=0, step_budget=4, max_chain_rounds=0))
+                smoke.BASE_URL, smoke.ROLES, max_nodes=0, step_budget=4, max_chain_rounds=0,
+                run_context=run))
         coverage = result.get("coverage") or {}
         return coverage, reached
 

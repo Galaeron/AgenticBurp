@@ -165,15 +165,11 @@ class CoverageDriveSqlmapLegTests(_IsolatedStateBase, unittest.TestCase):
         target, rc, _ = self._run(max_requests=200, run_hosts=("other.test",))
         self.assertEqual(target.requests, [])
 
-    def test_the_drive_binds_its_leg_without_the_enclosing_run_fallback(self):
-        """Fault injection: with the Validator base's enclosing-run fallback
-        removed, the coverage drive's sqlmap still sends only through the owning
-        run (every send counted by its budget): the drive binds its legs to the run
-        itself. (Before refactor item 4 the unbound leg then sent past the budget
-        on a plain client; now a leg with no run sends nothing at all --
-        test_validator_no_run_guard.)"""
-        target, rc, _ = self._run(max_requests=200, extra_patches=[
-            patch("harness.validators.base._enclosing_run", return_value=None)])
+    def test_the_drive_binds_its_leg_to_the_owning_run(self):
+        """The coverage drive's sqlmap sends only through the owning run (every
+        send counted by its budget): the drive binds its legs to the run itself,
+        and a leg with no run sends nothing at all (test_validator_no_run_guard)."""
+        target, rc, _ = self._run(max_requests=200)
         self.assertTrue([r for r in target.requests if _is_sqli_preflight(r)],
                         "the coverage drive never reached the sqlmap preflight")
         self.assertEqual(len(target.requests), rc.budget.used, target.requests)
@@ -398,7 +394,7 @@ class EnclosingRunSeamTests(_RunCase, unittest.TestCase):
         orch = Orchestrator(cfg)
         return list(orch.validator_registry.validators.values())
 
-    def test_unbound_validators_resolve_to_the_enclosing_run(self):
+    def test_an_entered_run_never_binds_unbound_validators(self):
         validators = self._registry_validators()
         self.assertGreater(len(validators), 10)
         rc = RunContext.create(allowed_hosts=["127.0.0.1"], max_requests=1)
@@ -417,8 +413,9 @@ class EnclosingRunSeamTests(_RunCase, unittest.TestCase):
 
         outside, inside, explicit = asyncio.run(go())
         self.assertEqual({k for k, v in outside.items() if v is not None}, set())
-        self.assertEqual({k for k, v in inside.items() if v is not rc}, set())
-        self.assertIs(explicit, other, "an explicitly bound run must win")
+        self.assertEqual({k for k, v in inside.items() if v is not None}, set(),
+                         "a validator sends under the run bound to it, never an enclosing one")
+        self.assertIs(explicit, other, "an explicitly bound run is the validator's run")
 
     def test_transport_for_without_a_run_uses_the_enclosing_run(self):
         rc = RunContext.create(allowed_hosts=["127.0.0.1"], max_requests=1)

@@ -127,7 +127,7 @@ class CorsReflectionNoteTests(_CallerBase, _RunCase, unittest.TestCase):
         """Reports from the caller, plus the Origin Reflection probe's own record
         from the ValidationResult's raw output (a ValidationReport drops it)."""
         request, sent = _cors_server(**policy)
-        validator = CorsValidator(allowed_hosts=["shop.invalid"])
+        validator = self.leg(CorsValidator(allowed_hosts=["shop.invalid"]))
         results, validate = [], validator.validate
 
         async def recording(finding, exchange):

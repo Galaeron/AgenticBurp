@@ -51,7 +51,7 @@ class SequenceCreateSkipTests(_RunCase, unittest.TestCase):
                           request_headers={"Content-Type": "application/json", **headers},
                           request_body=json.dumps({"email": "new@example.test", "password": "x-123456"}),
                           response_status=201, response_headers={}, response_body="{}")
-        v = SequenceValidator(allowed_hosts=["target.test"])
+        v = self.leg(SequenceValidator(allowed_hosts=["target.test"]))
         with patch.object(httpx.AsyncClient, "request", request):
             return asyncio.run(v.validate(_FINDING, ex)), sent
 

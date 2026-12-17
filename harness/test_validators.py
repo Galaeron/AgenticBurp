@@ -222,7 +222,7 @@ class ValidatorTests(_RunCase, unittest.TestCase):
         identity_headers.clear()
 
     def test_sqlmap_confirmation_promotes_only_on_explicit_tool_result(self):
-        validator = SqlmapValidator()
+        validator = self.leg(SqlmapValidator())
         with patch("harness.tool_runner.run_process", return_value=FakeProc()):
             result = asyncio.run(validator.validate(self.finding, self.exchange))
         self.assertTrue(result.confirmed)
@@ -233,7 +233,7 @@ class ValidatorTests(_RunCase, unittest.TestCase):
         loopback_ex = HttpExchange(
             url="http://127.0.0.1:5002/api/item?id=7", method="GET",
             request_headers={"User-Agent": "t"}, response_status=200, response_body="x")
-        validator = SqlmapValidator(container_image="harness/sqlmap:1.10.9")
+        validator = self.leg(SqlmapValidator(container_image="harness/sqlmap:1.10.9"))
         captured = {}
         def fake_run(cmd, *a, **k):
             captured["cmd"] = cmd
@@ -254,7 +254,7 @@ class ValidatorTests(_RunCase, unittest.TestCase):
         self.assertNotIn("127.0.0.1", u)
 
     def test_sqlmap_host_mode_unchanged_when_no_container_image(self):
-        validator = SqlmapValidator()  # no container_image
+        validator = self.leg(SqlmapValidator())  # no container_image
         captured = {}
         def fake_run(cmd, *a, **k):
             captured["cmd"] = cmd
@@ -268,7 +268,7 @@ class ValidatorTests(_RunCase, unittest.TestCase):
             returncode = 0
             stdout = "[INFO] testing parameter id"
             stderr = ""
-        validator = SqlmapValidator()
+        validator = self.leg(SqlmapValidator())
         with patch("harness.tool_runner.run_process", return_value=NoHit()):
             result = asyncio.run(validator.validate(self.finding, self.exchange))
         self.assertFalse(result.confirmed)
@@ -288,7 +288,7 @@ class ValidatorTests(_RunCase, unittest.TestCase):
         No prior test exercised this path at all.
         """
         import subprocess
-        validator = SqlmapValidator()
+        validator = self.leg(SqlmapValidator())
         timeout_exc = subprocess.TimeoutExpired(
             cmd=["sqlmap"], timeout=90,
             output=b"[INFO] testing parameter id\npartial output",
@@ -306,7 +306,7 @@ class ValidatorTests(_RunCase, unittest.TestCase):
         the str form too (e.g. a different Python/OS combination that
         does decode consistently), not just bytes."""
         import subprocess
-        validator = SqlmapValidator()
+        validator = self.leg(SqlmapValidator())
         timeout_exc = subprocess.TimeoutExpired(
             cmd=["sqlmap"], timeout=90,
             output="already a str", stderr="also already a str",
@@ -321,7 +321,7 @@ class ValidatorTests(_RunCase, unittest.TestCase):
         None) must still produce a clean error result, not crash on the
         concatenation."""
         import subprocess
-        validator = SqlmapValidator()
+        validator = self.leg(SqlmapValidator())
         timeout_exc = subprocess.TimeoutExpired(cmd=["sqlmap"], timeout=90)
         with patch("harness.tool_runner.run_process", side_effect=timeout_exc):
             result = asyncio.run(validator.validate(self.finding, self.exchange))

@@ -256,7 +256,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
     # --- SSTI -----------------------------------------------------------------
     @evidence_for(**cm.caller_evidence("ssti_confirm"))
     def test_ssti_confirms_on_real_template_render(self):
-        v = SstiValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(SstiValidator(allowed_hosts=["127.0.0.1"]))
         res = self._run(v, "/ssti/render?q=seed")
         self._observe(res)
         self.assertEqual(res.status, "confirmed",
@@ -265,7 +265,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
 
     @evidence_for(**cm.caller_evidence("ssti_control"))
     def test_ssti_silent_on_escaped_echo_control(self):
-        v = SstiValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(SstiValidator(allowed_hosts=["127.0.0.1"]))
         res = self._run(v, "/ssti/echo?q=seed")
         self._observe(res)
         self.assertNotEqual(res.status, "confirmed")
@@ -273,21 +273,21 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
 
     # --- Open redirect --------------------------------------------------------
     def test_open_redirect_confirms_on_blind_redirect(self):
-        v = OpenRedirectValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(OpenRedirectValidator(allowed_hosts=["127.0.0.1"]))
         res = self._run(v, "/redirect/open?url=/seed")
         self.assertEqual(res.status, "confirmed",
                          f"open-redirect leg did not confirm against a real blind redirect: {res.summary}")
         self.assertTrue(res.confirmed)
 
     def test_open_redirect_silent_on_fixed_target_control(self):
-        v = OpenRedirectValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(OpenRedirectValidator(allowed_hosts=["127.0.0.1"]))
         res = self._run(v, "/redirect/safe?url=/seed")
         self.assertNotEqual(res.status, "confirmed")
 
     # --- SSRF (OOB via the real in-process collaborator) ----------------------
     @evidence_for(**cm.caller_evidence("ssrf_confirm"))
     def test_ssrf_confirms_on_real_server_side_fetch(self):
-        v = SsrfValidator(allowed_hosts=["127.0.0.1"], timeout=1.0)
+        v = self.leg(SsrfValidator(allowed_hosts=["127.0.0.1"], timeout=1.0))
         res = self._run(v, "/ssrf/fetch?url=http://example.invalid/x")
         self._observe(res)
         self.assertEqual(res.status, "confirmed",
@@ -296,7 +296,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
 
     @evidence_for(**cm.caller_evidence("ssrf_control"))
     def test_ssrf_silent_on_no_fetch_control(self):
-        v = SsrfValidator(allowed_hosts=["127.0.0.1"], timeout=1.0)
+        v = self.leg(SsrfValidator(allowed_hosts=["127.0.0.1"], timeout=1.0))
         res = self._run(v, "/ssrf/safe?url=http://example.invalid/x")
         self._observe(res)
         self.assertNotEqual(res.status, "confirmed")
@@ -310,7 +310,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
 
     def test_sequence_confirms_on_mass_assignable_write(self):
         self._reset_profiles()
-        v = SequenceValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(SequenceValidator(allowed_hosts=["127.0.0.1"]))
         res = self._run_ex(v, self._profile_exchange("/account/profile"), "mass_assignment")
         self.assertEqual(res.status, "confirmed",
                          f"sequence leg did not confirm a real mass-assignable write: {res.summary}")
@@ -318,7 +318,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
 
     def test_sequence_silent_on_allowlisted_control(self):
         self._reset_profiles()
-        v = SequenceValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(SequenceValidator(allowed_hosts=["127.0.0.1"]))
         res = self._run_ex(v, self._profile_exchange("/account/profile-safe"), "mass_assignment")
         self.assertNotEqual(res.status, "confirmed")
 
@@ -328,7 +328,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
         # response nests the object under wrapper keys. Requires both the
         # authority-named schema-derived candidate AND the recursive detection.
         self._reset_profiles()
-        v = SequenceValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(SequenceValidator(allowed_hosts=["127.0.0.1"]))
         res = self._run_ex(v, self._profile_exchange("/account/tier"), "mass_assignment")
         self.assertEqual(res.status, "confirmed",
                          f"sequence leg missed a nested/non-canonical mass-assign: {res.summary}")
@@ -336,7 +336,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
 
     def test_sequence_silent_on_nested_allowlisted_control(self):
         self._reset_profiles()
-        v = SequenceValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(SequenceValidator(allowed_hosts=["127.0.0.1"]))
         res = self._run_ex(v, self._profile_exchange("/account/tier-safe"), "mass_assignment")
         self.assertNotEqual(res.status, "confirmed")
 
@@ -346,7 +346,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
         # finding is labelled privilege_escalation, so promoting that class to
         # LIVE_VERIFIED is honest (same live-verified write->re-read differential).
         self._reset_profiles()
-        v = SequenceValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(SequenceValidator(allowed_hosts=["127.0.0.1"]))
         res = self._run_ex(v, self._profile_exchange("/account/profile"), "privilege_escalation")
         self.assertEqual(res.status, "confirmed",
                          f"sequence leg did not confirm a privilege_escalation-classed write: {res.summary}")
@@ -356,7 +356,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
         # V14 no-bite fix: a form-encoded (not JSON) mass-assignable write must
         # also be caught -- VulnCorp's profile updates are form-encoded.
         self._reset_profiles()
-        v = SequenceValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(SequenceValidator(allowed_hosts=["127.0.0.1"]))
         ex = HttpExchange(url=f"{self._base}/account/profile", method="PATCH",
                           request_headers={"Content-Type": "application/x-www-form-urlencoded"},
                           request_body="name=alice")
@@ -374,7 +374,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
         # CI): the leg drops a probe whose send timed out, and the run read
         # inconclusive. 5 s matches the fixture's own subprocess timeout. A hit ends the
         # callback wait early, so a passing run is no slower.
-        v = CommandInjectionValidator(allowed_hosts=["127.0.0.1"], timeout=5.0)
+        v = self.leg(CommandInjectionValidator(allowed_hosts=["127.0.0.1"], timeout=5.0))
         res = self._run(v, "/cmdi/ping?host=seed")
         self._observe(res)
         self.assertEqual(res.status, "confirmed",
@@ -383,7 +383,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
 
     @evidence_for(**cm.caller_evidence("cmdi_control"))
     def test_command_injection_silent_on_no_shell_control(self):
-        v = CommandInjectionValidator(allowed_hosts=["127.0.0.1"], timeout=1.0)
+        v = self.leg(CommandInjectionValidator(allowed_hosts=["127.0.0.1"], timeout=1.0))
         res = self._run(v, "/cmdi/safe?host=seed")
         self._observe(res)
         self.assertNotEqual(res.status, "confirmed")
@@ -398,7 +398,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
 
     @evidence_for(**cm.caller_evidence("deser_confirm"))
     def test_deserialization_oob_confirms_on_pickle_sink(self):
-        v = DeserializationOobValidator(allowed_hosts=["127.0.0.1"], timeout=2.0)
+        v = self.leg(DeserializationOobValidator(allowed_hosts=["127.0.0.1"], timeout=2.0))
         res = self._run_ex(v, self._pickle_cookie_exchange("/deser/load"), "deserialization")
         self._observe(res)
         self.assertEqual(res.status, "confirmed",
@@ -407,7 +407,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
 
     @evidence_for(**cm.caller_evidence("deser_control"))
     def test_deserialization_oob_silent_on_json_control(self):
-        v = DeserializationOobValidator(allowed_hosts=["127.0.0.1"], timeout=2.0)
+        v = self.leg(DeserializationOobValidator(allowed_hosts=["127.0.0.1"], timeout=2.0))
         res = self._run_ex(v, self._pickle_cookie_exchange("/deser/safe"), "deserialization")
         self._observe(res)
         self.assertNotEqual(res.status, "confirmed")
@@ -421,7 +421,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
 
     @evidence_for(**cm.caller_evidence("fixation_confirm"))
     def test_auth_session_fixation_confirms(self):
-        v = AuthSequenceValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(AuthSequenceValidator(allowed_hosts=["127.0.0.1"]))
         ex = self._auth_exchange("/auth/login-fixation", '{"username": "alice", "password": "x"}')
         res = self._run_ex(v, ex, "session_fixation")
         self._observe(res)
@@ -429,7 +429,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
 
     @evidence_for(**cm.caller_evidence("fixation_control"))
     def test_auth_session_fixation_silent_on_rotating_control(self):
-        v = AuthSequenceValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(AuthSequenceValidator(allowed_hosts=["127.0.0.1"]))
         ex = self._auth_exchange("/auth/login-rotate", '{"username": "alice", "password": "x"}')
         res = self._run_ex(v, ex, "session_fixation")
         self._observe(res)
@@ -438,7 +438,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
 
     @evidence_for(**cm.caller_evidence("weakpw_confirm"))
     def test_auth_weak_password_confirms(self):
-        v = AuthSequenceValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(AuthSequenceValidator(allowed_hosts=["127.0.0.1"]))
         ex = self._auth_exchange("/auth/register-weak", '{"username": "alice", "password": "alicepw123"}')
         res = self._run_ex(v, ex, "weak_password")
         self._observe(res)
@@ -446,7 +446,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
 
     @evidence_for(**cm.caller_evidence("weakpw_control"))
     def test_auth_weak_password_silent_on_policy_control(self):
-        v = AuthSequenceValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(AuthSequenceValidator(allowed_hosts=["127.0.0.1"]))
         ex = self._auth_exchange("/auth/register-strong", '{"username": "alice", "password": "alicepw123"}')
         res = self._run_ex(v, ex, "weak_password")
         self._observe(res)
@@ -455,7 +455,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
 
     @evidence_for(**cm.caller_evidence("enum_confirm"))
     def test_auth_username_enum_confirms(self):
-        v = AuthSequenceValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(AuthSequenceValidator(allowed_hosts=["127.0.0.1"]))
         ex = self._auth_exchange("/auth/login-enum", '{"username": "alice", "password": "alicepw"}')
         res = self._run_ex(v, ex, "username_enumeration")
         self._observe(res)
@@ -463,7 +463,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
 
     @evidence_for(**cm.caller_evidence("enum_control"))
     def test_auth_username_enum_silent_on_uniform_control(self):
-        v = AuthSequenceValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(AuthSequenceValidator(allowed_hosts=["127.0.0.1"]))
         ex = self._auth_exchange("/auth/login-uniform", '{"username": "alice", "password": "alicepw"}')
         res = self._run_ex(v, ex, "username_enumeration")
         self._observe(res)
@@ -474,7 +474,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
     def test_auth_2fa_bypass_confirms(self):
         # Step-1 login lands on a 2nd-factor step, yet the protected account page is
         # reachable with that partial session (and denied with none) -> MFA bypass.
-        v = AuthSequenceValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(AuthSequenceValidator(allowed_hosts=["127.0.0.1"]))
         ex = self._auth_exchange("/2fa/login", '{"username": "alice", "password": "alicepw"}')
         res = self._run_ex(v, ex, "2fa_bypass")
         self._observe(res)
@@ -486,7 +486,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
     def test_auth_2fa_bypass_silent_on_enforcing_control(self):
         # NEGATIVE CONTROL: identical flow, but the account page enforces the 2nd
         # factor (redirects a partial session back to /2fa/verify) -> must NOT confirm.
-        v = AuthSequenceValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(AuthSequenceValidator(allowed_hosts=["127.0.0.1"]))
         ex = self._auth_exchange("/2fa/login-safe", '{"username": "alice", "password": "alicepw"}')
         res = self._run_ex(v, ex, "2fa_bypass")
         self._observe(res)
@@ -509,7 +509,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
     @evidence_for(**cm.caller_evidence("stored_xss_confirm"))
     def test_stored_xss_confirms_on_raw_render(self):
         self._stored_reset()
-        v = StoredXssValidator(allowed_hosts=["127.0.0.1"], driver=_execution_driver())
+        v = self.leg(StoredXssValidator(allowed_hosts=["127.0.0.1"], driver=_execution_driver()))
         res = self._run_ex(v, self._comment_exchange("/stored/comments"), "xss")
         self._observe(res)
         self.assertEqual(res.status, "confirmed",
@@ -519,7 +519,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
     @evidence_for(**cm.caller_evidence("stored_xss_control"))
     def test_stored_xss_silent_on_escaped_render_control(self):
         self._stored_reset()
-        v = StoredXssValidator(allowed_hosts=["127.0.0.1"], driver=_execution_driver())
+        v = self.leg(StoredXssValidator(allowed_hosts=["127.0.0.1"], driver=_execution_driver()))
         res = self._run_ex(v, self._comment_exchange("/stored/comments-safe"), "xss")
         self._observe(res)
         self.assertNotEqual(res.status, "confirmed")
@@ -544,7 +544,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
     @evidence_for(**cm.caller_evidence("stored_xss_form_confirm"))
     def test_stored_xss_confirms_through_csrf_bound_form(self):
         self._blog_reset()
-        v = StoredXssValidator(allowed_hosts=["127.0.0.1"], driver=_execution_driver())
+        v = self.leg(StoredXssValidator(allowed_hosts=["127.0.0.1"], driver=_execution_driver()))
         res = self._run_ex(v, self._blog_comment_exchange("/blog/comment"), "xss")
         self._observe(res)
         self.assertEqual(res.status, "confirmed",
@@ -558,7 +558,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
         # so a non-confirm here proves the leg keys on the UNESCAPED render, not on
         # a successful write.
         self._blog_reset()
-        v = StoredXssValidator(allowed_hosts=["127.0.0.1"], driver=_execution_driver())
+        v = self.leg(StoredXssValidator(allowed_hosts=["127.0.0.1"], driver=_execution_driver()))
         res = self._run_ex(v, self._blog_comment_exchange("/blog-safe/comment"), "xss")
         self._observe(res)
         self.assertNotEqual(res.status, "confirmed")
@@ -575,7 +575,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
 
     @evidence_for(**cm.caller_evidence("jwt_kid_confirm"))
     def test_jwt_kid_confusion_confirms(self):
-        v = JwtForgeValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(JwtForgeValidator(allowed_hosts=["127.0.0.1"]))
         res = self._run_ex(v, self._jwt_exchange("/jwt/kid"), "jwt")
         self._observe(res)
         self.assertEqual(res.status, "confirmed",
@@ -584,7 +584,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
 
     @evidence_for(**cm.caller_evidence("jwt_kid_control"))
     def test_jwt_kid_silent_on_fixed_secret_control(self):
-        v = JwtForgeValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(JwtForgeValidator(allowed_hosts=["127.0.0.1"]))
         res = self._run_ex(v, self._jwt_exchange("/jwt/kid-safe"), "jwt")
         self._observe(res)
         self.assertNotEqual(res.status, "confirmed")
@@ -594,7 +594,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
     def test_jwt_unverified_signature_confirms(self):
         # An invalid-signature token accepted for authenticated access that a
         # tokenless request is denied -> the server does not verify the signature.
-        v = JwtForgeValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(JwtForgeValidator(allowed_hosts=["127.0.0.1"]))
         res = self._run_ex(v, self._jwt_exchange("/jwt/unverified"), "jwt")
         self._observe(res)
         self.assertEqual(res.status, "confirmed",
@@ -607,7 +607,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
         # NEGATIVE CONTROL: a truly public endpoint accepts BOTH an invalid-signature
         # token and a tokenless request -> the token does not gate access, so the leg
         # must NOT claim a signature-verification bug (it skips / does not confirm).
-        v = JwtForgeValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(JwtForgeValidator(allowed_hosts=["127.0.0.1"]))
         res = self._run_ex(v, self._jwt_exchange("/jwt/public"), "jwt")
         self._observe(res)
         self.assertNotEqual(res.status, "confirmed")
@@ -623,7 +623,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
             request_body="user=wiener")
 
     def test_file_upload_confirms_active_served_upload_via_form(self):
-        v = FileUploadValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(FileUploadValidator(allowed_hosts=["127.0.0.1"]))
         res = self._run_ex(v, self._upload_exchange("/upload/avatar", "/upload/account"),
                            "file_upload")
         self.assertEqual(res.status, "confirmed",
@@ -633,7 +633,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
     def test_file_upload_silent_on_attachment_served_control(self):
         # NEGATIVE CONTROL: identical upload flow, but the stored file is served as
         # an attachment (not an active execution context) -> must NOT confirm.
-        v = FileUploadValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(FileUploadValidator(allowed_hosts=["127.0.0.1"]))
         res = self._run_ex(v, self._upload_exchange("/upload/avatar-safe", "/upload/account-safe"),
                            "file_upload")
         self.assertNotEqual(res.status, "confirmed")
@@ -647,7 +647,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
 
     @evidence_for(**cm.caller_evidence("client_trust_confirm"))
     def test_client_trust_confirms_reflected_price(self):
-        v = ClientTrustValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(ClientTrustValidator(allowed_hosts=["127.0.0.1"]))
         res = self._run_ex(v, self._price_exchange("/shop/cart"), "business_logic")
         self._observe(res)
         self.assertEqual(res.status, "confirmed",
@@ -658,7 +658,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
     def test_client_trust_silent_on_server_priced_control(self):
         # NEGATIVE CONTROL: the server ignores the client price and uses its own, so
         # the tampered sentinel is never reflected -> must NOT confirm.
-        v = ClientTrustValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(ClientTrustValidator(allowed_hosts=["127.0.0.1"]))
         res = self._run_ex(v, self._price_exchange("/shop/cart-safe"), "business_logic")
         self._observe(res)
         self.assertNotEqual(res.status, "confirmed")
@@ -692,7 +692,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
 
     @evidence_for(**cm.caller_evidence("xxe_confirm"))
     def test_xxe_confirms_on_entity_resolving_parser(self):
-        v = XxeValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(XxeValidator(allowed_hosts=["127.0.0.1"]))
         res = self._run_ex(v, self._xml_exchange("/xxe/parse"), "xxe")
         self._observe(res)
         self.assertEqual(res.status, "confirmed",
@@ -702,7 +702,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
     @evidence_for(**cm.caller_evidence("xxe_control"))
     def test_xxe_silent_on_non_resolving_parser_control(self):
         # NEGATIVE CONTROL: same XML POST shape, but the parser never resolves entities.
-        v = XxeValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(XxeValidator(allowed_hosts=["127.0.0.1"]))
         res = self._run_ex(v, self._xml_exchange("/xxe/parse-safe"), "xxe")
         self._observe(res)
         self.assertNotEqual(res.status, "confirmed")
@@ -737,7 +737,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
                         "captured request body did not carry the real JS-built XML shape")
 
         ex = HttpExchange(**captured_exchange)
-        v = XxeValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(XxeValidator(allowed_hosts=["127.0.0.1"]))
         self.assertTrue(v.applies(_finding("xxe"), ex),
                         "xxe leg did not recognise the driver-captured exchange as XML-shaped")
         res = self._run_ex(v, ex, "xxe")
@@ -755,7 +755,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
         self.assertEqual(len(matches), 1,
                          f"driver capture did not land the control POST: {rc.captured}")
         ex = HttpExchange(**matches[0])
-        v = XxeValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(XxeValidator(allowed_hosts=["127.0.0.1"]))
         res = self._run_ex(v, ex, "xxe")
         self.assertNotEqual(res.status, "confirmed",
                             "xxe leg FALSELY confirmed against the safe (non-resolving) control endpoint")
@@ -775,7 +775,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
         passive_exchange = HttpExchange(
             url=f"{self._base}/xxe/parse", method="POST",
             request_headers={"Content-Type": ctype}, request_body=body)
-        v = XxeValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(XxeValidator(allowed_hosts=["127.0.0.1"]))
         # A generic finding class (not "xxe") isolates applies() to the
         # content-shape check alone -- exactly what a shape-blind passive
         # discovery (no pre-labelled XXE hypothesis) would hand the leg.
@@ -793,7 +793,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
     @unittest.skipUnless(browser_driver.playwright_available(),
                          "playwright not installed")
     def test_browser_xss_confirms_on_real_reflected_xss(self):
-        v = BrowserXssValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(BrowserXssValidator(allowed_hosts=["127.0.0.1"]))
         res = self._run(v, "/xss/reflect?q=seed")
         self.assertEqual(res.status, "confirmed",
                          f"browser_xss leg did not confirm against a real reflected-XSS endpoint: {res.summary}")
@@ -802,7 +802,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
     @unittest.skipUnless(browser_driver.playwright_available(),
                          "playwright not installed")
     def test_browser_xss_silent_on_escaped_control(self):
-        v = BrowserXssValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(BrowserXssValidator(allowed_hosts=["127.0.0.1"]))
         res = self._run(v, "/xss/safe?q=seed")
         self.assertNotEqual(res.status, "confirmed",
                             "browser_xss leg FALSELY confirmed on an escaped (safe) endpoint")
@@ -853,8 +853,8 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
         # cookie rides along on a real cross-site auto-submit POST, and an
         # independent GET-only readback shows the state actually changed.
         self._csrf_poc_reset()
-        v = CsrfValidator(allowed_hosts=["127.0.0.1"], cross_site_poc_enabled=True,
-                          cross_site_readback_url=lambda u: u.replace("/transfer", "/state"))
+        v = self.leg(CsrfValidator(allowed_hosts=["127.0.0.1"], cross_site_poc_enabled=True,
+                          cross_site_readback_url=lambda u: u.replace("/transfer", "/state")))
         ex = self._csrf_poc_exchange("/csrf-poc/transfer")
         self._register_capture_session(ex)
         res = self._run_ex(v, ex, "csrf")
@@ -869,8 +869,8 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
         # CONTROL: the ambient cookie still rides along, but the fixture
         # rejects the browser's real, unforgeable cross-origin Origin header.
         self._csrf_poc_reset()
-        v = CsrfValidator(allowed_hosts=["127.0.0.1"], cross_site_poc_enabled=True,
-                          cross_site_readback_url=lambda u: u.replace("/transfer", "/state"))
+        v = self.leg(CsrfValidator(allowed_hosts=["127.0.0.1"], cross_site_poc_enabled=True,
+                          cross_site_readback_url=lambda u: u.replace("/transfer", "/state")))
         ex = self._csrf_poc_exchange("/csrf-poc/transfer-origin")
         self._register_capture_session(ex)
         res = self._run_ex(v, ex, "csrf")
@@ -885,8 +885,8 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
         # supply an Authorization header, so this must stay silent regardless
         # of cookie delivery.
         self._csrf_poc_reset()
-        v = CsrfValidator(allowed_hosts=["127.0.0.1"], cross_site_poc_enabled=True,
-                          cross_site_readback_url=lambda u: u.replace("/transfer", "/state"))
+        v = self.leg(CsrfValidator(allowed_hosts=["127.0.0.1"], cross_site_poc_enabled=True,
+                          cross_site_readback_url=lambda u: u.replace("/transfer", "/state")))
         ex = self._csrf_poc_exchange(
             "/csrf-poc/transfer-bearer", cookie=None,
             headers={"Authorization": "Bearer csrf-poc-fixture-bearer-token"})
@@ -902,8 +902,8 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
         # replayed with that cookie attached by hand: the run refuses it and the
         # leg skips, saying why, with nothing sent to the fixture.
         self._csrf_poc_reset()
-        v = CsrfValidator(allowed_hosts=["127.0.0.1"], cross_site_poc_enabled=True,
-                          cross_site_readback_url=lambda u: u.replace("/transfer", "/state"))
+        v = self.leg(CsrfValidator(allowed_hosts=["127.0.0.1"], cross_site_poc_enabled=True,
+                          cross_site_readback_url=lambda u: u.replace("/transfer", "/state")))
         res = self._run_ex(v, self._csrf_poc_exchange("/csrf-poc/transfer"), "csrf",
                            expect_sent=False)
         self.assertEqual(res.status, "skipped", res.summary)

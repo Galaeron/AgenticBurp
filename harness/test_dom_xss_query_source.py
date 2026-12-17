@@ -144,9 +144,10 @@ def _query(name):
 _REMAINDER = dict(parameter_location="fragment", parameter_name="", parameter_only=True)
 
 
-def _validate(url, *, headers=None, driver=None, max_visits=4, **finding_kw):
+def _validate(test, url, *, headers=None, driver=None, max_visits=4, **finding_kw):
     v = DomXssValidator(driver=driver, allowed_hosts=["127.0.0.1"], max_visits=max_visits,
                         wait_ms=600)
+    test.leg(v)
     ex = HttpExchange(url=url, method="GET", response_status=200,
                       response_headers=dict(headers or {}))
     return asyncio.run(v.validate(_finding(**finding_kw), ex))
@@ -171,7 +172,7 @@ class QueryCandidateTest(_QueryServer):
 
     def test_a_query_case_puts_the_payload_in_that_parameter_alone(self):
         d = _Recorder()
-        res = _validate(f"{self.qbase}/search?term=lamp&page=2", headers=HTML, driver=d,
+        res = _validate(self, f"{self.qbase}/search?term=lamp&page=2", headers=HTML, driver=d,
                         **_query("term"))
         self.assertEqual(res.status, "not_confirmed", res.summary)
         self.assertEqual(res.tested_parameters, (("query", "term"),))
@@ -183,7 +184,7 @@ class QueryCandidateTest(_QueryServer):
 
     def test_a_json_answer_is_not_loaded_for_its_query(self):
         d = _Recorder()
-        res = _validate(f"{self.qbase}/api/find?term=lamp", headers=JSON_TYPE, driver=d,
+        res = _validate(self, f"{self.qbase}/api/find?term=lamp", headers=JSON_TYPE, driver=d,
                         **_query("term"))
         self.assertEqual((res.status, res.control_outcome, d.visited),
                          ("skipped", NAMED_PARAMETER_UNTESTED, []))
@@ -191,7 +192,7 @@ class QueryCandidateTest(_QueryServer):
 
     def test_a_name_the_url_lacks_is_not_tested(self):
         d = _Recorder()
-        res = _validate(f"{self.qbase}/search?term=lamp", headers=HTML, driver=d, **_query("q"))
+        res = _validate(self, f"{self.qbase}/search?term=lamp", headers=HTML, driver=d, **_query("q"))
         self.assertEqual((res.status, res.control_outcome, d.visited),
                          ("skipped", NAMED_PARAMETER_UNTESTED, []))
         self.assertIn("not a query parameter", res.summary)
@@ -199,7 +200,7 @@ class QueryCandidateTest(_QueryServer):
     def test_the_request_level_attempt_adds_the_query_of_an_html_page_only(self):
         url = f"{self.qbase}/search?term=lamp"
         d = _Recorder()
-        _validate(url, headers=HTML, driver=d)
+        _validate(self, url, headers=HTML, driver=d)
         changed = [u for u in d.visited if _term(u) != "lamp"]
         self.assertTrue(changed, d.visited)
         self.assertTrue(any(urlsplit(u).fragment for u in d.visited), "raw fragment dropped")
@@ -208,13 +209,13 @@ class QueryCandidateTest(_QueryServer):
         # candidates, the raw fragment only.
         for headers in (None, JSON_TYPE):
             d = _Recorder()
-            _validate(url, headers=headers, driver=d)
+            _validate(self, url, headers=headers, driver=d)
             self.assertTrue(d.visited)
             self.assertTrue(all(_term(u) == "lamp" for u in d.visited), d.visited)
 
     def test_the_remainder_tests_the_raw_fragment_and_leaves_the_query_alone(self):
         d = _Recorder()
-        res = _validate(f"{self.qbase}/search?term=lamp", headers=HTML, driver=d, **_REMAINDER)
+        res = _validate(self, f"{self.qbase}/search?term=lamp", headers=HTML, driver=d, **_REMAINDER)
         self.assertEqual(res.status, "not_confirmed", res.summary)
         self.assertTrue(d.visited)
         for u in d.visited:
@@ -225,36 +226,36 @@ class QueryCandidateTest(_QueryServer):
 @unittest.skipUnless(_CHROMIUM, "headless Chromium is not installed")
 class RealBrowserQuerySourceTest(_QueryServer):
     def test_a_location_search_sink_is_confirmed_on_its_query_parameter(self):
-        res = _validate(f"{self.qbase}/search?term=lamp", headers=HTML, **_query("term"))
+        res = _validate(self, f"{self.qbase}/search?term=lamp", headers=HTML, **_query("term"))
         self.assertEqual(res.status, "confirmed", res.evidence)
         self.assertEqual(res.tested_parameters, (("query", "term"),))
         self.assertIn("query parameter 'term'", res.summary)
         self.assertIn("location.search", res.evidence)
 
     def test_a_server_reflection_is_not_dom_xss(self):
-        res = _validate(f"{self.qbase}/echo?term=lamp", headers=HTML, **_query("term"))
+        res = _validate(self, f"{self.qbase}/echo?term=lamp", headers=HTML, **_query("term"))
         self.assertEqual(res.status, "inconclusive", res.evidence)
         self.assertFalse(res.confirmed)
         self.assertIn("reflected XSS", res.summary)
 
     def test_a_safely_rendered_query_is_not_confirmed(self):
-        res = _validate(f"{self.qbase}/safe?term=lamp", headers=HTML, **_query("term"))
+        res = _validate(self, f"{self.qbase}/safe?term=lamp", headers=HTML, **_query("term"))
         self.assertEqual(res.status, "not_confirmed", res.evidence)
         self.assertEqual(res.tested_parameters, (("query", "term"),))
 
     def test_the_request_level_attempt_finds_the_query_sink_of_an_html_page(self):
-        res = _validate(f"{self.qbase}/search?term=lamp", headers=HTML)
+        res = _validate(self, f"{self.qbase}/search?term=lamp", headers=HTML)
         self.assertEqual(res.status, "confirmed", res.evidence)
         # Control: with no content type the old candidates run, which never
         # reach location.search.
-        res = _validate(f"{self.qbase}/search?term=lamp")
+        res = _validate(self, f"{self.qbase}/search?term=lamp")
         self.assertEqual(res.status, "not_confirmed", res.evidence)
 
     def test_the_remainder_finds_a_raw_hash_sink_the_query_case_misses(self):
         url = f"{self.qbase}/hash?term=lamp"
-        res = _validate(url, headers=HTML, **_query("term"))
+        res = _validate(self, url, headers=HTML, **_query("term"))
         self.assertEqual(res.status, "not_confirmed", res.evidence)
-        res = _validate(url, headers=HTML, **_REMAINDER)
+        res = _validate(self, url, headers=HTML, **_REMAINDER)
         self.assertEqual(res.status, "confirmed", res.evidence)
         self.assertIn("FRAGMENT", res.evidence)
 

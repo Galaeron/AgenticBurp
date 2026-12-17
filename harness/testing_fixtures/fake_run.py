@@ -190,6 +190,12 @@ def enclosed_case(allowed_hosts: Iterable[str] = ("127.0.0.1", "localhost"), **k
         enclosed_hosts = hosts
         enclosed_run: RunContext | None = None
 
+        def leg(self, validator):
+            """Bind this test's run to `validator` (as the validator factory binds
+            an engagement's run) and return it."""
+            validator.run_context = self.enclosed_run
+            return validator
+
         def run(self, result=None):
             from harness import run_context
             if self.enclosed_hosts is None:

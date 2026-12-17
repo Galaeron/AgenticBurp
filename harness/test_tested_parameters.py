@@ -62,7 +62,7 @@ class BrowserXssParameterOnlyTests(_RunCase, unittest.TestCase):
 
     def _validate(self, finding):
         driver = _SafeDriver()
-        v = BrowserXssValidator(allowed_hosts=["shop.test"], driver=driver)
+        v = self.leg(BrowserXssValidator(allowed_hosts=["shop.test"], driver=driver))
         ex = HttpExchange(url=self.URL, method="GET", request_headers={}, request_body="",
                           response_status=200, response_headers={}, response_body="")
         return asyncio.run(v.validate(finding, ex)), driver.visited
@@ -129,7 +129,7 @@ class SsrfParameterOnlyTests(_RunCase, unittest.TestCase):
                           request_headers={"Content-Type": "application/json"},
                           request_body='{"url":"http://example.com","note":"x"}',
                           response_status=200, response_body="{}")
-        v = SsrfValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(), timeout=0.01)
+        v = self.leg(SsrfValidator(allowed_hosts=["t.test"], collaborator=_FakeCollab(), timeout=0.01))
         with patch("httpx.AsyncClient.request", record):
             return asyncio.run(v.validate(finding, ex)), bodies
 
@@ -158,7 +158,7 @@ class OpenRedirectParameterOnlyTests(_RunCase, unittest.TestCase):
     def test_control_bound_input_the_request_lacks_is_untested(self):
         ex = HttpExchange(url="http://t.test/login?next=/home", method="GET", request_headers={},
                           request_body="", response_status=200, response_body="")
-        res = asyncio.run(OpenRedirectValidator(allowed_hosts=["t.test"]).validate(
+        res = asyncio.run(self.leg(OpenRedirectValidator(allowed_hosts=["t.test"])).validate(
             _finding("open_redirect", "zzz", "query", only=True), ex))
         self.assertEqual(res.status, "skipped")
         self.assertEqual(res.control_outcome, NAMED_PARAMETER_UNTESTED)
@@ -190,7 +190,7 @@ class PathTraversalParameterOnlyTests(_RunCase, unittest.TestCase):
         ex = HttpExchange(url=self.URL, method="GET", request_headers={}, request_body="",
                           response_status=200, response_body="ok")
         with patch("httpx.AsyncClient.request", record):
-            return asyncio.run(PathTraversalValidator(allowed_hosts=["t.test"]).validate(finding, ex)), sent
+            return asyncio.run(self.leg(PathTraversalValidator(allowed_hosts=["t.test"])).validate(finding, ex)), sent
 
     def test_bound_parameter_is_the_only_point_probed(self):
         # `lang` is not file-shaped: a bound dispatch tests it all the same.

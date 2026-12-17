@@ -197,7 +197,7 @@ class _Caller(_CallerBase, _RunCase, unittest.TestCase):
 
     def _csp(self, claim, exchange, target, **kwargs):
         reports, _proofs, target = self._dispatch(
-            "csp", CspValidator(allowed_hosts=[HOST]), _finding(claim), exchange, target, **kwargs)
+            "csp", self.leg(CspValidator(allowed_hosts=[HOST])), _finding(claim), exchange, target, **kwargs)
         self.assertEqual(len(reports), 1)
         return reports[0], target
 
@@ -462,7 +462,7 @@ class CspVerdictTests(_Caller):
             with self.subTest(claim=claim):
                 target = _serving(_HTML)
                 with target.patched():
-                    result = asyncio.run(CspValidator(allowed_hosts=[HOST]).validate(
+                    result = asyncio.run(self.leg(CspValidator(allowed_hosts=[HOST])).validate(
                         _finding(claim), _page()))
                 self.assertEqual((result.status, result.confirmed), ("skipped", False))
                 self.assertEqual(
@@ -480,7 +480,7 @@ class CspVerdictTests(_Caller):
         def audit(response_headers):
             """(sorted classes of the findings produced, requests sent) for one exchange."""
             orch = self._orch(hosts=(HOST,))
-            orch.validator_registry.validators = {"csp": CspValidator(allowed_hosts=[HOST])}
+            orch.validator_registry.validators = {"csp": self.leg(CspValidator(allowed_hosts=[HOST]))}
             orch.validator_registry.active_enabled = True
 
             class _State:
@@ -540,7 +540,7 @@ class CspVerdictTests(_Caller):
         global_throttle.configure(0)
         target = _serving({**_HTML, "X-Frame-Options": "DENY"})
         with target.patched():
-            results = asyncio.run(CspValidator(allowed_hosts=[HOST]).audit(_page()))
+            results = asyncio.run(self.leg(CspValidator(allowed_hosts=[HOST])).audit(_page()))
         self.assertEqual({c: (r.finding_class, r.status, r.confirmed) for c, r in results.items()},
                          {"csp": ("csp", "confirmed", True),
                           "clickjacking": ("clickjacking", "not_confirmed", False)})
@@ -548,7 +548,7 @@ class CspVerdictTests(_Caller):
         # An unsupported class in the same call is skipped without costing a fetch.
         target = _serving(_HTML)
         with target.patched():
-            results = asyncio.run(CspValidator(allowed_hosts=[HOST]).audit(_page(), ("xss",)))
+            results = asyncio.run(self.leg(CspValidator(allowed_hosts=[HOST])).audit(_page(), ("xss",)))
         self.assertEqual((results["xss"].status, target.requests), ("skipped", []))
 
 
@@ -642,7 +642,7 @@ class CspIdentityTests(_Caller):
             exchange = HttpExchange(
                 url=home.url("/dashboard"), method="GET", request_headers=dict(self._CAPTURED),
                 response_status=200, response_headers=dict(_HTML), response_body="<html></html>")
-            result = asyncio.run(CspValidator(allowed_hosts=["127.0.0.1"]).validate(
+            result = asyncio.run(self.leg(CspValidator(allowed_hosts=["127.0.0.1"])).validate(
                 _finding(claim), exchange))
             return result, list(home.requests), list(foreign.requests), foreign.url("/landing")
 
@@ -714,7 +714,7 @@ class CspIdentityTests(_Caller):
 class ReconVerdictTests(_Caller):
     def _recon(self, claim, exchange, target=None):
         async def go():
-            async with ReconValidator(allowed_hosts=[HOST], max_depth=0) as validator:
+            async with self.leg(ReconValidator(allowed_hosts=[HOST], max_depth=0)) as validator:
                 return await validator.validate(_finding(claim), exchange)
 
         with (target or _Target()).patched():

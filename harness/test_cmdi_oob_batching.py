@@ -179,8 +179,8 @@ class _GateAllowsMutating(_RunCase, unittest.TestCase):
                             response_status=200, response_body="{}")
 
     def _validate(self, collab, wire, *, timeout=0.2, templates=None):
-        validator = CommandInjectionValidator(allowed_hosts=[self.HOST], timeout=timeout,
-                                              collaborator=collab)
+        validator = self.leg(CommandInjectionValidator(allowed_hosts=[self.HOST], timeout=timeout,
+                                              collaborator=collab))
         responder = CountingResponder(wire)
         patches = [patch("httpx.AsyncClient.request", responder)]
         if templates is not None:

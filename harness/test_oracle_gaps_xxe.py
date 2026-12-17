@@ -127,7 +127,7 @@ class OracleGapXxeTests(_RunCase, unittest.TestCase):
     def run_leg(self, exchange, finding_class="file_upload"):
         finding = Finding(vulnerability_class=finding_class, severity="medium", confidence=0.5,
                           summary="s", evidence="e", suggested_test="t", basis="derived")
-        leg = XxeValidator(allowed_hosts=["127.0.0.1"], timeout=2.0, collaborator=_Collab())
+        leg = self.leg(XxeValidator(allowed_hosts=["127.0.0.1"], timeout=2.0, collaborator=_Collab()))
         self.assertTrue(leg.applies(finding, exchange))
         return asyncio.run(leg.validate(finding, exchange))
 
@@ -171,7 +171,7 @@ class OracleGapXxeTests(_RunCase, unittest.TestCase):
         exchange = self._exchange("/resolving", [("file", "a.pdf", "application/pdf", "%PDF-1.4")])
         finding = Finding(vulnerability_class="xxe", severity="medium", confidence=0.5,
                           summary="s", evidence="e", suggested_test="t", basis="derived")
-        leg = XxeValidator(allowed_hosts=["127.0.0.1"], collaborator=_Collab())
+        leg = self.leg(XxeValidator(allowed_hosts=["127.0.0.1"], collaborator=_Collab()))
         result = asyncio.run(leg.validate(finding, exchange))
         self.assertEqual(result.status, "skipped")
         self.assertEqual(_Upload.bodies, [])

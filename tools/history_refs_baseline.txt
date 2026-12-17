@@ -253,7 +253,7 @@ harness/test_remediation_tls.py 1
 harness/test_report_generator.py 6
 harness/test_run_context.py 1
 harness/test_run_engagement_run_bound.py 3
-harness/test_run_escape_callers.py 5
+harness/test_run_escape_callers.py 4
 harness/test_run_journal.py 1
 harness/test_run_queue.py 2
 harness/test_run_scoped_backend_state.py 2
@@ -325,7 +325,7 @@ harness/tool_runner.py 2
 harness/validators/api_security_validator.py 10
 harness/validators/auth_sequence_support.py 4
 harness/validators/auth_sequence_validator.py 19
-harness/validators/base.py 15
+harness/validators/base.py 12
 harness/validators/browser_xss_validator.py 12
 harness/validators/business_flow_support.py 1
 harness/validators/business_flow_validator.py 3

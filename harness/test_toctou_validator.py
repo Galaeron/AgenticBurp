@@ -89,11 +89,11 @@ class ToctouTests(_RunCase, unittest.TestCase):
                           "max_burst_size": 12})
 
     def test_skip_on_get(self):
-        v = ToctouValidator(allowed_hosts=["target.test"])
+        v = self.leg(ToctouValidator(allowed_hosts=["target.test"]))
         self.assertFalse(v.applies(_finding(), _ex(method="GET")))
 
     def test_skip_out_of_scope(self):
-        v = ToctouValidator(allowed_hosts=["target.test"])
+        v = self.leg(ToctouValidator(allowed_hosts=["target.test"]))
         r = asyncio.run(v.validate(_finding(), _ex(url="http://evil.test/x")))
         self.assertEqual(r.status, "skipped")
 
@@ -148,7 +148,7 @@ class ToctouTests(_RunCase, unittest.TestCase):
     def test_skip_when_burst_ceiling_below_two(self):
         use_policy(self, {"active_enabled": True, "allow_mutating_replay": True,
                           "max_burst_size": 1})
-        v = ToctouValidator(allowed_hosts=["target.test"])
+        v = self.leg(ToctouValidator(allowed_hosts=["target.test"]))
         # baseline read must return JSON with a non-privileged authority field
         with patch.object(v, "_get_json", new=AsyncMock(return_value=(200, {"role": "user"}))):
             r = asyncio.run(v.validate(_finding(), _ex()))
@@ -171,7 +171,7 @@ class ToctouTests(_RunCase, unittest.TestCase):
 
     @patch("harness.global_throttle.acquire", new_callable=AsyncMock)
     def test_confirms_when_field_flips_under_concurrency(self, _t):
-        v = ToctouValidator(allowed_hosts=["target.test"], burst_size=4)
+        v = self.leg(ToctouValidator(allowed_hosts=["target.test"], burst_size=4))
         reads = iter([(200, {"role": "user"}),      # baseline: not privileged
                       (200, {"role": "admin"})])    # verify: flipped
         # burst: every concurrent request returns a clean 200
@@ -187,7 +187,7 @@ class ToctouTests(_RunCase, unittest.TestCase):
     def test_single_success_is_mass_assign_not_race(self, _t):
         # field flips, but only ONE concurrent request succeeds cleanly (rest
         # rejected) -> that's mass-assignment (sequence's case), not a race.
-        v = ToctouValidator(allowed_hosts=["target.test"], burst_size=4)
+        v = self.leg(ToctouValidator(allowed_hosts=["target.test"], burst_size=4))
         reads = iter([(200, {"role": "user"}), (200, {"role": "admin"})])
         self._bound(v, lambda n: (200, "ok") if n == 1 else (409, "already applied"))
         with patch.object(v, "_get_json", new=AsyncMock(side_effect=lambda *a, **k: next(reads))):
@@ -197,7 +197,7 @@ class ToctouTests(_RunCase, unittest.TestCase):
 
     @patch("harness.global_throttle.acquire", new_callable=AsyncMock)
     def test_not_confirmed_when_no_flip(self, _t):
-        v = ToctouValidator(allowed_hosts=["target.test"], burst_size=4)
+        v = self.leg(ToctouValidator(allowed_hosts=["target.test"], burst_size=4))
         reads = iter([(200, {"role": "user"}), (200, {"role": "user"})])  # never flips
         self._bound(v, lambda n: (200, "ok"))
         with patch.object(v, "_get_json", new=AsyncMock(side_effect=lambda *a, **k: next(reads))):

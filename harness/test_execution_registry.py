@@ -185,7 +185,7 @@ class ExecutionKeyTests(_RunCase, unittest.TestCase):
 
 class ExecutionRegistryTests(_RunCase, unittest.TestCase):
     def test_a_second_case_with_the_same_shape_is_covered_not_run(self):
-        registry, validator = ExecutionRegistry(), _Counting()
+        registry, validator = ExecutionRegistry(), self.leg(_Counting())
 
         async def go():
             first = await _run(registry, validator, _ex("http://127.0.0.1/rest/basket/1?q=a"), "case-a")
@@ -207,7 +207,7 @@ class ExecutionRegistryTests(_RunCase, unittest.TestCase):
         self.assertEqual(first.summary, "injectable")
 
     def test_a_confirmed_original_is_not_confirmed_in_the_copy_for_another_case(self):
-        registry, validator = ExecutionRegistry(), _Counting()
+        registry, validator = ExecutionRegistry(), self.leg(_Counting())
 
         async def go():
             await _run(registry, validator, _ex("http://127.0.0.1/a?q=1"), "case-a")
@@ -220,7 +220,7 @@ class ExecutionRegistryTests(_RunCase, unittest.TestCase):
 
     def test_a_not_confirmed_original_is_never_upgraded(self):
         registry = ExecutionRegistry()
-        validator = _Counting(status="not_confirmed", confirmed=False)
+        validator = self.leg(_Counting(status="not_confirmed", confirmed=False))
 
         async def go():
             await _run(registry, validator, _ex("http://127.0.0.1/a?q=1"), "case-a")
@@ -229,7 +229,7 @@ class ExecutionRegistryTests(_RunCase, unittest.TestCase):
         self.assertEqual((copy.status, copy.confirmed), ("not_confirmed", False))
 
     def test_the_same_case_gets_the_stored_result_itself(self):
-        registry, validator = ExecutionRegistry(), _Counting()
+        registry, validator = ExecutionRegistry(), self.leg(_Counting())
 
         async def go():
             first = await _run(registry, validator, _ex("http://127.0.0.1/a?q=1"), "case-a")
@@ -240,7 +240,7 @@ class ExecutionRegistryTests(_RunCase, unittest.TestCase):
         self.assertEqual(len(validator.calls), 1)
 
     def test_concurrent_callers_of_one_key_share_a_single_run(self):
-        registry, validator = ExecutionRegistry(), _Counting(delay=0.05)
+        registry, validator = ExecutionRegistry(), self.leg(_Counting(delay=0.05))
 
         async def go():
             return await asyncio.gather(
@@ -255,7 +255,7 @@ class ExecutionRegistryTests(_RunCase, unittest.TestCase):
         self.assertEqual(joined.attack_artifact_id, "")
 
     def test_a_negative_control_with_no_sharing_runs_every_caller(self):
-        validator = _Counting(delay=0.05)
+        validator = self.leg(_Counting(delay=0.05))
 
         async def go():
             return await asyncio.gather(
@@ -265,7 +265,7 @@ class ExecutionRegistryTests(_RunCase, unittest.TestCase):
         self.assertEqual(len(validator.calls), 2)
 
     def test_cases_that_differ_in_identity_method_or_a_shape_field_each_run(self):
-        registry, validator = ExecutionRegistry(), _Counting()
+        registry, validator = ExecutionRegistry(), self.leg(_Counting())
         json_headers = {"Content-Type": "application/json"}
         cases = [
             _ex("http://127.0.0.1/rest/basket/1?q=a", headers=_ALICE),
@@ -297,7 +297,7 @@ class ExecutionRegistryTests(_RunCase, unittest.TestCase):
     def test_sqlmap_findings_naming_different_parameters_run_once(self):
         # The 8h juice-shop run: one request shape, findings naming path id,
         # query d, and nothing -- sqlmap (no -p) tests them all every time.
-        registry, validator = ExecutionRegistry(), _Counting()
+        registry, validator = ExecutionRegistry(), self.leg(_Counting())
         named = [("path", "id"), ("query", "d"), ("", "")]
 
         async def go():
@@ -311,7 +311,7 @@ class ExecutionRegistryTests(_RunCase, unittest.TestCase):
                         [r.summary for r in results])
 
     def test_sqlmap_still_reruns_for_another_identity_whatever_parameter_is_named(self):
-        registry, validator = ExecutionRegistry(), _Counting()
+        registry, validator = ExecutionRegistry(), self.leg(_Counting())
 
         async def go():
             await self._run_named(registry, validator,
@@ -326,7 +326,7 @@ class ExecutionRegistryTests(_RunCase, unittest.TestCase):
     def test_parameter_only_sqlmap_runs_keep_the_parameter_in_the_key(self):
         # With parameter_only sqlmap passes -p, so each named parameter is its own scan,
         # and a -p scan never stands in for the full one.
-        registry, validator = ExecutionRegistry(), _Counting()
+        registry, validator = ExecutionRegistry(), self.leg(_Counting())
         exchange = _ex("http://127.0.0.1/rest/track/1?d=x", headers=_ALICE)
 
         async def go():
@@ -338,7 +338,7 @@ class ExecutionRegistryTests(_RunCase, unittest.TestCase):
         self.assertEqual(len(validator.calls), 3, validator.calls)
 
     def test_negative_control_other_shape_keyed_validators_still_split_on_the_parameter(self):
-        registry, validator = ExecutionRegistry(), _Counting("ssti")
+        registry, validator = ExecutionRegistry(), self.leg(_Counting("ssti"))
         exchange = _ex("http://127.0.0.1/rest/track/1?d=x", headers=_ALICE)
 
         async def go():
@@ -348,7 +348,7 @@ class ExecutionRegistryTests(_RunCase, unittest.TestCase):
         self.assertEqual(len(validator.calls), 2)
 
     def test_an_object_check_on_another_object_id_still_runs(self):
-        registry, validator = ExecutionRegistry(), _Counting("cross_identity")
+        registry, validator = ExecutionRegistry(), self.leg(_Counting("cross_identity"))
 
         async def go():
             await _run(registry, validator, _ex("http://127.0.0.1/rest/basket/1", headers=_ALICE),
@@ -361,7 +361,7 @@ class ExecutionRegistryTests(_RunCase, unittest.TestCase):
     def test_a_run_that_did_not_happen_never_stands_in_for_the_check(self):
         for status in ("error", "skipped", "blocked", "inconclusive", "incomplete", "partial"):
             with self.subTest(status=status):
-                registry, validator = ExecutionRegistry(), _Counting(status=status, confirmed=False)
+                registry, validator = ExecutionRegistry(), self.leg(_Counting(status=status, confirmed=False))
 
                 async def go():
                     first = await _run(registry, validator, _ex("http://127.0.0.1/a?q=1"), "case-a")
@@ -376,7 +376,7 @@ class ExecutionRegistryTests(_RunCase, unittest.TestCase):
         for status, confirmed in (("confirmed", True), ("not_confirmed", False),
                                   ("controlled_negative", False), ("safe", False)):
             with self.subTest(status=status):
-                registry, validator = ExecutionRegistry(), _Counting(status=status, confirmed=confirmed)
+                registry, validator = ExecutionRegistry(), self.leg(_Counting(status=status, confirmed=confirmed))
 
                 async def go():
                     await _run(registry, validator, _ex("http://127.0.0.1/a?q=1"), "case-a")
@@ -390,7 +390,7 @@ class ExecutionRegistryTests(_RunCase, unittest.TestCase):
 
     def test_an_exception_reaches_the_waiter_and_is_not_stored(self):
         registry = ExecutionRegistry()
-        validator = _Counting(delay=0.05, fail=RuntimeError("boom"))
+        validator = self.leg(_Counting(delay=0.05, fail=RuntimeError("boom")))
 
         async def go():
             outcomes = await asyncio.gather(
@@ -407,7 +407,7 @@ class ExecutionRegistryTests(_RunCase, unittest.TestCase):
 
     def test_a_cancelled_run_hands_the_check_to_its_waiter(self):
         registry = ExecutionRegistry()
-        validator = _Counting(delay=0.2)
+        validator = self.leg(_Counting(delay=0.2))
 
         async def go():
             owner = asyncio.ensure_future(_run(registry, validator, _ex("http://127.0.0.1/a?q=1"), "case-a"))
@@ -424,7 +424,7 @@ class ExecutionRegistryTests(_RunCase, unittest.TestCase):
     def test_sends_saved_counts_the_requests_each_hit_avoided(self):
         budget = RequestBudget(100)
         registry = ExecutionRegistry(budget=budget)
-        validator = _Counting(budget=budget, sends=7)
+        validator = self.leg(_Counting(budget=budget, sends=7))
 
         async def go():
             for index in range(3):
@@ -459,6 +459,7 @@ class CrossPathCallerTests(_CallerBase, unittest.TestCase):
             async with RunContext.create(allowed_hosts=list(self.HOSTS), max_requests=100,
                                          gate_config={"active_enabled": True,
                                                       "allow_mutating_replay": True}) as run:
+                validator.run_context = run   # the drive's leg, bound to the run
                 registry = ExecutionRegistry(budget=run.budget) if shared else None
                 run.execution_registry = registry
                 cache = _ConfirmationCache(run, lambda cls, exchange: "case-drive", registry=registry)
@@ -949,7 +950,7 @@ class IncompleteRecoveryCallerTests(_RunCase, unittest.TestCase):
         self.assertEqual((sends, stats["misses"], stats["hits"]), (12, 4, 0))
 
     def test_concurrent_callers_allow_bounded_recovery_and_join_completed_result(self):
-        registry, validator = ExecutionRegistry(), _Counting(delay=0.02)
+        registry, validator = ExecutionRegistry(), self.leg(_Counting(delay=0.02))
         calls = 0
         async def actual():
             nonlocal calls
@@ -975,7 +976,7 @@ class IncompleteRecoveryCallerTests(_RunCase, unittest.TestCase):
 
 class TypedIncompleteReuseTests(_RunCase, unittest.TestCase):
     def test_explicit_legacy_incompleteness_is_not_reused_but_held_control_is(self):
-        registry, validator = ExecutionRegistry(), _Counting(status="not_confirmed", confirmed=False)
+        registry, validator = ExecutionRegistry(), self.leg(_Counting(status="not_confirmed", confirmed=False))
         calls = 0
         async def actual():
             nonlocal calls
@@ -995,7 +996,7 @@ class TypedIncompleteReuseTests(_RunCase, unittest.TestCase):
     def test_production_coverage_dispatch_budget_bounds_incomplete_calls(self):
         from harness.test_assessment_coverage_repair import CoverageRepairTests
         state, roles = CoverageRepairTests.fixture(None)
-        registry, validator = ExecutionRegistry(), _Counting(status="inconclusive", confirmed=False)
+        registry, validator = ExecutionRegistry(), self.leg(_Counting(status="inconclusive", confirmed=False))
         calls = []
         async def dispatch(identity, method, path, check):
             calls.append((identity, method, path, check.id))
@@ -1041,7 +1042,7 @@ class ConditionalReuseCallerTests(_RunCase, unittest.TestCase):
 
     def _dispatch(self, pairs, validator=None):
         """[(finding, exchange, case)] through one cache; returns (results, validator)."""
-        validator = validator or _Counting()
+        validator = validator or self.leg(_Counting())
         ctx = RunContext.create(allowed_hosts=["fixture.invalid"])
         cache = _ConfirmationCache(ctx, lambda *args: "unused", registry=ExecutionRegistry())
 
@@ -1106,14 +1107,14 @@ class ConditionalReuseCallerTests(_RunCase, unittest.TestCase):
         url = "http://fixture.invalid/api"
         h = {"Content-Type": "application/json"}
         f = _finding_of("cross_identity")
-        v = _Counting(name="cross_identity_validator")
+        v = self.leg(_Counting(name="cross_identity_validator"))
         _, v = self._dispatch([(f, _ex(url, "POST", h, json.dumps({"o": {"id": 1}})), "c", v),
                                (f, _ex(url, "POST", h, json.dumps({"o": {"id": 2}})), "c", v)], v)
         self.assertEqual(len(v.calls), 2)
 
     def test_a_changed_mechanism_version_runs_again(self):
         url = "http://fixture.invalid/a?q=1"
-        old, new = _Counting(), _Counting()
+        old, new = self.leg(_Counting()), self.leg(_Counting())
         new.calls = old.calls
         new.mechanism_version = "2"
         f = _finding_of("sqli")
