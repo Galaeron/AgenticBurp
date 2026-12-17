@@ -35,7 +35,10 @@ from harness.validators import (auth_sequence_support, auth_sequence_validator a
                                 sqlmap_report, sqlmap_signals, write_integrity_judges, write_integrity_plans,
                                 write_integrity_support, write_integrity_validator as wi)
 from harness.validators.base import Validator
-from harness.testing_fixtures.fake_run import enclosed_case
+import httpx
+
+from harness.safety_gate import SafetyGate, SafetyGateConfig, gate_scope
+from harness.testing_fixtures.fake_run import bind_run, enclosed_case
 
 # Refactor item 4: an active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['shop.invalid'])
@@ -55,7 +58,7 @@ SPLITS = {
 MIXINS = {wi: (write_integrity_plans._PlanningMixin, write_integrity_judges._JudgingMixin)}
 
 # Names tests patch on a validator module, and the module whose code must read them.
-PATCHED = {"sqlmap": ("parse_injection_points", "TOOL_REPORTED"), "auth_sequence_validator": ("get_default_gate",)}
+PATCHED = {"sqlmap": ("parse_injection_points", "TOOL_REPORTED")}
 PATCHED_NAMES = {n for names in PATCHED.values() for n in names}
 
 # What may never be in a sibling: the gate, scope checks, the run executor, the sqlmap launch and any
@@ -217,9 +220,10 @@ class SiblingsReadNoPatchableNameTests(_RunCase, unittest.TestCase):
                 self.assertTrue(bare_reads(source, {name}), f"{modname} no longer reads {name}")
 
     def test_control_a_sibling_that_binds_a_patched_name_at_import_is_flagged(self):
-        synthetic = "from harness.safety_gate import get_default_gate\n\ndef f():\n    return get_default_gate().config\n"
+        synthetic = ("from harness.validators.sqlmap_report import parse_injection_points\n\n"
+                     "def f(out):\n    return parse_injection_points(out)\n")
         self.assertEqual(len(bare_reads(synthetic, PATCHED_NAMES)), 1)
-        clean = "def f(gate):\n    return gate.config\n"
+        clean = "def f(parse, out):\n    return parse(out)\n"
         self.assertEqual(bare_reads(clean, PATCHED_NAMES), [])
 
 
@@ -261,28 +265,28 @@ class PatchedNameReachTests(_RunCase, unittest.TestCase):
             result = self._confirm()
         self.assertEqual(result.evidence_source, "tool_reported")
 
-    def _validate_fixation(self):
+    def _validate_fixation(self, gate_config):
         validator = asv.AuthSequenceValidator()
+        bind_run(self, validator, ["shop.invalid"], gate_config=gate_config,
+                 handler=lambda request: httpx.Response(404))
         exchange = HttpExchange(url="http://shop.invalid/api/login", method="POST",
                                 request_body='{"email": "a@b.c", "password": "x"}')
         return asyncio.run(validator.validate(_finding("session_fixation"), exchange))
 
-    def test_patching_auth_sequence_get_default_gate_reaches_validate(self):
-        calls = []
-        gate = SimpleNamespace(config=SimpleNamespace(allow_mutating_replay=False))
-        with patch.object(asv, "get_default_gate", side_effect=lambda *a, **k: calls.append(1) or gate):
-            result = self._validate_fixation()
-        self.assertTrue(calls, "validate did not read asv.get_default_gate")
+    def test_auth_sequence_reads_its_runs_gate(self):
+        # Item 4: the run's gate (no mutating replay) decides, though the process
+        # fallback gate would allow it.
+        allowing = SafetyGate(SafetyGateConfig(active_enabled=True, allow_mutating_replay=True))
+        with gate_scope(allowing):
+            result = self._validate_fixation({"active_enabled": True, "allow_mutating_replay": False})
         self.assertEqual(result.status, "skipped")
         self.assertIn("allow_mutating_replay", result.summary)
 
-    def test_control_patching_the_gates_source_module_does_not_reach_validate(self):
-        calls = []
-        gate = SimpleNamespace(config=SimpleNamespace(allow_mutating_replay=False))
-        with patch("harness.safety_gate.get_default_gate", side_effect=lambda *a, **k: calls.append(1) or gate), \
-                patch.object(asv, "get_default_gate", side_effect=lambda *a, **k: gate):
-            self._validate_fixation()
-        self.assertEqual(calls, [], "a patch on safety_gate leaked into the validator's own binding")
+    def test_control_a_run_gate_allowing_replay_is_not_refused(self):
+        refusing = SafetyGate(SafetyGateConfig(active_enabled=True, allow_mutating_replay=False))
+        with gate_scope(refusing):
+            result = self._validate_fixation({"active_enabled": True, "allow_mutating_replay": True})
+        self.assertNotIn("allow_mutating_replay", result.summary)
 
 
 class SafetyMachineryStaysTests(_RunCase, unittest.TestCase):

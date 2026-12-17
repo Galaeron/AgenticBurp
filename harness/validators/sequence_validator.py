@@ -42,7 +42,7 @@ import httpx
 from harness import global_throttle
 from harness.control_outcome import CONTROL_HELD
 from harness.models import Finding, HttpExchange, request_body_is_placeholder
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
 from .base import Validator, ValidationResult
 from harness.validators.sqlmap import _looks_like_json, _content_type_of
@@ -243,7 +243,7 @@ class SequenceValidator(Validator):
         headers.setdefault("Content-Type",
                            "application/json" if kind == "json" else "application/x-www-form-urlencoded")
         try:
-            async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 # 1. baseline read
                 b_status, baseline = await self._get_json(client, exchange.url, headers)
@@ -353,7 +353,7 @@ class SequenceValidator(Validator):
         path = normalize_path(url)
         if self.allowed_hosts and not scope_lock.host_in_scope(url, self.allowed_hosts):
             return self._skip(f"host {urlsplit(url).hostname!r} out of scope")
-        gate = get_default_gate()
+        gate = self.run_context.gate
         _, _, ceiling = gate.mutating_headroom(None, self.name)
         if ceiling < 2:
             return self._skip(f"a write built from the read and its restore need 2 mutating sends "

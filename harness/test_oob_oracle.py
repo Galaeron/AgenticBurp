@@ -31,7 +31,7 @@ from harness import global_throttle, safety_gate
 from harness.models import Finding, HttpExchange
 from harness.oracle_framework import OracleRegistry
 from harness.validators.ssrf_validator import SsrfValidator
-from harness.testing_fixtures.fake_run import enclosed_case
+from harness.testing_fixtures.fake_run import enclosed_case, use_policy
 
 # Refactor item 4: an active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['127.0.0.1'])
@@ -85,18 +85,14 @@ class OobOracleTest(_RunCase, unittest.TestCase):
                 time.sleep(0.05)
         else:
             raise RuntimeError("leg-verification fixture did not come up")
-        safety_gate.reset_default_gate()
-        # Seed the gate SCOPE too: the scope lock (3c622c3) fails closed on an
-        # empty active scope, so without the fixture host the SSRF probe is
-        # refused and the oracle never reaches VERIFIED.
-        safety_gate.get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
-                                      "allowed_hosts": ["127.0.0.1"]})
+
+    def setUp(self):
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
 
     @classmethod
     def tearDownClass(cls):
         cls._server.shutdown()
         cls._thread.join(timeout=5.0)
-        safety_gate.reset_default_gate()
 
     def test_real_callback_reaches_verified(self):
         """The vulnerable endpoint really fetches the URL param server-side --

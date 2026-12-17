@@ -42,7 +42,7 @@ from harness import browser_driver
 from harness import driver_capture
 from harness.testing_fixtures.leg_fault import bound_test_names, outcomes_with_leg_severed
 from harness.testing_fixtures.loopback_port import bind_browser_safe
-from harness.testing_fixtures.fake_run import enclosed_case
+from harness.testing_fixtures.fake_run import enclosed_case, use_policy
 
 # Refactor item 4: an active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['127.0.0.1'])
@@ -177,20 +177,17 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
             response.read()
         if not listener.record_preflight(preflight, cls._base):
             raise RuntimeError("leg-verification fixture cannot reach the callback listener")
-        safety_gate.reset_default_gate()
-        # Seed the gate's SCOPE too, not just the mode flags: the scope lock
-        # (3c622c3) fails closed on an empty active scope, so without the
-        # fixture host here every mutating leg is refused at authorize() and
-        # skips ("not authorized") before it can confirm. The per-validator
-        # allowed_hosts is a separate check and does not arm the gate.
-        safety_gate.get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
-                                      "allowed_hosts": ["127.0.0.1"]})
+
+    def setUp(self):
+        super().setUp()
+        # The run's gate admits active and mutating legs inside its scope (the
+        # fixture host), or every mutating leg skips "not authorized".
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
 
     @classmethod
     def tearDownClass(cls):
         cls._server.shutdown()
         cls._thread.join(timeout=5.0)
-        safety_gate.reset_default_gate()
 
     @classmethod
     def _sent_count(cls):

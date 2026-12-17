@@ -9,10 +9,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import AsyncMock, patch, MagicMock
 
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import get_default_gate, reset_default_gate
 from harness.run_context import RunContext, ScopePolicy
 from harness.validators.toctou_validator import ToctouValidator
-from harness.testing_fixtures.fake_run import enclosed_case
+from harness.testing_fixtures.fake_run import enclosed_case, use_policy
 
 # Refactor item 4: an active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['target.test', '127.0.0.1'])
@@ -85,15 +84,9 @@ class _StateFixture:
 
 class ToctouTests(_RunCase, unittest.TestCase):
     def setUp(self):
-        reset_default_gate()
-        # Seed scope: the gate fails closed on an empty active scope (3c622c3),
-        # so without this the mutating burst below is refused before the race leg
-        # runs and the test asserts against a bare out-of-scope skip.
-        get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
-                          "max_burst_size": 12, "allowed_hosts": ["target.test"]})
-
-    def tearDown(self):
-        reset_default_gate()
+        # The run's gate (scope: target.test) admits the mutating burst below.
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True,
+                          "max_burst_size": 12})
 
     def test_skip_on_get(self):
         v = ToctouValidator(allowed_hosts=["target.test"])
@@ -153,9 +146,8 @@ class ToctouTests(_RunCase, unittest.TestCase):
             fixture.close()
 
     def test_skip_when_burst_ceiling_below_two(self):
-        reset_default_gate()
-        get_default_gate({"active_enabled": True, "allow_mutating_replay": True, "max_burst_size": 1,
-                          "allowed_hosts": ["target.test"]})
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True,
+                          "max_burst_size": 1})
         v = ToctouValidator(allowed_hosts=["target.test"])
         # baseline read must return JSON with a non-privileged authority field
         with patch.object(v, "_get_json", new=AsyncMock(return_value=(200, {"role": "user"}))):
@@ -164,8 +156,7 @@ class ToctouTests(_RunCase, unittest.TestCase):
         self.assertIn("max_burst_size", r.summary)
 
     def _bound(self, v, answer):
-        """Bind `v` to a run whose gate is the configured default gate (its
-        max_burst_size) and whose transport answers answer(n) -> (status, text)
+        """Bind `v` to a run under the test's policy (its max_burst_size) and whose transport answers answer(n) -> (status, text)
         for the n-th burst send; returns the list of methods sent."""
         import httpx
         from harness.testing_fixtures.fake_run import bind_run
@@ -175,7 +166,7 @@ class ToctouTests(_RunCase, unittest.TestCase):
             sent.append(request.method)
             status, text = answer(len(sent))
             return httpx.Response(status, text=text)
-        bind_run(self, v, ["target.test"], handler=handler, gate=get_default_gate())
+        bind_run(self, v, ["target.test"], handler=handler)
         return sent
 
     @patch("harness.global_throttle.acquire", new_callable=AsyncMock)

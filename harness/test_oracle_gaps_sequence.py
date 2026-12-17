@@ -16,7 +16,7 @@ import httpx
 from harness import global_throttle, safety_gate
 from harness.models import Finding, HttpExchange
 from harness.validators.sequence_validator import SequenceValidator, _names_an_item
-from harness.testing_fixtures.fake_run import enclosed_case
+from harness.testing_fixtures.fake_run import enclosed_case, use_policy
 
 # Refactor item 4: an active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['t.test', 'target.test'])
@@ -35,12 +35,7 @@ _FINDING = Finding(vulnerability_class="mass_assignment", confidence=0.5, severi
 class SequenceCreateSkipTests(_RunCase, unittest.TestCase):
     def setUp(self):
         global_throttle.configure(0)
-        safety_gate.reset_default_gate()
-        safety_gate.get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
-                                      "allowed_hosts": ["target.test"]})
-
-    def tearDown(self):
-        safety_gate.reset_default_gate()
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
 
     def _run(self, method, path, headers, get_status=401, error_body=None):
         sent = []

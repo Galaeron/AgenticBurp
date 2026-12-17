@@ -13,7 +13,7 @@ from harness.models import Finding, HttpExchange
 from harness.validators.idor_read_validator import (
     IdorReadValidator, _locate_id, _foreign_ids, _with_id,
 )
-from harness.testing_fixtures.fake_run import enclosed_case
+from harness.testing_fixtures.fake_run import enclosed_case, use_policy
 
 # Refactor item 4: an active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['t.test'])
@@ -26,12 +26,7 @@ def _f():
 
 class _Gate(_RunCase, unittest.TestCase):
     def setUp(self):
-        safety_gate.reset_default_gate()
-        safety_gate.get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
-                                      "allowed_hosts": ["t.test"]})
-
-    def tearDown(self):
-        safety_gate.reset_default_gate()
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
 
 
 class HelperTests(_RunCase, unittest.TestCase):

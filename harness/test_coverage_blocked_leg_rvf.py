@@ -265,11 +265,9 @@ class CoverageSharedAuthLegEngagementTests(_RunCase, unittest.TestCase):
         orch.engagement_coverage_case_drive = False
         orch.run_active_probe = AsyncMock(return_value={
             "iterative_result": {"stop_reason": "gave_up", "findings": []}, "integration": {}})
-        gate = SimpleNamespace(config=SimpleNamespace(allow_mutating_replay=True))
         smoke._target(self, False)
         with (patch("harness.engagement_builder.build_engagement", side_effect=canned),
               patch.object(CoverageTracker, "pending_leg_cells", auth_only),
-              patch.object(asv, "get_default_gate", return_value=gate),
               patch.object(asv.AuthSequenceValidator, "_check_username_enum",
                            sub_check("enum", "username_enumeration")),
               patch.object(asv.AuthSequenceValidator, "_check_weak_password",

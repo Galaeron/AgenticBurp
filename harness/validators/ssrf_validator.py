@@ -23,7 +23,7 @@ import httpx
 import harness.collaborator as _collab
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
 from .base import SentAnswer, Validator, ValidationResult, artifact_id_of
 from .injection_targets import (param_targets, select_targets, coverage_note, tested_inputs,
@@ -154,7 +154,7 @@ class SsrfValidator(Validator):
             run = self.run_context
             if run is not None:
                 return await self._send_in_run(run, method, url, headers, body, unsent, label)
-            async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 resp = await client.request(method, url, headers=headers or None,
                                             content=body or None)
@@ -186,15 +186,9 @@ class SsrfValidator(Validator):
         """The path GatedAsyncClient takes inside an entered run, taken here
         because GatedAsyncClient reports every run transport failure as a
         ConnectError, and a lost response must be told apart from a refused
-        connection. Same policy: the default gate when it is not the run's own,
-        then the run transport's scope, gate and budget."""
+        connection. Same policy: the run transport's scope, the run's gate and
+        its budget."""
         url = str(httpx.URL(url))
-        gate = get_default_gate()
-        if gate is not run.gate:
-            decision = gate.authorize(validator_name=self.name, method=method, url=url,
-                                      body=body or None)
-            if not decision.allowed:
-                raise SafetyGateBlocked(decision)
         outcome = await run.target_transport().send_creds(
             method, url, capability=self.name, headers=dict(headers or {}), body=body or None,
             max_redirects=0)

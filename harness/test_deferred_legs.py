@@ -13,7 +13,7 @@ from harness.validators.nosql_validator import (NosqlValidator, _administrator_r
 from harness.run_context import RunContext, ScopePolicy
 from harness.test_run_context import _Fixture
 from types import SimpleNamespace
-from harness.testing_fixtures.fake_run import enclosed_case
+from harness.testing_fixtures.fake_run import enclosed_case, use_policy
 
 # Refactor item 4: an active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['t', 'target.test'])
@@ -127,10 +127,7 @@ class VerbTamperTests(_RunCase, unittest.TestCase):
         # V15: GET/POST denied but a mutating method (PUT/PATCH/DELETE) is open --
         # only tried under the explicit try_mutating_methods opt-in. RETIRED
         # (review 2026-09-09): this is an observation, not a confirmed bypass.
-        from harness.safety_gate import reset_default_gate, get_default_gate
-        reset_default_gate()
-        self.addCleanup(reset_default_gate)
-        get_default_gate({"active_enabled": True, "allow_mutating_replay": True})
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
         v = VerbTamperValidator(allowed_hosts=["target.test"], try_mutating_methods=True)
         ex = _exchange(url="http://target.test/api/item/1", method="GET", status=403)
         # safe methods all deny (403), the first mutating method (PUT) succeeds
@@ -347,11 +344,7 @@ class FileUploadTests(_RunCase, unittest.TestCase):
     def setUp(self):
         # The leg checks allow_mutating_replay before sending anything (WG-2), so
         # the mocked-client tests run with it on; the gate itself is mocked out.
-        from harness import safety_gate
-        safety_gate.reset_default_gate()
-        safety_gate.get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
-                                      "allowed_hosts": ["target.test"]})
-        self.addCleanup(safety_gate.reset_default_gate)
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
         self.v = FileUploadValidator(allowed_hosts=["target.test"])
 
     def test_applies_post(self):
@@ -430,16 +423,9 @@ class RealWrapperFileUploadTests(_RunCase, unittest.TestCase):
     before any upload request was sent. This test uses the real wrapper + gate."""
 
     def setUp(self):
-        from harness import safety_gate
-        safety_gate.reset_default_gate()
-        # Seed scope so the upload POST clears the fail-closed gate (3c622c3).
-        safety_gate.get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
-                                      "allowed_hosts": ["target.test"]})
+        # The run's gate (scope: target.test) admits the upload POST.
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
         self.v = FileUploadValidator(allowed_hosts=["target.test"])
-
-    def tearDown(self):
-        from harness import safety_gate
-        safety_gate.reset_default_gate()
 
     def _validate_with(self, handler):
         # Refactor item 4: the leg's GatedAsyncClient sends through the enclosing

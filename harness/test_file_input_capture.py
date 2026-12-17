@@ -409,15 +409,9 @@ class FileUploadValidatorCapturedFieldTest(_RunCase, unittest.TestCase):
     own file-field and text-field names instead of a bare `file` part."""
 
     def setUp(self):
-        from harness import safety_gate
-        safety_gate.reset_default_gate()
-        safety_gate.get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
-                                      "allowed_hosts": ["target.test"]})
+        from harness.testing_fixtures.fake_run import use_policy
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
         self.posts: list[dict] = []
-
-    def tearDown(self):
-        from harness import safety_gate
-        safety_gate.reset_default_gate()
 
     def _validate(self, exchange):
         from unittest.mock import AsyncMock, patch
@@ -442,13 +436,12 @@ class FileUploadValidatorCapturedFieldTest(_RunCase, unittest.TestCase):
             return httpx.Response(200, json={"url": f"/uploads/{fname}"})
 
         # Refactor item 4: the leg sends through its run, whose transport is
-        # `handler` and whose gate is the configured default gate.
-        from harness.safety_gate import get_default_gate
+        # `handler` and whose gate is the test's policy (use_policy).
         from harness.testing_fixtures.fake_run import bind_run
         finding = Finding(vulnerability_class="file_upload", severity="medium", confidence=0.7,
                           summary="t", evidence="t", suggested_test="t", basis="derived")
         validator = fu_mod.FileUploadValidator(allowed_hosts=["target.test"])
-        bind_run(self, validator, ["target.test"], handler=handler, gate=get_default_gate())
+        bind_run(self, validator, ["target.test"], handler=handler)
         with patch("harness.global_throttle.acquire", new_callable=AsyncMock):
             return asyncio.run(validator.validate(finding, exchange))
 
@@ -467,10 +460,8 @@ class FileUploadValidatorCapturedFieldTest(_RunCase, unittest.TestCase):
         self.assertIn('name="file"; filename="', self.posts[0]["body"])
 
     def test_control_writes_off_sends_nothing(self):
-        from harness import safety_gate
-        safety_gate.reset_default_gate()
-        safety_gate.get_default_gate({"active_enabled": True, "allow_mutating_replay": False,
-                                      "allowed_hosts": ["target.test"]})
+        from harness.testing_fixtures.fake_run import use_policy
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": False})
         r = self._validate(_captured_upload())
         self.assertEqual(r.status, "skipped")
         self.assertEqual(self.posts, [])

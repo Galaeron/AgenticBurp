@@ -21,7 +21,7 @@ from harness.validators.injection_targets import NAMED_PARAMETER_UNTESTED, teste
 from harness.validators.open_redirect_validator import OpenRedirectValidator
 from harness.validators.path_traversal_validator import PathTraversalValidator
 from harness.validators.ssrf_validator import SsrfValidator
-from harness.testing_fixtures.fake_run import enclosed_case
+from harness.testing_fixtures.fake_run import enclosed_case, use_policy
 
 # Refactor item 4: an active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['t.test', 'shop.test'])
@@ -111,10 +111,7 @@ class _FakeCollab:
 class SsrfParameterOnlyTests(_RunCase, unittest.TestCase):
     def setUp(self):
         # The SSRF sends are mutating POSTs: the gate must allow mutating replay.
-        safety_gate.reset_default_gate()
-        safety_gate.get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
-                                      "allowed_hosts": ["t.test"]})
-        self.addCleanup(safety_gate.reset_default_gate)
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
 
     def _validate(self, finding):
         bodies = []
@@ -175,9 +172,7 @@ class PathTraversalParameterOnlyTests(_RunCase, unittest.TestCase):
 
     def setUp(self):
         global_throttle.configure(0)
-        safety_gate.reset_default_gate()
-        safety_gate.get_default_gate({"active_enabled": True, "allowed_hosts": ["t.test"]})
-        self.addCleanup(safety_gate.reset_default_gate)
+        use_policy(self, {"active_enabled": True})
 
     def _validate(self, finding):
         sent = []
