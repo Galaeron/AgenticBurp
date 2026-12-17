@@ -217,12 +217,10 @@ harness/test_remediation_sqlite_lifetime.py 1
 harness/test_remediation_tls.py 1
 harness/test_report_generator.py 1
 harness/test_run_context.py 1
-harness/test_run_engagement_run_bound.py 3
 harness/test_run_escape_callers.py 5
 harness/test_run_journal.py 1
 harness/test_run_queue.py 1
 harness/test_run_scoped_backend_state.py 2
-harness/test_run_scoped_events.py 3
 harness/test_run_start_snapshot.py 1
 harness/test_run_summary_ledger.py 2
 harness/test_runtime_provenance.py 1
@@ -231,7 +229,6 @@ harness/test_safety_gate.py 11
 harness/test_sarif_adapter.py 2
 harness/test_scanner_overlap_appendix.py 1
 harness/test_scope_discovery.py 5
-harness/test_score_provenance.py 3
 harness/test_second_order.py 1
 harness/test_second_order_transport.py 1
 harness/test_sensitive_file_confirmation.py 1
@@ -258,7 +255,6 @@ harness/test_testing_fakes.py 1
 harness/test_token_file_permissions.py 1
 harness/test_tool_broker.py 2
 harness/test_tool_process_lifecycle.py 3
-harness/test_tool_traffic_accounting.py 3
 harness/test_traversal_write_allowance.py 1
 harness/test_unsent_not_negative_rvp.py 7
 harness/test_validator_capability_golden.py 1
@@ -352,7 +348,7 @@ harness/worklist_investigator.py 12
 testing/blind-test-kit/harness_driver.py 1
 testing/config_manifest.py 2
 testing/corpus_holdout.py 2
-testing/corpus_sanitize.py 3
+testing/corpus_sanitize.py 1
 testing/egress_probe.py 2
 testing/labels/manifest.py 1
 testing/nightly_precision.py 1
@@ -367,7 +363,6 @@ testing/test_corpus_holdout.py 2
 testing/test_corpus_sanitize.py 1
 testing/test_dryrun_cross_user_dispatch.py 2
 testing/test_egress_probe.py 2
-testing/test_eval_adapter.py 3
 testing/test_eval_metrics.py 2
 testing/test_pool_strict_runs.py 1
 testing/test_release_doctor.py 1
@@ -378,6 +373,5 @@ testing/test_run_web_objective_auth.py 1
 testing/test_run_web_objective_profile.py 1
 testing/test_score.py 2
 testing/test_score_eval_metrics_reroute.py 2
-testing/test_strict_benchmark_health.py 3
-testing/test_strict_score_eval_metrics_reroute.py 3
+testing/test_strict_score_eval_metrics_reroute.py 1
 tools/backlog_index.py 1

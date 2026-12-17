@@ -1,4 +1,4 @@
-"""WL-12 (E40): `run_engagement(execute=True)` owns one bounded, cancellable run.
+"""`run_engagement(execute=True)` owns one bounded, cancellable run.
 
 The plan-execute driver behind `/engagement/{host}/run` (double-gated: the request's
 `execute` AND `engagement.driver_execute`) fetched each funded GET target through
@@ -274,7 +274,7 @@ class RunEngagementRunBoundTests(unittest.TestCase):
                                          "cancelled": False})
         self.assertIn("run request ceiling reached",
                       [r.get("stopped") for r in result["rounds"]])
-        # Mutating replay is forced off for the driver's run, as for the RV-G routes.
+        # Mutating replay is forced off for the driver's run, as for the other active routes.
         self.assertFalse(owned.gate.config.allow_mutating_replay)
 
     def test_all_targets_run_when_the_ceiling_allows(self):
@@ -285,7 +285,7 @@ class RunEngagementRunBoundTests(unittest.TestCase):
         self.assertEqual(result["run"]["requests_used"], 2 * _TARGETS)
 
     def test_ceiling_falls_back_to_the_standalone_analysis_ceiling(self):
-        # ARC-3 ships runs.max_requests; the fallback applies only when it is unset.
+        # config.yaml ships runs.max_requests; the fallback applies only when it is unset.
         cfg = _config(analyze_max=3)
         cfg["runs"]["max_requests"] = None  # unset (G2: a dropped key takes config.yaml's value)
         result = self._drive(cfg)

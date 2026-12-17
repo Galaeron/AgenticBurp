@@ -227,8 +227,8 @@ def run_corpus_strict(corpus_path, manifest_path, *, config=None, n_runs=3,
     (never stamped "complete" from an empty/partial store) and carries a
     `run_health` block explaining why, while its (partial) metrics stay
     fully visible on the artifact -- nothing is hidden, only mislabeled
-    honestly. A genuinely healthy run is unaffected: it still certifies
-    `complete=True`/`run_health.eligible=True` exactly as before this fix.
+    honestly. A genuinely healthy run certifies
+    `complete=True`/`run_health.eligible=True`.
     """
     config = config or _load_config()
     git_revision = git_revision or _git_rev()

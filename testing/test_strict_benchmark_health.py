@@ -1,10 +1,9 @@
-"""Tests for testing/strict_benchmark.py's run-health certification (F04).
+"""Tests for testing/strict_benchmark.py's run-health certification.
 
-FR-1's defect: `_one_run()` discarded `run_exchanges`'s return value, and
-`run_corpus_strict()` passed a hardcoded `complete=True` to
-`build_eval_artifact` regardless of whether the run actually worked -- an
-all-failing (or entirely un-persisted) run still emitted a "complete"
-artifact. This module tests the fix at two layers:
+`_one_run()` keeps `run_exchanges`'s return value, and `run_corpus_strict()`
+passes `build_eval_artifact` a `complete` flag from the run's own health, so an
+all-failing (or entirely un-persisted) run never emits a "complete" artifact.
+This module tests that at two layers:
 
   * `assess_run_health` -- a PURE function (no IO, no model): given
     synthetic `ExchangeOutcome`s + the findings a run persisted, does it
@@ -83,7 +82,7 @@ class AssessRunHealthPureTests(unittest.TestCase):
 
     def test_empty_findings_on_a_completed_run_is_ineligible(self):
         # All 3 exchanges "completed" (no error, agents dispatched), but
-        # nothing was ever found/persisted -- FR-1 says this must NOT be
+        # nothing was ever found/persisted -- this must NOT be
         # certified eligible: offline, it is indistinguishable from a
         # silently-inoperative detector.
         outcomes = [_outcome(i, findings=[]) for i in range(3)]
@@ -201,7 +200,7 @@ class RunCorpusStrictHealthFalsifierTests(unittest.TestCase):
                         git_revision="deadbeef",
                     )
             finally:
-                # FR-1 cleanup: the cache global must come back exactly as
+                # Cleanup: the cache global must come back exactly as
                 # it went in, even though run_corpus_strict re-inits it
                 # per run internally.
                 self.assertEqual(store._DB_PATH, orig_db,
