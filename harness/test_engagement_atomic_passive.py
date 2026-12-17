@@ -16,6 +16,7 @@ from harness.ollama_client import OllamaResult
 from harness.run_context import RunContext
 from harness import test_pairing_contract as pairing
 from harness.test_run_summary_ledger import _build, _InertStubOllama
+from harness.config_model import refresh_settings
 
 
 _PRIOR_HEADER = "PRIOR FINDINGS ON THIS HOST"
@@ -331,7 +332,7 @@ finally: fixture.doCleanups()
             conn.execute("ALTER TABLE findings DROP COLUMN engagement_id")
             conn.execute("ALTER TABLE ledger_events DROP COLUMN engagement_id")
             # A database from before these columns also predates versioned migrations
-            # (item 17): version 0, so the next connect re-runs the guarded adds.
+            # Version 0, so the next connect re-runs the guarded adds.
             conn.execute("DROP TABLE schema_version")
             conn.commit()
         finally:
@@ -347,7 +348,7 @@ finally: fixture.doCleanups()
         cache.init_cache(db_path=str(Path(self.tmp.name) / "cache.db"))
         provider = ContextProvider()
         self.server.orchestrator = _build(provider)
-        # A known window large enough that prompt fitting (TOK-4) keeps the prior
+        # A known window large enough that prompt fitting keeps the prior
         # findings: with the unknown-window fallback they are elided, and both
         # the reuse check and the injected-leak control below see nothing.
         from harness import prompt_budget
@@ -540,6 +541,7 @@ class PassiveAnalyzeSnapshotTests(unittest.IsolatedAsyncioTestCase):
         provider = ContextProvider()
         self.orch = _build(provider)
         self.orch.config.setdefault("runs", {})["hypothesis_cache"] = {"enabled": True}
+        refresh_settings(self.orch)  # the mixins read the typed settings
         exchange = HttpExchange(url="http://run-summary.test/hypothesis", method="GET", response_status=200, response_body="ok")
         await self.orch.analyze(exchange, engagement_id="eng-A")
         calls = len(provider.prompts)
@@ -613,6 +615,7 @@ class PassiveAnalyzeSnapshotTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(mode=mode):
                 self.orch = _build(_InertStubOllama())
                 self.orch.config.setdefault("runs", {})["hypothesis_cache"] = {"enabled": True}
+                refresh_settings(self.orch)  # the mixins read the typed settings
                 ctx = RunContext.create(allowed_hosts=["run-summary.test"], config=self.orch.config)
                 exchange = HttpExchange(url="http://run-summary.test/" + mode, method="GET", response_status=200, response_body="ok")
                 failure = [AgentReport(agent="sqli", model="synthetic", findings=[], raw_error="synthetic error")]
@@ -635,6 +638,7 @@ class PassiveAnalyzeSnapshotTests(unittest.IsolatedAsyncioTestCase):
         from types import SimpleNamespace
         from harness.models import AnalysisResponse, StageOutcome
         self.orch.config.setdefault("runs", {})["hypothesis_cache"] = {"enabled": True}
+        refresh_settings(self.orch)  # the mixins read the typed settings
         exchange = HttpExchange(url="http://run-summary.test/stored-failure", method="GET", response_status=200, response_body="ok")
         failed = StageOutcome(name="agent_dispatch", status="failed")
         full = AnalysisResponse(coordinator_model="synthetic", dispatched_agents=[], agent_reports=[],
@@ -654,6 +658,7 @@ class PassiveAnalyzeSnapshotTests(unittest.IsolatedAsyncioTestCase):
         provider = ContextProvider()
         self.orch = _build(provider)
         self.orch.config.setdefault("runs", {})["hypothesis_cache"] = {"enabled": True}
+        refresh_settings(self.orch)  # the mixins read the typed settings
         exchange = HttpExchange(url="http://run-summary.test/cache-storage", method="GET", response_status=200, response_body="ok")
         first = await self.orch.analyze(exchange, engagement_id="eng-A")
         self.assertTrue(provider.prompts, "missing entry must invoke passive inference")
@@ -676,6 +681,7 @@ class PassiveAnalyzeSnapshotTests(unittest.IsolatedAsyncioTestCase):
         provider = ContextProvider()
         self.orch = _build(provider)
         self.orch.config.setdefault("runs", {})["hypothesis_cache"] = {"enabled": True}
+        refresh_settings(self.orch)  # the mixins read the typed settings
         exchange = HttpExchange(url="http://run-summary.test/cache-authority", method="GET",
                                 response_status=200, response_body="ok")
         await self.orch.analyze(exchange, engagement_id="eng-A")
@@ -714,6 +720,7 @@ class PassiveAnalyzeSnapshotTests(unittest.IsolatedAsyncioTestCase):
         provider = ContextProvider()
         self.orch = _build(provider)
         self.orch.config.setdefault("runs", {})["hypothesis_cache"] = {"enabled": True}
+        refresh_settings(self.orch)  # the mixins read the typed settings
         tags = ["info_disclosure", "external", "knowledge", "ordinary"]
         for partition, marker in [("", "LEGACY_GLOBAL_PRIVATE_MARKER"),
                                   ("eng-A", "OWNED_BUT_UNATTRIBUTED_MARKER"),

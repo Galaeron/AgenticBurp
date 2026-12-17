@@ -1,4 +1,4 @@
-"""Item 19: the audit log stays tamper-evident across rotation (harness.events_audit_chain).
+"""The audit log stays tamper-evident across rotation (harness.events_audit_chain).
 
 Each tampering test has the same negative control: the untouched log verifies. Logs are
 written through the real AuditLogger, small max_file_size so they rotate."""

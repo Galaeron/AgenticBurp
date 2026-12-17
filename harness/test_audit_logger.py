@@ -136,7 +136,7 @@ class TestAuditLogger(unittest.TestCase):
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
     def test_close_releases_the_audit_file(self):
-        """I11: close() detaches and closes the file handler; a replacement
+        """close() detaches and closes the file handler; a replacement
         logger with the same name closes the handlers it replaces."""
         handler = next(h for h in self.logger._logger.handlers
                        if isinstance(h, ChainedAuditFileHandler))
@@ -144,7 +144,7 @@ class TestAuditLogger(unittest.TestCase):
                                   enable_console=False, enable_file=True)
         self.assertNotIn(handler, replacement._logger.handlers,
                          "a replaced audit file handler was left attached")
-        # Item 19: the chained file opens per write, so nothing holds it open:
+        # The chained file opens per write, so nothing holds it open:
         # the file can be renamed (what rotation does) while a logger exists.
         os.replace(self.log_file, self.log_file + ".moved")
         replacement.close()
@@ -326,7 +326,7 @@ class TestAuditLogger(unittest.TestCase):
             self.assertIn("[REDACTED]", content)
 
     def test_nested_dict_secret_redacted_R09(self):
-        """PR-9 / R09: _sanitize_data only sanitized TOP-LEVEL keys, so a
+        """_sanitize_data only sanitized TOP-LEVEL keys, so a
         credential nested inside another dict (e.g. {"creds": {"password":
         "x"}}) survived into the persisted audit event. It must now be
         redacted at any depth."""

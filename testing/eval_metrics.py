@@ -1,6 +1,6 @@
 """
 eval_metrics.py -- shared scalar metric primitives and cross-run dispersion
-helper (P1-3).
+helper.
 
 Before this module, three independent codebases each computed precision/
 recall/F1 (and, for the two multi-run drivers, cross-run dispersion) with

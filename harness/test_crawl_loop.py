@@ -740,7 +740,7 @@ class SessionFreshnessTransportTests(unittest.TestCase):
         self.assertEqual([e["kind"] for e in ctx.freshness().events], ["session_stale"])
 
     def test_one_stream_event_fills_both_session_views(self):
-        """Item 19: the freshness log and the transport health events used to be two
+        """The freshness log and the transport health events used to be two
         separate writes; now one session.<kind> event feeds both, with the same data."""
         from harness import events
         seen = []

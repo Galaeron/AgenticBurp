@@ -30,12 +30,12 @@ from harness.models import Finding, HttpExchange
 from harness.test_confirmation_soundness_rve import _finding, _verdicts
 from harness.test_default_history_caller import _exchange
 from harness.test_proof_artifacts import _ProofCallerBase, _Target, _sent_text as _sent_text_raw
-from harness.testing_fixtures.sent_probe import CountingResponder, seed_gate_scope
+from harness.testing_fixtures.sent_probe import CountingResponder
 from harness.validators import command_injection_validator as cmdi
 from harness.validators.command_injection_validator import CommandInjectionValidator
-from harness.testing_fixtures.fake_run import enclosed_case
+from harness.testing_fixtures.fake_run import enclosed_case, use_policy
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['127.0.0.1', 't.test'])
 
 def _sent_text(proof, artifact_id) -> str:
@@ -170,11 +170,7 @@ class _GateAllowsMutating(_RunCase, unittest.TestCase):
     HOST = "t.test"
 
     def setUp(self):
-        seed_gate_scope([self.HOST])
-
-    def tearDown(self):
-        from harness import safety_gate
-        safety_gate.reset_default_gate()
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
 
     def _exchange(self):
         return HttpExchange(url=f"http://{self.HOST}/api/ping", method="POST",

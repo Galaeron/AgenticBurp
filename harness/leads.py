@@ -1,4 +1,4 @@
-"""HU-2: a ranked queue of unproven leads, each with a ready-to-send request.
+"""A ranked queue of unproven leads, each with a ready-to-send request.
 
 Read-only. Nothing here sends traffic: every field is derived from what the
 pipeline already recorded (stored findings, retained captures, the evidence

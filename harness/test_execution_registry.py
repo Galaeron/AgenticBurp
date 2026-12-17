@@ -32,7 +32,7 @@ from harness.test_engagement_transport_callers import _EngagementCallerBase, _co
 from harness.validators.base import ValidationResult, Validator
 from harness.testing_fixtures.fake_run import enclosed_case
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['127.0.0.1', 'fixture.invalid', 'shop.test', 'localhost'])
 
 _ALICE = {"Authorization": "Bearer alice-token"}
@@ -197,7 +197,7 @@ class ExecutionRegistryTests(_RunCase, unittest.TestCase):
         self.assertTrue(second.summary.endswith("injectable"))
         self.assertEqual((second.baseline_artifact_id, second.attack_artifact_id,
                           second.control_artifact_ids), ("", "", ()))
-        # Batch H: the copy is not case-b's proof, so its confirmed status becomes
+        # The copy is not case-b's proof, so its confirmed status becomes
         # inconclusive with its flag (status and flag never disagree).
         self.assertEqual((first.status, second.status), ("confirmed", "inconclusive"))
         # The original is untouched and still names its exchanges.
@@ -213,7 +213,7 @@ class ExecutionRegistryTests(_RunCase, unittest.TestCase):
             await _run(registry, validator, _ex("http://127.0.0.1/a?q=1"), "case-a")
             return await _run(registry, validator, _ex("http://127.0.0.1/a?q=2"), "case-b")
         copy = asyncio.run(go())
-        self.assertEqual(copy.status, "inconclusive")  # batch H: was "confirmed" with confirmed=False
+        self.assertEqual(copy.status, "inconclusive")  # Was "confirmed" with confirmed=False
         self.assertFalse(copy.confirmed)
         # Nothing was sent for case-b; the proof is named, not counted.
         self.assertEqual((copy.sent_count, copy.covered_by), (0, "case-a"))
@@ -383,7 +383,7 @@ class ExecutionRegistryTests(_RunCase, unittest.TestCase):
                     return await _run(registry, validator, _ex("http://127.0.0.1/a?q=2"), "case-b")
                 copy = asyncio.run(go())
                 self.assertEqual(len(validator.calls), 1)
-                # Batch H: a covered confirmed copy reads inconclusive, never
+                # A covered confirmed copy reads inconclusive, never
                 # status "confirmed" with confirmed=False.
                 expected = "inconclusive" if status == "confirmed" else status
                 self.assertEqual((copy.status, copy.confirmed), (expected, False))

@@ -67,7 +67,7 @@ SSTI_FILE_DELETE = ObjectiveProfile(
 # itself comes from the chain's confirmation preflight, where only the
 # cross_identity leg (a second identity) confirms IDOR: the single-principal
 # read differential in `validators/idor_read_validator.py` never confirms
-# (RV-D2), so it cannot open this objective. This profile only governs what
+#, so it cannot open this objective. This profile only governs what
 # happens *after* that proof already succeeded. Unlike
 # SSTI_FILE_DELETE the action is a read (GET), never a mutation, so it needs
 # no `allow_mutating_replay` opt-in -- GET is always the safety gate's SAFE
@@ -117,7 +117,7 @@ class ObjectiveTask:
 
 @dataclass(frozen=True)
 class ObjectiveDeclaration:
-    """LB-6: the typed objective profile a benchmark/smoke runner accepts.
+    """The typed objective profile a benchmark/smoke runner accepts.
 
     Every field restates the registered profile it names, so a declaration can
     narrow a profile (a lower request ceiling) but never widen it: a different

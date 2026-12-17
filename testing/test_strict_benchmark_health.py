@@ -1,4 +1,4 @@
-"""Tests for testing/strict_benchmark.py's run-health certification (FR-1, F04).
+"""Tests for testing/strict_benchmark.py's run-health certification (F04).
 
 FR-1's defect: `_one_run()` discarded `run_exchanges`'s return value, and
 `run_corpus_strict()` passed a hardcoded `complete=True` to

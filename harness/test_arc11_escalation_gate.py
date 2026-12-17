@@ -27,6 +27,7 @@ from harness.models import HttpExchange
 from harness.orchestrator_chain import ChainMixin
 from harness.orchestrator_confirm import ConfirmMixin
 from harness.run_manifest import RunManifest
+from harness.config_model import attach_settings
 
 _HOST = "shop.test"
 
@@ -173,7 +174,7 @@ class _RecordingAgent:
 
 class _ProbeHost(ConfirmMixin):
     def __init__(self, config, registry=None):
-        self.config = config
+        attach_settings(self, config)
         self.allowed_hosts = ["localhost"]
         self.ollama = object()
         self.iterative_agent_enabled = True

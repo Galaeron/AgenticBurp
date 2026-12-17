@@ -1,4 +1,4 @@
-"""Config schema validation + reproducibility fingerprint (W-20).
+"""Config schema validation + reproducibility fingerprint.
 
 The config is layered: config.yaml (safe committed defaults) with an optional
 git-ignored config.local.yaml deep-merged over it (local wins). Nothing
@@ -72,7 +72,7 @@ class _ValidatorsSection(BaseModel):
 
 
 def parse_validators_flags(cfg: dict) -> dict:
-    """R01: the ONE place a raw `validators:` config dict is turned into real
+    """The ONE place a raw `validators:` config dict is turned into real
     booleans for safety-critical flags. `validate_config` below type-checks
     the merged config through this same pydantic model, but historically
     only used that check to emit warnings -- callers (SafetyGateConfig.from_dict)
@@ -98,14 +98,14 @@ def parse_validators_flags(cfg: dict) -> dict:
 
 class _PrivacySection(BaseModel):
     model_config = ConfigDict(extra="allow")
-    # StrictBool (WL-11): only a real YAML/JSON boolean is accepted. The quoted
+    # StrictBool: only a real YAML/JSON boolean is accepted. The quoted
     # string "false" (truthy in Python), "no", 0 and null are rejected rather
     # than coerced, so a typo can never silently turn third-party lookups on.
     external_lookups: StrictBool = True
 
 
 def parse_privacy_flags(section) -> dict:
-    """WL-11: the ONE place the raw `privacy:` config section is turned into
+    """The ONE place the raw `privacy:` config section is turned into
     real booleans. `privacy.external_lookups` (default true, so default
     behaviour is unchanged) gates every outbound call the "passive" analysis
     makes to third-party services about components seen in captured traffic
@@ -222,7 +222,7 @@ def validate_config(cfg: dict, *, strict: bool = False) -> ConfigValidationResul
             "live validators will fail closed (W-17), so nothing will be confirmed. "
             "Declare the target scope."
         )
-    # RV-S: a malformed protected-route entry is ignored, so it declares nothing
+    # A malformed protected-route entry is ignored, so it declares nothing
     # protected (fail closed). A warning, not an error: the rest of the list stands.
     from harness import ownership_declarations
     warnings.extend(ownership_declarations.config_problems(cfg))
@@ -244,7 +244,7 @@ from harness.config_fingerprint import (  # noqa: E402,F401
 
 
 # ---------------------------------------------------------------------------
-# P1-4: named operating profiles.
+# Named operating profiles.
 #
 # Presets bundle EXISTING config knobs (routing fail-open mode, concurrency,
 # active/mutating validator flags, autonomous discovery, the oracle, model
@@ -312,7 +312,7 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     "engagement.driver_execute",
     "engagement.feature_crawl",
     "engagement.coverage_drive_legs",
-    # R11-10: identity-substituted replays of another identity's capture.
+    # identity-substituted replays of another identity's capture.
     "engagement.coverage_identity_substitution",
     # ffuf inside runs sends its own wordlist traffic to the target.
     "engagement.discovery_ffuf",
@@ -321,10 +321,10 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     "engagement.discovery_recursion_depth",
     "coordinator.cloud_primary",
     "coordinator.cloud_reasoning",
-    # P2-1: the business-context planning pass re-ranks the worklist and proposes
+    # The business-context planning pass re-ranks the worklist and proposes
     # chains; passive-only ("just analyze captured traffic") forces it off too.
     "business_context.enabled",
-    # LB-2: driver-based request capture drives a real browser against the
+    # driver-based request capture drives a real browser against the
     # target to observe JS-issued requests -- active target traffic, same as
     # autonomous_discovery.enabled above; passive-only forces it off too.
     "driver_capture.enabled",
@@ -341,7 +341,7 @@ _PASSIVE_FORCE_OFF_KNOBS: tuple[str, ...] = (
     "engagement.crawl_per_principal",
     # Retry rounds sweep the worklist again until the deadline -- active traffic.
     "engagement.retry_rounds.enabled",
-    # R11-4: the final pass sends the legs earlier budgets set aside -- active traffic.
+    # The final pass sends the legs earlier budgets set aside -- active traffic.
     "engagement.final_pass.enabled",
     # The server-error follow-up hands database-error leads to sqlmap / the nosql
     # leg -- active traffic. Forced to False (= 0 leads); the passive ledger stays.
@@ -518,7 +518,7 @@ def resolve_operating_profile(
     selected -- this is the required default (config.yaml ships
     `operating_profile: "none"`).
 
-    `explicit_keys` (P0-5): the set of dotted config paths the OPERATOR
+    `explicit_keys`: the set of dotted config paths the OPERATOR
     explicitly set, if the caller has a clean provenance source for that
     (harness/server.py's load_config() sources this from the keys present in
     the git-ignored config.local.yaml overlay). When given, it is

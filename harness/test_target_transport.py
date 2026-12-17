@@ -1,4 +1,4 @@
-"""W-16 -- the single TargetTransport: naming, the is_host_allowed scope bridge,
+"""The single TargetTransport: naming, the is_host_allowed scope bridge,
 standalone-context construction, and credential-forwarding via send_creds.
 
 Hermetic: no network. The one send-path test stubs TargetTransport.execute so it

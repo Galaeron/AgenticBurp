@@ -1,4 +1,4 @@
-"""R11-8 (b): the session legs the owner allowed on 2026-11-19, each through the
+"""The session legs the owner allowed on 2026-11-19, each through the
 real dispatch (Orchestrator._validate_findings -> validators/registry.py inside an
 entered RunContext) against an owned loopback app, with a matched negative.
 
@@ -130,7 +130,7 @@ class TokenExpiryTests(_LegBase):
         self.assertEqual(app.received, [])
 
     def test_class_gate_keeps_the_expiry_proof_to_its_own_class(self):
-        """R11-1: the expiry proof is no logout proof and no JWT-forgery proof; a
+        """The expiry proof is no logout proof and no JWT-forgery proof; a
         logout finding never runs the expiry check."""
         from harness.validators.auth_sequence_validator import AuthSequenceValidator
         from harness.validators.base import proves_finding_class

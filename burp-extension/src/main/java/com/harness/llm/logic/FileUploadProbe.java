@@ -5,7 +5,7 @@ import java.util.regex.Pattern;
 
 /**
  * Payload construction for file_upload_validation. Montoya-free. The
- * verdict is the harness's (review item 12): the arm posts what the upload
+ * verdict is the harness's: the arm posts what the upload
  * and its fetch-back returned, file_upload_validator's rule judges it.
  *
  * Deliberately uses the EICAR antivirus test string, not any of the

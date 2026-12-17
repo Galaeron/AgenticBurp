@@ -229,13 +229,13 @@ def ollama_models(orchestrator) -> list[str]:
     """The models an engagement sends to Ollama: the coordinator and reasoning
     models (a role a config moves to another provider is left out) and every
     agent's model."""
-    config = getattr(orchestrator, "config", None) or {}
-    coord = config.get("coordinator") or {}
+    settings = getattr(orchestrator, "settings", None)
+    coord = settings.coordinator if settings is not None else None
     models = set()
-    if coord.get("provider", "ollama") == "ollama":
+    if coord is not None and coord.provider == "ollama":
         from harness.coordinator import reasoning_model
-        models.add(getattr(orchestrator, "coordinator_model", None) or coord.get("model"))
-        models.add(reasoning_model(config))
+        models.add(getattr(orchestrator, "coordinator_model", None) or coord.model)
+        models.add(reasoning_model(coord))
     agents = getattr(getattr(orchestrator, "agent_manager", None), "agents", None) or {}
     models.update(getattr(agent, "model", None) for agent in agents.values())
     return sorted(m for m in models if isinstance(m, str) and m.strip())

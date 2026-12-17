@@ -17,11 +17,12 @@ from harness import store
 from harness import active_verification
 from harness.models import TestPlan, ValidationSubmission
 from harness.ollama_client import OllamaError
+from harness.config_model import build_config
 
 
 # Escalation needs a model that the operator configured; there is no built-in
 # fallback model name (see active_verification._resolve_escalation_model).
-_ESCALATION_CONFIG = {"coordinator": {"model": "test-reasoning-model"}}
+_ESCALATION_CONFIG = build_config({"coordinator": {"model": "test-reasoning-model"}}).typed
 
 
 def _make_plan(category="xss", severity="high", confidence=0.7, escalated=False,
@@ -67,7 +68,7 @@ class ActiveVerificationTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_confirmed_submission_produces_no_next_step(self):
         # status == "confirmed" is what decide_next_step treats as "done, stop".
-        # Batch H: the flag must agree with the status, so a confirmed result is
+        # The flag must agree with the status, so a confirmed result is
         # submitted as confirmed=True (reflection_context_validation is on the
         # store's confirmation-capability allowlist, so the pair is accepted).
         plan = _make_plan()

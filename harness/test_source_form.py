@@ -1,4 +1,4 @@
-"""Tests for the shared in-session source-form replay primitive (LB-1).
+"""Tests for the shared in-session source-form replay primitive.
 
 harness.validators.source_form.fetch_source_form is the single place that now
 does what stored_xss_validator, file_upload_validator, auth_sequence_validator

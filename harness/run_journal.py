@@ -116,7 +116,7 @@ class RunJournal:
     def put(self, unit: str, payload: dict) -> None:
         """Write (or replace) one unit in a single short transaction.
 
-        Item 19: announced on the one event stream (harness.events) with the unit key
+        Announced on the one event stream (harness.events) with the unit key
         only -- never the payload -- and written by this journal as the sink."""
         from harness import events
         events.emit("run_journal", "journal.unit", {"root_job_id": self.root_job_id, "unit": unit},

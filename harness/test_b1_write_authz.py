@@ -1,4 +1,4 @@
-"""B1-T2: cross_identity write-side authorization leg with mandatory restore.
+"""cross_identity write-side authorization leg with mandatory restore.
 
 Every case runs against an owned loopback HTTP fixture (a generic JSON object
 store), dispatched through the real registry (for_finding + bind_run_context)
@@ -19,6 +19,7 @@ from harness.models import AgentReport, Finding, HttpExchange
 from harness.run_context import RunContext
 from harness.validators.registry import ValidatorRegistry
 from harness.chain_stage_patch import chain_patch
+from harness.config_model import attach_settings
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -222,7 +223,7 @@ class WriteAuthorizationTests(_Fixture):
 
 
 class OwnershipMethodTests(_Fixture):
-    """Batch G (item 4): the ownership gate reads the validated exchange's method
+    """The ownership gate reads the validated exchange's method
     passed down explicitly (was a ContextVar set around validate())."""
 
     async def _methods_asked(self, method):
@@ -475,7 +476,7 @@ class ConfirmationCallerTests(_Fixture):
         from harness.orchestrator_confirm import ConfirmMixin
         reg, run = self.build(registry_writes=registry_writes)
         caller = ConfirmMixin()
-        caller.config = {"validators": {"active_enabled": True}}
+        attach_settings(caller, {"validators": {"active_enabled": True}})
         caller.allowed_hosts = ["127.0.0.1"]
         caller.validator_registry = reg
         reg.validators = {"cross_identity": reg.validators["cross_identity"]}

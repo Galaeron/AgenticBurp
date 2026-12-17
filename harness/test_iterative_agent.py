@@ -29,7 +29,7 @@ class _Resp:
     def __init__(self, status, text="", headers=None):
         self.status_code = status
         self.text = text
-        # W-16: sends now go through run_context.TargetTransport, which inspects
+        # Sends now go through run_context.TargetTransport, which inspects
         # response headers (e.g. for redirect handling), so the mock must carry them.
         self.headers = headers or {}
 
@@ -81,7 +81,7 @@ class IterativeAgentTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(r.findings[0].confirmed)  # LLM reasoning never sets confirmed
 
     async def test_self_reported_authority_fields_are_stripped(self):
-        """R02: an agent's raw finding dict can carry ANY key the model
+        """An agent's raw finding dict can carry ANY key the model
         chooses to write. proof_id/case_id/review_verdict must be discarded
         exactly like confirmed -- none of them are earned by model output."""
         ollama = _ScriptedOllama([
@@ -542,7 +542,7 @@ class DuplicateProposalTests(unittest.IsolatedAsyncioTestCase):
                           request_body='{"subject":"x","note":"n"}', response_status=201)
         body = lambda p, v: _fresh({"action": "mutate", "location": "body", "param": p, "value": v})
         from harness.run_context import standalone_context
-        ctx = standalone_context(["localhost"], gate=gate)   # ARC-11: injected, not patched
+        ctx = standalone_context(["localhost"], gate=gate)   # Injected, not patched
         try:
             result, net, ollama = await self._drive(
                 [body("subject", "y"), body("subject", "z"), body("note", "y"),

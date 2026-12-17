@@ -15,7 +15,7 @@ from harness import audit_logger
 from harness import model_activity
 from harness import cancel_guard
 
-# ARC-9: parts of this module live in sibling modules; every name stays importable
+# Parts of this module live in sibling modules; every name stays importable
 # from here. The siblings read this module's names at call time (patches reach them).
 from harness.ollama_client_errors import (  # noqa: E402
     OllamaError, OllamaModelNotFoundError, OllamaInvalidJSONError, OllamaOutputCappedError,
@@ -83,8 +83,7 @@ def staged(client, label: str, run=None):
 
 
 def on_run(client, run):
-    """`client` with its model calls governed by `run`'s own Ollama circuit breaker
-    (AR-2), unchanged when the run has none or the client cannot carry one."""
+    """`client` with its model calls governed by `run`'s own Ollama circuit breaker, unchanged when the run has none or the client cannot carry one."""
     breaker = circuit_breaker.run_ollama_breaker(run)
     if breaker is None or not isinstance(client, (_StagedClient, OllamaClient)):
         return client
@@ -102,7 +101,7 @@ _STAGE_MAX_FIELDS = ("max_prompt_tokens",)
 def is_cloud_model(model: str) -> bool:
     """True for an Ollama cloud model (`gemma4:31b-cloud`, `glm-4.6:cloud`). Those
     run off-host, ignore options.num_ctx and are not in /api/ps, so the context
-    guard and the preflight leave them alone. SEC-1: OllamaClient refuses them
+    guard and the preflight leave them alone. OllamaClient refuses them
     unless `ollama.allow_cloud_models` is true (see parse_allow_cloud_models)."""
     name = str(model or "").strip().lower()
     return name.endswith("-cloud") or name.endswith(":cloud")
@@ -121,7 +120,7 @@ def parse_allow_cloud_models(value) -> bool:
 
 
 def cloud_refusal_reason(models) -> str:
-    """The operator-facing reason a cloud model was refused (SEC-1)."""
+    """The operator-facing reason a cloud model was refused."""
     names = ", ".join(sorted({str(m) for m in models if m}))
     return (f"cloud model(s) {names} refused: a -cloud/:cloud model runs off-host, so "
             "exchange content would leave this machine. Use a local model, or set "
@@ -149,7 +148,7 @@ class OllamaClient(_ContextWindowGuard):
         # byte-identical to the one sent before these keys existed.
         self.api, self.max_output_tokens, self.reasoning_effort = parse_backend_settings(
             api, max_output_tokens, reasoning_effort, think)
-        # SEC-1: `ollama.allow_cloud_models` (default false). Every model call
+        # `ollama.allow_cloud_models` (default false). Every model call
         # goes through _chat, which refuses a cloud-suffixed model before any
         # request unless this is true, whichever slot (coordinator, routing,
         # agent override, writeups) or live /settings toggle chose it.
@@ -241,7 +240,7 @@ class OllamaClient(_ContextWindowGuard):
         self._context_probed_at: dict[str, float] = {}
         self._max_prompt_tokens: dict[str, int] = {}
         self._context_warned: set[tuple[str, str]] = set()
-        # TOK-4: each model's trained maximum context from POST /api/show
+        # Each model's trained maximum context from POST /api/show
         # (0 = the server answered without one, never asked again).
         self._show_windows: dict[str, int] = {}
 
@@ -415,7 +414,7 @@ class OllamaClient(_ContextWindowGuard):
         return bool(self.think) and stage in self.think
 
     def _refuse_cloud_model(self, model, run_id: str = "") -> None:
-        """SEC-1: raise OllamaCloudModelRefusedError, before anything is sent or
+        """Raise OllamaCloudModelRefusedError, before anything is sent or
         counted as an attempt, for a cloud model this client may not use. The
         receipt marks the call as not attempted, so no tokens are settled."""
         if self.allow_cloud_models or not is_cloud_model(model):

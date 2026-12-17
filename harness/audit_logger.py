@@ -246,7 +246,7 @@ class AuditLogger:
         self._logger.setLevel(self.log_level)
 
         # Replace existing handlers. Close them too: the named logger is shared,
-        # so a replaced RotatingFileHandler otherwise keeps its file open (I11).
+        # so a replaced RotatingFileHandler otherwise keeps its file open.
         self.close()
 
         # Add console handler
@@ -264,7 +264,7 @@ class AuditLogger:
         # just because audit storage happens to be unwritable.
         if self.enable_file:
             try:
-                # Item 19: a hash-chained file that archives on rotation (see
+                # A hash-chained file that archives on rotation (see
                 # harness/events_audit_chain.py); max_backups is now the number of
                 # archives kept, and each deletion beyond it is chained.
                 file_handler = ChainedAuditFileHandler(
@@ -325,7 +325,7 @@ class AuditLogger:
     def _sanitize_value(cls, value: Any) -> Any:
         """Recursively apply the same key/value redaction _sanitize_data
         applies at the top level, to nested dicts AND lists at every
-        depth. PR-9 / R09: a top-level-only sanitizer let a nested
+        depth. A top-level-only sanitizer let a nested
         credential (e.g. {"creds": {"password": "x"}}) survive into a
         persisted audit event -- this closes that gap. Audit logs are not
         model input (no detection-recall concern here), so this stays
@@ -472,7 +472,7 @@ class AuditLogger:
             error_message=error_message,
         )
         
-        # Item 19: the audit stream goes through the one emitter (harness.events);
+        # The audit stream goes through the one emitter (harness.events);
         # this logger's own chained file is the sink.
         events.emit(service or "audit", f"audit.{event_type.value}", event.to_dict(),
                     run_id=run_id, sink=lambda _ev: self._log_event(event))

@@ -23,6 +23,7 @@ from harness.orchestrator_confirm import ConfirmMixin
 from harness.run_context import RunContext
 from harness.validators.base import ValidationResult
 from harness.validators.registry import ValidatorRegistry
+from harness.config_model import attach_settings
 
 
 class _FallbackOnly:
@@ -81,7 +82,7 @@ class _DirectAndFallback:
 def _caller(validators):
     config = {"validators": {"enabled": True}}
     caller = ConfirmMixin()
-    caller.config = config
+    attach_settings(caller, config)
     caller.allowed_hosts = ["routing.invalid"]
     caller.validator_registry = ValidatorRegistry(config)
     caller.validator_registry.validators = validators

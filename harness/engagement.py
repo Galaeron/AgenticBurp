@@ -50,7 +50,7 @@ _PRIVILEGED = re.compile(
     re.IGNORECASE,
 )
 
-# WL-02: the ONE object-id path-segment rule shared by role_crawl's matrix rows
+# The ONE object-id path-segment rule shared by role_crawl's matrix rows
 # and this module's endpoint keys (normalize_path / path_id_values). A whole
 # segment is an object id when it is all digits, 12+ contiguous hex characters
 # (a Mongo ObjectId, a hex digest), or a canonical hyphenated UUID. Before this,
@@ -141,7 +141,7 @@ def leaf_object_id_index(path: str) -> int | None:
     return found
 
 
-# R11-9: `template["body_source"]` of a write body built from the object's observed
+# `template["body_source"]` of a write body built from the object's observed
 # read (settable fields only), not a captured request's body.
 READ_BUILT_BODY = "read"
 
@@ -162,7 +162,7 @@ def _body_quality(template: dict | None) -> int:
 
 
 def template_from_exchange(ex) -> dict:
-    """A compact, replayable request TEMPLATE captured from a real exchange (R05):
+    """A compact, replayable request TEMPLATE captured from a real exchange:
     method, query string, request body, content-type, and the observed leaf object
     id -- the detail the graph otherwise fabricates away (empty body, {id}->1, query
     stripped). Accepts an HttpExchange or a dict."""
@@ -403,7 +403,7 @@ PRINCIPAL_CELL_SOURCE_ROLE_VIEW = "role_view"   # adopted from a role-only recor
 
 def principal_cell(*, role: str, status, reachable: bool, session_ref: str | None = None,
                    observed_at: float | None = None, source: str = "") -> dict:
-    """One principal's observation of one endpoint operation (WL-02)."""
+    """One principal's observation of one endpoint operation."""
     return {"status": status, "role": role or "", "reachable": bool(reachable),
             "session_ref": session_ref, "observed_at": observed_at, "source": source or ""}
 
@@ -503,19 +503,19 @@ class SurfaceEndpoint:
     object_scoped: bool = False
     findings: list = field(default_factory=list)         # [{class, severity, confidence, confirmed}]
     status: str = "discovered"        # discovered | analyzed | validated
-    # Captured request TEMPLATE (R05): the real query/body/content-type/object-id
+    # Captured request TEMPLATE: the real query/body/content-type/object-id
     # observed for this endpoint, so the graph + coverage replay its actual shape
     # instead of fabricating an empty body, a stripped query, and id=1. None until
     # a capture is recorded (record_template); replay falls back to fabrication.
     template: dict | None = None
-    # P2-1: business-impact contribution from the Application Semantic Model,
+    # business-impact contribution from the Application Semantic Model,
     # set by EngagementState.apply_semantic_model (default-off business-context
     # pass). None until an ASM is applied -- and while None, fused_score() adds
     # NOTHING for it, so a run without the ASM ranks byte-for-byte as before (the
     # negative control). Never a confirmation; only re-ranking.
     business_score: float | None = None
     business_reasons: list = field(default_factory=list)
-    # WL-02: the authoritative per-principal access record (principal_id ->
+    # The authoritative per-principal access record (principal_id ->
     # principal_cell) and the principals that reached this operation. The role
     # view above is derived from these.
     access_by_principal: dict = field(default_factory=dict)
@@ -530,7 +530,7 @@ class SurfaceEndpoint:
                                      reachable: bool, session_ref: str | None = None,
                                      observed_at: float | None = None,
                                      source: str = "") -> bool:
-        """Merge one principal's observation of this operation (WL-02) and
+        """Merge one principal's observation of this operation and
         re-derive the role view. Other principals' cells are kept; see
         merge_principal_cell for the same-principal time rule."""
         self._adopt_role_only_entries()
@@ -569,7 +569,7 @@ class SurfaceEndpoint:
 
     def merge_access_record(self, by_principal=None, by_role=None, reachable_roles=None) -> None:
         """Merge one matrix record (an EndpointAccess.to_dict(), another state's
-        endpoint, or a legacy role-only record) into this endpoint (WL-02).
+        endpoint, or a legacy role-only record) into this endpoint.
 
         Principal cells merge per principal. Roles of the record that no cell
         covers (role-only data) are kept as cells keyed by the role label; a role
@@ -613,7 +613,7 @@ class SurfaceEndpoint:
         if not self.access or self.reachable_roles:
             return False
         # a role-view value is a status, or the list of distinct statuses its
-        # principals observed (WL-02); every one must be an error for "dead".
+        # principals observed; every one must be an error for "dead".
         return all(v is None or (isinstance(v, int) and v >= 500)
                    for value in self.access.values() for v in _status_values(value))
 
@@ -652,7 +652,7 @@ class SurfaceEndpoint:
             f.get("confidence", 0.0)))
 
     def add_finding(self, f: dict) -> None:
-        """Attach a finding, de-duped by vulnerability_class, MONOTONICALLY (R07).
+        """Attach a finding, de-duped by vulnerability_class, MONOTONICALLY.
 
         A CONFIRMED finding is proof. It is never overwritten or downgraded by a
         later UNCONFIRMED hypothesis, whatever the hypothesis's model confidence
@@ -682,7 +682,7 @@ class SurfaceEndpoint:
         for k in ("evidence", "summary", "url", "confirmation_method",
                   "validator", "identity", "basis", "proof_id", "case_id",
                   "confirmed_by_leg", "header_fingerprint",
-                  # R11-10: a verdict on another identity's capture says so.
+                  # A verdict on another identity's capture says so.
                   "replayed_from_identity", "credential_substitution"):
             if f.get(k):
                 slim[k] = f[k]
@@ -695,7 +695,7 @@ class SurfaceEndpoint:
                 continue
             ex_conf = bool(existing.get("confirmed"))
             new_conf = slim["confirmed"]
-            # A proof is never downgraded by an unconfirmed hypothesis (R07).
+            # A proof is never downgraded by an unconfirmed hypothesis.
             if ex_conf and not new_conf:
                 return
             stronger = (
@@ -764,7 +764,7 @@ class SurfaceEndpoint:
             score += 0.3
             reasons.append(f"captured parameter(s) {', '.join(params[:3])} -- injection point")
 
-        # P2-1: business impact from the Application Semantic Model (a
+        # Business impact from the Application Semantic Model (a
         # value-bearing checkout/payment/role endpoint outranks a generic static
         # page). Additive and STRICTLY OPT-IN: None (no ASM applied) adds nothing,
         # so the ranking is unchanged without the business-context pass. Placed
@@ -814,11 +814,11 @@ class SurfaceEndpoint:
             # proved dead or malformed.
             "dead_endpoint": self.is_repeat_5xx_artifact(),
             "malformed_or_encoded": self.is_malformed_or_encoded(),
-            # P2-1: surfaced only when an ASM was applied (None otherwise), so a
+            # Surfaced only when an ASM was applied (None otherwise), so a
             # dict consumer / the report can see WHY an endpoint was re-ranked.
             "business_score": self.business_score,
             "business_reasons": self.business_reasons,
-            # WL-02: the authoritative per-principal access record; `access` and
+            # The authoritative per-principal access record; `access` and
             # `reachable_roles` above are the role view derived from it.
             "access_by_principal": self.access_by_principal,
             "reachable_principals": self.reachable_principals,
@@ -1009,7 +1009,7 @@ class EngagementState:
     # replacing the old flat queue. Never holds a credential value -- only the
     # fact one was learned and where.
     graph: "object" = None
-    # RV-S: operator-declared protected path patterns for this engagement's target
+    # operator-declared protected path patterns for this engagement's target
     # (protected_routes.py has the syntax). Only an operator sets it; nothing
     # derived from target content or a model writes here. The missing-auth leg
     # confirms only a route listed here or in config authz.protected_paths.
@@ -1050,7 +1050,7 @@ class EngagementState:
         return n
 
     def merge_from(self, other: "EngagementState") -> int:
-        """Fold another engagement's discoveries into this one (R19).
+        """Fold another engagement's discoveries into this one.
 
         The closed-loop re-crawl builds a SEPARATE state (`st2`) as a newly-leaked
         identity; without merging, the surface and findings reachable only as that
@@ -1068,7 +1068,7 @@ class EngagementState:
                 continue
             for f in ep.findings or []:
                 mine.add_finding(f)
-            # WL-02: merge per principal (and any role-only entries), never
+            # Merge per principal (and any role-only entries), never
             # replacing another principal's observation.
             mine.merge_access_record(ep.access_by_principal, ep.access, ep.reachable_roles)
             if ep.template and not mine.template:
@@ -1099,7 +1099,7 @@ class EngagementState:
         """From /crawl-roles: the access matrix + object-scoping per endpoint,
         plus the derived IDOR findings.
 
-        WL-02: the matrix is MERGED per principal (`by_principal` cells), not
+        The matrix is MERGED per principal (`by_principal` cells), not
         replaced: a later crawl that saw only bob never erases alice's cell, and a
         newer observation of the same principal/operation updates it (see
         merge_principal_cell). A role-only record (no `by_principal`, e.g. an
@@ -1137,7 +1137,7 @@ class EngagementState:
 
     def record_template(self, url: str, method: str, exchange) -> None:
         """Attach the captured request TEMPLATE to the endpoint so the graph and
-        coverage replay its real shape instead of fabricating (R05). When several
+        coverage replay its real shape instead of fabricating. When several
         captures map to one endpoint, keep the most informative (a body/query/
         object-id beats an empty one)."""
         ep = self._ep(method, normalize_path(url))
@@ -1149,7 +1149,7 @@ class EngagementState:
         def _richness(t: dict | None) -> tuple:
             if not t:
                 return (-1, 0)
-            # R11-9: at equal richness a captured body beats one built from a read,
+            # At equal richness a captured body beats one built from a read,
             # which beats the crawler's guess, so a real body always takes over.
             return ((1 if t.get("body") else 0) + (1 if t.get("query") else 0)
                     + (1 if t.get("object_id") else 0), _body_quality(t))
@@ -1159,7 +1159,7 @@ class EngagementState:
         self._read_built_writes(normalize_path(url))
 
     def _read_built_writes(self, path: str) -> None:
-        """R11-9: give each PUT/PATCH of one object at `path` whose only body is the
+        """Give each PUT/PATCH of one object at `path` whose only body is the
         crawler's guess a template body built from the object's observed
         GET: its settable fields only (`read_body.body_from_read`), marked
         `body_source="read"` (not captured). A captured body is never replaced."""
@@ -1313,7 +1313,7 @@ class EngagementState:
         return True
 
     def apply_semantic_model(self, asm, *, ledger=None, experiments=None, run_id: str = "") -> int:
-        """P2-1: fold an Application Semantic Model into the surface + graph.
+        """Fold an Application Semantic Model into the surface + graph.
 
         Two effects, both additive and reversible, NEITHER a confirmation:
           1. RE-RANK: stamp each endpoint's `business_score`/`business_reasons`

@@ -1,4 +1,4 @@
-"""Caller-level tests of the captured-analysis driver's run-validity rule (R44).
+"""Caller-level tests of the captured-analysis driver's run-validity rule.
 
 `run_captured_analysis.main` is driven end to end over a synthetic server
 boundary (`http_json` is the only stub; provenance helpers are replaced by

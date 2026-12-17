@@ -1,4 +1,4 @@
-"""Refactor item 2 (batch H): one way of saying a result is "confirmed".
+"""One way of saying a result is "confirmed".
 
 Each test reproduces a place where two representations of "confirmed" could
 disagree about the same result -- a result one path reads as confirmed and

@@ -1,4 +1,4 @@
-"""Refactor item 4: a GatedAsyncClient sending through a run keeps its cookies.
+"""A GatedAsyncClient sending through a run keeps its cookies.
 
 A plain httpx client keeps the cookies its answers set; a leg's login /
 session-fixation / logout flow relies on that between steps. Through the run's

@@ -161,8 +161,7 @@ class _DriveMixin:
     def expand_parameter_cases(self, endpoints: dict[str, dict], *,
                                driveable: set[str] | None = None,
                                per_cell_budget: int = 8) -> int:
-        """Enumerate the concrete input cases under each applicable+pending leg cell
-        (T05). A PARAMETER-phase check fans out over the endpoint template's real
+        """Enumerate the concrete input cases under each applicable+pending leg cell. A PARAMETER-phase check fans out over the endpoint template's real
         inputs (query/body/object-id); a domain/endpoint check, or a parameter check
         on an endpoint with no captured inputs, gets the single NO_PARAMETER_CASE so
         it is still exercised. Bounded per cell so a wide body cannot fan out
@@ -177,7 +176,7 @@ class _DriveMixin:
             # check additionally enumerates the endpoint's concrete inputs: a leg
             # that can test one input alone (`case_target`) is driven on each, and
             # for any other leg they are VISIBILITY, not per-parameter attribution
-            # (R01): a sibling input is left inconclusive rather than credited
+            # A sibling input is left inconclusive rather than credited
             # with the request-level verdict.
             # The request-level representative is ALWAYS registered (it is the case
             # the leg is actually driven on) -- it is never starved by the budget.
@@ -214,13 +213,13 @@ class _DriveMixin:
         """Fire each PENDING child case via the injected async
         `run_case(identity, method, path, check, case_key) -> result` (result
         exposing .status/.summary/..., or None when the leg produced no send),
-        recording the REAL per-case outcome (T05). This is the case-granular analogue
+        recording the REAL per-case outcome. This is the case-granular analogue
         of `drive_coverage_legs`: confirming one input marks only THAT case, never
         its siblings.
 
         A leg that cannot test one input on its own is driven ONCE PER CELL, on the
         request-level (no-parameter) representative, and the result binds to THAT
-        case (R01): its verdict is NOT stamped onto each enumerated parameter. Every
+        case: its verdict is NOT stamped onto each enumerated parameter. Every
         other (parameter) case in the cell is recorded INCONCLUSIVE with an explicit
         "no per-parameter attribution" reason -- visible, but never credited with the
         request-level verdict, proof, or a separate execution. A leg that can (see
@@ -229,12 +228,12 @@ class _DriveMixin:
         binds to that case only when the leg reports testing exactly that input.
 
         `budget` bounds DISPATCH ATTEMPTS -- one per `run_case` call, so a cell driven
-        per parameter spends one unit per input it dispatches (R05). A passive leg
+        per parameter spends one unit per input it dispatches. A passive leg
         (`_PASSIVE_LEG_CONFIRMATIONS`) runs first and spends none. A callback
         that RAISES records the representative ERROR (visible, never swallowed); one
         that returns None records INCONCLUSIVE (dispatched, no usable send). An
         unknown status fails conservatively to INCONCLUSIVE, not an optimistic
-        NOT_DETECTED (R06). `deadline`, a `time.monotonic()` value, stops new
+        NOT_DETECTED. `deadline`, a `time.monotonic()` value, stops new
         dispatches once passed. Returns the number of budgeted dispatch attempts
         made; passive judgements are counted in `passive_judged`."""
         # group pending cases by cell so each leg is driven once, at request level
@@ -310,7 +309,7 @@ class _DriveMixin:
             _ct.log.debug("drive_coverage_cases: %s on %s failed: %s", check.confirmation, ep_key, e)
             # An attempt was actually dispatched (run_case was invoked and
             # failed mid-flight) -- executed=True distinguishes this from
-            # the "no send at all" branch below (R07).
+            # the "no send at all" branch below.
             self.matrix.record_case(
                 ident, ep_key, check_id, rep, status=CellStatus.ERROR,
                 reason=f"{check.confirmation} attempt errored: {type(e).__name__}: {e}"[:180],

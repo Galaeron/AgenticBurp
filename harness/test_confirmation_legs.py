@@ -21,7 +21,7 @@ from harness.validators.jwt_forge_validator import (JwtForgeValidator, _JWT_RE, 
 from harness.validators.ssrf_validator import SsrfValidator
 from harness.validators.xxe_validator import XxeValidator
 from harness.testing_fixtures.sent_probe import CountingResponder
-from harness.testing_fixtures.fake_run import enclosed_case
+from harness.testing_fixtures.fake_run import enclosed_case, use_policy
 
 # Refactor item 4: an active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['t.test'])
@@ -233,16 +233,7 @@ class _GateAllowsMutating(_RunCase, unittest.TestCase):
     """The ssrf/xxe sends are mutating POSTs -> the safety gate must be armed to
     allow a mutating replay, else it (correctly) blocks them."""
     def setUp(self):
-        from harness import safety_gate
-        safety_gate.reset_default_gate()
-        # Seed scope: the gate fails closed on an empty active scope (3c622c3), so
-        # without this the mutating ssrf/xxe POST is refused before the leg runs.
-        safety_gate.get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
-                                      "allowed_hosts": ["t.test"]})
-
-    def tearDown(self):
-        from harness import safety_gate
-        safety_gate.reset_default_gate()
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
 
 
 class SsrfTests(_GateAllowsMutating):

@@ -1,4 +1,4 @@
-"""P0-1: caller-level tests that the EvidenceLedger is actually wired into the
+"""caller-level tests that the EvidenceLedger is actually wired into the
 live detection/confirmation path, not just a self-contained module (see
 evidence_ledger.py's own docstring / harness.test_evidence_ledger for the
 ledger's own unit tests -- these are the integration seam).
@@ -39,6 +39,7 @@ from harness.run_context import RunContext, TypedRequest
 from harness.orchestrator_confirm import ConfirmMixin
 from harness.validators.base import Validator, ValidationResult
 from harness import confirmation_gate
+from harness.config_model import attach_settings
 
 
 class _DummyAgent(BaseAgent):
@@ -97,7 +98,7 @@ class _FakeOrchestrator(ConfirmMixin):
     ConfirmMixin._validate_findings to run for real."""
 
     def __init__(self, config, allowed_hosts, validator_registry):
-        self.config = config
+        attach_settings(self, config)
         self.allowed_hosts = allowed_hosts
         self.validator_registry = validator_registry
         self.max_concurrent_validations = 4
@@ -337,7 +338,7 @@ class EvidenceBlobProducerWiringTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(comp["has_request_blob"] and comp["has_response_blob"], comp)
 
     async def test_method_survives_round_trip_into_reproduction_recipe(self):
-        """R01: run_context.TargetTransport._artifact's EXECUTION event `data`
+        """run_context.TargetTransport._artifact's EXECUTION event `data`
         dict must itself carry `method` (not just the redacted request blob's
         req_record['method']) -- otherwise reproduction_recipe's
         `e.data.get('method')` is always None even for a real POST send."""

@@ -39,7 +39,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The four residuals RV-J recorded (batch RV-N, items N1-N4), driven through
+ * Four executor soundness cases (N1-N4), driven through
  * the public ValidationExecutor.execute() path like ValidationExecutorSoundnessTest.
  * Each item has the reproduction (what the tip got wrong), a positive control
  * (the check still confirms a real case) and negative controls.
@@ -223,8 +223,8 @@ final class ValidationExecutorResidualsTest {
         assertTrue(csrfChangeShown(run), describe(run));
         HttpRequest forged = posts(run).get(0);
         assertNull(headerOf(forged, "X-Requested-With"), "a script-set header is not sent cross-site");
-        // RV-Q item Q1: this asserted the captured same-origin Referer was kept,
-        // which a cross-site page cannot send; the browser sets its own.
+        // A cross-site page cannot send the captured same-origin Referer; the
+        // browser sets its own.
         assertNull(headerOf(forged, "Referer"), "a cross-site form sent with rel=noreferrer carries no Referer");
         assertEquals("https://" + com.harness.llm.logic.CsrfForgery.CROSS_SITE_PAGE_HOST, headerOf(forged, "Origin"),
                 "the browser sets the foreign page's Origin");

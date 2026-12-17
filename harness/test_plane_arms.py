@@ -1,4 +1,4 @@
-"""Item 12 (batch F2, part 8): the arms judged in harness.plane_arms, through the
+"""Item 12 (part 8): the arms judged in harness.plane_arms, through the
 route (dispatch -> POST /test-plans/{id}/observations -> recorded verdict).
 
 Each arm: the former Java Logic test's cases, Python's rule where it differs

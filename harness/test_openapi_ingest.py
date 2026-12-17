@@ -1,4 +1,4 @@
-"""W-21: OpenAPI / Swagger ingestion extracts the full operation surface
+"""OpenAPI / Swagger ingestion extracts the full operation surface
 (path x method x parameters), not just path strings."""
 import json
 import unittest

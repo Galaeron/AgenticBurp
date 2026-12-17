@@ -49,7 +49,7 @@ class ChainCoverageMixin:
         cov._coverage_rollover = 0.0
         cov._coverage_deadline = None
         if self.coverage_drive_seconds > 0:
-            if (self.config.get("engagement") or {}).get("coverage_drive_rollover", False):
+            if self.settings.engagement.coverage_drive_rollover:
                 cov._coverage_rollover = disc._queue.rollover()
             cov._coverage_deadline = disc._queue.stop_phase_at(
                 "coverage", time.monotonic() + self.coverage_drive_seconds + cov._coverage_rollover,
@@ -128,11 +128,11 @@ class ChainCoverageMixin:
                 # tester-fed instance (off in the committed config), while this leg
                 # is built above from the engagement's own identities whatever that
                 # flag says. Honouring it here dropped IDOR/BOLA from every drive.
-                _validator_config = self.config.get("validators", {})
+                _vs = self.settings.validators  # a per-validator `enabled` unset = on
                 _val_by_conf = {name: validator for name, validator in _val_by_conf.items()
-                                if _validator_config.get("enabled", True)
+                                if _vs.enabled
                                 and (name == "cross_identity"
-                                     or _validator_config.get(name, {}).get("enabled", True))}
+                                     or getattr(getattr(_vs, name, None), "enabled", None) is not False)}
                 # Key headers by DURABLE PRINCIPAL id (R02), matching the coverage
                 # identity, so two same-role accounts don't collapse/overwrite.
                 def _pid(r):

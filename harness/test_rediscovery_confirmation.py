@@ -1,4 +1,4 @@
-"""W-7/W-24: _attempt_rediscovery's prompt literally says "ALREADY CONFIRMED",
+"""_attempt_rediscovery's prompt literally says "ALREADY CONFIRMED",
 which makes a model echoing "confirmed": true into its own JSON output more
 likely, not less. That must never become a persisted, proof-less
 confirmation -- only the deterministic validator pipeline

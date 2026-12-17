@@ -208,7 +208,7 @@ def run_sync(target_url: str, *, image: str = DEFAULT_IMAGE,
              auto_calibrate: bool = True, cancel=None, filter_size: int | None = None,
              egress=None, require_digest: bool = False) -> FfufResult:
     """Run ffuf in a container and return parsed routes.  Synchronous (blocks).
-    I05-C: `cancel` stops a running container (see tool_runner.run). SC-9: the run
+    `cancel` stops a running container (see tool_runner.run). The run
     goes through a ToolBroker, so an unboundable image/timeout launches nothing.
     An `egress` policy is enforced (fail closed), as for the proxied sqlmap run.
     With `require_digest` an image not pinned by digest launches nothing."""
@@ -270,7 +270,7 @@ async def ffuf_discover(target_url: str, *, image: str = DEFAULT_IMAGE,
                         wordlist: str = DEFAULT_WORDLIST,
                         require_digest: bool = False) -> FfufResult:
     """Async wrapper: run ffuf in a thread so it doesn't block the event loop.
-    I05-C: if the awaiting task is cancelled, the container is stopped and removed
+    If the awaiting task is cancelled, the container is stopped and removed
     before the cancellation propagates."""
     extra = {} if filter_size is None and egress is None else {
         "filter_size": filter_size, "egress": egress}

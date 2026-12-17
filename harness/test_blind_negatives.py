@@ -114,7 +114,7 @@ class TestBlindNegativesRegression(unittest.TestCase):
 
             # All findings must be capped to low with confidence <= 0.35 (the
             # precision floor). With no leg execution simulated here, the honest
-            # verdict is UNVERIFIED (inconclusive), not "refuted" (R08) -- but the
+            # verdict is UNVERIFIED (inconclusive), not "refuted" -- but the
             # floor (zero medium+) is identical either way.
             for r in reports:
                 for f in r.findings:

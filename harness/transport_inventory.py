@@ -288,7 +288,7 @@ TRANSPORT_SITES: tuple[TransportSite, ...] = (
 
 
 # --------------------------------------------------------------------------- #
-# ARC-7: every raw httpx client construction that is allowed to exist, by function.
+# Every raw httpx client construction that is allowed to exist, by function.
 # --------------------------------------------------------------------------- #
 
 RAW_EGRESS = "egress"          # public intelligence API, never the target
@@ -409,7 +409,7 @@ def _iter_production_py(root: str):
 
 
 # --------------------------------------------------------------------------- #
-# ARC-7: the function-level scan. A call site is (module, qualified function), found by
+# The function-level scan. A call site is (module, qualified function), found by
 # walking the AST, so a SECOND raw client added inside an already-registered module is a
 # new site, and `import httpx as h` / `from httpx import AsyncClient` are seen too.
 # --------------------------------------------------------------------------- #

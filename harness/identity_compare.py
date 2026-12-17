@@ -51,7 +51,7 @@ class Probe:
 class Evidence:
     verdict: Verdict
     confidence: float
-    # Derived from `verdict` (evidence.verdict_of_plane, batch H); kept positional
+    # Derived from `verdict` (evidence.verdict_of_plane); kept positional
     # for parity with the Java IdentityCompareLogic.Evidence. A contradiction is refused.
     confirmed: bool
     summary: str

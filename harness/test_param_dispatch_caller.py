@@ -47,7 +47,7 @@ from harness.role_crawl import RoleSession
 from harness.chain_stage_patch import chain_patch
 from harness.testing_fixtures.fake_run import enclosed_case
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['127.0.0.1'])
 
 _HARNESS = Path(__file__).resolve().parent
@@ -113,7 +113,7 @@ def _config() -> dict:
     validators = cfg.setdefault("validators", {})
     validators["active_enabled"] = True
     validators["allow_mutating_replay"] = True   # the fixture's form endpoint is a POST
-    # Inside the run each case counts its mutating sends (R16): SSTI's probe pair on
+    # Inside the run each case counts its mutating sends: SSTI's probe pair on
     # the POST form needs more than the default one per case.
     validators["max_mutating_requests_per_finding"] = 20   # the hard ceiling
     for name in _OTHER_LEGS:
@@ -337,7 +337,7 @@ class PerParameterDispatchCallerTest(_LoopbackDrive):
         self.assertEqual(cases(SSTI)["b"].status, CellStatus.NOT_DETECTED)
         self.assertEqual(self.coverage["cases_driven"], 1)
 
-    # -- the per-finding mutating ceiling (R16) counts per parameter case
+    # -- the per-finding mutating ceiling counts per parameter case
     def _ceiling_run(self, path, body, ceiling):
         return self._run(path, body, disable=("open_redirect",), live_context=True,
                          validators_cfg={"mutating_ceiling_by_check": {"ssti": ceiling}})
@@ -388,7 +388,7 @@ _NEGATIVES = (CellStatus.NOT_DETECTED, CellStatus.CONTROLLED_NEGATIVE)
 
 
 class RequestLevelCeilingCallerTest(_LoopbackDrive):
-    """The per-finding mutating ceiling (R16) on request-level coverage legs, each
+    """The per-finding mutating ceiling on request-level coverage legs, each
     keyed on its own case. Lowered per check in the test's own config only."""
 
     @staticmethod

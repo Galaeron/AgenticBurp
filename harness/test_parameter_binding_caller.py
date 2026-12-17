@@ -27,6 +27,7 @@ from harness.validators.injection_targets import (
     NAMED_PARAMETER_UNTESTED, PARTIAL_COVERAGE, select_targets)
 from harness.validators.base import ValidationResult
 from harness.validators.registry import ValidatorRegistry
+from harness.config_model import attach_settings
 
 _JINJA_MUL = re.compile(r"\{\{(\d+)\*(\d+)\}\}")
 
@@ -156,7 +157,7 @@ class ParameterBindingCallerTests(unittest.TestCase):
             config = {"server": {"allowed_hosts": hosts},
                       "validators": {"enabled": True, "active_enabled": True}}
             caller = ConfirmMixin()
-            caller.config = config
+            attach_settings(caller, config)
             caller.allowed_hosts = hosts
             caller.validator_registry = ValidatorRegistry(config)
             caller.validator_registry.validators = {
@@ -208,7 +209,7 @@ class ParameterBindingCallerTests(unittest.TestCase):
 
     def test_control_named_parameter_tested_and_clean_is_bound_but_not_refuted(self):
         # Negative control: the named parameter really was tested and only echoes,
-        # so the negative is bound to it (no untested marker). EFF-1: the SSTI leg's
+        # so the negative is bound to it (no untested marker). The SSTI leg's
         # silence is the absence of its oracle signal, not a held control, so the
         # gate leaves the finding unverified instead of refuting it.
         v, f, sent = self.run_caller("/echo" + self.SEVEN, _finding("tpl", "query"))

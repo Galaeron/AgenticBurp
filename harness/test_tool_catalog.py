@@ -84,7 +84,7 @@ class ToolEndpointTests(unittest.TestCase):
     def setUp(self):
         srv = server_of(make_app())
         from fastapi.testclient import TestClient
-        # RB-1: state-changing routes require the bearer token even from
+        # state-changing routes require the bearer token even from
         # loopback; attach the (ephemeral, in this test env) token.
         self.client = TestClient(srv.app, base_url="http://localhost",
                                  headers={"Authorization": f"Bearer {srv._mutation_token()}"})

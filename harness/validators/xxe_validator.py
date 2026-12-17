@@ -26,7 +26,7 @@ import httpx
 import harness.collaborator as _collab
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
 from .base import Validator, ValidationResult
 
@@ -213,7 +213,7 @@ class XxeValidator(Validator):
         #    response. Definitive, needs no collaborator, and is a read-only PoC.
         try:
             await global_throttle.acquire(self.run_context)
-            async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 resp = await client.request(
                     method, exchange.url, headers=headers,
@@ -247,7 +247,7 @@ class XxeValidator(Validator):
             await global_throttle.acquire(self.run_context)
             # The XML POST is a mutating send -> route it through the safety gate
             # (needs the allow_mutating_replay opt-in).
-            async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 callback = collab.url(token)
                 await client.request(method, exchange.url, headers=headers,

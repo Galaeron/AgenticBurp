@@ -1,4 +1,4 @@
-"""Item 19: one Event record and one emitter (harness.events), at the writers' call sites.
+"""One Event record and one emitter (harness.events), at the writers' call sites.
 
 Each writer moved onto the emitter (activity feed, telemetry counters, evidence ledger,
 audit log) is driven through its own public call and checked two ways: its reader sees
@@ -36,7 +36,7 @@ class EmitterTest(_Tapped):
         self.assertEqual(self.kinds(), ["unittestfam.x"])
 
     def test_an_event_that_names_no_run_is_unscoped(self):
-        """Item 4: no ambient run binding; a writer names its run or gets ""."""
+        """No ambient run binding; a writer names its run or gets ""."""
         events.emit("src", "nosink.x")
         self.assertEqual(self.seen[-1].run_id, "")
         self.assertFalse(hasattr(events, "bind_run"), "the ambient run binding is gone")

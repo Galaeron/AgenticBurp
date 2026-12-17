@@ -1,4 +1,4 @@
-"""Append-only evidence ledger (W-24).
+"""Append-only evidence ledger.
 
 The review's strongest-differentiator proposal: a finding should be a complete,
 audit-grade reconstruction of the causal chain that produced it -- answerable
@@ -51,7 +51,7 @@ class EventType(str, Enum):
     EXECUTION = "execution"                            # the actual send: request/response/tool io
     VALIDATION_DECISION = "validation_decision"        # confirmed / refuted / inconclusive
     FINDING_REVISION = "finding_revision"              # a lifecycle/severity change to the finding
-    RUN_SUMMARY = "run_summary"                        # ER-2: one canonical per-run trace summary
+    RUN_SUMMARY = "run_summary"                        # One canonical per-run trace summary
     PERSISTENCE_FAILURE = "persistence_failure"
 
 
@@ -242,7 +242,7 @@ _REHYDRATION_NOTE = (
 
 def _assess_completeness(by_type: "dict[EventType, list[LedgerEvent]]", *, resolver=None,
                          persistence_degraded=False) -> dict:
-    """Honest reproducibility assessment for a finding (P0-6 / R10; FR-2 / F03).
+    """Honest reproducibility assessment for a finding (FR-2 / F03).
 
     `complete` (elsewhere) only says a verdict was reached. That is NOT the same
     as a tester being able to reproduce the finding. FR-2 tightens this further:
@@ -259,7 +259,7 @@ def _assess_completeness(by_type: "dict[EventType, list[LedgerEvent]]", *, resol
     resolvable (never a silent ``complete`` durable record for un-persisted
     evidence).
 
-    R01: `resolvable` requires the request+response pair to resolve off ONE
+    `resolvable` requires the request+response pair to resolve off ONE
     SINGLE execution's own data (`_resolvable_execution`), never a request
     blob resolving on execution A pooled with a response blob resolving on a
     DIFFERENT execution B -- that pooled check (still used below for the
@@ -304,7 +304,7 @@ def _assess_completeness(by_type: "dict[EventType, list[LedgerEvent]]", *, resol
             missing.append("execution recorded but the request reference is empty")
         if not has_response:
             missing.append("execution recorded but the response capture is empty")
-        # FR-2/R01: an independently re-runnable step needs a STORED,
+        # An independently re-runnable step needs a STORED,
         # HASH-VERIFIED blob for both the request and the response -- the
         # legacy `request`/`response` strings above are display-only
         # references and are never, by themselves, sufficient -- AND that
@@ -458,7 +458,7 @@ class EvidenceLedger:
     def reproduction_recipe(self, finding_ref: str) -> dict:
         """The minimal, provenance-stamped recipe to reproduce a finding.
 
-        RA-1: the old shape only ever surfaced `request`/`expected` -- the
+        The old shape only ever surfaced `request`/`expected` -- the
         human-readable reference strings -- and `expected` is never even set
         by the live EXECUTION producer (run_context.TargetTransport._artifact).
         That let a recipe claim to be a "reproducible finding" while pointing
@@ -471,7 +471,7 @@ class EvidenceLedger:
         never has to re-derive resolvability itself. The legacy `request`/
         `expected` keys are kept for back-compat; nothing existing is removed.
 
-        R01: top-level `resolvable` (and each step's `replayable`) requires
+        top-level `resolvable` (and each step's `replayable`) requires
         the request+response pair to resolve off ONE SINGLE execution's own
         data (`_resolvable_execution` -- the exact same per-execution-pair
         check `_assess_completeness` now uses), never a request blob
@@ -546,7 +546,7 @@ class EvidenceLedger:
 
 
 # ---------------------------------------------------------------------------
-# Wiring seam (P0-1): a process-wide default ledger every pipeline stage
+# Wiring seam: a process-wide default ledger every pipeline stage
 # emits onto, plus a persistence bridge to store.py so the stream survives a
 # process restart and the findings API / report can reconstruct a finding
 # without needing the in-memory singleton. INSTRUMENTATION ONLY: emit()
@@ -628,14 +628,14 @@ def emit(event_type, finding_ref: str, summary: str, *, data: dict | None = None
     def sink(_event) -> LedgerEvent:
         ev = led.record(event_type, finding_ref, summary, data=payload,
                         provenance=provenance or Provenance.capture(), case_ref=case_ref)
-        # Item 17: emit is synchronous but is called from inside coroutines. There the
+        # Emit is synchronous but is called from inside coroutines. There the
         # durable write is queued on the store writer thread (in order, carrying
         # its attribution as an argument) instead of blocking the event loop.
         from harness import store
         store.write_or_defer(_persist_event, ev, led, finding_ref, attribution)
         return ev
 
-    # Item 19: the evidence stream goes through the one emitter (harness.events);
+    # The evidence stream goes through the one emitter (harness.events);
     # the ledger and its chained store table stay the sink, unchanged.
     from harness import events
     return events.emit("evidence_ledger", f"evidence.{getattr(event_type, 'value', event_type)}",
@@ -811,7 +811,7 @@ def reproduction_recipe_persisted(finding_ref: str, *, engagement_id: str | None
 
 
 # ---------------------------------------------------------------------------
-# ARC-13: tamper evidence. store.persist_ledger_event chains every durable row
+# Tamper evidence. store.persist_ledger_event chains every durable row
 # (prev_hash -> row_hash, per finding_ref); verify_ledger_rows / verify_ledger
 # below recompute that chain. What this can and cannot show:
 #   - It detects an edited, deleted, inserted or reordered row anywhere BEFORE

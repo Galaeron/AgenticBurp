@@ -1,6 +1,5 @@
 """
-Caller-level + negative-control tests for testing/reconcile_benchmark.py
-(PR-6, BP-3).
+Caller-level + negative-control tests for testing/reconcile_benchmark.py.
 
 Discovered both via `python -m unittest discover -s testing -p test_*.py`
 (harness.suite's smoke/full tiers) and directly via

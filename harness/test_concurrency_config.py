@@ -1,4 +1,4 @@
-"""W-13: concurrency caps come from one config block, not magic numbers, and
+"""Concurrency caps come from one config block, not magic numbers, and
 the bounded fan-out never exceeds the configured cap."""
 import asyncio
 import unittest

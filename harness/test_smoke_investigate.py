@@ -29,7 +29,7 @@ import json
 from harness.testing_fixtures.fake_run import enclosed_case
 from harness.testing_fixtures.fake_transport import FakeTarget
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['localhost'])
 
 
@@ -150,7 +150,7 @@ class InvestigateProactiveJwtSmokeTest(unittest.TestCase):
         if drive or case_drive:
             orch.engagement_coverage_drive = True  # I1 matrix-driver on
         if case_drive:
-            orch.engagement_coverage_case_drive = True  # T05: per-input case driving
+            orch.engagement_coverage_case_drive = True  # per-input case driving
         # No agent probe should be needed (the node derives no specialty), but stub
         # it so a stray derivation can't reach for a real model.
         orch.run_active_probe = AsyncMock(return_value={
@@ -215,7 +215,7 @@ class InvestigateProactiveJwtSmokeTest(unittest.TestCase):
         self.assertGreaterEqual(cov.get("by_check", {}).get("WSTG-SESS-10", {}).get("confirmed", 0), 1)
 
     def test_coverage_driver_confirmation_reaches_findings_not_just_matrix(self):
-        """R06: a matrix-driven confirmation must enter the finding pipeline, not
+        """A matrix-driven confirmation must enter the finding pipeline, not
         live only in the coverage matrix. With max_nodes=0 the worklist path never
         runs, so the ONLY way a confirmed JWT finding reaches state is the coverage
         driver ingesting it (the R06 fix). Prove it appears in BOTH the matrix and
@@ -270,7 +270,7 @@ class InvestigateProactiveJwtSmokeTest(unittest.TestCase):
                         "a coverage-driven proof has an empty run_id/case_id/check_id")
 
     def test_coverage_case_driver_reports_pending_cases_honestly(self):
-        """T05: the case-granular report exposes an honest per-case not-tested list;
+        """The case-granular report exposes an honest per-case not-tested list;
         every entry carries a reason (the I5 audit guarantee at case granularity)."""
         result = self._run(vulnerable=True, case_drive=True)
         cov = result.get("coverage") or {}
@@ -290,7 +290,7 @@ class InvestigateProactiveJwtSmokeTest(unittest.TestCase):
                                     f"case path fabricated a confirmed proof for {check_id}")
 
     def test_operational_failure_is_surfaced_as_degraded(self):
-        # R30: a phase that blows up is caught (never sinks the run) but must be
+        # A phase that blows up is caught (never sinks the run) but must be
         # SURFACED -- the result declares degraded + records the error, rather than
         # looking like a clean run that silently skipped coverage.
         from harness import coverage_tracker
@@ -348,7 +348,7 @@ class InvestigateProactiveJwtSmokeTest(unittest.TestCase):
 
 
 class CoverageProofCoordinatesTest(_RunCase, unittest.TestCase):
-    """T05/R26: the coverage-driven proof carries the CONCRETE parameter case
+    """The coverage-driven proof carries the CONCRETE parameter case
     coordinates, so a per-parameter coverage confirmation is a per-parameter T01
     proof (not an endpoint-wide one). Focused unit test of Orchestrator._coverage_proof."""
 

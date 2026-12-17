@@ -288,20 +288,24 @@ class DiscoveryRecursionConfigTests(unittest.TestCase):
 
     def _kw(self, engagement):
         from types import SimpleNamespace
+        from harness.config_model import attach_settings
         from harness.orchestrator_chain import ChainMixin
-        return ChainMixin._discovery_recursion_kw(SimpleNamespace(config={"engagement": engagement}))
+        return ChainMixin._discovery_recursion_kw(attach_settings(SimpleNamespace(), {"engagement": engagement}))
 
     def test_off_unless_both_the_depth_and_the_cap_are_positive(self):
         self.assertEqual(self._kw({}), {})
         for engagement in ({"discovery_recursion_depth": 0, "discovery_recursion_max_requests": 900},
                            {"discovery_recursion_depth": 2, "discovery_recursion_max_requests": 0},
-                           {"discovery_recursion_depth": -1, "discovery_recursion_max_requests": 900},
-                           {"discovery_recursion_depth": "deep", "discovery_recursion_max_requests": 9},
-                           # passive-only forces the depth knob to False
-                           {"discovery_recursion_depth": False, "discovery_recursion_max_requests": 9},
-                           {"discovery_recursion_depth": True, "discovery_recursion_max_requests": 9}):
+                           {"discovery_recursion_depth": -1, "discovery_recursion_max_requests": 900}):
             with self.subTest(engagement=engagement):
                 self.assertEqual(self._kw(engagement), {})
+
+    def test_a_wrong_typed_depth_is_refused(self):
+        # The typed config refuses these (they used to read as off).
+        from harness.config_model import ConfigError
+        for depth in ("deep", False, True):
+            with self.subTest(depth=depth), self.assertRaises(ConfigError):
+                self._kw({"discovery_recursion_depth": depth, "discovery_recursion_max_requests": 9})
 
     def test_on_passes_the_depth_and_the_cap(self):
         self.assertEqual(self._kw({"discovery_recursion_depth": 2,

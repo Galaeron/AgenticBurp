@@ -27,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * ARC-4, through the public ValidationExecutor.execute() path: the plane asks
+ * Through the public ValidationExecutor.execute() path: the plane asks
  * the harness to dispatch the plan, runs it under the live policy it gets
  * back, and carries the dispatch nonce on its one submission.
  *

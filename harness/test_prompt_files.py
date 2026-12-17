@@ -1,4 +1,4 @@
-"""Prompt text as data (refactor item 13): the loader, the files, and the wheel.
+"""Prompt text as data: the loader, the files, and the wheel.
 
 The byte-identity of every rendered prompt is pinned by test_agent_prompt_golden. This
 module covers the loader's contract and its negative controls (missing file, missing

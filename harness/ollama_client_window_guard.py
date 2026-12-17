@@ -1,6 +1,6 @@
 """The model-server context-window guard of OllamaClient: the discovered window a call
 runs in, the per-call truncation check and the engagement preflight. Split from
-ollama_client.py (ARC-9); OllamaClient inherits it, so import nothing from here.
+ollama_client.py; OllamaClient inherits it, so import nothing from here.
 The probes that ask the server (GET /api/ps, /props, POST /api/show) stay on the
 client (transport_inventory lists them there).
 """
@@ -51,7 +51,7 @@ class _ContextWindowGuard:
         return cache.get(key) or None
 
     async def discovered_context_window(self, model: str) -> dict:
-        """TOK-4: the context window a prompt for `model` is budgeted against.
+        """The context window a prompt for `model` is budgeted against.
 
         {"window", "source", "model_max"}:
         - api "openai": llama-server's GET /props n_ctx, the per-slot window

@@ -88,7 +88,7 @@ class CoverageCapabilityTests(unittest.IsolatedAsyncioTestCase):
 
     def test_catalog_routes_available_oracles_including_csrf(self):
         self.assertEqual(CHECKS_BY_ID['WSTG-INJT-05.6'].confirmation, 'nosql')
-        # WG-1: BUSL-09 (malicious files) is operator-judged; the extension-bypass
+        # BUSL-09 (malicious files) is operator-judged; the extension-bypass
         # leg is BUSL-08 (unexpected file types).
         self.assertEqual(CHECKS_BY_ID['WSTG-BUSL-09'].confirmation, 'manual')
         self.assertEqual(CHECKS_BY_ID['WSTG-BUSL-08'].confirmation, 'file_upload')
@@ -220,7 +220,7 @@ class EngagementCapabilityTests(unittest.TestCase):
         self.assertTrue({'csp_validator', 'cors_validator', 'header_injection_validator',
                          'http_request_smuggling_validator', 'race_condition_validator',
                          'nosql', 'file_upload'} <= seen, seen)
-        # WG-2: SESS-05 names the registered csrf leg (its verdict stays a retired
+        # SESS-05 names the registered csrf leg (its verdict stays a retired
         # observation, and its replays stay behind allow_mutating_replay). Disabled
         # here, it is unavailable rather than manual, and is never attempted.
         csrf = next(r for r in rows if r['check'] == 'WSTG-SESS-05')

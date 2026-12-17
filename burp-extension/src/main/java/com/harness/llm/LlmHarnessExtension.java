@@ -35,7 +35,7 @@ public class LlmHarnessExtension implements BurpExtension {
             if (!token.isBlank()) client.setBearerToken(token);
             return client.connectionCheck();
         }, () -> {
-            // ARC-8: the failure reason, or after a successful check the
+            // The failure reason, or after a successful check the
             // readiness note from GET /health/details (null when ready).
             String error = client.getLastHealthCheckError();
             return error != null ? error : client.getLastReadinessNote();

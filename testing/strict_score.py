@@ -1,6 +1,6 @@
 """
 strict_score.py -- versioned strict exact-class scorer + indiscriminate
-baselines (PR-3, BP-1a).
+baselines.
 
 Fixes R06: ``testing/score.py`` maps a finding's raw ``vulnerability_class``
 string to a COARSE OWASP-2021 bucket (e.g. A03:Injection covers SQLi AND
@@ -78,7 +78,7 @@ if str(_TESTING_DIR) not in sys.path:
     sys.path.insert(0, str(_TESTING_DIR))
 
 from labels.manifest import EXACT_CLASSES, Manifest  # noqa: E402
-# P1-3: precision/recall/f1 arithmetic lives once in testing/eval_metrics.py.
+# precision/recall/f1 arithmetic lives once in testing/eval_metrics.py.
 # Bare top-level import (not `from testing import eval_metrics`) to match how
 # this module itself is always loaded -- as a bare `strict_score` module with
 # `testing/` on sys.path (see the sys.path trick above), never as a dotted

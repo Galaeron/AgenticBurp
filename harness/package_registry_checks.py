@@ -14,7 +14,7 @@ log = logging.getLogger("harness.package_registry_checks")
 
 # Direct npm/PyPI registry queries for package age (the Safe Chain "minimum
 # package age" signal). The Aikido malware-feed check had no production caller
-# and was deleted as dead code (refactor item 14, 2026-12-13).
+# and was deleted as dead code (2026-12-13).
 #
 # This is a FIRST-CLASS, separate step from LLM reasoning -- deterministic
 # advisory-DB matching that runs AFTER agent extraction and BEFORE
@@ -26,7 +26,7 @@ _PYPI_REGISTRY = "https://pypi.org/pypi"
 _NPM_LIKE_ECOSYSTEMS = {"npm", "javascript", "node"}
 _PYPI_LIKE_ECOSYSTEMS = {"pypi", "python", "pip"}
 
-# WL-11: telemetry counter labels, one per external service this module reaches.
+# Telemetry counter labels, one per external service this module reaches.
 # Service names only (never package names or URLs); see telemetry.record_event.
 EVENT_NPM = "external_lookup:npm_registry"
 EVENT_PYPI = "external_lookup:pypi_registry"

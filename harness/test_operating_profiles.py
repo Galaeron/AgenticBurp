@@ -1,4 +1,4 @@
-"""P1-4: named operating profiles.
+"""Named operating profiles.
 
 Covers:
   - each named profile resolves to its documented knob values
@@ -285,7 +285,7 @@ class PassiveOnlySafetyAuthoritativeForceOffTests(unittest.TestCase):
 
 
 class ExplicitDisableSurvivesEnablingProfileTests(unittest.TestCase):
-    """P0-5: EXPLICIT-DISABLE-SURVIVES control. The operator explicitly sets
+    """EXPLICIT-DISABLE-SURVIVES control. The operator explicitly sets
     an active knob to False (its safe value, and also the shipped baseline
     value) via what the loader identifies as the config.local.yaml overlay
     (explicit_keys). Applying an ENABLING profile (deep-assessment) must NOT

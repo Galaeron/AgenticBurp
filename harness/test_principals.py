@@ -1,4 +1,4 @@
-"""Tests for Astra T02 -- explicit principal / session / ownership model (R27).
+"""Tests for Astra T02 -- explicit principal / session / ownership model.
 
 The handoff's test matrix: Alice & Bob in tenant A, Carol in tenant B, an
 explicitly-permitted privileged principal, and anonymous; own-object success,
@@ -22,7 +22,7 @@ from harness.principals import AuthzDecision, OwnershipFact, OwnershipLedger, Pr
 from harness.role_crawl import RoleSession
 from harness.testing_fixtures.fake_run import enclosed_case
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['t.local', 'shop.test'])
 
 # Principals for the matrix (tenant + declared permissions are operator facts).
@@ -187,7 +187,7 @@ class OwnershipStoreTests(_RunCase, unittest.TestCase):
 class CrossIdentityOwnershipWiringTests(_RunCase, unittest.TestCase):
     """T02b production wiring: the cross-identity validator consults ownership
     before confirming, so authorized sharing / a public object is not reported as
-    BOLA, a declared unentitled accessor confirms, and (WL-04) an undeclared
+    BOLA, a declared unentitled accessor confirms, and an undeclared
     crossing is a `supported` lead, never a confirmation. The response-compare is
     forced to CONFIRMED so the OWNERSHIP gate is what's under test."""
 
@@ -223,7 +223,7 @@ class CrossIdentityOwnershipWiringTests(_RunCase, unittest.TestCase):
             return identity_compare.Probe(200, "SECRET owner data 1234567890")  # substantive 2xx
 
         v._probe = _fake_probe
-        # Refactor item 4: the leg reads its identities from its run's sessions.
+        # The leg reads its identities from its run's sessions.
         from harness.testing_fixtures.fake_run import register_identities
         register_identities(v.run_context, "http://t.local/api/items/7")
         return v
@@ -237,7 +237,7 @@ class CrossIdentityOwnershipWiringTests(_RunCase, unittest.TestCase):
         return asyncio.run(v.validate(finding, ex))
 
     def test_without_ownership_source_is_a_supported_lead(self):
-        # WL-04: no ownership source -> the response match is a lead, not a verdict.
+        # No ownership source -> the response match is a lead, not a verdict.
         res = self._run(self._validator(ownership=None))
         self.assertEqual(res.status, "supported")
         self.assertFalse(res.confirmed)
@@ -270,7 +270,7 @@ class CrossIdentityOwnershipWiringTests(_RunCase, unittest.TestCase):
         self.assertEqual(res.status, "not_confirmed")
 
     def test_unknown_ownership_is_a_lead_not_a_confirmation(self):
-        # WL-04: a fact-less ledger is UNKNOWN -> neither a confirmation (a resource
+        # A fact-less ledger is UNKNOWN -> neither a confirmation (a resource
         # shared with every account would match the same way) nor a held control.
         led = OwnershipLedger()
         res = self._run(self._validator(ownership=led))

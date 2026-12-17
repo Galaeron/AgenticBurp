@@ -3,7 +3,7 @@ prioritisation), confidential-data scan, Burp-plane test plans and validation re
 agent retries, plan allocation, knowledge notes and the tool catalog. None is an ARC-1
 active-traffic route; /analyze owns a run that stays passive (PASSIVE_RUN_ROUTES).
 
-ARC-9: split out of harness/server.py. build_router(srv, router) adds these
+Split out of harness/server.py. build_router(srv, router) adds these
 routes to `router` (harness.server_app.build_app passes app.router) and reads per-process
 state and the helpers tests patch through the HarnessServer `srv`
 (srv.orchestrator, srv._require_auth, ...) at request time, so each app
@@ -100,7 +100,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
     @router.post("/test-plans/{plan_id}/dispatch", responses=documented(PlaneDispatch))
     async def dispatch_test_plan(plan_id: str, req: PlanDispatchRequest,
                                  authorization: str | None = Header(default=None)):
-        """Issue the single-use nonce and live policy for one Burp-plane run (ARC-4).
+        """Issue the single-use nonce and live policy for one Burp-plane run.
 
         The plane reads the policy here rather than trusting its own copy: a
         mutating arm runs only when active_enabled and allow_mutating_replay are
@@ -129,8 +129,8 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         # The execution plane (normally Burp) posts only the observed result.
         # It cannot change a plan's target or turn a model assertion into a
         # confirmation; the server accepts the result as evidence for the plan,
-        # once, under the nonce POST /test-plans/{plan_id}/dispatch issued (ARC-4).
-        # Item 12: a verdict only from the arms still waiting on an owner decision;
+        # once, under the nonce POST /test-plans/{plan_id}/dispatch issued.
+        # A verdict only from the arms still waiting on an owner decision;
         # every other capability posts its observations and Python judges them.
         from harness import plane_observations
         from harness.evidence_ledger import EventType
@@ -147,7 +147,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
     @router.post("/test-plans/{plan_id}/observations", responses=documented(ObservationVerdict))
     async def plan_observations(plan_id: str, submission: PlaneObservationSubmission,
                                 authorization: str | None = Header(default=None)):
-        """Item 12: the Burp plane posts what it observed; the harness judges it
+        """The Burp plane posts what it observed; the harness judges it
         with its own validator's judge, records the verdict under the dispatch
         nonce (as /validation-results does) and returns it."""
         srv._require_auth(authorization)
@@ -199,7 +199,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         if plan is not None:
             step = await active_verification.decide_next_step(
                 plan, submission, ollama_client=srv.orchestrator.ollama,
-                config=srv.orchestrator.config,
+                config=srv.orchestrator.settings,
             )
             if step.next_plan is not None:
                 await __import__("asyncio").to_thread(store.persist_retry_plan, step.next_plan)

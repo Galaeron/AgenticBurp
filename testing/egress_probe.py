@@ -52,7 +52,7 @@ class _Server(socketserver.ThreadingTCPServer):
 
     def process_request(self, request, client_address):
         # Recorded on the accepting thread, before a handler reads anything: an
-        # accepted connection is a leak however its handler fares (R37).
+        # accepted connection is a leak however its handler fares.
         self.probe._record_accept(request, client_address)  # type: ignore[attr-defined]
         super().process_request(request, client_address)
 

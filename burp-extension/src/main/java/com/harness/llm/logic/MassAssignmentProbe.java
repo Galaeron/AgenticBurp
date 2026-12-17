@@ -13,10 +13,10 @@ import java.util.regex.Pattern;
  * request never sent ("role": "admin") added to its JSON object body, and
  * reads the resource before and after the write. For a create-style write
  * (POST to a collection) the resource is the created object, which the
- * response names (RV-J residual N3): the "before" read is of the object the
+ * response names: the "before" read is of the object the
  * captured request created, the "after" read of the one the probe created.
- * The harness judges the posted reads (item 12,
- * plane_observations._judge_mass_assignment); nothing here decides a verdict.
+ * The harness judges the posted reads
+ * (plane_observations._judge_mass_assignment); nothing here decides a verdict.
  *
  * Deliberately string-based, not a full JSON parse/serialize round
  * trip: injectField() only ever needs to insert one flat key before the
@@ -57,8 +57,8 @@ public final class MassAssignmentProbe {
     private static final Pattern RESOURCE_SEGMENT = Pattern.compile("[a-z][a-z_-]*");
 
     /**
-     * Where a create-style write's response says the created object lives
-     * (code review 02 RV-J residual N3): its Location header, else the write
+     * Where a create-style write's response says the created object lives:
+     * its Location header, else the write
      * path (query dropped) joined with the id of the JSON body (see
      * {@link #createdObjectId}). A Location always wins, so one the caller
      * finds cross-origin names no object. The caller still has to check the
@@ -116,8 +116,8 @@ public final class MassAssignmentProbe {
     }
 
     /**
-     * The created object's id in a create-style write's JSON response (batch
-     * RV-Q item Q4): the top-level "id", as before, if it is one; else exactly
+     * The created object's id in a create-style write's JSON response:
+     * the top-level "id" if it is one; else exactly
      * one distinct id among a small fixed set of keys, matched ignoring case --
      * "_id", "uuid", "guid" and the resource's own "userId" or "user_id" (for
      * a write to /users) -- at the top level, or those and "id" one level

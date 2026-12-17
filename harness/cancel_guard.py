@@ -1,6 +1,6 @@
 """Keep a task's cancel from being lost inside an anyio-backed call (httpx/httpcore).
 
-The lost cancel (batch X, 2026-12-15): httpx's connection layer runs on anyio.
+The lost cancel (2026-12-15): httpx's connection layer runs on anyio.
 anyio cancels its own scopes with a native `task.cancel(<anyio message>)` and,
 when such a scope exits, swallows a CancelledError whose message is its own. When
 an outside `task.cancel()` (an operator's engagement stop, a review job's aclose)

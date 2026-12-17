@@ -1,4 +1,4 @@
-"""Error policy (review item 18, docs/ERROR_POLICY.md): errors become a recorded
+"""Error policy (docs/ERROR_POLICY.md): errors become a recorded
 error/unknown outcome, never a negative result; new unmarked catch-alls fail."""
 from __future__ import annotations
 

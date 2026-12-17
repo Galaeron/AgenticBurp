@@ -23,7 +23,7 @@ from urllib.parse import urlsplit
 from harness import global_throttle, safety_gate
 from harness.models import Finding, HttpExchange
 from harness.validators.file_upload_validator import FileUploadValidator, declared_policy_in
-from harness.testing_fixtures.fake_run import enclosed_case
+from harness.testing_fixtures.fake_run import enclosed_case, use_policy
 
 # Refactor item 4: an active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['127.0.0.1'])
@@ -97,10 +97,7 @@ class OracleGapUploadTests(_RunCase, unittest.TestCase):
         cls.thread.join(timeout=5)
 
     def setUp(self):
-        safety_gate.reset_default_gate()
-        safety_gate.get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
-                                      "allowed_hosts": ["127.0.0.1"]})
-        self.addCleanup(safety_gate.reset_default_gate)
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
         _App.uploads = []
 
     def run_leg(self, path, *, referer="", note=""):

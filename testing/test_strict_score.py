@@ -1,5 +1,5 @@
 """
-Caller-level tests for testing/strict_score.py (PR-3, BP-1a).
+Caller-level tests for testing/strict_score.py.
 
 Discovered both via `python -m unittest discover -s testing -p test_*.py`
 (harness.suite's smoke/full tiers) and directly via

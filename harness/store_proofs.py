@@ -111,7 +111,7 @@ def best_proof_for_case(case_id: str) -> dict | None:
 # no redaction logic of its own and persists exactly what it is given.
 # ---------------------------------------------------------------------------
 
-# ARC-13: the redaction assertion. Callers redact, but nothing checked it. Every blob
+# The redaction assertion. Callers redact, but nothing checked it. Every blob
 # is now re-run through the project's own redactors (harness.evidence_redaction); a
 # correctly redacted blob changes nothing. What happens when one would change is
 # EVIDENCE_BLOB_UNREDACTED_POLICY:
@@ -172,7 +172,7 @@ def put_evidence_blob(data: bytes, *, unredacted: str | None = None) -> str:
             "evidence blob stored with %d unredacted field(s) (%s); the caller must redact "
             "before put_evidence_blob", len(findings), kinds)
     digest = hashlib.sha256(data).hexdigest()
-    # Item 17: called from the event loop (the run context records each send's blobs
+    # Called from the event loop (the run context records each send's blobs
     # from inside a coroutine), the INSERT is queued on the store writer thread. The
     # digest is known now; every blob reader drains the queue first.
     _store.write_or_defer(_store._insert_evidence_blob, digest, bytes(data), time.time())

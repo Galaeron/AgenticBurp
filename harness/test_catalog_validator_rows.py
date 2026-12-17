@@ -1,4 +1,4 @@
-"""WG-2: every registered validator that confirms a WSTG test has a catalog row, and
+"""Every registered validator that confirms a WSTG test has a catalog row, and
 no row names a confirmation kind that is not a registered validator.
 
 Pins:

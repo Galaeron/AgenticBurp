@@ -91,7 +91,7 @@ class TestSarifRoundTrip(unittest.TestCase):
         self.assertEqual(props["affectedInput"], exp["affected_input"])
 
     def test_oracle_verified_observation_type_distinct_from_confirmed_only(self):
-        """R09/R06: an oracle-verified issue must not be indistinguishable
+        """An oracle-verified issue must not be indistinguishable
         from a merely leg-confirmed one in the exported observation_type."""
         oracle_exp = self._export_one_issue(confirmed=True)
         oracle_exp["oracle_verified"] = True

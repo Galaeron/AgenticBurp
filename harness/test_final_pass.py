@@ -1,4 +1,4 @@
-"""Unused phase time goes to the work the budgets set aside (R11-4).
+"""Unused phase time goes to the work the budgets set aside.
 
 The pieces (harness/run_queue.py FinalPass, RunQueue.rollover, the phase recorder's
 budget fields, the coverage tracker's drive_remaining) are driven with a fake clock;

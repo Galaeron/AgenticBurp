@@ -138,7 +138,7 @@ class _RouteFixture(unittest.TestCase):
 
 
 class SettingsStrictBooleanTests(_RouteFixture):
-    """R01. Reviewer check: validators.active_enabled="false" must not arm
+    """Reviewer check: validators.active_enabled="false" must not arm
     active mode. Control: boolean false keeps it off."""
 
     def _active(self) -> bool:
@@ -283,7 +283,7 @@ class RoleRouteRedirectScopeTests(_RouteFixture):
         self.assertIn("/data", site.paths())
 
     def test_fault_injection_role_crawl_without_the_run_no_longer_escapes(self):
-        """As for the crawl: with no run, the role crawl's raw client is gone (ARC-7), so
+        """As for the crawl: with no run, the role crawl's raw client is gone, so
         neither its page fetches nor its access-matrix probes reach the off-scope host."""
         from harness import role_crawl
         real_crawl_roles = role_crawl.crawl_roles
@@ -302,7 +302,7 @@ class RoleRouteRedirectScopeTests(_RouteFixture):
 
 
 class AdvanceActiveModeTests(_RouteFixture):
-    """R03. Reviewer check: advance sends nothing while active testing is off.
+    """Reviewer check: advance sends nothing while active testing is off.
     Control: armed, it advances."""
 
     def _advance(self, site):
@@ -332,7 +332,7 @@ class AdvanceActiveModeTests(_RouteFixture):
     def test_fault_injection_removing_the_gate_sends(self):
         site = self._site()
         self.arm(False)
-        # ARC-1: the master switch the shared route dependency applies (single-
+        # The master switch the shared route dependency applies (single-
         # sourced in harness.server_admission since ARC-9).
         with patch.object(server_admission, "_admit_active_traffic", lambda orchestrator: None):
             resp = self._advance(site)
@@ -341,7 +341,7 @@ class AdvanceActiveModeTests(_RouteFixture):
 
 
 class RobotsDestructiveNavigationTests(_RouteFixture):
-    """R07. Reviewer check: /logout is skipped as a link and must also be
+    """Reviewer check: /logout is skipped as a link and must also be
     skipped when robots.txt lists it. Control: a benign robots path is fetched."""
 
     def _crawl(self, site):
@@ -388,7 +388,7 @@ class RobotsDestructiveNavigationTests(_RouteFixture):
 
 
 class MissingAuthPreconditionTests(_RouteFixture):
-    """R15. Reviewer check: a public catalogue probed with expected_protected=false
+    """Reviewer check: a public catalogue probed with expected_protected=false
     is not confirmed. Control: a denied endpoint stays negative. Positive
     control: a declared-protected endpoint that serves its authenticated payload
     anonymously is still confirmed."""

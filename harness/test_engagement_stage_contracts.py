@@ -1,4 +1,4 @@
-"""Refactor item 3: the engagement stages are typed parts, and functions stay small.
+"""The engagement stages are typed parts, and functions stay small.
 
 1. Stage contracts (static, AST): every `_engagement_stage_*` method takes typed stage
    outputs (no shared `ns` namespace), binds names only on its own output, and reads on

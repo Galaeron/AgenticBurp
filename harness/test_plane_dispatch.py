@@ -1,4 +1,4 @@
-"""ARC-4: the Burp plane's dispatch protocol, through the real route module.
+"""The Burp plane's dispatch protocol, through the real route module.
 
 A Burp-plane result is accepted only under the single-use nonce
 POST /test-plans/{plan_id}/dispatch issued, once, for a plan that holds no
@@ -18,7 +18,7 @@ from harness.models import TestPlan, ValidationSubmission
 
 def _plan(plan_id="plane-plan-1", *, plane="burp", capability="cross_identity_compare"):
     # category "cors" is not retryable, so no follow-up plan muddies the checks.
-    # Item 12: cross_identity_compare still posts its own verdict (an owner-pending arm).
+    # cross_identity_compare still posts its own verdict (an owner-pending arm).
     return TestPlan(id=plan_id, capability=capability, finding_class="cors", category="cors",
                     source_exchange_url="https://plane-dispatch.invalid/account",
                     execution_plane=plane, source_exchange_hash="hash-plane")
@@ -51,7 +51,7 @@ class _PlaneRouteFixture(unittest.TestCase):
         self.client.headers.update(fixture.auth)
         self.registry = SimpleNamespace(active_enabled=False)
         self.server.orchestrator.validator_registry = self.registry
-        # The route reads the typed config (item 10): the run ceiling lives on settings.
+        # The route reads the typed config: the run ceiling lives on settings.
         self.server.orchestrator.settings.runs.max_requests = 7
         store.persist_retry_plan(_plan())
 
@@ -108,7 +108,7 @@ class PlaneDispatchRouteTests(_PlaneRouteFixture):
 
     def test_a_malformed_ceiling_fails_closed(self):
         # A wrongly typed ceiling never reaches the route: the strict config refuses
-        # it at startup (item 10), as the server refuses its own config.
+        # it at startup, as the server refuses its own config.
         from harness.config_model import ConfigError, build_config
         for runs in ([], "100", {"max_requests": "100"}, {"max_requests": True}):
             with self.assertRaises(ConfigError, msg=repr(runs)):
@@ -231,7 +231,7 @@ class PlaneDispatchRouteTests(_PlaneRouteFixture):
         seen["binding_mismatch"] += (self._submit(nonce=nonce, source_exchange_hash="hash-other"),)
         seen["executor_mismatch"] = (self._submit(nonce=nonce, executor="burp:sql_injection_validation"),)
         seen["confirmed_status_invalid"] = (self._submit(nonce=nonce, status="supported", confirmed=True),)
-        # Item 12: plane-plan-1's capability posts no observation (it is not migrated).
+        # plane-plan-1's capability posts no observation (it is not migrated).
         seen["observation_mismatch"] = (self.client.post(
             "/test-plans/plane-plan-1/observations",
             json={"dispatch_nonce": nonce, "executor": "burp:cross_identity_compare",

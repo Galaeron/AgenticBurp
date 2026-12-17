@@ -119,7 +119,7 @@ class ReportMixin:
         models currently selected for the coordinator and the agents. Feeds the
         tester's model dropdowns."""
         local = await self.ollama.list_models()
-        cloud = list((self.config.get("models", {}) or {}).get("cloud", []) or [])
+        cloud = list(self.settings.models.cloud)
         agent_models = sorted({getattr(a, "model", "") for a in self.agent_manager.agents.values()
                                if getattr(a, "model", "")})
         return {
@@ -146,9 +146,9 @@ class ReportMixin:
     def reasoning_model(self) -> str:
         """Model for reasoning-heavy work (the iterative agent) -- the cloud
         model when the cloud-coordinator seam is toggled on, else local. See
-        coordinator.reasoning_model. Reads self.config live so /settings takes
+        coordinator.reasoning_model. Reads self.settings live so /settings takes
         effect without a restart."""
-        return coordinator.reasoning_model(self.config)
+        return coordinator.reasoning_model(self.settings.coordinator)
 
     def set_cloud_reasoning(self, enabled: bool) -> dict:
         """Toggle the cloud-coordinator seam (Phase 4). When ON, the iterative
@@ -165,9 +165,9 @@ class ReportMixin:
         return self.cloud_reasoning_state()
 
     def cloud_reasoning_state(self) -> dict:
-        coord = self.config.get("coordinator", {}) or {}
-        return {"cloud_reasoning": bool(coord.get("cloud_reasoning", False)),
-                "cloud_model": coord.get("cloud_model", ""),
+        coord = self.settings.coordinator
+        return {"cloud_reasoning": coord.cloud_reasoning,
+                "cloud_model": coord.cloud_model or "",
                 "reasoning_model": self.reasoning_model()}
 
     def set_agents_model(self, model: str, agent: str | None = None) -> dict:

@@ -572,7 +572,7 @@ def discovery_chain_candidates(exchanges: list) -> list[dict]:
             seen.add(key)
             # html read -> stored-XSS candidate; json read -> generic second-order
             # (e.g. second-order SQLi). The consumer routes each to the oracle its
-            # TYPE supports and never force-routes everything to SQLi (R14).
+            # TYPE supports and never force-routes everything to SQLi.
             kind = "stored_xss" if "html" in r.get("ctype", "") else "second_order"
             pairs.append({
                 "kind": kind,

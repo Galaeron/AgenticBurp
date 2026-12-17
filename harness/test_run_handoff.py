@@ -1,4 +1,4 @@
-"""HU-5: the end-of-run handoff and the target change log, at the caller level.
+"""The end-of-run handoff and the target change log, at the caller level.
 
 * Through the real engagement entry (Orchestrator.investigate_engagement, with a
   RunContext built and given a handoff the way server.engagement_investigate does)
@@ -33,7 +33,7 @@ _HARNESS = Path(__file__).resolve().parent
 
 class PhaseListTest(unittest.TestCase):
     def test_run_phases_match_the_phases_investigate_engagement_opens(self):
-        # ARC-9: the stages run in this order; each module holds its stages in source order.
+        # The stages run in this order; each module holds its stages in source order.
         src = "\n".join((_HARNESS / f"{stage}.py").read_text(encoding="utf-8") for stage in (
             "orchestrator_chain_discovery", "orchestrator_chain_legs", "orchestrator_chain_worklist",
             "orchestrator_chain_coverage", "orchestrator_chain_finish"))

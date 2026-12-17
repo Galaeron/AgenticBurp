@@ -1,4 +1,4 @@
-"""Write-behind queue of the harness state store (review item 17).
+"""Write-behind queue of the harness state store.
 
 Pipeline stages are coroutines, but several of them record evidence through
 synchronous helpers (evidence_ledger.emit, the run context's request/response

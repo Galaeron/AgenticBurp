@@ -1,6 +1,6 @@
 """The README's endpoint table and its Burp-plane dispatch paragraph agree with harness/server.py.
 
-c3 (ARC-4, ARC-12) added `POST /test-plans/{id}/dispatch` and typed refusal codes. The README lists every
+c3 added `POST /test-plans/{id}/dispatch` and typed refusal codes. The README lists every
 route in its table in `METHOD /path` form; this module requires each to be a real route of server.py (a
 route renamed or removed fails here), the dispatch route to be listed, and the refusal table to be the
 (status, reason) set server.py maps, so a new or renamed code fails until the README follows.
@@ -12,9 +12,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 README = (ROOT / "README.md").read_text(encoding="utf-8")
-# Refactor item 8: the app, its middleware and _PLANE_REFUSALS live in server_app.py.
+# The app, its middleware and _PLANE_REFUSALS live in server_app.py.
 SERVER = ast.parse((ROOT / "harness/server_app.py").read_text(encoding="utf-8"))
-# ARC-9: the routes live in the router modules that server.py registers.
+# The routes live in the router modules that server.py registers.
 ROUTERS = [ast.parse(p.read_text(encoding="utf-8"))
            for p in sorted((ROOT / "harness").glob("server_routes_*.py"))]
 

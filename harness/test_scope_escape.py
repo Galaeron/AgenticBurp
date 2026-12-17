@@ -1,4 +1,4 @@
-"""P1-2: scope-escape adversarial coverage.
+"""scope-escape adversarial coverage.
 
 Vectors an attacker-controlled target could use to trick the scoped transport
 into contacting a host outside the engagement's allow-list:
@@ -11,8 +11,7 @@ into contacting a host outside the engagement's allow-list:
       resolves to. It does NOT establish protection against true DNS
       rebinding -- an ALREADY-allowed hostname whose resolution changes
       between the scope check and the actual connect is a different scenario
-      this test does not cover; see harness/test_dns_resolution_boundary.py
-      (P1-9) for that characterization and why hostname-string scope does not
+      this test does not cover; see harness/test_dns_resolution_boundary.py for that characterization and why hostname-string scope does not
       catch it.
   (c) alternate URL schemes (file://, gopher://) that bypass HTTP semantics.
   (d) a mid-hop redirect that tries to leave scope, via the transport's own
@@ -72,7 +71,7 @@ class ScopeEscapeTests(unittest.TestCase):
         # resolves to the in-scope loopback address -- if scope were decided
         # on the RESOLVED address instead of the request's hostname string,
         # this would wrongly be let through. No real DNS lookup happens here.
-        # NOTE (P1-9): this proves an UNLISTED hostname is refused regardless
+        # NOTE: this proves an UNLISTED hostname is refused regardless
         # of resolution; it does NOT prove rebinding protection for a hostname
         # that IS already allowed and later resolves differently -- see
         # test_dns_resolution_boundary.py for that (different, uncovered here)

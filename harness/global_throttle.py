@@ -23,7 +23,7 @@ Async token bucket, serialized by an asyncio.Lock. Configure once (from
 config / the Burp setting); every send site does `await throttle.acquire()`
 immediately before it sends.
 
-ARC-3: the same configured rate is also enforced PER TARGET ORIGIN inside
+The same configured rate is also enforced PER TARGET ORIGIN inside
 TargetTransport._execute (`acquire_origin`), so every transport send -- from any
 run, any concurrent job, any caller that never calls acquire() itself -- draws
 from one process-wide bucket per origin. The caller-side acquire() calls stay
@@ -40,7 +40,7 @@ import threading
 import time
 from dataclasses import dataclass
 
-# ARC-3: validators whose point is precise, intentional concurrency (a race burst,
+# Validators whose point is precise, intentional concurrency (a race burst,
 # a request-smuggling pair, a TOCTOU write burst). Their sends are CHARGED to the
 # origin bucket but not delayed by it, so a burst still lands together and the
 # traffic after it waits off the debt: the origin's sustained rate holds. The gate's
@@ -93,7 +93,7 @@ class GlobalRequestThrottle:
         capacity (at least 1) so a short cluster of near-simultaneous callers
         isn't serialized more strictly than the sustained rate requires.
         `source` says who set it ("config", "settings"); a change of rate or
-        burst is logged with it and `detail` for the run manifest (ARC-3)."""
+        burst is logged with it and `detail` for the run manifest."""
         rate = float(max_requests_per_second or 0.0)
         if not math.isfinite(rate) or (burst is not None and not math.isfinite(float(burst))):
             raise ValueError("throttle rate and burst must be finite numbers")
@@ -154,7 +154,7 @@ class GlobalRequestThrottle:
                 await asyncio.sleep(sleep_for)
 
     async def acquire_origin(self, origin: str, *, capability: str = "") -> float:
-        """ARC-3: take one send slot from `origin`'s process-wide bucket, waiting
+        """Take one send slot from `origin`'s process-wide bucket, waiting
         until it accrues; returns the seconds waited. No-op while the throttle is
         off or for an empty origin. A BURST_CAPABILITIES send
         is charged without waiting. The slot is reserved under a threading lock

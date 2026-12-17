@@ -19,12 +19,11 @@ import httpx
 from harness import store
 from harness.assessment_health import stored_proof_artifacts_resolve
 from harness.models import HttpExchange
-from harness.safety_gate import get_default_gate, reset_default_gate
 from harness.test_confirmation_soundness_rve import _finding, _verdicts
 from harness.test_proof_artifacts import _execution_event, _ProofCallerBase, _Target
 from harness.validators.base import ValidationResult, observed_result_of
 from harness.validators.sqlmap import SqlmapValidator, parse_injection_points
-from harness.testing_fixtures.fake_run import enclosed_case
+from harness.testing_fixtures.fake_run import enclosed_case, use_policy
 
 # Refactor item 4: an active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['127.0.0.1'])
@@ -150,15 +149,10 @@ class EvidenceOrderTests(_RunCase, unittest.IsolatedAsyncioTestCase):
     """The first 1000 characters callers keep must hold the points, not the banner."""
 
     def setUp(self):
-        reset_default_gate()
-        get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
-                          "allowed_hosts": ["127.0.0.1"]})
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
         self.exchange = HttpExchange(url="http://127.0.0.1:5000/item?id=1", method="GET",
                                      request_headers={}, response_status=200)
         self.same = httpx.Response(200, content=b"same body", request=httpx.Request("GET", self.exchange.url))
-
-    def tearDown(self):
-        reset_default_gate()
 
     async def _validate(self, output):
         with _sqlmap_says(output), \
@@ -317,10 +311,7 @@ class CoverageCellEvidenceTests(_RunCase, unittest.TestCase):
     """The coverage cell keeps the first 200 characters of a driven leg's evidence."""
 
     def setUp(self):
-        reset_default_gate()
-        get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
-                          "allowed_hosts": ["127.0.0.1"]})
-        self.addCleanup(reset_default_gate)
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
 
     def _cell_evidence(self):
         from harness.coverage_tracker import CoverageTracker, endpoint_view

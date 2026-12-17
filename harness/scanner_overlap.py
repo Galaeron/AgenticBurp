@@ -1,5 +1,5 @@
 """
-Scanner-overlap classification (HU-8, `reporting.scanner_overlap_appendix`).
+Scanner-overlap classification (`reporting.scanner_overlap_appendix`).
 
 A passive scanner such as Burp Scanner already reports missing security headers,
 CSP, CORS, framing, cookie flags, verbose errors, server banners and JWT header

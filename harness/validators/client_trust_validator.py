@@ -51,7 +51,7 @@ import httpx
 
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
 from .base import Validator, ValidationResult
 from .readiness import Refusal, needs_writes
@@ -550,7 +550,7 @@ class ClientTrustValidator(Validator):
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
             return self._skip(f"host {host!r} out of scope")
-        if not get_default_gate().config.allow_mutating_replay:
+        if not self.run_context.gate.config.allow_mutating_replay:
             return self._skip("client-trust tamper is a mutating write; needs validators.allow_mutating_replay")
         fields, kind = _parse(exchange.request_body or "")
         if _value_field(fields) is not None:
@@ -576,7 +576,7 @@ class ClientTrustValidator(Validator):
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
             return self._skip(f"host {host!r} out of scope")
-        if not get_default_gate().config.allow_mutating_replay:
+        if not self.run_context.gate.config.allow_mutating_replay:
             return self._skip("client-trust tamper is a mutating write; needs validators.allow_mutating_replay")
 
         fields, kind = _parse(exchange.request_body or "")
@@ -599,7 +599,7 @@ class ClientTrustValidator(Validator):
         refresh_failures: list[str] = []
         refused, errors = "", []
         try:
-            async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=True, verify=False) as client:
                 tampered = dict(fields)
                 tampered[vkey] = str(sentinel)
@@ -755,7 +755,7 @@ class ClientTrustValidator(Validator):
             return _authority_state(obj) if isinstance(obj, dict) else None
 
         try:
-            async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=True, verify=False) as client:
                 await write(client, dict(fields), ctl)
                 # A usable baseline: a payment control the server refuses (the legitimate

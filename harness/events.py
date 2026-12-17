@@ -1,4 +1,4 @@
-"""One structured event record and one emitter for the harness's event streams (review item 19).
+"""One structured event record and one emitter for the harness's event streams.
 
 Before this module the harness had about ten separate streams, each with its own record
 shape and its own write call: the audit log, the activity feed, the telemetry counters, the
@@ -20,7 +20,7 @@ missing sink can raise into the writer; a sink's own errors are the sink's busin
 activity and telemetry sinks swallow theirs, as they always did).
 
 The run id is passed by the writer (`emit(..., run_id=run.run_id)`); a writer that names
-no run emits into the unscoped "" bucket. There is no ambient run binding (review item 4):
+no run emits into the unscoped "" bucket. There is no ambient run binding:
 concurrent runs never share a bucket because each writer names its own run.
 """
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""The harness HTTP server, built by a function (refactor item 8).
+"""The harness HTTP server, built by a function.
 
 build_app() builds one FastAPI app around one HarnessServer: the explicit
 dependencies and per-process state every router reads (config, orchestrator,
@@ -48,7 +48,7 @@ def _is_loopback(host: str) -> bool:
     return host in {"127.0.0.1", "localhost", "::1"}
 
 
-# RB-1: state-changing methods need the bearer token even from loopback.
+# state-changing methods need the bearer token even from loopback.
 _MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 # GET/HEAD routes readable without the token: liveness, pairing, API docs.
 _PUBLIC_READS = frozenset({"/health", "/pairing/check", "/docs", "/docs/oauth2-redirect",
@@ -57,7 +57,7 @@ _PUBLIC_READS = frozenset({"/health", "/pairing/check", "/docs", "/docs/oauth2-r
                            # every /ui/api read and every write still needs the token.
                            "/ui", "/ui/app.js", "/ui/app.css"})
 
-# ARC-4/ARC-12: the HTTP status and wording of each Burp-plane refusal code
+# The HTTP status and wording of each Burp-plane refusal code
 # (store.PLANE_REFUSAL_REASONS). 404 is an unknown plan and nothing else; a
 # refusal by the plan's state is 409, and a result or dispatch that does not
 # fit the plan is 422. The body is {"detail": {"reason": <code>, "message": ...}}.
@@ -99,7 +99,7 @@ def _journal_context_key(config, req) -> str:
     limits = req.model_dump(exclude={"base_url", "roles", "seed_exchanges", "resume_job_id",
                                      "protected_paths", "owners", "use_saved_declarations"})
     key_inputs = [req.base_url, roles, seeds, limits]
-    # I16: declarations change what confirms, so a declared list is part of the key;
+    # Declarations change what confirms, so a declared list is part of the key;
     # none declared leaves the key exactly as it was before these fields existed.
     declared = {name: value for name, value in (("protected_paths", req.protected_paths),
                                                 ("owners", req.owners)) if value}
@@ -116,14 +116,14 @@ class HarnessServer:
     replacing it on the instance (or on harness.server, which forwards to the
     default instance) reaches the route."""
 
-    # P1-8: bounded admission + terminal-job retention (plain constants, not
+    # Bounded admission + terminal-job retention (plain constants, not
     # config.yaml keys, so no SafeDefaultGuard-checked key is added).
     _MAX_RUNNING_JOBS = 4            # admission cap on concurrent running/cancelling jobs
     _JOB_RETENTION_SECONDS = 900.0   # how long a terminal job's result stays readable/pollable
     _MAX_RETAINED_TERMINAL_JOBS = 50 # cap on retained terminal jobs; oldest-finished evicted first
     _RUNNING_STATUSES = {"running", "cancelling"}
     _TERMINAL_STATUSES = {"done", "error", "cancelled", "interrupted"}
-    # ARC-8: how long GET /health/details reuses its model-server probe.
+    # How long GET /health/details reuses its model-server probe.
     _HEALTH_PROBE_TTL_SECONDS = 10.0
     _PLANE_REFUSALS = _PLANE_REFUSALS
     _journal_context_key = staticmethod(_journal_context_key)
@@ -141,7 +141,7 @@ class HarnessServer:
                  publish_token: Callable[[str], bool] | None = None,
                  startup_source=None, dependency_lock: dict | None = None,
                  surface_prioritizer=None, harness_dir: Path | None = None):
-        # G2 (item 10): the server holds the LoadedConfig; routers read the typed
+        # G2: the server holds the LoadedConfig; routers read the typed
         # `srv.settings`. A dict is merged over config.yaml and parsed strictly.
         loaded = build_config(config, explicit_keys=explicit_keys)
         self.loaded_config = loaded
@@ -149,7 +149,7 @@ class HarnessServer:
         self.explicit_keys = (loaded.explicit_keys if explicit_keys is None
                               else frozenset(explicit_keys))
         self.settings: Settings = loaded.typed
-        self.typed_config = loaded.typed  # compatibility name (batch B)
+        self.typed_config = loaded.typed  # compatibility name
         server_cfg = self.settings.server
         self._BEARER_TOKEN = (bearer_token or server_cfg.auth_token
                               or os.environ.get("HARNESS_BEARER_TOKEN"))
@@ -160,7 +160,7 @@ class HarnessServer:
                 "Set server.auth_token or HARNESS_BEARER_TOKEN, or bind to 127.0.0.1.")
         # P3-1 (partial): ships false -- see config.yaml server.enable_wipe_endpoint.
         self._WIPE_ENDPOINT_ENABLED = server_cfg.enable_wipe_endpoint
-        # W-4: the hostnames the HARNESS SERVER answers to (DNS-rebinding defense),
+        # The hostnames the HARNESS SERVER answers to (DNS-rebinding defense),
         # not the target scope server.allowed_hosts.
         self._TRUSTED_HOSTS = list(server_cfg.trusted_hosts or ["127.0.0.1", "localhost", "::1"])
         if self._SERVER_HOST not in self._TRUSTED_HOSTS and "*" not in self._TRUSTED_HOSTS:
@@ -182,7 +182,7 @@ class HarnessServer:
             dependency_lock = self._check_dependency_lock()
         self._dependency_lock = dependency_lock
 
-        # RB-1: an ephemeral token for state-changing routes whenever no operator
+        # An ephemeral token for state-changing routes whenever no operator
         # token is configured; published privately for the local extension.
         self._EPHEMERAL_TOKEN: str | None = None
         if not self._BEARER_TOKEN:
@@ -198,7 +198,7 @@ class HarnessServer:
 
     @staticmethod
     def _check_dependency_lock() -> dict:
-        # OPS-3: warn when installed packages differ from harness/requirements.lock
+        # Warn when installed packages differ from harness/requirements.lock
         # (advisory: never blocks startup); served by GET /health/details.
         try:
             from harness import lock_preflight
@@ -234,7 +234,7 @@ class HarnessServer:
 
     def _require_active_scope(self, url: str, *, action: str = "crawl") -> None:
         """Active-mode scope admission: an explicit scope that covers `url`.
-        Empty server.allowed_hosts is fail-CLOSED for active traffic (W-17)."""
+        Empty server.allowed_hosts is fail-CLOSED for active traffic."""
         from harness.scope_lock import host_in_scope, out_of_scope_reason
         allowed = self.orchestrator.allowed_hosts
         if not host_in_scope(url, allowed, active_mode=True):
@@ -292,7 +292,7 @@ class HarnessServer:
 
     @staticmethod
     def _cloud_run_refused(e) -> HTTPException:
-        """SEC-1: a run refused for a cloud model without ollama.allow_cloud_models
+        """A run refused for a cloud model without ollama.allow_cloud_models
         is a config conflict the operator fixes: 409 carrying the refusal reason."""
         return HTTPException(status_code=409, detail=str(e))
 
@@ -309,7 +309,7 @@ class HarnessServer:
         except Exception as e:  # boundary: logged
             log.warning("engagement update failed for %s: %s", host, e)
 
-    # --- investigation jobs (R18, P1-8) ---------------------------------------
+    # --- investigation jobs ---------------------------------------
 
     def _job_store(self):
         from harness.job_status import JobStatusStore
@@ -398,12 +398,12 @@ class HarnessServer:
 def build_app(srv: HarnessServer, *, routers: tuple | None = None) -> FastAPI:
     """The FastAPI app serving `srv`: middleware, then every router's routes."""
     app = FastAPI(title="Burp LLM Harness", version="0.1.0")
-    # W-4: DNS-rebinding / Host-header defense (400 for an unlisted Host).
+    # DNS-rebinding / Host-header defense (400 for an unlisted Host).
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=srv._TRUSTED_HOSTS)
 
     @app.middleware("http")
     async def _csrf_defense_middleware(request, call_next):
-        """RB-1, on every request after the Host check and before any handler.
+        """On every request after the Host check and before any handler.
         Control 2 first: reject what a browser labels cross-site, or an Origin whose
         host differs from the request's (curl and the Burp extension send neither).
         Control 1: state-changing methods need the bearer token, even from loopback.
@@ -429,7 +429,7 @@ def build_app(srv: HarnessServer, *, routers: tuple | None = None) -> FastAPI:
                 return JSONResponse(status_code=401, content={"detail": "missing or invalid bearer token"})
         return await call_next(request)
 
-    # ARC-9: routes go on app.router itself, not through app.include_router: from
+    # Routes go on app.router itself, not through app.include_router: from
     # FastAPI 0.141 an included router is one lazy entry that hides its APIRoutes
     # from app.routes, which the ARC-1 admission scan and the route audits read.
     # The shared admission dependency finds `srv` through app.state.harness_server.

@@ -179,8 +179,7 @@ class ChainLegsMixin:
         from harness.models import Finding
         host = urlsplit(args.base_url).hostname or ""
         if args.run_context is not None:
-            declarations = ((self.config.get("engagement", {}) or {})
-                            .get("declared_workflows", []))
+            declarations = self.settings.engagement.declared_workflows or []
             if declarations:
                 try:
                     executed = await engagement_builder.execute_declared_workflows(
@@ -202,7 +201,7 @@ class ChainLegsMixin:
             # R11-5: the engagement's protected routes, for the write checks.
             args.run_context.protected_paths = list(getattr(disc.state, "protected_paths", None) or [])
         if (legs.ownership is None and args.run_context is not None
-                and self._experiments_config().get("enabled", False)):
+                and self._experiments_config().enabled):
             # Ticket G: share ONE ledger between the experiment cycle and the
             # cross-identity validator, so an ownership fact an experiment
             # establishes is what that validator consults.
@@ -402,8 +401,7 @@ class ChainLegsMixin:
             # Refactor item 5: the leg is decided by validators/routing.py -- the
             # shape rules first, then each leg class's `engagement_labels`.
             _leg = engagement_leg(vc, _method, exchange, write_integrity_enabled=(
-                (self.config.get("validators", {}) or {}).get("write_integrity", {}) or {}
-            ).get("enabled", True) is not False)
+                self.settings.validators.write_integrity.enabled is not False))
             if _leg == MISSING_AUTH:
                 # Replay the captured read with every credential stripped. This is
                 # not an IDOR/BFLA comparison and needs no second user. An anonymous

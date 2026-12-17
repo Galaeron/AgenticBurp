@@ -1,4 +1,4 @@
-"""AR-10 P3: the sealed scorer for the part-C model evaluation.
+"""The sealed scorer for the repeated model evaluation.
 
 It reads the frozen exports of every repeat and the owner's sealed
 expected-mechanism mapping (spec section 4.4), and writes per-repeat metrics,
@@ -20,7 +20,7 @@ Inputs (all JSON):
 - freeze manifest: {"schema": "ar10-freeze/1", "mapping_sha256": "<hex>",
   "repeats": [{"repeat_id": "A1", "arm": "A", "export_dir": "<dir, relative to the
   manifest>", "files": {"replay-audit.json": "<sha256>", "result.json": "<sha256>",
-  ...}}]}. replay-audit.json (the AR-08c `replay_audit.py` output) and result.json
+  ...}}]}. replay-audit.json (the `replay_audit.py` output) and result.json
   are required in every repeat; acceptance.json ({"L1": "pass"|"fail"|"unknown",
   ...}, the part-B criteria computed by evaluation.ar10_acceptance and frozen by
   evaluation.ar10_freeze) is optional.

@@ -1,4 +1,4 @@
-"""Golden test: every agent's rendered prompts stay byte-identical (refactor item 13).
+"""Golden test: every agent's rendered prompts stay byte-identical.
 
 The fixture `harness/testing_fixtures/agent_prompt_golden.json` was recorded from the
 prompts as they were written inline in `harness/agents/*.py`, BEFORE the text moved to

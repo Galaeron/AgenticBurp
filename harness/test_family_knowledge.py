@@ -48,7 +48,7 @@ class RecordingStubOllama:
 
 
 def _config(routing_mode: str) -> dict:
-    # TOK-4: a configured window, as a deployment whose model server reports one.
+    # A configured window, as a deployment whose model server reports one.
     # Without it the prompt is fitted to the 4096-token unknown-window fallback,
     # which elides methodology notes first, and these are tests of the notes.
     return {

@@ -1,4 +1,4 @@
-"""P1-9: allowed-host DNS/address-resolution boundary -- characterization, not a
+"""allowed-host DNS/address-resolution boundary -- characterization, not a
 new defense.
 
 Scope authorization in this codebase (`ScopePolicy.in_scope` in run_context.py,
@@ -99,7 +99,7 @@ class DnsResolutionBoundaryTests(unittest.TestCase):
         # applied to an already-authorized hostname, which test_scope_escape's
         # rebinding test does not cover (that one uses an UNLISTED hostname).
         #
-        # DOCUMENTED CONTRACT (P1-9): ScopePolicy.in_scope is a hostname-string
+        # DOCUMENTED CONTRACT: ScopePolicy.in_scope is a hostname-string
         # check. It does not resolve the hostname and does not pin the address.
         # So this send is NOT blocked by scope on account of the changing
         # resolution -- it proceeds and connects to whatever address the

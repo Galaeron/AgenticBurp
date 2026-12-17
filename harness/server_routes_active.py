@@ -1,11 +1,11 @@
-"""Active-traffic routes (ARC-1): crawl, role crawl, the missing-auth probe, the
+"""Active-traffic routes: crawl, role crawl, the missing-auth probe, the
 active probe and the engagement driver's run and advance.
 
 Each route carries the shared server_admission dependency, except
 /engagement/{host}/run, which calls the same master switch before the branch that
 sends (ACTIVE_TRAFFIC_WHEN).
 
-ARC-9: split out of harness/server.py. build_router(srv, router) adds these
+Split out of harness/server.py. build_router(srv, router) adds these
 routes to `router` (harness.server_app.build_app passes app.router) and reads per-process
 state and the helpers tests patch through the HarnessServer `srv`
 (srv.orchestrator, srv._require_auth, ...) at request time, so each app
@@ -183,7 +183,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
 
     def _crawl_route_run():
         """The run a /crawl, /crawl-roles or /engagement/{host}/advance call owns
-        (RV-G, I05's no-run routes), as a standalone analyze() owns one (I05-A2).
+        (I05's no-run routes), as a standalone analyze() owns one (I05-A2).
 
         Their raw clients followed redirects internally, so only the starting URL
         was scope-checked and the caller's headers went to every hop. Inside this
@@ -388,7 +388,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         srv._require_target_fetch(req.exchange.url, bulk=True)
         if not srv.orchestrator.iterative_agent_enabled:
             raise HTTPException(status_code=403, detail="iterative_agent is disabled in config.yaml")
-        # ARC-2: the model chooses these requests, so they need an explicit scope that
+        # The model chooses these requests, so they need an explicit scope that
         # covers the exchange; an empty server.allowed_hosts refuses instead of
         # admitting whatever host the submitted exchange names.
         srv._require_active_scope(req.exchange.url, action="active probe")
@@ -413,7 +413,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         srv._require_auth(authorization)
         max_targets = max(1, min(req.max_targets, 50))
         if req.execute:
-            # ARC-1: executing fetches and analyzes target pages (ACTIVE_TRAFFIC_WHEN);
+            # Executing fetches and analyzes target pages (ACTIVE_TRAFFIC_WHEN);
             # a plan-only call sends nothing and stays available while passive.
             # The operating-profile denial (e.g. passive-only "captured-only") is
             # checked first: it names the real reason, and arming active mode

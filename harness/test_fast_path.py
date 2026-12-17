@@ -955,7 +955,7 @@ class TestFastPathSelector(unittest.TestCase):
         self.assertEqual(stats['fast_path_hits'], 0)
 
 
-# TOK-2 ------------------------------------------------------------------
+# ----------------------------------------------------------------
 # The ids/paths the audit measured, as the OLD unanchored regexes saw them. The
 # controls below run these against the old patterns to prove the table can fail.
 _LEGACY_ID_PARAM_RE = re.compile(r'id|user_id|account_id|customer_id|order_id|product_id', re.IGNORECASE)
@@ -1007,7 +1007,7 @@ _PATH_ROWS = [
 
 
 class TestTokenBoundaryMatching(unittest.TestCase):
-    """TOK-2: parameter names match by token, paths by segment."""
+    """Parameter names match by token, paths by segment."""
 
     def test_parameter_name_table(self):
         for name, agent, expected in _PARAM_ROWS:

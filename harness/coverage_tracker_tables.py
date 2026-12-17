@@ -181,12 +181,12 @@ def resume_context_key(config):
     source = source_fingerprint(Path(__file__).resolve().parents[1])
     return hashlib.sha256((source['sha256'] + config_fingerprint(config)).encode()).hexdigest()
 
-# A driven leg's result status -> its matrix cell status (R11). Only an EXECUTED
+# A driven leg's result status -> its matrix cell status. Only an EXECUTED
 # negative ("not_confirmed", or a validator's "safe") becomes NOT_DETECTED, i.e. tested
 # coverage. A leg that was blocked (budget, safety gate, scope), skipped, or gave no
 # verdict is untested. A status nobody mapped fails conservatively to INCONCLUSIVE,
-# never to an optimistic negative -- the same rule drive_coverage_cases applies (R06).
-_LEG_STATUS = RESULT_CELL_STATUS  # batch H: one map (coverage_model_cells)
+# never to an optimistic negative -- the same rule drive_coverage_cases applies.
+_LEG_STATUS = RESULT_CELL_STATUS  # One map (coverage_model_cells)
 _LEG_STATUS_UNKNOWN = CellStatus.INCONCLUSIVE
 # The case driver's mapping: the same one map (it keeps controlled_negative distinct).
 _CASE_STATUS = RESULT_CELL_STATUS
@@ -195,7 +195,7 @@ _CASE_STATUS = RESULT_CELL_STATUS
 _LEG_EXECUTED = frozenset({CellStatus.CONFIRMED, CellStatus.NOT_DETECTED,
                            CellStatus.CONTROLLED_NEGATIVE, CellStatus.ERROR})
 
-# R11-10: the readiness codes (and restored cell-reason prefixes) that mean the
+# The readiness codes (and restored cell-reason prefixes) that mean the
 # cell's identity holds no capture of the endpoint.
 _NO_CAPTURE_CODES = ("missing_principal", "covered_by_identity")
 _CONCLUSIVE = frozenset({CellStatus.CONFIRMED, CellStatus.DETECTED, CellStatus.NOT_DETECTED,
@@ -221,7 +221,7 @@ def _trust(role: str) -> int:
 
 
 def _principal_of(r) -> str:
-    """The durable principal id for a role session (R02): the identity track's
+    """The durable principal id for a role session: the identity track's
     RoleSession.principal_id() when available, so two same-role accounts (Alice and
     Bob, both `user`) stay DISTINCT coverage identities. Falls back to role/str for
     plain stubs."""
@@ -257,9 +257,9 @@ _LEG_CONFIRMATIONS = {
     # WG-2 item 5. Each keeps its own gate: client_trust tampers are writes (readiness
     # needs active_enabled and allow_mutating_replay); websocket and oauth are active.
     "client_trust", "websocket", "oauth",
-    # R11-7: multi-step flows; needs an explicit mutating_ceiling_by_check.business_flow.
+    # multi-step flows; needs an explicit mutating_ceiling_by_check.business_flow.
     "business_flow",
-    # R11-8 (b): a write with its restore; readiness needs allow_mutating_replay and
+    # A write with its restore; readiness needs allow_mutating_replay and
     # mutating_ceiling_by_check.password_change_session >= 2 (capability_for_check).
     "password_change_session",
 }

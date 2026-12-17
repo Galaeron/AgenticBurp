@@ -1,7 +1,7 @@
 """
-manifest.py -- exact-class label manifest schema + loader/validator (BP-0, PR-2).
+manifest.py -- exact-class label manifest schema + loader/validator.
 
-Ground-truth spine for strict exact-class scoring (PR-3 / BP-1a). A manifest
+Ground-truth spine for strict exact-class scoring. A manifest
 records, per captured exchange, one or more EXACT vulnerability classes (not
 the coarse OWASP buckets in ``testing/score.py``'s ``_LABEL_CATEGORY``), any
 classes the exchange is a NEGATIVE control for (per-class -- a benign SQL
@@ -17,7 +17,7 @@ hints), plus the corpus's own self-describing ``label`` strings (the
 captured exchange corpus itself is a permitted source). No label here was
 derived from ``*ANSWER_KEY*`` or a blind target's ``app.py`` -- see each
 record's ``provenance`` field and
-``docs/BENCHMARK_PRECISION_IMPLEMENTATION_PATH.md`` (BP-0).
+``docs/BENCHMARK_PRECISION_IMPLEMENTATION_PATH.md``.
 
 Where the permitted public sources do not pin a single exact class (TP8:
 score.py explicitly excludes it as an unprovable-from-one-exchange race

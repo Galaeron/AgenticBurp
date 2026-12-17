@@ -6,7 +6,7 @@ can reach each endpoint -- and that is exactly the question broken-access-contro
 testing turns on. This module crawls the same target once per supplied role
 (using that role's real captured session headers), unions the discovered
 surface, then probes every endpoint with every role and records the result as an
-ACCESS MATRIX keyed by PRINCIPAL (WL-02): endpoint -> {principal: {status, role,
+ACCESS MATRIX keyed by PRINCIPAL: endpoint -> {principal: {status, role,
 session ref, observed time}}, with the role-keyed `by_role`/`reachable_roles`
 kept as a derived view (see engagement.role_view_from_cells). Two accounts that
 share a role are two columns. From that matrix two high-value candidate sets
@@ -46,7 +46,7 @@ log = logging.getLogger("harness.role_crawl")
 
 # An object-id path segment -> {id}, so the same object-scoped endpoint
 # (tickets/1, tickets/2 ...) collapses to one row the access matrix probes once
-# per principal and the IDOR machinery recognises. WL-02: this is the ONE rule
+# per principal and the IDOR machinery recognises. This is the ONE rule
 # engagement.normalize_path also uses (digits, 12+ hex, hyphenated UUIDs), so a
 # matrix row and its engagement endpoint always share a key.
 def _template_ids(path: str) -> str:
@@ -86,7 +86,7 @@ def _fill_observed_ids(path: str, values: list | None) -> str:
 
 
 def _matrix_principal_id(r: "RoleSession") -> str:
-    """The key of a principal's column in the access matrix (WL-02). Two
+    """The key of a principal's column in the access matrix. Two
     sessions with the same role but different credentials are different
     principals (RoleSession.principal_id), so they never collapse into one
     role-labelled column."""
@@ -288,7 +288,7 @@ class RoleSession:
     role: str                 # "anonymous" | "user" | "admin" | "service" | free label
     headers: dict             # real captured session headers; empty/none for anonymous
     name: str | None = None   # explicit principal id (username) when the tester supplies one
-    # T02/R27: operator-declared identity metadata, kept distinct from the
+    # operator-declared identity metadata, kept distinct from the
     # credential. tenant is never inferred from a URL or role label, and
     # expected_permissions are declared by the tester/fixture, never role rank.
     tenant: str | None = None
@@ -302,7 +302,7 @@ class RoleSession:
         return dict(self.headers or {})
 
     def principal_id(self) -> str:
-        """A STABLE, DISTINCT identifier for this principal (R10). Two sessions
+        """A STABLE, DISTINCT identifier for this principal. Two sessions
         with the SAME role but different credentials are different principals and
         must not collapse to one identity/matrix column. Uses the explicit `name`
         when supplied, else the role plus a short hash of the credentials (so
@@ -318,7 +318,7 @@ class RoleSession:
         return f"{self.role}#{hashlib.sha256(cred.encode()).hexdigest()[:8]}"
 
     def to_principal(self):
-        """Adapt this session to a durable principals.Principal (T02). The id is
+        """Adapt this session to a durable principals.Principal. The id is
         stable across credential renewal (it uses the explicit name, or the role
         for anonymous, never the current cookie/token); an id that could only be
         derived from a credential hash is flagged `provisional` so callers do not
@@ -345,7 +345,7 @@ class EndpointAccess:
     # role view of principal_fingerprints: role -> {"len": int, "hash": str|None}
     # (a list of the distinct fingerprints when the role's principals differ).
     fingerprints: dict = field(default_factory=dict)
-    # AUTHORITATIVE (WL-02): principal_id -> engagement.principal_cell(...)
+    # AUTHORITATIVE: principal_id -> engagement.principal_cell(...)
     # {status, role, reachable, session_ref, observed_at, source}.
     by_principal: dict = field(default_factory=dict)
     reachable_principals: list = field(default_factory=list)
@@ -615,7 +615,7 @@ class RoleCrawlResult:
     # the "denied" negative controls, which idor_findings (a findings-only sink)
     # has no slot for.
     cross_role_outcomes: list = field(default_factory=list)
-    sensitive_file_evidence: list = field(default_factory=list)  # WL-05: SurfaceResult records
+    sensitive_file_evidence: list = field(default_factory=list)  # SurfaceResult records
     # client_routes.ClientRouteMap: the client-side routes every role's crawl mined
     # (names only). Kept out of to_dict(); build_engagement puts it on the state.
     client_routes: object = None
@@ -657,7 +657,7 @@ async def _probe(method: str, url: str, headers: dict, timeout: float, *,
                         headers={"Content-Type": content_type} if content_type else {}),
             capability="role_crawl", session_ref=session_ref)
     else:
-        # ARC-7: no raw client. A caller with no run sends through a standalone one
+        # No raw client. A caller with no run sends through a standalone one
         # (transport_for), so scope, budget and the connect-time pin still apply;
         # an empty scope admits no host (active_mode).
         from harness.run_context import transport_for
@@ -739,7 +739,7 @@ async def crawl_roles(
     # for every principal. GET fields become a query string at replay time;
     # only write methods carry a request body.
     form_templates: dict[tuple[str, str, int], tuple[str, str, str]] = {}
-    # WL-02: templated path -> the opaque ids (UUID / long hex) it was discovered
+    # Templated path -> the opaque ids (UUID / long hex) it was discovered
     # with, so templating such a path does not change the URL the matrix probes
     # (see _observed_slot_values). First observation wins, deterministically.
     observed_ids: dict[str, list] = {}
@@ -879,7 +879,7 @@ async def crawl_roles(
         result.errors.append(f"surface truncated to {max_endpoints} of {len(operations)} "
                              "endpoint operations for probing")
 
-    # 2. Probe each endpoint with each principal -> access matrix. WL-02: every
+    # 2. Probe each endpoint with each principal -> access matrix. every
     # cell is keyed by the PRINCIPAL (two same-role accounts are two cells) and
     # records status, role, session ref and observation time; by_role /
     # reachable_roles / fingerprints are the role view derived from the cells.
@@ -946,7 +946,7 @@ async def crawl_roles(
                 session_ref=session_ref, observed_at=time.time())
             if substantive:
                 # Phase 0.1: retain the substantive 2xx as an analyzable exchange
-                # so full content-level review reaches it, AND (R05) so the
+                # so full content-level review reaches it, AND so the
                 # request body/query the harness actually used to reach it
                 # survives as this endpoint's replay template -- not an empty
                 # fabrication -- via record_template downstream. Dedup by
@@ -997,7 +997,7 @@ def _compare_identities(result: RoleCrawlResult, roles: list[RoleSession], id_fi
     human (is object {id} meant to be private?), so this ships as an unconfirmed,
     moderate-confidence finding, not a confirmation.
 
-    WL-02: identities are PRINCIPALS (RoleSession.principal_id) that are
+    Identities are PRINCIPALS (RoleSession.principal_id) that are
     authenticated by role (trust > 0), not role labels -- so two accounts with
     the same role (alice and bob, both `user`) are compared, which a role-keyed
     matrix collapsed into one column and never could be."""
@@ -1040,7 +1040,7 @@ def _compare_identities(result: RoleCrawlResult, roles: list[RoleSession], id_fi
                 confirmed=False,
                 validation_hints=[f"cross_identity_compare:{e.path}"],
             ).model_dump()
-            # WL-02: which principals were compared, and their roles.
+            # Which principals were compared, and their roles.
             finding["principals"] = distinct
             finding["principal_roles"] = principal_roles
             result.idor_findings.append(finding)
@@ -1055,7 +1055,7 @@ def _principal_label(principal_id: str, role: str) -> str:
 
 
 def _principal_summary(e: EndpointAccess, principal_ids) -> dict:
-    """principal_id -> {role, status} for a candidate row (WL-02)."""
+    """principal_id -> {role, status} for a candidate row."""
     return {pid: {"role": (e.by_principal.get(pid) or {}).get("role"),
                   "status": (e.by_principal.get(pid) or {}).get("status")}
             for pid in principal_ids}

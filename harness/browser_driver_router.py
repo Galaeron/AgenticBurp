@@ -1,5 +1,5 @@
 """I05-D identity router: every request the browser makes is checked and sent
-through the run, split from browser_driver.py (ARC-9). Import these names
+through the run, split from browser_driver.py. Import these names
 from harness.browser_driver; this module reads browser_driver's names at
 call time, so the scope and egress policy stays single-sourced there.
 """
@@ -16,7 +16,7 @@ if TYPE_CHECKING:  # pragma: no cover - annotations only
 
 
 # ---------------------------------------------------------------------------
-# I05-D: the captured identity never enters the browser.
+# The captured identity never enters the browser.
 #
 # Playwright's route is not a complete boundary. It never sees a redirect hop
 # (Playwright continues each hop itself and re-applies the route's header
@@ -114,7 +114,7 @@ def _same_cookie_host(url: str, other: str) -> bool:
 
 class _IdentityRouter:
     """The route handler, browser launch flags and main-frame navigation shared
-    by `visit` and `capture_requests` (I05-D; see the block comment above)."""
+    by `visit` and `capture_requests` (see the block comment above)."""
 
     def __init__(self, *, url: str, headers: dict | None, scope: ScopePolicy,
                  cancel, gate, budget, timeout_s: float, label: str, obs=None):

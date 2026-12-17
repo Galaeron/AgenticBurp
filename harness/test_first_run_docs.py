@@ -1,4 +1,4 @@
-"""DOC-3: the operator first-run step list in README.md and docs/USER_MANUAL.md agrees with the code.
+"""The operator first-run step list in README.md and docs/USER_MANUAL.md agrees with the code.
 
 Six steps (Python, install from the lock, model and context settings, the Burp build, pairing,
 a first /analyze). Each statement the steps make about a version, a default, a file, a route or a
@@ -49,7 +49,7 @@ SERVER_SOURCES = [ROOT / "harness/server.py", *sorted((ROOT / "harness").glob("s
 
 def server_routes() -> set[tuple[str, str]]:
     """(METHOD, path) for every @app.<method>("...") or @router.<method>("...")
-    decorator in harness/server.py and its router modules (ARC-9)."""
+    decorator in harness/server.py and its router modules."""
     found = set()
     for source in SERVER_SOURCES:
         for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):

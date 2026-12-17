@@ -21,7 +21,7 @@ class EngagementRevisionConflict(ValueError):
     """A caller tried to replace an engagement snapshot using a stale revision."""
 
 
-# Item 17: snapshot keys whose dict value is stored one row per entry (see
+# Snapshot keys whose dict value is stored one row per entry (see
 # store_migrations._ENGAGEMENT_PARTS_SCHEMA). The endpoints map is nearly all of a
 # real snapshot (101.7 of 104.4 KB, 150 endpoints); one passive exchange changes one
 # or two endpoints, so a save rewrites those rows, not the whole map.
@@ -491,7 +491,7 @@ def sessions_for_host(host: str) -> list[dict]:
 # --- T02: object-ownership facts + identity principal metadata --------------
 
 def save_ownership_fact(fact) -> None:
-    """Persist an observed OwnershipFact (T02). `fact` is a principals.OwnershipFact.
+    """Persist an observed OwnershipFact. `fact` is a principals.OwnershipFact.
     INSERT OR REPLACE by object_ref: the latest observation of an object's ownership
     supersedes an earlier one (ownership can change as the crawl learns more)."""
     conn = _store._connect()
@@ -563,7 +563,7 @@ def get_identity_principal_meta(identity_id: str) -> dict | None:
 
 def save_engagement_declarations(host: str, port: int, *, protected_paths: list[str],
                                  owners: list[dict]) -> None:
-    """Replace the saved declarations for one target (I16). Callers validate the
+    """Replace the saved declarations for one target. Callers validate the
     entries first (server.py does, against the RV-S/RV-T grammars); empty lists
     for both delete the row, so "save nothing" leaves nothing to opt in to."""
     host = (host or "").lower()

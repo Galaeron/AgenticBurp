@@ -2280,7 +2280,7 @@
         "type": "object"
       },
       "ObservationAttribution": {
-        "description": "Analyst-declared labels for a supplied capture (I02-C). An unverified\noperator assertion, never derived from credentials; an absent field stays\nunknown. Labels that look like credentials are rejected by the store.",
+        "description": "Analyst-declared labels for a supplied capture. An unverified\noperator assertion, never derived from credentials; an absent field stays\nunknown. Labels that look like credentials are rejected by the store.",
         "properties": {
           "principal_ref": {
             "anyOf": [
@@ -2411,7 +2411,7 @@
       },
       "ObservationVerdict": {
         "additionalProperties": true,
-        "description": "POST /test-plans/{plan_id}/observations: the verdict the harness judged\nfrom the plane's observation and recorded (item 12).",
+        "description": "POST /test-plans/{plan_id}/observations: the verdict the harness judged\nfrom the plane's observation and recorded.",
         "properties": {
           "accepted": {
             "title": "Accepted",
@@ -2574,7 +2574,7 @@
       },
       "PlaneDispatch": {
         "additionalProperties": true,
-        "description": "POST /test-plans/{plan_id}/dispatch: the single-use nonce and live policy\n(ARC-4). request_budget null = no request ceiling.",
+        "description": "POST /test-plans/{plan_id}/dispatch: the single-use nonce and live policy. request_budget null = no request ceiling.",
         "properties": {
           "dispatch_nonce": {
             "title": "Dispatch Nonce",
@@ -2608,7 +2608,7 @@
         "type": "object"
       },
       "PlaneObservationSubmission": {
-        "description": "POST /test-plans/{plan_id}/observations: what one Burp-plane run of the\nplan observed. `dispatch_nonce`, `executor` and `source_exchange_hash` are\nchecked exactly as for /validation-results (ARC-4).",
+        "description": "POST /test-plans/{plan_id}/observations: what one Burp-plane run of the\nplan observed. `dispatch_nonce`, `executor` and `source_exchange_hash` are\nchecked exactly as for /validation-results.",
         "properties": {
           "command_injection": {
             "anyOf": [
@@ -3768,7 +3768,7 @@
         "type": "object"
       },
       "StageOutcome": {
-        "description": "Typed health outcome for one model-backed pipeline stage.\n\nNo stage emits one since refactor batch I2 removed the critique pass, its only\nproducer; the type stays for API compatibility and any future stage.\n\nR08/PR-7: before this existed, the critique stage returned a bare\n(0, 0) tuple on THREE different situations -- critique disabled by config,\na genuinely healthy pass that reviewed 0 candidates (none met the\nconfidence threshold), and a FAILED pass where the model call raised\n(OllamaError or any other Exception), so every candidate finding shipped\nUNREVIEWED. All three looked identical to a caller, and a circuit breaker\nthat had not tripped was not enough to tell them apart (a single transient\nerror is invisible to the breaker's threshold). `status` makes the three\ncases distinguishable; `attempted`/`completed`/`failed` and\n`affected_finding_ids` say exactly what happened and to which findings,\ninstead of a silent, indistinguishable 0.\n\n`status`:\n  - \"completed\": the stage ran to completion (including legitimately\n    having nothing to do, e.g. 0 candidates above threshold).\n  - \"failed\": the stage raised/errored; its output (if any) was shipped\n    anyway, unreviewed -- see `affected_finding_ids`.\n  - \"skipped\": the stage was bypassed for a reason other than config\n    (e.g. an earlier stage's result made it moot).\n  - \"disabled\": the stage is turned off in config.",
+        "description": "Typed health outcome for one model-backed pipeline stage.\n\nNo stage emits one since refactor batch I2 removed the critique pass, its only\nproducer; the type stays for API compatibility and any future stage.\n\nBefore this existed, the critique stage returned a bare\n(0, 0) tuple on THREE different situations -- critique disabled by config,\na genuinely healthy pass that reviewed 0 candidates (none met the\nconfidence threshold), and a FAILED pass where the model call raised\n(OllamaError or any other Exception), so every candidate finding shipped\nUNREVIEWED. All three looked identical to a caller, and a circuit breaker\nthat had not tripped was not enough to tell them apart (a single transient\nerror is invisible to the breaker's threshold). `status` makes the three\ncases distinguishable; `attempted`/`completed`/`failed` and\n`affected_finding_ids` say exactly what happened and to which findings,\ninstead of a silent, indistinguishable 0.\n\n`status`:\n  - \"completed\": the stage ran to completion (including legitimately\n    having nothing to do, e.g. 0 candidates above threshold).\n  - \"failed\": the stage raised/errored; its output (if any) was shipped\n    anyway, unreviewed -- see `affected_finding_ids`.\n  - \"skipped\": the stage was bypassed for a reason other than config\n    (e.g. an earlier stage's result made it moot).\n  - \"disabled\": the stage is turned off in config.",
         "properties": {
           "affected_finding_ids": {
             "items": {
@@ -5532,7 +5532,7 @@
         "summary": "Engagement Declarations View"
       },
       "put": {
-        "description": "Explicitly save (replace) the operator's protected_paths and owners for one\ntarget (I16). Saving applies them to nothing: an investigation uses them only\nwith use_saved_declarations. Empty lists for both clear the saved entry.",
+        "description": "Explicitly save (replace) the operator's protected_paths and owners for one\ntarget. Saving applies them to nothing: an investigation uses them only\nwith use_saved_declarations. Empty lists for both clear the saved entry.",
         "operationId": "engagement_declarations_save_engagement__host__declarations_put",
         "parameters": [
           {
@@ -5650,7 +5650,7 @@
     },
     "/engagement/{host}/handoff": {
       "get": {
-        "description": "HU-5: the newest run's handoff for this host (what was not tested) and the\ntarget change log of every run on it. Reads run artifacts; sends nothing.",
+        "description": "The newest run's handoff for this host (what was not tested) and the\ntarget change log of every run on it. Reads run artifacts; sends nothing.",
         "operationId": "engagement_handoff_view_engagement__host__handoff_get",
         "parameters": [
           {
@@ -5756,7 +5756,7 @@
         "summary": "Engagement Investigate List"
       },
       "post": {
-        "description": "Start the flagship graph-driven investigation as a background JOB and return\na job_id to poll. The job is cancellable. This is the single API entry to\ninvestigate_engagement (R18).",
+        "description": "Start the flagship graph-driven investigation as a background JOB and return\na job_id to poll. The job is cancellable. This is the single API entry to\ninvestigate_engagement.",
         "operationId": "engagement_investigate_engagement__host__investigate_post",
         "parameters": [
           {
@@ -6032,7 +6032,7 @@
     },
     "/engagement/{host}/leads": {
       "get": {
-        "description": "HU-2: the ranked queue of unproven leads for a host, each with its recorded\nrequest (secrets redacted) or an explicit no-request reason, the one change to\nmake, the expected positive/negative, and a typed blocked_on. Read-only: sends\nno traffic. Shape documented in harness/leads.py.",
+        "description": "The ranked queue of unproven leads for a host, each with its recorded\nrequest (secrets redacted) or an explicit no-request reason, the one change to\nmake, the expected positive/negative, and a typed blocked_on. Read-only: sends\nno traffic. Shape documented in harness/leads.py.",
         "operationId": "engagement_leads_engagement__host__leads_get",
         "parameters": [
           {
@@ -6125,7 +6125,7 @@
     },
     "/engagement/{host}/map": {
       "get": {
-        "description": "HU-3: the application map built from the store (roles, objects with owners and\nid patterns, endpoints by role outcome, value fields, captured workflows), with\nthe stored semantic model overlaid as `proposed`. No model call; sends nothing.",
+        "description": "The application map built from the store (roles, objects with owners and\nid patterns, endpoints by role outcome, value fields, captured workflows), with\nthe stored semantic model overlaid as `proposed`. No model call; sends nothing.",
         "operationId": "engagement_app_map_view_engagement__host__map_get",
         "parameters": [
           {
@@ -6254,7 +6254,7 @@
     },
     "/engagement/{host}/writeups": {
       "get": {
-        "description": "HU-6: one Markdown write-up per proof-bound issue (harness/writeups.py), drawn\nonly from the recorded proof. Empty unless writeups.export_markdown is on. Sends nothing.",
+        "description": "One Markdown write-up per proof-bound issue (harness/writeups.py), drawn\nonly from the recorded proof. Empty unless writeups.export_markdown is on. Sends nothing.",
         "operationId": "engagement_writeups_engagement__host__writeups_get",
         "parameters": [
           {
@@ -6336,7 +6336,7 @@
     },
     "/engagements/close": {
       "post": {
-        "description": "OPS-5: export, then remove, one engagement's data -- its own store\n(engagements/<key>/) and the rows the legacy single store attributes to it.\nGated like the wipe route: the CSRF middleware's mutation token and\n_require_auth, the same server.enable_wipe_endpoint opt-in (ships false),\nplus `confirm` repeating the engagement ID. The export lands in a new\ndirectory under engagement_exports/ beside the legacy store, never at a\nrequest-supplied path. The engagement this process stores into is refused\n(409): restart the server for another engagement (or none) first. The\noffline equivalent is `python -m harness.data_maintenance close-engagement`.",
+        "description": "Export, then remove, one engagement's data -- its own store\n(engagements/<key>/) and the rows the legacy single store attributes to it.\nGated like the wipe route: the CSRF middleware's mutation token and\n_require_auth, the same server.enable_wipe_endpoint opt-in (ships false),\nplus `confirm` repeating the engagement ID. The export lands in a new\ndirectory under engagement_exports/ beside the legacy store, never at a\nrequest-supplied path. The engagement this process stores into is refused\n(409): restart the server for another engagement (or none) first. The\noffline equivalent is `python -m harness.data_maintenance close-engagement`.",
         "operationId": "close_engagement_store_engagements_close_post",
         "parameters": [
           {
@@ -6601,7 +6601,7 @@
     },
     "/findings/{finding_ref}/evidence": {
       "get": {
-        "description": "P0-1: the EvidenceLedger's audit-grade reconstruction of one finding --\nwhy it was tested, what was sent, what came back, why it was concluded\n(vulnerable or not), and what was never tested -- plus the minimal recipe\nto reproduce it. Read-only: this exposes what the pipeline already\nrecorded, never a live re-test. Reads the durable store (not the\nin-memory ledger) so it works even after a server restart.",
+        "description": "The EvidenceLedger's audit-grade reconstruction of one finding --\nwhy it was tested, what was sent, what came back, why it was concluded\n(vulnerable or not), and what was never tested -- plus the minimal recipe\nto reproduce it. Read-only: this exposes what the pipeline already\nrecorded, never a live re-test. Reads the durable store (not the\nin-memory ledger) so it works even after a server restart.",
         "operationId": "finding_evidence_findings__finding_ref__evidence_get",
         "parameters": [
           {
@@ -6683,7 +6683,7 @@
     },
     "/health": {
       "get": {
-        "description": "ARC-8: liveness only. Unauthenticated, so it makes no outbound request\n(no model-server probe) and names no model or agent: {\"status\": \"ok\"}\nwhenever this process serves requests. Readiness (model server reachable,\nconfigured local models pulled), the agent and model names and the model\negress state are at the authenticated GET /health/details.",
+        "description": "Liveness only. Unauthenticated, so it makes no outbound request\n(no model-server probe) and names no model or agent: {\"status\": \"ok\"}\nwhenever this process serves requests. Readiness (model server reachable,\nconfigured local models pulled), the agent and model names and the model\negress state are at the authenticated GET /health/details.",
         "operationId": "health_health_get",
         "responses": {
           "200": {
@@ -6700,7 +6700,7 @@
     },
     "/health/details": {
       "get": {
-        "description": "Readiness, authenticated (ARC-8). `status` is \"ok\" only when the LLM\nbackend is usable: reachable, with every configured LOCAL model pulled\n(cloud model tags are not pulled locally and are excluded); \"degraded\"\notherwise, with `ollama` carrying the detail. The backend probe is cached\nfor _HEALTH_PROBE_TTL_SECONDS (`probe_age_seconds`). `model_egress` is\nSEC-1's record: which slots hold cloud models and whether\nollama.allow_cloud_models opted in.",
+        "description": "Readiness, authenticated. `status` is \"ok\" only when the LLM\nbackend is usable: reachable, with every configured LOCAL model pulled\n(cloud model tags are not pulled locally and are excluded); \"degraded\"\notherwise, with `ollama` carrying the detail. The backend probe is cached\nfor _HEALTH_PROBE_TTL_SECONDS (`probe_age_seconds`). `model_egress` is\nSEC-1's record: which slots hold cloud models and whether\nollama.allow_cloud_models opted in.",
         "operationId": "health_details_health_details_get",
         "parameters": [
           {
@@ -7829,7 +7829,7 @@
     },
     "/report/sarif": {
       "get": {
-        "description": "RA-3: the SAME findings /report renders as Markdown, as a SARIF 2.1.0\nJSON document (sarif_adapter.py) instead -- so findings are portable\ninto SARIF-consuming triage/CI tools (a dashboard, a ticketing\npipeline, another scanner's aggregator). sarif_adapter.py\n(export_issues_to_sarif/validate_sarif_shape) was fully built and\ntested (test_sarif_adapter.py) but had no caller anywhere, same\ndead-code pattern as /report's own docstring above. A separate route\n(not a `?format=` switch on /report) so /report's existing Markdown\ncontract stays byte-for-byte untouched. Takes the same `url` query\nparam as /report; a host with no stored findings still gets a\nschema-valid SARIF document with zero results, not an error.\n\nR07/RA-6: originally built directly on group_findings_into_issues +\nexport_issue -- the raw, un-enriched chain -- which silently dropped the\npersisted proof-attempt history (a retest) and any operator merge\noverride (P1.8) that the canonical report_generator.export_issues_for_host\n(and therefore the Markdown /report and the MCP issues resource) already\napply, and ignored the reporting.* surfacing gates /report honors (RA-5).\nNow built from export_issues_for_host itself (proofs_by_case + merges,\nconfig-gated) so a SARIF consumer sees the SAME view as the Markdown\nreport, not a second, less-complete one. Passing the effective config\napplies an operator's reporting.* gates the same way /report does; SARIF\nhas no \"leads\" section, so a finding the gates would demote is OMITTED\nfrom `results` instead (RA-6) -- never a confirmed/oracle-verified or\nother concrete finding, per each gate predicate's own recall guard. Every\ngate ships OFF, so the default SARIF is byte-identical to the pre-R07\noutput.",
+        "description": "The SAME findings /report renders as Markdown, as a SARIF 2.1.0\nJSON document (sarif_adapter.py) instead -- so findings are portable\ninto SARIF-consuming triage/CI tools (a dashboard, a ticketing\npipeline, another scanner's aggregator). sarif_adapter.py\n(export_issues_to_sarif/validate_sarif_shape) was fully built and\ntested (test_sarif_adapter.py) but had no caller anywhere, same\ndead-code pattern as /report's own docstring above. A separate route\n(not a `?format=` switch on /report) so /report's existing Markdown\ncontract stays byte-for-byte untouched. Takes the same `url` query\nparam as /report; a host with no stored findings still gets a\nschema-valid SARIF document with zero results, not an error.\n\nOriginally built directly on group_findings_into_issues +\nexport_issue -- the raw, un-enriched chain -- which silently dropped the\npersisted proof-attempt history (a retest) and any operator merge\noverride (P1.8) that the canonical report_generator.export_issues_for_host\n(and therefore the Markdown /report and the MCP issues resource) already\napply, and ignored the reporting.* surfacing gates /report honors.\nNow built from export_issues_for_host itself (proofs_by_case + merges,\nconfig-gated) so a SARIF consumer sees the SAME view as the Markdown\nreport, not a second, less-complete one. Passing the effective config\napplies an operator's reporting.* gates the same way /report does; SARIF\nhas no \"leads\" section, so a finding the gates would demote is OMITTED\nfrom `results` instead -- never a confirmed/oracle-verified or\nother concrete finding, per each gate predicate's own recall guard. Every\ngate ships OFF, so the default SARIF is byte-identical to the pre-R07\noutput.",
         "operationId": "report_sarif_report_sarif_get",
         "parameters": [
           {
@@ -8335,7 +8335,7 @@
     },
     "/test-plans/{plan_id}/dispatch": {
       "post": {
-        "description": "Issue the single-use nonce and live policy for one Burp-plane run (ARC-4).\n\nThe plane reads the policy here rather than trusting its own copy: a\nmutating arm runs only when active_enabled and allow_mutating_replay are\nboth on, and the plane stops at request_budget sends.",
+        "description": "Issue the single-use nonce and live policy for one Burp-plane run.\n\nThe plane reads the policy here rather than trusting its own copy: a\nmutating arm runs only when active_enabled and allow_mutating_replay are\nboth on, and the plane stops at request_budget sends.",
         "operationId": "dispatch_test_plan_test_plans__plan_id__dispatch_post",
         "parameters": [
           {
@@ -8401,7 +8401,7 @@
     },
     "/test-plans/{plan_id}/observations": {
       "post": {
-        "description": "Item 12: the Burp plane posts what it observed; the harness judges it\nwith its own validator's judge, records the verdict under the dispatch\nnonce (as /validation-results does) and returns it.",
+        "description": "The Burp plane posts what it observed; the harness judges it\nwith its own validator's judge, records the verdict under the dispatch\nnonce (as /validation-results does) and returns it.",
         "operationId": "plan_observations_test_plans__plan_id__observations_post",
         "parameters": [
           {

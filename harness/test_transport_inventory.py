@@ -43,7 +43,7 @@ class InventoryEnforcementTests(unittest.TestCase):
                             f"inventory references a missing module: {site.module}")
 
     def test_cors_validator_no_longer_constructs_its_own_client(self):
-        """W-1: the CORS validator's raw httpx fallback was removed; it now
+        """The CORS validator's raw httpx fallback was removed; it now
         sends only through the gate/executor. Recorded in the inventory as an
         executor-routed HTTP site that does not construct its own client, and
         the source must contain no httpx.AsyncClient(...) construction."""
@@ -78,7 +78,7 @@ class InventoryEnforcementTests(unittest.TestCase):
 
 
 class RawClientGuardTests(unittest.TestCase):
-    """ARC-7: the function-level guard and its negative controls."""
+    """The function-level guard and its negative controls."""
 
     def _assert_no_drift(self, counts=None):
         unlisted, stale, miscounted = ti.raw_client_drift(counts)

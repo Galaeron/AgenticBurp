@@ -1,4 +1,4 @@
-"""Batch G (item 4): the CORS validator's per-validation probe record is held by
+"""The CORS validator's per-validation probe record is held by
 that validation's own probe copy, not a ContextVar. Caller level: two validations
 run concurrently through ONE validator instance; each verdict reads only its own
 probes."""

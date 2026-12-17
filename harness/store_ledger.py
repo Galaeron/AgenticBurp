@@ -15,7 +15,7 @@ import json
 
 
 # ---------------------------------------------------------------------------
-# P0-1: EvidenceLedger persistence -- the durable stream behind
+# EvidenceLedger persistence -- the durable stream behind
 # reconstruct()/reproduction_recipe(). Read-only from every other module's
 # perspective: nothing here is consulted by any verdict, severity, scope, or
 # gate decision -- it is purely a record of what already happened.
@@ -30,7 +30,7 @@ def persist_ledger_event(event: dict, *, engagement_id: str = "",
     ledger.emit) already swallow any exception this raises, so a storage
     hiccup here can never surface as a pipeline failure.
 
-    ARC-13: the event is hash-chained in ledger_chain (see _LEDGER_CHAIN_SCHEMA).
+    The event is hash-chained in ledger_chain (see _LEDGER_CHAIN_SCHEMA).
     Reading the finding's chain head, taking the next `seq` and inserting both rows
     happen inside ONE `BEGIN IMMEDIATE` transaction: SQLite grants the write lock to
     one connection at a time, across threads and processes, so two appends can
@@ -154,7 +154,7 @@ def ledger_events_for(finding_ref: str, *, engagement_id: str | None = None,
 
 def ledger_events_for_many(finding_refs: "list[str]", *, engagement_id: str | None = None,
                            captured_principal: str | None = None) -> "dict[str, list[dict]]":
-    """Batched form of ledger_events_for (RA-4): every persisted ledger event
+    """Batched form of ledger_events_for: every persisted ledger event
     for MANY findings in ONE query/connection, instead of one fresh
     connection+query per finding_ref. Grouped by finding_ref; each ref's own
     list is in the SAME oldest-first order (`ORDER BY created_at ASC`, the

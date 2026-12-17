@@ -376,7 +376,7 @@ async def execute_workflow(workflow: Workflow, run_context, *, initial_values=No
             statuses[cleanup.id] = sr.status
             if sr.status == StepStatus.CLEANED:
                 result.cleanup_completed.append(cleanup.id)
-            # HU-5: the writes this cleanup undoes are restored, or loudly not.
+            # The writes this cleanup undoes are restored, or loudly not.
             undone = [s.artifact_id for s in result.steps
                       if s.step_id in cleanup.prerequisites and s.status == StepStatus.PASSED]
             run_handoff.mark_restore(

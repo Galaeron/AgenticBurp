@@ -1,4 +1,4 @@
-"""An engagement cancel that lands inside an anyio-backed send is never lost (batch X).
+"""An engagement cancel that lands inside an anyio-backed send is never lost.
 
 The flake in test_idle_review (`..._cancelled_mid_sweep_...`, about 1 run in 10):
 the operator's `task.cancel()` reached the engagement in the same loop tick as

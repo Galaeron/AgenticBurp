@@ -130,7 +130,7 @@ def image_present(image: str, timeout: float = 10.0) -> bool:
         return False
 
 
-# P3-2: image references pinned by content digest. `name[:tag]@sha256:<64 hex>`
+# Image references pinned by content digest. `name[:tag]@sha256:<64 hex>`
 # makes docker run exactly that content (a moved tag cannot swap the tool), and a
 # bare `sha256:<64 hex>` is a local image ID -- the only way to pin a locally BUILT
 # image such as harness/sqlmap, which has no registry RepoDigest. A reference that
@@ -252,7 +252,7 @@ def localhost_url(url: str) -> str:
     return urlunsplit((p.scheme, netloc, p.path, p.query, p.fragment))
 
 
-# W-26: sandbox hardening applied to every container run. These constrain a
+# Sandbox hardening applied to every container run. These constrain a
 # compromised or misbehaving tool WITHOUT restricting what an HTTP-making scanner
 # (sqlmap/ffuf) actually needs: drop every Linux capability and block privilege
 # escalation (an HTTP client needs neither), cap the process count and CPU/memory
@@ -271,7 +271,7 @@ _HARDENING_FLAGS = [
 ]
 
 
-# PR-11 / R02: per-run egress control for a containerised tool. A scanner
+# per-run egress control for a containerised tool. A scanner
 # (sqlmap/ffuf) makes its OWN outbound requests; the Python-side timeout and the
 # sandbox caps above bound host resources but NOT where those requests go, so a
 # tool-followed redirect or an out-of-scope probe can leave the intended target.
@@ -319,7 +319,7 @@ class EgressPolicy:
                 "allowed_hosts": list(self.allowed_hosts)}
 
     def confinement(self) -> dict:
-        """What this policy actually constrains, stated without overclaiming (SC-9).
+        """What this policy actually constrains, stated without overclaiming.
 
         Proxy variables are advisory: a tool may ignore HTTP(S)_PROXY or open raw
         sockets, and ``allowed_hosts`` lands in NO_PROXY -- hosts that BYPASS the
@@ -377,9 +377,8 @@ def docker_cmd(image: str, args: list[str], *, add_host: bool = True,
                extra: list[str] | None = None, harden: bool = True,
                egress: "EgressPolicy | None" = None) -> list[str]:
     """The full `docker run` argv for `image` + `args`. Always ephemeral (--rm)
-    and, by default, sandbox-hardened (W-26; see _HARDENING_FLAGS). When an
-    `egress` policy is given, its network/proxy flags are added before the image
-    (PR-11/R02). Pure/inspectable so callers (and tests) can assert on it without
+    and, by default, sandbox-hardened (see _HARDENING_FLAGS). When an
+    `egress` policy is given, its network/proxy flags are added before the image. Pure/inspectable so callers (and tests) can assert on it without
     running it."""
     cmd = [DOCKER, "run", "--rm"]
     if harden:
@@ -399,7 +398,7 @@ def _force_remove(name: str) -> bool:
     """Force-stop and remove a named container (#11). `docker run --rm` only cleans
     up on the container's OWN exit; if we time out and kill the docker CLI client,
     the container can keep running. `docker rm -f` verifiably terminates it.
-    I05-C: returns True only when docker then reports that exact name as absent."""
+    Returns True only when docker then reports that exact name as absent."""
     try:
         subprocess.run([DOCKER, "rm", "-f", name], capture_output=True, text=True, timeout=15)
         r = subprocess.run([DOCKER, "container", "inspect", "--format", "{{.Id}}", name],
@@ -410,7 +409,7 @@ def _force_remove(name: str) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# I05-C: owned external processes
+# Owned external processes
 # ---------------------------------------------------------------------------
 # Every external tool runs through run_process: the whole process tree is
 # contained (a kill-on-close Job Object on Windows, a fresh session/process group
@@ -434,7 +433,7 @@ class ToolCleanupFailed(RuntimeError):
 class ToolContainmentUnavailable(RuntimeError):
     """The tool's process tree could not be contained (Windows: no Job Object), so
     the tool was never started. A PID alone cannot find or prove gone a descendant
-    whose parent has exited (R36), so there is no unproven fallback."""
+    whose parent has exited, so there is no unproven fallback."""
 
 
 @dataclass
@@ -713,7 +712,7 @@ class _OwnedTree:
         except OSError as exc:
             self.close()
             # Fail closed: the old PID-only fallback reported cleanup not_needed once
-            # the root exited, while a child it started kept running (R36).
+            # the root exited, while a child it started kept running.
             raise ToolContainmentUnavailable(
                 f"no Job Object for pid {proc.pid}; the tool was not started: {exc}") from exc
         self.kind = "job"
@@ -780,7 +779,7 @@ def _wait_empty(tree: _OwnedTree, seconds: float) -> bool:
 
 def run_process(argv, *, timeout: float, cancel=None, env=None,
                 max_output: int = DEFAULT_MAX_OUTPUT) -> ProcessResult:
-    """Run one external tool as an owned process tree (I05-C).
+    """Run one external tool as an owned process tree.
 
     Returns a ProcessResult (returncode/stdout/stderr like CompletedProcess) after a
     normal exit. Raises ToolRunCancelled when `cancel` fires (before or after launch)
@@ -950,7 +949,7 @@ def run(image: str, args: list[str], *, timeout: float = 120.0,
     alone does not stop the container. `docker run --rm` only cleans up on the
     container's OWN clean exit, so every path that is not a clean return removes it.
 
-    PR-11/R02: `egress` threads a per-run egress policy into the argv; with
+    `egress` threads a per-run egress policy into the argv; with
     `enforce_egress=True` a run that has NO policy is refused (EgressPolicyRequired,
     fail closed). `cancel` (an asyncio.Event, CancelToken or zero-arg callable)
     aborts before launch and, I05-C, stops a running tool: its CLI process tree is
@@ -959,7 +958,7 @@ def run(image: str, args: list[str], *, timeout: float = 120.0,
     container cannot be proved removed, ToolCleanupFailed is raised. `receipt`, when
     supplied, is populated with tool/image/argv/egress/outcome/cleanup fields.
 
-    P3-2: the image reference is validated before launch. A malformed
+    The image reference is validated before launch. A malformed
     `@sha256:` digest is refused (ImageReferenceError), as is an unpinned one when
     `require_digest`; a pinned digest is passed to docker unchanged, so docker
     runs exactly that content, and the receipt records it."""
@@ -1031,7 +1030,7 @@ def run(image: str, args: list[str], *, timeout: float = 120.0,
 
 
 # ---------------------------------------------------------------------------
-# SC-9: per-tool bounded execution broker
+# per-tool bounded execution broker
 # ---------------------------------------------------------------------------
 # A ToolBroker is one tool's execution contract, fixed before anything launches:
 # a validated image reference (digest when pinned), a finite timeout, an output
@@ -1075,7 +1074,7 @@ def _check_broker_extra(extra) -> tuple[str, ...]:
 
 @dataclass(frozen=True)
 class ToolBroker:
-    """Bounded execution contract for one containerised tool (SC-9).
+    """Bounded execution contract for one containerised tool.
 
     Construction validates every bound and raises ToolBrokerRejected (or
     ImageReferenceError for the image) before any launch. `run` returns

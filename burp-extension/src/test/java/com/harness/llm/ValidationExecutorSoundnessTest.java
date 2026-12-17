@@ -36,7 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Code review 02 findings R24-R29, R31 and R32 (batch RV-J), driven through
+ * Burp executor soundness cases, driven through
  * the public ValidationExecutor.execute() path: capability dispatch, the
  * fingerprint check, the executor's probes, its Logic class and the
  * submission it sends. Each finding has the reviewer's reproduction, the
@@ -54,7 +54,7 @@ final class ValidationExecutorSoundnessTest {
         return r -> Reply.of(status, body);
     }
 
-    // ---------------------------------------------------------------- R24
+    // --------------------------------------------------------------
     private static final String MULTIPART_BODY = "--boundary\r\nContent-Disposition: form-data; name=\"file\"; "
             + "filename=\"sample.txt\"\r\nContent-Type: text/plain\r\n\r\noriginal\r\n--boundary--\r\n";
 
@@ -99,7 +99,7 @@ final class ValidationExecutorSoundnessTest {
         assertEquals(-1, o.upload_status);
     }
 
-    // ---------------------------------------------------------------- R25
+    // --------------------------------------------------------------
     @Test
     @DisplayName("R25: a bearer-only request is not confirmed as cookie CSRF")
     void csrfBearerOnlyIsNotConfirmed() throws Exception {
@@ -133,9 +133,9 @@ final class ValidationExecutorSoundnessTest {
 
     /**
      * Cookie-gated action that ignores its CSRF token: no Cookie is refused;
-     * a Cookie alone stores display_name, which GET /profile shows. RV-N (N1):
-     * these positive controls used a constant 200 {"changed":true}, which
-     * proves no state change, so they now read the stored value back.
+     * a Cookie alone stores display_name, which GET /profile shows. A constant
+     * 200 {"changed":true} proves no state change, so the positive controls
+     * read the stored value back.
      */
     private static Function<HttpRequest, Reply> cookieGatedTokenIgnored() {
         AtomicReference<String> name = new AtomicReference<>("Alice");
@@ -188,7 +188,7 @@ final class ValidationExecutorSoundnessTest {
         assertNotEquals("real", paramOf(firstPost(run), "csrf_token"), "forged request does not carry the real token");
     }
 
-    // ---------------------------------------------------------------- R26
+    // --------------------------------------------------------------
     private static final String JWT = "eyJhbGciOiJIUzI1NiJ9.e30.c2ln";
 
     @Test
@@ -235,7 +235,7 @@ final class ValidationExecutorSoundnessTest {
         assertEquals(200, o.token_alone_status, "the token alone is the captured request");
     }
 
-    // ---------------------------------------------------------------- R27
+    // --------------------------------------------------------------
     private static final String REJECTED_ROLE = "{\"error\":\"Unknown field. Request rejected.\",\"rejected\":{\"role\":\"admin\"}}";
     private static final Pattern ROLE_ADMIN = Pattern.compile("\"role\"\\s*:\\s*\"admin\"");
 
@@ -289,7 +289,7 @@ final class ValidationExecutorSoundnessTest {
         }
     }
 
-    // ---------------------------------------------------------------- R28
+    // --------------------------------------------------------------
     private static Function<HttpRequest, Reply> echoQuery(String before, String after) {
         return r -> Reply.of(200, "<html><body>" + before + paramOf(r, "q") + after + "</body></html>");
     }
@@ -350,7 +350,7 @@ final class ValidationExecutorSoundnessTest {
         assertTrue(probe.body.contains("<textarea>\"><script>"), probe.body);
     }
 
-    // ---------------------------------------------------------------- R29
+    // --------------------------------------------------------------
     @Test
     @DisplayName("R29: an application 'project not found' 404 is a lead, not a confirmed takeover")
     void takeoverApplication404IsNotConfirmed() throws Exception {
@@ -369,8 +369,8 @@ final class ValidationExecutorSoundnessTest {
         assertEquals("rejected", run.status());
     }
 
-    // ---------------------------------------------------------------- R31
-    // The verdict moved to the harness (item 12): oauth_validator's rule, pinned in
+    // --------------------------------------------------------------
+    // The verdict moved to the harness: oauth_validator's rule, pinned in
     // harness/test_plane_arms.py (a same-origin error redirect naming the URI is not one).
     @Test
     @DisplayName("Item 12: the OAuth arm posts the tampered redirect_uri probe and its Location, judges nothing")
@@ -401,9 +401,9 @@ final class ValidationExecutorSoundnessTest {
         assertNull(run.observation().oauth.redirect_parameter);
     }
 
-    // ---------------------------------------------------------------- R32
-    // Item 12: the framing verdict (R32's parsing rules included) is the harness's
-    // now (harness/validators/csp_validator.py judge_framing, tested in
+    // --------------------------------------------------------------
+    // The framing verdict (header parsing included) is the harness's
+    // (harness/validators/csp_validator.py judge_framing, tested in
     // harness/test_plane_observations.py). The arm posts the headers unchanged.
     private static Run csp(String policy) throws Exception {
         Map<String, String> h = headers("Content-Type", "text/html", "Content-Security-Policy", policy);

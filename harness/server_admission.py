@@ -1,4 +1,4 @@
-"""ARC-1 active-traffic admission, shared by every server router (ARC-9).
+"""ARC-1 active-traffic admission, shared by every server router.
 
 This module is the single source of the admission dependency and its registry:
 the router modules (harness/server_routes_*.py) import `_ACTIVE_TRAFFIC` and
@@ -31,7 +31,7 @@ def _admit_active_traffic(orchestrator) -> None:
 
 async def require_active_traffic(request: Request,
                                  authorization: str | None = Header(default=None)) -> None:
-    """ARC-1: the ONE admission dependency for every route that sends target
+    """The ONE admission dependency for every route that sends target
     traffic. It authenticates first (401 before 403), then applies the master
     switch, before the handler parses or does anything else. Scope admission
     stays per route, because each route names its target differently."""

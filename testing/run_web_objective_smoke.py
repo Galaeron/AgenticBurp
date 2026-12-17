@@ -77,7 +77,7 @@ def _findings(result: dict) -> list[dict]:
 
 
 def _objective_declaration(spec: str | None):
-    """LB-6: the typed objective profile from `--objective-profile` (a JSON file
+    """The typed objective profile from `--objective-profile` (a JSON file
     path or an inline JSON object), or None when the run declares no objective."""
     if not spec:
         return None

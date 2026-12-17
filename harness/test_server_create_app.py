@@ -1,11 +1,11 @@
 """Refactor item 8 (server app factory) and item 10 (strict typed config), at
 caller level.
 
-Item 8: create_app() builds the app; importing harness.server builds nothing (no
+create_app() builds the app; importing harness.server builds nothing (no
 app, orchestrator, token or thread); two apps hold separate state; the routes of
 create_app() are exactly the route table harness.server.app served before the
 factory (captured from c1d0db35), which the Burp extension calls.
-Item 10: the server refuses to start (main() exits 2 and never serves; the lazy
+The server refuses to start (main() exits 2 and never serves; the lazy
 `uvicorn harness.server:app` path raises ConfigError) on an unknown key, a wrong
 type, a config.local.yaml that is not YAML or not a mapping, and a cross-field
 config error. Control: a valid config.local.yaml override starts the server with it.
@@ -183,7 +183,7 @@ class CreateAppTests(_TempStore):
         self.assertIs(srv.app, app)
 
     def test_the_module_resolves_only_app(self):
-        """Item 9: the module facade is gone. harness.server resolves `app` (for
+        """The module facade is gone. harness.server resolves `app` (for
         uvicorn) and nothing of an app's own: its state and helpers are on the
         HarnessServer, and patching them on the module is an error."""
         from harness import server

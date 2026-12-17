@@ -1,4 +1,4 @@
-"""B1-T4: technique-aware sqlmap reproduction, and the write-endpoint guard.
+"""technique-aware sqlmap reproduction, and the write-endpoint guard.
 
 Reproduction. When sqlmap reports an error-based or UNION point, the harness
 reproduces it itself, on that parameter alone, through the run's transport and with

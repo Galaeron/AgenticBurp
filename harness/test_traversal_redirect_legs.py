@@ -14,7 +14,7 @@ from harness.run_context import RunContext
 from harness.validators.path_traversal_validator import PathTraversalValidator
 from harness.validators.open_redirect_validator import OpenRedirectValidator, _SENTINEL_HOST
 from harness.testing_fixtures.sent_probe import CountingResponder
-from harness.testing_fixtures.fake_run import enclosed_case
+from harness.testing_fixtures.fake_run import enclosed_case, use_policy
 
 # Refactor item 4: an active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['t.test'])
@@ -34,16 +34,7 @@ class _Resp:
 
 class _GateActive(_RunCase, unittest.TestCase):
     def setUp(self):
-        from harness import safety_gate
-        safety_gate.reset_default_gate()
-        # Seed scope: the gate fails closed on an empty active scope (3c622c3),
-        # so without this the leg's send is refused before it can run.
-        safety_gate.get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
-                                      "allowed_hosts": ["t.test"]})
-
-    def tearDown(self):
-        from harness import safety_gate
-        safety_gate.reset_default_gate()
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
 
 
 class CategoryTests(_RunCase, unittest.TestCase):

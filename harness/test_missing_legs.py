@@ -7,12 +7,12 @@ import unittest
 from unittest.mock import AsyncMock, patch, MagicMock
 
 from harness.models import Finding, HttpExchange
-from harness.safety_gate import SafetyGate, SafetyGateConfig, get_default_gate, reset_default_gate
+from harness.safety_gate import SafetyGate, SafetyGateConfig
 from harness.validators.rate_limit_validator import RateLimitValidator
 from harness.validators.reset_token_validator import ResetTokenValidator, analyze_tokens, _max_entropy_bits
 from harness.run_context import RunContext, ScopePolicy
 from harness.test_run_context import _Fixture
-from harness.testing_fixtures.fake_run import enclosed_case
+from harness.testing_fixtures.fake_run import enclosed_case, use_policy
 
 # Refactor item 4: an active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['target.test'])
@@ -86,12 +86,8 @@ class AnalyzeTokensTests(_RunCase, unittest.TestCase):
 
 class ResetTokenValidatorTests(_RunCase, unittest.TestCase):
     def setUp(self):
-        reset_default_gate()
-        get_default_gate({"active_enabled": True, "allow_mutating_replay": True})
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
         self.v = ResetTokenValidator(allowed_hosts=["target.test"], samples=3)
-
-    def tearDown(self):
-        reset_default_gate()
 
     def test_skip_out_of_scope(self):
         r = asyncio.run(self.v.validate(_finding("reset_token"),
@@ -151,9 +147,6 @@ class ResetTokenValidatorTests(_RunCase, unittest.TestCase):
 # --- rate-limit validator ------------------------------------------------------
 
 class RateLimitValidatorTests(_RunCase, unittest.TestCase):
-    def tearDown(self):
-        reset_default_gate()
-
     def test_run_context_actual_burst_uses_session_and_budget(self):
         fixture = _Fixture()
         ctx = RunContext.create(
@@ -180,11 +173,8 @@ class RateLimitValidatorTests(_RunCase, unittest.TestCase):
             fixture.close()
 
     def _gate(self, burst):
-        reset_default_gate()
-        # Seed scope so the burst clears the fail-closed gate (3c622c3) instead of
-        # being refused out-of-scope before the rate-limit leg runs.
-        get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
-                          "max_burst_size": burst, "allowed_hosts": ["target.test"]})
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True,
+                          "max_burst_size": burst})
 
     def test_skip_on_get(self):
         self._gate(20)
@@ -199,8 +189,8 @@ class RateLimitValidatorTests(_RunCase, unittest.TestCase):
         self.assertIn("below 2", r.summary)
 
     def _bound(self, answer, **kw):
-        """A RateLimitValidator bound to a run whose gate is the configured default
-        gate (its max_burst_size) and whose transport answers answer(n) -> (status, text)."""
+        """A RateLimitValidator bound to a run under the test's policy (its
+        max_burst_size) whose transport answers answer(n) -> (status, text)."""
         import httpx
         from harness.testing_fixtures.fake_run import bind_run
         v = RateLimitValidator(allowed_hosts=["target.test"], min_attempts=5, **kw)
@@ -210,7 +200,7 @@ class RateLimitValidatorTests(_RunCase, unittest.TestCase):
             sent.append(request.method)
             status, text = answer(len(sent))
             return httpx.Response(status, text=text)
-        bind_run(self, v, ["target.test"], handler=handler, gate=get_default_gate())
+        bind_run(self, v, ["target.test"], handler=handler)
         return v, sent
 
     @patch("harness.global_throttle.acquire", new_callable=AsyncMock)
@@ -246,11 +236,10 @@ class RateLimitValidatorTests(_RunCase, unittest.TestCase):
         self.assertFalse(r.confirmed)
 
     def test_blocked_when_mutating_replay_off(self):
-        reset_default_gate()
-        # In scope, so the skip is attributable to allow_mutating_replay=False
-        # (the property under test) and not to an out-of-scope refusal.
-        get_default_gate({"active_enabled": True, "allow_mutating_replay": False,
-                          "max_burst_size": 20, "allowed_hosts": ["target.test"]})
+        # In scope (the run's), so the skip is attributable to allow_mutating_replay
+        # =False (the property under test) and not to an out-of-scope refusal.
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": False,
+                          "max_burst_size": 20})
         v = RateLimitValidator(allowed_hosts=["target.test"], min_attempts=5)
         r = asyncio.run(v.validate(_finding("rate_limit"), _ex()))
         self.assertEqual(r.status, "skipped")
@@ -331,8 +320,7 @@ class AuthSequenceRoutingTests(_RunCase, unittest.TestCase):
         # if it were (wrongly) run generically.
         import asyncio
         from harness.validators.auth_sequence_validator import AuthSequenceValidator
-        reset_default_gate()
-        get_default_gate({"allow_mutating_replay": True})
+        use_policy(self, {"allow_mutating_replay": True})
         v = AuthSequenceValidator(allowed_hosts=["target.test"])
         finding = _finding("cleartext_transmission_of_sensitive_data")
         ex = _ex(url="http://target.test/api/login",

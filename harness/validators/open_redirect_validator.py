@@ -35,7 +35,7 @@ import httpx
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from harness.run_observations import allowed_redirect_targets
-from harness.safety_gate import GatedAsyncClient, get_default_gate, SafetyGateBlocked
+from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
 from .base import Validator, ValidationResult
 from .injection_targets import (param_targets, mutate, replay_headers, select_targets,
@@ -242,7 +242,7 @@ class OpenRedirectValidator(Validator):
             return None
         try:
             await global_throttle.acquire(self.run_context)
-            async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
+            async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                         follow_redirects=False, verify=False) as client:
                 return await client.request(method, url, headers=headers or None, content=body or None)
         except (SafetyGateBlocked, httpx.HTTPError):
@@ -283,7 +283,7 @@ class OpenRedirectValidator(Validator):
                 bypass_tried += 1 if shape else 0
                 try:
                     await global_throttle.acquire(self.run_context)
-                    async with GatedAsyncClient(get_default_gate(), self.name, run_context=self.run_context, timeout=self.timeout,
+                    async with GatedAsyncClient(self.run_context.gate, self.name, run_context=self.run_context, timeout=self.timeout,
                                                 follow_redirects=False, verify=False) as client:
                         resp = await client.request(method, url, headers=headers or None, content=body or None)
                 except SafetyGateBlocked as e:

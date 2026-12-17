@@ -43,7 +43,7 @@ def _nothing():
 
 
 class SeedExchangeTemplateTests(unittest.TestCase):
-    """R05: replay the captured request template instead of fabricating."""
+    """Replay the captured request template instead of fabricating."""
 
     def test_replays_body_query_and_observed_object_id(self):
         node = {"method": "POST", "path": "/api/tickets/{id}",
@@ -146,7 +146,7 @@ class InvestigateTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(out, [])
 
     async def test_validated_endpoint_still_runs_preconditions_R21(self):
-        # R21: a validated endpoint is not skipped wholesale -- the agent re-probe
+        # A validated endpoint is not skipped wholesale -- the agent re-probe
         # for the already-confirmed class is skipped, but shape-driven precondition
         # legs (other classes) still run.
         st = _state_with([OBJ])
@@ -161,7 +161,7 @@ class InvestigateTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("/api/tickets/{id}", precond_calls)      # but preconditions still run
 
     async def test_precondition_budget_counts_attempts_R23(self):
-        # R23: max_precondition_legs bounds ATTEMPTS, not confirmations -- a leg that
+        # max_precondition_legs bounds ATTEMPTS, not confirmations -- a leg that
         # returns nothing still consumes the budget.
         eps = [{"method": "GET", "path": f"/api/e{i}", "by_role": {"user": 200},
                 "reachable_roles": ["user"], "object_scoped": False} for i in range(10)]

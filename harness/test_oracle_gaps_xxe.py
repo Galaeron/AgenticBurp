@@ -18,7 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from harness import global_throttle, safety_gate
 from harness.models import Finding, HttpExchange
 from harness.validators.xxe_validator import XxeValidator, multipart_xml_part
-from harness.testing_fixtures.fake_run import enclosed_case
+from harness.testing_fixtures.fake_run import enclosed_case, use_policy
 
 # Refactor item 4: an active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['127.0.0.1'])
@@ -109,10 +109,7 @@ class OracleGapXxeTests(_RunCase, unittest.TestCase):
         cls.thread.join(timeout=5)
 
     def setUp(self):
-        safety_gate.reset_default_gate()
-        safety_gate.get_default_gate({"active_enabled": True, "allow_mutating_replay": True,
-                                      "allowed_hosts": ["127.0.0.1"]})
-        self.addCleanup(safety_gate.reset_default_gate)
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
         _Upload.bodies, _Upload.callbacks = [], set()
 
     def _exchange(self, path, parts):
@@ -180,9 +177,7 @@ class OracleGapXxeTests(_RunCase, unittest.TestCase):
         self.assertEqual(_Upload.bodies, [])
 
     def test_control_mutating_replay_off_sends_nothing(self):
-        safety_gate.reset_default_gate()
-        safety_gate.get_default_gate({"active_enabled": True, "allow_mutating_replay": False,
-                                      "allowed_hosts": ["127.0.0.1"]})
+        use_policy(self, {"active_enabled": True, "allow_mutating_replay": False})
         result = self.run_leg(self._xml_upload("/resolving"))
         self.assertEqual(result.status, "skipped")
         self.assertEqual(_Upload.bodies, [])

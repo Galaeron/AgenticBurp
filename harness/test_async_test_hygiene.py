@@ -1,5 +1,5 @@
 """
-Meta-test / lint (W-5): an `async def test_*` only actually executes under an
+Meta-test / lint: an `async def test_*` only actually executes under an
 async-capable base class (unittest.IsolatedAsyncioTestCase). In a plain
 unittest.TestCase, calling the method returns an un-awaited coroutine and the
 test is reported as PASSED without running a single assertion -- the exact bug

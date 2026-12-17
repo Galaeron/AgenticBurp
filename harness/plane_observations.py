@@ -1,4 +1,4 @@
-"""Burp-plane observations judged in Python (review item 12, batch F2).
+"""Burp-plane observations judged in Python.
 
 The Burp plane EXECUTES a plan (Burp's session, its scope check, its identity
 pool, Collaborator) and posts what it observed to
@@ -312,7 +312,7 @@ class RaceObservation(BaseModel):
 class PlaneObservationSubmission(BaseModel):
     """POST /test-plans/{plan_id}/observations: what one Burp-plane run of the
     plan observed. `dispatch_nonce`, `executor` and `source_exchange_hash` are
-    checked exactly as for /validation-results (ARC-4)."""
+    checked exactly as for /validation-results."""
     source_exchange_hash: str = Field(default="", max_length=128)
     executor: str = Field(default="", max_length=200)
     dispatch_nonce: str = Field(default="", max_length=128)

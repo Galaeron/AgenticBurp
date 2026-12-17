@@ -28,7 +28,7 @@ only real data returned to an anonymous caller is the bug.
 Safe by construction, same envelope as every other outbound path here:
   - Scope-gated against `allowed_hosts` (never probes off-target).
   - Paced by the run's shared per-origin throttle (TargetTransport).
-  - Sends only through a required run_context (ARC-7): no raw client.
+  - Sends only through a required run_context: no raw client.
   - Read-only by default: only GET/HEAD/OPTIONS are probed unless the caller
     opts into mutating methods, which then go through the safety_gate exactly
     like the iterative agent and the mass-assignment validator.
@@ -171,8 +171,7 @@ def _strip_auth(headers: dict[str, str] | None) -> dict[str, str]:
 
 async def _send(method: str, url: str, headers: dict[str, str], *,
                 run_context, session_ref: str | None = None) -> tuple[int | None, str]:
-    """One probe send through the run's executor (scope, gate, budget, pins). ARC-7:
-    there is no raw-client branch, so `run_context` is required."""
+    """One probe send through the run's executor (scope, gate, budget, pins). There is no raw-client branch, so `run_context` is required."""
     from harness.run_context import TypedRequest
     outcome = await run_context.executor().execute(
         TypedRequest(method, url, headers=headers),
@@ -293,7 +292,7 @@ async def probe(
     anonymous replay either way. Read-only unless `include_mutating` and the
     safety gate allow the method.
 
-    `run_context` is REQUIRED (ARC-7): every send goes through its executor, so scope,
+    `run_context` is REQUIRED: every send goes through its executor, so scope,
     budget, pins and the gate apply. A caller with no run of its own builds one with
     `run_context.standalone_context()`. Passing None sends nothing and reports an
     error outcome. `timeout` is kept for compatibility; the run's timeout applies.
