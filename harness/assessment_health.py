@@ -361,7 +361,7 @@ def confirmed_issue_accounting(findings, run_id, proof_lookup, *, run_proofs=(),
         return attempt_case_key(case) if several else case['case_id']
     proofs = {p.get('proof_id'): p for p in run_proofs if p.get('proof_id')}
     # Batch 08: the policy a confirmation was decided under travels on the finding
-    # (Finding.header_fingerprint, set by the confirm path). AR-08a: it is also
+    # (Finding.header_fingerprint, set by the confirm path). It is also
     # persisted with the proof (store.proof_identity), which wins, so store-only
     # proofs group as in-run ones; a proof and finding that both lack it read as
     # unknown, which never merges routes.
@@ -480,7 +480,7 @@ def confirmed_issue_accounting(findings, run_id, proof_lookup, *, run_proofs=(),
             group['proof_ids'].append(proof_id)
             group['case_ids'] = sorted(set([*group['case_ids'], case['case_id']]))
             group['routes'] = sorted(set([*group['routes'], instance['route']]))
-            # EFF-3: the root cause this instance shows (issues.root_cause_key), read
+            # The root cause this instance shows (issues.root_cause_key), read
             # from what its mechanism proved on the case's input and principal. An
             # explicit root_cause_id on the finding stays the operator's decision.
             rc_id = finding.get('root_cause_id') or _root_cause_id(finding, proof, case, validator)
@@ -532,7 +532,7 @@ def confirmed_issue_accounting(findings, run_id, proof_lookup, *, run_proofs=(),
                            'Legacy confirmations are retained; they do not count as resolved vulnerabilities.']}
 
 
-# EFF-3: r11's headline read "117 unique proof-backed vulnerabilities" from
+# r11's headline read "117 unique proof-backed vulnerabilities" from
 # confirmed_vulnerabilities, which counts one group per proof-bound case: r11 had about
 # 16-18 root causes. A run result and its manifest carry both counts, each with its unit.
 VULNERABILITY_COUNT_UNITS = {'confirmed_vulnerabilities': 'proof_bound_vulnerability_groups',

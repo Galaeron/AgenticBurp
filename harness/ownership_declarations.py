@@ -1,4 +1,4 @@
-"""Operator declarations of concrete ownership and route entitlements (RV-T)."""
+"""Operator declarations of concrete ownership and route entitlements."""
 from __future__ import annotations
 import logging
 from urllib.parse import urlsplit

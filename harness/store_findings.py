@@ -19,7 +19,7 @@ from urllib.parse import urlparse
 from harness.models import HttpExchange, Finding
 
 
-# W-9: bump when finding_fingerprint's formula changes, so _connect re-fingerprints
+# Bump when finding_fingerprint's formula changes, so _connect re-fingerprints
 # existing rows once (guarded by PRAGMA user_version).
 _FINGERPRINT_ALGO_VERSION = 3
 
@@ -38,7 +38,7 @@ def _normalize_endpoint(url: str) -> str:
 def finding_fingerprint(host: str, method: str, url: str, vulnerability_class: str,
                         *, parameter_location: str = "", parameter_name: str = "",
                         principal_id: str = "", engagement_id: str = "") -> str:
-    """Stable STRUCTURAL identity for a finding (W-9).
+    """Stable STRUCTURAL identity for a finding.
 
     Keyed on canonical vulnerability class + host + normalized endpoint +
     parameter/object + identity context -- deliberately NOT the LLM-written
@@ -57,7 +57,7 @@ def finding_fingerprint(host: str, method: str, url: str, vulnerability_class: s
         _store._normalize_endpoint(url),
         check,
         (parameter_location or "").lower(),
-        # W-9: parameter_name is a case-sensitive input identity (e.g. `userId`
+        # parameter_name is a case-sensitive input identity (e.g. `userId`
         # vs `userid` are distinct fields on many APIs) -- do not fold its case,
         # unlike parameter_location which is a fixed, case-irrelevant enum.
         parameter_name or "",
@@ -83,7 +83,7 @@ def persist_findings(exchange: HttpExchange, agent_name: str, findings: list[Fin
         return
     host = _store.host_of(exchange.url)
     engagement_id = _store._engagement_partition(engagement_id)
-    # I02-B: always record the captured principal. prior_findings_summary filters
+    # Always record the captured principal. prior_findings_summary filters
     # by it in every partition, so storing "" for the default (host-wide) pile
     # made a site's earlier findings invisible to later analyses by the same
     # identity. The default-pile fingerprint is unchanged (dedupe/suppression).
@@ -94,7 +94,7 @@ def persist_findings(exchange: HttpExchange, agent_name: str, findings: list[Fin
     # hash of the exchange -- the same hash orchestrator_detect.py already uses
     # at :460/:944, so two exchanges with identical method+url but different
     # bodies/headers still get distinct ids even without an explicit capture_id.
-    # I02-C: exchange_identity is shared with record_observation so the two
+    # exchange_identity is shared with record_observation so the two
     # stay joinable; it returns the same id as before for legacy exchanges.
     exchange_id, _ = _store.exchange_identity(exchange)
     conn = _store._connect()
@@ -133,7 +133,7 @@ def persist_findings(exchange: HttpExchange, agent_name: str, findings: list[Fin
             "parameter_name, created_at) VALUES (?, ?, ?, ?, ?)",
             [(r[14], r[18] or "", getattr(f, "parameter_location", "") or "",
               getattr(f, "parameter_name", "") or "", now) for r, f in zip(rows, findings)])
-        # AR-3: one observation row per (finding, exchange), regardless of
+        # One observation row per (finding, exchange), regardless of
         # whether the findings INSERT above was a fresh row or an IGNOREd
         # duplicate -- a deduped finding still records this exchange as a
         # distinct sighting. INSERT OR IGNORE on the (fingerprint, run_id,
@@ -160,7 +160,7 @@ def bind_confirmation_proof(exchange: HttpExchange, finding: Finding, agent_name
     unconfirmed). This marks confirmed only the UNCONFIRMED rows on the same
     host, method and route (`_normalize_endpoint`: query values dropped, names
     kept, the endpoint the fingerprint keys on) whose class is the proof's own
-    class (categories.finding_class, the reading the R11-1 class gate uses; EFF-2)
+    class (categories.finding_class, the reading the R11-1 class gate uses)
     and whose recorded parameter is the proven one, or is unnamed. A row of any
     other class or another parameter is never touched. When no row matches and
     none is already confirmed, the proven finding is persisted as its own row.
@@ -191,7 +191,7 @@ def bind_confirmation_proof(exchange: HttpExchange, finding: Finding, agent_name
     from harness.categories import finding_class
 
     def _check(cls: str) -> str:
-        # EFF-2: the class reading the R11-1 gate uses, so a proof binds the rows
+        # The class reading the R11-1 gate uses, so a proof binds the rows
         # the gate would let it confirm ("potential_idor" beside "idor"). The
         # fingerprint keeps legacy_canonicalize; this only picks rows to bind.
         return finding_class(cls)
@@ -427,11 +427,11 @@ def all_host_findings(url: str, include_suppressed: bool = False, *, engagement_
          "confirmed": bool(confirmed), "agent": agent, "fingerprint": fp,
          "finding_id": finding_id, "case_id": case_id, "proof_id": proof_id,
          "method": method or "", "review_verdict": rv or "",
-         # W-7: explicit CONFIRMED/SUSPECTED/LEAD state so the findings API, the
+         # Explicit CONFIRMED/SUSPECTED/LEAD state so the findings API, the
          # report and the Burp tab can show status at a glance rather than a raw
          # confidence number.
          "lifecycle_state": confirmation_gate.lifecycle_state(bool(confirmed), rv, evidence_source),
-         # EFF-5: why a LEAD is LEAD (refuted / untested / rejected / environment),
+         # Why a LEAD is LEAD (refuted / untested / rejected / environment),
          # "" otherwise -- a refuted finding and an untested one are not the same.
          "lead_reason": confirmation_gate.lead_reason(bool(confirmed), rv, evidence_source),
          "parameter_location": ploc or "", "parameter_name": pname or "",
@@ -451,8 +451,8 @@ def all_host_findings(url: str, include_suppressed: bool = False, *, engagement_
          # AR-3 (LOOP half): exact finding->exchange/run provenance. Additive
          # keys; '' for legacy rows persisted before this column existed.
          "exchange_id": exchange_id or "", "run_id": run_id or "", "engagement_id": engagement_id,
-         # AR-08b: the linked proof's mechanism, workflow state and persisted policy
-         # fingerprint (AR-08a), so issues.issue_key can group a route-independent
+         # The linked proof's mechanism, workflow state and persisted policy
+         # fingerprint, so issues.issue_key can group a route-independent
          # mechanism from the store alone. '' when unlinked or never fingerprinted.
          "validator": validator or "", "workflow_state_id": workflow_state_id or "",
          "policy_fingerprint": policy_fingerprint or "",
@@ -476,14 +476,14 @@ def all_host_findings(url: str, include_suppressed: bool = False, *, engagement_
 
 
 def _resolve_confirmation_proofs(results: list[dict]) -> None:
-    """I02-A: a stored confirmation that names a proof counts only while that exact
+    """A stored confirmation that names a proof counts only while that exact
     proof -- same proof_id AND case_id, verdict confirmed -- is still on record.
     A missing, unresolvable or re-pointed proof is reported as proof unavailable,
     never as confirmed, on every surface that reads this function (findings API,
     Markdown report, issue/SARIF export). Rows with no proof pointer at all keep
     their legacy meaning (proof_status "none").
 
-    R49: an oracle verdict is only stamped onto a confirmed finding, so it falls
+    An oracle verdict is only stamped onto a confirmed finding, so it falls
     with the proof. A demoted row also loses oracle_verified/verification_state,
     which the report's VERIFIED badge and the lead quarantine read."""
     for r in results:

@@ -22,7 +22,7 @@ from harness.models import HttpExchange
 
 
 # ---------------------------------------------------------------------------
-# OPS-5: per-engagement stores.
+# per-engagement stores.
 #
 # Layout, all under the directory of the single legacy store (`_DB_PATH`):
 #   harness_state.db                      the legacy single store. Used whenever

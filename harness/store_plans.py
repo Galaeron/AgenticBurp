@@ -171,7 +171,7 @@ def capability_can_confirm(capability: str) -> bool:
     return capability in _store._CONFIRMATION_CAPABILITIES
 
 
-# ARC-12: the in-process writer's wording for each content refusal code (the
+# The in-process writer's wording for each content refusal code (the
 # Burp plane gets the code itself; see persist_plane_submission).
 _CONTENT_REFUSAL_MESSAGES = {
     "binding_mismatch": "binding_mismatch",
@@ -183,7 +183,7 @@ _CONTENT_REFUSAL_MESSAGES = {
 
 def _submission_content_refusal(row, submission: ValidationSubmission) -> str:
     """Why a submission's content does not fit its plan (row: source_exchange_hash,
-    status, capability, execution_plane), as a stable code (ARC-12), or "" when
+    status, capability, execution_plane), as a stable code, or "" when
     it fits."""
     if submission.source_exchange_hash != row[0]:
         return "binding_mismatch"
@@ -199,7 +199,7 @@ def _submission_content_refusal(row, submission: ValidationSubmission) -> str:
         return "executor_mismatch"
     if submission.confirmed and not _store.capability_can_confirm(row[2]):
         return "capability_cannot_confirm"
-    # Batch H: the flag must agree with the status, both ways -- a stored
+    # The flag must agree with the status, both ways -- a stored
     # status "confirmed" with confirmed=0 read as confirmed in test_plans and as
     # not confirmed in the coverage-by-category report.
     from harness.evidence import status_confirms
@@ -222,7 +222,7 @@ def persist_validation_submission(submission: ValidationSubmission) -> tuple[boo
         if row[1] not in _store._PLANE_DISPATCHABLE_STATUSES and conn.execute(
                 "SELECT 1 FROM plane_dispatches WHERE plan_id = ? AND consumed_at IS NOT NULL",
                 (submission.plan_id,)).fetchone():
-            # ARC-4: a verdict the Burp plane returned under a dispatch nonce is
+            # A verdict the Burp plane returned under a dispatch nonce is
             # immutable; no in-process writer replaces it.
             return False, "plan already has a plane result"
         # Any other status is stored as given: "observed" is a capability that
@@ -242,17 +242,17 @@ def persist_validation_submission(submission: ValidationSubmission) -> tuple[boo
         conn.close()
 
 
-# ARC-4: the plan statuses the Burp plane may still (re)run. Every other status
+# The plan statuses the Burp plane may still (re)run. Every other status
 # is a verdict, and a verdict is never overwritten: "error" means nothing was
 # decided (a failed send, a refused policy), so the plan may be dispatched again.
 _PLANE_DISPATCHABLE_STATUSES = frozenset({"proposed", "not_dispatchable", "error"})
 
-# ARC-12: every refusal code issue_plane_dispatch and persist_plane_submission
+# Every refusal code issue_plane_dispatch and persist_plane_submission
 # return. The server maps each to its own HTTP status.
 PLANE_REFUSAL_REASONS = frozenset({
     "unknown_plan", "wrong_execution_plane", "plan_terminal", "not_dispatched",
     "dispatch_nonce_required", "dispatch_nonce_mismatch", "duplicate_submission",
-    # Item 12: POST /test-plans/{id}/observations carries no observation (or another
+    # POST /test-plans/{id}/observations carries no observation (or another
     # capability's) for the plan; refused before the nonce is checked.
     "observation_mismatch",
     # Item 12 step 3: POST /validation-results carries a verdict for a capability
@@ -298,7 +298,7 @@ def issue_plane_dispatch(plan_id: str, source_exchange_hash: str,
 
 
 def persist_plane_submission(submission: ValidationSubmission) -> tuple[bool, str]:
-    """Record a Burp-plane result under its dispatch nonce (ARC-4).
+    """Record a Burp-plane result under its dispatch nonce.
 
     The submission must carry the nonce issue_plane_dispatch last issued for
     the plan, unconsumed, and the plan must hold no verdict. Accepting it

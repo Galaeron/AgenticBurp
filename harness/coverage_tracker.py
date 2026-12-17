@@ -25,7 +25,7 @@ The result is the auditable report substrate (I2): summary counts, per-check
 rollups, and the explicit "not tested + why" list. Pure and deterministic -- no
 network, no LLM; it reconciles what the run already produced.
 
-The module is split by seam (ARC-9). This module stays the import path and owns the state
+The module is split by seam. This module stays the import path and owns the state
 tests patch (`time`, `REQUEST_LEVEL_INPUTS`, the logger); it re-exports every name below,
 and CoverageTracker is composed of three mixins whose code reads those names back through
 this module at call time:
@@ -70,7 +70,7 @@ class CoverageTracker(_MatrixMixin, _DriveMixin, _ReportMixin):
         self.queued = set()
         self.reused = set()
         self.readiness: dict[tuple, dict] = {}
-        # R11-10: cell key -> {"identity", "outcome", "peer_status"} for a cell of an
+        # Cell key -> {"identity", "outcome", "peer_status"} for a cell of an
         # identity with no capture of the endpoint, on a caller-independent check that
         # another identity holds a capture for (credit_caller_independent).
         self.credited: dict[tuple, dict] = {}
@@ -123,7 +123,7 @@ def endpoint_view(state) -> dict[str, dict]:
             "access_by_principal": getattr(ep, "access_by_principal", None) or {},
             "object_scoped": ep.object_scoped,
             "findings": ep.findings,
-            # T05: the captured request template, so the case layer can derive the
+            # The captured request template, so the case layer can derive the
             # endpoint's concrete inputs (query/body/object-id) rather than invent them.
             "template": getattr(ep, "template", None),
             "capture_variants": getattr(ep, "capture_variants", []),
@@ -161,7 +161,7 @@ def _add_client_routes(out: dict[str, dict], routes) -> None:
 
 
 def _identities_of(roles) -> tuple[list[str], dict[str, str]]:
-    """Durable principal identities + their role map for coverage (R02). Two
+    """Durable principal identities + their role map for coverage. Two
     same-role accounts stay distinct coverage identities via their principal id;
     role is retained (as metadata) only for reachability and trust ordering."""
     identity_roles: dict[str, str] = {}
@@ -231,7 +231,7 @@ async def build_coverage_cases_driven(state, roles, run_case, *, driveable: set[
                                       checkpoint=None, context_key="",
                                       deadline: float | None = None, on_checkpoint=None, readiness=None,
                                       tracker_out: list | None = None) -> dict:
-    """Case-granular coverage driving (T05/R26): enumerate each applicable leg
+    """Case-granular coverage driving: enumerate each applicable leg
     cell's concrete input cases from the endpoint template, then fire a leg PER
     CASE via `run_case(identity, method, path, check, case_key)` and record the
     real per-case outcome. Confirming one input marks only that case; siblings the
@@ -267,7 +267,7 @@ async def build_coverage_cases_driven(state, roles, run_case, *, driveable: set[
 
 def report_after_final_pass(tracker, previous: dict, investigated_keys: set[str] | None = None,
                             final_pass: dict | None = None) -> dict:
-    """Re-issue a driven coverage report once the final pass (R11-4) has driven more
+    """Re-issue a driven coverage report once the final pass has driven more
     cells on `tracker`. The first drive's statistics in `previous` are kept, and
     the pass's own counts go under `final_pass`."""
     tracker.finalize_pending_reasons(investigated_keys=set(investigated_keys or ()))

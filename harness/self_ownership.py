@@ -137,7 +137,7 @@ def _skeleton(doc, depth: int = 4):
     return type(doc).__name__
 
 
-# TOK-7: the classifier's input cap, in characters of JSON text.
+# The classifier's input cap, in characters of JSON text.
 CLASSIFIER_INPUT_CHARS = 6000
 # (depth, keys per object) tried in order until the shape fits the cap.
 _SHAPE_STEPS = ((4, 20), (3, 20), (3, 10), (2, 10), (2, 5), (1, 5), (0, 0))
@@ -159,7 +159,7 @@ def _prune(shape, depth: int, width: int):
 def fit_classifier_payload(payload: dict, limit: int = CLASSIFIER_INPUT_CHARS) -> str:
     """The classifier payload as JSON text of at most `limit` characters.
 
-    TOK-7: cut structurally, never mid-token (a `[:limit]` slice of the JSON
+    Cut structurally, never mid-token (a `[:limit]` slice of the JSON
     text left the model an unterminated document). An oversized response shape
     is pruned shallower and narrower, then the route is shortened, and
     `response_shape_truncated` says the shape is incomplete."""

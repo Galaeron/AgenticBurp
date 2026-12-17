@@ -1,8 +1,8 @@
-"""The flagship investigation job routes (R18): start (P1-7 pre-admission, then the P1-8
+"""The flagship investigation job routes: start (P1-7 pre-admission, then the P1-8
 bounded admission), list, poll, fetch the result and cancel. The job registry itself
 stays in harness.server: one shared state.
 
-ARC-9: split out of harness/server.py. build_router(srv, router) adds these
+Split out of harness/server.py. build_router(srv, router) adds these
 routes to `router` (harness.server_app.build_app passes app.router) and reads per-process
 state and the helpers tests patch through the HarnessServer `srv`
 (srv.orchestrator, srv._require_auth, ...) at request time, so each app
@@ -62,7 +62,7 @@ class InvestigateRequest(_BaseModel):
     # takes engagement.discovery_max_endpoints (default 0: no cap, the whole surface).
     discovery_max_endpoints: int | None = None
     resume_job_id: str | None = None
-    # I16: the operator's engagement declarations for this run (saved lists apply
+    # The operator's engagement declarations for this run (saved lists apply
     # only through use_saved_declarations below).
     # protected_paths: patterns in docs/PROTECTED_ROUTES.md syntax for this target;
     # owners: authz.owners entries ({path, owner | public | authenticated,
@@ -86,9 +86,9 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                                      authorization: str | None = Header(default=None)):
         """Start the flagship graph-driven investigation as a background JOB and return
         a job_id to poll. The job is cancellable. This is the single API entry to
-        investigate_engagement (R18)."""
+        investigate_engagement."""
         srv._require_auth(authorization)
-        try:  # SEC-1: refuse before a job exists, so the client sees why (409)
+        try:  # Refuse before a job exists, so the client sees why (409)
             from harness import model_egress
             model_egress.refuse_cloud_models(
                 srv.orchestrator.config, model_egress.agent_models_of(srv.orchestrator.agent_manager))
@@ -240,7 +240,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                 run_context.run_journal = None
                 log.warning('run journal unavailable (%s); this job is not journaled', type(exc).__name__)
         output_dir = Path(runs_cfg.output_dir or srv.harness_dir / 'run-output')
-        # HU-5: the run's handoff + change log, persisted beside the manifest as it runs.
+        # The run's handoff + change log, persisted beside the manifest as it runs.
         from harness import run_handoff
         run_handoff.attach(run_context, host=host, base_url=req.base_url, output_dir=output_dir)
         job: dict = {"job_id": job_id, "host": host, "base_url": req.base_url,
@@ -293,7 +293,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         def _finish_manifest(status, *, result=None, error=None):
             run_handoff.finish(run_context, status, result)
             try:
-                # ARC-3: the run's request-ceiling outcome (stop_reason budget_exhausted).
+                # The run's request-ceiling outcome (stop_reason budget_exhausted).
                 manifest.finish(status, result=security.sanitize_data(result), error=error,
                                 request_ceiling=run_context.budget.state())
             except Exception as exc:  # boundary: error recorded on the result
@@ -306,7 +306,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         async def _run():
             try:
                 # Finding persistence and diagnostics name run_context explicitly
-                # (review item 4): no task-local run binding to establish here.
+                # No task-local run binding to establish here.
                 async with run_context:
                     job["result"] = await srv.orchestrator.investigate_engagement(
                         req.base_url, roles,
@@ -340,7 +340,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                 job["result"]["confirmed_issues"] = len(proven)
                 job["result"]["confirmed_issue_refs"] = proven
                 job['result']['issue_accounting'] = accounting
-                # EFF-3: the per-case vulnerability groups and their root causes, each
+                # The per-case vulnerability groups and their root causes, each
                 # beside its unit; the records' three counts in finding_summary.
                 job['result'].update(headline_counts(accounting))
                 job['result']['confirmed_issues_unit'] = 'proof_bound_cases'
@@ -359,7 +359,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                 job['result'] = {'partial': True, 'run_id': run_context.run_id,
                                  'attempt_run_ids': list(attempts),
                                  'request_count': run_context.budget.used,
-                                 # Synchronous on purpose (item 17): an await here could be
+                                 # Synchronous on purpose: an await here could be
                                  # cancelled again and lose the partial result. Terminal path.
                                  'findings': srv._attempt_findings(req.base_url, attempts)}
                 # r9's last attempt was cancelled and reported no count at all. The
@@ -387,7 +387,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                 log.warning("investigate job %s failed (%s)", job_id, type(e).__name__)
             finally:
                 job["finished_at"] = _time.time()
-                # P1-8: the job just reached a terminal state -- release the
+                # The job just reached a terminal state -- release the
                 # Task and RunContext references (the run_context's "async with"
                 # above already closed its transport) so they're eligible for
                 # GC. The job dict itself, including its result/error/
@@ -436,7 +436,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         srv._evict_expired_jobs()
         job = srv._INVESTIGATE_JOBS.get(job_id) or srv._job_store().get(job_id)
         if not job or job["host"] != host:
-            # P1-8: an evicted/expired job_id lands here too (its dict was
+            # An evicted/expired job_id lands here too (its dict was
             # dropped by _evict_expired_jobs), same as a job_id that never
             # existed -- see _evict_expired_jobs's docstring for why this is a
             # single documented 404 rather than a distinct "410 Gone".

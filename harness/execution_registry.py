@@ -66,7 +66,7 @@ SHAPE_KEYED = frozenset({
 })
 # Tool scans that test EVERY parameter of the request whatever parameter the finding
 # named (sqlmap runs without -p unless parameter_only), so the named parameter is not
-# part of their key; identity (R03) and workflow state still are. The 8h juice-shop
+# part of their key; identity and workflow state still are. The 8h juice-shop
 # run re-ran sqlmap on one request shape because findings named different parameters
 # (path id, query d, none) -- up to ~2.3k requests per rerun.
 TOOL_SCAN_KEYED = frozenset({"sqlmap"})
@@ -206,7 +206,7 @@ _NOT_RUN = frozenset({"error", "skipped", "blocked", "inconclusive", "incomplete
 
 
 def _unconfirmed_copy(result):
-    """A copy of `result` that confirms nothing (batch H): a ValidationResult's
+    """A copy of `result` that confirms nothing: a ValidationResult's
     confirmed status becomes "inconclusive" with it, so status and flag agree."""
     if hasattr(result, "unconfirmed_copy"):
         return result.unconfirmed_copy()

@@ -1,4 +1,4 @@
-"""HU-5: the end-of-run handoff and the target change log.
+"""The end-of-run handoff and the target change log.
 
 Two records per run, both pure bookkeeping: nothing here sends a request.
 

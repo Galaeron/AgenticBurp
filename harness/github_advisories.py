@@ -13,7 +13,7 @@ log = logging.getLogger("harness.github_advisories")
 
 _API_BASE = "https://api.github.com"
 
-# WL-11: telemetry counter label for this module's outbound calls. Service name
+# Telemetry counter label for this module's outbound calls. Service name
 # only (never component names or URLs); see telemetry.record_event.
 _SERVICE = "github_advisories"
 EXTERNAL_LOOKUP_EVENT = f"external_lookup:{_SERVICE}"
@@ -137,7 +137,7 @@ class GitHubAdvisoryClient:
         """A network lookup made here is counted in run `run_id`'s telemetry."""
         if not component.name:
             return LookupResult(component=component, status="skipped_no_name")
-        # Privacy gate (WL-11): no network. Only a local snapshot may answer;
+        # Privacy gate: no network. Only a local snapshot may answer;
         # without one NO check ran, which must not read as "no known advisory".
         if not self.external_lookups:
             if self.snapshot:

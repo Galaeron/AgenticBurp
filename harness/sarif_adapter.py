@@ -11,7 +11,7 @@ SARIF `level` bucket), the observation type, and evidence references.
 SARIF's `level` enum (error/warning/note/none) is coarser than this harness's
 5-value severity scale (critical/high/medium/low/info) -- `level` folds
 critical+high into "error" and low+info into "note" -- so the original
-severity is additionally stamped into `properties.originalSeverity` (R09).
+severity is additionally stamped into `properties.originalSeverity`.
 `observation_type` is driven by the OWN issue export's oracle verification
 state (`oracle_verified`/`verification_state`), not just the legacy
 `confirmed` flag, so it distinguishes "oracle-verified", "leg-confirmed-only",
@@ -37,11 +37,11 @@ _REQUIRED_RUN_KEYS = ("tool", "results")
 
 
 def _observation_type(issue_export: dict) -> str:
-    """R09: driven by the OWN issue export's oracle-verification state, not
+    """Driven by the OWN issue export's oracle-verification state, not
     just the legacy `confirmed` flag -- so an oracle-verified finding and a
     merely leg-confirmed one are no longer indistinguishable on export.
 
-    R16: a confirmed finding whose class has NO deterministic leg (a passive
+    A confirmed finding whose class has NO deterministic leg (a passive
     header/content check such as CORS/CSP) is a confirmed OBSERVATION -- the
     same distinction the Markdown report draws ("Confirmed Observations" vs
     "Confirmed Exploits") -- not a "confirmed_exploit"."""
@@ -54,7 +54,7 @@ def _observation_type(issue_export: dict) -> str:
     return "candidate"
 
 
-# R16: the evidence-maturity vocabulary confirmation_gate.finding_triage can emit,
+# The evidence-maturity vocabulary confirmation_gate.finding_triage can emit,
 # and the visible (message-text, not property-bag) marker an UNCONFIRMED result
 # carries so a SARIF viewer that shows only `level` + `message` cannot read an
 # unverified or negatively-reviewed HIGH-impact result as a confirmation. The
@@ -135,7 +135,7 @@ def export_issues_to_sarif(issue_exports: list[dict], *, source_revision: str = 
         })
         props = {}
         if exp.get("report_section"):
-            # HU-8: the report section this issue sits in (only set when the
+            # The report section this issue sits in (only set when the
             # scanner-overlap appendix moved it), so a consumer can make the split.
             props = {"reportSection": exp["report_section"],
                      "scannerOverlapClass": exp.get("scanner_overlap_class", "")}
@@ -152,7 +152,7 @@ def export_issues_to_sarif(issue_exports: list[dict], *, source_revision: str = 
                 "observation_type": _observation_type(exp),
                 "evidence_refs": exp.get("proof_references", []),
                 "sourceRevision": source_revision,
-                # R09: fields SARIF's own result schema has no first-class slot
+                # Fields SARIF's own result schema has no first-class slot
                 # for, preserved as versioned properties instead of silently
                 # dropped -- method, affected input, and the ORIGINAL severity
                 # (lossy through `level`'s 4-bucket enum otherwise).
@@ -162,7 +162,7 @@ def export_issues_to_sarif(issue_exports: list[dict], *, source_revision: str = 
                 "evidence_maturity": maturity,
                 "triage_priority": priority,
                 "impact_severity": exp.get("impact_severity", exp.get("severity", "info")),
-                # I16: the issue's next step (no SARIF slot; advisory text only).
+                # The issue's next step (no SARIF slot; advisory text only).
                 "suggestedTest": exp.get("suggested_test", ""),
                 "propertiesSchemaVersion": "1",
                 **props,

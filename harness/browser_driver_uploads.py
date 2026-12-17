@@ -1,5 +1,5 @@
 """File-input helpers (crawl_spa(file_uploads=True)): hold, fill and submit a
-form with a benign file, split from browser_driver.py (ARC-9). Import these
+form with a benign file, split from browser_driver.py. Import these
 names from harness.browser_driver.
 """
 from __future__ import annotations

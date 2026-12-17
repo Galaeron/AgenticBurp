@@ -40,7 +40,7 @@ log = logging.getLogger("harness.fast_path")
 # Pattern Definitions
 # =============================================================================
 
-# TOK-2: a path pattern names a whole path SEGMENT, never a substring of one.
+# A path pattern names a whole path SEGMENT, never a substring of one.
 # The old patterns were bare substrings searched over the full URL, so `/js`
 # also fired on `/json`, `/me` on `/messages`, `/ai` on `/air`, and a host such
 # as `me.example.com` or a `?next=/admin` value fired the admin/user rows.
@@ -196,7 +196,7 @@ _URL_PATTERNS: list[tuple[re.Pattern, list[str]]] = [
 
 # Query parameter patterns
 #
-# TOK-2: a parameter NAME is matched by whole tokens, never by substring. The
+# A parameter NAME is matched by whole tokens, never by substring. The
 # old regexes were searched unanchored, so `id` fired on width, hidden, valid,
 # provider, guid and video (IDOR + SQLi dispatched for a CSS width), `do` on
 # domain/download, `key` on keyword/monkey, `order` on border, and so on.

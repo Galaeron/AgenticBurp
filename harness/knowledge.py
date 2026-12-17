@@ -110,7 +110,7 @@ _CORPUS: list[dict] = [
                 "advisory was found, since that's the only case where independent "
                 "analysis is actually adding information.",
     },
-    # SKL-2: one note per specialist agent whose own name matched no tag above.
+    # One note per specialist agent whose own name matched no tag above.
     # Each tag set leads with the exact agent-name token and adds only
     # distinctive words, so a neutral exchange never drags in another class.
     # Every note states the PROOF rule the matching validator applies.
@@ -390,7 +390,7 @@ def retrieve(agent_name: str, exchange: HttpExchange, top_k: int = 2, engagement
     return "\n".join(f"- {note}" for note in top)
 
 
-# SKL-5: a family call (`coordinator.routing_mode: "families"`) covers several
+# A family call (`coordinator.routing_mode: "families"`) covers several
 # dispatched members in ONE prompt. Retrieving with only the first member's
 # name grounded that member alone, so the family prompt gets at most one
 # built-in note per routed member instead, under a fixed total cap. Agents mode
@@ -421,7 +421,7 @@ def _own_class_notes(member_name: str, exchange_tokens: set[str]) -> list[str]:
 def retrieve_for_family(member_names: list[str], exchange: HttpExchange, *,
                         cap: int = FAMILY_NOTE_CAP, max_chars: int = FAMILY_NOTE_MAX_CHARS,
                         engagement_id: str = "", include_external: bool = True) -> str:
-    """SKL-5: the methodology block for one family call. Each routed member, in
+    """The methodology block for one family call. Each routed member, in
     dispatch order, contributes its best own-class built-in note that is not
     already in the block, until `cap` notes are chosen. Slots left after every
     member has had its turn go to stored external notes (tester writeups,

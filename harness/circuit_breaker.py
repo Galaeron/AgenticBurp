@@ -506,7 +506,7 @@ def get_ollama_circuit_breaker(name: str = "ollama", config: CircuitBreakerConfi
 
 
 # =============================================================================
-# Per-run isolation + loud-fail seam (B2-2, LOOP half)
+# Per-run isolation + loud-fail seam (LOOP half)
 # =============================================================================
 #
 # The shared "ollama" breaker above is a DELIBERATE process-wide singleton
@@ -684,7 +684,7 @@ def raise_if_ollama_starved(context: str = "", name: str = "ollama", run=None) -
 
 
 # =============================================================================
-# Run-scoped breaker (AR-2, LOOP half; explicit since refactor item 4)
+# Run-scoped breaker (LOOP half, explicit since refactor item 4)
 # =============================================================================
 #
 # scoped_ollama_breaker (above) snapshot-and-restores the ONE shared registry

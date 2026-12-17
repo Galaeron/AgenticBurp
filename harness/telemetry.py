@@ -1,4 +1,4 @@
-"""Process-wide observability counters (W-11).
+"""Process-wide observability counters.
 
 The harness swallows exceptions in ~177 places. Most are legitimately defensive
 -- one validator, crawl step, or advisory lookup failing must not kill a whole
@@ -13,7 +13,7 @@ question "why did this target produce zero/few findings?" is answerable without
 reading logs. It is deliberately tiny and dependency-free: a thread-safe counter
 registry plus a snapshot() that composes the answer.
 
-Invocation binding (W-11): counters are bucketed by an invocation/run id that
+Invocation binding: counters are bucketed by an invocation/run id that
 the caller passes (`run_id=run_context.run_id`, review item 4: no ambient
 contextvar), so concurrent runs never blend each other's counts. Call sites
 that name no run (most unit tests, ad-hoc scripts, server routes outside a run)
@@ -73,7 +73,7 @@ def record_event(category: str, n: int = 1, *, run_id: str = "") -> None:
 
 
 def _sink(event: "event_stream.Event") -> None:
-    """The telemetry counters: the sink for every `telemetry.*` event (item 19)."""
+    """The telemetry counters: the sink for every `telemetry.*` event."""
     with _LOCK:
         if event.kind == "telemetry.swallowed":
             bucket = _swallowed.setdefault(event.run_id, Counter())

@@ -28,7 +28,7 @@ log = logging.getLogger("harness.coordinator")
 # identical to healthy operation. Count it loudly (process-wide) and publish it
 # to the activity feed so that state is observable, never silent.
 #
-# TOK-5: `calls` counts every routing decision (fail-open or not), so a run can
+# `calls` counts every routing decision (fail-open or not), so a run can
 # report the fail-open RATE (count / calls), not just a bare count. A run's own dict
 # (RunContext.fail_open_counters) may lack "calls"; every reader and writer tolerates that.
 _FAIL_OPEN = {"count": 0, "calls": 0, "by_reason": {}}
@@ -108,7 +108,7 @@ def _record_fail_open(mode: str, reason: str, n_agents: int, run=None) -> None:
         pass
 
 
-# W-14: high-value classes that are easiest to miss -- there is no single
+# high-value classes that are easiest to miss -- there is no single
 # signature to pattern-match for access control / misconfig / business logic, so
 # a shape-based selector alone would drop them. The curated fail-open always
 # includes whichever of these are available, then adds fast_path's shape-matched
@@ -119,7 +119,7 @@ _CORE_FALLBACK_AGENTS = (
 
 
 def _curated_fallback(exchange, available_agents: list[str]) -> list[str]:
-    """A high-value, shape-keyed subset for the fail-open path (W-14).
+    """A high-value, shape-keyed subset for the fail-open path.
 
     Combines the 'easiest to miss' core with fast_path's shape-based selection,
     intersected with what is actually available. Never returns empty (that would
@@ -160,7 +160,7 @@ def reasoning_model(config: dict) -> str:
 
 def fence_response_body(text: str) -> tuple[str, str]:
     """(nonce, block): `text` between `<response-body-NONCE>` and the MATCHING
-    `</response-body-NONCE>`, with a fresh random NONCE for this call (TOK-5).
+    `</response-body-NONCE>`, with a fresh random NONCE for this call.
 
     The body is attacker-controlled. With a static `</response-body>` close tag,
     a response that contains that tag followed by its own "instructions" ends the
@@ -218,11 +218,11 @@ class Coordinator:
         self.cloud_primary = config.cloud_primary
         self.cloud_model = config.cloud_model or self.model
 
-        # W-14: how routing fails open. "all" (default) fires every available
+        # How routing fails open. "all" (default) fires every available
         # agent -- recall-safe but the most expensive, least predictable path.
         # "curated" fires a high-value, shape-keyed subset instead (see
         # _curated_fallback). Kept default "all" so this is a deliberate,
-        # eval-gated (W-23) opt-in rather than a silent recall change.
+        # eval-gated opt-in rather than a silent recall change.
         self.fail_open_mode = config.fail_open_mode.lower()
 
         # Import security module for header redaction
@@ -254,7 +254,7 @@ class Coordinator:
         run = getattr(effort_budget, "run", None)
         _record_routing_call(run)
         try:
-            # TOK-6: the sanitised view every routed agent shares (headers redacted, bodies
+            # The sanitised view every routed agent shares (headers redacted, bodies
             # and URL secret-scrubbed). Sanitise first, THEN cut to 1000 characters: a
             # secret-named JSON object cut in half is no longer parseable, and its tail
             # would reach the model.

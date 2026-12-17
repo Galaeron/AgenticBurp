@@ -1,5 +1,5 @@
 """
-Supply-chain inventory (P3-2): a CycloneDX SBOM of the harness's Python lockfiles
+Supply-chain inventory: a CycloneDX SBOM of the harness's Python lockfiles
 and tool images, and a check that tool images are pinned by digest.
 
 Stdlib only and offline: it reads the committed requirement files and Dockerfiles,

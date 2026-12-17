@@ -53,7 +53,7 @@ def _short(*parts: object) -> str:
 
 
 def _affected_input(finding: dict) -> str:
-    """The concrete input coordinate (T05) a finding concerns, as a stable token.
+    """The concrete input coordinate a finding concerns, as a stable token.
     Empty when the finding is whole-request/endpoint-scoped -- and an empty value
     groups only with other empties, never as a wildcard over known inputs."""
     loc = (finding.get("parameter_location") or "").strip()
@@ -64,7 +64,7 @@ def _affected_input(finding: dict) -> str:
     return f"{loc}:{name}"
 
 
-# RB-3 (INV-4): the `vulnerability_class` prefixes orchestrator_detect.py's
+# The `vulnerability_class` prefixes orchestrator_detect.py's
 # `_resolve_known_vulnerabilities`/`_check_registry_ages` stamp onto a
 # dependency/banner advisory (`known-vulnerable-dependency:<component>`,
 # `recently-published-dependency:<component>`). A finding in this family is a
@@ -103,7 +103,7 @@ ROUTE_INDEPENDENT_MECHANISMS = frozenset({"jwt_forge"})
 
 def _policy_of(finding: dict) -> str:
     """The policy fingerprint a confirmation was decided under: the one persisted
-    with its proof (AR-08a, surfaced by store.all_host_findings) wins over the
+    with its proof (surfaced by store.all_host_findings) wins over the
     in-run Finding.header_fingerprint. "" (unknown) never merges routes."""
     return finding.get("policy_fingerprint") or finding.get("header_fingerprint") or ""
 
@@ -353,7 +353,7 @@ def redact(text: str) -> str:
 
 def redact_url(url: str) -> str:
     """Return a URL with any credential in userinfo or a secret query parameter
-    masked (R03) -- so an exported/affected URL never leaks a `?token=...` or
+    masked -- so an exported/affected URL never leaks a `?token=...` or
     `user:pass@` while keeping the endpoint itself legible."""
     if not url:
         return url or ""
@@ -403,7 +403,7 @@ class Issue:
 
     @property
     def lead(self) -> bool:
-        """R11-2: every member is labelled a lead ("potential_idor"). The marker is a
+        """Every member is labelled a lead ("potential_idor"). The marker is a
         flag, not part of the class: a lead and a confirmed finding of the class on
         one route are one issue, which is no longer a lead."""
         return bool(self.members) and all(
@@ -411,7 +411,7 @@ class Issue:
 
     @property
     def oracle_verified(self) -> bool:
-        """R06: the oracle-verification axis (orthogonal to `confirmed`, the
+        """The oracle-verification axis (orthogonal to `confirmed`, the
         legacy "a leg fired once" bar) must survive issue aggregation and
         export -- a leg-confirmed issue whose oracle never reproduced it is
         NOT the same claim as one the oracle actually verified."""
@@ -509,7 +509,7 @@ def _host_of(url: str) -> str:
 
 
 def issue_key(finding: dict, *, recorded_policy: bool = True) -> tuple:
-    """The conservative grouping key (T06). Application namespace (scheme+host),
+    """The conservative grouping key. Application namespace (scheme+host),
     endpoint family (object ids collapsed), method, canonical class, affected
     input, and authorization boundary. When the affected input is UNKNOWN, a
     per-finding disambiguator (finding_id/fingerprint) is added so two distinct
@@ -519,7 +519,7 @@ def issue_key(finding: dict, *, recorded_policy: bool = True) -> tuple:
     (`issue_class`), except for an input-bearing class on a row stored before its
     input was recorded, which keeps its stored fingerprint.
 
-    RB-3 (INV-4) exception: a dependency/banner-class finding (see
+    RB-3 exception: a dependency/banner-class finding (see
     `_is_dependency_class`) is a host-level advisory about running software,
     not an endpoint-scoped claim -- the identical advisory can be
     independently re-observed on many different exchanges/endpoints (each
@@ -527,7 +527,7 @@ def issue_key(finding: dict, *, recorded_policy: bool = True) -> tuple:
     parameter_name, would otherwise always hit the UNKNOWN-input branch above
     and get the finding_id/fingerprint disambiguator appended -- turning every
     repeat into its own issue. That disambiguator exists to stop an unknown
-    input acting as a wildcard over otherwise-unrelated findings (R04); it is
+    input acting as a wildcard over otherwise-unrelated findings; it is
     not needed here because `canon` already carries the exact component
     identity (canonicalize() returns None for these compound
     "prefix:<component>" strings -- no CANONICAL_CATEGORIES/_SYNONYMS entry
@@ -592,7 +592,7 @@ def issue_key(finding: dict, *, recorded_policy: bool = True) -> tuple:
 
 def issue_class(vulnerability_class: str) -> str:
     """The class an issue groups on: categories.finding_class, the one reading the
-    R11-1 class gate and proof binding also use (EFF-2), so an issue groups on the
+    R11-1 class gate and proof binding also use, so an issue groups on the
     class its proof was bound by. The stored finding fingerprint keeps
     categories.legacy_canonicalize so suppressions stay valid."""
     return finding_class(vulnerability_class)
@@ -689,7 +689,7 @@ def apply_merge_overrides(issues: list[Issue], merges: dict[str, str]) -> list[I
 
 
 # --------------------------------------------------------------------------- #
-# Root causes (EFF-3)
+# Root causes
 # --------------------------------------------------------------------------- #
 # r11 reported "117 unique" vulnerabilities against about 16-18 root causes: one CSP
 # issue had 135 records, and 15 groups were a proof of one class filed under another.
@@ -810,7 +810,7 @@ def _principal_pair(finding: dict, observed: str) -> tuple[str, ...]:
 
 
 def root_cause_key(finding: dict) -> tuple | None:
-    """The root-cause grouping key (EFF-3), or None for a chain hypothesis.
+    """The root-cause grouping key, or None for a chain hypothesis.
 
     Every key starts with the host (scheme://host:port, lower case) and a rule name.
     The class is root_cause_class: a confirmed record takes the class its mechanism
@@ -915,7 +915,7 @@ def _normalize_attempts(value) -> list[dict]:
 
 def _proof_references(issue: Issue, proofs_by_case: dict) -> list[dict]:
     """Reference the case/proof artifacts, resolving each verdict by the EXACT
-    proof id (R09) and listing EVERY recorded attempt per case (R08) -- so a
+    proof id and listing EVERY recorded attempt per case -- so a
     patched-fixture retest's outcome is preserved as its own attempt rather than
     overwriting the original. A member's own proof pointer is emitted only when the
     ledger has no recorded attempt for its case, and never with a fabricated verdict."""
@@ -936,14 +936,14 @@ def _proof_references(issue: Issue, proofs_by_case: dict) -> list[dict]:
             if (cid or pid) and (cid, pid) not in seen:
                 seen.add((cid, pid))
                 # no recorded attempt -> reference the pointer WITHOUT a verdict and
-                # mark it unavailable: a dangling pointer is not replayable evidence (I02-A)
+                # mark it unavailable: a dangling pointer is not replayable evidence
                 refs.append({"case_id": cid, "proof_id": pid, "verdict": None,
                              "availability": "unavailable"})
     return refs
 
 
 def _audited_oracle_state(issue: Issue, proofs_by_case: dict) -> tuple[bool, str, list[str]]:
-    """R01: evidence_audit.audit_proof's real production consumer. Rather than
+    """evidence_audit.audit_proof's real production consumer. Rather than
     exporting the raw, self-reported Finding.oracle_verified/verification_state
     fields at face value, audit EACH member's "verified" claim against its own
     linked, PERSISTED proof (via proofs_by_case, the same ledger
@@ -1020,7 +1020,7 @@ def _route_status(issue: Issue, proofs_by_case: dict) -> dict[str, str]:
 
 def _member_evidence(issue: Issue) -> list[dict]:
     """Per-member evidence, redacted -- so grouping keeps every affected instance's
-    own evidence (R10), not only the best member's."""
+    own evidence, not only the best member's."""
     out = []
     for m in issue.members:
         out.append({
@@ -1035,7 +1035,7 @@ def _member_evidence(issue: Issue) -> list[dict]:
 
 
 def export_issue(issue: Issue, *, proofs_by_case: dict | None = None) -> dict:
-    """A redacted, shareable export of one issue (T06): enough to understand and
+    """A redacted, shareable export of one issue: enough to understand and
     reproduce the bug without any embedded secret. `proofs_by_case` maps a case id
     to its recorded proof attempt(s) (a dict or a list); verdicts are resolved by
     exact proof id and the full attempt history is preserved."""
@@ -1053,7 +1053,7 @@ def export_issue(issue: Issue, *, proofs_by_case: dict | None = None) -> dict:
     boundary_word = "read" if issue.authorization_boundary == "read" else "state-changing"
     first_alias = next(iter(aliases), None)
 
-    # Honest artifact accounting (R10): findings persist references, not raw
+    # Honest artifact accounting: findings persist references, not raw
     # request/response bytes, so the export says what is and is NOT resolvable.
     missing_artifacts = []
     if not has_proof:
@@ -1074,7 +1074,7 @@ def export_issue(issue: Issue, *, proofs_by_case: dict | None = None) -> dict:
         "evidence_state": state,
         **__import__("harness.confirmation_gate", fromlist=["finding_triage"]).finding_triage(
             {**best, "confirmed": confirmed}),
-        # R01/R06: oracle verification state must survive export, distinct
+        # Oracle verification state must survive export, distinct
         # from the legacy `confirmed` (leg fired once) axis -- a consumer
         # reading only `confirmed` cannot tell a leg-confirmed-but-unverified
         # claim from an oracle-verified one. AUDITED (evidence_audit.audit_proof)
@@ -1163,7 +1163,7 @@ def replay_view(issue: Issue) -> dict:
 
 # --- small English helpers (generic, never target-specific claims) ---
 
-# Class-keyed expected invariant (R10): the security property the class violates,
+# Class-keyed expected invariant: the security property the class violates,
 # so the export does not label every GET issue an "authorization read".
 _CLASS_INVARIANTS: dict[str, str] = {
     "idor": "A principal must only access objects it is authorized to; an object reference "

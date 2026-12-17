@@ -1,4 +1,4 @@
-"""The verdict a Burp-plane observation judge returns (review item 12, batch F2).
+"""The verdict a Burp-plane observation judge returns.
 
 Shared by plane_observations (the route's judge table) and plane_arms (the arms
 moved in part 8), so neither imports the other's judges.

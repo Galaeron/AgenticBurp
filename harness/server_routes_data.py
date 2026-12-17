@@ -2,7 +2,7 @@
 by default), identities and sessions, finding suppressions, retained observations and
 issue merges. Nothing here sends target traffic.
 
-ARC-9: split out of harness/server.py. build_router(srv, router) adds these
+Split out of harness/server.py. build_router(srv, router) adds these
 routes to `router` (harness.server_app.build_app passes app.router) and reads per-process
 state and the helpers tests patch through the HarnessServer `srv`
 (srv.orchestrator, srv._require_auth, ...) at request time, so each app
@@ -63,12 +63,12 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         if not srv._WIPE_ENDPOINT_ENABLED:
             raise HTTPException(status_code=403, detail="wipe endpoint disabled (set server.enable_wipe_endpoint)")
         counts = await __import__("asyncio").to_thread(store.wipe_engagement, host)
-        # OPS-5: the wipe acts on the store this process uses ('' = legacy single store).
+        # The wipe acts on the store this process uses ('' = legacy single store).
         return {"host": host, "wiped": counts, "engagement_store": store.active_engagement()}
 
     @router.post("/engagements/close")
     async def close_engagement_store(req: CloseEngagementRequest, authorization: str | None = Header(default=None)):
-        """OPS-5: export, then remove, one engagement's data -- its own store
+        """Export, then remove, one engagement's data -- its own store
         (engagements/<key>/) and the rows the legacy single store attributes to it.
         Gated like the wipe route: the CSRF middleware's mutation token and
         _require_auth, the same server.enable_wipe_endpoint opt-in (ships false),
@@ -163,7 +163,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         srv._require_read_auth(authorization)
         return await __import__("asyncio").to_thread(store.list_suppressions)
 
-    # I02-C: analyst actions on retained observations (supplied captures that later
+    # Analyst actions on retained observations (supplied captures that later
     # analyses of the same endpoint are given). Each acts within one pile:
     # engagement_id '' is the site's shared pile. Nothing here sends traffic.
     @router.get("/observations/{observation_id}")

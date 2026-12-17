@@ -1,4 +1,4 @@
-"""The strict, typed harness configuration (refactor item 10).
+"""The strict, typed harness configuration.
 
 `harness/config.yaml` is the schema: every key it ships is a typed field, typed by
 its shipped value (true/false -> a real boolean, 8 -> an integer, 0.5 -> a number,
@@ -391,7 +391,7 @@ def load_config(config_path: Path | None = None,
                         local_path=used_local)
 
 
-# --- How consumers and tests get the typed config (refactor item 10, G2) -----
+# --- How consumers and tests get the typed config (G2) -----
 #
 # A consumer reads `settings.<section>.<key>` from the typed model (the
 # `typed` of a LoadedConfig), never `config.get(section, {}).get(key, default)`:

@@ -142,17 +142,17 @@ CONFIRMABLE_CLASS_MARKERS = frozenset({
     "username_enumeration",
     "username enumeration",
     "user enumeration",
-    # WG-3: logout invalidation (WSTG-SESS-06), auth_sequence's logout leg.
+    # Logout invalidation (WSTG-SESS-06), auth_sequence's logout leg.
     # Provisional: no live-verified fixture case yet, so not in LIVE_VERIFIED_MARKERS.
     "session_timeout",
     "session timeout",
     "logout invalidation",
     "logout_invalidation",
     "session not invalidated",
-    # R11-8 (b): a session JWT with no exp claim (WSTG-SESS-07), auth_sequence's
+    # A session JWT with no exp claim (WSTG-SESS-07), auth_sequence's
     # decode-only expiry check. Provisional: fixture-verified only.
     "session_expiry",
-    # R11-8 (b): the password-change leg (a write; gated by the mutating ceiling).
+    # The password-change leg (a write; gated by the mutating ceiling).
     "session_after_password_change",
     "token survives password change",
     "session survives password change",
@@ -283,7 +283,7 @@ LIVE_VERIFIED_MARKERS = frozenset({
 # Provisional technique markers: a leg EXISTS but is NOT yet live-verified.
 # These are checked BEFORE the live set so a provisional subclass whose name
 # merely CONTAINS a live class's name as a substring is not mis-promoted to
-# "live" (R09). The reproduced defects: leg_tier("dom_xss") returned "live"
+# "live". The reproduced defects: leg_tier("dom_xss") returned "live"
 # because "xss" is a substring; leg_tier("privilege escalation race") returned
 # "live" because "privilege escalation" is a substring. dom_xss / toctou-race /
 # rate_limit / reset_token are provisional (see CURRENT_STATE leg tiers) and must
@@ -320,7 +320,7 @@ def is_confirmable_class(vuln_class: str | None) -> bool:
 
 
 # --------------------------------------------------------------------------- #
-# W-7: explicit finding lifecycle states, surfaced to the operator so the UI
+# Explicit finding lifecycle states, surfaced to the operator so the UI
 # shows CONFIRMED vs not at a glance instead of asking a reader to interpret a
 # raw confidence number ("unconfirmed != confirmed in the UI"). Derived from the
 # confirmed flag plus the review verdict the suppression gate / cross-identity
@@ -370,7 +370,7 @@ def lifecycle_state(confirmed: bool, review_verdict: str | None = "",
     CONFIRMED: a deterministic leg proved it -- ships at true severity. A
       confirmation whose only proof is an external tool's detection the harness
       did not reproduce (evidence_source "tool_reported") is SUSPECTED, as the
-      report headline, issue export and SARIF already say (batch H, D6).
+      report headline, issue export and SARIF already say (D6).
     SUSPECTED: a plausible, still-open hypothesis (no leg for the class, or a
       not-yet-live-verified leg) -- kept visible, capped, awaiting verification.
     LEAD: a reliable check had its shot and the finding did not hold (likely a
@@ -396,7 +396,7 @@ def _confirmed_and_verdict(finding) -> tuple[bool, str, str]:
             get("evidence_source", "") or "")
 
 
-# EFF-5: LEAD covers findings a check REFUTED and findings no leg TESTED (a live
+# LEAD covers findings a check REFUTED and findings no leg TESTED (a live
 # leg exists for the class but none ran a held negative for this case). They are
 # not the same thing to an analyst, so every count and badge splits LEAD by this
 # reason; the LEAD state value itself is unchanged for API compatibility.
@@ -428,7 +428,7 @@ def finding_lead_reason(finding) -> str:
 
 
 def lifecycle_counts(findings) -> dict:
-    """Lifecycle totals with LEAD split by reason (EFF-5): {"CONFIRMED": n,
+    """Lifecycle totals with LEAD split by reason: {"CONFIRMED": n,
     "SUSPECTED": n, "LEAD": n, "lead_by_reason": {reason: n for LEAD_REASONS}}.
     A finding dict that already carries `lifecycle_state` / `lead_reason` (the
     findings API, where an unresolved proof clears `confirmed`) is counted as it
@@ -482,7 +482,7 @@ def leg_tier(vuln_class: str | None, live_verified_markers: frozenset | None = N
     the default LIVE_VERIFIED_MARKERS seed -- the seam Phase 2 uses to promote a
     leg once it is live-verified.
 
-    R09: a provisional subclass is NOT promoted to "live" merely because a live
+    A provisional subclass is NOT promoted to "live" merely because a live
     class's NAME is a substring of it (dom_xss ⊃ "xss"; "privilege escalation
     race" ⊃ "privilege escalation"). It is promoted only when an explicit override
     lists one of ITS OWN provisional markers -- the deliberate Phase-2 promotion
@@ -560,7 +560,7 @@ def should_quarantine_as_lead(finding) -> bool:
     return leg_tier(vc) == "live"
 
 
-# 2026-09-23 B2-5: the scorecard's dominant FP driver across blind runs is a
+# The scorecard's dominant FP driver across blind runs is a
 # narrow set of generic-class, low-confidence agent GUESSES with no
 # confirming leg -- named offenders (2026-09-22 reviews/2026-09-22/
 # BLIND_SCORECARD_P0-3.md): "Security misconfiguration",
@@ -586,7 +586,7 @@ _GENERIC_CLASS_SOURCE_PHRASES: tuple[str, ...] = (
     "Security misconfiguration",
     "Broken Access Control (Workflow Bypass)",
     "SQL injection",
-    # 2026-09-25 FR-4: info_disclosure joins the generic set now that
+    # info_disclosure joins the generic set now that
     # categories.py's synonym table folds the model's actual info-disclosure
     # spelling variants (information_disclosure, verbose_error_disclosure,
     # excessive_data_exposure, exposure_of_internal_data,
@@ -720,7 +720,7 @@ def is_uncorroborated_catchall_guess(finding, catchall_classes=None) -> bool:
 
 def _controlled_negatives(validation_reports: list | None) -> dict:
     """Case-aware collector (FR-5/F09) of controlled NEGATIVEs: validators that
-    actually ran, returned `not_confirmed` (R08) AND observed their control hold
+    actually ran, returned `not_confirmed` AND observed their control hold
     (EFF-1: `control_outcome == "control_held"`) -- as opposed to a leg that
     never produced a verdict (skipped / error / disabled / absent), or one that
     returned `not_confirmed` with no held control (an empty outcome, a failed
@@ -739,7 +739,7 @@ def _controlled_negatives(validation_reports: list | None) -> dict:
     positive" (SC-3: nor an unknown/empty parameter -- the empty string is no
     longer a wildcard that matches everything).
 
-    SC-3: each entry also carries the `principal_id` the validator ran under,
+    Each entry also carries the `principal_id` the validator ran under,
     so a negative recorded for one principal cannot be used to refute a
     finding discovered under a different, resolved principal."""
     from harness.categories import canonicalize
@@ -783,7 +783,7 @@ def _has_controlled_negative(
     for neg_param, neg_principal in entries:
         if neg_param != parameter_name:
             continue
-        # R3: unknown/anonymous is NOT a wildcard -- a negative only refutes a
+        # unknown/anonymous is NOT a wildcard -- a negative only refutes a
         # finding bound to the same principal (both empty == same "unknown").
         if neg_principal != principal_id:
             continue
@@ -815,7 +815,7 @@ def apply_confirmation_suppression(
       DIFFERENT parameter of the same class does NOT refute this finding.
     - UNVERIFIED (live-verified leg but NO controlled negative for this case
       executed -- the leg was skipped / errored / disabled / not run for this
-      parameter, or no validation reports were supplied): NOT a refutation (R08).
+      parameter, or no validation reports were supplied): NOT a refutation.
       Still capped for safety (severity -> low, confidence <= 0.35 -- the
       precision floor), but labelled honestly: verdict "inconclusive_unverified",
       prefix "[Unverified]", note says it was neither confirmed nor refuted so it
@@ -834,7 +834,7 @@ def apply_confirmation_suppression(
     from harness.categories import canonicalize as _canon
 
     def _emit_revision(finding, tier: str) -> None:
-        # P0-1: FINDING_REVISION -- this gate's severity/confidence/verdict
+        # FINDING_REVISION -- this gate's severity/confidence/verdict
         # demotion is already fully computed on `finding` by this point (the
         # lines above this call); this only RECORDS that decision onto the
         # ledger, it never feeds back into it. No-op when the finding has no
@@ -893,7 +893,7 @@ def apply_confirmation_suppression(
                             "leg that RAN and did not confirm the finding on target -- treated as a "
                             "likely false positive.")
                 else:
-                    # UNVERIFIED: no leg produced a negative -- inconclusive, not refuted (R08).
+                    # UNVERIFIED: no leg produced a negative -- inconclusive, not refuted.
                     finding.review_verdict = "inconclusive_unverified"
                     prefix = "[Unverified]"
                     note = ("Capped by confirmation-suppression gate: this class has a live-verified "

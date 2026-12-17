@@ -40,7 +40,7 @@ class CellStatus(str, Enum):
     NOT_DETECTED = "not_detected"
     SKIPPED = "skipped"
     ERROR = "error"
-    # T05: case-level verdict semantics that mirror evidence.Verdict, so a child
+    # case-level verdict semantics that mirror evidence.Verdict, so a child
     # case records the same honest distinction a ProofRecord does. These are NEW
     # values -- an old persisted "not_detected" is NEVER re-read as a controlled
     # negative (the review's explicit rule); the mapping is one-directional.
@@ -49,7 +49,7 @@ class CellStatus(str, Enum):
     INCONCLUSIVE = "inconclusive"                # no usable verdict (skipped/unsupported)
 
 
-# Batch H: the one map from a validator's status word to a cell status. The
+# The one map from a validator's status word to a cell status. The
 # coverage driver's leg and case paths (coverage_tracker_tables._LEG_STATUS /
 # _CASE_STATUS) read it; execution events (record_execution_events) accept the
 # subset EVENT_CELL_STATUS, which also takes the matrix's own detected /
@@ -140,7 +140,7 @@ class CellResult:
     `validator` names the leg/check ASSOCIATED with this result -- it is
     populated both when a leg actually ran AND when an agent's finding was
     merely attributed to a check's catalog confirmation name with no request
-    ever sent (R07). `executed` is the separate, narrower signal: True only
+    ever sent. `executed` is the separate, narrower signal: True only
     when a deterministic leg actually dispatched a request/comparison for
     this cell (`record_execution_events`, `drive_coverage_legs`,
     `drive_coverage_cases`); False for a purely agent-attributed result
@@ -204,7 +204,7 @@ class CellResult:
 
 
 # ---------------------------------------------------------------------------
-# CaseKey (T05/R26): the concrete input/state coordinate WITHIN a cell
+# CaseKey: the concrete input/state coordinate WITHIN a cell
 # ---------------------------------------------------------------------------
 #
 # A coverage cell (identity × endpoint × check) is too coarse for a parameter
@@ -237,7 +237,7 @@ _NON_INPUT_HEADERS = frozenset({
 
 @dataclass(frozen=True)
 class CaseKey:
-    """One concrete input/state coordinate within a coverage cell (T05/R26)."""
+    """One concrete input/state coordinate within a coverage cell."""
     parameter_location: str = ""      # "" = the whole request (no-parameter case)
     parameter_name: str = ""          # raw name | JSON Pointer | folded header name
     occurrence: int = 0               # occurrence identity for a repeated name
@@ -323,8 +323,7 @@ def derive_input_cases(*, query: str = "", body: str = "", content_type: str = "
                        headers: dict | None = None, object_id=None,
                        include_headers: bool = False,
                        workflow_state_id: str = "") -> list[CaseKey]:
-    """Enumerate the concrete input CaseKeys a captured request actually exposes
-    (T05). Deterministic and purely structural -- it reads the real query/body/
+    """Enumerate the concrete input CaseKeys a captured request actually exposes. Deterministic and purely structural -- it reads the real query/body/
     headers, never invents a parameter that was not present. The caller decides
     which cases apply to which check (parameter-phase checks fan out over these;
     domain/endpoint checks use the single NO_PARAMETER_CASE).
@@ -388,7 +387,7 @@ def derive_input_cases_from_template(template: dict | None,
     from harness.models import body_is_placeholder
     body = template.get("body", "") or ""
     if body_is_placeholder(body):
-        body = ""   # R11-9: the crawler's guess names no input of the endpoint
+        body = ""   # The crawler's guess names no input of the endpoint
     cases = derive_input_cases(
         query=template.get("query", "") or "", body=body,
         content_type=template.get("content_type", "") or "",

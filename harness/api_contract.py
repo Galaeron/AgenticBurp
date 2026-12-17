@@ -1,5 +1,5 @@
 """The harness API contract: the OpenAPI document `create_app()` serves,
-committed as api/openapi.json (refactor item 11).
+committed as api/openapi.json.
 
 The Python server is the single source of the API's shapes. The Burp
 extension's wire classes (burp-extension .../model/AnalysisModels.java) are

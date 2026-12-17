@@ -52,7 +52,7 @@ def load_typed_config() -> LoadedConfig:
 def load_config() -> tuple[dict, set[str]]:
     """Compatibility: `(merged config dict, explicit_keys)`, strictly validated.
 
-    `explicit_keys` (P0-5) is the set of dotted paths config.local.yaml set: the
+    `explicit_keys` is the set of dotted paths config.local.yaml set: the
     provenance resolve_operating_profile consumes, kept apart from `cfg` so it does
     not change config_fingerprint(). Raises ConfigError on any config problem."""
     loaded = load_typed_config()
