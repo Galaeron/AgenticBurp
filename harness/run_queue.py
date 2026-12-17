@@ -61,6 +61,17 @@ _WAIT_STEP = 5.0       # a wait for `not_before` checks cancellation this often
 
 
 # ------------------------------------------------------------------ the queue
+
+def _settings(config):
+    """Typed settings for `config`: a dict is merged over config.yaml's values and
+    parsed strictly (a misspelt or wrong-typed key raises ConfigError)."""
+    from harness import config_model
+    return config_model.settings_from(config)
+
+
+def _engagement(config):
+    return _settings(config).engagement
+
 @dataclass
 class QueueItem:
     phase: str
@@ -116,9 +127,10 @@ class RunQueue:
         self.outcomes: dict[str, dict] = {}   # identity -> {"reason", "attempt", ...}
 
     @classmethod
-    def from_config(cls, config: dict | None, deadline: float | None, **kwargs) -> "RunQueue":
-        raw = ((config or {}).get("engagement", {}) or {}).get("phase_slices") or {}
-        return cls(deadline, phase_shares=raw if isinstance(raw, dict) else {}, **kwargs)
+    def from_config(cls, config, deadline: float | None, **kwargs) -> "RunQueue":
+        """A queue with engagement.phase_slices as its phase shares. `config` is
+        typed settings, a LoadedConfig or a config dict (parsed strictly)."""
+        return cls(deadline, phase_shares=dict(_engagement(config).phase_slices), **kwargs)
 
     # -- items
     def push(self, item: QueueItem) -> QueueItem:
@@ -429,17 +441,17 @@ class RetryRoundsConfig:
     max_idle_rounds: int = 3
 
     @classmethod
-    def from_config(cls, config: dict | None) -> "RetryRoundsConfig":
-        raw = ((config or {}).get("engagement", {}) or {}).get("retry_rounds") or {}
-        if not isinstance(raw, dict):
-            return cls()
-        return cls(enabled=bool(raw.get("enabled", False)),
-                   growth=max(1.0, float(raw.get("growth", 2.0))),
-                   max_rounds=max(0, int(raw.get("max_rounds", 0))),
-                   reserve_seconds=max(0.0, float(raw.get("reserve_seconds", 300.0))),
-                   max_step_budget=max(1, int(raw.get("max_step_budget", 1024))),
-                   breaker_wait_seconds=max(0.0, float(raw.get("breaker_wait_seconds", 120.0))),
-                   max_idle_rounds=max(0, int(raw.get("max_idle_rounds", 3))))
+    def from_config(cls, config) -> "RetryRoundsConfig":
+        """engagement.retry_rounds from typed settings, a LoadedConfig or a
+        config dict (parsed strictly)."""
+        raw = _engagement(config).retry_rounds
+        return cls(enabled=raw.enabled,
+                   growth=max(1.0, float(raw.growth)),
+                   max_rounds=max(0, raw.max_rounds),
+                   reserve_seconds=max(0.0, float(raw.reserve_seconds)),
+                   max_step_budget=max(1, raw.max_step_budget),
+                   breaker_wait_seconds=max(0.0, float(raw.breaker_wait_seconds)),
+                   max_idle_rounds=max(0, raw.max_idle_rounds))
 
 
 def is_settled(outcome: dict) -> bool:
@@ -598,15 +610,11 @@ class FinalPassConfig:
     reserve_seconds: float = 60.0
 
     @classmethod
-    def from_config(cls, config: dict | None) -> "FinalPassConfig":
-        raw = ((config or {}).get("engagement", {}) or {}).get("final_pass") or {}
-        if not isinstance(raw, dict):
-            return cls()
-        try:
-            reserve = max(0.0, float(raw.get("reserve_seconds", 60.0)))
-        except (TypeError, ValueError):
-            reserve = 60.0
-        return cls(enabled=bool(raw.get("enabled", False)), reserve_seconds=reserve)
+    def from_config(cls, config) -> "FinalPassConfig":
+        """engagement.final_pass from typed settings, a LoadedConfig or a config
+        dict (parsed strictly)."""
+        raw = _engagement(config).final_pass
+        return cls(enabled=raw.enabled, reserve_seconds=max(0.0, float(raw.reserve_seconds)))
 
 
 class FinalPass:
@@ -652,14 +660,15 @@ class FinalPass:
 
 
 # ------------------------------------------------------------------ drivers
-def finish_jobs(config: dict | None, deadline: float | None, worklist_kwargs: dict,
+def finish_jobs(config, deadline: float | None, worklist_kwargs: dict,
                 review_kwargs: dict) -> tuple:
     """The finish stage's queue jobs, set up when the run starts. With retry rounds or
     the final pass on and a deadline, one RetryLedger records what every worklist
     sweep (and, for the retry rounds, every capture review) settles; the final pass
     shares the retry rounds' ledger. Returns (retry_cfg, retry_ledger, retry_report,
     final_cfg, final_ledger, final_report, worklist_kwargs)."""
-    retry_cfg = RetryRoundsConfig.from_config(config)
+    settings = _settings(config)
+    retry_cfg = RetryRoundsConfig.from_config(settings)
     retry_ledger = None
     retry_report: dict = {"enabled": False}
     if retry_cfg.enabled and deadline is None:
@@ -668,7 +677,7 @@ def finish_jobs(config: dict | None, deadline: float | None, worklist_kwargs: di
         retry_ledger = RetryLedger()
         worklist_kwargs = retry_ledger.wire(worklist_kwargs)
         review_kwargs["model_failed"] = retry_ledger.review_failed
-    final_cfg = FinalPassConfig.from_config(config)
+    final_cfg = FinalPassConfig.from_config(settings)
     final_ledger = retry_ledger
     final_report: dict = {"enabled": False}
     if final_cfg.enabled and deadline is None:
@@ -762,18 +771,16 @@ NOTHING_LEFT = "nothing left to review"
 MODEL_BUSY = "model busy"
 REVIEW_PHASE = "capture review phase"
 
-def review_overlap_enabled(config: dict | None) -> bool:
-    return bool(((config or {}).get("engagement") or {}).get("review_overlap", True))
+def review_overlap_enabled(config) -> bool:
+    """engagement.review_overlap (typed settings, a LoadedConfig or a dict)."""
+    return _engagement(config).review_overlap
 
 
-def review_idle_seconds(config: dict | None) -> float:
+def review_idle_seconds(config) -> float:
     """engagement.review_on_idle_seconds: how long the model must sit idle before the
-    capture review starts beside the request-bound phases before it; 0 (default) off."""
-    raw = ((config or {}).get("engagement") or {}).get("review_on_idle_seconds", 0)
-    try:
-        value = float(raw or 0)
-    except (TypeError, ValueError):
-        return 0.0
+    capture review starts beside the request-bound phases before it; 0 (default) off.
+    A non-number raises ConfigError when the config is built."""
+    value = float(_engagement(config).review_on_idle_seconds)
     return value if value > 0 else 0.0
 
 

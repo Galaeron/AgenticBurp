@@ -197,7 +197,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
             transient_retries=ollama_cfg.transient_retries,  # bounded; 0 => off
             think=ollama_cfg.think,  # AR-10 P2 opt-in; unset => think off
             # ollama.api / max_output_tokens / reasoning_effort; unset => Ollama, unchanged
-            **backend_options(config["ollama"]),
+            **backend_options(ollama_cfg),
         )
         
         # Configuration
@@ -309,7 +309,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         self._inference_owner_id = uuid.uuid4().hex
         
         # Initialize agent manager (uses plugin system for discovery)
-        self.agent_manager = AgentManager(config, self.ollama)
+        self.agent_manager = AgentManager(self.settings, self.ollama)
         
         # Initialize the coordinator's LLM provider (P1.1). Every
         # specialist agent above stays on local Ollama (agent_manager was
@@ -323,7 +323,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         # never a silent fallback to Ollama).
         from harness import llm_provider
         coordinator_provider = llm_provider.build_provider(
-            config["coordinator"], ollama_client=self.ollama)
+            self.settings.coordinator, ollama_client=self.ollama)
 
         # Initialize coordinator
         self.coordinator = Coordinator(coordinator_provider, self.settings.coordinator)
@@ -335,6 +335,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
             store,
             config,
             ollama_client=self.ollama,
+            settings=self.settings,
         )
         
         # Initialize fast-path selector
@@ -447,8 +448,8 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         # coordinator.cloud_reasoning (read by the agent), same as the other
         # cloud flags. New top-level config block; default-off is guarded by
         # SafeDefaultGuardTests and forced off under the passive-only profile.
-        self.business_context_enabled = bool(
-            self.settings.business_context.enabled)
+        from harness import business_context_agent
+        self.business_context_enabled = business_context_agent.enabled(self.settings)
 
         log.info(f"Orchestrator initialized with {len(self.agent_manager.get_enabled_agents())} agents")
 

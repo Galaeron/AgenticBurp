@@ -592,7 +592,9 @@ class PassiveAnalyzeSnapshotTests(unittest.IsolatedAsyncioTestCase):
             calls = len(provider.prompts)
             await self.orch.analyze(exchange, run_context=ctx, engagement_id="eng-A")
             self.assertEqual(len(provider.prompts), calls)
-            self.orch.config["synthetic_provider_identity"] = "provider-B"
+            # A declared key (the strict config refuses an unknown one) whose
+            # change moves the config fingerprint the cache is keyed on.
+            self.orch.config["coordinator"]["seed"] = 7
             await self.orch.analyze(exchange, run_context=ctx, engagement_id="eng-A")
             self.assertGreater(len(provider.prompts), calls)
             calls = len(provider.prompts)

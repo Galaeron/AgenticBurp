@@ -375,7 +375,7 @@ class ConfigDefaultTests(unittest.TestCase):
         from harness.orchestrator import Orchestrator
         init_src = inspect.getsource(Orchestrator.__init__)
         self.assertIn("self.business_context_enabled", init_src)
-        self.assertIn("self.settings.business_context.enabled", init_src)
+        self.assertIn("business_context_agent.enabled(self.settings)", init_src)
 
 
 if __name__ == "__main__":

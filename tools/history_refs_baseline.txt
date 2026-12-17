@@ -4,7 +4,7 @@
 harness/__init__.py 1
 harness/access_matrix.py 1
 harness/agent_families.py 3
-harness/agent_manager.py 5
+harness/agent_manager.py 4
 harness/agents/base_agent.py 1
 harness/agents/graphql_agent.py 1
 harness/analysis_pipeline.py 3

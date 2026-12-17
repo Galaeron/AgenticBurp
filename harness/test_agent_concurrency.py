@@ -93,16 +93,17 @@ class TestAgentConcurrencyLimit(unittest.TestCase):
         self.assertEqual(len(results), 6)
         self.assertEqual({r.agent for r in results}, set(agent_names))
 
-    def test_zero_or_unset_limit_means_unbounded(self):
-        """concurrency.max_parallel_agents: 0, or omitting the section
-        entirely, must preserve the old fully-concurrent behavior --
-        this is an opt-in throttle, not a forced default that could
-        surprise someone with real GPU headroom to spare."""
+    def test_unset_limit_is_config_yaml(self):
+        """An omitted concurrency.max_parallel_agents takes config.yaml's value
+        (the one place defaults live), not an inline unbounded default."""
+        from harness import config_model
+        shipped = config_model.shipped_config()["concurrency"]["max_parallel_agents"]
         manager = make_manager(max_parallel_agents=None)
-        self.assertIsNone(manager._agent_semaphore)
+        self.assertEqual(manager._max_parallel, shipped)
 
-        manager_zero = make_manager(max_parallel_agents=0)
-        self.assertIsNone(manager_zero._agent_semaphore)
+        # 0 is refused when the config is built (config_schema: must be >= 1).
+        with self.assertRaises(config_model.ConfigError):
+            make_manager(max_parallel_agents=0)
 
     def test_positive_limit_creates_a_real_semaphore(self):
         manager = make_manager(max_parallel_agents=3)

@@ -98,6 +98,14 @@ _SHIPPED_TYPES: dict[str, Any] = {
     "engagement.investigation_seconds": _Number,
     "engagement.coverage_drive_seconds": _Number,
     "engagement.review_on_idle_seconds": _Number,
+    # Shipped as 0 but read as a number of days (a fraction is valid).
+    "store.evidence_retention_days": _Number,
+    "store.engagement_retention_days": _Number,
+    # Shipped as integers but read as numbers (a fraction is valid).
+    "engagement.retry_rounds.growth": _Number,
+    "engagement.retry_rounds.reserve_seconds": _Number,
+    "engagement.retry_rounds.breaker_wait_seconds": _Number,
+    "engagement.final_pass.reserve_seconds": _Number,
     # null = no ceiling (RunContext); a consumer then falls back to analyze.max_requests.
     "runs.max_requests": Optional[StrictInt],
     "validators.write_integrity.restore_routes": list[StrictStr],
@@ -140,6 +148,12 @@ _OPTIONAL_KEYS: dict[str, Any] = {
     # unset = 2 * the step budget + 10).
     "iterative_agent.max_requests": StrictInt,
     "validators.business_flow.coupons": _Mapping,
+    # The out-of-band callback listener (collaborator.Settings.load; an
+    # AGENTICVIBE_OOB_<KEY> environment variable overrides each).
+    "collaborator.bind_host": StrictStr,
+    "collaborator.advertise_host": StrictStr,
+    "collaborator.port": StrictInt,
+    "collaborator.approved_origin": StrictStr,
 }
 
 # Keys config.yaml does not ship but consumers read with a fixed default:
@@ -152,6 +166,15 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     "engagement.coverage_drive_cases": (StrictBool, False),
     "engagement.coverage_case_budget": (StrictInt, 8),
     "coordinator.max_body_chars": (StrictInt, 6000),
+    # A remote provider's endpoint (llm_provider.build_provider; "" = the SDK default).
+    "coordinator.base_url": (StrictStr, ""),
+    # TargetRequestPolicy: send only to captured routes / never to these prefixes.
+    "transport.captured_only": (StrictBool, False),
+    "transport.excluded_path_prefixes": (list[StrictStr], []),
+    # Pin each connection to the address checked at admission (run_context_destination).
+    "security.pin_connect_address": (StrictBool, True),
+    # Ownership the harness observes for a second principal (self_ownership.enabled).
+    "authz.self_observed_ownership": (StrictBool, False),
     # Sections config.yaml does not ship: consumers read them with
     # these defaults, but the strict parse refused the section, so an operator
     # could not turn them on at all.
@@ -445,6 +468,31 @@ def typed_section(name: str, values: dict | None = None) -> Settings:
     values for the section with `values` merged over them, parsed strictly. For a
     component built from one section (Coordinator) in a test or a tool."""
     return getattr(build_config({name: values or {}}).typed, name)
+
+
+def settings_from(config: Any) -> Settings:
+    """The typed settings for `config`, whichever form a caller holds: typed
+    settings are returned as is, a LoadedConfig gives its `typed`, and a dict
+    (or None) goes through build_config -- merged over config.yaml's values and
+    parsed strictly, so a misspelt or wrong-typed key raises ConfigError. The
+    entry of a module that reads the config and is called with any of these."""
+    if isinstance(config, LoadedConfig):
+        return config.typed
+    if config is None or isinstance(config, dict):
+        return build_config(config).typed
+    if isinstance(config, BaseModel):
+        return config
+    raise ConfigError([f"the config must be a mapping, got {type(config).__name__}"])
+
+
+def section_from(name: str, value: Any) -> Settings:
+    """The typed `name` section for `value`: a typed section is returned as is;
+    a dict (or None) is typed_section(name, value), parsed strictly."""
+    if value is None or isinstance(value, dict):
+        return typed_section(name, value)
+    if isinstance(value, BaseModel):
+        return value
+    raise ConfigError([f"{name} must be a mapping, got {type(value).__name__}"])
 
 
 def attach_settings(host: Any, config: dict | None = None) -> Any:

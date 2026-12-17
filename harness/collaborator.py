@@ -60,18 +60,27 @@ class Settings:
 
     @classmethod
     def load(cls, config=None, environ=None):
-        """One construction contract; explicit environment overrides local config."""
+        """One construction contract; explicit environment overrides local config.
+        `config` is typed settings, a LoadedConfig or a config dict; its
+        `collaborator` section is parsed strictly (an unknown key or a wrong
+        type raises ConfigError)."""
+        from harness import config_model
         env = os.environ if environ is None else environ
-        cfg = (config or {}).get("collaborator", {})
-        if not isinstance(cfg, dict):
-            raise ValueError("collaborator must be a mapping")
+        # Only the collaborator section is parsed from a dict: the listener
+        # does not depend on (and must not refuse over) the rest of the config.
+        if config is None or isinstance(config, dict):
+            raw = (config or {}).get("collaborator")
+        else:
+            raw = config_model.settings_from(config).collaborator
+        section = config_model.section_from("collaborator", raw)
         values = {}
         for name in ("bind_host", "advertise_host", "port", "approved_origin"):
             key = "AGENTICVIBE_OOB_" + name.upper()
+            configured = getattr(section, name)
             if key in env:
                 values[name] = env[key]
-            elif name in cfg:
-                values[name] = cfg[name]
+            elif configured is not None:
+                values[name] = configured
         if "advertise_host" not in values:
             values["advertise_host"] = values.get("bind_host", "127.0.0.1")
         port = values.get("port", 0)

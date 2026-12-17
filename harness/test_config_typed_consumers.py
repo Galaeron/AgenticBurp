@@ -13,7 +13,7 @@ import copy
 import unittest
 
 from harness import config_model
-from harness.config_model import ConfigError, build_config
+from harness.config_model import ConfigError, build_config, typed_section
 
 
 class BuildConfigTests(unittest.TestCase):
@@ -153,6 +153,148 @@ class ServerSettingsTests(unittest.TestCase):
         self.assertTrue(bool({"enable_wipe_endpoint": "false"}.get("enable_wipe_endpoint", False)))
         with self.assertRaises(ConfigError):
             self._srv({"server": {"enable_wipe_endpoint": "false"}})
+
+
+class ModelConsumerTests(unittest.TestCase):
+    """The model-side consumers (agents, prompt budget, provider, backend,
+    egress, business context, callback listener) parse a dict strictly."""
+
+    def test_prompt_budget_misspelt_key_fails(self):
+        from harness import prompt_budget
+        cfg = {"prompt_budget": {"unknown_context_token": 512}}
+        # Negative control: the dict read ignored the typo and used 4096.
+        self.assertIsNone(cfg["prompt_budget"].get("unknown_context_tokens"))
+        with self.assertRaises(ConfigError):
+            prompt_budget.for_run(cfg)
+        self.assertEqual(prompt_budget.for_run(
+            {"prompt_budget": {"unknown_context_tokens": 512}}).fallback_tokens, 512)
+
+    def test_agent_manager_wrong_typed_concurrency_fails(self):
+        from unittest.mock import MagicMock
+
+        from harness.agent_manager import AgentManager
+        with self.assertRaises(ConfigError):
+            AgentManager({"concurrency": {"max_parallel_agents": "2"}}, MagicMock())
+        with self.assertRaises(ConfigError):
+            AgentManager({"agents": {"sqli": {"enabeld": False}}}, MagicMock())
+        manager = AgentManager(build_config({"agents": {"sqli": {"enabled": False}}}), MagicMock())
+        self.assertNotIn("sqli", manager.agents)
+        with self.assertRaises(ConfigError):
+            manager.register_agent("extra", MagicMock(), {"temprature": 0.5})
+
+    def test_provider_misspelt_key_fails_instead_of_falling_back_to_ollama(self):
+        from harness import llm_provider
+        role = {"provdier": "openai"}
+        # Negative control: the dict read missed the typo and built Ollama.
+        self.assertEqual(role.get("provider", "ollama"), "ollama")
+        with self.assertRaises(ConfigError):
+            llm_provider.build_provider(role, ollama_client=object())
+        typed = typed_section("coordinator", {"provider": "openai", "base_url": "http://x"})
+        self.assertEqual(llm_provider.provider_diagnostics(typed)["provider"], "openai")
+
+    def test_backend_options_misspelt_key_fails(self):
+        from harness.ollama_client import backend_options
+        with self.assertRaises(ConfigError):
+            backend_options({"max_output_token": 64})
+        options = backend_options(typed_section("ollama", {"max_output_tokens": 64}))
+        self.assertEqual(options["max_output_tokens"], 64)
+        self.assertEqual(options["rate_limit"],
+                         config_model.shipped_config()["ollama"]["rate_limit"])
+
+    def test_business_context_quoted_false_fails(self):
+        from harness import business_context_agent
+        cfg = {"business_context": {"enabled": "false"}}
+        # Negative control: bool("false") is True -- the dict read turned it on.
+        self.assertTrue(bool(cfg["business_context"]["enabled"]))
+        with self.assertRaises(ConfigError):
+            business_context_agent.enabled(cfg)
+        self.assertFalse(business_context_agent.enabled(build_config().typed))
+
+    def test_collaborator_section_is_settable_and_strict(self):
+        from harness.collaborator import Settings
+        loaded = Settings.load({"collaborator": {"port": 8999}}, environ={})
+        self.assertEqual((loaded.port, loaded.bind_host), (8999, "127.0.0.1"))
+        with self.assertRaises(ConfigError):
+            Settings.load({"collaborator": {"prot": 8999}}, environ={})
+        # The environment still overrides the config.
+        self.assertEqual(Settings.load({"collaborator": {"port": 8999}},
+                                       environ={"AGENTICVIBE_OOB_PORT": "9001"}).port, 9001)
+
+    def test_max_precondition_legs_takes_a_word_or_a_number(self):
+        from harness import worklist_investigator
+        resolve = worklist_investigator.resolve_precondition_legs
+        for value, expected in (("auto", 24), ("unlimited", None), (3, 3), (0, 0)):
+            with self.subTest(value=value):
+                typed = build_config({"engagement": {"max_precondition_legs": value}}).typed
+                self.assertEqual(resolve(typed.engagement.max_precondition_legs,
+                                         time_boxed=False), expected)
+        for bad in (True, 2.5, ["auto"]):
+            with self.subTest(bad=bad), self.assertRaises(ConfigError):
+                build_config({"engagement": {"max_precondition_legs": bad}})
+
+
+class RunAndReportConsumerTests(unittest.TestCase):
+    """Run-queue, re-crawl, transport-policy, report and retention consumers
+    parse a dict strictly; each case's dict read used to default silently."""
+
+    def test_run_queue_reads_fail_on_typos_and_wrong_types(self):
+        from harness import run_queue
+        from harness.route_feed import RecrawlConfig
+        cases = [
+            lambda: run_queue.RetryRoundsConfig.from_config(
+                {"engagement": {"retry_rounds": {"enabeld": True}}}),
+            lambda: run_queue.FinalPassConfig.from_config(
+                {"engagement": {"final_pass": {"enabled": "true"}}}),
+            lambda: run_queue.RunQueue.from_config(
+                {"engagement": {"phase_slices": {"endpoint": "0.5"}}}, None),
+            lambda: run_queue.review_idle_seconds(
+                {"engagement": {"review_on_idle_seconds": "30"}}),
+            lambda: run_queue.review_overlap_enabled({"engagement": {"review_overlap": "no"}}),
+            lambda: RecrawlConfig.from_config({"engagement": {"recrawl": {"max_round": 5}}}),
+        ]
+        # Negative control: the retry-rounds dict read missed the typo (off).
+        self.assertFalse({"enabeld": True}.get("enabled", False))
+        for i, case in enumerate(cases):
+            with self.subTest(case=i), self.assertRaises(ConfigError):
+                case()
+        typed = build_config({"engagement": {"recrawl": {"enabled": True, "max_rounds": 5},
+                                             "review_on_idle_seconds": 2.5}}).typed
+        self.assertEqual(RecrawlConfig.from_config(typed).max_rounds, 5)
+        self.assertEqual(run_queue.review_idle_seconds(typed), 2.5)
+
+    def test_transport_policies_are_settable_and_strict(self):
+        from harness.target_request_policy import TargetRequestPolicy
+        from harness.tls_policy import TLSPolicy
+        policy = TargetRequestPolicy.from_config(
+            {"transport": {"captured_only": True, "excluded_path_prefixes": ["/admin/"]}})
+        self.assertEqual((policy.captured_only, policy.excluded_path_prefixes), (True, ("/admin",)))
+        with self.assertRaises(ConfigError):
+            TargetRequestPolicy.from_config({"transport": {"captured_onyl": True}})
+        with self.assertRaises(ConfigError):
+            TLSPolicy.from_config({"transport": {"tls": {"verify": False}}})
+        # Read by the run context and ownership, refused by the strict parse
+        # before they were declared: now settable, with the readers' defaults.
+        from harness import self_ownership
+        typed = build_config().typed
+        self.assertEqual((typed.security.pin_connect_address,
+                          typed.authz.self_observed_ownership), (True, False))
+        self.assertTrue(self_ownership.enabled(
+            build_config({"authz": {"self_observed_ownership": True}}).typed))
+
+    def test_report_and_retention_reads_fail_on_typos(self):
+        from harness import access_matrix, app_map, store_maintenance, writeups
+        cases = [
+            lambda: access_matrix.report_section("h", config={"access_matrix": {"report_sections": True}}),
+            lambda: app_map.report_section("h", config={"app_map": {"report_section": "true"}}),
+            lambda: writeups.settings({"writeups": {"model_phrase": True}}),
+            lambda: store_maintenance.engagement_retention_days({"store": {"engagement_retention_days": "1"}}),
+        ]
+        for i, case in enumerate(cases):
+            with self.subTest(case=i), self.assertRaises(ConfigError):
+                case()
+        self.assertEqual(store_maintenance.engagement_retention_days(
+            {"store": {"engagement_retention_days": 1.5}}), 1.5)
+        self.assertEqual(app_map.report_section("h", config=build_config().typed), "")
 
 
 if __name__ == "__main__":

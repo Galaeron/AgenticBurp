@@ -7,6 +7,7 @@ allow_cloud_models: true) reaches the model / the analysis, and a local model
 is never refused.
 """
 import asyncio
+import contextlib
 import copy
 import shutil
 import tempfile
@@ -17,6 +18,7 @@ from unittest.mock import AsyncMock, patch
 import yaml
 
 from harness import model_egress
+from harness.config_model import refresh_settings
 from harness.models import HttpExchange
 from harness.ollama_client import OllamaClient, OllamaCloudModelRefusedError, backend_options
 from harness.run_manifest import RunManifest
@@ -96,13 +98,17 @@ class DefaultConfigTests(unittest.TestCase):
         self.assertEqual(state["cloud_slots"], [{"slot": "agent_defaults.model", "model": CLOUD}])
 
     def test_a_quoted_opt_in_is_invalid_not_true(self):
+        from harness.config_model import ConfigError
         cfg = _with(_default_config(), allow="true", agent_defaults={"model": CLOUD})
-        with self.assertRaises(ValueError):
+        # Negative control: a dict read takes the quoted "true" as an opt-in.
+        self.assertTrue(bool(cfg["ollama"]["allow_cloud_models"]))
+        # The typed config refuses it everywhere it is read, the egress record too.
+        with self.assertRaises(ConfigError):
             model_egress.refuse_cloud_models(cfg)
-        with self.assertRaises(ValueError):
+        with self.assertRaises(ConfigError):
             OllamaClient(base_url="http://fake-ollama:11434", **backend_options(cfg["ollama"]))
-        state = model_egress.egress_state(cfg)
-        self.assertEqual((state["refused"], state.get("allow_cloud_models_invalid")), (True, True))
+        with self.assertRaises(ConfigError):
+            model_egress.egress_state(cfg)
 
 
 class ClientGuardTests(_FreshBreaker, unittest.IsolatedAsyncioTestCase):
@@ -240,8 +246,17 @@ class ServerRefusalTests(_FreshBreaker, unittest.TestCase):
         self.assertFalse(srv.orchestrator.config["ollama"].get("allow_cloud_models"),
                          "the shipped default refuses cloud models")
 
+    @contextlib.contextmanager
     def _cloud_slot(self):
-        return patch.dict(self.server.orchestrator.config["agent_defaults"], {"model": CLOUD})
+        # The run-start checks read the orchestrator's typed settings: re-parse
+        # them after changing the dict, and again after restoring it.
+        orch = self.server.orchestrator
+        try:
+            with patch.dict(orch.config["agent_defaults"], {"model": CLOUD}):
+                refresh_settings(orch)
+                yield
+        finally:
+            refresh_settings(orch)
 
     def _arm_active(self):
         # /engagement/{host}/investigate sends target traffic, so ARC-1 admission

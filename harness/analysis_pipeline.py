@@ -42,6 +42,7 @@ class AnalysisPipeline:
         store: any,
         config: dict,
         ollama_client: any = None,
+        settings: any = None,
     ):
         """
         Initialize the analysis pipeline.
@@ -50,25 +51,30 @@ class AnalysisPipeline:
             agent_manager: Agent manager for dispatching agents
             effort_budget: Effort budget tracker
             store: Data store for persistence
-            config: Configuration dictionary
+            config: Configuration dictionary (the validator registry reads it)
             ollama_client: The orchestrator's shared OllamaClient, kept for
                 callers that pass it. Since batch I2 removed the critique
                 pass, nothing in this pipeline makes its own model call.
+            settings: The typed config; None parses `config` strictly
+                (config_model.settings_from: a misspelt or wrong-typed key
+                raises ConfigError).
         """
         self.agent_manager = agent_manager
         self.effort_budget = effort_budget
         self.store = store
         self.config = config
+        from harness import config_model
+        self.settings = settings if settings is not None else config_model.settings_from(config)
         self.ollama_client = ollama_client
         
         # Initialize external clients
-        self._init_clients(config)
+        self._init_clients()
         
         # Initialize validator registry
         from harness.validators import ValidatorRegistry
         self.validator_registry = ValidatorRegistry(config)
     
-    def _init_clients(self, config: dict) -> None:
+    def _init_clients(self) -> None:
         """Initialize external service clients."""
         if self.ollama_client is None:
             # Fallback for callers (tests, standalone use) that don't
@@ -82,15 +88,16 @@ class AnalysisPipeline:
                 "shared with any other client."
             )
             from harness.ollama_client import OllamaClient, backend_options
+            ollama_cfg = self.settings.ollama
             self.ollama_client = OllamaClient(
-                base_url=config["ollama"]["base_url"],
-                timeout_seconds=config["ollama"].get("timeout_seconds", 120),
-                num_ctx=config["ollama"].get("num_ctx"),  # opt-in; None => unchanged
-                seed=config["ollama"].get("seed"),  # run-level reproducibility seed; None => omit
-                transient_retries=config["ollama"].get("transient_retries", 2),  # bounded; 0 => off
-                think=config["ollama"].get("think"),  # AR-10 P2 opt-in; unset => think off
+                base_url=ollama_cfg.base_url,
+                timeout_seconds=ollama_cfg.timeout_seconds,
+                num_ctx=ollama_cfg.num_ctx,  # opt-in; None => unchanged
+                seed=ollama_cfg.seed,  # run-level reproducibility seed; None => omit
+                transient_retries=ollama_cfg.transient_retries,  # bounded; 0 => off
+                think=ollama_cfg.think,  # AR-10 P2 opt-in; unset => think off
                 # ollama.api / max_output_tokens / reasoning_effort; unset => Ollama, unchanged
-                **backend_options(config["ollama"]),
+                **backend_options(ollama_cfg),
             )
 
         # Known-vulnerability resolution (GitHub Advisories + KEV) and the

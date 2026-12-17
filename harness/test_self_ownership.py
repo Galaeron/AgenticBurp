@@ -107,7 +107,10 @@ class SelfOwnershipStoreTests(_RunCase, unittest.TestCase):
 
     def test_config_key_absent_is_off(self):
         self.assertFalse(enabled({}))
-        self.assertFalse(enabled({"authz": {"self_observed_ownership": "yes"}}))
+        # A quoted value used to read as off silently; the typed config refuses it.
+        from harness.config_model import ConfigError
+        with self.assertRaises(ConfigError):
+            enabled({"authz": {"self_observed_ownership": "yes"}})
         self.assertTrue(enabled({"authz": {"self_observed_ownership": True}}))
 
 

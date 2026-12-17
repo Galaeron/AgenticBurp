@@ -66,8 +66,10 @@ class ConfigTests(unittest.TestCase):
         self.assertTrue(cfg.enabled)
         self.assertEqual((cfg.growth, cfg.max_rounds, cfg.reserve_seconds), (1.0, 0, 60.0))
         self.assertEqual((cfg.max_step_budget, cfg.max_idle_rounds), (256, 0))
-        self.assertEqual(RetryRoundsConfig.from_config({"engagement": {"retry_rounds": "on"}}),
-                         RetryRoundsConfig())
+        # A wrong-typed section used to fall back to the defaults silently.
+        from harness.config_model import ConfigError
+        with self.assertRaises(ConfigError):
+            RetryRoundsConfig.from_config({"engagement": {"retry_rounds": "on"}})
 
 
 class BudgetTests(unittest.TestCase):

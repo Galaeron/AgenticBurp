@@ -519,7 +519,14 @@ class SelfOwnership:
         return AuthzDecision.UNKNOWN, provenance
 
 
-def enabled(config: dict | None) -> bool:
-    """`authz.self_observed_ownership` (absent = off, the shipped default)."""
-    authz = (config or {}).get("authz", {})
-    return isinstance(authz, dict) and authz.get("self_observed_ownership", False) is True
+def enabled(config) -> bool:
+    """`authz.self_observed_ownership` (off by default). `config` is typed
+    settings, a LoadedConfig or a config dict. From a dict only the authz
+    section is parsed (strictly: a misspelt or wrong-typed key raises
+    ConfigError) -- a run's config snapshot carries derived keys besides the
+    operator's config."""
+    from harness import config_model
+    if config is None or isinstance(config, dict):
+        return config_model.section_from(
+            "authz", (config or {}).get("authz")).self_observed_ownership
+    return config_model.settings_from(config).authz.self_observed_ownership

@@ -55,12 +55,13 @@ class ConfigTests(unittest.TestCase):
         self.assertFalse((cfg.get("engagement") or {}).get("coverage_drive_rollover", False))
         self.assertIn("engagement.final_pass.enabled", config_schema._PASSIVE_FORCE_OFF_KNOBS)
 
-    def test_bad_values_fall_back_to_the_defaults(self):
-        self.assertEqual(FinalPassConfig.from_config({"engagement": {"final_pass": "yes"}}),
-                         FinalPassConfig())
-        cfg = FinalPassConfig.from_config(
-            {"engagement": {"final_pass": {"enabled": True, "reserve_seconds": "x"}}})
-        self.assertEqual((cfg.enabled, cfg.reserve_seconds), (True, 60.0))
+    def test_bad_values_are_config_errors_and_negatives_clamp(self):
+        # A wrong-typed section or value used to fall back to the defaults
+        # silently; the typed config refuses it.
+        from harness.config_model import ConfigError
+        for bad in ("yes", {"enabled": True, "reserve_seconds": "x"}):
+            with self.subTest(bad=bad), self.assertRaises(ConfigError):
+                FinalPassConfig.from_config({"engagement": {"final_pass": bad}})
         cfg = FinalPassConfig.from_config(
             {"engagement": {"final_pass": {"enabled": True, "reserve_seconds": -5}}})
         self.assertEqual(cfg.reserve_seconds, 0.0)
