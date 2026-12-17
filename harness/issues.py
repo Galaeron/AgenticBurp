@@ -1,6 +1,6 @@
-"""issues.py -- stable issue identity + reproducible export (Astra T06).
+"""issues.py -- stable issue identity + reproducible export.
 
-The harness already has two identities from T01/T05: a *case* id (one concrete
+The harness has two finer identities: a *case* id (one concrete
 test scenario -- principal + request template + check + input/state) and a
 *proof* id (one attempt at that scenario). What it lacks is the third: a stable
 *issue* id for the underlying bug that several findings/cases share, so that:
@@ -94,7 +94,7 @@ def _is_dependency_class(vulnerability_class: str) -> bool:
 _HOST_WIDE_CLASSES = frozenset({"insecure_transport", "missing_headers"})
 _HEADER_POLICY_CLASSES = frozenset({"csp", "cors"}) | _HOST_WIDE_CLASSES
 
-# Batch 08 / AR-08b: confirmation mechanisms whose proven flaw is a host trust policy,
+# Confirmation mechanisms whose proven flaw is a host trust policy,
 # not a route (a token verifier accepting forgeries). One policy fingerprint on several
 # routes is one issue listing every route. The per-mechanism decisions and reasons are
 # in .test-work/ar08b-issue-identity-20261102/BATCH.md; assessment_health reads this set.
@@ -496,7 +496,7 @@ def verdict_rank(m: dict) -> tuple:
 
 def _host_of(url: str) -> str:
     """The application/target namespace of a URL (scheme+host+port). Without it,
-    same-path findings on different targets collide (review R04)."""
+    same-path findings on different targets collide."""
     if not url:
         return ""
     try:
@@ -513,13 +513,13 @@ def issue_key(finding: dict, *, recorded_policy: bool = True) -> tuple:
     endpoint family (object ids collapsed), method, canonical class, affected
     input, and authorization boundary. When the affected input is UNKNOWN, a
     per-finding disambiguator (finding_id/fingerprint) is added so two distinct
-    unattributed findings do NOT collapse into one issue (review R04); attributed
+    unattributed findings do NOT collapse into one issue; attributed
     inputs and repeated object ids that share a known input still group. Finding
-    dedup (2026-11-03): the disambiguator is dropped when the class is canonical
+    dedup: the disambiguator is dropped when the class is canonical
     (`issue_class`), except for an input-bearing class on a row stored before its
     input was recorded, which keeps its stored fingerprint.
 
-    RB-3 exception: a dependency/banner-class finding (see
+    Dependency/banner exception: a dependency/banner-class finding (see
     `_is_dependency_class`) is a host-level advisory about running software,
     not an endpoint-scoped claim -- the identical advisory can be
     independently re-observed on many different exchanges/endpoints (each
@@ -548,7 +548,7 @@ def issue_key(finding: dict, *, recorded_policy: bool = True) -> tuple:
     row as much as an in-run one. `recorded_policy=False` gives the key as it was before
     (pivot_memory's same-route attach reads that one, so binding is unchanged).
 
-    AR-08b exception: a finding confirmed by a route-independent mechanism (see
+    Route-independent exception: a finding confirmed by a route-independent mechanism (see
     `ROUTE_INDEPENDENT_MECHANISMS`) with a known policy groups by host + class +
     affected input (the carrier) + read/write boundary + `_route_independent_identity`
     (mechanism, policy, principal, workflow state), with no endpoint family or method.
@@ -563,7 +563,7 @@ def issue_key(finding: dict, *, recorded_policy: bool = True) -> tuple:
     policy = header_policy(finding) if recorded_policy else None
     if policy is not None:
         return (host, "", "", policy.vulnerability_class, "", "read", policy.identity)
-    # Without a fingerprint (a model finding, or a proof stored before AR-08a) nothing
+    # Without a fingerprint (a model finding, or a proof stored before fingerprints were recorded) nothing
     # says the policy is the same, so it keeps the endpoint-family key below rather
     # than matching every route -- except for the host-wide classes (see above).
     if canon in _HEADER_POLICY_CLASSES and (_policy_of(finding) or canon in _HOST_WIDE_CLASSES):
@@ -592,7 +592,7 @@ def issue_key(finding: dict, *, recorded_policy: bool = True) -> tuple:
 
 def issue_class(vulnerability_class: str) -> str:
     """The class an issue groups on: categories.finding_class, the one reading the
-    R11-1 class gate and proof binding also use, so an issue groups on the
+    confirmation class gate and proof binding also use, so an issue groups on the
     class its proof was bound by. The stored finding fingerprint keeps
     categories.legacy_canonicalize so suppressions stay valid."""
     return finding_class(vulnerability_class)
@@ -950,8 +950,8 @@ def _audited_oracle_state(issue: Issue, proofs_by_case: dict) -> tuple[bool, str
     _proof_references already resolves). A member claiming verified with no
     matching, executed, CONFIRMED proof reachable here is downgraded to
     candidate in the export -- a claim without an auditable backing proof is
-    unverifiable, never exported as verified (R02's rule, enforced at the
-    export boundary rather than left as an unused helper)."""
+    unverifiable, never exported as verified (enforced at the export
+    boundary)."""
     from harness import evidence_audit
     from harness.evidence import Verdict
     verified_any = False
@@ -1129,7 +1129,7 @@ def export_issue(issue: Issue, *, proofs_by_case: dict | None = None) -> dict:
             f"a fix means the {boundary_word} attempt no longer succeeds. This retest "
             f"maps to issue {issue.issue_id} (stable id), so the result links to this "
             f"issue -- and is appended as a new attempt -- instead of opening a new one."),
-        # I16 (I04 parity): the representative finding's next step, as the API,
+        # The representative finding's next step, as the API,
         # Burp "Next step" and the Markdown report already show it.
         "suggested_test": redact((best.get("suggested_test") or "")[:1200]),
     })

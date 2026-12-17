@@ -46,13 +46,12 @@ harness/engagement.py 5
 harness/engagement_builder.py 2
 harness/engagement_policy.py 2
 harness/evidence.py 5
-harness/evidence_ledger.py 14
+harness/evidence_ledger.py 1
 harness/experiment.py 3
 harness/fast_path.py 3
 harness/github_advisories.py 1
 harness/global_throttle.py 1
 harness/instrumentation.py 9
-harness/issues.py 13
 harness/iterative_agent.py 1
 harness/kev_check.py 1
 harness/leads.py 1
@@ -121,7 +120,6 @@ harness/store_migrations.py 8
 harness/store_observations.py 3
 harness/store_plans.py 3
 harness/store_proofs.py 6
-harness/store_schema.py 13
 harness/store_writer.py 2
 harness/surface_prioritizer.py 1
 harness/telemetry.py 1
@@ -144,7 +142,6 @@ harness/test_browser_budget_gate.py 2
 harness/test_browser_credential_isolation_callers.py 2
 harness/test_browser_interception_gate.py 3
 harness/test_browser_policy.py 5
-harness/test_browser_xss_validator.py 13
 harness/test_business_context_agent.py 3
 harness/test_cache.py 2
 harness/test_cache_hypothesis_reuse.py 5
@@ -159,7 +156,6 @@ harness/test_confirm_finding_writers.py 1
 harness/test_confirm_replay.py 2
 harness/test_confirmation_gate.py 12
 harness/test_confirmation_legs.py 3
-harness/test_confirmation_soundness_rvd.py 14
 harness/test_confirmation_soundness_rve.py 9
 harness/test_confirmed_golden.py 1
 harness/test_connect_address_pin.py 3
@@ -221,7 +217,6 @@ harness/test_idor_read_validator.py 3
 harness/test_injection_legs.py 2
 harness/test_instrumentation.py 2
 harness/test_issue_identity_routes.py 1
-harness/test_issues.py 26
 harness/test_iterative_agent.py 2
 harness/test_iterative_probe_run_context.py 1
 harness/test_iterative_run_diagnostics.py 2
@@ -427,7 +422,6 @@ harness/validators/xxe_validator.py 1
 harness/workflow_engine.py 2
 harness/worklist_investigator.py 12
 harness/writeups.py 1
-testing/blind-target-2/run_blind_eval.py 13
 testing/blind-test-kit/harness_driver.py 1
 testing/config_manifest.py 2
 testing/corpus_holdout.py 2
@@ -445,7 +439,6 @@ testing/rescore_run.py 2
 testing/score.py 1
 testing/strict_benchmark.py 5
 testing/strict_score.py 11
-testing/test_blind_eval_harness.py 13
 testing/test_config_manifest.py 1
 testing/test_corpus_holdout.py 2
 testing/test_corpus_sanitize.py 1
@@ -460,7 +453,6 @@ testing/test_remediation_report_clock.py 1
 testing/test_rescore_run.py 1
 testing/test_run_captured_analysis.py 1
 testing/test_run_web_objective_auth.py 1
-testing/test_run_web_objective_efficacy.py 15
 testing/test_run_web_objective_profile.py 1
 testing/test_score.py 2
 testing/test_score_eval_metrics_reroute.py 2

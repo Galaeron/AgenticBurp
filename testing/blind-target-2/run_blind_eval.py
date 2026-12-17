@@ -11,15 +11,15 @@ got persisted, so `reporting.quarantine_unverified_leads` is no longer a
 no-op on this driver's output. The manifest records which findings were
 quarantined-as-leads vs surfaced-as-findings.
 
-RB-8 refactor: every module-level side effect from the prior version
-(loading config.yaml, mutating harness.store._DB_PATH, constructing an
-Orchestrator, calling asyncio.run) has been moved into functions. Importing
-this module now runs nothing and touches no global store/cache state --
+No module-level side effects: loading config.yaml, setting
+harness.store._DB_PATH, constructing an Orchestrator and calling asyncio.run
+all happen inside functions. Importing
+this module runs nothing and touches no global store/cache state --
 `if __name__ == "__main__":` guards the only place that still runs the live
 default (fresh state+cache DBs under C:\\tmp, curated routing, live Ollama,
 the real blind_eval_exchanges.json). This makes the module safely importable
 for offline tests with a stubbed model and synthetic exchanges (see
-testing/test_blind_eval_harness.py), which was previously impossible.
+testing/test_blind_eval_harness.py).
 
 Ground truth for the real blind_eval_exchanges.json (derived by hand over
 HTTP only, no app.py/answer-key read):
@@ -92,14 +92,14 @@ CONTROL_GROUND_TRUTH_LABELS = frozenset({
     "confirmed_secure", "control", "secure", "negative_control", "true_negative",
 })
 
-# B2-3 CORRECTIONS: a FIXED allow-set of ground-truth labels that
+# A FIXED allow-set of ground-truth labels that
 # count as a vuln for the issue-level fairness exclusion below -- NOT "any
 # label that isn't a control". "confirmed_vuln" is the label the real
 # curated blind_eval_exchanges.json actually uses for its two positive
 # exchanges (verified by inspecting its ground_truth values, same as
 # CONTROL_GROUND_TRUTH_LABELS above). Deliberately excludes "inconclusive"
 # -- an inconclusive exchange sharing a (method,url) with a control must
-# NOT remove that control from the fair denominator (see item 4 test).
+# NOT remove that control from the fair denominator (see the inconclusive-label test).
 _VULN_LABELS = frozenset({"confirmed_vuln"})
 
 
@@ -238,10 +238,9 @@ async def run_exchanges(
 
 
 # ---------------------------------------------------------------------------
-# Scorecard: this is the INV-1 fix -- generate_markdown_report (the sole
-# caller of confirmation_gate.should_quarantine_as_lead) is actually invoked
-# over what got persisted, so quarantine_unverified_leads is no longer a
-# no-op on this driver's output.
+# Scorecard: generate_markdown_report (the sole caller of
+# confirmation_gate.should_quarantine_as_lead) runs over what got persisted,
+# so quarantine_unverified_leads applies to this driver's output.
 # ---------------------------------------------------------------------------
 
 def build_scorecard(
@@ -298,7 +297,7 @@ def build_scorecard(
     dirty_controls = [f for f in surfaced if f.get("url") in control_urls]
     controls_clean = len(dirty_controls) == 0
 
-    # --- B2-3: issue-level, per-exchange-fair controls_clean (ADDITIVE) ---
+    # --- issue-level, per-exchange-fair controls_clean (ADDITIVE) ---
     # The raw metric above has known biases: (1) it counts RAW findings, so
     # N duplicate dependency/banner findings on one control URL inflate the
     # dirty count as N instead of 1 real issue; (2) it attributed a finding
@@ -342,11 +341,11 @@ def build_scorecard(
     endpoint_scoped_surfaced = [f for f in surfaced if not _is_dependency_class(f.get("vulnerability_class", ""))]
     dependency_surfaced = [f for f in surfaced if _is_dependency_class(f.get("vulnerability_class", ""))]
 
-    # --- AR-3 (LOOP half): exchange-first attribution, additive ---
+    # --- exchange-first attribution, additive ---
     # The block above disambiguates by (method, url) alone, so a control
     # sharing method+url with a labeled vuln exchange is EXCLUDED from the
     # fair denominator entirely (ambiguous_control_pairs) instead of being
-    # scored on its own merits -- the B2-3b follow-on this closes. When exact
+    # scored on its own merits. When exact
     # per-exchange provenance is available (harness.store.finding_observations,
     # keyed off each exchange's own capture_id -- see capture_id_for /
     # exchange_from_dict / harness/store.py's persist_findings), a
@@ -404,9 +403,9 @@ def build_scorecard(
             dirty_pairs_seen.append(pair)
         findings_by_pair[pair].append(f)
 
-    # Item 7/9: ONE entry per dirty control (keyed by method+url), not per
-    # issue -- a host-wide issue used to become one entry with only its
-    # first url; now every dirty control gets its own entry listing the
+    # ONE entry per dirty control (keyed by method+url), not per
+    # issue -- so a host-wide issue does not collapse to its first url;
+    # every dirty control gets its own entry listing the
     # issue id(s), vulnerability classes, and agents observed on it.
     per_control_drivers = [
         {
@@ -454,7 +453,7 @@ def build_scorecard(
         # Informational, mirrors "quarantine_leads" above -- whether the
         # low-confidence generic-class gate was armed for the markdown report
         # this run produced (does not affect n_quarantined_leads/n_surfaced_
-        # findings/controls_clean above, which stay on B2-3/B2-3b's existing
+        # findings/controls_clean above, which stay on the
         # should_quarantine_as_lead-only accounting).
         "gate_low_confidence_generic": gate_low_confidence_generic,
         # Records whether the deterministic cross-identity REJECT/downgrade
@@ -484,12 +483,12 @@ def build_scorecard(
         # harness.issues.group_findings_into_issues, excluding (method, url)
         # pairs ambiguous with a labeled vuln exchange from the clean
         # denominator, and excluding host-wide dependency/banner findings
-        # from the per-control dirty/clean decision entirely (item 12 --
-        # see host_level_issues_on_controls below).
+        # from the per-control dirty/clean decision entirely (see
+        # host_level_issues_on_controls below).
         "n_controls_issue_level": n_controls_issue_level,
         "n_controls_clean_issue_level": n_controls_clean_issue_level,
         "n_controls_excluded_ambiguous": len(ambiguous_control_pairs),
-        # AR-3 (LOOP half): how many of those originally-ambiguous pairs were
+        # How many of those originally-ambiguous pairs were
         # instead exactly scored via exchange-level provenance (0 whenever no
         # exchange_id data is available -- the legacy/back-compat path).
         "n_controls_exchange_disambiguated": len(exchange_disambiguated_pairs),
@@ -573,8 +572,8 @@ _VARIANCE_METRICS: list[tuple[str, Callable[[dict], float]]] = [
     ("n_quarantined_leads", lambda sc: float(sc["n_quarantined_leads"])),
     ("n_surfaced_findings", lambda sc: float(sc["n_surfaced_findings"])),
     ("controls_clean", lambda sc: 1.0 if sc["controls_clean"] else 0.0),
-    # The issue-level (fair) metric RB-2b's >=5-run variance pass
-    # actually needs to depend on, alongside the raw one above.
+    # The issue-level (fair) metric the >=5-run variance pass
+    # needs to depend on, alongside the raw one above.
     ("controls_clean_issue_level", lambda sc: 1.0 if sc["controls_clean_issue_level"] else 0.0),
     ("n_controls_clean_issue_level", lambda sc: float(sc["n_controls_clean_issue_level"])),
     ("total_elapsed_seconds", lambda sc: float(sc["timing"]["total_elapsed_seconds"])),
