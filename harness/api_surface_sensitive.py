@@ -405,7 +405,7 @@ class SensitiveFileVerdict(NamedTuple):
 
 
 def sensitive_file_verdict(path: str, status: int, body: str) -> SensitiveFileVerdict:
-    """The single confirmation decision for a sensitive-file hit (WL-05). Only a
+    """The single confirmation decision for a sensitive-file hit. Only a
     2xx whose body carries its artifact class's content signature confirms."""
     if 300 <= status < 400:
         return SensitiveFileVerdict(None, "redirect", f"HTTP {status} redirect, not the file itself")

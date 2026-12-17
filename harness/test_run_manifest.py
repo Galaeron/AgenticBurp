@@ -40,7 +40,7 @@ class RunManifestTests(unittest.TestCase):
         self.assertIn("Ollama unavailable", saved["operational_errors"][0]["error"])
 
     def test_reviewer_repro_coverage_audited_survives_into_the_manifest(self):
-        """R01/R07: the auditable executed-vs-inferred coverage breakdown
+        """The auditable executed-vs-inferred coverage breakdown
         (CoverageTracker.report()["audited"], via coverage_summary.py) must
         survive into the persisted manifest, so a LATER reader (the MCP
         coverage resource) can see it without the live in-memory job result."""

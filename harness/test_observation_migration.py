@@ -31,10 +31,10 @@ _NEW_OBJECTS = {"exchange_observations", "observation_attributions",
                 "proof_identity", "engagement_declarations", "finding_inputs",
                 "plan_dispatch_notes", "proof_evidence_source", "plane_dispatches",
                 "ledger_chain", "idx_ledger_chain_seq",
-                # Item 17: the migration version table and the engagement snapshot parts
+                # The migration version table and the engagement snapshot parts
                 # (their own tests: test_store_migrations).
                 "schema_version", "engagement_parts"}
-# Item 17: migration 3 drops SC-12's unused work_items queue, which this fixture still has.
+# Migration 3 drops SC-12's unused work_items queue, which this fixture still has.
 _MIGRATED_AWAY = {"work_items", "idx_work_items_lease"}
 _NEW_MARKERS = sorted([repr(("observation-schema", "1")), repr(("proof-identity-schema", "1")),
                        repr(("engagement-declarations-schema", "1")), repr(("finding-inputs-schema", "1")),

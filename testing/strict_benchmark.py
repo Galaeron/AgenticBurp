@@ -1,5 +1,5 @@
 """Live strict benchmark: replay a captured corpus through the REAL model and
-score it with the exact-class strict scorer (NC-1/PR-3/PR-5), not the coarse
+score it with the exact-class strict scorer, not the coarse
 any-alert scorecard.
 
 This is the bridge finding N01 said was missing: the live runner

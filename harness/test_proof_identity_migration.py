@@ -1,4 +1,4 @@
-"""AR-08a: the versioned, additive proof_identity migration.
+"""The versioned, additive proof_identity migration.
 
 The "old" database is the frozen pre-I02-C schema (testing_fixtures/
 state_schema_pre_i02c.sql) plus a legacy structured jwt_forge proof row with no

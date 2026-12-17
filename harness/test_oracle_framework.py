@@ -17,7 +17,7 @@ from harness.oracle_framework import (
 )
 from harness.testing_fixtures.fake_run import enclosed_case
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['127.0.0.1'])
 
 
@@ -180,7 +180,7 @@ class TestNegativeControl(_RunCase, unittest.TestCase):
 
     def _assert_inconclusive_control(self, status):
         # A control probe that did not execute to a not_confirmed verdict (skipped/
-        # error/blocked) must be INCONCLUSIVE, never a clean negative -- SC-1.
+        # error/blocked) must be INCONCLUSIVE, never a clean negative
         benign_result = ValidationResult("fake", status, "ssrf",
                                          summary=f"control {status}")
         v = ScriptedValidator([_confirmed(), _confirmed(), _confirmed()],

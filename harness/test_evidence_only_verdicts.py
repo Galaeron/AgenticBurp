@@ -44,7 +44,7 @@ from harness.validators.recon_validator import ReconValidator
 from harness.validators.sqlmap import SqlmapValidator
 from harness.testing_fixtures.fake_run import enclosed_case
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['shop.invalid', '127.0.0.1', 'localhost'])
 
 HOST = "shop.invalid"
@@ -620,7 +620,7 @@ class CspIdentityTests(_Caller):
         self.assertEqual((report.status, report.confirmed), ("skipped", False))
         self.assertTrue(report.summary.startswith("inconclusive: no HTTP status"), report.summary)
 
-    # Refactor item 4: the fresh GET goes only through the run (the standalone,
+    # The fresh GET goes only through the run (the standalone,
     # header-allowlisted path is gone; a credential travels only under a registered
     # session -- see the unregistered-credential test above). Inside the run the
     # executor follows a redirect within scope, sends no captured header on a

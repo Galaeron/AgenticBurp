@@ -1,4 +1,4 @@
-"""Oracle gap (race_condition, SKL-1): a once-only operation raced past its own
+"""Oracle gap (race_condition): a once-only operation raced past its own
 check (a review "like" the app refuses to repeat) was only ever a lead, because
 the generic burst had no state read-back.
 

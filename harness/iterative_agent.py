@@ -47,7 +47,7 @@ from harness.ollama_client import OllamaInvalidJSONError, OllamaTransientError
 from harness.safety_gate import ambient_gate
 from harness.security import SECRET_HEADER_NAMES  # the one classifier behind redact_headers
 from harness.security import is_identity_credential_header
-from harness.run_context import transport_for  # W-16: the single TargetTransport
+from harness.run_context import transport_for  # The single TargetTransport
 from harness.run_context import is_transport_controlled_header  # ARC-6
 # Reuse the exact, tested mutation helpers the sqlmap validator already uses --
 # same bounded "change one param value on the captured request" envelope.
@@ -125,7 +125,7 @@ def _is_quota(exc: Exception) -> bool:
 
 
 def _attempt_id(key: str) -> str:
-    """AR-09: the stable ID of a distinct request, derived from its attempt key,
+    """The stable ID of a distinct request, derived from its attempt key,
     so a duplicate proposal cites the same ID the first send carried."""
     return "req:" + key[:16]
 
@@ -136,14 +136,14 @@ def _excerpt(text: object, limit: int = _VALUE_EXCERPT_CHARS) -> str:
     return flat if len(flat) <= limit else flat[: limit - 3] + "..."
 
 
-# ARC-6: a header name is an RFC 9110 token. Anything else (a colon, a space, a
+# A header name is an RFC 9110 token. Anything else (a colon, a space, a
 # line break) could carry a second header past the deny rules below, so it is
 # refused rather than sent.
 _HEADER_NAME_RE = re.compile(r"^[!#$%&'*+.^_`|~0-9A-Za-z-]+$")
 
 
 def _set_header_denial(name: str, value: str) -> str | None:
-    """Why a model's set_header must not be sent (ARC-6), or None. `name` is
+    """Why a model's set_header must not be sent, or None. `name` is
     already stripped. The transport owns Host, the hop-by-hop and Proxy-* names
     and the framing pair; credentials that say who is calling (Authorization,
     Cookie, X-API-Key ...) come only from the run's sessions. A request-binding
@@ -179,7 +179,7 @@ _RESP_HEAD_CHARS = 500          # start of the body shown for every response
 _RESP_WINDOW_CHARS = 180        # context each side of an error, reflection or change
 _RESP_MAX_WINDOWS = 3
 _DETAILED_STEPS = 2             # latest responses shown in full; older ones as one line
-# TOK-3: the history shows the latest DEFAULT_HISTORY_WINDOW steps as their own
+# The history shows the latest DEFAULT_HISTORY_WINDOW steps as their own
 # lines and folds every earlier step into a compact table (one row per distinct
 # action/knob/outcome, at most _SUMMARY_MAX_ROWS rows), so a long probe's prompt
 # stops growing once the window is full. iterative_agent.history_window overrides it.
@@ -234,7 +234,7 @@ def _response_view(text: object, *, headers: dict | None = None, baseline: objec
 
 @dataclass
 class _StepEntry:
-    """One step in the prompt's history (TOK-3): `text` is its line, `detail` the
+    """One step in the prompt's history: `text` is its line, `detail` the
     full response view (responses only), and `row` (action, knob, outcome) with
     the payload `value` is what the summary table keeps once the step has left
     the window."""
@@ -293,7 +293,7 @@ def _summary_table(entries: list[_StepEntry]) -> list[str]:
 
 
 def _render_history(history: list, window: int = DEFAULT_HISTORY_WINDOW) -> str:
-    """The prompt's history (TOK-3): the header lines; steps older than the latest
+    """The prompt's history: the header lines; steps older than the latest
     `window` as a compact table; the latest `window` steps as their lines, with
     the latest _DETAILED_STEPS responses among them in full. Its size is bounded
     however many steps ran."""
@@ -526,7 +526,7 @@ class IterativeStep:
     response_status: int | None
     response_summary: str
     blocked: str | None = None
-    attempt_id: str = ""     # AR-09: request attempt ID, or the proof ID a mechanism produced/reused
+    attempt_id: str = ""     # Request attempt ID, or the proof ID a mechanism produced/reused
 
 
 @dataclass
@@ -543,7 +543,7 @@ class IterativeResult:
     duplicate_proposals: int = 0
     mechanism_results: list[dict] = field(default_factory=list)
     distinct_requests: int = 0
-    # AR-09: progress accounting, counts and IDs only (never prompt or payload
+    # Progress accounting, counts and IDs only (never prompt or payload
     # text). A refusal is only the model's explicit `verdict: "refused"`; an
     # empty object is a parse error and a failed send is a blocked attempt.
     # model_error_retries counts in-step retries of a transient model failure;
@@ -588,7 +588,7 @@ class IterativeAgent:
         self.allowed_hosts = allowed_hosts or []
         self.temperature = temperature
         self.max_steps = max_steps
-        # TOK-3: steps shown as their own lines; earlier ones are summarised.
+        # Steps shown as their own lines; earlier ones are summarised.
         # Unset (None) => DEFAULT_HISTORY_WINDOW; at least 1.
         self.history_window = max(1, int(
             DEFAULT_HISTORY_WINDOW if history_window is None else history_window))
@@ -599,7 +599,7 @@ class IterativeAgent:
         # The owning run's deadline (a time.monotonic() value), when it has one: no
         # model-retry wait runs past it.
         self.deadline = deadline
-        # ARCH-1: the OWNING run's context when this probe runs inside an
+        # The OWNING run's context when this probe runs inside an
         # engagement (threaded engagement -> run_active_probe -> here), else a
         # single standalone context the caller built for the whole probe. When
         # set, every send in _execute goes through THIS run's one TargetTransport,
@@ -608,7 +608,7 @@ class IterativeAgent:
         # that no parent accounting ever covered. The agent BORROWS the context;
         # ownership (and aclose) stays with the caller (see run_active_probe).
         self._experiment_handoff = experiment_handoff
-        # AR-09: the owner's pure readiness view (ready / unavailable mechanisms),
+        # The owner's pure readiness view (ready / unavailable mechanisms),
         # re-read every step so only selections that can run now are offered.
         self._experiment_catalog = experiment_catalog
         self._run_context = run_context
@@ -627,7 +627,7 @@ class IterativeAgent:
         # time pinned every later _execute() to whatever gate was ambient (or
         # the safe fallback) at STARTUP, forever -- exactly the stale-gate defect
         # this property closes (2026-09-17 coverage-recovery plan, Step 1).
-        # ARC-11: the ambient run's gate, or None -- never the process-wide default
+        # The ambient run's gate, or None -- never the process-wide default
         # gate, whose policy is frozen at startup and whose audit log and mutation
         # counts every caller shares. With None, a send outside any run gets a gate
         # of its own (transport_for -> standalone_context) with the strict defaults.
@@ -703,7 +703,7 @@ class IterativeAgent:
 
     async def _execute(self, method, url, headers, body) -> tuple:
         """Scope-check + safety-gate + throttle + send, all through the single
-        TargetTransport (W-16). Returns (status, text) or (None, reason-blocked).
+        TargetTransport. Returns (status, text) or (None, reason-blocked).
 
         Scope, gate, and budget are enforced ONCE inside the transport (no separate
         pre-check that could disagree or double-count a mutating send). A standalone
@@ -727,7 +727,7 @@ class IterativeAgent:
             return None, _DUP_BLOCK
         self._sent_signatures.add(sig)
 
-        # ARCH-1: route through the OWNING run's transport when present (owned
+        # Route through the OWNING run's transport when present (owned
         # context is None, so the finally never closes a borrowed run); only a
         # directly-constructed agent with no run_context falls back to a
         # per-send standalone context (owned, closed below), preserving the old
@@ -751,7 +751,7 @@ class IterativeAgent:
                 await _ctx.aclose()
 
     def _mechanisms_block(self) -> str:
-        """AR-09: the typed mechanisms on offer this step. Only selections that
+        """The typed mechanisms on offer this step. Only selections that
         pass the owner's pre-send readiness are offered; declared ones that do not
         are listed with their reason so the model does not promise them. Without
         a handoff and a readiness view nothing is offered."""
@@ -897,7 +897,7 @@ class IterativeAgent:
                     on_step(step_obj)
                 except Exception as e:  # boundary: a broken UI callback must never kill the run
                     log.debug("on_step callback raised: %s", e)
-        # ARC-6: the captured request's Host, hop-by-hop, Proxy-* and framing
+        # The captured request's Host, hop-by-hop, Proxy-* and framing
         # headers belong to the transport (which drops them anyway).
         captured_headers = {k: v for k, v in (exchange.request_headers or {}).items()
                             if not is_transport_controlled_header(k)}
@@ -945,7 +945,7 @@ class IterativeAgent:
             try:
                 action = await self._next_action(system, user, effort_budget, diag)
             except OllamaInvalidJSONError:
-                # AR-09: unparseable model output is a counted, bounded step, not
+                # Unparseable model output is a counted, bounded step, not
                 # a run-ending error. Its text is never echoed (it may carry secrets).
                 action = None
             except Exception as e:  # boundary: error outcome recorded
@@ -998,7 +998,7 @@ class IterativeAgent:
                 else:
                     diag["unavailable_selections"] += 1
                 ids = outcome.get('fresh_attempt_ids') or outcome.get('referenced_attempt_ids') or []
-                # TOK-3: the outcome JSON is capped; its id lists grow with the run.
+                # The outcome JSON is capped; its id lists grow with the run.
                 history.append(_StepEntry(
                     step, f"[step {step}] mechanism result: "
                           f"{_excerpt(json.dumps(outcome), _MECHANISM_RENDER_CHARS)}",
@@ -1137,7 +1137,7 @@ class IterativeAgent:
                     probe=None if kind == "set_header" else _value_text(action.get("value")))
                 line = f"[step {step}] {req_summary} -> HTTP {status}, {len(text)} bytes"
                 # Shown in full while among the latest _DETAILED_STEPS, then as the short
-                # line, then (TOK-3) as a summary row once it leaves the window.
+                # line, then as a summary row once it leaves the window.
                 tag = f" [attempt {rec.attempt_id}]"
                 marks = f" [{', '.join(signals)}]" if signals else ""
                 history.append(_StepEntry(

@@ -59,7 +59,7 @@ class Wire:
         self.preflight = 0
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
-        # TOK-4: the context-window preflight (GET /api/ps, POST /api/show) is not a
+        # The context-window preflight (GET /api/ps, POST /api/show) is not a
         # model call. It is answered as "not loaded, size unknown" and consumes no
         # step, so each scripted step still answers the chat call it was written for.
         if request.url.path == "/api/ps":
@@ -446,13 +446,13 @@ class TransientRetryTests(RetryTestBase):
         await self._check_pending_cancellation_blocks_the_retry()
 
     async def test_the_cancel_guard_alone_also_blocks_the_retry(self):
-        # A second line (batch X): the cancel that lands during the call is raised
+        # A second line: the cancel that lands during the call is raised
         # when the call returns, so even a retry gate that ignored it retries nothing.
         with patch.object(oc, "_cancellation_requested", lambda: False):
             await self._check_pending_cancellation_blocks_the_retry()
 
     async def test_control_retry_gate_that_ignores_cancellation_is_caught(self):
-        # cancel_guard (batch X) would also raise this cancel at the end of the call;
+        # cancel_guard would also raise this cancel at the end of the call;
         # switch it off so the control checks the retry gate alone.
         with patch.object(oc, "_cancellation_requested", lambda: False), \
                 patch.object(cancel_guard, "keep_cancel", contextlib.nullcontext):
@@ -780,11 +780,11 @@ class EscalationModelThroughTheServerTests(unittest.TestCase):
         store.persist_retry_plan(plan)
         plan_id, body = plan.id, None
         for _ in range(3):  # 2 curated retries, then the escalation
-            # ARC-4: each run of a plan (the retries are new plans) is dispatched first.
+            # Each run of a plan (the retries are new plans) is dispatched first.
             dispatch = self.client.post(f"/test-plans/{plan_id}/dispatch",
                                         json={"source_exchange_hash": "hash-abc"})
             self.assertEqual(dispatch.status_code, 200, dispatch.text)
-            # Item 12: an XSS verdict is judged from observations (no reflection: rejected);
+            # An XSS verdict is judged from observations (no reflection: rejected);
             # both plane routes record through the same path that decides the next step.
             reply = self.client.post(f"/test-plans/{plan_id}/observations", json={
                 "executor": "burp:reflection_context_validation",

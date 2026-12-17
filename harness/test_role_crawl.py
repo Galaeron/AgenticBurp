@@ -408,7 +408,7 @@ class RoleCrawlEndpointTests(unittest.TestCase):
         self._prev_active = srv.orchestrator.validator_registry.active_enabled
         srv.orchestrator.validator_registry.set_active_enabled(True)
         from fastapi.testclient import TestClient
-        # RB-1: state-changing routes require the bearer token even from
+        # state-changing routes require the bearer token even from
         # loopback; attach the (ephemeral, in this test env) token.
         self.client = TestClient(srv.app, base_url="http://localhost",
                                  headers={"Authorization": f"Bearer {srv._mutation_token()}"})

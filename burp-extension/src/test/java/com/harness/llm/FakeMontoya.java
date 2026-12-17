@@ -52,7 +52,7 @@ final class FakeMontoya {
     /** The nonce every fake dispatch issues. */
     static final String NONCE = "fake-dispatch-nonce-0001";
 
-    /** What the fake harness answers to POST /test-plans/{id}/dispatch (ARC-4). */
+    /** What the fake harness answers to POST /test-plans/{id}/dispatch. */
     interface Dispatcher {
         HarnessClient.PlaneDispatch dispatch(String planId, String sourceExchangeHash) throws HarnessClient.HarnessException;
     }
@@ -63,20 +63,20 @@ final class FakeMontoya {
                 new PlanePolicy(activeEnabled, allowMutatingReplay, requestBudget));
     }
 
-    /** What the fake harness answers to POST /validation-results or /observations (ARC-12): accept,
+    /** What the fake harness answers to POST /validation-results or /observations: accept,
      * or throw a refusal. `body` is the ValidationSubmission or ObservationSubmission posted. */
     interface Submitter {
         void submit(Object body) throws HarnessClient.HarnessException;
     }
 
-    /** Active and mutating replay on, no budget: every arm runs as it did before ARC-4. */
+    /** Active and mutating replay on, no budget: no plan policy limits any arm. */
     static Dispatcher permissive() { return policy(true, true, PlanePolicy.NO_BUDGET); }
 
-    /** The verdict the fake harness returns for every observation (item 12). */
+    /** The verdict the fake harness returns for every observation. */
     static final String FAKE_VERDICT = "inconclusive";
 
     /** One completed execute() call: the single result submission (null when none), the single
-     * observation (null when none; item 12, the harness judges it), the panel outcome, every
+     * observation (null when none, the harness judges it), the panel outcome, every
      * request sent, and how many results plus observations were posted. */
     record Run(ValidationSubmission submission, ObservationSubmission observation, String outcome,
                String outcomeDetail, List<HttpRequest> sent, int submissions) {
@@ -84,20 +84,20 @@ final class FakeMontoya {
         String status() { return submission != null ? submission.status : outcome.toLowerCase(Locale.ROOT); }
     }
 
-    /** csrf_validation's posted observation (item 12: the harness judges it). */
+    /** csrf_validation's posted observation (the harness judges it). */
     static CsrfObservation csrfObs(Run run) {
         if (run.observation() == null || run.observation().csrf == null) throw new AssertionError("no csrf observation posted");
         return run.observation().csrf;
     }
 
-    /** The jwt observation a run posted (item 12: the harness judges it, Java posts no verdict). */
+    /** The jwt observation a run posted (the harness judges it, Java posts no verdict). */
     static com.harness.llm.model.AnalysisModels.JwtObservation jwtObservation(Run run) {
         if (run.submission() != null) throw new AssertionError("a Java verdict was submitted: " + run.submission().status);
         if (run.observation() == null || run.observation().jwt == null) throw new AssertionError("no jwt observation posted");
         return run.observation().jwt;
     }
 
-    /** The reflection probe a run posted for this template (item 12: the harness judges it, Java posts no verdict). */
+    /** The reflection probe a run posted for this template (the harness judges it, Java posts no verdict). */
     static com.harness.llm.model.AnalysisModels.XssProbeObservation xssProbe(Run run, String template) {
         if (run.submission() != null) throw new AssertionError("a Java verdict was submitted: " + run.submission().status);
         if (run.observation() == null || run.observation().xss == null) throw new AssertionError("no xss observation posted");

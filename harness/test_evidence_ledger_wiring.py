@@ -1,4 +1,4 @@
-"""P0-1: caller-level tests that the EvidenceLedger is actually wired into the
+"""caller-level tests that the EvidenceLedger is actually wired into the
 live detection/confirmation path, not just a self-contained module (see
 evidence_ledger.py's own docstring / harness.test_evidence_ledger for the
 ledger's own unit tests -- these are the integration seam).
@@ -338,7 +338,7 @@ class EvidenceBlobProducerWiringTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(comp["has_request_blob"] and comp["has_response_blob"], comp)
 
     async def test_method_survives_round_trip_into_reproduction_recipe(self):
-        """R01: run_context.TargetTransport._artifact's EXECUTION event `data`
+        """run_context.TargetTransport._artifact's EXECUTION event `data`
         dict must itself carry `method` (not just the redacted request blob's
         req_record['method']) -- otherwise reproduction_recipe's
         `e.data.get('method')` is always None even for a real POST send."""

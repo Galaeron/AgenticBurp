@@ -1,5 +1,5 @@
 """Context-window guard (truncation detection, num_ctx advice, the engagement
-preflight), split from ollama_client.py (ARC-9). Import these names from
+preflight), split from ollama_client.py. Import these names from
 harness.ollama_client.
 """
 from __future__ import annotations

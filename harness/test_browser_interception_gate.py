@@ -1,4 +1,4 @@
-"""Regression guards for the browser execution plane (NC-2, from re-review N04).
+"""Regression guards for the browser execution plane (from re-review N04).
 
 The re-review worried a browser-using validator might run on a NON-intercepted
 path and so skip PR-10's per-request policy. Auditing the source shows it cannot

@@ -53,7 +53,7 @@ class SecondOrderResult:
 async def send_through_run(run_context, method: str, url: str, *, allowed_hosts,
                            config, capability: str, headers=None, body=None,
                            case_ref: str = ""):
-    """ARCH-2: the one send path the second-order plant AND read use.
+    """The one send path the second-order plant AND read use.
 
     Routes through the OWNING run's single TargetTransport when a run_context is
     supplied (owned_context is None -> the borrowed run is never closed here);
@@ -91,7 +91,7 @@ def _similar(a: str, b: str) -> float:
 
 
 def _mask_reflection(text: str, *markers: str) -> str:
-    """Neutralise any REFLECTION of the planted markers themselves (R12).
+    """Neutralise any REFLECTION of the planted markers themselves.
 
     A second-order boolean-SQLi test plants two DIFFERENT literal strings (the
     only difference being '1'='1' vs '1'='2'). If B merely ECHOES the stored
@@ -141,7 +141,7 @@ async def confirm_second_order_sqli(
     await plant(false_val)
     resp_false = await trigger() or ""
 
-    # Mask any literal reflection of the planted markers before comparing (R12):
+    # Mask any literal reflection of the planted markers before comparing:
     # a plain echo of the two different payloads is display, not SQL evaluation,
     # and must not confirm. Only a data-driven difference in the RESULT SET
     # survives the mask.

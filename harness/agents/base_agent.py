@@ -64,8 +64,8 @@ def _high_signal_slice(body: str, start: int, window: int = 400) -> str:
     return body[a:a + window]
 
 
-# P1-1: quarantine/fencing layer. _user_prompt already wraps the exchange in a
-# random-nonce boundary (W-6) so a target response can't reliably predict the
+# quarantine/fencing layer. _user_prompt already wraps the exchange in a
+# random-nonce boundary so a target response can't reliably predict the
 # real fence text; this closes the remaining gap -- an attacker doesn't need
 # to predict the exact nonce to attempt a breakout, only the SHAPE of it. Any
 # substring inside untrusted content that merely *looks like* one of our fence
@@ -92,7 +92,7 @@ def _neutralize_fence_breakout(s: str) -> str:
 # part: each narrow agent still has to distinguish observed evidence from
 # inference, and isn't allowed to assert confidence it can't back up from
 # the actual request/response text it was given.
-# The text lives in harness/prompts/system_prompt.md (refactor item 13).
+# The text lives in harness/prompts/system_prompt.md.
 _COMMON_RULES = prompts.section("system_prompt.md", "common_rules")
 
 
@@ -211,7 +211,7 @@ class BaseAgent(ABC):
             headers_req = _neutralize_fence_breakout(headers_req)
             headers_resp = _neutralize_fence_breakout(headers_resp)
 
-            # PR-9 / R09: header redaction above only withholds secrets carried
+            # Header redaction above only withholds secrets carried
             # in HEADERS. A secret can also ride in the URL's query string
             # (?token=...) or in a request/response BODY field -- including
             # nested inside another object -- so redact those by FIELD/PARAM
@@ -229,7 +229,7 @@ class BaseAgent(ABC):
                 "response_body": security.redact_secrets_in_body(exchange.response_body),
             }
 
-        # TOK-6: the strings above depend only on the exchange's content, not on the
+        # The strings above depend only on the exchange's content, not on the
         # agent, so every agent routed this exchange shares one build.
         return _PromptView(exchange=exchange,
                            **security.cached_exchange_view("prompt_view", raw, build))
@@ -269,7 +269,7 @@ class BaseAgent(ABC):
         body cut as made to fit the context window; `omitted` names the parts left
         out for it (prompt_budget.fit_agent_prompts). The defaults are unchanged.
         `exchange` may be a _prompt_view of the exchange, built once for many prompts.
-        `knowledge_members` (SKL-5) is set only by a family call
+        `knowledge_members` is set only by a family call
         (agent_families.FamilyRunner): the methodology block then covers
         every routed member via knowledge.retrieve_for_family. None (every
         agents-mode call) keeps the per-agent knowledge.retrieve block.
@@ -321,7 +321,7 @@ class BaseAgent(ABC):
             return out
 
         def trunc_and_fence(s: str) -> str:
-            # P1-1: neutralization runs AFTER trunc() -- both caps (char and
+            # Neutralization runs AFTER trunc() -- both caps (char and
             # line) and the high-signal-slice excerpt are computed against the
             # real, un-neutralized body first, exactly as before this change.
             # Only the already-truncated/sliced RESULT is then defanged for
@@ -356,7 +356,7 @@ class BaseAgent(ABC):
             knowledge_block = prompts.render_section("user_prompt.md", "methodology",
                                                      retrieved=_neutralize_fence_breakout(retrieved))
 
-        # W-6: fence the untrusted region with a FRESH RANDOM nonce per call.
+        # Fence the untrusted region with a FRESH RANDOM nonce per call.
         # A static delimiter (e.g. a literal </exchange-data>) can be spoofed by
         # attacker-controlled response content that simply includes the closing
         # marker followed by its own "instructions", making injected text look
@@ -387,7 +387,7 @@ class BaseAgent(ABC):
 
     def _emit_hypotheses(self, findings: list[Finding], run_id: str = "",
                          attribution=None) -> None:
-        """P0-1: record a HYPOTHESIS evidence-ledger event for each finding
+        """Record a HYPOTHESIS evidence-ledger event for each finding
         this agent just produced -- the "why was this tested" half of a
         finding's audit trail (evidence_ledger.reconstruct's why_tested).
 
@@ -454,7 +454,7 @@ class BaseAgent(ABC):
         try:
             from harness.passive_inference import passive_chat_json
             from harness import prompt_budget
-            # TOK-4: AgentManager sets a DiscoveredBudget, resolved here against
+            # AgentManager sets a DiscoveredBudget, resolved here against
             # the window the model's server reports; None (an agent built
             # outside AgentManager) still sends the prompts unfitted.
             budget = await prompt_budget.resolve(self.prompt_budget, self.ollama, self.model)
@@ -481,7 +481,7 @@ class BaseAgent(ABC):
                 temperature=self.temperature,
             )
             raw_findings = required_findings(parsed)
-            # W-7/W-24/R02: an agent's raw JSON is untrusted model output --
+            # An agent's raw JSON is untrusted model output --
             # strip every harness-owned authority field (confirmed, proof_id,
             # case_id, review_verdict, ...) before it becomes a Finding. Only
             # the deterministic validator pipeline (orchestrator_confirm) may

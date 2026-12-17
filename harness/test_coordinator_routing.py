@@ -1,4 +1,4 @@
-"""TOK-5: the coordinator's routing fence carries a per-call nonce, and each run reports
+"""The coordinator's routing fence carries a per-call nonce, and each run reports
 its fail-open count and rate.
 
 Caller-level: every case drives `Coordinator.choose_agents` (and the run's

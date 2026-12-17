@@ -1,4 +1,4 @@
-"""AR-10 part C: freeze every repeat's export after the last repeat (spec 4.4).
+"""Freeze every repeat's export after the last repeat (spec 4.4).
 
 For each repeat it copies result.json and replay-audit.json from the run directory,
 computes that run's acceptance.json (evaluation.ar10_acceptance), hashes the three

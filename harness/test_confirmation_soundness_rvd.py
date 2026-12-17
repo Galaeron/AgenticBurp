@@ -1,5 +1,5 @@
-"""Code review 02, batch RV-D (I10): false confirmations in the CORS, IDOR,
-open-redirect and SSRF validators (R08, R09, R14, R16, R17). Batch RV-D2 adds
+"""Code review 02, batch RV-D: false confirmations in the CORS, IDOR,
+open-redirect and SSRF validators. Batch RV-D2 adds
 the residuals an independent verification found (V1, V2, V3 in
 reviews/2026-10-20-rv-implementation-verification/REPORT.md): an anonymous 5xx is
 not a denial, single-principal IDOR never confirms, and a wildcard origin with
@@ -113,7 +113,7 @@ class CorsCallerTests(_CallerBase):
                          _verdicts(result.validation_reports))
 
     def test_fixed_trusted_origin_header_weaknesses_do_not_confirm(self):
-        # R09, same root cause: weaknesses that matter only to an allowed origin
+        # Same root cause: weaknesses that matter only to an allowed origin
         # (Allow-Headers *, a long Max-Age, exposed Set-Cookie) do not confirm
         # while the probe origin itself is refused.
         result, sent = self._analyze({"Access-Control-Allow-Origin": "https://trusted.invalid",
@@ -185,7 +185,7 @@ class CorsCallerTests(_CallerBase):
         self.assertFalse(any(v.confirmed for v in result.validation_reports))
 
     def test_partly_answered_cors_probe_is_inconclusive(self):
-        # R08: a run whose budget ends part-way is incomplete, not a negative.
+        # A run whose budget ends part-way is incomplete, not a negative.
         result, sent = self._analyze({}, max_requests=3)
         self.assertTrue(sent)
         self.assertEqual([v.status for v in result.validation_reports], ["inconclusive"],
@@ -194,7 +194,7 @@ class CorsCallerTests(_CallerBase):
 
 # --------------------------------------------------------------------- IDOR
 class IdorCallerTests(_CallerBase):
-    """R14: public records at sequential ids are not an IDOR."""
+    """Public records at sequential ids are not an IDOR."""
 
     def test_public_product_navigation_is_not_confirmed_idor(self):
         from harness.validators.idor_read_validator import IdorReadValidator
@@ -354,7 +354,7 @@ class IdorResidualCallerTests(_CallerBase):
 
 # ------------------------------------------------------------ open redirect
 class OpenRedirectCallerTests(_CallerBase):
-    """R16: only a real 3xx to a parsed external host confirms."""
+    """Only a real 3xx to a parsed external host confirms."""
 
     def _verdict(self, status, location):
         from harness.validators.open_redirect_validator import OpenRedirectValidator
@@ -413,7 +413,7 @@ class OpenRedirectCallerTests(_CallerBase):
 
 # --------------------------------------------------------------------- SSRF
 class SsrfCallerTests(_CallerBase):
-    """R17: a URL-syntax validator's response difference is not fetch proof."""
+    """A URL-syntax validator's response difference is not fetch proof."""
 
     def test_ssrf_url_validation_difference_is_not_fetch_proof(self):
         from urllib.parse import parse_qs, urlsplit

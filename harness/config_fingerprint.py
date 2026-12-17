@@ -1,4 +1,4 @@
-"""The config fingerprint (W-20) and secret redaction of a config dict.
+"""The config fingerprint and secret redaction of a config dict.
 
 A leaf module (no harness imports): evidence_ledger fingerprints a run's config
 without importing config_schema's validation code. config_schema re-exports both.
@@ -26,7 +26,7 @@ def redacted_effective_config(cfg: dict) -> dict:
 
 def config_fingerprint(cfg: dict) -> str:
     """Stable sha256 over the redacted effective config -- so a run manifest can
-    record exactly which configuration produced it (W-20). Redacted first so the
+    record exactly which configuration produced it. Redacted first so the
     fingerprint never depends on (or leaks) a secret value."""
     canonical = json.dumps(redacted_effective_config(cfg), sort_keys=True, default=str)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()

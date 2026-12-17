@@ -13,7 +13,7 @@ go through the real outputs that say "confirmed":
   - the per-validator ValidationReport JSON, its proof Verdict and coverage cell.
 
 The fixture (testing_fixtures/confirmed_golden.json) was recorded from the code
-BEFORE the confirmation state was given one source of truth (batch H). Keep it
+BEFORE the confirmation state was given one source of truth. Keep it
 byte-identical; regenerate only on an intended change, listed in the commit:
     python -m harness.test_confirmed_golden --record
 """

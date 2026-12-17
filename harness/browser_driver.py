@@ -24,8 +24,7 @@ Navigation is GET-only. That used to be where policy stopped: only the initial
 URL was scope-checked, and the captured identity's Authorization was handed to
 the browser context wholesale (`extra_http_headers`), so it rode along on
 *every* request the page went on to make -- a redirect, a cross-origin
-subresource, a fetch the page's own JS fired -- none of which were re-checked
-(R01). `PlaywrightDriver.visit` now intercepts EVERY request the browser makes
+subresource, a fetch the page's own JS fired -- none of which were re-checked. `PlaywrightDriver.visit` now intercepts EVERY request the browser makes
 (navigation, redirects, subresources) through `evaluate_browser_request` below
 and attaches credentials only to requests that land on the exact origin the
 run navigated to. `evaluate_browser_request` and the cancel-signal helper are
@@ -60,9 +59,9 @@ if TYPE_CHECKING:  # pragma: no cover - type-checking only, no runtime import co
 
 log = logging.getLogger("harness.browser_driver")
 
-# ARC-9: parts of this module live in sibling modules; every name stays importable
+# Parts of this module live in sibling modules; every name stays importable
 # from here. The siblings read this module's names at call time (patches reach them).
-# Browser contexts are still created and closed only in this file (NC-2).
+# Browser contexts are still created and closed only in this file.
 from harness.browser_driver_router import (  # noqa: E402
     _REDIRECT_STATUSES, _MAX_REDIRECT_HOPS, _MAX_NAVIGATION_BODIES, _NAVIGATION_BODY_BYTES,
     _VIEW_TEXT_JS, _MAX_SCRIPT_BODIES, _SCRIPT_BODY_BYTES, _SCRIPT_BYTES_TOTAL,
@@ -77,7 +76,7 @@ from harness.browser_driver_uploads import (  # noqa: E402
 
 
 # ---------------------------------------------------------------------------
-# Per-request interception policy (PR-10 / R01) -- pure, no Playwright import.
+# Per-request interception policy -- pure, no Playwright import.
 # ---------------------------------------------------------------------------
 
 # Schemes a browser-driven request may use. Fail closed: ws/wss, blob:,
@@ -123,7 +122,7 @@ def evaluate_browser_request(*, url: str, method: str, resource_type: str,
     navigated to (`run_origin`) -- never forwarded cross-origin, even to
     another in-scope host.
 
-    `gate`/`budget` (SC-7, opt-in): when a `gate` is supplied, a same-origin
+    `gate`/`budget` (opt-in): when a `gate` is supplied, a same-origin
     MUTATING (non-GET) subrequest is additionally routed through it, mirroring
     the scope -> gate -> budget order `TargetTransport.execute` enforces for
     every other outbound send -- so browser-originated mutating traffic no
@@ -168,7 +167,7 @@ def evaluate_browser_request(*, url: str, method: str, resource_type: str,
                 f"non-GET subrequest to '{request_origin}' is not same-origin as "
                 f"run origin '{run_origin}'")
 
-    # SC-7: mirror TargetTransport.execute's scope -> gate -> budget order.
+    # Mirror TargetTransport.execute's scope -> gate -> budget order.
     # Everything above is a scope/method/shape check; from here on the request
     # is otherwise allowed, so the gate (mutating methods only) and then the
     # budget (any allowed request) get the final say -- in that order, so a
@@ -189,7 +188,7 @@ def evaluate_browser_request(*, url: str, method: str, resource_type: str,
 
 
 # ---------------------------------------------------------------------------
-# Cross-site browser PoC primitive (LB-5) -- pure route-policy half, no
+# Cross-site browser PoC primitive -- pure route-policy half, no
 # Playwright import. A SEPARATE, narrower policy from evaluate_browser_request
 # above: that one governs an entire run's approved-origin browsing (any
 # number of same-/cross-origin requests over the run's lifetime, credentials
@@ -291,7 +290,7 @@ def is_cancelled(cancel) -> bool:
         return cancel.is_set()
     if callable(cancel):
         return bool(cancel())
-    # I03: run_context.CancelToken (what validators and engagement discovery
+    # run_context.CancelToken (what validators and engagement discovery
     # pass) is neither an Event nor callable; it used to read as never cancelled.
     if hasattr(cancel, "cancelled"):
         return bool(cancel.cancelled)
@@ -342,7 +341,7 @@ class CrossSiteSubmitObservation:
 
 @dataclass
 class CaptureObservation:
-    """What one driver-backed request-CAPTURE visit produced (LB-2) -- distinct
+    """What one driver-backed request-CAPTURE visit produced -- distinct
     from ExecutionObservation (visit()'s dialog/console/error evidence that
     script EXECUTED). This instead records the actual XHR/fetch requests the
     page's own JS issued -- method, URL, headers, body, and response -- as
@@ -424,8 +423,8 @@ class BrowserDriver(Protocol):
 def _extra_headers_and_cookies(headers: dict | None, url: str):
     """Split an identity's request headers into its non-cookie headers (carries
     Authorization) and its cookies, parsed into add_cookies()-shaped entries for
-    the URL host (R25), so an AUTHENTICATED XSS sink is tested as that identity,
-    not anonymously. I05-D: neither goes to the browser any more; _IdentityRouter
+    the URL host, so an AUTHENTICATED XSS sink is tested as that identity,
+    not anonymously. Neither goes to the browser any more; _IdentityRouter
     adds both to the requests it sends to the exact run origin."""
     headers = headers or {}
     extra: dict = {}
@@ -537,14 +536,14 @@ class PlaywrightDriver:
                     ) -> ExecutionObservation:
         """Navigate to `url` and report what executed.
 
-        `scope` is the run's approved-origin policy (PR-10 / R01): every
+        `scope` is the run's approved-origin policy: every
         request the browser makes -- navigation, redirects, subresources,
         fetch/XHR -- is checked against it via `evaluate_browser_request`
         through Playwright request interception, and credentials (the
         captured identity's Authorization and cookies, split out by
         `_extra_headers_and_cookies`) are attached only to requests on the
         exact origin `url` itself is on -- by `_IdentityRouter`, which sends
-        every allowed request itself (I05-D). When `scope` is omitted, the visit is
+        every allowed request itself. When `scope` is omitted, the visit is
         conservatively restricted to that same origin -- a caller that does
         not pass a scope gets "same-origin only", never "everywhere".
 
@@ -553,7 +552,7 @@ class PlaywrightDriver:
         request is dispatched (each is aborted at the interception point) and
         navigation is skipped if it hasn't started yet.
 
-        `gate`/`budget` (SC-7, opt-in, default None): threaded straight
+        `gate`/`budget` (opt-in, default None): threaded straight
         through to `evaluate_browser_request` for every intercepted request,
         unchanged otherwise. Omitting both (every caller today) keeps this
         method's behavior exactly as before they existed.
@@ -570,11 +569,11 @@ class PlaywrightDriver:
         except Exception as e:  # boundary: guarded by available()  # pragma: no cover
             obs.load_error = f"playwright import failed: {e}"
             return obs
-        # R25: load the page AS the supplied identity (auth headers + cookies),
+        # Load the page AS the supplied identity (auth headers + cookies),
         # not anonymously, so authenticated XSS sinks are reachable. None ->
-        # anonymous, as before. R01: credentials are never handed to the context
+        # anonymous, as before. Credentials are never handed to the context
         # wholesale (extra_http_headers projected Authorization onto every
-        # request the page went on to make, any origin). I05-D: nor are they
+        # request the page went on to make, any origin). Nor are they
         # put in its cookie jar, which scopes a cookie to the host on any port.
         # The browser holds no identity at all; _IdentityRouter adds it to the
         # requests it sends itself, only on the exact origin `url` is on.
@@ -657,7 +656,7 @@ class PlaywrightDriver:
                                gate: "SafetyGate | None" = None,
                                budget: "RequestBudget | None" = None,
                                max_captured: int = 50) -> "CaptureObservation":
-        """LB-2: load `url` and record every XHR/fetch request the page's own
+        """Load `url` and record every XHR/fetch request the page's own
         JS issues while it loads, as `HttpExchange(...).model_dump()` dicts
         (harness.models, imported lazily here to keep this module's only
         hard import at module scope limited to harness.run_context, as today).
@@ -692,7 +691,7 @@ class PlaywrightDriver:
         except Exception as e:  # boundary: guarded by available()  # pragma: no cover
             obs.load_error = f"playwright import failed: {e}"
             return obs
-        # The same identity router as visit(): one boundary for both (I05-D).
+        # The same identity router as visit(): one boundary for both.
         router = _IdentityRouter(url=url, headers=headers, scope=effective_scope,
                                  cancel=cancel, gate=gate, budget=budget,
                                  timeout_s=self.launch_timeout_ms / 1000,
@@ -924,7 +923,7 @@ class PlaywrightDriver:
                                 same_site: str | None = None, secure: bool = False,
                                 cancel: "asyncio.Event | Callable[[], bool] | None" = None,
                                 ) -> CrossSiteSubmitObservation:
-        """LB-5: a cross-site CSRF browser PoC, SELF-CONTAINED (NC-2: context
+        """A cross-site CSRF browser PoC, SELF-CONTAINED (NC-2: context
         creation stays here -- the one place browser_driver.py allows it --
         never in a validator).
 

@@ -142,7 +142,7 @@ class CredentialGrantDifferentialTests(unittest.TestCase):
         self.assertTrue(_run_grant(ft))
 
     def test_same_status_different_body_without_denial_signal_returns_no_grant(self):
-        """R1: body dissimilarity ALONE -- with no actual denial on either
+        """Body dissimilarity ALONE -- with no actual denial on either
         control -- is not a positive access fact (a nonce-bearing or
         content-varying public page would pass the same check). Both
         controls here answer 200, so there is no denial signal; the
@@ -191,7 +191,7 @@ class CredentialGrantDifferentialTests(unittest.TestCase):
         self.assertFalse(_run_grant(ft))
 
     def test_server_error_controls_are_not_a_denial_returns_no_grant(self):
-        """R1: a 5xx on the controls is a server fault, not an access denial.
+        """A 5xx on the controls is a server fault, not an access denial.
         Both controls answering 500 while the credentialed request returns 200
         must NOT count as a grant. Pins `_denied`'s status set -- a naive
         `status >= 300` would misread a 500 as 'denied' and wrongly grant."""
@@ -203,7 +203,7 @@ class CredentialGrantDifferentialTests(unittest.TestCase):
         self.assertFalse(_run_grant(ft))
 
     def test_noisy_public_resource_with_differing_nonce_returns_no_grant(self):
-        """SC-2: cred/anon/invalid all answer 200 with the SAME page, differing
+        """cred/anon/invalid all answer 200 with the SAME page, differing
         only by a per-request volatile nonce (CSRF/timestamp-style token). The
         old byte-exact `_responses_equivalent` would see three distinct bodies
         and wrongly call this a grant; the noise-tolerant check must recognise

@@ -11,7 +11,7 @@ from harness import telemetry
 
 log = logging.getLogger("harness.kev_check")
 
-# WL-11: telemetry counter label for the one outbound call this module makes
+# Telemetry counter label for the one outbound call this module makes
 # (the CISA feed download). Service name only; see telemetry.record_event.
 _SERVICE = "cisa_kev"
 EXTERNAL_LOOKUP_EVENT = f"external_lookup:{_SERVICE}"
@@ -118,7 +118,7 @@ class KevClient:
         if not cve_id:
             return KevResult(cve_id="", status="error", detail="no CVE ID provided")
 
-        # Privacy gate (WL-11): with lookups off and no local feed file there is
+        # Privacy gate: with lookups off and no local feed file there is
         # nothing to check against -- say so instead of reporting "not_listed".
         if not self.external_lookups and self.local_file is None:
             return KevResult(

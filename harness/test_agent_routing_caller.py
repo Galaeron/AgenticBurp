@@ -33,7 +33,7 @@ class AgentRoutingCallerTests(unittest.TestCase):
             commands = []
             def fake_run(command, **kwargs):
                 self.assertEqual(command[0], "sqlmap")
-                # I05: inside a run sqlmap is pointed at the run's loopback tool proxy
+                # Inside a run sqlmap is pointed at the run's loopback tool proxy
                 # for this exchange (same path), never at the target itself.
                 launched = urlsplit(command[command.index("-u") + 1])
                 self.assertEqual(launched.hostname, "127.0.0.1")

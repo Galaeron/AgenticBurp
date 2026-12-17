@@ -212,7 +212,7 @@ class ExchangeCache:
         self._TTL_SECONDS = ttl_seconds
         self._MAX_SIZE = max_size
         self._stats = CacheStats()
-        # FR-7: separate stats for the run-independent hypothesis cache
+        # Separate stats for the run-independent hypothesis cache
         # (get_hypothesis/put_hypothesis below) -- kept apart from the
         # full-response cache's own hits/misses/bypasses/evictions above so
         # a caller can tell "did the run-namespaced cache hit" from "did the
@@ -254,7 +254,7 @@ class ExchangeCache:
                     "INSERT OR IGNORE INTO cache_stats (key, value) VALUES (?, 0)",
                     (field,)
                 )
-            # FR-7: sibling table for the run-independent hypothesis cache.
+            # Sibling table for the run-independent hypothesis cache.
             # Separate from cache_entries above -- never stores a
             # response_json / AnalysisResponse, only the pre-proof payload
             # (see HypothesisCacheEntry / put_hypothesis). Keyed by
@@ -763,7 +763,7 @@ class ExchangeCache:
                         "SELECT COUNT(*) as cnt FROM cache_entries"
                     ).fetchone()["cnt"]
                     conn.execute("DELETE FROM cache_entries")
-                    # R5: hypothesis reuse lives in its own table; a full clear
+                    # Hypothesis reuse lives in its own table; a full clear
                     # must miss on both.
                     hcount = conn.execute(
                         "SELECT COUNT(*) as cnt FROM hypothesis_cache_entries"
@@ -792,7 +792,7 @@ class ExchangeCache:
             )
     
     def size(self) -> int:
-        """Total cached entries (exchange cache + hypothesis cache, R5)."""
+        """Total cached entries (exchange cache + hypothesis cache)."""
         return self.exchange_size() + self.hypothesis_size()
 
     def exchange_size(self) -> int:

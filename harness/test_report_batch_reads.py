@@ -1,5 +1,5 @@
 """
-RA-4: batched report-time ledger/blob reads.
+ Batched report-time ledger/blob reads.
 
 `report_generator` used to call `evidence_ledger.reconstruct_persisted(ref)`
 once PER FINDING, each opening a fresh SQLite connection for the events query

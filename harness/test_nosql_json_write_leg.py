@@ -1,4 +1,4 @@
-"""R11-8 (a): the nosql leg mutated the crawler's guessed `name`/`value` body on the
+"""The nosql leg mutated the crawler's guessed `name`/`value` body on the
 review writes and never the request's own `id`, and shape opened the leg only for
 a login.
 

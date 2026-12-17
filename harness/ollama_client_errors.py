@@ -1,5 +1,5 @@
 """Model-client error types and the bounded transient-retry helpers (E6),
-split from ollama_client.py (ARC-9). Import these names from
+split from ollama_client.py. Import these names from
 harness.ollama_client; OllamaClient reads the retry knobs there, so a
 patched `ollama_client.MAX_TIMEOUT_RETRIES` (etc.) still takes effect.
 """
@@ -107,7 +107,7 @@ class OllamaContextTruncatedError(OllamaError):
 
 
 class OllamaCloudModelRefusedError(OllamaError):
-    """SEC-1: a call to an Ollama cloud model (`-cloud` / `:cloud` suffix) while
+    """A call to an Ollama cloud model (`-cloud` / `:cloud` suffix) while
     `ollama.allow_cloud_models` is false. Such a model runs off-host, so the
     sanitised but real exchange content in the prompt would leave the machine.
     Raised before any request is sent; a config fault, never retried and kept

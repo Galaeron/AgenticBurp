@@ -1,4 +1,4 @@
-"""TOK-6: one sanitised view per exchange, shared by every agent routed it.
+"""One sanitised view per exchange, shared by every agent routed it.
 
 Caller-level: the agents' real prompt paths (`_user_prompt`, `fit_agent_prompts`) and the
 coordinator's `choose_agents` run against one exchange while `security.sanitize_text` is

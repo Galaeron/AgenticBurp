@@ -1,4 +1,4 @@
-"""SC-9: the per-tool bounded execution broker, driven through its callers.
+"""The per-tool bounded execution broker, driven through its callers.
 
 Every run uses the real launch path (ToolBroker.run -> tool_runner.run ->
 run_process) with the docker CLI swapped, inside subprocess.Popen, for the

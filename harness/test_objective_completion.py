@@ -308,7 +308,7 @@ class DestructiveObjectiveNotAttemptedTests(unittest.TestCase):
 
 
 class ObjectiveAccessReadPositiveTests(unittest.TestCase):
-    """LB-6: the one declared NON-destructive objective (ACCESS_ADMIN_READ).
+    """The one declared NON-destructive objective (ACCESS_ADMIN_READ).
     Read-only (GET), so it needs no `allow_mutating_replay` opt-in -- GET is
     always the safety gate's SAFE risk tier."""
 

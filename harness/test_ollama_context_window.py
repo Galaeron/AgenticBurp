@@ -225,7 +225,7 @@ class GuardCallerTests(_FreshBreaker, unittest.IsolatedAsyncioTestCase):
             with self.subTest(num_ctx=num_ctx):
                 fake = FakeOllama(prompt_eval_count=9000, eval_count=4000,
                                   loaded={"qwen3:8b": 4096})
-                # SEC-1: a cloud model is refused unless the client opts in.
+                # A cloud model is refused unless the client opts in.
                 client = self._client(fake, num_ctx=num_ctx, allow_cloud_models=True)
                 result = await client.chat_json_metered(model="gemma4:31b-cloud", system_prompt="s",
                                                         user_prompt=LONG_PROMPT)

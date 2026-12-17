@@ -1,4 +1,4 @@
-"""Item 12 (batch F2): POST /test-plans/{id}/observations -- the Burp plane posts
+"""POST /test-plans/{id}/observations -- the Burp plane posts
 what it observed, Python judges it with its validator's own judge.
 
 Each migrated capability has: the ported Java-only rule (a unit test on the
@@ -208,7 +208,7 @@ class OpenRedirectJudgeTests(unittest.TestCase):
 
 
 class CsrfJudgeTests(unittest.TestCase):
-    """CsrfLogic.evaluate/readBack/preflight rules (R25, RV-N N1, RV-Q Q2), now Python's."""
+    """CsrfLogic.evaluate/readBack/preflight rules (RV-N N1, RV-Q Q2), now Python's."""
 
     def probe(self, **kw):
         from harness.validators.csrf_validator import CsrfProbe, CsrfReadBack
@@ -379,7 +379,7 @@ class ForgedTokenJudgeTests(unittest.TestCase):
         self.assertEqual(self.judge(200, '<form><input type="password" name="pw"></form>', None), "rejected")
 
     def test_the_no_token_control_decides(self):
-        self.assertEqual(self.judge(200, self.BODY, (200, self.BODY)), "rejected")    # R26: public resource
+        self.assertEqual(self.judge(200, self.BODY, (200, self.BODY)), "rejected")    # Public resource
         self.assertEqual(self.judge(200, self.BODY, (502, "bad gateway")), "supported")  # not a clean refusal
         self.assertEqual(self.judge(200, self.BODY, (200, "")), "confirmed")         # 2xx, empty: a refusal
         # Java said "supported" for a control never sent; the arm now always sends it, so an
@@ -425,7 +425,7 @@ class ReflectionContextJudgeTests(unittest.TestCase):
 
     def test_js_string_breakout(self):
         self.assertEqual(self.js("<script>var x=''-ABC123-'';</script>"), "confirmed")
-        # R28: the payload as a whole literal, or after an escaped quote, is just a string.
+        # The payload as a whole literal, or after an escaped quote, is just a string.
         self.assertEqual(self.js("<script>var x='-ABC123-'</script>"), "supported")
         self.assertEqual(self.js("<script>var x='a\\'-ABC123-'</script>"), "supported")
 
@@ -1072,7 +1072,7 @@ class ObservationRouteTests(unittest.TestCase):
         return [{"status_code": code, "retry_after_present": False, "body": "ok", **extra} for code in statuses]
 
     def test_throttling_seen_means_the_endpoint_is_limited(self):
-        # Flip pinned (item 12, orchestrator 2026-12-16): Java's arm said "supported 0.82"
+        # Flip pinned (orchestrator 2026-12-16): Java's arm said "supported 0.82"
         # when it SAW 429/503; the hypothesis is a MISSING limit, so throttling refutes it.
         body = self._rate("rl-429", self._sends(200, 200, 429, 429, 429))
         self.assertEqual((body["status"], body["confirmed"]), ("rejected", False))

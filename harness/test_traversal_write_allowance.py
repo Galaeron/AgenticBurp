@@ -3,7 +3,7 @@
 r9 ran with `validators.max_mutating_requests_per_finding: 20`. On a write request
 with several file-shaped inputs the path-traversal leg planned (inputs x 8 encodings
 x 2 files) payloads, sent them input by input, and the 21st was refused by the
-per-finding mutating ceiling (R16): 203 legs ended on a blocked send, and the inputs
+per-finding mutating ceiling: 203 legs ended on a blocked send, and the inputs
 after the first one or two were never tried. The leg now reads the finding's
 remaining allowance before sending, gives every input its strongest encodings first,
 sends no more than the allowance and reports the check as partial.

@@ -209,7 +209,7 @@ class ParameterBindingCallerTests(unittest.TestCase):
 
     def test_control_named_parameter_tested_and_clean_is_bound_but_not_refuted(self):
         # Negative control: the named parameter really was tested and only echoes,
-        # so the negative is bound to it (no untested marker). EFF-1: the SSTI leg's
+        # so the negative is bound to it (no untested marker). The SSTI leg's
         # silence is the absence of its oracle signal, not a held control, so the
         # gate leaves the finding unverified instead of refuting it.
         v, f, sent = self.run_caller("/echo" + self.SEVEN, _finding("tpl", "query"))

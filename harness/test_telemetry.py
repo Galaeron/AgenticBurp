@@ -1,4 +1,4 @@
-"""W-11: swallowed-exception + diagnostics observability.
+"""swallowed-exception + diagnostics observability.
 
 Makes the "why did this target produce zero/few findings?" question answerable
 from /telemetry rather than server logs: a swallowed exception increments a
@@ -106,7 +106,7 @@ class TelemetryWiringTests(unittest.TestCase):
 
 
 class TelemetryInvocationBindingTests(unittest.TestCase):
-    """W-11: two overlapping run contexts must not contaminate each other's
+    """Two overlapping run contexts must not contaminate each other's
     saved explanation, and each snapshot must contain only its own run's
     events when scoped by run_id."""
 
@@ -117,7 +117,7 @@ class TelemetryInvocationBindingTests(unittest.TestCase):
         telemetry.reset()
 
     def test_concurrent_runs_record_distinct_events(self):
-        """Item 4: each writer names its run; no ambient binding to inherit or lose."""
+        """Each writer names its run; no ambient binding to inherit or lose."""
         async def run_a():
             telemetry.record_event("scope_denied", run_id="run-a")
             await asyncio.sleep(0.02)

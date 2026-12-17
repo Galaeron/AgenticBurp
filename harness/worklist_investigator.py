@@ -38,7 +38,7 @@ def captured_nodes(node, base_url, roles, include_probes=False):
     Access-matrix probe variants (E5b) are replay templates for the coverage
     drive; the worklist investigates full captures, so they are left out unless
     `include_probes`. A variant the coverage drive substituted from another
-    identity's capture (R11-10, engagement.substituted_variant) carries the
+    identity's capture (engagement.substituted_variant) carries the
     replaying identity's key, so it is yielded under that identity."""
     from harness.engagement import ACCESS_MATRIX_SOURCE, capture_identity_key
     from harness.scope_lock import parse_scope_url
@@ -64,7 +64,7 @@ def captured_nodes(node, base_url, roles, include_probes=False):
 
 
 def _read_built_over_guess(captured: dict, endpoint_template: dict | None) -> dict:
-    """R11-9: a capture whose body is the crawler's guess replays the endpoint's
+    """A capture whose body is the crawler's guess replays the endpoint's
     read-built body (engagement._read_built_writes) when both name the same object;
     a captured body, or another object's capture, keeps its own."""
     from harness.engagement import _body_quality, template_body_is_read_built
@@ -273,7 +273,7 @@ _SPECIALTY_KEYWORDS = {
 
 def _derived_class_confirmed(node: dict, specialty: str) -> bool:
     """True iff the node already has a CONFIRMED finding of the derived specialty's
-    class (R21) -- so we skip only the redundant agent re-probe for that class, not
+    class -- so we skip only the redundant agent re-probe for that class, not
     all further work on the endpoint."""
     kws = _SPECIALTY_KEYWORDS.get(specialty, (specialty,))
     for f in node.get("findings") or []:
@@ -337,8 +337,7 @@ def _fill_path_ids(path: str, template: dict | None, id_val: str) -> str:
 
 def _seed_exchange(base_url: str, node: dict, headers: dict, id_fill: str,
                    template: dict | None = None) -> HttpExchange:
-    """Build the probe exchange for a node. When a captured request TEMPLATE exists
-    (R05), replay its real body, query and content-type, and fill `{id}` with the
+    """Build the probe exchange for a node. When a captured request TEMPLATE exists, replay its real body, query and content-type, and fill `{id}` with the
     OBSERVED object id rather than "1" -- overlaying the probe identity's own auth
     headers so we test AS that identity but with the captured request's real shape.
     With no template it fabricates as before (empty body, id_fill, no query)."""
@@ -598,7 +597,7 @@ async def investigate_worklist(
     no agent work left is passed over without a skip entry. Each node whose legs run
     here is added (not one whose leg raised, so that leg is tried again).
 
-    `scanner_overlap_appendix` (HU-8): when True, a node whose findings are all
+    `scanner_overlap_appendix`: when True, a node whose findings are all
     scanner-equivalent classes and that has no structural signal of its own
     (scanner_overlap.is_scanner_equivalent_node) runs no agent probe and spends no
     `max_nodes` slot; it is skipped as `scanner_overlap` (its shape-driven legs
@@ -653,7 +652,7 @@ async def investigate_worklist(
                             "reason": problem, "next_action": "Supply an in-scope complete capture and its owning identity"})
             continue
         node = _with_probe_template(node)
-        # R21: completion belongs to an (endpoint, check) case, not the whole
+        # Completion belongs to an (endpoint, check) case, not the whole
         # endpoint -- a "validated" endpoint may still hold UNRELATED vulnerabilities.
         # So we no longer skip a validated endpoint wholesale; we skip only the
         # redundant AGENT re-probe of a derived class already confirmed here.
@@ -675,7 +674,7 @@ async def investigate_worklist(
             overlap_skip = not open_probes
             derived = open_probes[0] if open_probes else None
         if overlap_skip:
-            # HU-8: out of the agent budget, not counted as eligible work.
+            # Out of the agent budget, not counted as eligible work.
             eligible, derived, open_probes = False, None, []
         if eligible:
             eligible_count += 1
@@ -698,7 +697,7 @@ async def investigate_worklist(
         # probe from the lowest-trust identity that can reach it (strongest proof).
         probe_role = min(reach, key=_trust) if reach else (roles[0].role if roles else "anonymous")
         # E5b: a capture variant carries the identity that made it (or, R11-10, the
-        # identity it was substituted for); replay it as that identity. Otherwise (WL-02), within the probe role, probe as a principal whose
+        # identity it was substituted for); replay it as that identity. Otherwise, within the probe role, probe as a principal whose
         # OWN cell reached the node, so a same-role principal that was denied is never used.
         probe_session = node.get("probe_session")
         if probe_session is None:
@@ -762,7 +761,7 @@ async def investigate_worklist(
         precond_findings: list[dict] = []
         policy_blocked_leg = False
         if do_precond:
-            # R23: the precondition budget bounds ATTEMPTS, not confirmations. Count
+            # The precondition budget bounds ATTEMPTS, not confirmations. Count
             # the attempt here (a leg was run on this node) regardless of whether it
             # confirmed -- otherwise max_precondition_legs was a confirmation ceiling
             # that never bit on the far-more-common no-finding path.

@@ -321,7 +321,7 @@ class DegradedExecutionTests(unittest.TestCase):
                 self.assertTrue(record["_excluded_verified"])
                 self.assertTrue(record["health_problems"])
 
-    def test_degraded_attempt_makes_the_run_ineligible_and_is_reported(self):  # R47, caller-level
+    def test_degraded_attempt_makes_the_run_ineligible_and_is_reported(self):  # caller-level
         artifact = {**_artifact(), "result": {"degraded": True, "errors": [{"error": "model unavailable"}]},
                     "auth": {"requested": True, "ok": False, "degraded": True}}
         scorecard, record, summary = _orchestrate_single(artifact)
@@ -406,7 +406,7 @@ class OracleVerdictTests(unittest.TestCase):
         self.assertTrue(scorecard["eligible"])
         self.assertEqual(scorecard["objective"]["first_attempt_successes"], 0)
 
-    def test_record_and_assembly_reject_a_non_boolean_verdict(self):  # R48, library boundary
+    def test_record_and_assembly_reject_a_non_boolean_verdict(self):  # Library boundary
         for bad in ("false", 1, None):
             with self.subTest(verdict=bad):
                 with self.assertRaises(BenchmarkContractError):

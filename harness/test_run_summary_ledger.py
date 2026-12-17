@@ -85,7 +85,7 @@ def _build(ollama) -> Orchestrator:
 
 
 class RunSummaryLedgerTests(unittest.IsolatedAsyncioTestCase):
-    """ER-2: one canonical RUN_SUMMARY event per standalone run, carrying the
+    """One canonical RUN_SUMMARY event per standalone run, carrying the
     effort breakdown, elapsed wall-clock, the B2-1 degraded flag, and
     validator/leg dispatch counts -- and zero when analyze() is nested inside
     an engagement's shared run_context."""

@@ -46,7 +46,7 @@ class _ProbeMixin:
                 elif 300 <= (outcome.status or 0) < 400:
                     self._note_dir_redirect(path, _header_value(outcome.headers, "Location"))
             return outcome.status or 0, outcome.body or "", _header_value(outcome.headers, "Allow")
-        # ARC-7: no raw client. Without a run the probe sends through a standalone one
+        # No raw client. Without a run the probe sends through a standalone one
         # (transport_for): scope, budget and the connect-time pin apply, and an empty
         # scope admits no host.
         from harness import global_throttle

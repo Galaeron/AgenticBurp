@@ -36,7 +36,7 @@ def http_json(method: str, url: str, body: dict | None, timeout: float) -> tuple
 
 
 def _payload_defect(http_status, body) -> str | None:
-    """Why `body` is not a usable /analyze analysis, or None if it is (R44).
+    """Why `body` is not a usable /analyze analysis, or None if it is.
 
     Validity used to rest on `raw_error` strings alone, so HTTP 200 `{}` (no
     analysis at all) and a degraded response with no agent reports both counted
@@ -110,7 +110,7 @@ def main(argv=None) -> int:
     if args.limit:
         exchanges = exchanges[: args.limit]
 
-    # ARC-8: readiness (backend probe, agent models, model egress) is the
+    # Readiness (backend probe, agent models, model egress) is the
     # authenticated /health/details; /health is liveness only.
     status, health = http_json("GET", f"{args.server}/health/details", None, 30)
     status, cleared = http_json("POST", f"{args.server}/cache/clear", None, 60)

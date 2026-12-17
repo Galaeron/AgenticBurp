@@ -271,9 +271,9 @@ class FamilyRunner:
         reported_budget = agent._reported_body_budget(body_budget, max_body_chars)
         prompt_fit = None
         try:
-            # SKL-5: ground every routed member, not just the primary --
+            # Ground every routed member, not just the primary --
             # one built-in note per member under knowledge.FAMILY_NOTE_CAP.
-            # TOK-4: the composed prompt is fitted to the context window the
+            # The composed prompt is fitted to the context window the
             # same way BaseAgent.run fits a single agent's.
             subject = _FamilyPromptSubject(self.family_name, self.members)
             system_prompt, user_prompt, prompt_fit = await _fitted_prompts(
@@ -287,7 +287,7 @@ class FamilyRunner:
                 temperature=agent.temperature,
             )
             raw_findings = required_findings(parsed)
-            # W-7/W-24/R02, same as BaseAgent.run: strip harness-owned
+            # Same as BaseAgent.run: strip harness-owned
             # authority fields from untrusted model output before it
             # becomes a Finding. vulnerability_class itself is preserved
             # verbatim -- this only removes fields like confirmed/proof_id.

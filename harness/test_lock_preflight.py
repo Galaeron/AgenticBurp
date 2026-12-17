@@ -1,4 +1,4 @@
-"""OPS-3: the installed-versus-lock preflight and the places that call it.
+"""The installed-versus-lock preflight and the places that call it.
 
 The exact environment the audit found (mitmproxy 12.2.3 and brotli 1.2.0 against a lock
 pinning 12.3.1 and 1.2.1) is the positive case; the same environment at the locked

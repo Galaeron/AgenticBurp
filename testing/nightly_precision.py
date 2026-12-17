@@ -145,7 +145,7 @@ async def _run_corpus() -> dict[str, list[str]]:
 
 
 def main() -> int:
-    from evaluation.eval_health import evaluate_health  # R01: real production consumer
+    from evaluation.eval_health import evaluate_health  # real production consumer
 
     tmp = tempfile.mkdtemp(prefix="nightly_precision_")
     orig_db_path = store._DB_PATH

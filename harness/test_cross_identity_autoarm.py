@@ -1,4 +1,4 @@
-"""W-12: cross-identity confirmation is auto-armed for applicable object-scoped
+"""cross-identity confirmation is auto-armed for applicable object-scoped
 requests WITHIN an active, scoped engagement that has registered identities --
 and only then. Applicability is automatic; authorization to send stays explicit
 (active_enabled AND identities for the host)."""

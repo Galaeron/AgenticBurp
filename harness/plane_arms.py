@@ -1,4 +1,4 @@
-"""Burp-plane observations and their Python judges, part 8 (review item 12, batch F2).
+"""Burp-plane observations and their Python judges, part 8.
 
 Same contract as plane_observations (which routes them): the Burp arm executes
 and posts what it saw; the judge here applies the rule of the capability's own
@@ -197,7 +197,7 @@ def judge_sql_injection(obs: SqlInjectionObservation, plan: dict, can_confirm: b
     """sqlmap's dependency-free confirmer (_boolean_probe_fallback) for one
     parameter: the tautology and the contradiction answer differently (status, or a
     length delta), not both with a DB error, and the reversed repeat reproduces it:
-    confirmed 0.85 (BM-2). A DB error without that differential is a candidate,
+    confirmed 0.85. A DB error without that differential is a candidate,
     inconclusive 0.3; otherwise rejected 0.1. A probe unanswered is no negative."""
     from harness.validators.sqlmap_params import answers_differ, boolean_probe_payloads
     from harness.validators.sqlmap_signals import _text_has_db_error_markers as db_error

@@ -1,5 +1,5 @@
 """
-Caller-level tests for testing/labels/manifest.py (PR-2, BP-0).
+Caller-level tests for testing/labels/manifest.py.
 
 Discovered both via `python -m unittest discover -s testing -p test_*.py`
 (harness.suite's smoke/full tiers) and directly via

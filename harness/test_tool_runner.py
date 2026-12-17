@@ -38,7 +38,7 @@ class DockerCmdTests(unittest.TestCase):
         self.assertNotIn("--add-host", cmd)
 
     def test_sandbox_hardening_flags_present_by_default(self):
-        # W-26: drop caps, block privilege escalation, cap pids/cpu/memory.
+        # Drop caps, block privilege escalation, cap pids/cpu/memory.
         cmd = tr.docker_cmd("img:1", ["x"])
         self.assertIn("--cap-drop", cmd)
         self.assertIn("ALL", cmd)

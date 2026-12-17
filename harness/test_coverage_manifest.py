@@ -280,7 +280,7 @@ class ModelExtensionTests(unittest.TestCase):
         self.assertTrue(CHECKS_BY_ID["WSTG-INJT-05"].is_wstg())
 
     def test_mass_assignment_is_wstg_injt_20_with_external_refs(self):
-        # WG-1: current WSTG has Mass Assignment (INJT-20), so the row left its
+        # Current WSTG has Mass Assignment (INJT-20), so the row left its
         # internal AV-MASSASSIGN-01 id; the API-layer sources stay attached.
         c = CHECKS_BY_ID["WSTG-INJT-20"]
         self.assertTrue(c.is_wstg())
@@ -299,7 +299,7 @@ class ModelExtensionTests(unittest.TestCase):
 
 
 class SafetyPropertyLedgerTests(unittest.TestCase):
-    """GAP-4: the harness safety properties have their own section of the ledger."""
+    """The harness safety properties have their own section of the ledger."""
 
     def setUp(self):
         self._tmp = Path(tempfile.mkdtemp(prefix="cov_safety_"))
@@ -364,10 +364,10 @@ class SafetyPropertyLedgerTests(unittest.TestCase):
 
 
 class RegisteredLiveTestStatusTests(unittest.TestCase):
-    """GAP-2: a requirement with a registered live test reports that test's real status,
+    """A requirement with a registered live test reports that test's real status,
     never `gap_unimplemented`, and the statuses that block the gate are the documented ones."""
 
-    #: requirements GAP-2 registered from live loopback legs that already existed.
+    # Requirements GAP-2 registered from live loopback legs that already existed.
     GAP2_REGISTERED = {"WSTG-IDNT-04", "WSTG-BUSL-02", "WSTG-BUSL-05", "WSTG-INJT-05.6",
                        "WSTG-CLNT-07"}
 

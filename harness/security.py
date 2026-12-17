@@ -117,7 +117,7 @@ def redact_headers(headers: dict[str, str]) -> dict[str, str]:
     return result
 
 
-# PR-9 / R09: the header path above withholds secrets carried in HEADERS
+# The header path above withholds secrets carried in HEADERS
 # (Authorization, Cookie, ...). It does nothing for a secret carried in a
 # URL query param (?token=...) or a JSON/form request or response BODY
 # field (e.g. {"password": "..."}, including nested inside another
@@ -349,7 +349,7 @@ def redact_secrets_in_body(body):
     Best-effort only, same as redact_secrets_in_url: this recognizes
     secrets by FIELD NAME, not by scanning values for credential-shaped
     content, so it is not a guarantee that no secret of any form reaches
-    the model -- see PR-9 / R09.
+    the model
     """
     if body is None:
         return body
@@ -470,7 +470,7 @@ def sanitize_data(value, *, known_values=(), _keep_metrics=True):
     return sanitize_text(value, known_values=known_values) if isinstance(value, str) else value
 
 
-# TOK-6: one sanitised view per exchange. One exchange is routed to several agents
+# One sanitised view per exchange. One exchange is routed to several agents
 # (and the coordinator), and each used to sanitise the same bodies again from scratch;
 # sanitising a large body dominates the cost of building a prompt. The view is a pure
 # function of the exchange's text and of the redaction policy, so it is cached by a

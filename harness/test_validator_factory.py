@@ -1,4 +1,4 @@
-"""Refactor item 1: one validator factory, and the engagement-path defect it fixes.
+"""One validator factory, and the engagement-path defect it fixes.
 
 Before the factory, investigate_engagement built its legs by hand: the
 deserialization OOB leg got no collaborator (its beacon pointed at the shared

@@ -1,4 +1,4 @@
-"""Exchange-observation repository of the harness state store (I02-C).
+"""Exchange-observation repository of the harness state store.
 
 Observation piles, their revisions and attributions.
 
@@ -21,7 +21,7 @@ from harness.models import HttpExchange
 
 
 # ---------------------------------------------------------------------------
-# I02-C: supplied observations that produced no finding stay available, so a
+# Supplied observations that produced no finding stay available, so a
 # later analysis can compare against them. Contract and owner decisions:
 # docs/OBSERVATION_MEMORY.md. Write: record_observation. Read (the one bounded
 # path): select_observations, rendered by observation_context_block. Analyst

@@ -1,4 +1,4 @@
-"""ARC-13: the durable evidence ledger is hash-chained and verifiable, and
+"""The durable evidence ledger is hash-chained and verifiable, and
 `put_evidence_blob` asserts that what it is given was redacted. The chain lives in
 the `ledger_chain` side table (one row per event); `ledger_events` keeps its schema.
 

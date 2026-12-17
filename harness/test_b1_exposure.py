@@ -1,4 +1,4 @@
-"""B1-T1: the sensitive-field exposure oracle (api_security, "excessive data exposure").
+"""The sensitive-field exposure oracle (api_security, "excessive data exposure").
 
 Every case drives the production confirmation caller,
 ``Orchestrator._validate_findings``, through the real registry routing against an

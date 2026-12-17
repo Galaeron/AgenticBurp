@@ -7,7 +7,7 @@ finding.confirmed and finding.confidence > _CROSS_IDENTITY_REJECT_CAP`)
 actually fires and downgrades a finding when armed, and does NOT fire when
 the cross_identity validator is absent.
 
-RA-7: cross_identity_validator.py returns status="not_confirmed" for THREE
+cross_identity_validator.py returns status="not_confirmed" for THREE
 distinct outcomes -- a genuine control-held reject (every considered identity
 + anon denied), a BFLA reached-but-unproven observation, and an
 ownership-authorized observation. Only the control-held reject sets

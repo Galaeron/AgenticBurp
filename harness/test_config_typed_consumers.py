@@ -1,4 +1,4 @@
-"""Refactor item 10, batch G2: consumers read the typed config, defaults live once.
+"""Consumers read the typed config, defaults live once.
 
 How a typed config is made (the only ways): the server's startup load
 (config_model.load_config) and config_model.build_config(dict), which merges a

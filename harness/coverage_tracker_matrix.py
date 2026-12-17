@@ -94,7 +94,7 @@ class _MatrixMixin:
     def build(self, endpoints: dict[str, dict], identities: list[str],
               identity_roles: dict[str, str] | None = None) -> dict:
         """Fill applicability across identities × endpoints × checks, then mark
-        reachability skips. `identities` are durable principal ids (R02);
+        reachability skips. `identities` are durable principal ids;
         `identity_roles` maps each to its role for reachability (reachable_roles is
         role-based) -- defaulting a principal to itself when unmapped. `endpoints`
         maps endpoint_key -> a dict carrying path/methods/access/reachable_roles/
@@ -197,7 +197,7 @@ class _MatrixMixin:
         return n
 
     def record_execution_events(self, events) -> int:
-        """Record REAL leg executions into the matrix (R01).
+        """Record REAL leg executions into the matrix.
 
         Each event is a mapping identifying a cell (`identity`, `endpoint_key`, and
         either a `check_id` or a `confirmation` leg name) plus the observed
@@ -219,7 +219,7 @@ class _MatrixMixin:
             if not ident or not ep_key or status is None:
                 continue
             if ev.get("check_id"):
-                # WG-1: an event naming a legacy (pre-WG-1) id lands on its current
+                # An event naming a legacy (pre-WG-1) id lands on its current
                 # cell; an unknown id matches no cell and is skipped below. Events
                 # come from this run's legs (no persisted ledger is replayed), so an
                 # unmarked event uses the current id scheme; one stamped

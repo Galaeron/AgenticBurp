@@ -1,4 +1,4 @@
-"""R11-6: captured principals mapped to run identities, and mass-assignment bodies
+"""Captured principals mapped to run identities, and mass-assignment bodies
 built from an object's read.
 
 (a) A capture whose credentials hold a token this run issued (with server cookies

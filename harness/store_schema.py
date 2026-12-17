@@ -162,7 +162,7 @@ CREATE INDEX IF NOT EXISTS idx_proof_case ON proof_records(case_id);
 CREATE INDEX IF NOT EXISTS idx_proof_run ON proof_records(run_id);
 """
 
-# AR-08a: the policy fingerprint a proof was decided under (ProofRecord.
+# The policy fingerprint a proof was decided under (ProofRecord.
 # policy_fingerprint), so proofs read back from the store group exactly as in-run
 # proofs do. Versioned additive migration: a NEW side table keyed on proof_id plus
 # the 'proof-identity-schema' marker in state_metadata. proof_records itself is not
@@ -275,7 +275,7 @@ CREATE TABLE IF NOT EXISTS plane_dispatches (
 );
 """
 
-# P0-1: the durable stream for harness.evidence_ledger.EvidenceLedger. Append-only
+# The durable stream for harness.evidence_ledger.EvidenceLedger. Append-only
 # (event_id is the primary key and every write is INSERT OR IGNORE -- a caller
 # re-persisting the same event, e.g. after a retry, is a no-op, never an overwrite)
 # so the audit trail behind reconstruct()/reproduction_recipe() survives a process
@@ -370,7 +370,7 @@ CREATE TABLE IF NOT EXISTS issue_merges (
 );
 """
 
-# I02-C: supplied observations, retained whether or not they produced a finding,
+# Supplied observations, retained whether or not they produced a finding,
 # so a later analysis of the same endpoint can compare against them. Immutable
 # capture facts live in exchange_observations (only the deletion tombstone ever
 # updates a row); correctable analyst attribution is an append-only revision
@@ -469,7 +469,7 @@ class StoreCallOnEventLoop(RuntimeError):
 
 
 def _check_loop_guard() -> None:
-    """Item 17: refuse (or record) a store connection opened on an event-loop thread.
+    """Refuse (or record) a store connection opened on an event-loop thread.
     Async code reaches the store through asyncio.to_thread / run_in_executor, whose
     worker threads run no loop. Off unless harness.store._LOOP_GUARD is set."""
     mode = _store._LOOP_GUARD
@@ -548,7 +548,7 @@ _PROOF_COLUMNS = (
     "verdict, executed, legacy, baseline_artifact_id, attack_artifact_id, "
     "control_artifact_ids_json, expected_invariant, observed_result, limitation, created_at"
 )
-# AR-08a: every proof read joins its persisted policy fingerprint ("" when absent).
+# Every proof read joins its persisted policy fingerprint ("" when absent).
 _PROOF_SELECT = (
     ", ".join(f"p.{col.strip()}" for col in _PROOF_COLUMNS.split(","))
     + ", COALESCE(i.policy_fingerprint, ''), COALESCE(es.evidence_source, '')"

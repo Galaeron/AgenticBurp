@@ -1,7 +1,7 @@
 """Engagement state routes: the engagement view, the I16 declarations (protected paths,
 owners) and the access-matrix questions.
 
-ARC-9: split out of harness/server.py. build_router(srv, router) adds these
+Split out of harness/server.py. build_router(srv, router) adds these
 routes to `router` (harness.server_app.build_app passes app.router) and reads per-process
 state and the helpers tests patch through the HarnessServer `srv`
 (srv.orchestrator, srv._require_auth, ...) at request time, so each app
@@ -92,7 +92,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
     async def engagement_declarations_save(host: str, req: DeclarationsRequest,
                                            authorization: str | None = Header(default=None)):
         """Explicitly save (replace) the operator's protected_paths and owners for one
-        target (I16). Saving applies them to nothing: an investigation uses them only
+        target. Saving applies them to nothing: an investigation uses them only
         with use_saved_declarations. Empty lists for both clear the saved entry."""
         srv._require_auth(authorization)
         target = _declarations_target(host, req.base_url)

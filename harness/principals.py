@@ -1,5 +1,5 @@
 """
-principals.py -- explicit principal / session / ownership model (Astra T02, R27).
+principals.py -- explicit principal / session / ownership model (Astra T02).
 
 The harness has conflated three different things behind "identity":
 

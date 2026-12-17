@@ -10,7 +10,7 @@ import static com.harness.llm.logic.XssPayloads.*;
 import static org.junit.jupiter.api.Assertions.*;
 
 /** Payload selection only: the verdict cases (the former XssPayloadLogicTest) are
- * harness/test_plane_observations.py ReflectionContextJudgeTests (review item 12). */
+ * harness/test_plane_observations.py ReflectionContextJudgeTests. */
 public final class XssPayloadsTest {
 
     @Test

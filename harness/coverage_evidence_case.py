@@ -44,7 +44,7 @@ def evidence_for(*, check_id: str, aspect: str, label: str = "automated",
 
 
 class EvidenceCase(unittest.TestCase):
-    #: tests may point this at a temp dir; None -> the run-specific evidence dir.
+    # Tests may point this at a temp dir; None -> the run-specific evidence dir.
     evidence_dir_override = None
 
     def record_observation(self, observation: dict) -> None:

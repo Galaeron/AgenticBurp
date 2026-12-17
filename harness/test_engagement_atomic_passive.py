@@ -332,7 +332,7 @@ finally: fixture.doCleanups()
             conn.execute("ALTER TABLE findings DROP COLUMN engagement_id")
             conn.execute("ALTER TABLE ledger_events DROP COLUMN engagement_id")
             # A database from before these columns also predates versioned migrations
-            # (item 17): version 0, so the next connect re-runs the guarded adds.
+            # Version 0, so the next connect re-runs the guarded adds.
             conn.execute("DROP TABLE schema_version")
             conn.commit()
         finally:
@@ -348,7 +348,7 @@ finally: fixture.doCleanups()
         cache.init_cache(db_path=str(Path(self.tmp.name) / "cache.db"))
         provider = ContextProvider()
         self.server.orchestrator = _build(provider)
-        # A known window large enough that prompt fitting (TOK-4) keeps the prior
+        # A known window large enough that prompt fitting keeps the prior
         # findings: with the unknown-window fallback they are elided, and both
         # the reuse check and the injected-leak control below see nothing.
         from harness import prompt_budget

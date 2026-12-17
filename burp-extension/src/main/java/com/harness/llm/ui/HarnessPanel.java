@@ -80,7 +80,7 @@ public class HarnessPanel extends JPanel {
                 statusLabel.setForeground(Color.RED);
                 return;
             }
-            // ARC-8: on success the supplier carries the readiness note from
+            // On success the supplier carries the readiness note from
             // GET /health/details (null when ready); orange when it says why
             // the paired harness is not ready, so "Authenticated" is not read
             // as "the model backend works".
@@ -317,7 +317,7 @@ public class HarnessPanel extends JPanel {
         sb.append("# LLM Harness Report\n\n");
         sb.append("Generated ").append(java.time.Instant.now()).append("\n\n");
 
-        // R16: severity is impact, not proof -- the headline separates the two so a critical
+        // Severity is impact, not proof -- the headline separates the two so a critical
         // unverified finding is never read as a confirmed critical.
         java.util.List<Finding> allFindings = new java.util.ArrayList<>();
         for (int i = 0; i < listModel.size(); i++) {
@@ -346,7 +346,7 @@ public class HarnessPanel extends JPanel {
                 }
                 if (ar.findings == null || ar.findings.isEmpty()) continue;
                 for (Finding f : ar.findings) {
-                    // EFF-4: the evidence tier leads; the model score trails, labelled uncalibrated.
+                    // The evidence tier leads; the model score trails, labelled uncalibrated.
                     sb.append(String.format("- **[%s] %s** -- %s (severity: %s, basis: %s%s; %s)%n",
                             ar.agent, f.vulnerability_class, FindingPresentation.stateLabel(f), f.severity, f.basis,
                             f.owasp_category != null ? ", " + f.owasp_category : "",
@@ -354,14 +354,12 @@ public class HarnessPanel extends JPanel {
                     sb.append("  - Summary: ").append(f.summary).append('\n');
                     sb.append("  - Evidence: ").append(f.evidence).append('\n');
                     sb.append("  - Next step: ").append(f.suggested_test).append('\n');
-                    // R06 (self-reviewed / UNBUILT, see AnalysisModels.Finding's own note --
-                    // no JDK here to compile or test this file): `confirmed` only means a
+                    // `confirmed` only means a
                     // deterministic leg fired once; `verification_state`/`oracle_verified`
                     // is the STRICTER oracle bar (N-of-N reproduction + a clean negative
-                    // control). Before this change the panel collapsed both axes into one
-                    // CONFIRMED/HYPOTHESIS label, so an oracle-verified finding and a
-                    // merely leg-confirmed one were shown identically.
-                    // R16: the label is derived from the same server-owned maturity as the
+                    // control). The two axes are shown apart, so an oracle-verified
+                    // finding never reads the same as a merely leg-confirmed one.
+                    // The label is derived from the same server-owned maturity as the
                     // evidence line below (FindingPresentation), so the two cannot disagree.
                     String verificationLabel = FindingPresentation.stateLabel(f);
                     sb.append("  - Verification status: ").append(verificationLabel).append('\n');
@@ -415,7 +413,7 @@ public class HarnessPanel extends JPanel {
                 continue;
             }
             for (Finding f : ar.findings) {
-                // EFF-4: the evidence tier leads; the model score trails, labelled uncalibrated.
+                // The evidence tier leads; the model score trails, labelled uncalibrated.
                 sb.append(String.format("  - [%s] %s severity=%s basis=%s%s%n",
                         f.vulnerability_class, FindingPresentation.stateLabel(f), f.severity, f.basis,
                         f.owasp_category != null ? " owasp=" + f.owasp_category : ""));
@@ -455,7 +453,7 @@ public class HarnessPanel extends JPanel {
                 for (AgentReport ar : entry.response().agent_reports) {
                     if (ar.findings == null) continue;
                     for (Finding f : ar.findings) {
-                        // R16: the confidence cut-off hides low-confidence HYPOTHESES from the
+                        // The confidence cut-off hides low-confidence HYPOTHESES from the
                         // headline; a harness-confirmed finding (including a passive observation)
                         // is never hidden by the model's confidence.
                         if (f.confidence < MIN_REPORT_CONFIDENCE && !FindingPresentation.isConfirmed(f)) continue;

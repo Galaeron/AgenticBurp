@@ -10,8 +10,8 @@ import java.util.regex.Pattern;
 /**
  * Probe construction for jwt_validation: finds the token's carrier, forges
  * the alg:none and garbled-signature variants and picks the cookies a probe
- * may keep. No verdict: the harness judges the posted sends (item 12,
- * plane_observations._judge_jwt). Montoya-free --
+ * may keep. No verdict: the harness judges the posted sends
+ * (plane_observations._judge_jwt). Montoya-free --
  * base64url and a narrow regex substitution on the header segment only
  * (never touching the payload or attempting to forge a valid signature),
  * no JSON library needed for this narrow a task. Ties directly to the
@@ -118,7 +118,7 @@ public final class JwtProbes {
     }
 
     /**
-     * Where a request carries its JWT (code review 02 RV-J residual N2): a
+     * Where a request carries its JWT: a
      * header, whose value is {@code prefix + token}, or a cookie.
      */
     public record Carrier(boolean cookie, String name, String prefix, String token) {
@@ -186,7 +186,7 @@ public final class JwtProbes {
 
     /**
      * The request's cookies that the probes may keep when the token alone is
-     * refused (batch RV-Q item Q3): neither the carrier nor credential-like
+     * refused: neither the carrier nor credential-like
      * by name or value (see {@link #isCredentialHeader}), nor a session or
      * login name such as PHPSESSID or connect.sid -- a tenant, a locale, a
      * theme. Returns them as a Cookie header value, or null if there are none.

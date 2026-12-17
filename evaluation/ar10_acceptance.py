@@ -1,4 +1,4 @@
-"""AR-10 part B: the frozen `acceptance.json` of one run (spec 3.3).
+"""The frozen `acceptance.json` of one run (spec 3.3).
 
 Each hard criterion the sealed scorer takes from acceptance.json (L1-L5, L7, L9,
 L10; L8 the scorer computes from the replay audit itself) is computed here from the
@@ -9,7 +9,7 @@ criterion is "fail".
 
 Run-directory layout read (the part-B live run writes it):
 
-- job-status.json, result-integrity.json, result.json, replay-audit.json (the AR-08c
+- job-status.json, result-integrity.json, result.json, replay-audit.json (the
   `replay_audit.py` output);
 - the L2 pins: live-settings.json, effective-config.json, loaded-package.txt and
   enabled-features.json (the enabled-feature manifest of spec 3.2).

@@ -155,7 +155,7 @@ async def crawl(
     if robots_url != base_url.split("#", 1)[0]:
         queue.append((robots_url, 0, False))
 
-    # ARC-7: no raw client. Without a run the crawl sends through a standalone one
+    # No raw client. Without a run the crawl sends through a standalone one
     # (transport_for): scope, budget and the connect-time pin apply, every redirect hop
     # is scope-checked, and an empty scope admits no host.
     _tt, _owned = (None, None)

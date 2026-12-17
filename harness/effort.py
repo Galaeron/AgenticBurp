@@ -50,7 +50,7 @@ class CallRecord:
     model: str
     prompt_tokens: int | None
     completion_tokens: int | None
-    # SC-13: unified trace metadata for every model path. All default to neutral
+    # Unified trace metadata for every model path. All default to neutral
     # values, so the 4-positional CallRecord(kind, model, pt, ct) construction and
     # every existing 4-arg record()/commit() call are unchanged; a plain
     # token-only record still round-trips exactly as before.
@@ -82,7 +82,7 @@ class CallRecord:
         return (self.prompt_tokens or 0) + (self.completion_tokens or 0)
 
     def to_dict(self) -> dict:
-        """One flat trace row for the run-ledger / audit surfaces (SC-13)."""
+        """One flat trace row for the run-ledger / audit surfaces."""
         return {
             "kind": self.kind.value if isinstance(self.kind, CallKind) else str(self.kind),
             "model": self.model, "provider": self.provider,
@@ -103,7 +103,7 @@ class CallRecord:
         }
 
 
-# SC-13: the additive trace fields record()/commit() may forward to CallRecord.
+# The additive trace fields record()/commit() may forward to CallRecord.
 # A key outside this set is a caller bug, so it is rejected (fail closed) rather
 # than silently dropped.
 _TRACE_FIELDS = frozenset({
@@ -146,7 +146,7 @@ class EffortLedger:
         return rec
 
     def trace(self) -> list[dict]:
-        """The full run trace as flat rows (SC-13), oldest first."""
+        """The full run trace as flat rows, oldest first."""
         return [r.to_dict() for r in self.records]
 
     @property
@@ -193,21 +193,21 @@ class EffortBudget:
     # on real sleeps. Defaults to the real clock in production.
     clock: Callable[[], float] = field(default=time.monotonic, repr=False)
     _overspend_confirmed: bool = field(default=False, repr=False)
-    # SC-8: the deadline is now set at construction (see __post_init__),
+    # The deadline is now set at construction (see __post_init__),
     # not on first record() -- a budget with max_duration_s set is live
     # from the moment it exists, not from the moment work starts. This is
     # a deliberate tightening (harder, not looser): an idle budget can now
     # expire from time alone, closing the gap where dispatch could stall
     # indefinitely before the wall-clock limit ever engaged.
     _deadline: float | None = field(default=None, repr=False)
-    # SC-8: in-flight reservations from reserve(), not yet committed or
+    # in-flight reservations from reserve(), not yet committed or
     # released. Only touched by reserve()/commit()/release(); a caller
     # using only allow()/record() never moves this off 0.
     _reserved: int = field(default=0, repr=False, compare=False)
     # Completed calls with missing provider counts consume admission capacity
     # conservatively. This is an estimate debit, NEVER measured token usage.
     _unmeasured_admission: int = field(default=0, repr=False, compare=False)
-    # SC-8: serializes reserve()/commit()/release()/record() so concurrent
+    # Serializes reserve()/commit()/release()/record() so concurrent
     # dispatch cannot race the check-then-increment in reserve() past the
     # budget. Not used by allow(), which stays a pure, lock-free check.
     _lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
@@ -284,7 +284,7 @@ class EffortBudget:
 
     def reserve(self, estimated_tokens: int) -> tuple[bool, str]:
         """
-        SC-8: atomic pre-dispatch reservation for concurrent callers.
+        Atomic pre-dispatch reservation for concurrent callers.
         Mirrors allow()'s SOFT/HARD/deadline semantics, but checks
         COMMITTED + IN-FLIGHT spend (self.spent + self._reserved) instead
         of committed spend alone, so N concurrent dispatchers cannot all
@@ -295,7 +295,7 @@ class EffortBudget:
         """
         with self._lock:
             duration_passed = self._deadline_passed()
-            # R4: admission includes the REQUESTED amount, so a hard budget of
+            # Admission includes the REQUESTED amount, so a hard budget of
             # 100 cannot admit reserve(60) twice (120).
             requested = max(0, estimated_tokens)
             token_full = self.total_tokens is not None and (
@@ -324,7 +324,7 @@ class EffortBudget:
     def commit(self, kind: CallKind, model: str, prompt_tokens: int, completion_tokens: int,
                reserved: int = 0, **meta) -> CallRecord:
         """
-        SC-8: settle a reserve() with the real usage once a call
+        Settle a reserve() with the real usage once a call
         completes. Releases the estimate that reserve() held and records
         the actual usage in one atomic step, so `spent` ends identical to
         a bare record() of those actuals. Calls self.ledger.record
@@ -341,7 +341,7 @@ class EffortBudget:
             return record
 
     def release(self, reserved: int) -> None:
-        """SC-8: full refund of a reservation for a call that failed or
+        """Full refund of a reservation for a call that failed or
         was aborted before producing any usage to record -- no ledger
         write, unlike commit()."""
         with self._lock:

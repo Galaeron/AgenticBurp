@@ -1,4 +1,4 @@
-"""WL-02: the role/access matrix is keyed by principal, and object ids share one rule.
+"""The role/access matrix is keyed by principal, and object ids share one rule.
 
 X2 of the 2026-10-21 cross-request acceptance spec: two accounts with the SAME role
 (alice and bob, both `user`) plus anonymous, against an owned loopback app with

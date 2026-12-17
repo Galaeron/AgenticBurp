@@ -82,7 +82,7 @@ class DriverPlanTests(unittest.TestCase):
         class _Resp:
             status_code = 200; headers = {}; text = "{}"
 
-        async def fake_request(self, method, url, **kw):  # W-16: transport uses .request
+        async def fake_request(self, method, url, **kw):  # Transport uses .request
             fetched.append(url)
             return _Resp()
 
@@ -112,7 +112,7 @@ class DriverPlanTests(unittest.TestCase):
             headers = {}
             text = '{"data":1}'
 
-        async def fake_request(self, method, url, **kw):  # W-16: transport uses .request
+        async def fake_request(self, method, url, **kw):  # Transport uses .request
             return _Resp()
 
         # analyze is heavy (real agents) -- stub it; we're testing the driver loop.
@@ -138,7 +138,7 @@ class DriverEndpointTests(unittest.TestCase):
         srv = server_of(make_app())
         self.srv = srv
         from fastapi.testclient import TestClient
-        # RB-1: state-changing routes require the bearer token even from
+        # state-changing routes require the bearer token even from
         # loopback; attach the (ephemeral, in this test env) token.
         self.client = TestClient(srv.app, base_url="http://localhost",
                                  headers={"Authorization": f"Bearer {srv._mutation_token()}"})
@@ -157,7 +157,7 @@ class DriverEndpointTests(unittest.TestCase):
         resp = self.client.post("/engagement/shop.test/run", json={"execute": True})
         # execute=True with no base_url has no parseable crawl target, so the
         # fail-closed active-crawl precondition refuses it with 403 before any
-        # field-level 400 -- scope/active preconditions are checked first (W-17).
+        # field-level 400 -- scope/active preconditions are checked first.
         self.assertEqual(resp.status_code, 403)
 
 

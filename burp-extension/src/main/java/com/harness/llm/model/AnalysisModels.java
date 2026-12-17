@@ -44,17 +44,12 @@ public class AnalysisModels {
         public String review_verdict;      // nullable
         public String review_note;         // nullable
         public boolean confirmed;
-        // P1.9 (Astra oracle + T01/T06 case/proof identity) -- WRITE-ONLY /
-        // SELF-REVIEWED addition: this repo has no JDK to compile or test the
-        // Burp extension (see CLAUDE.md hazard #6), so these fields are added
-        // to keep the wire format in sync with harness/models.py's Finding but
-        // are UNBUILT/UNVERIFIED. Before this change, a Finding crossing into
-        // the Burp panel silently DROPPED all seven of these -- Gson leaves an
-        // unmapped Java field at its default (false/"" ) rather than erroring,
-        // so the panel always showed an unconfirmed, non-oracle-verified,
-        // case/proof-less finding regardless of what the harness actually sent.
-        public String case_id;             // nullable/"" -- T01 case identity
-        public String proof_id;            // nullable/"" -- T01 proof identity
+        // Oracle and case/proof identity, kept in sync with harness/models.py's
+        // Finding: Gson leaves an unmapped Java field at its default (false/"")
+        // rather than erroring, so a field missing here would silently show every
+        // finding as unconfirmed, non-oracle-verified and case/proof-less.
+        public String case_id;             // nullable/"" -- case identity
+        public String proof_id;            // nullable/"" -- proof identity
         public String confirmed_by_leg;    // nullable/"" -- the confirming validator's name
         public boolean oracle_verified;    // oracle_framework.py's N-of-N + negative-control verdict
         public String verification_state;  // "candidate" | "verified"
@@ -96,12 +91,12 @@ public class AnalysisModels {
         public String evidence;
         public String executor;
         public String source_exchange_hash;
-        /** ARC-4: the single-use nonce POST /test-plans/{id}/dispatch issued for this run. */
+        /** The single-use nonce POST /test-plans/{id}/dispatch issued for this run. */
         public String dispatch_nonce;
     }
 
     /**
-     * Item 12: POST /test-plans/{plan_id}/observations. Exactly one observation
+     * POST /test-plans/{plan_id}/observations. Exactly one observation
      * field is set: the one for the plan's capability. The harness judges it.
      */
     public static class ObservationSubmission {

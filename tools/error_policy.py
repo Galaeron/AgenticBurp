@@ -1,4 +1,4 @@
-"""Catch-all handler check (review item 18, docs/ERROR_POLICY.md).
+"""Catch-all handler check (docs/ERROR_POLICY.md).
 
 Fails when a source file has more unmarked catch-all handlers than its line in
 tools/error_policy_baseline.txt allows (a file with no line allows none).

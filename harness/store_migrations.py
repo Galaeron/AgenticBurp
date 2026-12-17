@@ -1,4 +1,4 @@
-"""Numbered schema migrations of the harness state store (review item 17).
+"""Numbered schema migrations of the harness state store.
 
 One mechanism replaces the ad hoc "add the column if it is missing" steps that
 ran on every connection setup. The `schema_version` table holds one row per
@@ -199,7 +199,7 @@ def _m1_baseline(conn: sqlite3.Connection) -> None:
         except sqlite3.OperationalError as exc:
             if "duplicate column name" not in str(exc):
                 raise
-    # T06/R08: dedup on (fingerprint, case_id), not fingerprint alone, so a
+    # Dedup on (fingerprint, case_id), not fingerprint alone, so a
     # patched-fixture RETEST -- same coordinates, a NEW case identity -- is retained
     # as its own row (append-only retest history) instead of being IGNORE'd. Legacy
     # findings (empty case_id) still dedup by fingerprint. Suppression is unchanged:
@@ -210,7 +210,7 @@ def _m1_baseline(conn: sqlite3.Connection) -> None:
     conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_findings_fingerprint_case "
                  "ON findings(fingerprint, case_id)")
 
-    # W-9: re-fingerprint rows written by the old summary-based formula so they
+    # re-fingerprint rows written by the old summary-based formula so they
     # dedup consistently with new writes. Guarded by PRAGMA user_version so it
     # runs once per DB, and after the unique index exists. UPDATE OR IGNORE: if a
     # recomputed (fingerprint, case_id) would collide with an existing row, skip
@@ -229,7 +229,7 @@ def _m1_baseline(conn: sqlite3.Connection) -> None:
                          (new_fp, row[0]))
         conn.execute(f"PRAGMA user_version = {_store._FINGERPRINT_ALGO_VERSION}")
 
-    # T02: additive principal metadata on the existing identities table (reuse the
+    # Additive principal metadata on the existing identities table (reuse the
     # store, don't fork a second identity registry). Old rows default to unknown
     # tenant / no declared permissions / trust=1.
     ident_cols = {row[1] for row in conn.execute("PRAGMA table_info(identities)")}
@@ -325,7 +325,7 @@ def _m1_baseline(conn: sqlite3.Connection) -> None:
     """)
 
 
-# Item 17: an engagement snapshot is stored as parts, so a save writes only the
+# An engagement snapshot is stored as parts, so a save writes only the
 # parts that changed. One row per top-level key of the snapshot; a key named in
 # _SPLIT_KEYS whose value is a dict (the endpoints map, ~97% of a real snapshot)
 # gets a header row (item '', split=1) plus one row per entry (item '/<key>').

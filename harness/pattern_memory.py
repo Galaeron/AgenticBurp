@@ -52,7 +52,7 @@ DEFAULT_PATH = Path(__file__).parent / "pattern_memory.jsonl"
 # the check is applied case-insensitively), plain identifier characters only.
 # Anything else -- mixed alphanumeric tokens, emails, punctuation, long
 # opaque strings -- is generalized away rather than risk retaining private
-# data (R04). Deliberately favors false positives (overgeneralizing a real
+# data. Deliberately favors false positives (overgeneralizing a real
 # route word) over false negatives (retaining a private token).
 _SAFE_TOKEN = re.compile(r"^[a-z][a-z0-9_-]{0,31}$")
 
@@ -97,7 +97,7 @@ def signature_for(method: str, url: str, param_names: list[str] | None = None) -
     VALUES, headers, or any evidence/response content. Any path segment or
     parameter NAME that is not an ordinary route-word/identifier is
     generalized away by `_sanitize_path`/`_sanitize_names` before it can
-    enter the signature (R04) -- e.g. an email address or an opaque private
+    enter the signature -- e.g. an email address or an opaque private
     token never survives, whether it appears in the path or as a param name.
 
     `param_names=None` (the default) auto-extracts query parameter NAMES

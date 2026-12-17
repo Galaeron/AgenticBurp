@@ -55,7 +55,7 @@ def _short(*parts: object) -> str:
 
 
 # --------------------------------------------------------------------------- #
-# Batch H (refactor item 2): the one rule for "confirmed".
+# The one rule for "confirmed".
 #
 # The source of truth for an attempt is its `Verdict` (below), built from the
 # validator's `status` word. Every other "confirmed" is derived from these two,
@@ -284,7 +284,7 @@ class ProofRecord:
     executed: bool = False
     legacy: bool = False
     created_at: float = 0.0
-    # AR-08a: the verification/header policy the validator judged this attempt under
+    # The verification/header policy the validator judged this attempt under
     # (ValidationResult.header_fingerprint). Persisted beside the record (store's
     # proof_identity table) so proofs read back from the store group like in-run
     # ones; "" means unknown, which never merges routes.
@@ -438,7 +438,7 @@ def is_tool_reported(proof: dict | None) -> bool:
 
 
 def confirm_finding(finding, proof=None, *, leg: str) -> None:
-    """The one writer of a finding's confirmation (batch H): sets `confirmed`,
+    """The one writer of a finding's confirmation: sets `confirmed`,
     `confirmed_by_leg` and, from `proof`, `proof_id`/`case_id` together.
 
     `finding` is a Finding or a finding dict. `proof` is a ProofRecord, its

@@ -1,4 +1,4 @@
-"""AR-08b: route-independent issue identity through the real report path.
+"""route-independent issue identity through the real report path.
 
 Caller-level: the real JwtForgeValidator confirms against an owned loopback API
 through Orchestrator._validate_findings inside one entered RunContext, and the

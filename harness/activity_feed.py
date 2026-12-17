@@ -107,7 +107,7 @@ def publish(kind: str, message: str, *, run_id: str = "", **kw) -> "ActivityEven
 
 
 def _sink(event: "events.Event") -> "ActivityEvent | None":
-    """The /activity ring buffer: the sink for every `activity.*` event (item 19)."""
+    """The /activity ring buffer: the sink for every `activity.*` event."""
     payload = dict(event.payload)
     message = payload.pop("message", "")
     return feed.publish(event.kind.split(".", 1)[1], message, **payload)

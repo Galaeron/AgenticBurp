@@ -36,7 +36,7 @@ from harness.validators.sqlmap import SqlmapValidator
 from harness.testing_fixtures.fake_run import enclosed_case
 from harness.testing_fixtures.server_app import make_app, server_of, set_section
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['x', 'shop.test', 'localhost'])
 
 _FAKE_SQLMAP = "i05c-fake-sqlmap"
@@ -411,7 +411,7 @@ class JobCancelLifecycleTests(_ToolFixture, unittest.TestCase):
         set_section(self.server, "runs", {"output_dir": self._jobdir.name,
                                           "cache_namespace": "i05c-isolated"})
         self.server.orchestrator.allowed_hosts = ["shop.test"]
-        # ARC-1: /investigate needs the master switch; the stubbed investigation runs
+        # /investigate needs the master switch; the stubbed investigation runs
         # only the fake sqlmap binary, so nothing reaches shop.test.
         registry = self.server.orchestrator.validator_registry
         was_active = registry.active_enabled

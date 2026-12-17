@@ -1,4 +1,4 @@
-"""Caller-level tests for ``build_audit`` input binding (R38) and multi-input health (R39).
+"""Caller-level tests for ``build_audit`` input binding and multi-input health.
 
 Synthetic documents only. Each defect-injection test patches the fix with the
 behaviour it replaced and shows that the same check then goes red.
@@ -67,7 +67,7 @@ def _check_unrelated_input_not_certified(testcase):
 
 
 class ManifestBindingTests(unittest.TestCase):
-    def test_input_outside_the_manifest_is_not_certified(self):  # R38
+    def test_input_outside_the_manifest_is_not_certified(self):
         _check_unrelated_input_not_certified(self)
 
     def test_matching_input_is_certified(self):  # control
@@ -169,7 +169,7 @@ def _check_later_failed_control_is_kept(testcase):
 
 
 class MultiInputHealthTests(unittest.TestCase):
-    def test_later_failed_control_is_not_discarded(self):  # R39
+    def test_later_failed_control_is_not_discarded(self):
         _check_later_failed_control_is_kept(self)
 
     def test_failed_control_first_is_still_invalid(self):  # control (the order that already worked)

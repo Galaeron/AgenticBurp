@@ -38,7 +38,7 @@ class ScoreProvenance:
     created_at: float = field(default_factory=time.time)
 
     def __post_init__(self) -> None:
-        # R05: a quoted "false"/"true" string (e.g. round-tripped through a
+        # A quoted "false"/"true" string (e.g. round-tripped through a
         # loosely-typed JSON/YAML artifact) must never coerce to a truthy
         # `complete` via bare bool(...) -- only a REAL bool, or the exact
         # canonical strings, is accepted; anything else is rejected outright
@@ -104,8 +104,8 @@ def freshness_label(prov: ScoreProvenance, current_revision: str, current_corpus
     that only track revision/corpus keep working, but when a caller DOES
     supply them (e.g. testing/score.py knows which run it just launched and
     which input files it fed it), a mismatch is treated as invalid rather
-    than as "any nonempty value will do" (R05: nonemptiness alone previously
-    passed even a fabricated run_id/inputs_hash)."""
+    than as "any nonempty value will do" (nonemptiness alone would pass a
+    fabricated run_id/inputs_hash)."""
     if not prov.complete or _missing_required_field(prov):
         return LABEL_INVALID
     if expected_run_id is not None and prov.run_id != expected_run_id:
@@ -124,7 +124,7 @@ def compute_inputs_hash(paths: list[str | Path]) -> str:
     in any order and get the same fingerprint), and content-based (not
     mtime/size) so it actually detects a changed fixture/corpus file, not
     just a touch. Each file's own digest is length-prefixed together with
-    its path before folding into the final hash (R05), so two different
+    its path before folding into the final hash, so two different
     file-boundary splits of the same total bytes -- e.g. "ab"+"c" vs
     "a"+"bc" -- never collide: naive concatenation-without-separators is
     genuinely ambiguous encoding, not a hash collision, and this manifest

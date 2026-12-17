@@ -1,4 +1,4 @@
-"""Response models for the routes that return a plain dict (refactor item 11).
+"""Response models for the routes that return a plain dict.
 
 These routes build their reply by hand (a store row, an activity-feed window,
 an effort projection). Each model here names that reply's shape so the
@@ -92,8 +92,7 @@ class PlanePolicy(_Reply):
 
 
 class PlaneDispatch(_Reply):
-    """POST /test-plans/{plan_id}/dispatch: the single-use nonce and live policy
-    (ARC-4). request_budget null = no request ceiling."""
+    """POST /test-plans/{plan_id}/dispatch: the single-use nonce and live policy. request_budget null = no request ceiling."""
     plan_id: str
     dispatch_nonce: str
     policy: PlanePolicy
@@ -112,7 +111,7 @@ class ValidationResultAck(_Reply):
 
 class ObservationVerdict(ValidationResultAck):
     """POST /test-plans/{plan_id}/observations: the verdict the harness judged
-    from the plane's observation and recorded (item 12)."""
+    from the plane's observation and recorded."""
     status: str
     confidence: float = 0.0
     confirmed: bool = False

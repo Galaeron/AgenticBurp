@@ -44,10 +44,10 @@ CANONICAL_CATEGORIES: tuple[str, ...] = (
     # no canonical home, so every wording was its own class. No specialist agent or
     # validator owns them yet; they exist for issue grouping and the coverage ledger.
     "insecure_transport", "missing_headers", "bfla",
-    # R11-8 (b): a session token that never expires (WSTG-SESS-07), its own class so
+    # A session token that never expires (WSTG-SESS-07), its own class so
     # the proof never stands for the logout check (session_timeout).
     "session_expiry",
-    # R11-8 (b): a token issued before a password change still works after it.
+    # A token issued before a password change still works after it.
     "session_after_password_change",
 )
 
@@ -71,7 +71,7 @@ _SYNONYMS: dict[str, str] = {
     "race condition": "business_logic",
     "misconfig": "misconfig", "misconfiguration": "misconfig",
     "security misconfiguration": "misconfig",
-    # 2026-09-25 FR-4: the model's dominant snake_case spelling of this class
+    # The model's dominant snake_case spelling of this class
     # (35x in the captured benchmark runs) was NOT covered by _normalize()'s
     # hyphen-to-space folding (underscores are deliberately left untouched --
     # see _normalize's docstring -- so this needs its own explicit entry
@@ -114,7 +114,7 @@ _SYNONYMS: dict[str, str] = {
     "info_disclosure": "info_disclosure", "information disclosure": "info_disclosure",
     "info disclosure": "info_disclosure", "information leak": "info_disclosure",
     "data leak": "info_disclosure", "sensitive data exposure": "info_disclosure",
-    # 2026-09-25 FR-4: every one of these snake_case/compound variants missed
+    # Every one of these snake_case/compound variants missed
     # entirely before this fix (canonicalize() returned None, so the gate's
     # raw-lowercase fallback never matched the "info_disclosure" key) -- the
     # model's dominant info-disclosure spellings in the captured benchmark
@@ -464,7 +464,7 @@ def grouping_class(raw: str | None) -> str | None:
 
 
 def finding_class(raw: str | None) -> str:
-    """The one class reading used wherever a proof meets a claim (EFF-2): the R11-1
+    """The one class reading used wherever a proof meets a claim: the R11-1
     class gate (validators.base.proves_finding_class), proof binding to stored rows
     (store.bind_confirmation_proof) and issue grouping (issues.issue_class).
 

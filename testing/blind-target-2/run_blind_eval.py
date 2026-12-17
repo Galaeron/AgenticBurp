@@ -4,7 +4,7 @@ Blind-target-2 end-to-end eval harness.
 
 Runs curated exchanges through the REAL orchestrator and produces a
 scorecard: per-exchange results, aggregate timing/token cost, and a
-`controls_clean` metric -- AND (RB-8 / INV-1 fix) actually exercises the
+`controls_clean` metric -- AND actually exercises the
 quarantine gate by calling harness.report_generator.generate_markdown_report
 (the sole caller of confirmation_gate.should_quarantine_as_lead) over what
 got persisted, so `reporting.quarantine_unverified_leads` is no longer a
@@ -37,7 +37,7 @@ harness/config.yaml, which stays at its committed safe defaults:
   HARNESS_FAIL_OPEN_MODE        curated | all           (default: curated)
   HARNESS_QUARANTINE_LEADS      1 | 0                   (default: 1)
   HARNESS_CROSS_IDENTITY_REJECT 1 | 0                   (default: 0)
-    P4 (RB-8): turns on the cross-identity REJECT->downgrade path
+    P4: turns on the cross-identity REJECT->downgrade path
     (validators.cross_identity.enabled) for the live run. cross_identity's
     own validator requires validators.active_enabled (see config.yaml's
     comment on that knob), so this ALSO turns active_enabled on -- there is
@@ -92,7 +92,7 @@ CONTROL_GROUND_TRUTH_LABELS = frozenset({
     "confirmed_secure", "control", "secure", "negative_control", "true_negative",
 })
 
-# B2-3 CORRECTIONS (item 4): a FIXED allow-set of ground-truth labels that
+# B2-3 CORRECTIONS: a FIXED allow-set of ground-truth labels that
 # count as a vuln for the issue-level fairness exclusion below -- NOT "any
 # label that isn't a control". "confirmed_vuln" is the label the real
 # curated blind_eval_exchanges.json actually uses for its two positive
@@ -142,7 +142,7 @@ def load_exchanges(path: Path | str = DEFAULT_EXCHANGES_PATH) -> list[dict]:
 
 def capture_id_for(e: dict, idx: int) -> str:
     """The stable per-exchange identifier used both to stamp HttpExchange.
-    capture_id (AR-3 LOOP half) and to key exchange-first attribution in
+    capture_id and to key exchange-first attribution in
     build_scorecard below -- the corpus's own "id" field when present
     (curated corpora may assign explicit ids), else the exchange's
     position in the loaded list. Always non-empty, so every exchange run
@@ -334,7 +334,7 @@ def build_scorecard(
     def _pair(f: dict) -> tuple[str, str]:
         return ((f.get("method") or "").upper(), f.get("url") or "")
 
-    # DESIGN DECISION (item 12): host-wide dependency/banner findings are
+    # DESIGN DECISION: host-wide dependency/banner findings are
     # host+component scoped, not endpoint-scoped (see harness/issues.py's
     # _is_dependency_class / issue_key, which already groups this family by
     # host+class only, dropping the endpoint and method). They must not mark
@@ -422,7 +422,7 @@ def build_scorecard(
     n_controls_issue_level = len(fair_control_pairs)
     n_controls_clean_issue_level = n_controls_issue_level - len(dirty_pairs_seen)
 
-    # Item 12: dependency/banner findings observed on a (fair) control URL,
+    # dependency/banner findings observed on a (fair) control URL,
     # reported separately -- informational, never dirties a specific control.
     host_level_issues_on_controls = [
         {
@@ -451,13 +451,13 @@ def build_scorecard(
         "config_fingerprint": config_fingerprint_value,
         "fail_open_mode": fail_open_mode,
         "quarantine_leads": quarantine_leads,
-        # B2-5: informational, mirrors "quarantine_leads" above -- whether the
+        # Informational, mirrors "quarantine_leads" above -- whether the
         # low-confidence generic-class gate was armed for the markdown report
         # this run produced (does not affect n_quarantined_leads/n_surfaced_
         # findings/controls_clean above, which stay on B2-3/B2-3b's existing
         # should_quarantine_as_lead-only accounting).
         "gate_low_confidence_generic": gate_low_confidence_generic,
-        # B2-4: records whether the deterministic cross-identity REJECT/downgrade
+        # Records whether the deterministic cross-identity REJECT/downgrade
         # path (harness/orchestrator_confirm.py's inline block, NOT gated by any
         # config flag) was even reachable this run -- i.e. whether the active
         # cross_identity validator was armed at all. "REJECT on" == the validator
@@ -479,7 +479,7 @@ def build_scorecard(
         "controls_clean": controls_clean,
         "dirty_controls": [{"url": f.get("url"), "vulnerability_class": f.get("vulnerability_class")}
                             for f in dirty_controls],
-        # B2-3: fairer, issue-level view alongside the raw metric above --
+        # Fairer, issue-level view alongside the raw metric above --
         # keyed on (method, url) not url alone, deduped via
         # harness.issues.group_findings_into_issues, excluding (method, url)
         # pairs ambiguous with a labeled vuln exchange from the clean
@@ -562,7 +562,7 @@ def run_once(
 
 
 # Metrics aggregated across a multi-run variance pass (P3). Population
-# variance (via testing.eval_metrics.summarize, P1-3) is used so a
+# variance (via testing.eval_metrics.summarize) is used so a
 # single-run call (n=1) still returns a defined 0.0 rather than raising --
 # statistics.variance requires n>=2. With a deterministic stub model,
 # variance across runs is expected to be ~0; the point of this aggregation
@@ -573,7 +573,7 @@ _VARIANCE_METRICS: list[tuple[str, Callable[[dict], float]]] = [
     ("n_quarantined_leads", lambda sc: float(sc["n_quarantined_leads"])),
     ("n_surfaced_findings", lambda sc: float(sc["n_surfaced_findings"])),
     ("controls_clean", lambda sc: 1.0 if sc["controls_clean"] else 0.0),
-    # Item 5: the issue-level (fair) metric RB-2b's >=5-run variance pass
+    # The issue-level (fair) metric RB-2b's >=5-run variance pass
     # actually needs to depend on, alongside the raw one above.
     ("controls_clean_issue_level", lambda sc: 1.0 if sc["controls_clean_issue_level"] else 0.0),
     ("n_controls_clean_issue_level", lambda sc: float(sc["n_controls_clean_issue_level"])),
@@ -583,7 +583,7 @@ _VARIANCE_METRICS: list[tuple[str, Callable[[dict], float]]] = [
 
 
 def aggregate_variance(scorecards: list[dict]) -> dict:
-    # P1-3: mean/dispersion arithmetic lives once in testing.eval_metrics.
+    # mean/dispersion arithmetic lives once in testing.eval_metrics.
     # summarize (one pass, None-filtered); this caller keeps its own
     # "no scorecards" fallback (0.0/0.0, not None) and never rounds, so its
     # output stays byte-identical to before. (ablation_harness.py's _agg

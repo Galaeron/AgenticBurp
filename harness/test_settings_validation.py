@@ -1,4 +1,4 @@
-"""ARC-15: POST /settings validates what it applies, and removing the throttle is explicit.
+"""POST /settings validates what it applies, and removing the throttle is explicit.
 
 Through the real route (harness.server app, bearer token): a malformed
 retry_budget is a 422 and leaves the live policy unchanged; a throttle that is on

@@ -111,7 +111,7 @@ def relabel_confirmed_finding(finding) -> bool:
     Accepts a Finding object or a dict. Returns whether it relabelled."""
     if not _get(finding, "confirmed"):
         return False
-    # R33: the class comes from the leg that EXECUTED the confirmation -- the
+    # The class comes from the leg that EXECUTED the confirmation -- the
     # structured confirmed_by_leg stamp first, then a legacy evidence stamp or
     # proactive_leg. validation_hints are the model's unexecuted suggestions, so
     # they never relabel a proven finding (a sqlmap-confirmed sqli with an

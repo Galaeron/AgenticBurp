@@ -23,7 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * ARC-8: GET /health is liveness only ({"status": "ok"}, no auth, no names);
+ * GET /health is liveness only ({"status": "ok"}, no auth, no names);
  * readiness, agent names and the model egress state come from the
  * authenticated GET /health/details. A loopback stub harness records which
  * paths were requested and with which Authorization header.

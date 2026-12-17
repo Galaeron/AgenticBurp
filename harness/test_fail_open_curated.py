@@ -1,4 +1,4 @@
-"""W-14: the coordinator's fail-open blast radius.
+"""The coordinator's fail-open blast radius.
 
 Default ("all") keeps the recall-safe fire-everything fallback. Opt-in
 ("curated") fires a high-value, shape-keyed subset instead, so a routing failure

@@ -15,7 +15,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * ARC-15 follow-up: "Apply settings" must not send a throttle the user did not
+ * "Apply settings" must not send a throttle the user did not
  * change, and may send 0 (remove the throttle) only with confirm_unlimited --
  * the harness answers a bare 0 with 422 while a throttle is on. Builds the
  * POST /settings body exactly as the panel does (field text -> throttleToSend

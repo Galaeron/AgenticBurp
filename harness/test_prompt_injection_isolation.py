@@ -1,4 +1,4 @@
-"""P1-1: Prompt-injection isolation for target responses.
+"""Prompt-injection isolation for target responses.
 
 These tests cover the quarantine/fencing layer added to BaseAgent._user_prompt:
 - an adversarial response body (classic injection payload) stays confined
@@ -144,7 +144,7 @@ class DelimiterBreakoutTests(unittest.TestCase):
 
 
 class PriorContextAndKnowledgeBlockFenceTests(unittest.TestCase):
-    """P3-5: prior_context (prior-finding text) and the retrieved/knowledge
+    """prior_context (prior-finding text) and the retrieved/knowledge
     block are interpolated into the fenced region just like body/headers/
     analyst_note, and must be neutralized the same way -- a prior finding
     that echoes attacker-controlled body content could otherwise smuggle a

@@ -291,7 +291,7 @@ class StoreAndEndpointTests(unittest.TestCase):
 
 
 class MergeStateTests(unittest.TestCase):
-    """R19: derived-identity discoveries must be merged into the primary state."""
+    """derived-identity discoveries must be merged into the primary state."""
 
     def test_merge_adds_new_endpoints_findings_identities(self):
         primary = EngagementState(host="t")
@@ -317,12 +317,12 @@ class MergeStateTests(unittest.TestCase):
         derived._ep("GET", "/api/x").add_finding(
             {"vulnerability_class": "idor", "confirmed": False, "severity": "high", "confidence": 0.99})
         primary.merge_from(derived)
-        # the confirmed proof survives an unconfirmed higher-confidence merge (R07)
+        # the confirmed proof survives an unconfirmed higher-confidence merge
         self.assertTrue(primary.endpoints["GET /api/x"].findings[0]["confirmed"])
 
 
 class RequestTemplateTests(unittest.TestCase):
-    """R05: capture and preserve the real request shape so replay isn't fabricated."""
+    """Capture and preserve the real request shape so replay isn't fabricated."""
 
     def test_record_template_captures_shape(self):
         st = EngagementState(host="t")

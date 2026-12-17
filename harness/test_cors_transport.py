@@ -10,7 +10,7 @@ from harness.test_run_context import _Fixture
 from harness.validators.cors_validator import CorsValidator
 from harness.testing_fixtures.fake_run import enclosed_case
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['127.0.0.1'])
 
 
@@ -18,7 +18,7 @@ class CorsTransportTests(_RunCase, unittest.TestCase):
 
 
     def test_validate_skips_host_outside_allowed_scope(self):
-        """W-1: validate() has its own in-validator scope guard now. On a host
+        """validate() has its own in-validator scope guard now. On a host
         outside allowed_hosts it returns skipped without ever attempting a send
         (so an unscoped construction can't leak live traffic)."""
         from harness.models import Finding, HttpExchange
@@ -32,7 +32,7 @@ class CorsTransportTests(_RunCase, unittest.TestCase):
         self.assertIn("out of scope", result.summary)
 
     def test_full_validate_sends_no_mutating_method(self):
-        """W-1: a full CORS validate() pass must never send a mutating method
+        """A full CORS validate() pass must never send a mutating method
         to the target. The preflight-bypass probe used to POST; it is now a
         simple GET, so the target only ever sees safe (GET/OPTIONS) requests."""
         from harness.models import Finding, HttpExchange

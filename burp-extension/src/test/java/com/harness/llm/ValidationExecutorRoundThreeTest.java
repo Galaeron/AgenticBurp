@@ -39,8 +39,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The third round of Burp executor soundness (batch RV-Q, items Q1-Q5: the
- * residuals RV-N recorded), driven through the public ValidationExecutor.execute()
+ * Burp executor soundness cases Q1-Q5, driven through the public ValidationExecutor.execute()
  * path like ValidationExecutorResidualsTest. A Burp-side confirmation must rest
  * on evidence a real attacker's request would also produce. Each item has the
  * reproduction (what the base got wrong), positive controls and negative controls.

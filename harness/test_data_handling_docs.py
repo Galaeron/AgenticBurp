@@ -1,4 +1,4 @@
-"""DOC-4: the data-handling statements in docs/USER_MANUAL.md section 5 and docs/LIMITATIONS.md are
+"""The data-handling statements in docs/USER_MANUAL.md section 5 and docs/LIMITATIONS.md are
 the behaviour of harness/security.py, and the stale notes are gone.
 
 Section 5 of the manual carries a table of nine classes, each marked *withheld* or *sent*. This module
@@ -220,7 +220,7 @@ class ModelBoundaryTests(unittest.IsolatedAsyncioTestCase):
 
 class SafetyLedgerDocsTests(unittest.TestCase):
     """The HS-* paragraph of TESTING.md and the coverage bullet of LIMITATIONS.md describe the ledger
-    d3 built (GAP-4, GAP-2); they must name what coverage_manifest declares."""
+    d3 built; they must name what coverage_manifest declares."""
 
     def test_testing_md_names_the_declared_safety_ledger(self):
         from harness import coverage_manifest as cm

@@ -1,7 +1,7 @@
 """ARC-9 (2026-11-19 principal audit), server part: harness.server split into
 router modules (harness/server_routes_*.py), registered on the app create_app()
 builds (harness.server.app is the default one). Each router receives the app's
-HarnessServer (refactor item 8), never the server module.
+HarnessServer, never the server module.
 
 Caller level: one route of each router answers through harness.server.app, and an
 active route is refused (403) by the shared admission before its handler runs.

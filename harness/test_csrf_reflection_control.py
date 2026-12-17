@@ -1,4 +1,4 @@
-"""I04: a reflecting endpoint must never confirm CSRF.
+"""A reflecting endpoint must never confirm CSRF.
 
 LB-CSRF-REPLAY: the csrf leg used to replay a token-bearing form write as a
 tokenless GET and confirm (0.95) when that same response contained a submitted

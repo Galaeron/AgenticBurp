@@ -78,7 +78,7 @@ class EscalationEdgeTests(unittest.TestCase):
 
 
 class ChainInputProvenanceTests(unittest.TestCase):
-    """R20: _chain_input must preserve confirmed/basis/evidence so chaining.detect
+    """_chain_input must preserve confirmed/basis/evidence so chaining.detect
     can distinguish a verified input from a speculative one (previously dropped,
     which defeated the Phase-3.5 speculative-chain tagging)."""
 

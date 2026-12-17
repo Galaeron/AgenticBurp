@@ -304,7 +304,7 @@ public class HarnessToolsPanel extends JPanel {
             runAsync(applyModels, out, () -> client.selectModel(req));
         });
 
-        // ARC-15: the throttle is sent only when the field holds a new value. Blank,
+        // The throttle is sent only when the field holds a new value. Blank,
         // or the value last loaded/applied, leaves the harness throttle unchanged;
         // 0 (removing the throttle) is sent only with the explicit confirmation.
         JTextField throttleField = new JTextField("", 6);

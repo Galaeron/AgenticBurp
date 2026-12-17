@@ -26,7 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Refactor item 11: the wire classes in {@link AnalysisModels} are checked
+ * The wire classes in {@link AnalysisModels} are checked
  * against the API contract the Python server produces, committed as
  * api/openapi.json (python -m harness.api_contract writes it from create_app();
  * harness/test_api_contract.py fails when it is stale).

@@ -1,7 +1,7 @@
 """Coverage and report routes: the report and SARIF exports, engagement leads, handoff,
 app map and write-ups, and a finding's evidence reconstruction.
 
-ARC-9: split out of harness/server.py. build_router(srv, router) adds these
+Split out of harness/server.py. build_router(srv, router) adds these
 routes to `router` (harness.server_app.build_app passes app.router) and reads per-process
 state and the helpers tests patch through the HarnessServer `srv`
 (srv.orchestrator, srv._require_auth, ...) at request time, so each app
@@ -56,7 +56,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                            engagement_id: str = Query(default="", max_length=128),
                            captured_principal_id: str | None = Query(default=None, max_length=128)):
         """
-        RA-3: the SAME findings /report renders as Markdown, as a SARIF 2.1.0
+        The SAME findings /report renders as Markdown, as a SARIF 2.1.0
         JSON document (sarif_adapter.py) instead -- so findings are portable
         into SARIF-consuming triage/CI tools (a dashboard, a ticketing
         pipeline, another scanner's aggregator). sarif_adapter.py
@@ -68,18 +68,18 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         param as /report; a host with no stored findings still gets a
         schema-valid SARIF document with zero results, not an error.
 
-        R07/RA-6: originally built directly on group_findings_into_issues +
+        Originally built directly on group_findings_into_issues +
         export_issue -- the raw, un-enriched chain -- which silently dropped the
         persisted proof-attempt history (a retest) and any operator merge
         override (P1.8) that the canonical report_generator.export_issues_for_host
         (and therefore the Markdown /report and the MCP issues resource) already
-        apply, and ignored the reporting.* surfacing gates /report honors (RA-5).
+        apply, and ignored the reporting.* surfacing gates /report honors.
         Now built from export_issues_for_host itself (proofs_by_case + merges,
         config-gated) so a SARIF consumer sees the SAME view as the Markdown
         report, not a second, less-complete one. Passing the effective config
         applies an operator's reporting.* gates the same way /report does; SARIF
         has no "leads" section, so a finding the gates would demote is OMITTED
-        from `results` instead (RA-6) -- never a confirmed/oracle-verified or
+        from `results` instead -- never a confirmed/oracle-verified or
         other concrete finding, per each gate predicate's own recall guard. Every
         gate ships OFF, so the default SARIF is byte-identical to the pre-R07
         output.
@@ -118,7 +118,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                                engagement_id: str = Query(default="", max_length=128),
                                captured_principal_id: str | None = Query(default=None, max_length=128),
                                job_id: str = Query(default="", max_length=128)):
-        """HU-2: the ranked queue of unproven leads for a host, each with its recorded
+        """The ranked queue of unproven leads for a host, each with its recorded
         request (secrets redacted) or an explicit no-request reason, the one change to
         make, the expected positive/negative, and a typed blocked_on. Read-only: sends
         no traffic. Shape documented in harness/leads.py."""
@@ -138,7 +138,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
 
     @router.get("/engagement/{host}/handoff")
     async def engagement_handoff_view(host: str, authorization: str | None = Header(default=None)):
-        """HU-5: the newest run's handoff for this host (what was not tested) and the
+        """The newest run's handoff for this host (what was not tested) and the
         target change log of every run on it. Reads run artifacts; sends nothing."""
         srv._require_auth(authorization)
         srv._require_read_auth(authorization)
@@ -150,7 +150,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
     async def engagement_app_map_view(host: str,
                                       engagement_id: str = Query(default="", max_length=128),
                                       authorization: str | None = Header(default=None)):
-        """HU-3: the application map built from the store (roles, objects with owners and
+        """The application map built from the store (roles, objects with owners and
         id patterns, endpoints by role outcome, value fields, captured workflows), with
         the stored semantic model overlaid as `proposed`. No model call; sends nothing."""
         srv._require_auth(authorization)
@@ -162,7 +162,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
     async def engagement_writeups(host: str, authorization: str | None = Header(default=None),
                                   engagement_id: str = Query(default="", max_length=128),
                                   captured_principal_id: str | None = Query(default=None, max_length=128)):
-        """HU-6: one Markdown write-up per proof-bound issue (harness/writeups.py), drawn
+        """One Markdown write-up per proof-bound issue (harness/writeups.py), drawn
         only from the recorded proof. Empty unless writeups.export_markdown is on. Sends nothing."""
         srv._require_auth(authorization)
         srv._require_read_auth(authorization)
@@ -180,7 +180,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
     async def finding_evidence(finding_ref: str, authorization: str | None = Header(default=None),
                               engagement_id: str = Query(default="", max_length=128),
                               captured_principal_id: str | None = Query(default=None, max_length=128)):
-        """P0-1: the EvidenceLedger's audit-grade reconstruction of one finding --
+        """The EvidenceLedger's audit-grade reconstruction of one finding --
         why it was tested, what was sent, what came back, why it was concluded
         (vulnerable or not), and what was never tested -- plus the minimal recipe
         to reproduce it. Read-only: this exposes what the pipeline already

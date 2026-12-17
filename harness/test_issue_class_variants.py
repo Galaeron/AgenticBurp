@@ -1,4 +1,4 @@
-"""R11-2: agent label variants of one class group as one issue.
+"""Agent label variants of one class group as one issue.
 
 r11 filed one metrics exposure as `exposed_metrics_endpoint`, `exposed metrics
 endpoint` and `exposed_public_metrics_endpoint`, and `potential_idor` beside `idor`;

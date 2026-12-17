@@ -1,4 +1,4 @@
-"""WG-1: a vendored copy of the current OWASP WSTG test IDs.
+"""A vendored copy of the current OWASP WSTG test IDs.
 
 The coverage catalog (`harness/coverage_model.py` CHECK_CATALOG) cites WSTG
 test IDs. This module pins the list it is checked against, so tests can prove

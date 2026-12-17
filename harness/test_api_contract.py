@@ -1,4 +1,4 @@
-"""Refactor item 11: the committed API contract (api/openapi.json) is what
+"""The committed API contract (api/openapi.json) is what
 create_app() serves, and the routes that build a plain-dict reply send what
 their documented model says.
 
@@ -66,7 +66,7 @@ class CommittedContractTests(unittest.TestCase):
 
 def _plan():
     # category "cors" is not retryable, so the ack carries no follow-up plan.
-    # Item 12: cross_identity_compare still posts its own verdict to /validation-results.
+    # cross_identity_compare still posts its own verdict to /validation-results.
     return TestPlan(id="contract-plan-1", capability="cross_identity_compare",
                     finding_class="cors", category="cors",
                     source_exchange_url="https://contract.invalid/account",

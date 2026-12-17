@@ -12,7 +12,7 @@ from testing.remote_run_provenance import checked_provenance
 
 # A structurally healthy /analyze answer. These tests are about provenance
 # stamping and drift, so the analysis responses must be valid on their own: the
-# driver (R44) no longer treats an empty `{}` body as a valid analysis, and a
+# driver no longer treats an empty `{}` body as a valid analysis, and a
 # test whose only analysis response is `{}` could not tell drift from a bad payload.
 HEALTHY_ANALYSIS = {"degraded": False,
                     "agent_reports": [{"agent": "sqli", "findings": [], "raw_error": None}]}

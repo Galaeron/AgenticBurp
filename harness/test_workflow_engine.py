@@ -195,7 +195,7 @@ class ExecutionTests(unittest.TestCase):
         self.assertEqual(result.steps[-1].status, StepStatus.BLOCKED)
 
 class UnknownAssertionKindFailsClosedTests(unittest.TestCase):
-    """SC-4: an unrecognized assertion kind must be rejected at load time and
+    """An unrecognized assertion kind must be rejected at load time and
     must fail closed (never PASSED) if one somehow reaches execution."""
 
     def test_unknown_kind_rejected_at_load_time_by_real_loader(self):

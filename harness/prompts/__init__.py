@@ -1,4 +1,4 @@
-"""Prompt text as data (refactor item 13).
+"""Prompt text as data.
 
 Every prompt the specialist agents send lives in a text file in this package:
 `agents/<agent name>.md` holds one agent's `specialty` and `tactical_guide`, and the

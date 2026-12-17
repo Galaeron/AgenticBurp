@@ -1,4 +1,4 @@
-"""WG-1: the coverage catalog cites CURRENT OWASP WSTG test IDs, and every id it
+"""The coverage catalog cites CURRENT OWASP WSTG test IDs, and every id it
 used before (WSTG v4.2 numbering, plus the internal AV-MASSASSIGN-01) still
 resolves through the one alias table.
 
@@ -13,7 +13,7 @@ Pins:
     rejected (never silently aliased), and a current WSTG id with no catalog row
     is not mapped onto a neighbouring row;
   - the requirement manifest still has one requirement per catalog row (67: 38 from
-    WG-1, the 11 WG-2 rows, WG-3's SESS-06, WG-2's BUSL-08, the 11 internal
+    The 11 WG-2 rows, WG-3's SESS-06, WG-2's BUSL-08, the 11 internal
     rows main added before the port, R11-7's BUSL-10, BUSL-06 and AV-BUSL-COUPON-01,
     and R11-8(b)'s SESS-07 and AV-PWCHANGE-01).
 
@@ -90,7 +90,7 @@ UNCHANGED_ROWS: dict[str, tuple[str, str]] = {
     "WSTG-CLNT-01": ("DOM-Based Cross Site Scripting", "dom_xss"),
 }
 
-# WG-2: rows added for registered validators that had none.
+# Rows added for registered validators that had none.
 # id -> (upstream name, row class, confirmation kind).
 ADDED_ROWS: dict[str, tuple[str, str, str]] = {
     "WSTG-CLNT-09": ("Clickjacking", "clickjacking", "csp"),
@@ -105,15 +105,15 @@ ADDED_ROWS: dict[str, tuple[str, str, str]] = {
     "WSTG-BUSL-02": ("Ability to Forge Requests", "business_logic", "client_trust"),
     "WSTG-INJT-17": ("Host Header Injection", "web_cache_poisoning", "web_cache_poisoning"),
     "WSTG-CONF-13": ("Path Confusion", "web_cache_poisoning", "web_cache_poisoning"),
-    # WG-3: the Python logout-invalidation leg.
+    # The Python logout-invalidation leg.
     "WSTG-SESS-06": ("Logout Functionality", "session_timeout", "auth_sequence"),
-    # WG-2: the benign disallowed-extension upload leg. "WSTG-BUSL-08" is also a
+    # The benign disallowed-extension upload leg. "WSTG-BUSL-08" is also a
     # scheme-1 alias (REKEYED_ROWS) and is declared in REUSED_LEGACY_IDS.
     "WSTG-BUSL-08": ("Upload of Unexpected File Types", "file_upload", "file_upload"),
-    # R11-7: the business-flow legs (checkout tamper / payment skip, 2FA disable).
+    # The business-flow legs (checkout tamper / payment skip, 2FA disable).
     "WSTG-BUSL-10": ("Payment Functionality", "payment_tamper", "business_flow"),
     "WSTG-BUSL-06": ("Circumvention of Work Flows", "mfa_disable_stepup", "business_flow"),
-    # R11-8 (b): decode-only token expiry (a session JWT with no exp claim).
+    # decode-only token expiry (a session JWT with no exp claim).
     "WSTG-SESS-07": ("Session Timeout", "session_expiry", "auth_sequence"),
 }
 

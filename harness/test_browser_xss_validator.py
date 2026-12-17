@@ -11,7 +11,7 @@ from harness.models import Finding, HttpExchange
 from harness.validators.browser_xss_validator import BrowserXssValidator
 from harness.testing_fixtures.fake_run import enclosed_case
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['shop.test', '127.0.0.1'])
 
 _NONCE = re.compile(r"HARNESSXSS[0-9a-f]+")
@@ -97,7 +97,7 @@ class BrowserXssValidatorTests(_RunCase, unittest.TestCase):
         self.assertIn("console", r.evidence)
 
     def test_forwards_identity_headers_to_browser_R25(self):
-        # R25: the browser must be driven AS the captured identity, not anonymously.
+        # The browser must be driven AS the captured identity, not anonymously.
         class _RecDriver:
             def __init__(self): self.seen = []
             async def visit(self, url, *, wait_ms=1500, headers=None, **_policy):
@@ -215,8 +215,8 @@ class _PolicyAwareDriver:
 
 
 class BrowserXssRunContextWiringTests(_RunCase, unittest.TestCase):
-    """R7: a bound RunContext's scope/gate/budget/cancel must reach the
-    browser driver's own request interception (SC-7), so a redirect or
+    """A bound RunContext's scope/gate/budget/cancel must reach the
+    browser driver's own request interception, so a redirect or
     subresource the payload triggers mid-visit is policed too -- not just the
     initial navigation. Previously these validators never supplied them."""
 
@@ -238,7 +238,7 @@ class BrowserXssRunContextWiringTests(_RunCase, unittest.TestCase):
         self.assertIs(call["cancel"], rc.cancel)
 
     def test_no_run_never_drives_the_browser(self):
-        """Refactor item 4: with no run (none bound, none enclosing) the leg skips
+        """With no run (none bound, none enclosing) the leg skips
         and never drives the browser. Negative control: the same leg inside the
         test's enclosing run drives it and forwards that run's policy."""
         from harness.validators.base import NO_RUN_SKIP

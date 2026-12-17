@@ -1,4 +1,4 @@
-"""OPS-3: compare the installed packages with ``harness/requirements.lock``.
+"""Compare the installed packages with ``harness/requirements.lock``.
 
 The lock is the dependency set CI tests (Windows, Python 3.14). Nothing used to
 compare an environment against it, so a host running mitmproxy 12.2.3 and

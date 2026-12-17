@@ -1,5 +1,5 @@
 """
-RB-1: HTTP-level tests for server.py's local-API origin/CSRF defense.
+ HTTP-level tests for server.py's local-API origin/CSRF defense.
 
 Before this, a page the tester's browser visited could `fetch()` this
 loopback server directly: on the default deploy (loopback, no

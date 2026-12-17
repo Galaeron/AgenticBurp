@@ -1,4 +1,4 @@
-"""Import-layer rules for the harness package (refactor item 16, batch J1).
+"""Import-layer rules for the harness package.
 
     python tools/import_rules.py            # check rules + ceilings; exit 1 on a new violation
     python tools/import_rules.py --metrics  # print the numbers only
@@ -10,7 +10,7 @@ layers are module-name prefixes (`harness.server*`, `harness.orchestrator*`,
 would have to list every module and would silently miss a new `server_routes_x`.
 This checker matches prefixes with fnmatch, counts direct imports only (any
 nesting level, including function-local and TYPE_CHECKING imports), and also
-reports the two numbers item 7 (batch J2) must reduce: the largest import cycle
+reports the two numbers to keep reducing: the largest import cycle
 and the modules loaded by `import harness.validators.base`.
 
 Every violation that existed when the check was added is listed in
@@ -54,7 +54,7 @@ RULES: list[tuple[str, tuple[str, ...], tuple[str, ...], tuple[str, ...]]] = [
 # 82-module cycle and 89 modules for validators.base on an older tree.)
 # largest_cycle counts every import (function-local and TYPE_CHECKING ones too);
 # import_time_cycle only those that run when the module is imported.
-# validators_base_loads 15 -> 16 (batch H, item 2): validators.base imports harness.evidence, the one
+# validators_base_loads 15 -> 16: validators.base imports harness.evidence, the one
 # rule for "confirmed"; evidence imports only the standard library.
 CEILINGS = {"largest_cycle": 114, "import_time_cycle": 12, "validators_base_loads": 16}
 

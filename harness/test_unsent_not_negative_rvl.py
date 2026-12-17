@@ -741,7 +741,7 @@ class MfaAnonymousControlTests(_RvlBase):
                 self.assertEqual([r.status for r in reports], ["confirmed"], _text(reports))
 
     def test_step_up_redirect_is_not_a_denial(self):
-        # Owner decision 2026-10-21 (batch RV-R, R1): a 302 to the 2FA step is
+        # Owner decision 2026-10-21: a 302 to the 2FA step is
         # not a denial. Until then this test asserted it confirmed.
         self._assert_candidate(self._run((302, {"Location": "/2fa/verify"}, "")),
                                "HTTP 302, a redirect to the second-factor step /2fa/verify")

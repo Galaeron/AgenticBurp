@@ -1,4 +1,4 @@
-"""A-F architecture ablation harness (W-22, wired by RB-7).
+"""A-F architecture ablation harness.
 
 It was built to test the many-specialist design (once 36 agents), which had no
 specialist-vs-single-model evidence; "lane discipline" once made precision WORSE.
@@ -17,10 +17,10 @@ entry point (never a parallel reimplementation of routing), scoring findings
 against corpus ground truth via `testing/score.py`'s `score()` (reused, not
 reinvented).
 
-Variant mechanism (RB-7 seam findings; see each `_*` config_transform below
+Variant mechanism (see each `_*` config_transform below
 and `variant_analyze_kwargs` for the exact code path each rides):
-  A  current            -- baseline; zero overrides, zero call kwargs. Since
-                            refactor batch I2 that is family routing, no
+  A  current            -- baseline; zero overrides, zero call kwargs. That is
+                            family routing, no
                             critique pass (both removed/flipped from the
                             item-13 results, which used the older A).
   B  general-model      -- `Orchestrator.analyze(exchange, force_agents=[x])`
@@ -33,7 +33,7 @@ and `variant_analyze_kwargs` for the exact code path each rides):
                             `Coordinator` availability so `dispatched_agents`
                             is always `[]`; deterministic non-LLM legs
                             (shape/validator/known-vuln resolution) still run.
-  D  minus-critique     -- RETIRED in refactor batch I2: the critique pass it
+  D  minus-critique     -- RETIRED: the critique pass it
                             switched off no longer exists (key kept unused so
                             old result tables stay unambiguous).
   E  minus-graph-loop   -- RESIDUAL (NOT wired): the graph is
@@ -49,7 +49,7 @@ and `variant_analyze_kwargs` for the exact code path each rides):
                             `Coordinator._curated_fallback`'s high-value
                             shape-keyed subset instead of firing every
                             available agent.
-  G  agent-families      -- RETIRED in refactor batch I2: family routing is
+  G  agent-families      -- RETIRED: family routing is
                             now the default (A); see P for the per-agent mode.
   P  per-agent          -- pure config: `coordinator.routing_mode = "agents"`,
                             one model call per dispatched agent (the older
@@ -85,7 +85,7 @@ MARKER = "_ablation_variant"
 DEFAULT_SINGLE_AGENT = "sqli"
 
 # E (no-graph) has no clean existing runtime toggle -- documented as a
-# residual rather than forcing a risky change, per the RB-7 seam findings.
+# residual rather than forcing a risky change.
 NO_GRAPH_RESIDUAL = (
     "RESIDUAL (documented, not forced): E (minus-graph-loop) has no per-call "
     "or per-config knob. The 'graph' is investigate_engagement's multi-node "
@@ -231,7 +231,7 @@ class VariantResult:
 
 
 def _agg(values) -> dict:
-    # P1-3: dispersion arithmetic lives once in testing.eval_metrics.summarize
+    # Dispersion arithmetic lives once in testing.eval_metrics.summarize
     # (mean via fmean, spread via pstdev/pvariance, one pass, None-filtered);
     # this caller keeps its own rounding and its own "no values" convention
     # (None, not 0.0) so its output stays byte-identical to before.
@@ -258,7 +258,7 @@ def _recall(r: RunMetrics) -> float | None:
 
 def aggregate(result: VariantResult) -> dict:
     """Per-variant means +/- stdev, INCLUDING precision/recall derived from
-    tp/fp/fn (RB-7's required schema: precision/recall/FP/tokens/wall-clock,
+    tp/fp/fn (the required schema: precision/recall/FP/tokens/wall-clock,
     all present here -- fp as `fp`, tokens as `cost_tokens`, wall-clock as
     `wall_time_s`). No second/parallel metrics schema: everything below is
     read off or derived from RunMetrics's own fields."""
@@ -304,7 +304,7 @@ def run_ablation(corpus, variant_runner: Callable[[Variant, dict, object], RunMe
 
 
 def render_table(results: list[VariantResult]) -> str:
-    """One markdown table. Columns lead with RB-7's required schema
+    """One markdown table. Columns lead with the required schema
     (precision/recall/FP/tokens/wall-clock -- NO accuracy claim implied by
     their presence, they are whatever the runner measured), followed by the
     scaffold's original diagnostic columns."""
@@ -559,7 +559,7 @@ def orchestrator_variant_runner(
 
 
 # ---------------------------------------------------------------------------
-# Live CLI (refactor item 13): run the ablation over a captured corpus with a
+# Live CLI: run the ablation over a captured corpus with a
 # real local model, analysis forced passive.
 # ---------------------------------------------------------------------------
 

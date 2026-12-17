@@ -1,4 +1,4 @@
-"""W-7: explicit CONFIRMED / SUSPECTED / LEAD finding lifecycle state.
+"""Explicit CONFIRMED / SUSPECTED / LEAD finding lifecycle state.
 
 The demotion of unconfirmed findings already lives in confirmation_gate
 (apply_confirmation_suppression). W-7 adds one canonical state label derived

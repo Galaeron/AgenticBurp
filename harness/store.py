@@ -1,4 +1,4 @@
-"""harness.store: the SQLite state store, as a facade over its repository modules (ARC-9).
+"""harness.store: the SQLite state store, as a facade over its repository modules.
 
 Callers keep importing from here: every store name (functions, classes, constants, and the
 private helpers tests patch) is bound on this module. The code lives in eleven repositories:
@@ -56,7 +56,7 @@ _CONNECT_STATS = {"connects": 0, "initialisations": 0, "skipped_initialisations"
                   "connect_ms": 0.0, "init_ms": 0.0, "max_connect_ms": 0.0}
 _SAVE_ENGAGEMENT_STATS = {"calls": 0, "bytes": 0, "ms": 0.0, "max_bytes": 0, "max_ms": 0.0}
 _ENGAGEMENT_WRITE = threading.local()   # bytes of the snapshot _write_engagement just stored
-# Item 17: a store connection opened on a thread that is running an asyncio event loop
+# A store connection opened on a thread that is running an asyncio event loop
 # blocks every coroutine of that loop for the length of the SQLite call. The guard in
 # store_schema._connect checks it: "" off (production), "raise" (tests), "record"
 # (append the call stack to _LOOP_GUARD_HITS, to survey a code path).
@@ -69,7 +69,7 @@ _WRITE_BEHIND_LOCK = threading.Lock()
 _DB_OVERRIDE = threading.local()
 _DEFERRED_WRITE_STATS = {"queued": 0, "failed": 0}
 _LOOP_WAITERS: dict = {}   # event loop -> {"pending", "active"}: see store_writer._hold_loop_open
-# ARC-13: blobs stored under the "flag" policy that the redactors would still change.
+# Blobs stored under the "flag" policy that the redactors would still change.
 _UNREDACTED_BLOB_FLAGS = 0
 
 
@@ -157,7 +157,7 @@ from harness.store_maintenance import (  # noqa: E402
 
 
 class _StoreModule(types.ModuleType):
-    """Item 17: pointing the store at another database (`store._DB_PATH = path`,
+    """Pointing the store at another database (`store._DB_PATH = path`,
     patch.object, select_engagement_store) first waits for the writes queued
     against the current one (store_writer), so none lands after the switch --
     in a file a test is about to delete, or a store being closed."""
@@ -170,7 +170,7 @@ class _StoreModule(types.ModuleType):
 
 sys.modules[__name__].__class__ = _StoreModule
 
-# OPS-5: a store named in the environment is selected at import. If that fails, Python drops
+# A store named in the environment is selected at import. If that fails, Python drops
 # this module from sys.modules but the repositories stay loaded, bound to it; forget them too,
 # so a retried import builds a facade they read through instead of this discarded one.
 try:
