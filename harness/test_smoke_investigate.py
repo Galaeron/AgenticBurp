@@ -119,7 +119,7 @@ def _canned_engagement(base_url, roles, **kw):
 
 
 async def _in_run(orch, investigate):
-    """As the server's engagement job (refactor item 4: legs send only through a
+    """As the server's engagement job (legs send only through a
     run): investigate inside the run's own context and gate."""
     from harness.orchestrator_helpers import per_run_gate_config
     from harness.run_context import RunContext
@@ -218,7 +218,7 @@ class InvestigateProactiveJwtSmokeTest(unittest.TestCase):
         """A matrix-driven confirmation must enter the finding pipeline, not
         live only in the coverage matrix. With max_nodes=0 the worklist path never
         runs, so the ONLY way a confirmed JWT finding reaches state is the coverage
-        driver ingesting it (the R06 fix). Prove it appears in BOTH the matrix and
+        driver ingesting it. Prove it appears in BOTH the matrix and
         the state findings."""
         result = self._run(vulnerable=True, drive=True, max_nodes=0)
         cov = result.get("coverage") or {}
@@ -232,7 +232,7 @@ class InvestigateProactiveJwtSmokeTest(unittest.TestCase):
             "from state's endpoint findings.")
 
     def test_coverage_driver_negative_control_no_matrix_only_finding(self):
-        """Negative control for R06: a secure server yields no coverage-driven
+        """Negative control: a secure server yields no coverage-driven
         confirmation, so nothing is injected into the findings either."""
         result = self._run(vulnerable=False, drive=True, max_nodes=0)
         self.assertEqual(self._worklist_confirmed_jwt(result), [])
@@ -251,9 +251,9 @@ class InvestigateProactiveJwtSmokeTest(unittest.TestCase):
             conn.close()
 
     def test_coverage_case_driver_binds_case_proofs_end_to_end(self):
-        """T05/R26 end-to-end: with case driving on, the coverage DRIVER runs its
+        """End-to-end: with case driving on, the coverage DRIVER runs its
         legs and each one persists a CASE-BOUND proof (stable run_id + case_id) to
-        the T01 store -- proving a coverage-driven attempt flows a case id to the
+        the proof store -- proving a coverage-driven attempt flows a case id to the
         proof store, not merely a matrix cell. (The JWT here is confirmed by the
         separate PROACTIVE path, so the driver's own legs are the coverage
         cross_identity/auth_sequence attempts.)"""
@@ -315,7 +315,7 @@ class InvestigateProactiveJwtSmokeTest(unittest.TestCase):
             "server was still reported as a confirmed JWT forgery.")
 
     def test_declared_workflow_runs_through_investigate_production_caller(self):
-        """T07 wiring: the existing investigate job invokes the declared-workflow
+        """Workflow wiring: the investigate job invokes the declared-workflow
         adapter with its invocation-local RunContext and returns the result."""
         from harness.run_context import RunContext
         cfg = _test_config()
@@ -349,7 +349,7 @@ class InvestigateProactiveJwtSmokeTest(unittest.TestCase):
 
 class CoverageProofCoordinatesTest(_RunCase, unittest.TestCase):
     """The coverage-driven proof carries the CONCRETE parameter case
-    coordinates, so a per-parameter coverage confirmation is a per-parameter T01
+    coordinates, so a per-parameter coverage confirmation is a per-parameter
     proof (not an endpoint-wide one). Focused unit test of Orchestrator._coverage_proof."""
 
     def setUp(self):

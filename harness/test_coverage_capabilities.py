@@ -65,7 +65,7 @@ class CoverageCapabilityTests(unittest.IsolatedAsyncioTestCase):
         tracker = self.tracker()
         callback = AsyncMock(return_value=SimpleNamespace(status='blocked', sent_count=0))
         await tracker.drive_coverage_legs(callback, driveable={'csp', 'cors'})
-        # CONF-12 (csp), CLNT-07 (cors) and WG-1's CLNT-09 framing row (csp) on
+        # CONF-12 (csp), CLNT-07 (cors) and the CLNT-09 framing row (csp) on
         # two endpoints each.
         self.assertEqual(callback.await_count, 6)
         rows = [r for r in tracker.phase_ledger()['cells'] if r['attempted']]
@@ -92,7 +92,7 @@ class CoverageCapabilityTests(unittest.IsolatedAsyncioTestCase):
         # leg is BUSL-08 (unexpected file types).
         self.assertEqual(CHECKS_BY_ID['WSTG-BUSL-09'].confirmation, 'manual')
         self.assertEqual(CHECKS_BY_ID['WSTG-BUSL-08'].confirmation, 'file_upload')
-        # WG-2 routes CSRF to its registered leg; a confirmation still needs the
+        # CSRF routes to its registered leg; a confirmation still needs the
         # browser PoC (ORACLE_RETIREMENTS.md).
         self.assertEqual(CHECKS_BY_ID['WSTG-SESS-05'].confirmation, 'csrf')
 
@@ -175,7 +175,7 @@ class EngagementCapabilityTests(unittest.TestCase):
         from harness.role_crawl import RoleCrawlResult
         from harness.validators.base import ValidationResult
         from harness.coverage_tracker import _LEG_CONFIRMATIONS
-        # file_upload reaches dispatch through the WSTG-BUSL-08 row (WG-2 item 1);
+        # file_upload reaches dispatch through the WSTG-BUSL-08 row;
         # BUSL-09 is operator-judged.
         expected = {'csp', 'cors', 'header_injection', 'http_request_smuggling',
                     'race_condition', 'nosql', 'file_upload'}
@@ -260,7 +260,7 @@ class EngagementCapabilityTests(unittest.TestCase):
         self.assertIn('validator_unavailable', {r['terminal_reason'] for r in jwt})
 
 class AddedDriveLegCallerTests(unittest.TestCase):
-    """WG-2 item 5: client_trust (BUSL-02), websocket (CLNT-10) and oauth (ATHZ-05)
+    """client_trust (BUSL-02), websocket (CLNT-10) and oauth (ATHZ-05)
     are in _LEG_CONFIRMATIONS, so investigate_engagement drives each applicable
     cell with no agent label, and a clean answer leaves it attempted -> not_detected.
     Negatives: a write with no server-owned field, an OAuth path with no OAuth
@@ -427,7 +427,7 @@ class AddedDriveLegCallerTests(unittest.TestCase):
 
 
 class AddedLegReadinessTests(unittest.TestCase):
-    """capability_for_check for the WG-2 item 5 legs: each declines a wrong-shape
+    """capability_for_check for the client_trust/websocket/oauth legs: each declines a wrong-shape
     capture before dispatch, and client_trust needs mutating permission."""
 
     def decide(self, check, url, *, method='GET', body='', headers=None, mutating=True,
@@ -628,7 +628,7 @@ class ReadinessInputTests(unittest.TestCase):
         self.assertEqual(self.decide('WSTG-SESS-03')['reason_code'],'unsupported_boundary')
 
     def test_wg_auth_rows_are_gated_on_request_shape(self):
-        """The rows WG-2/WG-3 added to auth_sequence (IDNT-04, ATHN-11, SESS-06)
+        """The rows auth_sequence carries (IDNT-04, ATHN-11, SESS-06)
         decline a wrong-shape capture before dispatch, as ATHN-07/SESS-03 do."""
         login='http://fixture.invalid/login'
         ready=self.decide('WSTG-IDNT-04',url=login)

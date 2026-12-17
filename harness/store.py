@@ -6,13 +6,13 @@ private helpers tests patch) is bound on this module. The code lives in eleven r
     store_schema        connection, DDL and the event-loop guard
     store_migrations    the numbered schema migrations and their runner (schema_version)
     store_writer        the write-behind queue for evidence written from the event loop
-    store_layout        OPS-5 engagement store selection; engagement/principal context
+    store_layout        engagement store selection; engagement/principal context
     store_findings      findings, fingerprints, suppressions, issue merges
-    store_observations  I02-C exchange observations
+    store_observations  exchange observations
     store_plans         test plans, submissions, plane/plan dispatch
     store_proofs        proof records and the content-addressed evidence blobs
-    store_ledger        ledger_events plus the ARC-13 ledger_chain side table
-    store_engagement    engagement snapshots, knowledge, coverage, identities, I16 declarations
+    store_ledger        ledger_events plus the ledger_chain side table
+    store_engagement    engagement snapshots, knowledge, coverage, identities, saved declarations
     store_maintenance   blob retention, the host wipe, engagement close and retention
 
 The contract that keeps patching working (harness.test_store_facade checks it):
@@ -35,7 +35,7 @@ from pathlib import Path
 # ---------------------------------------------------------------------------
 # The database every repository connects to (tests point it at a temp file).
 _DB_PATH = Path(__file__).parent / "harness_state.db"
-# OPS-5 store selection; store_layout.select_engagement_store rebinds these.
+# Store selection; store_layout.select_engagement_store rebinds these.
 _ACTIVE_ENGAGEMENT = ""
 _ACTIVE_STORE_PATH: Path | None = None
 _LEGACY_DB_PATH = Path(_DB_PATH)
@@ -62,7 +62,7 @@ _ENGAGEMENT_WRITE = threading.local()   # bytes of the snapshot _write_engagemen
 # (append the call stack to _LOOP_GUARD_HITS, to survey a code path).
 _LOOP_GUARD = os.environ.get("HARNESS_STORE_LOOP_GUARD", "")
 _LOOP_GUARD_HITS: list = []
-# Item 17 write-behind (store_writer): the single store writer thread, created on first
+# Write-behind (store_writer): the single store writer thread, created on first
 # use; the database a deferred write captured, set on the writer thread while it runs.
 _WRITE_BEHIND = None
 _WRITE_BEHIND_LOCK = threading.Lock()

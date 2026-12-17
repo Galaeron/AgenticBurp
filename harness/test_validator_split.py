@@ -40,7 +40,7 @@ import httpx
 from harness.safety_gate import SafetyGate, SafetyGateConfig, gate_scope
 from harness.testing_fixtures.fake_run import bind_run, enclosed_case
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['shop.invalid'])
 
 HARNESS = Path(__file__).resolve().parent

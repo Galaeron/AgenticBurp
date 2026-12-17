@@ -3,8 +3,7 @@ eval_adapter.py -- shared eval artifact adapter.
 
 `testing/blind-target-2/run_blind_eval.py` and `testing/test-target/
 run_ablation_live.py` are two independent drivers that each hand-roll their
-own scoring/visibility bookkeeping (R14: they diverge; a repro driver
-referenced by an old note does not exist in this repo). This module is the
+own scoring/visibility bookkeeping, and they diverge. This module is the
 shared adapter a future driver migration can consume instead of
 reimplementing that bookkeeping a third time -- it does NOT rewrite either
 driver (that migration is a documented follow-on; see the module docstring
@@ -13,7 +12,7 @@ end).
 Two entry points:
 
   * `build_eval_artifact(...)` -- from a REAL run's persisted findings (store
-    rows) + the REAL report decision + a PR-2 label `Manifest`, produce one
+    rows) + the REAL report decision + a label `Manifest`, produce one
     canonical, JSON-serializable eval artifact: finding ids/classes at the
     raw/surfaced/lead(quarantined) stages, per-exchange attribution, a
     `ScoreProvenance` block, and strict metrics (exact-class, any-alert,
@@ -59,7 +58,7 @@ Offline, deterministic. Never reads `*ANSWER_KEY*` or a blind target's
 caller's `stored_findings` against what is actually persisted);
 `rescore_saved_run` touches nothing but its own arguments.
 
-Follow-on (explicitly OUT of scope for PR-5): migrate
+Follow-on: migrate
 `testing/blind-target-2/run_blind_eval.py` and
 `testing/test-target/run_ablation_live.py` to build their scorecards by
 calling `build_eval_artifact` instead of each hand-rolling this bookkeeping.
@@ -207,7 +206,7 @@ def attribute_findings(
 ) -> tuple[Predictions, dict[str, Any]]:
     """Attribute each finding to the exchange(s) that actually produced it.
 
-    Prefers AR-3 `harness.store.finding_observations` (exact: the exchange_id
+    Prefers `harness.store.finding_observations` (exact: the exchange_id
     was stamped at persist time by the exchange that was actually analyzed).
     Falls back to a (method, url) match against `exchanges` ONLY when no
     observation data exists for that finding's fingerprint at all (legacy
@@ -338,7 +337,7 @@ def build_eval_artifact(
     store to validate against (should not happen for the live path; use
     `rescore_saved_run` for offline/historical data instead).
 
-    `proofs`/`cases`/`artifacts` (all optional): evidence for PR-4 grading.
+    `proofs`/`cases`/`artifacts` (all optional): evidence for evidence grading.
     When omitted, this best-effort-gathers `proofs`/`cases` via
     `harness.store.proofs_for_case` for every distinct `case_id` among
     `stored_findings` (each proof row already embeds its own `case` dict --
@@ -475,7 +474,7 @@ def _source_complete(saved: dict) -> bool:
     as a real boolean (no provenance block, no `complete` key, null, a number,
     a quoted string other than "true"/"false") is treated as NOT complete --
     a rescore may only assert completion the source itself asserted. The
-    parsing is `ScoreProvenance`'s own, so the R05 rule that the string
+    parsing is `ScoreProvenance`'s own, so the rule that the string
     "false" is never truthy holds here too."""
     provenance = saved.get("provenance")
     if not isinstance(provenance, dict):

@@ -23,7 +23,7 @@ from harness.validators.xxe_validator import XxeValidator
 from harness.testing_fixtures.sent_probe import CountingResponder
 from harness.testing_fixtures.fake_run import enclosed_case, use_policy
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['t.test'])
 
 
@@ -293,7 +293,7 @@ class SsrfTests(_GateAllowsMutating):
 
     def test_inband_differential_without_callback_is_only_a_candidate(self):
         # A served vs a closed loopback port change the response, but no OOB hit
-        # arrives. R17: a response difference alone is not fetch proof (a URL
+        # arrives. A response difference alone is not fetch proof (a URL
         # validator that rejects port 1 produces one too), so it stays an
         # unconfirmed candidate. Before R17 this fixture expected "confirmed".
         async def fetching_app(self, method, url, headers=None, content=None):

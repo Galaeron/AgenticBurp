@@ -44,7 +44,7 @@ from harness.testing_fixtures.leg_fault import bound_test_names, outcomes_with_l
 from harness.testing_fixtures.loopback_port import bind_browser_safe
 from harness.testing_fixtures.fake_run import enclosed_case, use_policy
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['127.0.0.1'])
 
 _FIXTURE = (Path(__file__).resolve().parent.parent
@@ -127,7 +127,7 @@ class _RequestCounter:
     the fixture binds exactly one ephemeral port, so a counted request is proof
     the leg reached THIS fixture on THAT exact port. The production gate scope is
     deliberately exact-host-only and port-agnostic -- scope_lock.parse_scope_entry
-    rejects any port-bearing entry (W-17), so '127.0.0.1:<port>' cannot be
+    rejects any port-bearing entry, so '127.0.0.1:<port>' cannot be
     configured there without exercising a non-production parse path.
     """
 
@@ -494,7 +494,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
         self._assert_controlled_negative(res)
 
     # --- Stored / second-order XSS (plant -> independent HTML render) ---------
-    # R19: the leg confirms only on execution of its payload's nonce, so each
+    # The leg confirms only on execution of its payload's nonce, so each
     # stored-XSS case is given a browser: real Chromium when Playwright is
     # installed, else the parse-level boundary double below (CI has no browser).
     def _stored_reset(self):
@@ -708,7 +708,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
         self.assertNotEqual(res.status, "confirmed")
         self._assert_controlled_negative(res)
 
-    # --- Driver-based request capture -> XXE confirm (LB-2) --------------------
+    # --- Driver-based request capture -> XXE confirm --------------------
     # /xxe/js-form has NO <form> and NO server-rendered link to /xxe/parse --
     # only a fetch() call inside its inline <script> POSTs the XML body. A
     # passive/HTML-only crawl has nothing to discover this shape from; only a
@@ -807,7 +807,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
         self.assertNotEqual(res.status, "confirmed",
                             "browser_xss leg FALSELY confirmed on an escaped (safe) endpoint")
 
-    # --- Cross-site browser PoC for CSRF (LB-5) --------------------------------
+    # --- Cross-site browser PoC for CSRF --------------------------------
     # ONE no-defense positive + the FOUR controls (SameSite=Strict,
     # SameSite=Lax, Origin/Referer-enforced, bearer-only). The SameSite
     # controls are exercised directly against the PlaywrightDriver mechanism
@@ -897,7 +897,7 @@ class LiveLegVerificationTest(_RunCase, EvidenceCase):
                             "the browser's cookie jar can never supply an Authorization header")
 
     def test_csrf_replay_with_unregistered_cookie_skips_without_sending(self):
-        # Refactor item 4: inside a run a credentialed send needs the session that
+        # Inside a run a credentialed send needs the session that
         # owns the credentials. A capture whose Cookie no run session owns is not
         # replayed with that cookie attached by hand: the run refuses it and the
         # leg skips, saying why, with nothing sent to the fixture.

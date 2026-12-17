@@ -365,7 +365,7 @@ async def build_engagement(
             result.endpoints.append(access)
         # The matrix row's template decides object-scoping, as ingest_role_crawl does.
         ep.object_scoped = ep.object_scoped or access.object_scoped
-        # WL-02: a supplied capture is ONE principal's observation of this
+        # A supplied capture is ONE principal's observation of this
         # operation. Record it per principal and MERGE it with the crawl's cells
         # (another principal's cell is never overwritten); the role view is
         # re-derived. Its time is the capture's own `captured_at` (unknown stays
@@ -482,7 +482,7 @@ async def feature_crawl_captures(
     response that DIFFERS per identity, or a request carrying a DISTINCT session
     (e.g. a pickle cookie only one role holds -- V26), is always kept. The fetch goes
     through `run_context` (scope, budget, pins, the safety gate); a test may inject
-    `fetch_fn`. With neither, this raises: there is no raw-client fallback (ARC-7).
+    `fetch_fn`. With neither, this raises: there is no raw-client fallback.
 
     `seed_paths` cross-seeds the crawl with routes discovered by API surface
     discovery, so the feature crawl starts from EVERY known page (not just /)
@@ -498,7 +498,7 @@ async def feature_crawl_captures(
         return hashlib.sha1("\x00".join(parts).encode("utf-8", "ignore")).hexdigest()[:12]
 
     if fetch_fn is None and run_context is None:
-        # ARC-7: there is no raw-client fallback. A caller with no run of its own builds
+        # There is no raw-client fallback. A caller with no run of its own builds
         # one (run_context.standalone_context) so the crawl keeps scope, budget and pins.
         raise ValueError("feature_crawl_captures needs a run_context (or a fetch_fn): "
                          "build one with run_context.standalone_context()")

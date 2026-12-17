@@ -1,4 +1,4 @@
-"""I02 batch C (C1): migration and rollback of the observation tables.
+"""Migration and rollback of the observation tables.
 
 The "old" database is built from testing_fixtures/state_schema_pre_i02c.sql, the
 schema the previous build created (frozen, not regenerated), plus legacy rows.
@@ -20,11 +20,11 @@ from harness import store
 from harness.models import HttpExchange
 
 _LEGACY_SQL = Path(__file__).resolve().parent / "testing_fixtures" / "state_schema_pre_i02c.sql"
-# AR-08a's proof_identity, I16's engagement_declarations and finding dedup's
-# finding_inputs side tables are the other objects added since this fixture (their
+# The proof_identity, engagement_declarations and finding_inputs
+# side tables are the other objects added since this fixture (their
 # own legacy-read and rollback tests: test_proof_identity_migration,
 # test_i16_persist, test_finding_dedup; proof_evidence_source:
-# test_tool_reported_accounting; plane_dispatches: test_plane_dispatch; ARC-13's
+# test_tool_reported_accounting; plane_dispatches: test_plane_dispatch;
 # ledger_chain: test_evidence_ledger_chain).
 _NEW_OBJECTS = {"exchange_observations", "observation_attributions",
                 "idx_exchange_observations_scope", "idx_exchange_observations_endpoint",
@@ -34,7 +34,7 @@ _NEW_OBJECTS = {"exchange_observations", "observation_attributions",
                 # The migration version table and the engagement snapshot parts
                 # (their own tests: test_store_migrations).
                 "schema_version", "engagement_parts"}
-# Migration 3 drops SC-12's unused work_items queue, which this fixture still has.
+# Migration 3 drops the unused work_items queue, which this fixture still has.
 _MIGRATED_AWAY = {"work_items", "idx_work_items_lease"}
 _NEW_MARKERS = sorted([repr(("observation-schema", "1")), repr(("proof-identity-schema", "1")),
                        repr(("engagement-declarations-schema", "1")), repr(("finding-inputs-schema", "1")),
@@ -66,7 +66,7 @@ class ObservationMigrationTests(unittest.TestCase):
         try:
             conn.executescript(_LEGACY_SQL.read_text(encoding="utf-8"))
             conn.execute("INSERT INTO state_metadata VALUES ('principal-hmac-v1', ?)", ("11" * 32,))
-            # Legacy default-pile finding: empty captured principal, as before I02-B.
+            # Legacy default-pile finding: empty captured principal.
             conn.execute(
                 "INSERT INTO findings (host, url, method, agent, vulnerability_class, severity, confidence, "
                 "summary, basis, fingerprint, exchange_id, run_id, created_at) VALUES "
@@ -111,7 +111,7 @@ class ObservationMigrationTests(unittest.TestCase):
         for principal in ("", "anonymous"):
             selection = store.select_observations(_LEGACY_URL, captured_principal=principal)
             self.assertEqual((selection["selected"], selection["excluded_counts"]), ([], {}))
-        # Legacy prior-findings context keeps its I02-B behaviour: the empty-principal
+        # Legacy prior-findings context: the empty-principal
         # default-pile row stays out of a computed principal's history.
         self.assertEqual(store.prior_findings_summary(_LEGACY_URL, captured_principal="anonymous"), "")
         self.assertEqual(store.finding_observations(["fp-legacy"]), {"fp-legacy": ["ex-legacy"]})

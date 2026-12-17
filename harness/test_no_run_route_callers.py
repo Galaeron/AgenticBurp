@@ -1,4 +1,4 @@
-"""RV-G (code review 02; I05's no-run routes): the routes that fetch outside a
+"""The no-run routes: the routes that fetch outside a
 run, and the settings toggle that arms them, obey scope, credential, active-mode
 and confirmation policy.
 
@@ -6,14 +6,14 @@ Every test drives the real route through FastAPI's TestClient against owned
 loopback servers that count the requests they actually receive. 127.0.0.1 is
 in scope; 127.0.0.2 is not and stands in for any outside host.
 
-- R01: POST /settings accepts JSON booleans only. The string "false" is refused
+- POST /settings accepts JSON booleans only. The string "false" is refused
   (422) instead of arming active testing.
-- R02: /crawl, /crawl-roles and /engagement/{host}/advance own a run, so a
+- /crawl, /crawl-roles and /engagement/{host}/advance own a run, so a
   redirect out of scope is never followed and a custom credential header
   (X-Api-Key) never leaves its own origin.
-- R03: /engagement/{host}/advance sends nothing while active testing is off.
-- R07: a destructive path listed in robots.txt is not fetched.
-- R15: /probe-missing-auth confirms missing authentication only for an
+- /engagement/{host}/advance sends nothing while active testing is off.
+- a destructive path listed in robots.txt is not fetched.
+- /probe-missing-auth confirms missing authentication only for an
   endpoint declared protected whose payload an authenticated baseline also gets.
 
 Each finding has its reviewer control as a negative control and one fault
@@ -186,7 +186,7 @@ class SettingsStrictBooleanTests(_RouteFixture):
 
 
 class CrawlRedirectScopeTests(_RouteFixture):
-    """R02 on /crawl. Reviewer check: a redirect to an outside host is not
+    """Run-owned redirects on /crawl. Check: a redirect to an outside host is not
     followed and X-Api-Key is not forwarded there. Control: an in-scope
     redirect is still followed."""
 
@@ -224,8 +224,8 @@ class CrawlRedirectScopeTests(_RouteFixture):
         self.assertNotIn("x-api-key", other.requests[0][2])
 
     def test_fault_injection_crawl_without_the_run_no_longer_escapes(self):
-        """The pre-ARC-7 fault: a crawl handed no run used a raw client that followed the
-        redirect to the out-of-scope host with the credential. Its no-run branch now sends
+        """The raw-client fault: a crawl handed no run with a raw client would follow the
+        redirect to the out-of-scope host with the credential. Its no-run branch sends
         through a standalone transport (scope per hop), so the same injection stays in
         scope. Control: test_redirect_out_of_scope_is_not_contacted (the run path)."""
         from harness import crawler
@@ -244,7 +244,7 @@ class CrawlRedirectScopeTests(_RouteFixture):
 
 
 class RoleRouteRedirectScopeTests(_RouteFixture):
-    """R02 on /crawl-roles and /engagement/{host}/advance: the role crawl and its
+    """Run-owned redirects on /crawl-roles and /engagement/{host}/advance: the role crawl and its
     access-matrix probes run in the route's own run."""
 
     def _site(self):
@@ -333,7 +333,7 @@ class AdvanceActiveModeTests(_RouteFixture):
         site = self._site()
         self.arm(False)
         # The master switch the shared route dependency applies (single-
-        # sourced in harness.server_admission since ARC-9).
+        # sourced in harness.server_admission).
         with patch.object(server_admission, "_admit_active_traffic", lambda orchestrator: None):
             resp = self._advance(site)
         self.assertEqual(resp.status_code, 200, resp.text)
@@ -464,7 +464,7 @@ class MissingAuthPreconditionTests(_RouteFixture):
 
 
 class MissingAuthCustomHeaderTests(_RouteFixture):
-    """RV-S residual 3: the anonymous replay keeps only public headers (the set
+    """The anonymous replay keeps only public headers (the set
     `engagement.capture_identity_key` ignores), not "everything but the credential
     names the probe knows". A caller's custom identity header never reaches it,
     whether the credential rule (H1) recognises its name (X-Tenant-Session) or

@@ -38,7 +38,7 @@ def _ex(url="http://t/api/tickets/1", method="GET", headers=None, body="",
 
 
 class ConfirmationCacheKeyTests(unittest.TestCase):
-    """R03: the within-run confirmation memoisation key must include IDENTITY and
+    """The within-run confirmation memoisation key must include IDENTITY and
     finding subtype, so the same URL/body probed as different principals (or for
     different subclasses) does not collide and replay one identity's result into
     another's cell."""
@@ -75,7 +75,7 @@ class ConfirmationCacheKeyTests(unittest.TestCase):
 
 
 class CoverageConfirmationFindingTests(unittest.TestCase):
-    """R06: a CONFIRMED coverage-driven leg must map to an ingestible finding dict
+    """A CONFIRMED coverage-driven leg must map to an ingestible finding dict
     so it enters the same state/report pipeline; a non-confirmation maps to None
     (nothing invented)."""
 
@@ -128,7 +128,7 @@ class CoverageConfirmationFindingTests(unittest.TestCase):
 
 
 class SecondOrderIdentitiesTests(unittest.TestCase):
-    """R13: second-order plant/read must use authenticated, distinct identities."""
+    """second-order plant/read must use authenticated, distinct identities."""
 
     def test_planter_is_authenticated_not_anonymous(self):
         roles = [RoleSession("anonymous", {}),
@@ -151,7 +151,7 @@ class SecondOrderIdentitiesTests(unittest.TestCase):
 
 
 class BoundedGatherTests(unittest.TestCase):
-    """R29: validation fan-out must be concurrency-capped, not unbounded."""
+    """Validation fan-out must be concurrency-capped, not unbounded."""
 
     def test_caps_in_flight_and_preserves_order(self):
         import asyncio
@@ -386,7 +386,7 @@ class ShapePreconditionLegsTests(unittest.TestCase):
         classes = [c for c, _ in shape_precondition_legs(node, ex, self.ROLES, "http://t")]
         self.assertNotIn("mass_assignment", classes)
 
-    # LB-4: client-trust (excessive trust in client-side controls) ----------
+    # client-trust (excessive trust in client-side controls) ----------
     def test_client_side_value_field_routes_client_trust(self):
         node = {"method": "POST", "path": "/cart/update", "reachable_roles": ["user"]}
         ex = _ex(url="http://t/cart/update", method="POST", body="price=133700&qty=1")
@@ -401,7 +401,7 @@ class ShapePreconditionLegsTests(unittest.TestCase):
         classes = [c for c, _ in shape_precondition_legs(node, ex, self.ROLES, "http://t")]
         self.assertNotIn("client_trust", classes)
 
-    # LB-4: 2fa-bypass -------------------------------------------------------
+    # 2fa-bypass -------------------------------------------------------
     def test_login_post_landing_on_2fa_routes_2fa_bypass(self):
         node = {"method": "POST", "path": "/login", "reachable_roles": ["anonymous"]}
         ex = _ex(url="http://t/login", method="POST", body="username=alice&password=hunter2",

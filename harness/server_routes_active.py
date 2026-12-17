@@ -74,7 +74,7 @@ class MissingAuthRequest(_BaseModel):
     # The caller knows these endpoints are meant to be authenticated (e.g. they
     # were only referenced in authenticated JS). Required for a CONFIRMED
     # missing-auth finding, together with an authenticated baseline from
-    # `headers` that returns the same payload (RV-G R15). Without both, data
+    # `headers` that returns the same payload. Without both, data
     # served anonymously is reported as an unconfirmed candidate.
     expected_protected: bool = False
 
@@ -182,8 +182,8 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
     router = APIRouter() if router is None else router
 
     def _crawl_route_run():
-        """The run a /crawl, /crawl-roles or /engagement/{host}/advance call owns
-        (I05's no-run routes), as a standalone analyze() owns one (I05-A2).
+        """The run a /crawl, /crawl-roles or /engagement/{host}/advance call owns,
+        as a standalone analyze() owns one.
 
         Their raw clients followed redirects internally, so only the starting URL
         was scope-checked and the caller's headers went to every hop. Inside this
@@ -195,8 +195,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         The routes stay read-only, as they were: mutating replay is forced off for
         this run whatever the operator configured. The request ceiling is
         runs.max_requests (unset = none beyond the route's own page/endpoint caps),
-        the knob the investigate job uses; a dedicated default is an owner decision
-        (RV-G handoff)."""
+        the knob the investigate job uses; a dedicated default is an owner decision."""
         from harness.run_context import RunContext
         runs_cfg = srv.orchestrator.settings.runs
         gate_config = {**srv._live_validators_gate_config(), "allow_mutating_replay": False}
@@ -352,7 +351,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                 allowed_hosts=srv.orchestrator.allowed_hosts,
                 gate_config=srv._live_validators_gate_config(),
                 max_requests=max(1, len(shapes) * sends_per_shape)) as probe_context:
-            # RV-G R15: a missing-auth finding is confirmed only for an endpoint the
+            # A missing-auth finding is confirmed only for an endpoint the
             # caller declared protected AND whose payload the caller's own
             # credentials also fetch; otherwise it stays an unconfirmed candidate.
             outcomes = await missing_auth_probe.probe_call_shapes(
@@ -435,7 +434,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         obtained identity and the new surface it can reach re-enters the ranking."""
         srv._require_auth(authorization)
         srv._require_target_fetch(req.base_url, bulk=True)
-        # RV-G R03: a re-crawl is active traffic, so it obeys the same scope and
+        # A re-crawl is active traffic, so it obeys the same scope and
         # active-mode admission as /crawl-roles, before any discovery or probing.
         srv._require_active_scope(req.base_url, action="crawl")
         from harness import role_crawl, engagement

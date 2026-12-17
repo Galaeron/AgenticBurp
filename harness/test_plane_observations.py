@@ -29,7 +29,7 @@ def _runs(plan_id: str):
 
 
 class FramingJudgeTests(unittest.TestCase):
-    """CspClickjackingLogic's parsing rules (code review 02 R32), now Python's."""
+    """CspClickjackingLogic's parsing rules, now Python's."""
 
     def judge(self, csp=None, xfo=None):
         from harness.validators.csp_validator import judge_framing
@@ -59,7 +59,7 @@ class FramingJudgeTests(unittest.TestCase):
 
     def test_the_local_validator_uses_the_same_judge(self):
         # Caller level: CspValidator's verdict path (no send) on a scheme-only
-        # frame-ancestors, which the validator read as protection before item 12.
+        # frame-ancestors, which must not read as protection.
         from harness.validators.csp_validator import CspValidator, FetchedHeaders
         def verdict(csp):
             fetched = FetchedHeaders({"Content-Type": "text/html",
@@ -130,7 +130,7 @@ class TransportCheckTests(unittest.TestCase):
 
     def test_the_local_validator_reads_each_joined_cookie(self):
         # Caller level: the capture joins two Set-Cookie headers with a newline;
-        # before item 12 the hardened first cookie hid the second's missing Secure.
+        # the hardened first cookie must not hide the second's missing Secure.
         import asyncio
         from harness.models import Finding
         from harness.validators.crypto_validator import CryptoValidator
@@ -208,7 +208,7 @@ class OpenRedirectJudgeTests(unittest.TestCase):
 
 
 class CsrfJudgeTests(unittest.TestCase):
-    """CsrfLogic.evaluate/readBack/preflight rules (RV-N N1, RV-Q Q2), now Python's."""
+    """CsrfLogic.evaluate/readBack/preflight rules, now Python's."""
 
     def probe(self, **kw):
         from harness.validators.csrf_validator import CsrfProbe, CsrfReadBack
@@ -353,7 +353,7 @@ class CorsOriginJudgeTests(unittest.TestCase):
 
     def test_a_wildcard_is_informational_even_with_credentials(self):
         # Java's CorsMisconfigLogic called *+credentials "supported"; browsers
-        # refuse that combination for credentialed reads (RV-D2 V3).
+        # refuse that combination for credentialed reads.
         judged = self.judge("*", "true")
         self.assertEqual((judged.vulnerable, judged.test_name), (False, "Wildcard Origin + Credentials"))
         self.assertEqual(self.judge("*").test_name, "Wildcard Origin")
@@ -612,8 +612,8 @@ def _echo(before, after, encode=False):
     return page
 
 
-# The pages the Java arm's end-to-end tests (ValidationExecutor{Soundness R28, Residuals N4,
-# RoundThree Q5}Test) serve, with the verdict each test used to assert from Java.
+# The pages the Java arm's end-to-end tests (ValidationExecutor*Test) serve,
+# with the verdict each test used to assert from Java.
 # name -> (page(rendered payload), expected status).
 XSS_SCENARIOS = {
     "ordinary script": (lambda r: "<script>console.log('ordinary application script');</script>", "rejected"),
@@ -1142,7 +1142,7 @@ class ObservationRouteTests(unittest.TestCase):
     USER, ADMIN = '{"id":1,"name":"alice","role":"user"}', '{"id":1,"name":"alice","role":"admin"}'
 
     def test_a_controlled_change_is_the_finding_but_never_confirmed(self):
-        # Former MassAssignmentLogicTest.persistedChangeIsConfirmed / R27 positive control.
+        # Former MassAssignmentLogicTest.persistedChangeIsConfirmed positive control.
         # Python's rule: 0.75; api_security_validation is evidence-only, so supported
         # (Java posted confirmed=true, which the plane refused as capability_cannot_confirm).
         body = self._ma("ma-1", (200, self.USER), (200, self.ADMIN), (200, self.ADMIN))

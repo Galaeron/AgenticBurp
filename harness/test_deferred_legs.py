@@ -15,7 +15,7 @@ from harness.test_run_context import _Fixture
 from types import SimpleNamespace
 from harness.testing_fixtures.fake_run import enclosed_case, use_policy
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['t', 'target.test'])
 
 
@@ -342,7 +342,7 @@ class RunContextTransportTests(_RunCase, unittest.TestCase):
 
 class FileUploadTests(_RunCase, unittest.TestCase):
     def setUp(self):
-        # The leg checks allow_mutating_replay before sending anything (WG-2), so
+        # The leg checks allow_mutating_replay before sending anything, so
         # the mocked-client tests run with it on; the gate itself is mocked out.
         use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
         self.v = FileUploadValidator(allowed_hosts=["target.test"])
@@ -367,7 +367,7 @@ class FileUploadTests(_RunCase, unittest.TestCase):
         mock_resp = MagicMock()
         mock_resp.status_code = 415
         mock_client = AsyncMock()
-        # GatedAsyncClient exposes only .request() (R04) -- mock that, not .post().
+        # GatedAsyncClient exposes only .request() -- mock that, not .post().
         mock_client.request = AsyncMock(return_value=mock_resp)
         mock_client.__aenter__ = AsyncMock(return_value=mock_client)
         mock_client.__aexit__ = AsyncMock()
@@ -391,7 +391,7 @@ class FileUploadTests(_RunCase, unittest.TestCase):
 
         mock_client = AsyncMock()
 
-        # GatedAsyncClient exposes only .request(method, url, ...) (R04): dispatch
+        # GatedAsyncClient exposes only .request(method, url, ...): dispatch
         # on the method rather than mocking .post()/.get() (which never existed).
         async def _request(method, url, *args, **kwargs):
             return retrieve_resp if method.upper() == "GET" else upload_resp
@@ -428,7 +428,7 @@ class RealWrapperFileUploadTests(_RunCase, unittest.TestCase):
         self.v = FileUploadValidator(allowed_hosts=["target.test"])
 
     def _validate_with(self, handler):
-        # Refactor item 4: the leg's GatedAsyncClient sends through the enclosing
+        # The leg's GatedAsyncClient sends through the enclosing
         # run, whose transport is `handler` (the wrapper and its gate stay real).
         from harness.testing_fixtures.fake_run import fake_transport
         fake_transport(self, handler)

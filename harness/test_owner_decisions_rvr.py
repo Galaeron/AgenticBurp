@@ -1,19 +1,18 @@
-"""Code review 02, batch RV-R: two owner decisions of 2026-10-21 (CURRENT_STATE
-"Owner decisions") on questions batch RV-L recorded.
+"""Two owner decisions (CURRENT_STATE "Owner decisions"):
 
-R1 An MFA step-up redirect is not a denial. The MFA-bypass anonymous control
-   takes the healthy-denial rule session fixation uses (RV-E2 E3): HTTP 401/403,
+1. An MFA step-up redirect is not a denial. The MFA-bypass anonymous control
+   takes the healthy-denial rule session fixation uses: HTTP 401/403,
    a redirect to a login path or a 2xx login page. A redirect to a step-up page
    is never a login path here, even under a login-looking path. Any other answer
    (another 3xx, a 429, an empty 200) leaves a candidate that names it.
-R2 CORS origin reflection without Access-Control-Allow-Credentials still
+2. CORS origin reflection without Access-Control-Allow-Credentials still
    confirms, with a note: a cross-origin page reads the response only as a
    visitor without the user's cookies, so the impact is limited to data the
    server returns without credentials. With credentials allowed, the wording
    says the authenticated response is readable cross-origin.
 
-Each test drives the production caller. R1 runs Orchestrator._validate_findings
-against RV-L's owned loopback app; R2 runs it with the transport faked below the
+Each test drives the production caller. (1) runs Orchestrator._validate_findings
+against an owned loopback app; (2) runs it with the transport faked below the
 gated client, and follows the confirmed finding through Orchestrator.analyze
 into a temporary store and back out of every export.
 """
@@ -38,7 +37,7 @@ from harness.testing_fixtures.fake_run import enclosed_case
 _RunCase = enclosed_case(['shop.invalid'])
 
 
-# ------------------------------------------- R1 MFA step-up is not a denial
+# ---------------------------------------------- MFA step-up is not a denial
 # unittest.TestCase is named explicitly (already in _CallerBase's MRO) so the
 # static collection guard in test_no_orphan_test_files sees this as a test case.
 class MfaStepUpRedirectTests(_CallerBase, _RunCase, unittest.TestCase):
@@ -64,7 +63,7 @@ class MfaStepUpRedirectTests(_CallerBase, _RunCase, unittest.TestCase):
         self.assertEqual([r.status for r in reports], ["confirmed"], _text(reports))
         self.assertIn(f"was denied ({denial}", _text(reports))
 
-    # Reproductions: each confirmed before R1.
+    # Reproductions: a step-up redirect alone must not confirm.
     def test_step_up_redirect_is_a_candidate(self):
         self._assert_candidate(self._run((302, {"Location": "/2fa/verify"}, "")),
                                "HTTP 302", "/2fa/verify", "second-factor step")
@@ -99,7 +98,7 @@ class MfaStepUpRedirectTests(_CallerBase, _RunCase, unittest.TestCase):
         self._assert_confirmed(self._run((200, {}, page)), "HTTP 200 login page")
 
 
-# ------------------------------------- R2 CORS reflection: the impact note
+# ---------------------------------------- CORS reflection: the impact note
 _LIMITED = "without the user's cookies"
 _CREDENTIALED = "authenticated response"
 

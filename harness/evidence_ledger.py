@@ -7,8 +7,8 @@ what came back, why was it concluded vulnerable (or not), and what was never
 tested.
 
 This is the ledger those events live in. It composes the provenance slices that
-already exist -- W-9 (store.finding_fingerprint, the structural finding identity)
-and W-20 (config_schema.config_fingerprint, which configuration produced the run)
+already exist -- store.finding_fingerprint (the structural finding identity)
+and config_schema.config_fingerprint (which configuration produced the run)
 -- plus code/model/prompt versions, onto every event.
 
 Design invariants:
@@ -149,7 +149,7 @@ def _resolved_blob_hash(executions: list, field: str, *, resolver=None) -> str |
     access) to avoid a hard import-time dependency on store.py.
 
     `resolver`: optional ``hash -> bool`` override for the default
-    ``store.evidence_blob_resolves`` lookup (RA-4 batched-report perf). A
+    ``store.evidence_blob_resolves`` lookup (for batched reports). A
     caller reconstructing many findings in one report can pass a memoizing
     resolver so the SAME hash is only ever checked once across the whole
     batch, instead of once per finding that happens to reference it. Omitted
@@ -177,7 +177,7 @@ def _resolvable_execution(executions: list, *, resolver=None) -> "LedgerEvent | 
     BOTH storage-resolve (see ``_blob_resolves`` / ``store.evidence_blob_resolves``)
     -- i.e. a SINGLE execution that alone supports replay.
 
-    This is the R01 fix for the cross-execution "blob pooling" over-claim:
+    This guards against the cross-execution "blob pooling" over-claim:
     ``_resolved_blob_hash`` resolves ``request_blob``/``response_blob``
     INDEPENDENTLY across ALL executions, so a request-only execution A plus an
     unrelated response-only execution B could together satisfy
@@ -190,7 +190,7 @@ def _resolvable_execution(executions: list, *, resolver=None) -> "LedgerEvent | 
     None if no execution's own pair resolves.
 
     `resolver`: same optional ``hash -> bool`` override as `_resolved_blob_hash`
-    / `_blob_resolves` (RA-4 batched-report memoization); omitted resolves via
+    / `_blob_resolves` (batched-report memoization); omitted resolves via
     a fresh `harness.store.evidence_blob_resolves()` call per hash checked."""
     if resolver is None:
         try:
@@ -242,10 +242,10 @@ _REHYDRATION_NOTE = (
 
 def _assess_completeness(by_type: "dict[EventType, list[LedgerEvent]]", *, resolver=None,
                          persistence_degraded=False) -> dict:
-    """Honest reproducibility assessment for a finding (FR-2 / F03).
+    """Honest reproducibility assessment for a finding.
 
     `complete` (elsewhere) only says a verdict was reached. That is NOT the same
-    as a tester being able to reproduce the finding. FR-2 tightens this further:
+    as a tester being able to reproduce the finding. This goes further:
     a nonempty `request`/`response` STRING (e.g. a bare URL, or ``HTTP 200``) is
     a human-readable reference, not reproducible evidence -- it proves nothing
     was hashed or stored, only that someone wrote a label. `resolvable` now
@@ -285,7 +285,7 @@ def _assess_completeness(by_type: "dict[EventType, list[LedgerEvent]]", *, resol
     # Pooled (across-all-executions) resolution: kept ONLY for the diagnostic
     # has_request_blob/has_response_blob fields below ("does a resolving blob
     # of this kind exist anywhere for this finding") and the per-field
-    # `missing` messages -- never for `resolvable` itself (see R01 above).
+    # `missing` messages -- never for `resolvable` itself (see the split-pair note above).
     request_blob_hash = _resolved_blob_hash(executions, "request_blob", resolver=resolver)
     response_blob_hash = _resolved_blob_hash(executions, "response_blob", resolver=resolver)
     evidence_blob_degraded = any(e.data.get("evidence_blob_degraded") for e in executions)
@@ -329,7 +329,7 @@ def _assess_completeness(by_type: "dict[EventType, list[LedgerEvent]]", *, resol
                     missing.append("no response blob recorded -- reference only")
                 if request_blob_hash and response_blob_hash:
                     # Both fields resolve SOMEWHERE, but never on the SAME
-                    # execution -- the R01 split-pair case.
+                    # execution -- the split-pair case.
                     missing.append(
                         "request and response blobs each resolve, but never both on the "
                         "SAME execution -- no single send is independently replayable")
@@ -419,7 +419,7 @@ class EvidenceLedger:
         """Answer the five audit questions for one finding from its events alone.
 
         `resolver`: optional override threaded straight through to
-        _assess_completeness's blob-hash resolution (RA-4 batched-report
+        _assess_completeness's blob-hash resolution (batched-report
         memoization) -- see _resolved_blob_hash's docstring. Omitted (the
         default, and what every existing caller gets) resolves each blob
         hash via a fresh harness.store.evidence_blob_resolves() call, exactly
@@ -673,7 +673,7 @@ def _ledger_from_rows(finding_ref: str, rows: "list[dict]") -> EvidenceLedger:
     """Replay already-fetched persisted-event rows (each shaped like one of
     store.ledger_events_for's row dicts) into a fresh, unbounded ledger for
     one finding_ref. The shared per-row construction ledger_from_store (one
-    ref, one query) and reconstruct_persisted_many (RA-4: many refs, one
+    ref, one query) and reconstruct_persisted_many (many refs, one
     batched query) both build on -- so there is exactly one place that turns
     a persisted row back into a LedgerEvent.
 
@@ -729,7 +729,7 @@ def reconstruct_persisted(finding_ref: str, *, engagement_id: str | None = None,
 
 def reconstruct_persisted_many(finding_refs: "list[str]", *, engagement_id: str | None = None,
                                captured_principal: str | None = None) -> "dict[str, dict]":
-    """Batched form of reconstruct_persisted (RA-4 perf fix).
+    """Batched form of reconstruct_persisted (one query for many refs).
 
     The report generator used to call reconstruct_persisted(ref) once PER
     FINDING. Each of those calls did its own ledger_events_for(ref) fresh
@@ -856,7 +856,7 @@ def verify_ledger_rows(rows) -> dict:
     insertion order) as dicts of store._LEDGER_CHAIN_COLUMNS.
 
     A row with an empty `row_hash` is an unchained LEGACY row (written before
-    ARC-13): it is counted, never failed -- unless it belongs after the start of
+    rows were hash-chained): it is counted, never failed -- unless it belongs after the start of
     its finding's chain, which new code never writes: an unchained row whose
     `created_at` is later than the finding's first chained row is flagged. A
     legacy row cannot be verified at all, and a forger who back-dates an

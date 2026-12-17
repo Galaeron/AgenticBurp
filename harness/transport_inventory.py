@@ -1,12 +1,12 @@
 """transport_inventory.py -- the auditable inventory of every outbound-transport
-call-site in the harness (Astra T08, inventory + routing-gap audit).
+call-site in the harness (inventory + routing-gap audit).
 
 The run-scoped `run_context.TargetTransport` (the class formerly named `Executor`,
 fronted by `safety_gate.GatedAsyncClient`) is THE ONE policy-aware transport for
 target-directed traffic: scope enforced before every hop, per-session cookie jars,
 credential-forwarding rules, mutation ceilings, cancellation, and captured outcome
-artifacts. As of W-16 every target-directed send is on it -- `routing_gaps()` is
-empty (the migration ran T03 -> T08 -> W-16). The danger this module still guards
+artifacts. Every target-directed send is on it -- `routing_gaps()` is
+empty. The danger this module guards
 against is that a NEW direct send is added and silently bypasses the
 gate/transport -- exactly the "green tests, dead pipeline" failure mode this
 project guards against, one channel down.
@@ -17,7 +17,7 @@ This module makes the transport surface *auditable*, with two guards:
     outbound channel (HTTP, container, browser, raw socket), with its scope
     (target | egress | llm | infra), its current routing, an owner, and -- for a
     target-directed send not yet on the executor -- the specific remaining gap.
-  - ARC-7: `raw_client_site_counts()` walks every production module's AST and finds
+  - `raw_client_site_counts()` walks every production module's AST and finds
     each raw `httpx` client construction by (module, qualified function), counting
     them; `import httpx as h`, `from httpx import AsyncClient` and httpx's module-level
     helpers (`httpx.get(...)`) are seen too. `RAW_CLIENT_ALLOWLIST` names every
@@ -30,7 +30,7 @@ Limits of the guard (do not overstate it). It finds httpx constructions only: no
 `requests`/`aiohttp`/raw sockets (those channels are listed in `TRANSPORT_SITES`), not a
 client built through `getattr`, and not a client handed in from another module. An
 allowlisted `legacy_no_run` site would be a raw client a validator falls back to when it
-has no run context; refactor item 4 removed the last of them (ITEM4_CONVERTED_MODULES).
+has no run context; none is left (ITEM4_CONVERTED_MODULES lists the converted ones).
 Test-only code (`test_*.py`, `testing_fixtures/`) is not production and is not scanned.
 
 The inventory began as an audit and is updated as each production route migrates.
@@ -74,8 +74,8 @@ class TransportSite:
     gap: str = ""               # the specific remaining migration gap (target+direct only)
     # Whether this module constructs its OWN httpx client (matched by
     # scan_http_client_modules). Fully routed HTTP consumers that only send
-    # through GatedAsyncClient / the run executor -- e.g. cors_validator after
-    # W-1 removed its raw fallback -- set this False: they are real HTTP
+    # through GatedAsyncClient / the run executor -- e.g. cors_validator, which has
+    # no raw fallback -- set this False: they are real HTTP
     # transport sites worth auditing, but they delegate client construction to
     # the routed adapter, so the scan-vs-registry check must not expect to find
     # an httpx.AsyncClient(...) in their source.
@@ -223,7 +223,7 @@ TRANSPORT_SITES: tuple[TransportSite, ...] = (
     # ---- target: confirmation legs (validators) ----
     # Mutating legs pass through the SafetyGate/GatedAsyncClient; read-only legs open
     # their own client. Full migration to the run-scoped executor (per-session
-    # isolation, cancellation, artifact capture) is F01/F04/T08 follow-on.
+    # isolation, cancellation, artifact capture) is a follow-on.
     TransportSite("validators/cross_identity_validator.py", CHANNEL_HTTP, SCOPE_TARGET, ROUTING_EXECUTOR,
                   owner="astra-identity (F04/T03)",
                   constructs_client=False,
@@ -353,14 +353,14 @@ RAW_CLIENT_ALLOWLIST: tuple[RawClientSite, ...] = (
           "no budget or connect pin outside a run. Left open (ARC-7)."),
 )
 
-# Modules whose raw clients ARC-7 removed. The guard test asserts none comes back.
+# Modules whose raw clients were removed. The guard test asserts none comes back.
 ARC7_CONVERTED_MODULES: tuple[str, ...] = (
     "feature_workflow.py", "engagement_builder.py", "missing_auth_probe.py",
     "api_surface_discovery.py", "role_crawl.py", "crawler.py", "scope_discovery.py",
     "validators/cross_identity_validator.py",
 )
 
-# Validators whose no-run raw-client fallback refactor item 4 (26e63e93) removed:
+# Validators with no no-run raw-client fallback:
 # every send goes through the leg's run. The guard test asserts none comes back.
 ITEM4_CONVERTED_MODULES: tuple[str, ...] = (
     "validators/csp_validator.py",

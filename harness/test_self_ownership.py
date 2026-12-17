@@ -22,7 +22,7 @@ from harness.validators.idor_read_validator import IdorReadValidator
 from harness.testing_fixtures.fake_run import enclosed_case, register_identities, use_policy
 from harness.config_model import attach_settings
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['t.test'])
 
 APP = "http://t.test"
@@ -266,7 +266,7 @@ class IdorReadConsumesSelfOwnershipTests(_RunCase, unittest.TestCase):
         ex = HttpExchange(url=f"{APP}/rest/basket/7", method="GET",
                           request_headers={"Authorization": "Bearer bob"}, response_status=200)
         v = IdorReadValidator(allowed_hosts=["t.test"], ownership=ledger)
-        # Refactor item 4: the capture's credentials travel only under a run
+        # The capture's credentials travel only under a run
         # session; the engagement registers it as "captured" (_bind_captured_session).
         v.run_context.sessions.register("captured", BOB, {"Authorization": "Bearer bob"},
                                         allowed_origins=[APP], name="captured")
@@ -342,7 +342,7 @@ class CrossIdentityConsumesSelfOwnershipTests(_RunCase, unittest.TestCase):
 
 
 class ClassifierPayloadFitTests(_RunCase, unittest.TestCase):
-    """TOK-7: the route classifier's input is cut structurally to its cap, so the
+    """The route classifier's input is cut structurally to its cap, so the
     model always receives a complete JSON document."""
 
     @staticmethod

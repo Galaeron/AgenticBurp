@@ -1,16 +1,13 @@
-"""Code review 02, batch RV-E: false confirmations in the API-security
+"""False confirmations in the API-security
 (mass assignment), stored-XSS and auth-sequence (session fixation) validators,
 and the post-confirmation relabel in attribution.py.
 
 Each test drives the production caller -- ``Orchestrator._validate_findings`` or
-``Orchestrator.analyze`` -- the way the reviewer's ``boundary_checks.py`` and
-``attribution_checks.py`` did, with the reviewer's control as the negative
+``Orchestrator.analyze`` -- with an adversarial control as the negative
 control. Genuine positives run against owned loopback servers; the stored-XSS
 execution controls use a real headless Chromium when Playwright is installed.
 
-Batch RV-E2 adds the residual cases E1, E2 and E3 that the independent
-verification (reviews/2026-10-20-rvei-implementation-verification/REPORT.md)
-found after RV-E: a pre-existing probe field, a logged payload source and an
+Residual cases E1, E2 and E3: a pre-existing probe field, a logged payload source and an
 anonymous HTTP 500 or timeout. Each has a positive control that must still
 confirm.
 """
@@ -105,7 +102,7 @@ def _json_exchange(url, method, body):
     return ex
 
 
-# ------------------------------------------------------- R18 mass assignment
+# ----------------------------------------------------------- mass assignment
 class MassAssignmentCallerTests(_CallerBase):
     """An echo of the probe field is not mass assignment. Confirmation
     needs an accepted write and an independent read-back of persisted state."""
@@ -183,7 +180,7 @@ class MassAssignmentCallerTests(_CallerBase):
         self.assertNotIn("harnessProbeIsAdmin", fx.users["1"])
 
 
-# ---------------------------------------------------------------- R19 stored XSS
+# -------------------------------------------------------------------- stored XSS
 class _QuietDriver:
     """A browser that loaded the page and saw no script run (the reviewer's)."""
 
@@ -314,7 +311,7 @@ class _NoteApp:
 
 @unittest.skipUnless(browser_driver.playwright_available(), "playwright not installed")
 class StoredXssRealBrowserTests(_CallerBase):
-    """R19 controls with a real headless Chromium against an owned loopback app."""
+    """Stored-XSS controls with a real headless Chromium against an owned loopback app."""
 
     def _run(self, mode):
         app = _NoteApp(mode)
@@ -335,7 +332,7 @@ class StoredXssRealBrowserTests(_CallerBase):
         self.assertEqual([v.status for v in reports], ["inconclusive"], _verdicts(reports))
 
 
-# --------------------------------------------------------- R20 session fixation
+# ------------------------------------------------------------- session fixation
 class SessionFixationCallerTests(_CallerBase):
     """An unrotated pre-login cookie is not fixation by itself. The login
     must succeed and the fixed identifier must then be used authenticated."""
@@ -506,7 +503,7 @@ class _LoginApp:
         self._thread.join(5)
 
 
-# ------------------------------------------------- R33 post-confirmation relabel
+# ----------------------------------------------------- post-confirmation relabel
 class _ExecutedSqlmapLeg(Validator):
     """Stand-in for the sqlmap leg having run and proved injection."""
     name = "sqlmap"
@@ -599,8 +596,8 @@ class RelabelCallerTests(_CallerBase):
         self.assertEqual({x.vulnerability_class for x in confirmed}, {"sqli"})
 
 
-# ====================================================== RV-E2 residual cases
-# Reviewer checks from adversarial_checks.py (E1, E2, E3) and their controls.
+# ============================================================= residual cases
+# Adversarial checks (E1, E2, E3) and their controls.
 
 
 def _evidence(reports):
