@@ -55,7 +55,7 @@ class WebUiRouteTests(unittest.TestCase):
     def _waiting(self, label):
         async def waiting(base_url, roles, **kwargs):
             self.calls.append(label)
-            # The job hands the engagement its run; findings name it (review item 4: no ambient run).
+            # The job hands the engagement its run; findings name it (no ambient run).
             store.persist_findings(HttpExchange(url=f"https://{HOST}/partial", method="GET"), "synthetic",
                                    [Finding(vulnerability_class="information_disclosure", severity="info",
                                             confidence=0.7, summary=f"UI_{label.upper()}", evidence="ordinary",
@@ -257,7 +257,7 @@ class WebUiRouteTests(unittest.TestCase):
         self.assertFalse(kept["validators"]["active_enabled"])
 
     def test_the_profile_view_reads_the_profile_orchestrators_typed_settings(self):
-        # Routes read the typed `srv.settings` (item 10): a profile run's view must
+        # Routes read the typed `srv.settings`: a profile run's view must
         # hand out the profile orchestrator's, not the server's own.
         profile_settings = object()
         orch = SimpleNamespace(config={"operating_profile": "workstation"}, settings=profile_settings)
@@ -401,7 +401,7 @@ class WebUiRouteTests(unittest.TestCase):
 
     def test_a_real_runs_own_writers_reach_its_event_log(self):
         # The engagement's real writers (the phase recorder, the activity feed) under the
-        # run the job hands it, plus the job store's own events (review item 4, G part 7).
+        # run the job hands it, plus the job store's own events.
         async def instrumented(base_url, roles, **kwargs):
             run = kwargs["run_context"]
             self.seen_run_ids.append(run.run_id)
