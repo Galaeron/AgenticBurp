@@ -10,7 +10,7 @@ import java.util.regex.Pattern;
 /**
  * The forged request of csrf_validation: what a cross-site page can make a
  * victim's browser send. Montoya-free. The harness judges what the probe
- * observed (review item 12, harness/validators/csrf_validator.judge_csrf_probe).
+ * observed (harness/validators/csrf_validator.judge_csrf_probe).
  *
  * Scope, stated explicitly because it's easy to over-claim here: this
  * only evaluates classic, cookie-based session CSRF on state-changing
@@ -86,7 +86,7 @@ public final class CsrfForgery {
     }
 
     /**
-     * The browser-set headers of the forged request (batch RV-Q item Q1). The
+     * The browser-set headers of the forged request. The
      * captured request carries the application's own Origin, Referer and
      * Sec-Fetch-Site; the browser sets those from the page that sends the
      * request, so a cross-site page cannot keep them, and a server that checks
@@ -117,7 +117,7 @@ public final class CsrfForgery {
 
     /**
      * Why a cross-site page cannot make the browser send this request without
-     * a CORS preflight (batch RV-Q item Q2), or null if it can. A form sends
+     * a CORS preflight, or null if it can. A form sends
      * only GET and POST, with a form enctype; a fetch() with any other method
      * or Content-Type is not a CORS simple request, so the browser first asks
      * the target with an OPTIONS preflight and sends nothing unless the

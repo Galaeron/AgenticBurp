@@ -44,7 +44,7 @@ public final class CsrfForgeryTest {
         assertFalse(isSuccess(-1));
     }
 
-    // ---------------------------------------------------------------- RV-N N1
+    // ---------------------------------------------------------------- N1
     @Test
     @DisplayName("N2: only headers a cross-site page can make the browser send are kept")
     void crossSiteSendableHeaders() {

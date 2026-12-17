@@ -11,7 +11,7 @@ import java.util.List;
  * judge_sleep_timing): ordinary jitter does not scale with a number baked
  * into the payload, so a delta that tracks the requested difference is
  * evidence the injected command ran. This class only builds the requests;
- * the verdict is the harness's (review item 12).
+ * the verdict is the harness's.
  */
 public final class CommandInjectionSleeps {
 

@@ -86,7 +86,7 @@ public final class JwtProbesTest {
         return rem == 0 ? s : s + "=".repeat(4 - rem);
     }
 
-    // ---------------------------------------------------------------- RV-N N2
+    // ---------------------------------------------------------------- N2
     private static final String RVN_JWT = "eyJhbGciOiJIUzI1NiJ9.e30.c2ln";
 
     private static List<Map.Entry<String, String>> hs(String... nameValuePairs) {

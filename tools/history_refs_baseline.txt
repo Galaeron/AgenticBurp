@@ -1,37 +1,6 @@
 # History-reference baseline (review item 20). Backlog/ticket/review ids in comments and
 # docstrings per file (tools/history_refs.py). A file may only go DOWN: rewrite the comment
 # to say what the code does now, then lower or delete its line. Never add a line for new code.
-burp-extension/src/main/java/com/harness/llm/HarnessClient.java 11
-burp-extension/src/main/java/com/harness/llm/LlmHarnessExtension.java 1
-burp-extension/src/main/java/com/harness/llm/ValidationExecutor.java 43
-burp-extension/src/main/java/com/harness/llm/logic/CommandInjectionSleeps.java 1
-burp-extension/src/main/java/com/harness/llm/logic/CsrfForgery.java 3
-burp-extension/src/main/java/com/harness/llm/logic/FileUploadProbe.java 1
-burp-extension/src/main/java/com/harness/llm/logic/JwtProbes.java 3
-burp-extension/src/main/java/com/harness/llm/logic/MassAssignmentProbe.java 4
-burp-extension/src/main/java/com/harness/llm/logic/PlanePolicy.java 1
-burp-extension/src/main/java/com/harness/llm/logic/SsrfCallbackLogic.java 1
-burp-extension/src/main/java/com/harness/llm/logic/SubdomainTakeoverLogic.java 1
-burp-extension/src/main/java/com/harness/llm/logic/XssPayloads.java 1
-burp-extension/src/main/java/com/harness/llm/model/AnalysisModels.java 6
-burp-extension/src/main/java/com/harness/llm/ui/FindingPresentation.java 2
-burp-extension/src/main/java/com/harness/llm/ui/HarnessPanel.java 7
-burp-extension/src/main/java/com/harness/llm/ui/HarnessToolsPanel.java 1
-burp-extension/src/test/java/com/harness/llm/FakeMontoya.java 8
-burp-extension/src/test/java/com/harness/llm/HarnessClientDispatchTest.java 2
-burp-extension/src/test/java/com/harness/llm/HarnessClientHealthTest.java 1
-burp-extension/src/test/java/com/harness/llm/ValidationExecutorPlanePolicyTest.java 1
-burp-extension/src/test/java/com/harness/llm/ValidationExecutorResidualsTest.java 3
-burp-extension/src/test/java/com/harness/llm/ValidationExecutorRoundThreeTest.java 2
-burp-extension/src/test/java/com/harness/llm/ValidationExecutorSoundnessTest.java 15
-burp-extension/src/test/java/com/harness/llm/logic/CsrfForgeryTest.java 1
-burp-extension/src/test/java/com/harness/llm/logic/JwtProbesTest.java 1
-burp-extension/src/test/java/com/harness/llm/logic/PlanePolicyTest.java 1
-burp-extension/src/test/java/com/harness/llm/logic/SubdomainTakeoverLogicTest.java 1
-burp-extension/src/test/java/com/harness/llm/logic/XssPayloadsTest.java 1
-burp-extension/src/test/java/com/harness/llm/model/ApiContractDriftTest.java 1
-burp-extension/src/test/java/com/harness/llm/ui/FindingPresentationTest.java 1
-burp-extension/src/test/java/com/harness/llm/ui/SettingsThrottleBodyTest.java 1
 evaluation/__init__.py 2
 evaluation/ablation_harness.py 11
 evaluation/ar10_acceptance.py 2

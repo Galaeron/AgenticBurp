@@ -7,7 +7,7 @@ import java.util.Set;
 /**
  * Server-derived evidence and next action; raw confidence never establishes proof.
  *
- * <p>R16: the single place the Burp panel decides how a finding's verification state reads,
+ * <p>The single place the Burp panel decides how a finding's verification state reads,
  * so the list row, the detail view and the exported report cannot disagree. The three axes
  * stay separate: impact severity ({@code severity}/{@code impact_severity}), evidence maturity
  * and triage priority (server-derived), and the model's uncalibrated {@code confidence}.
@@ -62,7 +62,7 @@ public final class FindingPresentation {
     }
 
     /**
-     * EFF-4: the model's confidence as text. It is an uncalibrated model score, so it is never
+     * The model's confidence as text. It is an uncalibrated model score, so it is never
      * shown as a probability or a likelihood word, and it always comes after {@link #stateLabel}.
      */
     public static String modelScore(double score) {

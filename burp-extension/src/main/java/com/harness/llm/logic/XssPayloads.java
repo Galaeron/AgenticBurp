@@ -9,7 +9,7 @@ import java.util.List;
  * The harness decides whether a reflected payload executes where it landed
  * (harness/validators/reflection_context.py, the former XssPayloadLogic.classify,
  * which keys each template's breakout context by this exact text): this class
- * only builds the probes; the verdict is the harness's (review item 12).
+ * only builds the probes; the verdict is the harness's.
  * Ordered weakest-signal-last: real breakout attempts first, the plain canary
  * (echo only, proves nothing about escaping) last.
  */

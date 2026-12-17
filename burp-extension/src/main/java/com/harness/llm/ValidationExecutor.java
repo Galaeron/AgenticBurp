@@ -88,7 +88,7 @@ public final class ValidationExecutor {
     private final HarnessClient client;
     private final Map<String, HttpRequestResponse> sources = new ConcurrentHashMap<>();
     private final Map<String, HttpRequestResponse> exchangePool = new ConcurrentHashMap<>();
-    // ARC-4: the dispatch (nonce + live policy) each running plan holds, and
+    // The dispatch (nonce + live policy) each running plan holds, and
     // the plans in flight, so one plan never runs twice at once.
     private final Map<String, HarnessClient.PlaneDispatch> dispatches = new ConcurrentHashMap<>();
     private final Set<String> inFlight = ConcurrentHashMap.newKeySet();
@@ -115,7 +115,7 @@ public final class ValidationExecutor {
         HttpRequestResponse source = sources.get(plan.id);
         if (source == null) { onComplete.accept("ERROR", "Captured exchange is no longer available."); return; }
         if (!"burp".equalsIgnoreCase(plan.execution_plane)) { onComplete.accept("ERROR", "Plan is not assigned to Burp."); return; }
-        // ARC-4: an out-of-scope source is refused here and nothing is recorded:
+        // An out-of-scope source is refused here and nothing is recorded:
         // "rejected" would read as tested clean, and nothing was tested.
         if (!source.request().isInScope()) { onComplete.accept("REJECTED", "Out-of-scope request refused; nothing was sent or recorded."); return; }
         if (!exchangeFingerprint(source).equals(plan.source_exchange_hash)) { onComplete.accept("REJECTED", "Source request fingerprint does not match the plan."); return; }
@@ -123,7 +123,7 @@ public final class ValidationExecutor {
 
         new SwingWorker<Void, Void>() {
             @Override protected Void doInBackground() {
-                // ARC-4: the harness dispatches the plan first and hands back the
+                // The harness dispatches the plan first and hands back the
                 // live policy; without a dispatch nothing is sent.
                 HarnessClient.PlaneDispatch dispatch;
                 try {
@@ -187,13 +187,13 @@ public final class ValidationExecutor {
         }.execute();
     }
 
-    /** ARC-4: a send the plan's live policy refused. */
+    /** A send the plan's live policy refused. */
     private static final class PlaneRefusedException extends RuntimeException {
         PlaneRefusedException(String reason) { super("Refused by the live plane policy: " + reason); }
     }
 
     /**
-     * ARC-4: the one way an executor sends. The plan's dispatch policy decides
+     * The one way an executor sends. The plan's dispatch policy decides
      * each request (mutating methods need active_enabled and
      * allow_mutating_replay; every send counts against the request budget).
      */
@@ -214,8 +214,8 @@ public final class ValidationExecutor {
      * Sends every XssPayloads template, each with a fresh unique canary, to
      * every mutable parameter (bounded: 4 templates per parameter, at most
      * XSS_MAX_PROBES), and posts what came back. The harness decides whether a
-     * reflected payload executes where it landed (review item 12; code review
-     * 02 R28: proof is bound to the injected payload). A body is posted only
+     * reflected payload executes where it landed (proof is bound to the
+     * injected payload). A body is posted only
      * when its canary came back, capped per probe and in all; a body not
      * posted in full is marked body_truncated.
      */
@@ -261,7 +261,7 @@ public final class ValidationExecutor {
 
     // ---------------------------------------------------------------
     // bounded_rate_limit_probe -- replays the captured request MAX_BURST
-    // times and posts every send. The harness judges (item 12): throttling
+    // times and posts every send. The harness judges: throttling
     // seen means the endpoint IS limited; none is weak evidence only.
     // ---------------------------------------------------------------
     private static final int RATE_LIMIT_BODY_CAP = 16384;
@@ -674,7 +674,7 @@ public final class ValidationExecutor {
      * (price/amount/quantity/qty/discount/count/total/balance/value) holding a
      * positive value set to a negative one, and post both statuses and the
      * tamper's response body. The harness judges with client_trust_validator's
-     * quantity-tamper rule (item 12): a 2xx alone never confirms. Cookies are
+     * quantity-tamper rule: a 2xx alone never confirms. Cookies are
      * skipped, same reasoning as reflection().
      */
     private static final java.util.regex.Pattern WORKFLOW_QUANTITY_PARAM = java.util.regex.Pattern.compile(
@@ -695,7 +695,7 @@ public final class ValidationExecutor {
         ObservationSubmission obs = new ObservationSubmission();
         obs.workflow_replay = o;
         if (target == null) {
-            // Nothing sent: the harness judges "no quantity-shaped parameter" (item 12).
+            // Nothing sent: the harness judges "no quantity-shaped parameter".
             observe(plan, source, obs);
             return;
         }
@@ -837,7 +837,7 @@ public final class ValidationExecutor {
 
     // ---------------------------------------------------------------
     // csp_clickjacking_validation -- passive, no new request. Posts the
-    // captured response's framing headers; the harness judges them (item 12).
+    // captured response's framing headers; the harness judges them.
     // ---------------------------------------------------------------
     private void cspClickjacking(TestPlan plan, HttpRequestResponse source) {
         var resp = source.response();
@@ -856,7 +856,7 @@ public final class ValidationExecutor {
 
     // ---------------------------------------------------------------
     // info_disclosure_scan -- passive, no new request. Posts the captured
-    // response; the harness scans and judges it (item 12).
+    // response; the harness scans and judges it.
     // ---------------------------------------------------------------
     private static final int MAX_OBSERVED_BODY = 2_000_000;
 
@@ -882,7 +882,7 @@ public final class ValidationExecutor {
     // ---------------------------------------------------------------
     // cors_misconfiguration_detection -- adds a foreign Origin header to
     // the captured request and resends once. The harness judges the
-    // observation (item 12).
+    // observation.
     // ---------------------------------------------------------------
     private static final String CORS_PROBE_ORIGIN = "https://evil-harness-probe.example";
 
@@ -904,7 +904,7 @@ public final class ValidationExecutor {
     // open_redirect_validation -- reuses SsrfCallbackLogic's URL/redirect
     // -shaped parameter name heuristic (SSRF and open redirect target
     // near-identically-named parameters) rather than duplicating it.
-    // The harness judges the observation (item 12).
+    // The harness judges the observation.
     // ---------------------------------------------------------------
     private static final String OPEN_REDIRECT_PROBE_URL = "https://harness-redirect-probe.example/proof";
 
@@ -919,7 +919,7 @@ public final class ValidationExecutor {
         ObservationSubmission obs = new ObservationSubmission();
         obs.open_redirect = o;
         if (target == null) {
-            // Nothing sent: the harness judges "no redirect-shaped parameter" (item 12).
+            // Nothing sent: the harness judges "no redirect-shaped parameter".
             o.parameter = "";
             observe(plan, source, obs);
             return;
@@ -945,7 +945,7 @@ public final class ValidationExecutor {
     // reintroduces the raw newline unsanitized) plus a harness-chosen
     // marker header to the same URL/redirect-shaped parameter
     // open_redirect_validation targets (SsrfCallbackLogic's heuristic, reused).
-    // The harness judges the observation (item 12).
+    // The harness judges the observation.
     // ---------------------------------------------------------------
     private static final String HEADER_INJECTION_MARKER_NAME = "X-Harness-Crlf-Test";
     private static final String HEADER_INJECTION_MARKER_VALUE = "injected-12345";
@@ -961,7 +961,7 @@ public final class ValidationExecutor {
         ObservationSubmission obs = new ObservationSubmission();
         obs.header_injection = o;
         if (target == null) {
-            // Nothing sent: the harness judges "no URL/redirect-shaped parameter" (item 12).
+            // Nothing sent: the harness judges "no URL/redirect-shaped parameter".
             o.parameter = "";
             observe(plan, source, obs);
             return;
@@ -1011,7 +1011,7 @@ public final class ValidationExecutor {
         // about what was stored. A create-style write (a POST whose captured
         // response names the object it created, same-origin and not the
         // write path itself) is read back from the created object, not from
-        // the collection it was posted to (RV-J residual N3): before, the
+        // the collection it was posted to: before, the
         // object the captured request created; after, the one the probe did.
         String writePath = pathOnly(req.path());
         String capturedObject = null;
@@ -1144,7 +1144,7 @@ public final class ValidationExecutor {
 
     // crypto_transport_validation -- passive. Posts the captured exchange's
     // transport posture (scheme, HSTS, Set-Cookie values, whether the request
-    // carried credentials); the harness judges it (item 12).
+    // carried credentials); the harness judges it.
     private void cryptoTransport(TestPlan plan, HttpRequestResponse source) {
         HttpRequest req = source.request();
         var resp = source.response();
@@ -1168,7 +1168,7 @@ public final class ValidationExecutor {
     // http_request_smuggling_detection -- one NON-destructive framing-hygiene
     // probe (adds Transfer-Encoding alongside the existing Content-Length) and
     // posts how the server answered it. The harness judges it with
-    // http_request_smuggling_validator's rule (item 12): an unexpected answer
+    // http_request_smuggling_validator's rule: an unexpected answer
     // is a candidate only, never a confirmed desync.
     private void httpRequestSmuggling(TestPlan plan, HttpRequestResponse source) {
         HttpRequest req = source.request();
@@ -1189,7 +1189,7 @@ public final class ValidationExecutor {
 
     // nosql_validation -- inject a NoSQL operator value into a candidate
     // parameter and post the response; the harness looks for a driver error
-    // or an auth/logic flip (item 12).
+    // or an auth/logic flip.
     private static final String NOSQL_PAYLOAD = "{\"$ne\":null}";
     private static final int NOSQL_BODY_LIMIT = 65536;
 
@@ -1205,7 +1205,7 @@ public final class ValidationExecutor {
         ObservationSubmission obs = new ObservationSubmission();
         obs.nosql = o;
         if (target == null) {
-            // Nothing sent: the harness judges "no parameter" (item 12).
+            // Nothing sent: the harness judges "no parameter".
             o.parameter = "";
             observe(plan, source, obs);
             return;
@@ -1226,7 +1226,7 @@ public final class ValidationExecutor {
     // segment appended to its redirect parameter (a server doing exact-match
     // validation rejects it; prefix matching still redirects there) and post
     // the captured URL, the probe and its status + Location. The harness runs
-    // oauth_validator's checks on them (item 12): state, PKCE, token exposure,
+    // oauth_validator's checks on them: state, PKCE, token exposure,
     // and whether the Location starts with the tampered redirect_uri.
     static final String OAUTH_PROBE_SEGMENT = "/oauth-validator-probe";
 
@@ -1262,7 +1262,7 @@ public final class ValidationExecutor {
     // parameter -- a tautology and a contradiction with the same syntax, both
     // led by a fresh marker -- then the pair repeated in reverse order. Every
     // answer is posted; the harness judges them with sqlmap's dependency-free
-    // confirmer rule (item 12): only a differential the repeat reproduces
+    // confirmer rule: only a differential the repeat reproduces
     // confirms, a database error alone is a candidate.
     private static final int SQLI_BODY_LIMIT = 65536;
 
@@ -1319,7 +1319,7 @@ public final class ValidationExecutor {
 
     // web_cache_poisoning_detection -- send an unkeyed-header (X-Forwarded-Host)
     // probe, then a CLEAN follow-up, and post whether the marker was reflected
-    // in each and the follow-up's cache headers; the harness judges (item 12).
+    // in each and the follow-up's cache headers; the harness judges.
     private static final String CACHE_POISON_HOST = "harness-cache-probe.example";
 
     private static boolean reflectsMarker(HttpRequestResponse rr) {
@@ -1343,7 +1343,7 @@ public final class ValidationExecutor {
         o.probe_received = probe != null && probe.response() != null;
         o.probe_reflected = reflectsMarker(probe);
         // No follow-up response: posted as not received; the harness judges
-        // the probe's reflection alone (item 12).
+        // the probe's reflection alone.
         o.followup_received = resp != null;
         o.followup_reflected = reflectsMarker(rr);
         if (resp != null) {
@@ -1359,7 +1359,7 @@ public final class ValidationExecutor {
     }
 
     // websocket_cswsh_validation -- replay a WebSocket handshake with a foreign
-    // Origin and post its status. The harness judges (item 12).
+    // Origin and post its status. The harness judges.
     private static final String WS_FOREIGN_ORIGIN = "https://evil-harness-probe.example";
 
     private void websocketCswsh(TestPlan plan, HttpRequestResponse source) {
@@ -1385,8 +1385,8 @@ public final class ValidationExecutor {
     // jwt_validation -- forges an alg:none variant and a garbled-
     // signature variant of the request's JWT (Authorization bearer, another
     // header or a cookie) and resends each with no other credential. Every
-    // send is posted; the harness judges them (item 12,
-    // plane_observations._judge_jwt). The arm decides what to send next
+    // send is posted; the harness judges them
+    // (plane_observations._judge_jwt). The arm decides what to send next
     // from status codes alone, never from a verdict.
     // ---------------------------------------------------------------
     private static final int JWT_BODY_LIMIT = 65536;
@@ -1407,7 +1407,7 @@ public final class ValidationExecutor {
         String originalToken = carrier.token();
 
         // The probes carry no credential but the token under test, in the
-        // carrier it came in (RV-J residual N2): every credential header and
+        // carrier it came in: every credential header and
         // the cookie are removed first. Otherwise a session cookie or a
         // second token authenticates the request, and a "forged token
         // accepted" or a "no token" control says nothing about the JWT.
@@ -1440,7 +1440,7 @@ public final class ValidationExecutor {
             HttpRequest tokenAlone = bare.withAddedHeader(carrier.headerName(), carrier.headerValue(originalToken));
             o.token_alone_status = sameHeaders(tokenAlone, req) ? o.original_status : status(send(plan, tokenAlone));
             // Refused alone, the token may need a cookie that is no credential
-            // (a tenant, a locale): probe again with only those kept (RV-Q item Q3).
+            // (a tenant, a locale): probe again with only those kept.
             String kept = JwtProbes.nonCredentialCookies(cookieHeaders(req), carrier);
             if (!JwtProbes.isSuccess(o.token_alone_status) && kept != null) jwtWithKeptCookies(plan, bare, carrier, kept, o);
         }
@@ -1570,7 +1570,7 @@ public final class ValidationExecutor {
         // The forged request is what a cross-site page can make the browser
         // send: every header such a page cannot set is removed -- a token
         // header, and a credential in Authorization or a custom header such
-        // as X-Auth-Token (RV-J residual N2) -- and every token parameter is
+        // as X-Auth-Token -- and every token parameter is
         // invalidated. The cookie stays.
         HttpRequest forged = req;
         List<String> tokenCarriers = new ArrayList<>();
@@ -1583,7 +1583,7 @@ public final class ValidationExecutor {
         }
         // The browser sets Origin, Referer and Fetch Metadata from the page
         // that sends the request, so the forged request carries a foreign
-        // page's (RV-Q item Q1): a server that checks them refuses the attack.
+        // page's: a server that checks them refuses the attack.
         boolean capturedFetchMetadata = req.headers().stream()
                 .anyMatch(h -> h.name().toLowerCase(Locale.ROOT).startsWith("sec-fetch-"));
         Map<String, String> crossSite = CsrfForgery.crossSiteBrowserHeaders(req.url(), capturedFetchMetadata);
@@ -1607,8 +1607,8 @@ public final class ValidationExecutor {
         }
         boolean tokenFound = !tokenCarriers.isEmpty();
         // A form sends only POST with a form enctype; any other request reaches
-        // the target from a foreign page only after a CORS preflight (RV-Q item
-        // Q2) -- unless the same body sent as text/plain, which a no-cors
+        // the target from a foreign page only after a CORS preflight
+        // -- unless the same body sent as text/plain, which a no-cors
         // fetch() can send, is accepted. The harness judges which applies.
         String contentType = reqHeader(req, "Content-Type");
         boolean textPlainFirst = CsrfForgery.canSendAsTextPlain(req.method(), contentType);
@@ -1626,7 +1626,7 @@ public final class ValidationExecutor {
         o.read_back_note = "the forged request was not sent or not answered with a 2xx";
         if (tokenFound && cookieAuthPresent && !CsrfForgery.isSafeMethod(req.method())
                 && CsrfForgery.isSuccess(o.original_status)) {
-            // A 2xx is not a state change (RV-J residual N1): the forged
+            // A 2xx is not a state change: the forged
             // request appends a unique marker to one submitted field, and the
             // page that shows that state is read once before it and twice after.
             String marker = null;
@@ -1715,7 +1715,7 @@ public final class ValidationExecutor {
     // writes nonce + 8633 + nonce, which ordinary content never carries. The
     // syntaxes match harness/validators/ssti_validator.py. The arm stops at
     // the first response showing that marker without the raw payload; the
-    // harness judges the probes (item 12).
+    // harness judges the probes.
     // ---------------------------------------------------------------
     private static final String SSTI_EXPR = "89*97";
     private static final String SSTI_PRODUCT = "8633";
@@ -1732,7 +1732,7 @@ public final class ValidationExecutor {
         }
         SstiObservation o = new SstiObservation();
         // No parameter: nothing is sent and no probe is posted; the harness
-        // judges "no parameter" (item 12).
+        // judges "no parameter".
         outer:
         for (HttpParameter param : targets) {
             for (String syntax : SSTI_SYNTAXES) {
@@ -1759,7 +1759,7 @@ public final class ValidationExecutor {
     // deserialization_format_confirmation -- passive, no new request.
     // Posts the captured exchange's Cookie header and both bodies; the
     // harness fingerprints them with deserialization_validator's rule
-    // (item 12): a format signature is an observation, never confirmed.
+    // A format signature is an observation, never confirmed.
     // ---------------------------------------------------------------
     private static final int DESER_REQUEST_LIMIT = 65536;
     private static final int DESER_RESPONSE_LIMIT = 20000;
@@ -1781,7 +1781,7 @@ public final class ValidationExecutor {
     // command_injection_validation -- differential timing probe. Each sleep
     // payload is sent asking for two different delays; the harness compares
     // them with each other rather than one delay against a noisy baseline
-    // (item 12: see CommandInjectionSleeps). Deliberately bounded to ONE
+    // (see CommandInjectionSleeps). Deliberately bounded to ONE
     // candidate parameter and 2 payload templates (unlike reflection()/
     // sstiValidation(), which try every parameter and payload) -- each
     // attempt costs several real seconds of wall-clock wait time
@@ -1802,7 +1802,7 @@ public final class ValidationExecutor {
         ObservationSubmission obs = new ObservationSubmission();
         obs.command_injection = o;
         if (targets.isEmpty()) {
-            // Nothing sent: the harness judges "no parameter" (item 12).
+            // Nothing sent: the harness judges "no parameter".
             o.parameter = "";
             observe(plan, source, obs);
             return;
@@ -1848,7 +1848,7 @@ public final class ValidationExecutor {
     // worker thread signals "ready" and then blocks on "go", so none of
     // them fires until all of them are lined up to fire together,
     // rather than however the JVM happens to schedule a simple loop.
-    // Every attempt is posted; the harness judges them (item 12):
+    // Every attempt is posted; the harness judges them:
     // repeated success is a lead only, never a confirmation.
     // ---------------------------------------------------------------
     private static final int RACE_BODY_LIMIT = 16384;
@@ -1907,7 +1907,7 @@ public final class ValidationExecutor {
     // than the specialist agent's own suggested_test payloads), resends,
     // then fetches the file back from a URL/path found in the upload
     // response. Everything observed is posted; the harness judges it
-    // (item 12): only a copy served back as an active context counts.
+    // Only a copy served back as an active context counts.
     // ---------------------------------------------------------------
     private void fileUploadEicarProbe(TestPlan plan, HttpRequestResponse source) {
         HttpRequest req = source.request();
@@ -1958,7 +1958,7 @@ public final class ValidationExecutor {
     }
 
     /**
-     * Item 12: post what an arm observed; the harness judges it and records the
+     * Post what an arm observed; the harness judges it and records the
      * verdict under this run's dispatch nonce. The panel shows the harness's
      * verdict, never one made here. A send the live policy refused leaves no
      * observation to judge: the refusal is submitted as "error" instead.
@@ -1988,7 +1988,7 @@ public final class ValidationExecutor {
         submitted.add(p.id);
         String refusal = dispatch == null ? null : dispatch.policy.refusal();
         if (refusal != null) {
-            // ARC-4: once the policy refused a send, the run has no verdict --
+            // Once the policy refused a send, the run has no verdict --
             // whatever the arm concluded from a partial run (several swallow a
             // failed send). The refusal is reported instead, as "error", which
             // the coverage report shows as blocked, never as tested clean.

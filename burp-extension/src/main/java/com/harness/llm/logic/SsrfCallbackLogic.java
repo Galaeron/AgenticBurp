@@ -35,7 +35,7 @@ import java.util.regex.Pattern;
  * PathScorer's PARAM_NAME_RULES ("url|redirect|next|return_to|callback").
  * That list was found, while building this class, to miss the exact
  * live SSRF ground truth this session reproduced against Juice Shop
- * (HANDOVER.md item 6, "ssrf" row): a profile-image-from-URL field named
+ * (its "ssrf" row): a profile-image-from-URL field named
  * "profileImage", which doesn't match any existing rule. Broadened here
  * to also match target/endpoint/fetch/proxy/dest/destination/uri/link
  * (already used in PathScorer's URL-pattern rule) and any parameter name
