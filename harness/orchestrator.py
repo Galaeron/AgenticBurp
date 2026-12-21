@@ -28,8 +28,11 @@ so this file holds only the shared-state __init__ plus the assembly. Every
 - orchestrator_helpers.py -- shared constants and the free helper functions (leaf
   module); orchestrator_review.py holds the capture-review passes. The names other
   modules import from here are re-exported explicitly (`__all__` below).
-- orchestrator_detect.py  (DetectMixin)  -- analyze(); its steps (agent selection,
-  adaptive re-spin, known-vuln resolution/rediscovery) are in orchestrator_detect_steps.py.
+- orchestrator_detect.py  (DetectMixin)  -- analyze(), a short driver over typed steps
+  (orchestrator_detect_stages.py): inference up to the model agents in
+  orchestrator_detect_inference.py, validation to the response in
+  orchestrator_detect_findings.py, agent selection, adaptive re-spin and known-vuln
+  resolution in orchestrator_detect_steps.py.
 - orchestrator_confirm.py (ConfirmMixin) -- coverage-proof binding, _validate_findings,
   active-probe and retry-agent entry points.
 - orchestrator_chain.py   (ChainMixin)   -- the graph-driven engagement loop
