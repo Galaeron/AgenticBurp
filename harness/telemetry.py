@@ -26,6 +26,7 @@ from __future__ import annotations
 import logging
 import threading
 from collections import Counter
+from typing import Any
 
 from harness import events as event_stream
 
@@ -129,7 +130,7 @@ def known_run_ids() -> list[str]:
 # `calls` counts every routing decision (fail-open or not), so a run can
 # report the fail-open RATE (count / calls), not just a bare count. A run's own dict
 # (RunContext.fail_open_counters) may lack "calls"; every reader and writer tolerates that.
-_FAIL_OPEN = {"count": 0, "calls": 0, "by_reason": {}}
+_FAIL_OPEN: dict[str, Any] = {"count": 0, "calls": 0, "by_reason": {}}
 
 # Per-run fail-open counters. A RunContext entered with
 # `async with` owns its own {"count": 0, "by_reason": {}} dict

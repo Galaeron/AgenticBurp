@@ -87,15 +87,6 @@ def _neutralize_fence_breakout(s: str) -> str:
     return _FENCE_SHAPE_RE.sub(lambda m: "[quarantined-fence-marker]" + m.group(0).replace("<", "").replace(">", ""), s)
 
 
-# Shared instructions every specialist agent gets, on top of its own
-# vulnerability-specific system prompt. This is the "process transfers"
-# part: each narrow agent still has to distinguish observed evidence from
-# inference, and isn't allowed to assert confidence it can't back up from
-# the actual request/response text it was given.
-# The text lives in harness/prompts/system_prompt.md.
-_COMMON_RULES = prompts.section("system_prompt.md", "common_rules")
-
-
 PLACEHOLDER_BODY_PROMPT = prompts.section("user_prompt.md", "placeholder_body")
 
 
@@ -167,7 +158,7 @@ class BaseAgent(ABC):
         raise NotImplementedError
 
     def _system_prompt(self) -> str:
-        return self._compose_system_prompt(_COMMON_RULES, self.specialty_prompt)
+        return self._compose_system_prompt(prompts.common_rules(), self.specialty_prompt)
 
     def _compose_system_prompt(self, rules: str, specialty: str) -> str:
         """The system prompt from (possibly fitted) shared rules and specialty text."""
@@ -363,7 +354,7 @@ class BaseAgent(ABC):
         # like it sits at the trusted level. The nonce is unpredictable and
         # appears only in this harness-authored framing, so content inside the
         # block cannot forge the real boundary. This is a hardening layer on top
-        # of _COMMON_RULES, not a security boundary in itself (the real
+        # of prompts.common_rules(), not a security boundary in itself (the real
         # guarantee for the ACTIVE action path is the safety gate / scope).
         fence = f"<<<UNTRUSTED-DATA-{secrets.token_hex(8)}>>>"
         prompt = prompts.render_section(

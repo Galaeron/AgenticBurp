@@ -30,7 +30,7 @@ class CallKind(str, Enum):
 
 # Rough priors, used ONLY until at least one real call of a given kind has
 # been recorded (see EffortLedger.average_tokens). Derived from this
-# project's own actual prompt shapes (base_agent._COMMON_RULES + a
+# project's own actual prompt shapes (prompts.common_rules() + a
 # specialty prompt for AGENT_DISPATCH; the routing system prompt
 # in coordinator.py) plus a typical captured-exchange body size -- not
 # measured, and explicitly labeled as not measured everywhere they're used.

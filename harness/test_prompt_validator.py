@@ -214,7 +214,7 @@ class TestRealAgentSystemPromptsPassValidation(unittest.TestCase):
     the SAME blocked_patterns check used for USER prompts (meant to
     catch attacker-injected content trying to steer the model) to the
     developer-authored, trusted system prompt too. The shared
-    _COMMON_RULES boilerplate every one of this project's specialist
+    common-rules boilerplate every one of this project's specialist
     agents includes contains the literal text "; so" -- which the
     shell-command-chaining pattern (`\\b(;\\s*\\w+|...)\\b`) matched,
     meaning EVERY agent dispatch failed prompt validation before any
@@ -226,17 +226,17 @@ class TestRealAgentSystemPromptsPassValidation(unittest.TestCase):
     These tests exist specifically to close that blind spot: they
     construct the REAL system prompt text every agent actually sends,
     not a stand-in, and assert it passes validation. If a future edit
-    to _COMMON_RULES or any specialty_prompt reintroduces a pattern
+    to the common rules or any specialty_prompt reintroduces a pattern
     match, one of these fails immediately instead of silently breaking
     every agent again.
     """
 
     def test_common_rules_boilerplate_passes_system_prompt_validation(self):
-        import harness.agents.base_agent as ba
+        from harness import prompts
         # Must not raise -- this exact call, with this exact text, is
         # what silently failed for every agent before the fix.
-        result = validate_system_prompt(ba._COMMON_RULES)
-        self.assertEqual(result, ba._COMMON_RULES)
+        result = validate_system_prompt(prompts.common_rules())
+        self.assertEqual(result, prompts.common_rules())
 
     def test_every_specialist_agents_full_constructed_system_prompt_passes(self):
         """
@@ -244,7 +244,7 @@ class TestRealAgentSystemPromptsPassValidation(unittest.TestCase):
         AgentManager (the actual plugin-discovery mechanism the live
         dispatch path uses -- not a guessed-at static registry), and
         validate every real agent's full system prompt
-        (_COMMON_RULES + its own specialty_prompt) via the exact method
+        (the common rules + its own specialty_prompt) via the exact method
         the live path calls.
         """
         import yaml

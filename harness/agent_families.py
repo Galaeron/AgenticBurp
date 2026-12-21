@@ -27,7 +27,7 @@ composes ONE model call for a family instead of one call per member.
   its own single call, never silently dropped.
 - `compose_family_prompt` / `FamilyRunner`: build one system prompt from
   member agents' EXISTING `specialty_prompt`/`tactical_guide` text under
-  the shared `_COMMON_RULES`, issue ONE call through the SAME ollama
+  the shared `prompts.common_rules()`, issue ONE call through the SAME ollama
   client the member agents already use, and parse the findings.
 
 Confirmation parity (hard constraint): downstream routing
@@ -138,12 +138,12 @@ def group_dispatched_agents(
 def compose_family_prompt(members: list["BaseAgent"]) -> str:
     """One system prompt covering every agent in `members`, built ONLY from
     each member's own EXISTING `specialty_prompt`/`tactical_guide` under the
-    shared `_COMMON_RULES` -- no new specialty text is authored here. The
+    shared `prompts.common_rules()` -- no new specialty text is authored here. The
     only addition is a short routing instruction telling the model to keep
     each finding's `vulnerability_class` specific to the sub-specialty it
     actually belongs to, which is what preserves confirmation parity."""
-    from harness.agents.base_agent import _COMMON_RULES
-    return _compose_family_system_prompt(_COMMON_RULES, _family_specialty(members))
+    from harness import prompts
+    return _compose_family_system_prompt(prompts.common_rules(), _family_specialty(members))
 
 
 def _family_specialty(members: list["BaseAgent"]) -> str:
@@ -185,8 +185,8 @@ class _FamilyPromptSubject:
         self.input_body_chars = None if any(b is None for b in budgets) else max(budgets)
 
     def _system_prompt(self) -> str:
-        from harness.agents.base_agent import _COMMON_RULES
-        return _compose_family_system_prompt(_COMMON_RULES, self.specialty_prompt)
+        from harness import prompts
+        return _compose_family_system_prompt(prompts.common_rules(), self.specialty_prompt)
 
     def _compose_system_prompt(self, rules: str, specialty: str) -> str:
         return _compose_family_system_prompt(rules, specialty)
