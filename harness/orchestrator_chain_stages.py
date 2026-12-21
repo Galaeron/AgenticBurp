@@ -1,6 +1,6 @@
 """orchestrator_chain_stages.py -- the typed inputs and outputs of the engagement stages.
 
-Refactor item 3. `investigate_engagement` runs six stages (discovery, legs, worklist,
+`investigate_engagement` runs six stages (discovery, legs, worklist,
 rounds, coverage, finish). They used to share one untyped namespace (`EngagementRun`,
 `ns`) that every stage read and wrote. Now each stage takes the outputs it reads as
 parameters and returns its own output object:
@@ -151,7 +151,7 @@ class EngagementValidators(_StageOutput):
     _deser: Any = UNSET
     _auth: Any = UNSET
     _ct: Any = UNSET
-    _wi_cfg: dict = UNSET
+    _wi_cfg: Any = UNSET
     _wi: Any = UNSET
     _sxss: Any = UNSET
     _rate: Any = UNSET

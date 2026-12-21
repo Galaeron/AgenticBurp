@@ -31,10 +31,18 @@ from one process-wide bucket per origin. The caller-side acquire() calls stay
 send that already waited there passes the origin bucket with little or no wait.
 Every rate change is kept in a bounded change log (`changes`) that the run
 manifest copies, with who set it ("config", "settings", ...).
+
+Target back-off: a 429 or 503 answer (`observe_response`, called for every
+transport response) makes the origin wait before its next send -- the answer's
+Retry-After (seconds or an HTTP-date) when it has one, else an exponential
+back-off (BACKOFF_BASE_SECONDS doubling per consecutive 429/503). Either wait is
+capped at BACKOFF_MAX_SECONDS, so a target cannot stall a run, and any other
+answer clears it. This holds whether or not a rate is configured.
 """
 from __future__ import annotations
 import asyncio
 import collections
+import email.utils
 import math
 import threading
 import time
@@ -49,6 +57,26 @@ BURST_CAPABILITIES = frozenset({"race_condition_validator",
                                 "http_request_smuggling_validator", "toctou"})
 _MAX_CHANGES = 200      # throttle change events kept for run manifests
 _MAX_ORIGINS = 1024     # origin buckets kept before idle (full) ones are pruned
+BACKOFF_STATUSES = frozenset({429, 503})
+BACKOFF_BASE_SECONDS = 1.0
+BACKOFF_MAX_SECONDS = 30.0
+
+
+def retry_after_seconds(value, *, now: float | None = None) -> float | None:
+    """A Retry-After header value in seconds from `now` (time.time()): a
+    nonnegative integer of seconds or an HTTP-date. None when absent or unreadable."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if text.isdigit():
+        return float(int(text))
+    try:
+        when = email.utils.parsedate_to_datetime(text)
+    except (TypeError, ValueError, IndexError):
+        return None
+    if when is None or when.tzinfo is None:
+        return None
+    return max(0.0, when.timestamp() - (time.time() if now is None else now))
 
 
 
@@ -83,6 +111,10 @@ class GlobalRequestThrottle:
         self._origin_lock = threading.Lock()
         self._origin_stats = {"acquired": 0, "paced": 0, "burst_charged": 0,
                               "total_wait_s": 0.0, "max_wait_s": 0.0}
+        # Back-off per origin: origin -> [resume at (monotonic), consecutive 429/503].
+        self._backoff: dict[str, list[float]] = {}
+        self._backoff_stats = {"responses": 0, "retry_after": 0, "waits": 0,
+                               "total_wait_s": 0.0, "max_wait_s": 0.0}
         self._changes: collections.deque = collections.deque(maxlen=_MAX_CHANGES)
         self._set_by: dict = {"source": "default", "at": None}
 
@@ -159,9 +191,15 @@ class GlobalRequestThrottle:
         off or for an empty origin. A BURST_CAPABILITIES send
         is charged without waiting. The slot is reserved under a threading lock
         (tokens may go negative: each waiter's turn is fixed when it arrives), and
-        the wait happens outside it, so concurrent jobs on any loop share one pace."""
-        if self._rate <= 0.0 or not origin:
+        the wait happens outside it, so concurrent jobs on any loop share one pace.
+        A back-off the origin asked for (observe_response) is waited first, rate or not."""
+        if not origin:
             return 0.0
+        backoff = self._backoff_wait(origin)
+        if backoff > 0.0:
+            await asyncio.sleep(backoff)
+        if self._rate <= 0.0:
+            return backoff
         charge_only = capability in BURST_CAPABILITIES
         with self._origin_lock:
             rate, capacity = self._rate, self._burst
@@ -187,7 +225,55 @@ class GlobalRequestThrottle:
                 stats["max_wait_s"] = max(stats["max_wait_s"], wait)
         if wait > 0.0:
             await asyncio.sleep(wait)
-        return wait
+        return wait + backoff
+
+    def observe_response(self, origin: str, status, headers=None) -> float:
+        """Record a target answer for `origin`; returns the back-off it set (0 if none).
+        A 429/503 sets one (Retry-After, else exponential), capped at
+        BACKOFF_MAX_SECONDS; any other status clears the origin's back-off."""
+        if not origin or status is None:
+            return 0.0
+        try:
+            code = int(status)
+        except (TypeError, ValueError):
+            return 0.0
+        with self._origin_lock:
+            if code not in BACKOFF_STATUSES:
+                self._backoff.pop(origin, None)
+                return 0.0
+            state = self._backoff.setdefault(origin, [0.0, 0.0])
+            state[1] += 1
+            header = next((v for k, v in dict(headers or {}).items()
+                           if str(k).lower() == "retry-after"), None)
+            asked = retry_after_seconds(header)
+            delay = asked if asked is not None else BACKOFF_BASE_SECONDS * 2 ** (state[1] - 1)
+            delay = min(BACKOFF_MAX_SECONDS, delay)
+            state[0] = max(state[0], time.monotonic() + delay)
+            self._backoff_stats["responses"] += 1
+            self._backoff_stats["retry_after"] += int(asked is not None)
+            if len(self._backoff) > _MAX_ORIGINS:
+                now = time.monotonic()
+                for stale in [o for o, (until, _n) in self._backoff.items() if until <= now]:
+                    del self._backoff[stale]
+            return delay
+
+    def _backoff_wait(self, origin: str) -> float:
+        with self._origin_lock:
+            state = self._backoff.get(origin)
+            if state is None:
+                return 0.0
+            wait = min(BACKOFF_MAX_SECONDS, state[0] - time.monotonic())
+            if wait <= 0.0:
+                return 0.0
+            stats = self._backoff_stats
+            stats["waits"] += 1
+            stats["total_wait_s"] += wait
+            stats["max_wait_s"] = max(stats["max_wait_s"], wait)
+            return wait
+
+    def reset_backoff(self) -> None:
+        with self._origin_lock:
+            self._backoff.clear()
 
     def _prune_origins(self, now: float, rate: float, capacity: float) -> None:
         """Drop buckets that have refilled to capacity (indistinguishable from new)."""
@@ -210,6 +296,10 @@ class GlobalRequestThrottle:
             per_origin = {**self._origin_stats, "origins": len(self._origins)}
         per_origin["total_wait_s"] = round(per_origin["total_wait_s"], 3)
         per_origin["max_wait_s"] = round(per_origin["max_wait_s"], 3)
+        with self._origin_lock:
+            backoff = {**self._backoff_stats, "origins": len(self._backoff)}
+        backoff["total_wait_s"] = round(backoff["total_wait_s"], 3)
+        backoff["max_wait_s"] = round(backoff["max_wait_s"], 3)
         return {
             "enabled": self.enabled,
             "rate_per_second": self._rate,
@@ -218,6 +308,7 @@ class GlobalRequestThrottle:
             "total_wait_s": round(self._stats.total_wait_s, 3),
             "max_wait_s": round(self._stats.max_wait_s, 3),
             "per_origin": per_origin,
+            "backoff": backoff,
             "set_by": dict(self._set_by),
         }
 
@@ -237,6 +328,11 @@ async def acquire(run=None) -> None:
 async def acquire_origin(origin: str, *, capability: str = "") -> float:
     """Module-level convenience for TargetTransport: one slot from `origin`'s bucket."""
     return await throttle.acquire_origin(origin, capability=capability)
+
+
+def observe_response(origin: str, status, headers=None) -> float:
+    """Module-level convenience: record a target answer (see the method)."""
+    return throttle.observe_response(origin, status, headers)
 
 
 def configure(max_requests_per_second: float | None, burst: float | None = None,

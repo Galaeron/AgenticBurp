@@ -273,6 +273,27 @@ class StrictConfigStartupTests(_TempStore):
         code, serve, printed = self.run_main(None)
         self.assertEqual((code, serve.call_count), (0, 1), printed)
 
+    def test_uvicorn_binds_the_typed_host_and_port(self):
+        import dataclasses
+        from harness import server
+        code, serve, printed = self.run_main('server:\n  host: "localhost"\n  port: 8798\n')
+        self.assertEqual(code, 0, printed)
+        self.assertEqual((serve.call_args.kwargs["host"], serve.call_args.kwargs["port"]),
+                         ("localhost", 8798))
+        # The bind comes from `typed`, not the dict: a LoadedConfig whose dict names
+        # another host and port binds the typed ones.
+        loaded = config_model.build_config({"server": {"host": "localhost", "port": 8797}})
+        stale = dataclasses.replace(loaded, data=config_model.shipped_config())
+        with patch.object(server, "load_typed_config", return_value=stale), \
+                patch.object(server, "_write_token_lockfile", lambda token: False), \
+                patch("uvicorn.run") as serve:
+            self.assertEqual(server.main(), 0)
+        self.assertEqual((serve.call_args.kwargs["host"], serve.call_args.kwargs["port"]),
+                         ("localhost", 8797))
+        # Negative control: a quoted port the dict read would have handed uvicorn
+        # stops startup instead.
+        self.assert_refused('server:\n  port: "8798"\n', "server.port", "valid integer")
+
     def test_the_lazy_uvicorn_app_raises_on_a_bad_config(self):
         """`uvicorn harness.server:app` resolves `app` on first access: a bad config
         raises ConfigError there, so uvicorn exits instead of serving."""

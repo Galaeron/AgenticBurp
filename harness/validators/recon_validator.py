@@ -553,7 +553,7 @@ class ReconValidator(Validator):
                     # "Seen" is not "fetched": passive analysis of the captured
                     # response has already put this page's links in
                     # discovered_urls, so selecting on that set skipped every
-                    # link the capture showed (code review 02 R21). Only
+                    # link the capture showed. Only
                     # visited_urls (requested) decides whether to fetch.
                     self.discovered_urls.add(link)
                     if link in self.visited_urls or not self._may_follow(link):
@@ -588,7 +588,7 @@ class ReconValidator(Validator):
             failures.attempted += 1
         
         try:
-            # Refactor item 4: only through the run (Validator's no-run guard).
+            # Only through the run (Validator's no-run guard).
             from harness.run_context import TypedRequest
             outcome = await self.run_context.executor().execute(
                 TypedRequest(method, url, headers=headers),

@@ -15,8 +15,8 @@ data-flow confirmation (#5): the value provably crosses requests.
                 text/html response on that independent read AND a headless
                 browser loading that page logs a console message, or raises an
                 alert/confirm/prompt dialog, EXACTLY equal to the value THIS
-                attempt's payload computes at run time (R19, E2; the dialog is
-                RV-O O8, an owner decision of 2026-10-21). The payload alerts
+                attempt's payload computes at run time (a dialog counts as well as
+                the console). The payload alerts
                 and logs a product of two random operands, so the stored text
                 holds the operands but never the result: a page that logs the
                 stored source (a textarea's value) shows the operands, not the
@@ -73,7 +73,7 @@ def _challenge() -> tuple[int, int, str]:
 
 
 def _payloads(a: int, b: int) -> list[str]:
-    # Alert first: a sink that lets only alert() run still shows the product (RV-O O8).
+    # Alert first: a sink that lets only alert() run still shows the product.
     js = f"alert({a}*{b});console.log({a}*{b})"
     return [f"<svg/onload={js}>", f"<script>{js}</script>", f"<img src=x onerror={js}>"]
 
@@ -94,8 +94,7 @@ def _dialog_messages(obs) -> list[str]:
 
 def _unmatched_signal(obs) -> tuple[str, str]:
     """(note, detail) for a page that raised a dialog or a page error without
-    the computed product -- a candidate to check by hand, never a negative
-    (RV-O O8) -- or ("", "") when it raised neither."""
+    the computed product -- a candidate to check by hand, never a negative -- or ("", "") when it raised neither."""
     if getattr(obs, "dialogs", None):
         return ("a dialog fired, but not with the computed value; check manually",
                 f"dialog {str(obs.dialogs[0])[:120]!r}")
@@ -106,7 +105,7 @@ def _unmatched_signal(obs) -> tuple[str, str]:
 
 
 # The closing sentence of a confirm shown by a dialog alone, and the marker of a
-# candidate note that asks for a manual check (RV-O O8).
+# candidate note that asks for a manual check.
 _DIALOG_ONLY = "Execution was shown by a dialog only, not by the console."
 _CHECK_MANUALLY = "check manually"
 
@@ -225,7 +224,7 @@ class StoredXssValidator(Validator):
         self.allowed_hosts = allowed_hosts or []
         self.timeout = timeout
         self._driver = driver
-        # R7: see browser_xss_validator's identical field -- bound per-dispatch
+        # See browser_xss_validator's identical field -- bound per-dispatch
         # by ValidatorRegistry.bind_run_context. Used both to pick THIS run's
         # own gate for the plant/render client (instead of always the process
         # default) and to thread scope/gate/budget/cancel into the optional
@@ -253,7 +252,7 @@ class StoredXssValidator(Validator):
 
     def _incomplete(self, attempts: list, method: str, write_path: str,
                     via: str = "") -> ValidationResult:
-        """A plant or render that got no response is not a negative (RV-L rule)."""
+        """A plant or render that got no response is not a negative."""
         unsent = [(kind, why) for kind, why in attempts if kind != "ok"]
         answered = len(attempts) - len(unsent)
         refused = any(kind == "blocked" for kind, _ in unsent)
@@ -281,7 +280,7 @@ class StoredXssValidator(Validator):
             return False
         from .injection_targets import guessed_body
         if guessed_body(exchange):
-            return False   # R11-9: a guessed body's fields are not the endpoint's inputs
+            return False   # A guessed body's fields are not the endpoint's inputs
         # need at least one text field to plant into (JSON string field or a form value)
         obj = self._json_object(exchange.request_body or "")
         if obj is not None:
@@ -501,7 +500,7 @@ class StoredXssValidator(Validator):
                    if k.lower() not in ("content-length", "host")}
         render_urls = self._render_urls(exchange.url)
         # Every send, as ("ok" | "blocked" | "error", description): a plant that
-        # never landed, or a render never read back, is not a negative (RV-L rule).
+        # never landed, or a render never read back, is not a negative.
         attempts: list[tuple[str, str]] = []
 
         # Form (urlencoded) writes are commonly CSRF-token-bound: the captured
@@ -544,7 +543,7 @@ class StoredXssValidator(Validator):
                         if "html" not in ct and _in_json(r.text or "", payload):
                             json_renders.append(rurl)
                         if "html" in ct and payload in (r.text or ""):
-                            # R19: an unescaped string is not execution (an inert
+                            # An unescaped string is not execution (an inert
                             # <textarea>, a comment, a CSP). Only the payload's
                             # computed value, logged or shown in a dialog by a
                             # browser, confirms.
@@ -682,7 +681,7 @@ class StoredXssValidator(Validator):
         """Load the rendered page in a headless browser and look for a console
         message, or an alert/confirm/prompt dialog, exactly equal to
         ``expected``, the value THIS attempt's payload computes when it runs
-        (RV-O O8 added the dialog). Returns (executed, note): True only for
+        (a dialog counts too). Returns (executed, note): True only for
         that exact event; False when the page loaded and the payload did not
         run, the note saying so when a dialog or page error fired; None when no
         browser could check. Any other output, including a message that merely

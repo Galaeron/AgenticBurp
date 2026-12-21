@@ -1,5 +1,5 @@
 """Business-flow constants, request/response readers, tamper and effect records, flow
-classification: moved verbatim out of business_flow_validator.py (ARC-9). Nothing here sends.
+classification: moved verbatim out of business_flow_validator.py. Nothing here sends.
 `kind_for` stays in the validator module: it reads the captured request's method."""
 
 from __future__ import annotations

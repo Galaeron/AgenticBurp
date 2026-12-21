@@ -14,6 +14,7 @@ import httpcore
 import httpx
 
 from harness import cancel_guard
+from harness.address_ranges import special_purpose_reason
 
 
 # ---------------------------------------------------------------------------
@@ -25,9 +26,11 @@ from harness import cancel_guard
 # tester's own loopback services, or cloud metadata. Every client a run builds
 # therefore connects through AddressPins: each name is resolved ONCE per run and
 # that first answer holds for every later request and redirect hop. A name that
-# resolves to a special-purpose address (link-local incl. 169.254.169.254, multicast,
-# unspecified, reserved) is refused before any socket opens; an IP-literal URL is
-# connected as written (scope must already list that literal).
+# resolves to a special-purpose address (harness/address_ranges.py: link-local incl.
+# 169.254.169.254, multicast, unspecified, reserved, carrier-grade NAT, cloud
+# metadata, and an IPv6 spelling that carries one of those IPv4 ranges) is refused
+# before any socket opens. An IP-literal URL is connected as written (scope must
+# already list that literal) after the same check.
 #
 # The pin sits in the httpcore network backend, so the Host header, TLS SNI and
 # certificate hostname checks stay on the name, and nothing changes for clients that
@@ -62,20 +65,6 @@ def _is_ip_literal(host: str) -> bool:
         return False
 
 
-def special_purpose_reason(ip: str) -> str:
-    """Why `ip` is never a target reached through a NAME, or "" when it may be."""
-    addr = ipaddress.ip_address(ip)
-    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
-        addr = addr.ipv4_mapped
-    if addr.is_loopback:      # ::1 sits in a "reserved" block; loopback is allowed like 127/8
-        return ""
-    for label, hit in (("link-local", addr.is_link_local), ("multicast", addr.is_multicast),
-                       ("unspecified", addr.is_unspecified), ("reserved", addr.is_reserved)):
-        if hit:
-            return f"resolved to a special-purpose ({label}) address {addr}"
-    return ""
-
-
 class AddressPins:
     """Per-run name -> address pins; the first answer for a name holds for the run."""
 
@@ -90,6 +79,10 @@ class AddressPins:
 
     async def address_for(self, host: str) -> str:
         if _is_ip_literal(host):
+            reason = special_purpose_reason(host)
+            if reason:
+                raise DestinationBlocked(f"{host} {reason.replace('resolved to', 'is', 1)}; "
+                                         "no connection was opened")
             return host
         key = host.lower()
         with self._lock:
@@ -224,8 +217,10 @@ def _target_client(*, verify, timeout: float, http2: bool,
 
 
 def _address_pins_from_config(config: dict | None) -> "AddressPins | None":
-    security = (config or {}).get("security", {}) or {}
-    return _rc.AddressPins() if security.get("pin_connect_address", True) is not False else None
+    """The run's address pins, or None when security.pin_connect_address is off."""
+    from harness import config_model
+    pin = config_model.section_of(config, "security").pin_connect_address
+    return _rc.AddressPins() if pin else None
 
 
 # Bound last (run_context imports this module): read only at call time.

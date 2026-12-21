@@ -1,11 +1,18 @@
-"""Immutable target-I/O restrictions; captured data admission is separate."""
+"""Immutable target-I/O restrictions; captured data admission is separate.
+
+The policy also carries the run's engagement terms (engagement_terms.py): a send
+outside the engagement window, to an excluded host, or under max_phase "recon" is
+refused here, on every transport hop and in SafetyGate.authorize."""
 from dataclasses import dataclass
 import posixpath
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import unquote, urlsplit
 
 from harness.scope_lock import parse_scope_url
+
+if TYPE_CHECKING:
+    from harness.engagement_terms import EngagementTerms
 
 
 def _decoded_path(path):
@@ -55,6 +62,7 @@ def _target_paths(path):
 class TargetRequestPolicy:
     captured_only: bool = False
     excluded_path_prefixes: tuple[str, ...] = ()
+    terms: "EngagementTerms | None" = None   # None: no engagement terms
 
     @classmethod
     def from_config(cls, config: Any = None) -> "TargetRequestPolicy":
@@ -77,13 +85,18 @@ class TargetRequestPolicy:
             if path is None:
                 raise ValueError('excluded path prefix is malformed')
             normalized.append(path.rstrip('/') or '/')
-        return cls(captured, tuple(sorted(set(normalized))))
+        from harness.engagement_terms import EngagementTerms
+        terms = EngagementTerms.from_section(settings.engagement_terms)
+        return cls(captured, tuple(sorted(set(normalized))), terms)
 
     def denial_reason(self, url):
         if self.captured_only:
             return 'captured-only operation: target fetching is blocked; supplied traffic remains untested'
         if parse_scope_url(url) is None:
             return 'malformed target URL'
+        terms_reason = self.terms.send_denial(url) if self.terms is not None else ''
+        if terms_reason:
+            return terms_reason
         try:
             paths = _target_paths(urlsplit(url).path or '/')
         except (UnicodeError, ValueError):
@@ -99,4 +112,5 @@ class TargetRequestPolicy:
         return {'captured_only': self.captured_only,
                 'target_fetching': 'blocked' if self.captured_only else 'subject to scope/gate/endpoint policy',
                 'excluded_path_prefixes': list(self.excluded_path_prefixes),
+                'engagement_terms': self.terms.describe() if self.terms is not None else {'active': False},
                 'capture_analysis': 'supplied data only; blocked fetching is not a negative test result'}

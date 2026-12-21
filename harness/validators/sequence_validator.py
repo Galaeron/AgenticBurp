@@ -185,7 +185,7 @@ class SequenceValidator(Validator):
         return ValidationResult(self.name, "skipped", "mass_assignment", summary=why)
 
     def _not_confirmed(self, why: str, control_outcome: str = "") -> ValidationResult:
-        # EFF-1: control_outcome stays "" (unknown) unless the caller observed the
+        # control_outcome stays "" (unknown) unless the caller observed the
         # defence hold against a reference read (see validate_from_read).
         return ValidationResult(self.name, "not_confirmed", "mass_assignment",
                                 confidence=0.0, summary=why,
@@ -227,7 +227,7 @@ class SequenceValidator(Validator):
         if needs_read_body(exchange):
             return await self.validate_from_read(exchange)
         if request_body_is_placeholder(exchange):
-            # R11-6: the crawler's guessed body names no field of the endpoint; a
+            # The crawler's guessed body names no field of the endpoint; a
             # create (POST) has no object to read a body from or restore.
             return self._skip("the request body is a harness-guessed placeholder, not the "
                               "endpoint's parameters, and a create has no object to build a body "
@@ -307,7 +307,7 @@ class SequenceValidator(Validator):
         return self._not_confirmed(
             "no injected privileged field persisted across the write->re-read differential")
 
-    # -- R11-6 (b): an update with no captured body, built from the object's read --
+    # -- An update with no captured body, built from the object's read --
 
     def _read_candidates(self, fields: dict) -> dict:
         """Authority fields the READ itself holds (top level, settable, not already
@@ -466,7 +466,7 @@ class SequenceValidator(Validator):
                         f"read, and persisted across an independent re-read. Snapshot restored "
                         f"and verified.",
                 evidence=evidence).with_artifacts(baseline=snap_resp, attack=wrote)
-        # EFF-1: the control HELD only when the server accepted the write (2xx) and
+        # The control HELD only when the server accepted the write (2xx) and
         # the independent re-read shows every injected field -- so the read would
         # have revealed a flip, and it shows the field kept its unprivileged value.
         # A refused write or a read that omits the field compared nothing.
@@ -480,7 +480,7 @@ class SequenceValidator(Validator):
 
 
 def needs_read_body(exchange: HttpExchange) -> bool:
-    """R11-6: a PUT/PATCH of one object (its path ends in an id) whose request body
+    """A PUT/PATCH of one object (its path ends in an id) whose request body
     is absent or the crawler's guess: the leg builds its body from the object's read."""
     if (exchange.method or "").upper() not in ("PUT", "PATCH") or not _names_an_item(exchange.url):
         return False

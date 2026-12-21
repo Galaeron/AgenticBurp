@@ -28,8 +28,11 @@ so this file holds only the shared-state __init__ plus the assembly. Every
 - orchestrator_helpers.py -- shared constants and the free helper functions (leaf
   module); orchestrator_review.py holds the capture-review passes. The names other
   modules import from here are re-exported explicitly (`__all__` below).
-- orchestrator_detect.py  (DetectMixin)  -- analyze(); its steps (agent selection,
-  adaptive re-spin, known-vuln resolution/rediscovery) are in orchestrator_detect_steps.py.
+- orchestrator_detect.py  (DetectMixin)  -- analyze(), a short driver over typed steps
+  (orchestrator_detect_stages.py): inference up to the model agents in
+  orchestrator_detect_inference.py, validation to the response in
+  orchestrator_detect_findings.py, agent selection, adaptive re-spin and known-vuln
+  resolution in orchestrator_detect_steps.py.
 - orchestrator_confirm.py (ConfirmMixin) -- coverage-proof binding, _validate_findings,
   active-probe and retry-agent entry points.
 - orchestrator_chain.py   (ChainMixin)   -- the graph-driven engagement loop
@@ -151,7 +154,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
                 back to resolve_operating_profile's documented no-provenance
                 heuristic -- see its docstring for the residual limitation.
         """
-        # Resolve the named operating profile (config["operating_profile"],
+        # Resolve the named operating profile (settings.operating_profile,
         # default "none") FIRST, before anything below reads `config`. This isn't
         # just about the attributes this method sets on self below -- AgentManager,
         # ValidatorRegistry, Coordinator, and AnalysisPipeline further down all take
@@ -170,7 +173,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         # model every reader uses; `self.config` the same values as a dict.
         loaded = config_model.build_config(config, explicit_keys=explicit_keys)
         config = config_schema.resolve_operating_profile(
-            loaded.data, loaded.data.get("operating_profile"), explicit_keys=explicit_keys)
+            loaded.data, loaded.typed.operating_profile, explicit_keys=explicit_keys)
         self.config = config
         self.settings: config_model.Settings = (
             loaded.typed if config is loaded.data else config_model.parse_config(config))
@@ -292,6 +295,11 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         # aggregate request rate every active path sends at the target.
         from harness import global_throttle
         global_throttle.configure(self.settings.throttle.max_requests_per_second)
+        # The engagement terms every tool run is checked against (tool_runner);
+        # sends get them from the run's TargetRequestPolicy.
+        from harness import engagement_terms
+        engagement_terms.set_default(
+            engagement_terms.EngagementTerms.from_section(self.settings.engagement_terms))
 
         # Initialize validator registry
         self.validator_registry = ValidatorRegistry(config)

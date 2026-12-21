@@ -276,6 +276,11 @@
                 "type": "null"
               }
             ]
+          },
+          "unsafe_mode": {
+            "default": false,
+            "title": "Unsafe Mode",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1794,6 +1799,11 @@
             "title": "Step Budget",
             "type": "integer"
           },
+          "unsafe_mode": {
+            "default": false,
+            "title": "Unsafe Mode",
+            "type": "boolean"
+          },
           "use_saved_declarations": {
             "default": false,
             "title": "Use Saved Declarations",
@@ -2978,7 +2988,7 @@
         "type": "object"
       },
       "PrioritizeRequestItem": {
-        "description": "Structure only -- method, URL, and parameter names -- deliberately\nno request/response bodies. This is a triage/ranking pass over a\npotentially large batch of endpoints (see surface_prioritizer.py),\nnot a per-exchange vulnerability analysis; sending full bodies for\nevery scanned row would defeat the point of keeping this bounded to\na handful of LLM calls.",
+        "description": "Structure only -- method, URL, and parameter names -- deliberately\nno request/response bodies. This is a triage/ranking pass over a\npotentially large set of endpoints (see surface_prioritizer.py),\nnot a per-exchange vulnerability analysis; sending full bodies for\nevery scanned row would defeat the point of keeping this bounded to\na handful of LLM calls.",
         "properties": {
           "method": {
             "title": "Method",
@@ -3372,6 +3382,11 @@
             "default": 10,
             "title": "Max Targets",
             "type": "integer"
+          },
+          "unsafe_mode": {
+            "default": false,
+            "title": "Unsafe Mode",
+            "type": "boolean"
           }
         },
         "title": "RunEngagementRequest",
@@ -3768,7 +3783,7 @@
         "type": "object"
       },
       "StageOutcome": {
-        "description": "Typed health outcome for one model-backed pipeline stage.\n\nNo stage emits one since refactor batch I2 removed the critique pass, its only\nproducer; the type stays for API compatibility and any future stage.\n\nBefore this existed, the critique stage returned a bare\n(0, 0) tuple on THREE different situations -- critique disabled by config,\na genuinely healthy pass that reviewed 0 candidates (none met the\nconfidence threshold), and a FAILED pass where the model call raised\n(OllamaError or any other Exception), so every candidate finding shipped\nUNREVIEWED. All three looked identical to a caller, and a circuit breaker\nthat had not tripped was not enough to tell them apart (a single transient\nerror is invisible to the breaker's threshold). `status` makes the three\ncases distinguishable; `attempted`/`completed`/`failed` and\n`affected_finding_ids` say exactly what happened and to which findings,\ninstead of a silent, indistinguishable 0.\n\n`status`:\n  - \"completed\": the stage ran to completion (including legitimately\n    having nothing to do, e.g. 0 candidates above threshold).\n  - \"failed\": the stage raised/errored; its output (if any) was shipped\n    anyway, unreviewed -- see `affected_finding_ids`.\n  - \"skipped\": the stage was bypassed for a reason other than config\n    (e.g. an earlier stage's result made it moot).\n  - \"disabled\": the stage is turned off in config.",
+        "description": "Typed health outcome for one model-backed pipeline stage.\n\nNo pipeline stage emits one; the type stays for API compatibility and any\nfuture stage.\n\nBefore this existed, the critique stage returned a bare\n(0, 0) tuple on THREE different situations -- critique disabled by config,\na genuinely healthy pass that reviewed 0 candidates (none met the\nconfidence threshold), and a FAILED pass where the model call raised\n(OllamaError or any other Exception), so every candidate finding shipped\nUNREVIEWED. All three looked identical to a caller, and a circuit breaker\nthat had not tripped was not enough to tell them apart (a single transient\nerror is invisible to the breaker's threshold). `status` makes the three\ncases distinguishable; `attempted`/`completed`/`failed` and\n`affected_finding_ids` say exactly what happened and to which findings,\ninstead of a silent, indistinguishable 0.\n\n`status`:\n  - \"completed\": the stage ran to completion (including legitimately\n    having nothing to do, e.g. 0 candidates above threshold).\n  - \"failed\": the stage raised/errored; its output (if any) was shipped\n    anyway, unreviewed -- see `affected_finding_ids`.\n  - \"skipped\": the stage was bypassed for a reason other than config\n    (e.g. an earlier stage's result made it moot).\n  - \"disabled\": the stage is turned off in config.",
         "properties": {
           "affected_finding_ids": {
             "items": {

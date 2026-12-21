@@ -29,9 +29,9 @@ subresource, a fetch the page's own JS fired -- none of which were re-checked. `
 and attaches credentials only to requests that land on the exact origin the
 run navigated to. `evaluate_browser_request` and the cancel-signal helper are
 pure stdlib code with no Playwright import, so the policy itself is fully
-unit-tested with Playwright ABSENT; only `PlaywrightDriver.visit`, its LB-2
+unit-tested with Playwright ABSENT; only `PlaywrightDriver.visit`, its
 sibling `PlaywrightDriver.capture_requests` (request capture for discovery --
-see harness/driver_capture.py), and its LB-5 sibling
+see harness/driver_capture.py), and its sibling
 `PlaywrightDriver.cross_site_submit` (a self-contained cross-site CSRF
 browser PoC, with its own narrow `evaluate_cross_site_submit_request` policy
 -- see harness/validators/csrf_validator.py) touch the real
@@ -113,7 +113,7 @@ def evaluate_browser_request(*, url: str, method: str, resource_type: str,
     captured identity's credentials (Authorization) may be attached to it.
 
     Pure and synchronous when `gate` and `budget` are both omitted (the
-    default, and the case for every caller/test that predates SC-7) -- no
+    default, and the case for every caller/test that passes neither) -- no
     Playwright, no I/O -- so it is exercised directly by unit tests and reused
     unchanged by the real interception handler in `PlaywrightDriver.visit`.
     FAIL CLOSED throughout: an unrecognised scheme, an unrecognised
@@ -133,9 +133,8 @@ def evaluate_browser_request(*, url: str, method: str, resource_type: str,
     reserved (1 unit) as the LAST step, only for a request that is otherwise
     allowed -- a request blocked by scheme/resource_type/scope/method/gate
     NEVER reserves budget. This makes the function SIDE-EFFECTFUL (it reserves
-    budget) ONLY when `budget` is passed; with `gate=None, budget=None` (every
-    call site before SC-7) it stays pure and is BYTE-FOR-BYTE
-    behavior-identical to before these two parameters existed.
+    budget) ONLY when `budget` is passed; with `gate=None, budget=None` it stays
+    pure: it decides from the request alone and reserves nothing.
     """
     method_u = (method or "GET").upper()
     resource_type_l = (resource_type or "").lower()
@@ -676,7 +675,7 @@ class PlaywrightDriver:
         observation (did script EXECUTE) from this one (what requests did the
         page's JS ISSUE).
 
-        Per NC-2 (test_browser_interception_gate.py's single-context-site
+        Per test_browser_interception_gate.py's single-context-site
         guard): browser/context creation for this capture lives HERE, inside
         PlaywrightDriver, the one file that guard allows it in -- not in
         harness.driver_capture, which only calls this method and never
@@ -929,7 +928,7 @@ class PlaywrightDriver:
                                 same_site: str | None = None, secure: bool = False,
                                 cancel: "asyncio.Event | Callable[[], bool] | None" = None,
                                 ) -> CrossSiteSubmitObservation:
-        """A cross-site CSRF browser PoC, SELF-CONTAINED (NC-2: context
+        """A cross-site CSRF browser PoC, SELF-CONTAINED (context
         creation stays here -- the one place browser_driver.py allows it --
         never in a validator).
 

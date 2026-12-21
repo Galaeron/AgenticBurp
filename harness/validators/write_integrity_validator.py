@@ -319,10 +319,11 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
 
     def _allows_unrestorable(self) -> bool:
         """The owner's opt-in to leave self-service throwaway accounts in place when no
-        DELETE route exists. Off unless the run's config sets it to true."""
-        cfg = getattr(self.run_context, "config", None) or {}
-        wi = ((cfg.get("validators") or {}).get("write_integrity") or {}) if isinstance(cfg, dict) else {}
-        return wi.get("allow_unrestorable_self_service_creates", False) is True
+        DELETE route exists. Off unless the run's config sets
+        validators.write_integrity.allow_unrestorable_self_service_creates to true."""
+        from harness import config_model
+        validators = config_model.section_of(getattr(self.run_context, "config", None), "validators")
+        return validators.write_integrity.allow_unrestorable_self_service_creates
 
     # -- login read-back of a self-service sign-up (opt-in path only) ----------------
     # A sign-up the server answers 4xx (or 2xx with nothing readable) may still have

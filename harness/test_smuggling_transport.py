@@ -1,7 +1,9 @@
 """Request-smuggling anomaly-sampler transport controls.
 
-These tests deliberately make no raw-desync claim: the validator remains
-observation-only until a framing-capable adapter and paired proxy fixture exist.
+The sampler (_send_raw_request, ordinary httpx through the run's transport) is
+the path used when the run's client is substituted; it makes no desync claim.
+The byte-exact wire path and its paired desync fixture are in
+test_smuggling_wire.py.
 """
 import asyncio
 import unittest

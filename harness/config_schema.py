@@ -67,33 +67,10 @@ class _ConcurrencySection(BaseModel):
 
 class _ValidatorsSection(BaseModel):
     model_config = ConfigDict(extra="allow")
-    active_enabled: bool = False
-    allow_mutating_replay: bool = False
-
-
-def parse_validators_flags(cfg: dict) -> dict:
-    """The ONE place a raw `validators:` config dict is turned into real
-    booleans for safety-critical flags. `validate_config` below type-checks
-    the merged config through this same pydantic model, but historically
-    only used that check to emit warnings -- callers (SafetyGateConfig.from_dict)
-    kept reading the ORIGINAL untyped dict and applying Python's `bool(value)`,
-    where `bool("false")` is True (any nonempty string is truthy). A quoted
-    `active_enabled: "false"` in config.local.yaml was therefore accepted by
-    validation and interpreted as enabled by the gate constructor -- exactly
-    backwards from the operator's intent.
-
-    Pydantic's own (non-strict) bool coercion is used here instead: real
-    bools pass through, and the same string vocabulary YAML authors actually
-    write ("true"/"false"/"yes"/"no"/"on"/"off"/"1"/"0", case-insensitive) is
-    accepted -- but anything else (e.g. "disabled", "nope") raises rather
-    than silently guessing, so a genuinely ambiguous safety flag fails
-    startup/settings-update instead of shipping a wrong default.
-    """
-    try:
-        parsed = _ValidatorsSection.model_validate(cfg or {})
-    except Exception as e:
-        raise ValueError(f"invalid validators config: {e}") from e
-    return {"active_enabled": parsed.active_enabled, "allow_mutating_replay": parsed.allow_mutating_replay}
+    # StrictBool: only a real YAML/JSON boolean. A quoted "false" (truthy in
+    # Python) is refused rather than coerced, as config_model refuses it.
+    active_enabled: StrictBool = False
+    allow_mutating_replay: StrictBool = False
 
 
 class _PrivacySection(BaseModel):
@@ -224,6 +201,10 @@ def validate_config(cfg: dict, *, strict: bool = False) -> ConfigValidationResul
         )
     # A malformed protected-route entry is ignored, so it declares nothing
     # protected (fail closed). A warning, not an error: the rest of the list stands.
+    from harness import engagement_terms
+    errors.extend(engagement_terms.config_problems(cfg))
+    from harness import unsafe_mode
+    errors.extend(unsafe_mode.config_problems(cfg))
     from harness import ownership_declarations
     warnings.extend(ownership_declarations.config_problems(cfg))
     from harness import protected_routes
@@ -546,6 +527,12 @@ def resolve_operating_profile(
         )
 
     preset = OPERATING_PROFILES[name]
+    # A profile can never turn unsafe mode on (or touch it at all): only
+    # config.local.yaml can.
+    unsafe_keys = sorted(k for k in preset if k == "unsafe_mode" or k.startswith("unsafe_mode."))
+    if unsafe_keys:
+        raise ValueError(f"operating_profile {name!r} sets {', '.join(unsafe_keys)}: an "
+                         f"operating profile can never set unsafe mode (config.local.yaml only)")
     result = copy.deepcopy(config)
     for dotted_path, preset_value in preset.items():
         if explicit_keys is not None:

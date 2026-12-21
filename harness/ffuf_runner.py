@@ -219,8 +219,9 @@ def run_sync(target_url: str, *, image: str = DEFAULT_IMAGE,
     try:
         broker = tool_runner.ToolBroker(image=image, timeout=timeout, egress=egress,
                                         enforce_egress=egress is not None,
-                                        require_digest=require_digest)
-        rc, stdout, stderr = broker.run(args, cancel=cancel)
+                                        require_digest=require_digest,
+                                        category="content_discovery", phase="scanning")
+        rc, stdout, stderr = broker.run(args, cancel=cancel, target_url=target_url)
     except tool_runner.ToolCleanupFailed:
         raise   # a container that may still run is not an ordinary ffuf error
     except subprocess.TimeoutExpired as e:

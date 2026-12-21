@@ -1,4 +1,4 @@
-"""ARC-9 guard for the validator splits (write_integrity, sqlmap, business_flow, auth_sequence).
+"""Guard for the validator splits (write_integrity, sqlmap, business_flow, auth_sequence).
 
 Each of the four validators keeps its module, class, name and registration; their pure helpers and
 (for write_integrity) the planning and judging methods live in sibling modules and were moved

@@ -1116,7 +1116,7 @@ class WellKnownValidator(_GetLeg):
                 or path.startswith("/.well-known/"))
 
     def claims_class(self, finding, exchange=None) -> bool:
-        """R11-1: the class half of applies(); the /.well-known/ path alone routes a
+        """The class half of applies(); the /.well-known/ path alone routes a
         finding here but its observation is never that finding's proof."""
         raw, _canonical = _class_tokens(finding)
         return (Validator.applies(self, finding, exchange)

@@ -259,7 +259,7 @@ def _with_probe_template(node: dict) -> dict:
     return node
 
 
-# Keywords a derived specialty's confirmation would carry, so R21 can tell whether
+# Keywords a derived specialty's confirmation would carry, so the skip check can tell whether
 # THIS node's derived check is already proven (skip only the agent re-probe) versus
 # the endpoint merely holding some OTHER confirmed class.
 _SPECIALTY_KEYWORDS = {
@@ -380,7 +380,7 @@ def _findings_from_outcome(outcome: dict) -> list[dict]:
     return out
 
 
-# AR-10 P1: the AR-09 per-probe counts a run sums. Counts and attempt IDs only;
+# The per-probe diagnostic counts a run sums. Counts and attempt IDs only;
 # prompt, payload and response text never leave the iterative result.
 DIAGNOSTIC_COUNTS = ("parse_errors", "refusals", "rejected_proposals",
                      "unavailable_selections", "duplicate_proposals", "blocked_attempts",
@@ -409,7 +409,7 @@ def _probe_diagnostics(outcome: dict) -> dict | None:
     ids = list(ids) if isinstance(ids, (list, tuple)) else []
     out["evidence_attempts"] = len(ids)
     out["evidence_attempt_ids"] = _bounded_ids(ids, _MAX_PROBE_ATTEMPT_IDS)
-    # AR-10 P3: the probe's model turns, one transcript entry each (parse errors,
+    # The probe's model turns, one transcript entry each (parse errors,
     # duplicates, rejections and the stop decision included), the denominator of
     # duplicate share and parse-error rate. None when no transcript was kept.
     transcript = (outcome.get("iterative_result") or {}).get("transcript")
@@ -418,10 +418,10 @@ def _probe_diagnostics(outcome: dict) -> dict | None:
 
 
 def iterative_diagnostics(outcomes: list[dict]) -> dict:
-    """AR-10 P1: sum the per-probe diagnostics over a run, in total and per stop
+    """Sum the per-probe diagnostics over a run, in total and per stop
     reason. `probes` counts agent probes whose outcome recorded diagnostics (resumed
     ones included); `probes_without_diagnostics` counts agent probes that ran but
-    recorded none (an errored probe, or a result without the AR-09 block), so a
+    recorded none (an errored probe, or a result without the diagnostics block), so a
     missing count is never reported as a zero. A run with no probe reports zeros.
     `steps` is None wherever one summed probe kept no step count (an older journal
     entry), so a partial sum is never reported as the run's step count."""
@@ -464,7 +464,7 @@ SKIP_UNREACHABLE = "unreachable"
 SKIP_MISSING_TEMPLATE = "missing_template"
 SKIP_POLICY_BLOCKED = "policy_blocked"
 SKIP_TIME_BUDGET = "time_budget"
-# HU-8 (reporting.scanner_overlap_appendix, off by default): a node whose only
+# Scanner overlap (reporting.scanner_overlap_appendix, off by default): a node whose only
 # findings are scanner-equivalent classes (scanner_overlap.is_scanner_equivalent_node)
 # takes no agent-budget slot. Its findings are in the report's appendix.
 SKIP_SCANNER_OVERLAP = "scanner_overlap"
@@ -573,7 +573,7 @@ async def investigate_worklist(
     what makes a "max coverage" claim checkable instead of asserted: a run
     with a nonempty `skipped_by_reason[budget_exhausted]` reached its node
     budget with eligible work still on the table. It also gets
-    `iterative_diagnostics` (AR-10 P1): the agent probes' AR-09 counts summed per
+    `iterative_diagnostics`: the agent probes' diagnostic counts summed per
     run and per stop reason; see `iterative_diagnostics()`.
 
     `max_precondition_legs` bounds the nodes whose shape-driven legs one sweep
@@ -692,8 +692,8 @@ async def investigate_worklist(
         reach = node.get("reachable_roles", []) or []
         # probe from the lowest-trust identity that can reach it (strongest proof).
         probe_role = min(reach, key=_trust) if reach else (roles[0].role if roles else "anonymous")
-        # E5b: a capture variant carries the identity that made it (or, R11-10, the
-        # identity it was substituted for); replay it as that identity. Otherwise, within the probe role, probe as a principal whose
+        # A capture variant carries the identity that made it (or, when substituted,
+        # the identity it was substituted for); replay it as that identity. Otherwise, within the probe role, probe as a principal whose
         # OWN cell reached the node, so a same-role principal that was denied is never used.
         probe_session = node.get("probe_session")
         if probe_session is None:
@@ -926,7 +926,7 @@ async def investigate_worklist(
             # E4: captures identical to an earlier one (same route, identity,
             # request and response) that were not investigated a second time.
             "duplicates_skipped": duplicates,
-            # AR-10 P1: the run's summed AR-09 probe diagnostics.
+            # The run's summed per-probe diagnostics.
             "iterative_diagnostics": iterative_diagnostics(outcomes),
         })
     return outcomes

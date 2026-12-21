@@ -1,4 +1,4 @@
-"""Readiness declarations for catalog dispatch (refactor item 5).
+"""Readiness declarations for catalog dispatch.
 
 `ValidatorRegistry.capability_for_check` answers, without I/O, whether a coverage
 check's leg can run on a capture. The generic steps (adapter missing, validator
@@ -36,11 +36,12 @@ class Ready(NamedTuple):
 @dataclass
 class ReadinessQuery:
     """One readiness question: a catalog check, the capture it would run on, the
-    owning run (None outside a run) and the leg's `validators.<name>` settings."""
+    owning run (None outside a run) and the leg's typed `validators.<name>` section
+    (config_model.validator_section; read an operator key with factory.setting)."""
     check: Any
     exchange: Any
     run_context: Any
-    settings: dict
+    settings: Any
     mechanism: str
     finding_class: str
 

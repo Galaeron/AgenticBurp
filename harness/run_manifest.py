@@ -100,7 +100,12 @@ class RunManifest:
     def start(cls, *, run_id: str, target_identifier: str, config: dict,
               cache_namespace: str | None = None, output_dir: Path | str | None = None,
               repo_root: Path | str | None = None, model_versions: dict | None = None,
-              tool_versions: dict | None = None) -> "RunManifest":
+              tool_versions: dict | None = None, unsafe_mode: dict | None = None,
+              target_url: str = "") -> "RunManifest":
+        """Start the run's manifest. `unsafe_mode` is the acknowledgement of an
+        admitted unsafe-mode run (server_admission.admit_unsafe_mode), None for a
+        safe run; an unsafe run is also listed in the unsafe-run index beside the
+        manifests, by `target_url` (else `target_identifier`), for the report banner."""
         out = Path(output_dir or Path(__file__).parent / "run-output")
         root = Path(repo_root or Path(__file__).parent.parent)
         revision, dirty = _git_state(root)
@@ -136,13 +141,22 @@ class RunManifest:
         # the live shared limiter) and its process-lifetime counters.
         from harness import rate_limiter
         data["model_rate_limit"] = {"at_start": rate_limiter.pacer_state()}
+        # Whether the run is an unsafe-mode run, and the acknowledgement it ran under.
+        from harness import unsafe_mode as _unsafe_mode
+        data["unsafe_mode"] = _unsafe_mode.manifest_block(redact(unsafe_mode) if unsafe_mode else None)
         manifest = cls(data, out)
         manifest._persist(append_ledger=True)
+        if unsafe_mode is not None:
+            _unsafe_mode.record_run(out, run_id=run_id, target=target_url or target_identifier,
+                                    ack=data["unsafe_mode"]["acknowledgement"], kind="investigate")
         return manifest
 
     def finish(self, status: str, *, result: dict | None = None, error: str | None = None,
-               request_ceiling: dict | None = None) -> None:
+               request_ceiling: dict | None = None, cancel: dict | None = None) -> None:
         result = result or {}
+        # Why the run was cancelled ({cancelled, reason, at}; RunContext.cancel.state()).
+        if cancel is not None:
+            self.data["cancel"] = dict(cancel)
         # Every throttle change made while the run was live (Burp /settings,
         # config), the setting it ended under, and its request-ceiling outcome.
         from harness import global_throttle

@@ -24,7 +24,7 @@ from harness.orchestrator_chain_support import _ConfirmationCache
 from harness.test_execution_registry import _Counting, _finding_of
 from harness.testing_fixtures.fake_run import enclosed_case
 
-# Refactor item 4 (26e63e93): an active leg runs only inside a run; each test runs in one.
+# An active leg runs only inside a run; each test runs in one.
 _RunCase = enclosed_case(['127.0.0.1'])
 
 ORIGIN = "http://127.0.0.1:3000"

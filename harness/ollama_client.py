@@ -21,6 +21,7 @@ from harness.ollama_client_errors import (  # noqa: E402
     OllamaError, OllamaModelNotFoundError, OllamaInvalidJSONError, OllamaOutputCappedError,
     OllamaTransientError, OllamaRateLimitedError, OllamaEmptyResponseError,
     OllamaContextTruncatedError, OllamaCloudModelRefusedError, OllamaPacerTimeoutError,
+    ModelEndpointRefusedError,
     BREAKER_EXCLUDED_ERRORS, _TRANSIENT_HTTP_STATUSES, DEFAULT_TRANSIENT_RETRIES,
     MAX_TIMEOUT_RETRIES, _MAX_TRANSIENT_RETRIES, _BACKOFF_BASE_SECONDS, _BACKOFF_CAP_SECONDS,
     _MAX_RETRY_AFTER_SECONDS, _DROPPED_CONNECTION_ERRORS, _retry_after_seconds,
@@ -127,6 +128,48 @@ def cloud_refusal_reason(models) -> str:
             "ollama.allow_cloud_models: true in harness/config.local.yaml to accept that egress.")
 
 
+def _resolve_all(host: str) -> list[str]:
+    """Every address `host` resolves to; [] when it does not resolve (the model
+    call then fails on its own, with its own error)."""
+    import socket
+    try:
+        return sorted({info[4][0] for info in socket.getaddrinfo(host, None)})
+    except (OSError, UnicodeError):
+        return []
+
+
+def model_endpoint_refusal(base_url: str, resolver=None) -> str:
+    """Why a model endpoint at `base_url` is refused, or "" when it may be used.
+
+    An IP-literal host is judged as written; `localhost` and `*.localhost` are
+    loopback by definition (RFC 6761) and are never looked up, so a passive analysis
+    against a local model server makes no DNS lookup; any other name is judged by
+    every address `resolver(host)` returns. With no resolver a name is not resolved
+    ("" for it), so a client can apply the literal check without a DNS lookup."""
+    from urllib.parse import urlsplit
+    from harness.address_ranges import metadata_reason
+    try:
+        host = (urlsplit(str(base_url or "")).hostname or "").strip()
+    except ValueError:
+        return ""
+    if not host or host.lower().rstrip(".") == "localhost" \
+            or host.lower().rstrip(".").endswith(".localhost"):
+        return ""
+    import ipaddress
+    try:
+        addresses = [str(ipaddress.ip_address(host))]
+    except ValueError:
+        addresses = list(resolver(host)) if resolver is not None else []
+    for address in addresses:
+        why = metadata_reason(address)
+        if why:
+            where = host if address == host else f"{host} (resolves to {address})"
+            return (f"model endpoint {base_url} refused: {where} is {why}, not a model "
+                    "server; prompts sent there would reach the host's metadata service. "
+                    "Point the base_url at the model server.")
+    return ""
+
+
 class OllamaClient(_ContextWindowGuard):
     """
     Minimal wrapper around Ollama's /api/chat endpoint.
@@ -140,6 +183,10 @@ class OllamaClient(_ContextWindowGuard):
                  max_output_tokens: int | None = None, reasoning_effort: str | None = None,
                  allow_cloud_models: bool | None = None, rate_limit: dict | None = None):
         self.base_url = base_url.rstrip("/")
+        # A base_url that IS a link-local or metadata address is refused on every
+        # model call (_chat); a name resolving there is refused at run start
+        # (model_egress.refuse_model_endpoints).
+        self.endpoint_refusal = model_endpoint_refusal(self.base_url)
         # `ollama.rate_limit` (see parse_rate_limit), validated before anything else
         # so a bad value refuses the client; applied to the shared pacer below.
         pacer = parse_rate_limit(rate_limit)
@@ -416,7 +463,15 @@ class OllamaClient(_ContextWindowGuard):
     def _refuse_cloud_model(self, model, run_id: str = "") -> None:
         """Raise OllamaCloudModelRefusedError, before anything is sent or
         counted as an attempt, for a cloud model this client may not use. The
-        receipt marks the call as not attempted, so no tokens are settled."""
+        receipt marks the call as not attempted, so no tokens are settled. A
+        client whose base_url is a metadata address refuses every model."""
+        if getattr(self, "endpoint_refusal", ""):
+            err = ModelEndpointRefusedError(self.endpoint_refusal)
+            err.inference_usage = {"prompt_tokens": None, "completion_tokens": None,
+                                   "attempted": False, "completed": False, "usable": False,
+                                   "outcome": "error", "refused": "model_endpoint"}
+            log.warning("%s", err)
+            raise err
         if self.allow_cloud_models or not is_cloud_model(model):
             return
         self.model_cloud_refused_count += 1

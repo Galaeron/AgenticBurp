@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel as _BaseModel
+from pydantic import BaseModel as _BaseModel, StrictBool
 
 import harness.identity as identity_mod
 from harness import security, server_admission, store
@@ -169,6 +169,9 @@ class RunEngagementRequest(_BaseModel):
     # Default false -> plan only. Executing ALSO requires engagement.driver_execute
     # in config, so the driver never tests automatically.
     execute: bool = False
+    # Ask for an unsafe-mode run (unsafe_mode.py): 403 unless unsafe_mode.enabled
+    # is on in config.local.yaml and the acknowledgement is valid now.
+    unsafe_mode: StrictBool = False
 
 
 class AdvanceRequest(_BaseModel):
@@ -415,6 +418,7 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
         enabled, it fetches + analyzes the funded GET targets, bounded by the
         allocation, and returns the updated worklist."""
         srv._require_auth(authorization)
+        unsafe_ack = server_admission.admit_unsafe_mode(srv.settings, req.unsafe_mode)
         max_targets = max(1, min(req.max_targets, 50))
         if req.execute:
             # Executing fetches and analyzes target pages (ACTIVE_TRAFFIC_WHEN);
@@ -426,6 +430,8 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
             server_admission._admit_active_traffic(srv.orchestrator)
             if not req.base_url:
                 raise HTTPException(status_code=400, detail="execute requires base_url")
+            server_admission.record_unsafe_run(srv, unsafe_ack, target=req.base_url,
+                                               kind="engagement_run")
             return await srv.orchestrator.run_engagement(
                 host, req.base_url, max_targets=max_targets,
                 max_rounds=max(1, min(req.max_rounds, 10)), execute=True)

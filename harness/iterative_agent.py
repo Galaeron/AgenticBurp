@@ -48,7 +48,7 @@ from harness.ollama_client import OllamaInvalidJSONError, OllamaTransientError
 from harness.security import SECRET_HEADER_NAMES  # the one classifier behind redact_headers
 from harness.security import is_identity_credential_header
 from harness.run_context import transport_for  # The single TargetTransport
-from harness.run_context import is_transport_controlled_header  # ARC-6
+from harness.run_context import is_transport_controlled_header
 # Reuse the exact, tested mutation helpers the sqlmap validator already uses --
 # same bounded "change one param value on the captured request" envelope.
 from harness.validators.sqlmap import (

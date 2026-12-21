@@ -499,19 +499,14 @@ def close_engagement_store(engagement_id: str, *, store_dir: Path | None, legacy
     return receipt
 
 
-def configured_engagement_retention_days() -> float:
-    """store.engagement_retention_days from config.yaml, overlaid by the
-    git-ignored config.local.yaml (0 = off, the shipped default)."""
-    import yaml
-    from harness import store
-    base = Path(__file__).with_name("config.yaml")
-    section: dict = {}
-    for path in (base, base.with_name("config.local.yaml")):
-        if path.is_file():
-            loaded = (yaml.safe_load(path.read_text(encoding="utf-8")) or {}).get("store") or {}
-            if "engagement_retention_days" in loaded:
-                section["engagement_retention_days"] = loaded["engagement_retention_days"]
-    return store.engagement_retention_days({"store": section})
+def configured_engagement_retention_days(config_path: Path | None = None,
+                                        local_path: Path | None = None) -> float:
+    """store.engagement_retention_days of config.yaml with config.local.yaml
+    merged over it (0 = off, the shipped default). The whole config is loaded
+    and parsed strictly (config_model.load_config): a misspelt or wrong-typed
+    key anywhere raises ConfigError, a ValueError."""
+    from harness import config_model, store
+    return store.engagement_retention_days(config_model.load_config(config_path, local_path))
 
 
 def main(argv: list[str] | None = None) -> int:

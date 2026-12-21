@@ -7,7 +7,7 @@ across requests) and parses the actual CSP directive list and framing
 headers. Inside a run the fresh GET replays the captured request's identity
 (cookie, authorization, ...) under the run's registered session, so an
 authenticated route is judged on the response its own caller received, not on
-an anonymous 401 or error page; with no run it sends nothing (refactor item 4).
+an anonymous 401 or error page; with no run it sends nothing.
 A fetch that ends on another route (a login page, a foreign host) is
 inconclusive, never a verdict on the route.
 
@@ -150,7 +150,7 @@ def frame_ancestors_source_lists(csp: str | None) -> list[list[str]]:
     comma-separated policy that has one (the first occurrence in a policy wins,
     as in browsers). Sources are lower-cased. A "frame-ancestors" substring in
     another directive's value (report-uri /frame-ancestors/report) is not a
-    directive. Ported from the Burp plane's CspClickjackingLogic (item 12)."""
+    directive. Ported from the Burp plane's CspClickjackingLogic."""
     lists: list[list[str]] = []
     for policy in (csp or "").split(","):
         for directive in policy.split(";"):
@@ -330,7 +330,7 @@ class CspValidator(Validator):
 
     def judge_headers(self, finding_class: str, exchange: HttpExchange, fetched: FetchedHeaders,
                       source: str) -> ValidationResult:
-        """The verdict on response headers another plane observed (item 12: the
+        """The verdict on response headers another plane observed (the
         Burp plane posts them, this judges). Sends nothing. A class that names
         no CSP or framing claim is judged as a framing claim: the plane runs
         this procedure only for csp_clickjacking_validation."""
@@ -445,7 +445,7 @@ class CspValidator(Validator):
         try:
             from harness.run_context import TypedRequest
             replay = self._replay_headers(exchange)
-            # Refactor item 4: only through the run (Validator's no-run guard).
+            # Only through the run (Validator's no-run guard).
             run = self.run_context
             # Authorization / Cookie / Proxy-Authorization only travel under a
             # session registered for them (and this origin); otherwise the

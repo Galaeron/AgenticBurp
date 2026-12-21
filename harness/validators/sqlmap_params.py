@@ -1,5 +1,5 @@
 """Parameter enumeration, mutation and request-shape helpers for the sqlmap validator: moved
-verbatim out of sqlmap.py (ARC-9). Pure functions over a captured request; nothing here sends."""
+verbatim out of sqlmap.py. Pure functions over a captured request; nothing here sends."""
 
 from __future__ import annotations
 

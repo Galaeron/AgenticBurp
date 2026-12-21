@@ -896,9 +896,9 @@ class CrossIdentityValidator(Validator):
         fc = finding.vulnerability_class
         if (exchange.method or "").upper() not in ("PUT", "PATCH"):
             return self._skip(fc, why)
-        wi_cfg = (((getattr(self.run_context, "config", None) or {}).get("validators") or {})
-                  .get("write_integrity") or {})
-        if wi_cfg.get("enabled", True) is False:
+        from harness import config_model
+        validators = config_model.section_of(getattr(self.run_context, "config", None), "validators")
+        if validators.write_integrity.enabled is False:
             return self._skip(fc, why + " (validators.write_integrity is disabled, so no update check ran)")
         from .factory import build_validator
         leg = build_validator("write_integrity", run_context=self.run_context, restore_routes=(),

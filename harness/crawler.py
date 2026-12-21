@@ -104,7 +104,7 @@ class CrawlResult:
 
 def _host_allowed(url: str, allowed_hosts: list[str] | None) -> bool:
     # Every crawl fetch is ACTIVE outbound traffic, so this fails CLOSED when no
-    # scope is configured -- the same W-17 active_mode contract scope_lock and
+    # scope is configured -- the same active_mode contract scope_lock and
     # scope_discovery already enforce. An empty/unset `allowed_hosts` used to
     # return True here, which let a default-config crawl reach ANY host (e.g.
     # localhost:3000) with nothing in scope -- a real safety bug, not a
@@ -274,7 +274,7 @@ async def crawl(
                     rendered = parts.path or "/"
                     if parts.query:
                         rendered += "?" + parts.query
-                    # RV-G R07: a robots directive is a URL source like a link;
+                    # A robots directive is a URL source like a link;
                     # a destructive-looking path (Disallow: /logout) is recorded
                     # as suppressed, never fetched or promoted to the probe list.
                     if _DESTRUCTIVE_NAVIGATION.search(parts.path or "/"):

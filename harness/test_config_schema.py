@@ -89,25 +89,38 @@ class FingerprintTests(unittest.TestCase):
                          config_schema.config_fingerprint(cfg2))
 
 
-class ParseValidatorsFlagsTests(unittest.TestCase):
-    """This is the seam SafetyGateConfig.from_dict now routes through
-    instead of Python's naive bool(value)."""
+class ValidatorFlagStrictnessTests(unittest.TestCase):
+    """The safety flags are real booleans everywhere a validators section is
+    read: a quoted "false" (truthy in Python) is refused, never coerced."""
 
-    def test_quoted_false_string_coerces_to_false(self):
-        flags = config_schema.parse_validators_flags({"active_enabled": "false"})
-        self.assertFalse(flags["active_enabled"])
+    def test_validate_config_refuses_a_quoted_false(self):
+        result = config_schema.validate_config({"validators": {"active_enabled": "false"}})
+        self.assertFalse(result.ok)
+        self.assertIn("active_enabled", "; ".join(result.errors))
 
-    def test_real_bool_true_coerces_to_true(self):
-        flags = config_schema.parse_validators_flags({"active_enabled": True})
-        self.assertTrue(flags["active_enabled"])
+    def test_validate_config_accepts_real_booleans(self):
+        result = config_schema.validate_config(
+            {"validators": {"active_enabled": False, "allow_mutating_replay": False}})
+        self.assertTrue(result.ok, result.errors)
 
-    def test_ambiguous_string_raises(self):
-        with self.assertRaises(ValueError):
-            config_schema.parse_validators_flags({"allow_mutating_replay": "sort of"})
-
-    def test_missing_keys_default_false(self):
-        flags = config_schema.parse_validators_flags({})
-        self.assertEqual(flags, {"active_enabled": False, "allow_mutating_replay": False})
+    def test_registry_and_factory_refuse_a_quoted_false(self):
+        from harness.config_model import ConfigError
+        from harness.safety_gate import reset_default_gate
+        from harness.validators.factory import ValidatorFactory
+        from harness.validators.registry import ValidatorRegistry
+        self.addCleanup(reset_default_gate)
+        for flag in ("active_enabled", "allow_mutating_replay"):
+            with self.subTest(flag=flag):
+                with self.assertRaises(ConfigError):
+                    ValidatorRegistry({"validators": {flag: "false"}})
+                with self.assertRaises(ConfigError):
+                    ValidatorFactory({"validators": {flag: "false"}})
+        # Control: the real booleans build, and read as given.
+        registry = ValidatorRegistry({"validators": {"active_enabled": True,
+                                                     "allow_mutating_replay": True}})
+        self.assertTrue(registry.active_enabled)
+        self.assertTrue(registry._allow_mutating_replay)
+        self.assertFalse(ValidatorFactory({}).allow_mutating_replay)
 
 
 class SafeDefaultGuardTests(unittest.TestCase):

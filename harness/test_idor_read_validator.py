@@ -1,7 +1,7 @@
 """Tests for the single-principal IDOR read-differential validator: it must
 report a cross-object read of a protected object (own vs foreign vs absent all
 differ, refused without credentials) as a candidate -- one principal never
-confirms IDOR (RV-D2 V2) -- stay quiet when the endpoint returns the same page
+confirms IDOR -- stay quiet when the endpoint returns the same page
 for every id, and never send a mutating request."""
 import asyncio
 import unittest
@@ -60,7 +60,7 @@ class ReadDifferentialTests(_Gate):
         # Distinct account page per id; absent id -> not found. carlos supplied.
         # The account pages are protected -- without the session cookie the
         # app redirects to its login page, so only the session unlocks carlos.
-        # RV-D2 V2: wiener's session alone cannot show carlos's page is not
+        # wiener's session alone cannot show carlos's page is not
         # wiener's to read, so it stays a candidate naming a second identity.
         async def app(self, method, url, headers=None, content=None):
             idv = parse_qs(urlsplit(url).query).get("id", [""])[0]
@@ -86,7 +86,7 @@ class ReadDifferentialTests(_Gate):
 
     def test_numeric_idor_via_neighbour_is_a_candidate(self):
         # Orders are protected -- an unauthenticated read is refused.
-        # RV-D2 V2: still one principal, so a candidate, not a confirmation.
+        # Still one principal, so a candidate, not a confirmation.
         async def app(self, method, url, headers=None, content=None):
             seg = urlsplit(url).path.rsplit("/", 1)[-1]
             class _R: headers = {}

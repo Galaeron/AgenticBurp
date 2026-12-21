@@ -219,7 +219,7 @@ class CryptoValidator(Validator):
         )
 
 
-# Item 12: the pure checks below are also the judge of the Burp plane's
+# The pure checks below are also the judge of the Burp plane's
 # crypto_transport_validation observations (harness/plane_observations.py);
 # the rules marked "ported" come from its deleted CryptoTransportLogic.
 

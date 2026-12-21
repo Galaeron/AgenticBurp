@@ -419,8 +419,8 @@ def response_doc(text):
 
 def negative_amount(doc) -> str | None:
     """Strong evidence that a quantity tamper took hold: the server computed a
-    negative amount (total, price, ...) in `doc`. Pure; item 12 (the Burp plane's
-    workflow_replay_compare judge) shares it with the leg."""
+    negative amount (total, price, ...) in `doc`. Pure; the Burp plane's
+    workflow_replay_compare judge shares it with the leg."""
     neg = {p: v for p, v in _money(doc).items() if v < 0}
     if not neg:
         return None
@@ -503,7 +503,7 @@ class ClientTrustValidator(Validator):
 
     @classmethod
     def readiness(cls, q):
-        # WG-2 item 5: the tamper is a write and a granted plan/membership may
+        # The tamper is a write and a granted plan/membership may
         # have no undo, so the drive needs explicit mutating permission too.
         if q.method not in {"POST", "PUT", "PATCH"}:
             return Refusal("unsupported", "unsupported_method",
@@ -595,7 +595,7 @@ class ClientTrustValidator(Validator):
         origin = f"{p.scheme}://{p.netloc}"
 
         # A read-back or token refresh that got no response is not a negative
-        # (RV-P P1): the confirming page may be the one that never answered.
+        # The confirming page may be the one that never answered.
         refresh_failures: list[str] = []
         refused, errors = "", []
         try:

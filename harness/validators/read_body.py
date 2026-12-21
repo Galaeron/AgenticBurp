@@ -1,4 +1,4 @@
-"""R11-6 (b): a write body built from an object's observed read representation.
+"""A write body built from an object's observed read representation.
 
 r11 skipped 38 mass-assignment plans for want of a captured JSON write body, and
 the role crawler's guessed body (`role_crawl._GENERIC_JSON_BODY`) stood in for the

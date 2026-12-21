@@ -326,7 +326,11 @@ class SafetyGate:
             decision = AuthorizationDecision(allowed=True, tier=tier,
                                              reason="Nominally safe method allowed under scope and endpoint policy; side effects are not established.")
         else:  # MUTATING
-            if not self.config.active_enabled:
+            terms = self.config.target_policy.terms
+            terms_reason = terms.mutating_denial(url) if terms is not None else ""
+            if terms_reason:
+                decision = AuthorizationDecision(allowed=False, tier=tier, reason=terms_reason)
+            elif not self.config.active_enabled:
                 decision = AuthorizationDecision(
                     allowed=False, tier=tier,
                     reason="Mutating method requires active testing to be enabled "
@@ -568,13 +572,15 @@ def gate_scope(gate: SafetyGate):
         _default_gate = previous
 
 
-def get_default_gate(config: dict | None = None) -> SafetyGate:
+def get_default_gate(config: "SafetyGateConfig | dict | None" = None) -> SafetyGate:
     """The process-wide fallback gate, for a caller with no run of its own: built
-    from `config` the first time and reused, ignoring `config`, afterwards. A
-    caller with a run reads the run's gate instead (`run_gate`)."""
+    from `config` (a SafetyGateConfig, or a validators-section dict as from_dict
+    takes it) the first time and reused, ignoring `config`, afterwards. A caller
+    with a run reads the run's gate instead (`run_gate`)."""
     global _default_gate
     if _default_gate is None:
-        _default_gate = SafetyGate(SafetyGateConfig.from_dict(config or {}))
+        _default_gate = SafetyGate(config if isinstance(config, SafetyGateConfig)
+                                   else SafetyGateConfig.from_dict(config or {}))
     return _default_gate
 
 

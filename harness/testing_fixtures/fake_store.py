@@ -1,4 +1,4 @@
-"""A temporary store (refactor item 9): the harness store pointed at a fresh
+"""A temporary store: the harness store pointed at a fresh
 database in a temporary folder, with the event-loop guard on, for one test.
 
     db_path = temp_store(self)                    # setUp
@@ -8,7 +8,7 @@ The store is put back (database path and loop guard) and the folder removed when
 the test ends; writes still queued against the temporary database are drained
 first (assigning store._DB_PATH does that, see store._StoreModule).
 
-The guard (HARNESS_STORE_LOOP_GUARD, item 17) makes a store connection opened on
+The guard (HARNESS_STORE_LOOP_GUARD) makes a store connection opened on
 a thread running an asyncio event loop raise StoreCallOnEventLoop, so a test of
 async code also proves it reaches the store off the loop. "record" appends the
 call stacks to store._LOOP_GUARD_HITS instead; "" turns the guard off.

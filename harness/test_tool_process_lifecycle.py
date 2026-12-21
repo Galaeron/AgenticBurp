@@ -1,4 +1,4 @@
-"""I05 batch C: external-tool processes stop when their work is cancelled or times out.
+"""External-tool processes stop when their work is cancelled or times out.
 
 Every external tool (sqlmap on the host or in a container, ffuf in a container)
 is launched through the real launch path, but the launched program is replaced by
@@ -474,7 +474,7 @@ class JobCancelLifecycleTests(_ToolFixture, unittest.TestCase):
         self.assertTrue(removed[0][2].startswith("harness_"))
 
 
-# --- R36: no Job Object, no tool ---------------------------------------------------------
+# --- No Job Object, no tool --------------------------------------------------------------
 def _job_creation_fails():
     return patch.object(tool_runner._Win, "create_kill_on_close_job",
                         side_effect=OSError("synthetic job creation failure"))

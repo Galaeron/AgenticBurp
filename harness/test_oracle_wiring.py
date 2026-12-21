@@ -84,7 +84,7 @@ class NeverConfirmingValidator(Validator):
 
 
 class SqlmapWiringValidator(Validator):
-    """SC-1 caller-level fixture: named "sqlmap" so the real
+    """Caller-level fixture: named "sqlmap" so the real
     negative_controls.BUILDERS["sqlmap"] (_benign_integer) is the builder the
     oracle picks up, and "sqlmap" is NOT in negative_controls.SELF_CONTROLLING,
     so a benign-variant control IS required to reach VERIFIED -- unlike
@@ -94,7 +94,7 @@ class SqlmapWiringValidator(Validator):
     original, vulnerable exchange, and every oracle reproduction of it, which
     reuse that same exchange); on the benign variant the real builder derives
     (marker replaced by a plain "1"), returns the scripted control result --
-    this is how SC-1's skipped/error/blocked-control paths are exercised
+    this is how the skipped/error/blocked-control paths are exercised
     end-to-end through the real _validate_findings -> _oracle_gate wiring."""
     name = "sqlmap"
     finding_classes = {"sqli"}
@@ -228,7 +228,7 @@ class TestOracleGateEnabled(_RunCase, unittest.TestCase):
 
 
 class TestOracleGateNegativeControlTerminalStatuses(_RunCase, unittest.TestCase):
-    """SC-1 (REVIEW.md A1), caller-level: a failed/inconclusive negative
+    """Caller-level: a failed/inconclusive negative
     control must not produce VERIFIED. Drives the REAL _validate_findings ->
     _oracle_gate -> OracleRegistry -> Oracle.run_negative_control path (no
     mocking of oracle_framework itself) with a validator whose control leg

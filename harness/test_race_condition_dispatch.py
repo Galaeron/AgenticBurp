@@ -110,7 +110,7 @@ def _raw(result):
 
 
 def _pre_change_verdict(statuses_bodies_ok, original_status=200):
-    """The verdict logic as it stood before SKL-1, applied to a fixed response set:
+    """The plain verdict logic (no state read-back), applied to a fixed response set:
     repeated success is a lead only (no state read-back), and unanswered sends
     make the result inconclusive rather than a negative."""
     responses = [(s, b) for s, b, ok in statuses_bodies_ok if ok]

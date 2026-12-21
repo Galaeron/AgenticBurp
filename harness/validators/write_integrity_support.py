@@ -1,5 +1,5 @@
 """Write-integrity constants, field heuristics, case/plan records and login helpers: moved
-verbatim out of write_integrity_validator.py (ARC-9). Nothing here sends a request."""
+verbatim out of write_integrity_validator.py. Nothing here sends a request."""
 
 from __future__ import annotations
 
@@ -23,7 +23,7 @@ FORGED_AUTHORSHIP = "forged_authorship"
 BUSINESS_RULE_TAMPER = "business_rule_tamper"
 MASS_ASSIGNMENT_CREATE = "mass_assignment_create"
 CREATE_VALIDATION = "create_validation"
-# R11-5: an update of one object sent by a principal who should not be able to
+# An update of one object sent by a principal who should not be able to
 # make it (anonymous, or the capture's own non-owner session), read back as the
 # object's owner or an admin, and written back.
 UNAUTHORIZED_UPDATE = "unauthorized_update"

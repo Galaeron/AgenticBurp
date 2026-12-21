@@ -1,4 +1,4 @@
-"""Code review 02, batch RV-M (I10/I11): a model label is not evidence, and coverage
+"""A model label is not evidence, and coverage
 records must say what was not tested.
 
 M1  the engagement chain's missing-auth leg asserted `expected_protected=True` from a
@@ -37,7 +37,7 @@ from harness.validators.base import ValidationResult
 from harness.chain_stage_patch import chain_patch
 from harness.testing_fixtures.fake_run import enclosed_case
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['shop.invalid', '127.0.0.1'])
 
 _HARNESS = Path(__file__).resolve().parent
@@ -101,7 +101,7 @@ def _chain_config() -> dict:
 
 # ------------------------------------------------------------------ M1
 class ChainMissingAuthDeclarationTests(_RunCase, unittest.TestCase):
-    """M1 (R15 in the chain): only a protection declaration lets the missing-auth leg
+    """M1 (the protected-route rule, in the chain): only a protection declaration lets the missing-auth leg
     confirm; a model label or a privileged-looking path leaves a candidate."""
 
     _NODE = {"method": "GET", "path": "/admin/help", "reachable_roles": ["anonymous"],
@@ -174,7 +174,7 @@ class ChainMissingAuthDeclarationTests(_RunCase, unittest.TestCase):
         self.assertEqual(findings, [])
 
     def test_declared_protected_route_with_baseline_still_confirms(self):
-        """Positive control at the probe (the R15 rule the chain now defers to)."""
+        """Positive control at the probe (the protected-route rule the chain defers to)."""
         # The leak: the declared-protected report is served whether or not the
         # caller's token is attached.
         server = _Loopback(lambda h: (200, '{"report": "q3 payroll", "rows": 41}'))
@@ -226,7 +226,7 @@ class CoverageNotTestedListTests(_RunCase, unittest.TestCase):
                                                                              "skipped")]
 
     def _sqlmap_blocked(self):
-        # RV-F's reviewer shape: the production validator refuses the POST and reports
+        # The reviewer's shape: the production validator refuses the POST and reports
         # "blocked" (the gate allows no mutating replay).
         from harness.models import Finding
         from harness.test_default_history_caller import _config, _exchange
@@ -295,7 +295,7 @@ class CoverageNotTestedListTests(_RunCase, unittest.TestCase):
 
 # ------------------------------------------------------------------ M3
 class ManifestCurrentRuleTests(_RunCase, unittest.TestCase):
-    """M3: the two manifest rows describe the oracle RV-E/RV-E2 left, and name a test
+    """M3: the two manifest rows describe the browser oracle, and name a test
     that exists and carries that row's caller evidence."""
 
     def _row(self, key):

@@ -40,7 +40,7 @@ _CACHE_INDICATOR_HEADERS = (
 
 def looks_cached(cache_status: str | None, age: str | None) -> bool:
     """A cache-hit indicator (X-Cache: HIT, CF-Cache-Status: HIT ...) or Age > 0.
-    Ported from the Burp plane's WebCachePoisoningLogic (item 12)."""
+    Ported from the Burp plane's WebCachePoisoningLogic."""
     if cache_status and "hit" in cache_status.lower():
         return True
     try:
@@ -144,7 +144,7 @@ class WebCachePoisoningValidator(Validator):
                 summary=scope_lock.out_of_scope_reason(exchange.url, self.allowed_hosts))
         tests: list[CacheTestResult] = []
         # Every send, as ("ok" | "blocked" | "error", description): a probe that
-        # never reached the target is not a negative (RV-L rule).
+        # never reached the target is not a negative.
         attempts: list[tuple[str, str]] = []
 
         try:
@@ -221,7 +221,7 @@ class WebCachePoisoningValidator(Validator):
         headers.setdefault("User-Agent", self.user_agent)
         record = attempts.append if attempts is not None else (lambda _entry: None)
         try:
-            # Refactor item 4: only through the run (Validator's no-run guard).
+            # Only through the run (Validator's no-run guard).
             from harness.run_context import TypedRequest
             outcome = await self.run_context.executor().execute(
                 TypedRequest(method, url, headers=headers),
@@ -337,7 +337,7 @@ class WebCachePoisoningValidator(Validator):
 def judge_unkeyed_header(marker: str, probe_reflected: bool, followup_reflected: bool,
                          followup_cache_status: str | None = None,
                          followup_age: str | None = None) -> CacheTestResult:
-    """The unkeyed-header probe's verdict (pure; item 12: also the judge of the
+    """The unkeyed-header probe's verdict (pure; Also the judge of the
     Burp plane's web_cache_poisoning_detection observations). The marker
     surviving into a follow-up that did not send the header is the poisoning
     signal, whether or not the probe's own response showed it (ported); a

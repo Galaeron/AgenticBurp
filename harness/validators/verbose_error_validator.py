@@ -33,7 +33,7 @@ _PATTERNS: list[tuple[str, re.Pattern, str]] = [
      re.compile(r"(?:at |Caused by: )\S+\.\S+\([\w.]+:\d+\)"), "medium"),
     ("dotnet_stacktrace",
      re.compile(r"at \S+\.\S+\([^)]*\) in [A-Z]:\\[^\r\n]+:\s*line \d+"), "medium"),
-    # Item 12: the rules below marked "ported" come from the Burp plane's
+    # The rules below marked "ported" come from the Burp plane's
     # InfoDisclosureLogic, deleted when this validator became the plane's judge.
     # Ported: a .NET framework frame without a source path (Release builds).
     ("dotnet_system_frame",
@@ -132,7 +132,7 @@ class VerboseErrorValidator(Validator):
 
 def judge_scan(matches: list[tuple[str, str, str]], finding_class: str, claims_error: bool,
                validator: str = "verbose_error_validator") -> ValidationResult:
-    """The verdict on one scanned response (pure; item 12: the Burp plane's
+    """The verdict on one scanned response (pure; The Burp plane's
     info_disclosure_scan posts the response, this judges it)."""
     if not matches and not claims_error:
         # A broad "Information Disclosure" claim (r5: /api/SecurityQuestions/

@@ -1,4 +1,4 @@
-"""Readiness rules too long for their class's module (refactor item 5).
+"""Readiness rules too long for their class's module.
 
 A class declares its rule in one line, e.g. `readiness = classmethod(cross_identity)`;
 the rule reads only the ReadinessQuery (validators/readiness.py) and sends nothing.
@@ -55,7 +55,8 @@ def cross_identity(cls, q):
         refusal = needs_writes(q, "write authorization requires explicit mutating replay permission")
         if refusal is not None:
             return refusal
-        if q.method == "DELETE" and str(q.settings.get("delete_restore_method", "")).upper() != "PUT":
+        from .factory import setting
+        if q.method == "DELETE" and str(setting(q.settings, "delete_restore_method", "")).upper() != "PUT":
             return Refusal("needs_prerequisite", "missing_restore_contract",
                            "DELETE requires an explicit PUT recreation contract")
     if q.check_id == "WSTG-ATHZ-04":

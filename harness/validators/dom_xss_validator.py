@@ -15,10 +15,9 @@ payload could only have reached a sink via CLIENT-SIDE code reading
 `location.hash` -- proof of a DOM source->sink taint, not server reflection.
 
 Same real-browser driver seam as browser_xss (Playwright/CDP, injectable fake in
-tests), same computed-challenge oracle (RV-L L7: the payload alerts and logs
+tests), same computed-challenge oracle (the payload alerts and logs
 a*b, and only a console message or an alert/confirm/prompt dialog exactly equal
-to the product confirms -- the dialog is RV-O O8, an owner decision of
-2026-10-21; an echo or log of the fragment text cannot produce it, and any
+to the product confirms; an echo or log of the fragment text cannot produce it, and any
 other dialog or a page error is a candidate to check by hand, never a
 negative), same safe posture: GET navigation only, scope-gated, throttled,
 degrades to skipped when no browser is installed.
@@ -63,7 +62,7 @@ def _challenge() -> tuple[int, int, str]:
 def _fragment_payloads(a: int, b: int) -> list[str]:
     """Payloads that, if a client-side sink reads location.hash and writes it to
     an HTML/JS context, show the product a*b in an alert and then log it to the
-    console (RV-O O8: a sink that lets only alert() run still shows it). Placed
+    console (a sink that lets only alert() run still shows it). Placed
     in the fragment, so they never reach the server."""
     js = f"alert({a}*{b});console.log({a}*{b})"
     return [
@@ -92,8 +91,7 @@ def _dialog_messages(obs) -> list[str]:
 
 def _unmatched_signal(obs) -> tuple[str, str]:
     """(note, detail) for a page that raised a dialog or a page error without
-    the computed product -- a candidate to check by hand, never a negative
-    (RV-O O8) -- or ("", "") when it raised neither."""
+    the computed product -- a candidate to check by hand, never a negative -- or ("", "") when it raised neither."""
     if getattr(obs, "dialogs", None):
         return ("a dialog fired, but not with the computed value; check manually",
                 f"dialog {str(obs.dialogs[0])[:120]!r}")
@@ -121,7 +119,7 @@ class DomXssValidator(Validator):
         self.max_visits = max_visits
         self.cdp_endpoint = cdp_endpoint or None
         self._driver = driver
-        # R7: see browser_xss_validator's identical field -- bound per-dispatch
+        # See browser_xss_validator's identical field -- bound per-dispatch
         # by ValidatorRegistry.bind_run_context, threaded into the browser's
         # request interception below so mid-visit redirects/subresources are
         # policed by this run's actual scope/gate/budget.
@@ -280,10 +278,10 @@ class DomXssValidator(Validator):
         tested = tested_inputs(finding, [only] if only is not None else [])
 
         a, b, expected = _challenge()
-        # R7: only forwarded when a RunContext is bound -- see
+        # Only forwarded when a RunContext is bound -- see
         # browser_xss_validator's identical comment.
         rc = self.run_context
-        # Item 17: the stored route map is read off the event loop, here.
+        # The stored route map is read off the event loop, here.
         routes = await route_candidates.resolve_routes(exchange, rc)
         candidates = self._candidates(exchange, a, b, only, location, rc, routes)
         if not candidates:
@@ -303,7 +301,7 @@ class DomXssValidator(Validator):
                 continue
             await global_throttle.acquire(self.run_context)
             try:
-                # R25: drive the browser AS the captured identity, not anonymously.
+                # Drive the browser AS the captured identity, not anonymously.
                 obs = await driver.visit(url, wait_ms=self.wait_ms,
                                          headers=exchange.request_headers, **visit_kw)
             except Exception as e:  # boundary: error recorded in the result's errors
@@ -312,7 +310,7 @@ class DomXssValidator(Validator):
             if getattr(obs, "load_error", None):
                 errors.append(f"{url[:120]}: {obs.load_error}")
                 continue
-            # RV-L L7 / RV-O O8: an exact console message, or dialog message,
+            # An exact console message, or dialog message,
             # equal to the computed product. A page that logs or shows the
             # fragment text carries a*b, not the product, so it never confirms.
             how = ("console" if any(str(m).strip() == expected for m in obs.console) else

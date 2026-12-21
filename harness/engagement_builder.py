@@ -386,10 +386,10 @@ async def build_engagement(
     form_config = _typed_form_config(form_templates_config)
     if form_config is not None and form_config.enabled:
         await _add_form_templates(state, result, base_url, form_config, run_context, scope)
-    # E5b: every probe the crawl sent is a replayable request AS the identity that
+    # Every probe the crawl sent is a replayable request AS the identity that
     # sent it, so a check on an identity whose body (or 401) was not kept as a
     # capture still has its own request to replay. (An identity the crawl never
-    # ran has none; R11-10's substitution in the coverage drive covers it.)
+    # ran has none; the coverage drive's identity substitution covers it.)
     for probe in getattr(result, "identity_probes", None) or []:
         state.record_identity_probe(probe["url"], probe["method"], probe)
     for r in roles:
@@ -543,7 +543,7 @@ async def feature_crawl_captures(
 
 
 async def execute_declared_workflows(workflows, run_context) -> list:
-    """Production adapter for T07 declarations used by investigate_engagement.
+    """Production adapter for declared workflows used by investigate_engagement.
 
     Accepts config-shaped dictionaries or already-validated Workflow records and
     executes each through the invocation's existing RunContext.

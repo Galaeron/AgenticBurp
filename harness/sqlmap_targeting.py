@@ -147,17 +147,19 @@ def configured_family_seconds(run_context, default=None) -> float:
     """validators.sqlmap.endpoint_family_seconds of the run's config when the
     run's config sets it, else `default` (else DEFAULT_ENDPOINT_FAMILY_SECONDS,
     config.yaml's value). The run's validators section is parsed strictly: a
-    misspelt or wrong-typed key raises ConfigError."""
-    from harness import config_model
+    misspelt or wrong-typed key raises ConfigError. Whether the run's config sets
+    the key is the parsed config's explicit_keys (the dotted paths the dict
+    wrote, as config.local.yaml's are at startup); typed settings set it."""
+    from harness import config_model, config_schema
     cfg = getattr(run_context, "config", None) if run_context is not None else None
     value: int | float | None = None
     if isinstance(cfg, dict):
-        validators = cfg.get("validators")
-        sql = validators.get("sqlmap") if isinstance(validators, dict) else None
-        if isinstance(sql, dict) and "endpoint_family_seconds" in sql:
-            value = config_model.section_from("validators", validators).sqlmap.endpoint_family_seconds
-        elif validators is not None:
-            config_model.section_from("validators", validators)  # strict even when unset
+        if cfg.get("validators") is not None:
+            section = {"validators": cfg["validators"]}
+            loaded = config_model.build_config(
+                section, explicit_keys=config_schema.flatten_explicit_keys(section))
+            if "validators.sqlmap.endpoint_family_seconds" in loaded.explicit_keys:
+                value = loaded.typed.validators.sqlmap.endpoint_family_seconds
     elif cfg is not None:
         value = config_model.settings_from(cfg).validators.sqlmap.endpoint_family_seconds
     if value is None:

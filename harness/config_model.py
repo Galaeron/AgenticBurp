@@ -22,7 +22,8 @@ the server's startup load makes one.
 Open maps (keys chosen by the operator) are typed per value: `agents.<name>`,
 `engagement.phase_slices.<phase>`, `authz.*.<host>`, and validator sections that
 config.yaml does not ship (`validators.<name>`: `enabled`/`timeout` are typed,
-validator-specific keys are accepted until each validator declares its own).
+validator-specific keys are accepted until each validator declares its own; code
+reaches one through validator_section(), never as an attribute).
 
 Removed features (refactor batch I2): a `critique:` section, an `agents.<name>`
 entry for a deleted agent, and a `critique` label in `ollama.think` still parse,
@@ -72,6 +73,14 @@ class _ValidatorSection(BaseModel):
     timeout: Optional[_Number] = None
 
 
+class _SessionProbe(_Strict):
+    """transport.session_probe: the request that tells an expired session from a
+    route that refuses it (run_context._probe_for). No path = never probe."""
+    path: Optional[StrictStr] = None
+    method: Optional[StrictStr] = None
+    expect_status: Optional[StrictInt | list[StrictInt]] = None
+
+
 class _AgentSection(_Strict):
     enabled: Optional[StrictBool] = None
     model: Optional[StrictStr] = None
@@ -83,7 +92,7 @@ _SHIPPED_TYPES: dict[str, Any] = {
     "transport.tls.ca_bundle": Optional[StrictStr],
     "transport.tls.fixture_insecure_origins": list[StrictStr],
     "transport.tls.fixture_insecure_reason": Optional[StrictStr],
-    "transport.session_probe": Optional[_Mapping],
+    "transport.session_probe": Optional[_SessionProbe],
     "prompt_budget.model_context_tokens": Optional[StrictInt],
     "coordinator.cloud_model": Optional[StrictStr],
     "engagement.max_precondition_legs": StrictInt | StrictStr,
@@ -138,6 +147,8 @@ _OPTIONAL_KEYS: dict[str, Any] = {
     "validators.sqlmap.container_image": StrictStr,
     "validators.max_mutating_requests_per_finding": StrictInt,
     "validators.cross_identity.delete_restore_method": StrictStr,
+    # The auth_sequence leg's per-request timeout (validators.factory: unset = 10 s).
+    "validators.auth_sequence.timeout": _Number,
     # The model backend (ollama_client_wire.backend_options validates the values).
     "ollama.api": StrictStr,
     "ollama.max_output_tokens": StrictInt,
@@ -175,6 +186,9 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     "security.pin_connect_address": (StrictBool, True),
     # Ownership the harness observes for a second principal (self_ownership.enabled).
     "authz.self_observed_ownership": (StrictBool, False),
+    # The owner's opt-in to leave self-service throwaway accounts in place when no
+    # DELETE route exists (write_integrity_validator._allows_unrestorable).
+    "validators.write_integrity.allow_unrestorable_self_service_creates": (StrictBool, False),
     # Sections config.yaml does not ship: consumers read them with
     # these defaults, but the strict parse refused the section, so an operator
     # could not turn them on at all.
@@ -182,6 +196,21 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     "oracle.enabled": (StrictBool, False),
     "oracle.safe_passive_default": (StrictBool, True),
     "oracle.n_required": (StrictInt, 3),
+    # Engagement terms (engagement_terms.py): every default constrains nothing. Dates
+    # take a YAML date or an ISO string, so their values are checked there
+    # (config_schema.validate_config reports the problems), not typed here.
+    "engagement_terms.start": (Any, None),
+    "engagement_terms.end": (Any, None),
+    "engagement_terms.daily_hours": (Optional[StrictStr], None),
+    "engagement_terms.timezone": (StrictStr, "UTC"),
+    "engagement_terms.excluded_hosts": (list[StrictStr], []),
+    "engagement_terms.forbidden_tool_categories": (list[StrictStr], []),
+    "engagement_terms.max_phase": (Optional[StrictStr], None),
+    "engagement_terms.target": (Optional[StrictStr], None),
+    "engagement_terms.operator": (Optional[StrictStr], None),
+    # Unsafe mode (unsafe_mode.py): off. Only config.local.yaml may turn it on, and
+    # only with the engagement_terms acknowledgement (target, operator, start, end).
+    "unsafe_mode.enabled": (StrictBool, False),
 }
 
 # Sections whose keys are the operator's names: section path -> value type.
@@ -398,6 +427,15 @@ class LoadedConfig:
     local_path: Path | None = field(default=None, compare=False)
 
 
+def _refuse_committed_unsafe(committed: dict, config_path: Path) -> None:
+    """ConfigError when the committed config.yaml (before any overlay) enables
+    unsafe mode: only config.local.yaml may."""
+    from harness import unsafe_mode
+    problems = unsafe_mode.committed_config_problems(committed)
+    if problems:
+        raise ConfigError(problems, source=f"config file {config_path.name}")
+
+
 def load_config(config_path: Path | None = None,
                 local_path: Path | None = None) -> LoadedConfig:
     """config.yaml with config.local.yaml (when present) merged over it, parsed
@@ -406,6 +444,7 @@ def load_config(config_path: Path | None = None,
     config_path = Path(config_path or CONFIG_PATH)
     local_path = Path(local_path or LOCAL_CONFIG_PATH)
     cfg = _read_yaml(config_path, f"config file {config_path.name}")
+    _refuse_committed_unsafe(cfg, config_path)
     explicit: set[str] = set()
     used_local = None
     if local_path.exists():
@@ -536,6 +575,31 @@ def _section_types_only(name: str, value: Any) -> Section:
     return getattr(typed, name)
 
 
+def _validator_section(validators: Any, name: str) -> Section:
+    """The `validators.<name>` section of the typed validators section: a section
+    config.yaml ships (typed by its own class), one the operator added (enabled and
+    timeout typed, its other keys open), or an empty section when neither sets it.
+    The one way to reach a validator section by name: attribute reads on
+    `settings.validators` see only what config.yaml ships, so a misspelt flag is a
+    mypy error rather than an operator section."""
+    if name in type(validators).model_fields:
+        value = getattr(validators, name)
+        if not isinstance(value, BaseModel):
+            raise ValueError(f"validators.{name} is a flag, not a validator section")
+        return value
+    extra = (validators.model_extra or {}).get(name)
+    return extra if extra is not None else _ValidatorSection()
+
+
+def _validator_sections(validators: Any) -> dict[str, Section]:
+    """Every validator section the typed validators section holds, by name: the
+    ones config.yaml ships, then the ones the operator added."""
+    out = {name: getattr(validators, name) for name in type(validators).model_fields
+           if isinstance(getattr(validators, name), BaseModel)}
+    out.update(validators.model_extra or {})
+    return out
+
+
 # The section helpers' public names. At run time they are the functions above; for
 # mypy they are the overloads harness/config_settings.pyi generates, one per
 # section name (`section_of(config, "transport")` -> TransportSettings), so a read
@@ -545,11 +609,15 @@ if TYPE_CHECKING:
     from harness.config_settings import section_of as section_of
     from harness.config_settings import section_types_only as section_types_only
     from harness.config_settings import typed_section as typed_section
+    from harness.config_settings import validator_section as validator_section
+    from harness.config_settings import validator_sections as validator_sections
 else:
     typed_section = _typed_section
     section_from = _section_from
     section_of = _section_of
     section_types_only = _section_types_only
+    validator_section = _validator_section
+    validator_sections = _validator_sections
 
 
 def attach_settings(host: Any, config: dict | None = None) -> Any:
@@ -588,6 +656,7 @@ def build_config(cfg: LoadedConfig | dict | None = None, *,
     if cfg is not None and not isinstance(cfg, dict):
         raise ConfigError([f"the config must be a mapping, got {type(cfg).__name__}"])
     merged = shipped_config(config_path)
+    _refuse_committed_unsafe(merged, Path(config_path or CONFIG_PATH))
     if cfg:
         deep_merge(merged, copy.deepcopy(cfg))
     deprecated = deprecation_warnings(merged)

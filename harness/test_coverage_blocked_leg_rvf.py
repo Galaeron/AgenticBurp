@@ -1,4 +1,4 @@
-"""Code review 02, batch RV-F (I10), finding R11: a leg that was blocked, skipped or
+"""A leg that was blocked, skipped or
 gave no verdict is untested coverage; only an executed negative satisfies it.
 
 Drives the production coverage driver (``build_coverage_driven``, and
@@ -22,7 +22,7 @@ from harness.orchestrator import Orchestrator
 from harness.test_default_history_caller import _config, _exchange
 from harness.testing_fixtures.fake_run import PERMISSIVE_GATE, enclosed_case, run_for
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['shop.invalid'])
 
 ORIGIN = "http://shop.invalid"
@@ -39,9 +39,9 @@ def _brief(report):
                                        "skipped", "confirmed", "error", "legs_driven")}
 
 
-# ------------------------------------------------------------------ R11
+# ----------------------------------------------------------------
 class CoverageBlockedLegTests(_RunCase, unittest.TestCase):
-    """R11: only an executed negative satisfies tested coverage."""
+    """Only an executed negative satisfies tested coverage."""
 
     def _state(self):
         return SimpleNamespace(endpoints={"POST /search": SimpleNamespace(
@@ -152,7 +152,7 @@ class CoverageBlockedLegTests(_RunCase, unittest.TestCase):
 
 
 class CoverageBlockedEngagementTests(_RunCase, unittest.TestCase):
-    """R11 through the production caller: investigate_engagement drives the legs."""
+    """The executed-negative rule through the production caller: investigate_engagement drives the legs."""
 
     @classmethod
     def setUpClass(cls):
@@ -198,7 +198,7 @@ class CoverageBlockedEngagementTests(_RunCase, unittest.TestCase):
 
 
 class CoverageSharedAuthLegEngagementTests(_RunCase, unittest.TestCase):
-    """WG-2 (3) through the production caller: investigate_engagement's real
+    """The shared auth row through the production caller: investigate_engagement's real
     ``_run_leg_core`` hands a shared ``auth`` row its ``leg_class``, so a driven
     IDNT-04 / ATHN-11 cell on a login endpoint reaches auth_sequence's real
     sub-check dispatch instead of the "no auth_sequence check applies" skip.

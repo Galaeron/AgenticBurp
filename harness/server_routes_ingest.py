@@ -21,7 +21,7 @@ from pydantic import BaseModel as _BaseModel
 
 from harness.api_models import (EstimateResponse, ObservationVerdict, PlaneDispatch, StoredTestPlan,
                                  ToolRecommendations, ValidationResultAck, documented)
-from harness import active_verification, security, store
+from harness import active_verification, security, server_admission, store
 from harness.models import (AnalysisRequest, AnalysisResponse, EstimateRequest, HttpExchange, PlanDispatchRequest, PlaneValidationSubmission, PrioritizeRequest, PrioritizeResponse, PrioritizeResultItem)
 from harness.ollama_client import OllamaCloudModelRefusedError
 from harness.plane_observations import PlaneObservationSubmission
@@ -216,6 +216,7 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
     @router.post("/analyze", response_model=AnalysisResponse)
     async def analyze(req: AnalysisRequest, authorization: str | None = Header(default=None)):
         srv._require_auth(authorization)
+        unsafe_ack = server_admission.admit_unsafe_mode(srv.settings, req.unsafe_mode)
         attribution = req.observation_attribution.model_dump() if req.observation_attribution else None
         try:
             attribution = store.clean_observation_attribution(attribution) if attribution else None
@@ -227,6 +228,7 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
             partition: dict[str, Any] = {"engagement_id": req.engagement_id or ""}
             if attribution:
                 partition["observation_attribution"] = attribution
+            server_admission.record_unsafe_run(srv, unsafe_ack, target=req.exchange.url, kind="analyze")
             return await srv.orchestrator.analyze(req.exchange, req.force_agents, req.attempt_rediscovery,
                                               **partition)
         except OllamaCloudModelRefusedError as e:
