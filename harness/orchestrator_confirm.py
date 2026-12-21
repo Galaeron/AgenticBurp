@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import functools
+from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
 from harness import confirmation_gate, evidence, scope_discovery, store
@@ -37,6 +38,9 @@ from harness.validators.base import (
     proof_limitation_of,
     proves_finding_class,
 )
+
+if TYPE_CHECKING:
+    from harness.config_model import Settings
 
 
 def _fallback_result_binds(result, routed) -> bool:
@@ -69,7 +73,24 @@ def _require_standalone_probe_scope(url: str, allowed_hosts) -> None:
 
 
 class ConfirmMixin:
-    async def get_run_derived_live_markers(self):
+    # Set by Orchestrator.__init__ or another mixin; declared so mypy checks
+    # their reads here (a misspelt settings key is an error).
+    settings: Settings
+    config: dict
+    allowed_hosts: list[str]
+    validator_registry: Any
+    agent_manager: Any
+    effort_budget: Any
+    iterative_agent_enabled: Any
+    iterative_agent_max_steps: Any
+    max_body_chars: Any
+    ollama: Any
+    retry_budget_policy: Any
+    _experiment_catalog: Any
+    _has_actionable_finding: Any
+    reasoning_model: Any
+
+    async def get_run_derived_live_markers(self) -> frozenset[str] | None:
         """The run-derived confirmation-trust-tier override.
 
         Off unless `leg_self_test.enabled` is set in config -- the static
@@ -162,13 +183,16 @@ class ConfirmMixin:
         every standalone probe shared. The validators policy with the LIVE
         active_enabled, scoped to this orchestrator's hosts (as RunContext.create
         folds them)."""
-        from harness import scope_lock
         from harness.safety_gate import SafetyGate, SafetyGateConfig
         from harness.target_request_policy import TargetRequestPolicy
-        cfg = per_run_gate_config(self.config, getattr(self, "validator_registry", None))
-        cfg["allowed_hosts"] = list(scope_lock.configured_entries(self.allowed_hosts))
-        cfg["target_policy"] = TargetRequestPolicy.from_config(self.config or {})
-        return SafetyGate(SafetyGateConfig.from_dict(cfg))
+        validators = self.settings.validators
+        registry = getattr(self, "validator_registry", None)
+        if registry is not None:
+            validators = validators.model_copy(update={
+                "active_enabled": getattr(registry, "active_enabled", validators.active_enabled)})
+        return SafetyGate(SafetyGateConfig.from_settings(
+            validators, allowed_hosts=self.allowed_hosts,
+            target_policy=TargetRequestPolicy.from_config(self.settings)))
 
     async def run_active_probe(
         self,
