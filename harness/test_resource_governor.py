@@ -12,14 +12,14 @@ def _cand(id, vc, sev, conf=0.5, url="https://t.test/x", priority=None):
 
 class PolicyTests(unittest.TestCase):
     def test_from_dict_defaults_and_cap(self):
-        p = rg.VulnBudgetPolicy.from_dict({"max_retries": 5, "max_tokens_per_vuln": 10000})
+        p = rg.VulnBudgetPolicy.from_config({"max_retries": 5, "max_tokens_per_vuln": 10000})
         self.assertEqual(p.max_retries, 5)
         self.assertEqual(p.max_passes, 6)
         self.assertEqual(p.max_tokens_per_vuln, 10000)
 
     def test_from_dict_zero_cap_is_none(self):
         # 0 / falsy means "no per-vuln cap", not "cap of zero".
-        p = rg.VulnBudgetPolicy.from_dict({"max_tokens_per_vuln": 0})
+        p = rg.VulnBudgetPolicy.from_config({"max_tokens_per_vuln": 0})
         self.assertIsNone(p.max_tokens_per_vuln)
 
     def test_merged_with_overrides_only_provided(self):

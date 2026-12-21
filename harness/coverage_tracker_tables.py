@@ -176,10 +176,22 @@ def _attempt_facts(result, status):
 
 
 def resume_context_key(config):
+    """The source and configuration a resumed run must match. `config` is a
+    LoadedConfig, typed settings or a config dict; a dict is merged over
+    config.yaml's values and parsed strictly (a misspelt or wrong-typed key raises
+    ConfigError), so a partial dict and the full config it stands for give the
+    same key."""
     from pathlib import Path
+    from harness import config_model
     from harness.run_manifest import config_fingerprint, source_fingerprint
+    if isinstance(config, config_model.LoadedConfig):
+        values = config.data
+    elif config is None or isinstance(config, dict):
+        values = config_model.build_config(config).data
+    else:
+        values = config_model.settings_from(config).model_dump(exclude_unset=True)
     source = source_fingerprint(Path(__file__).resolve().parents[1])
-    return hashlib.sha256((source['sha256'] + config_fingerprint(config)).encode()).hexdigest()
+    return hashlib.sha256((source['sha256'] + config_fingerprint(values)).encode()).hexdigest()
 
 # A driven leg's result status -> its matrix cell status. Only an EXECUTED
 # negative ("not_confirmed", or a validator's "safe") becomes NOT_DETECTED, i.e. tested

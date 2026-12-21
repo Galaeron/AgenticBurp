@@ -380,8 +380,8 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         # how much one vulnerability may consume (retries/agents/tokens); a
         # /retry-agents request can tighten or loosen it per call.
         from harness import resource_governor
-        self.retry_budget_policy = resource_governor.VulnBudgetPolicy.from_dict(
-            config.get("retry_budget", {}))
+        self.retry_budget_policy = resource_governor.VulnBudgetPolicy.from_config(
+            self.settings.retry_budget)
 
         # Engagement closed-loop auto-escalation (engagement.py, slice 2). When a
         # finding yields a replayable credential, re-crawl the origin as that new
@@ -464,8 +464,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         if engagement_owners is None and origin in cached:
             ledger = cached[origin]
         else:
-            authz = self.config.get("authz", {}) or {}
-            configured = isinstance(authz, dict) and "owners" in authz
+            configured = self.settings.authz.owners is not None
             if not configured and not engagement_owners and self_observed is None \
                     and not getattr(self, "_managed_ownership", False):
                 return self.validator_registry.ownership  # preserve explicitly injected ledgers
@@ -473,7 +472,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
                 urlsplit(url).hostname or "", lease=identity_headers.lease_of(run_context))
             if run_context is not None:
                 identities += [{"name": session.principal_id} for session in run_context.sessions.identities()]
-            ledger = load_ownership(self.config, url, identities, engagement_owners=engagement_owners)
+            ledger = load_ownership(self.settings, url, identities, engagement_owners=engagement_owners)
             if run_context is not None:
                 cached[origin] = ledger
                 run_context._declared_ownership = cached
@@ -489,8 +488,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
     async def _validate_findings(self, exchange, reports, *, run_context=None, only_validators=None,
                                  attribution=None):
         from copy import copy
-        authz = (getattr(self, "config", {}) or {}).get("authz", {}) or {}
-        declared = isinstance(authz, dict) and "owners" in authz
+        declared = self.settings.authz.owners is not None
         if not declared and not getattr(run_context, "_declared_ownership", None) \
                 and getattr(run_context, "self_ownership", None) is None:
             # Keep the original registry protocol for callers without declarations,

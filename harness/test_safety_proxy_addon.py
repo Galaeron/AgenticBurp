@@ -255,6 +255,40 @@ class CombinedCeilingEnforcedThroughAddonTests(unittest.TestCase):
             self.assertIsNone(flow.response)
 
 
+class PolicyFileIsParsedStrictlyTests(unittest.TestCase):
+    """_load_gate reads the policy file's values over config.yaml's schema: a
+    misspelt or wrong-typed validators key stops the proxy (the dict read used
+    its own default for it)."""
+
+    def _write(self, text):
+        import tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        path = Path(tmp.name) / "policy.yaml"
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def test_shipped_config_gives_the_safe_default_policy(self):
+        gate = SafetyProxyAddon()._gate
+        self.assertFalse(gate.config.active_enabled)
+        self.assertFalse(gate.config.allow_mutating_replay)
+
+    def test_file_values_reach_the_gate(self):
+        path = self._write("validators:\n  active_enabled: true\n  max_burst_size: 2\n")
+        gate = SafetyProxyAddon(config_path=path)._gate
+        self.assertTrue(gate.config.active_enabled)
+        self.assertEqual(gate.config.max_burst_size, 2)
+
+    def test_misspelt_or_wrong_typed_key_refuses_to_start(self):
+        from harness.config_model import ConfigError
+        self.assertTrue(bool("false"))  # negative control: the naive read of a quoted flag
+        for text in ("validators:\n  active_enabeld: true\n",
+                     "validators:\n  active_enabled: \"false\"\n",
+                     "validators:\n  max_burst_size: \"2\"\n"):
+            with self.subTest(text=text), self.assertRaises(ConfigError):
+                SafetyProxyAddon(config_path=self._write(text))
+
+
 class StartupBypassOptionCheckTests(unittest.TestCase):
     """
     Confirms `running()` refuses to start if mitmproxy is configured

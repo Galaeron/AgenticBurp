@@ -260,9 +260,9 @@ class _CycleCase(_CallerBase, unittest.TestCase):
         engagement = orch.config.setdefault("engagement", {})
         engagement["experiments"] = {"enabled": enabled, "max_runs": max_runs, "planner": planner}
         engagement["access_expectations"] = expectations
-        refresh_settings(orch)  # the mixins read the typed settings
         if authz is not None:
             orch.config["authz"] = authz
+        refresh_settings(orch)  # the mixins and the ownership loader read the typed settings
         if inject is not None:
             orch.validator_registry.set_ownership(inject)
         else:

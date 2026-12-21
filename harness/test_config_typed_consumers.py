@@ -297,5 +297,140 @@ class RunAndReportConsumerTests(unittest.TestCase):
         self.assertEqual(app_map.report_section("h", config=build_config().typed), "")
 
 
+class OwnershipAndExperimentConsumerTests(unittest.TestCase):
+    """The authz ownership loader and the experiment cycle's reads of a run's
+    config parse the section strictly; each dict read used to default silently."""
+
+    def test_ownership_loader_fails_on_a_misspelt_or_wrong_typed_section(self):
+        from harness import ownership_declarations as od
+        identities = [{"name": "alice"}]
+        # Negative control: the dict read missed the typo (no owners declared).
+        self.assertEqual({"owner": {"app.test": []}}.get("owners", {}), {})
+        for authz in ({"owner": {"app.test": []}}, {"owners": ["app.test"]},
+                      {"owners": {"app.test": "alice"}}):
+            with self.subTest(authz=authz), self.assertRaises(ConfigError):
+                od.load_ownership({"authz": authz}, "https://app.test", identities)
+        entry = {"path": "/notes/{id}", "owner": "alice"}
+        for config in ({"authz": {"owners": {"app.test": [entry]}}},
+                       build_config({"authz": {"owners": {"app.test": [entry]}}}).typed):
+            with self.subTest(form=type(config).__name__):
+                ledger = od.load_ownership(config, "https://app.test", identities)
+                self.assertTrue(ledger._patterns)
+        # A run's snapshot carries derived keys: only its authz section is parsed.
+        self.assertIsNone(od.configured_owners({"transport_tls_provenance": {}}))
+
+    def test_experiment_reads_of_the_run_config_are_strict(self):
+        from types import SimpleNamespace
+        from harness import experiment
+        binding = {"mechanism": experiment.BROWSER_HASH, "hypothesis_id": "h1"}
+        no_hypotheses = SimpleNamespace(chaining_hypotheses=[])
+        plan = SimpleNamespace(hypothesis_id="h1", kind=experiment.BROWSER_HASH)
+        # A valid run snapshot (with a derived key) is read: the cycle reaches its
+        # own checks (a blocked plan, an unavailable private binding).
+        run = SimpleNamespace(config={"engagement": {"browser_bindings": [binding]},
+                                      "transport_tls_provenance": {}})
+        self.assertEqual(experiment.translate_browser("h1", no_hypotheses, run).status, "blocked")
+        with self.assertRaisesRegex(ValueError, "declared browser binding unavailable"):
+            experiment._browser_private_binding(
+                plan, SimpleNamespace(config={"engagement": {"browser_bindings": []}}))
+        for config in ({"engagement": {"browser_binding": [binding]}},
+                       {"engagement": {"browser_bindings": binding}}):
+            run = SimpleNamespace(config=config)
+            with self.subTest(config=config):
+                with self.assertRaises(ConfigError):
+                    experiment.translate_browser("h1", no_hypotheses, run)
+                with self.assertRaises(ConfigError):
+                    experiment._browser_private_binding(plan, run)
+        self.assertIsNone(config_model.section_of({"transport_tls_provenance": {}}, "authz").owners)
+        with self.assertRaises(ConfigError):
+            config_model.section_of({"authz": {"owner": {}}}, "authz")
+
+
+class RunBudgetAndResumeConsumerTests(unittest.TestCase):
+    """The retry budget, the cross-site PoC self-test gate, sqlmap's per-family
+    share and the resume context key read the typed config."""
+
+    def test_retry_budget_is_strict_and_matches_config_yaml(self):
+        from harness.resource_governor import VulnBudgetPolicy
+        self.assertEqual(VulnBudgetPolicy.from_config(None), VulnBudgetPolicy())
+        self.assertEqual(VulnBudgetPolicy.from_config(build_config().typed.retry_budget),
+                         VulnBudgetPolicy())
+        # Negative control: the dict read took the quoted number as a count.
+        self.assertEqual(int({"max_retries": "5"}.get("max_retries", 2)), 5)
+        for section in ({"max_retries": "5"}, {"max_retrys": 5}, {"stop_on_found": "no"}):
+            with self.subTest(section=section), self.assertRaises(ConfigError):
+                VulnBudgetPolicy.from_config(section)
+
+    def test_cross_site_poc_gate_reads_the_typed_config_and_fails_safe(self):
+        from unittest import mock
+        from harness import leg_self_test
+        on = build_config({"cross_site_poc": {"enabled": True}})
+        with mock.patch.object(config_model, "load_config", return_value=on):
+            self.assertTrue(leg_self_test._cross_site_poc_enabled())
+        with mock.patch.object(config_model, "load_config", return_value=build_config()):
+            self.assertFalse(leg_self_test._cross_site_poc_enabled())
+        bad = ConfigError(["cross_site_poc.enabled: wrong type"])
+        with mock.patch.object(config_model, "load_config", side_effect=bad):
+            self.assertFalse(leg_self_test._cross_site_poc_enabled())
+
+    def test_sqlmap_family_seconds_is_strict(self):
+        from types import SimpleNamespace
+        from harness import sqlmap_targeting as st
+
+        def run(validators):
+            return SimpleNamespace(config={"validators": validators})
+        self.assertEqual(st.configured_family_seconds(run({"sqlmap": {"endpoint_family_seconds": 60}})), 60.0)
+        self.assertEqual(st.configured_family_seconds(run({}), 30), 30.0)
+        self.assertEqual(st.configured_family_seconds(None), st.DEFAULT_ENDPOINT_FAMILY_SECONDS)
+        self.assertEqual(st.configured_family_seconds(SimpleNamespace(config=build_config().typed)),
+                         st.DEFAULT_ENDPOINT_FAMILY_SECONDS)
+        # Negative control: the dict read missed the typo and used the default.
+        self.assertIsNone({"endpoint_family_secs": 60}.get("endpoint_family_seconds"))
+        for validators in ({"sqlmap": {"endpoint_family_secs": 60}},
+                           {"sqlmap": {"endpoint_family_seconds": "60"}},
+                           {"max_burst_sise": 1}):
+            with self.subTest(validators=validators), self.assertRaises(ConfigError):
+                st.configured_family_seconds(run(validators))
+
+    def test_resume_context_key_is_one_key_per_config(self):
+        from harness.coverage_tracker import resume_context_key
+        loaded = build_config({"server": {"port": 8788}})
+        key = resume_context_key(loaded)
+        self.assertEqual(resume_context_key({"server": {"port": 8788}}), key)
+        self.assertEqual(resume_context_key(copy.deepcopy(loaded.data)), key)
+        self.assertEqual(resume_context_key(loaded.typed), key)
+        self.assertNotEqual(resume_context_key(None), key)
+        with self.assertRaises(ConfigError):
+            resume_context_key({"server": {"prot": 8788}})
+
+
+class RunSnapshotSectionConsumerTests(unittest.TestCase):
+    """Readers handed a run's config snapshot parse only their own section."""
+
+    def test_section_reads_are_strict_and_accept_a_run_snapshot(self):
+        from harness import scanner_overlap
+        from harness.session_freshness import FreshnessConfig
+        snapshot = {"transport_tls_provenance": {"source": "default"},
+                    "reporting": {"scanner_overlap_appendix": True},
+                    "transport": {"session_freshness": {"enabled": True, "window": 0}}}
+        self.assertTrue(scanner_overlap.enabled(snapshot))
+        fresh = FreshnessConfig.from_config(snapshot)
+        self.assertEqual((fresh.enabled, fresh.window, fresh.min_denials), (True, 1, 6))
+        self.assertFalse(scanner_overlap.enabled(build_config().typed))
+        self.assertFalse(FreshnessConfig.from_config(None).enabled)
+        # Negative control: the dict read took the quoted "false" as on.
+        self.assertTrue(bool({"scanner_overlap_appendix": "false"}.get("scanner_overlap_appendix")))
+        cases = [
+            lambda: scanner_overlap.enabled({"reporting": {"scanner_overlap_appendix": "false"}}),
+            lambda: scanner_overlap.enabled({"reporting": {"scanner_overlap_apendix": True}}),
+            lambda: FreshnessConfig.from_config({"transport": {"session_freshness": {"enabeld": True}}}),
+            lambda: FreshnessConfig.from_config({"transport": {"session_freshness": {"window": "20"}}}),
+            lambda: FreshnessConfig.from_config({"transport": {"session_freshness": True}}),
+        ]
+        for i, case in enumerate(cases):
+            with self.subTest(case=i), self.assertRaises(ConfigError):
+                case()
+
+
 if __name__ == "__main__":
     unittest.main()
