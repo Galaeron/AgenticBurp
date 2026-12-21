@@ -1,8 +1,7 @@
 """
 Race Condition Validator
 
-Active validator: fires many copies of the same request concurrently
-(genuinely overlapping, via asyncio.gather -- not sequential) and
+Active validator: fires many copies of the same request concurrently and
 checks how many of them came back looking like a "clean success"
 rather than a rejection. If a check-then-act operation is meant to
 succeed at most once (or some other bounded amount), seeing multiple
@@ -18,6 +17,11 @@ flagged as such in the result -- but a burst producing several
 identical-looking successes to an operation whose own response text
 implies it should be limited is strong circumstantial evidence
 regardless of the exact wording used.
+
+The burst: when the target speaks HTTP/2 (harness/wire_raw.py), all copies go
+on one connection and every copy's final frame leaves in a single write (the
+single-packet technique), so network jitter cannot spread them; otherwise the
+copies are fully prepared and released together on an asyncio gather.
 
 Repeated success alone is still only a LEAD, never a confirmation: plenty of
 mutating operations are legitimately repeatable. Confirming needs a state
@@ -555,8 +559,11 @@ class RaceConditionValidator(Validator):
                                            headers=result.headers)
                 return send
 
-            sends = [prepare_one() for _ in range(burst_copies)]
-            raw_responses, dispatch = await self._fire_together(sends, on_error=send_failed)
+            fired = await self._fire_h2(exchange, headers, burst_copies, failures, label)
+            if fired is None:
+                sends = [prepare_one() for _ in range(burst_copies)]
+                fired = await self._fire_together(sends, on_error=send_failed)
+            raw_responses, dispatch = fired
             responses = [r for r in raw_responses if r is not None]
             dispatch_note = self._dispatch_note(dispatch)
 
@@ -863,8 +870,46 @@ class RaceConditionValidator(Validator):
         }
         return results, dispatch
 
+    async def _fire_h2(self, exchange: HttpExchange, headers: dict, copies: int,
+                       failures: SendFailures, label: str):
+        """The burst as one HTTP/2 single-packet send (harness/wire_raw.py): every
+        copy's final frame leaves in one write, so the server starts them
+        together. (responses, dispatch), or None when the target does not speak
+        h2 or nothing was sent (the caller fires its asyncio burst instead)."""
+        from types import SimpleNamespace
+        from harness import wire_raw
+        from .transport import bind_session
+        if not wire_raw.h2_candidate(self.run_context, exchange.url):
+            return None
+        session_ref, request_headers = bind_session(self.run_context, headers)
+        body = (exchange.request_body or "").encode()
+        request = wire_raw.WireRequest(exchange.method, exchange.url,
+                                       tuple(request_headers.items()), body)
+        result = await wire_raw.send_h2_single_packet(
+            self.run_context, [request] * copies, capability=self.get_name(),
+            session_ref=session_ref, timeout=self.timeout)
+        if not result.executed:
+            log.debug("h2 single-packet burst not used: %s", result.error or result.mode)
+            return None
+        responses: list[SimpleNamespace | None] = []
+        for outcome in result.outcomes:
+            failures.attempted += 1
+            if not outcome.ok:
+                failures.outcome(label, outcome)
+                responses.append(None)
+            else:
+                responses.append(SimpleNamespace(status_code=outcome.status, text=outcome.body,
+                                                 headers=outcome.headers))
+        return responses, result.dispatch
+
     @staticmethod
     def _dispatch_note(dispatch: dict) -> str:
+        if dispatch.get("mode") == "h2_single_packet":
+            done = [v for v in dispatch.get("complete_ms", []) if v is not None]
+            return (f"dispatch: HTTP/2 single packet -- {dispatch['sent']}/{dispatch['copies']} "
+                    f"requests on one connection, every final frame in one "
+                    f"{dispatch.get('final_write_bytes')}-byte write; last response at "
+                    f"{max(done) if done else None} ms after that write")
         spread = dispatch.get("spread_ms")
         if spread is None:
             return f"dispatch: 0/{dispatch.get('copies', 0)} copies sent"
