@@ -1,5 +1,5 @@
 """
-Readable authorization-workflow fixture (Astra T04). INTENTIONALLY readable -- this
+Readable authorization-workflow fixture. INTENTIONALLY readable -- this
 is an owned test target, NOT a blind/protected one, so a smoke test can prove the
 authorization confirmation slice over real HTTP.
 

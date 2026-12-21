@@ -132,7 +132,7 @@ def renders_script(exchange) -> bool | None:
 
 
 # stored_routes: (database path, host) -> (read at, ClientRouteMap or None), for
-# this many seconds, so a batch of standalone validations reads the snapshot once.
+# this many seconds, so a run of standalone validations reads the snapshot once.
 _STORED_TTL_S = 30.0
 _STORED: dict[tuple[str, str], tuple[float, object]] = {}
 
@@ -171,7 +171,7 @@ def _run_routes(run_context):
 
 async def resolve_routes(exchange, run_context):
     """The route map mapped_routes uses, for an async caller: the run's own map, or
-    the host's stored snapshot read OFF the event loop (item 17: a store read on a
+    the host's stored snapshot read OFF the event loop (a store read on a
     loop thread blocks every coroutine of the run for the SQLite call)."""
     routes = _run_routes(run_context)
     if routes is None:

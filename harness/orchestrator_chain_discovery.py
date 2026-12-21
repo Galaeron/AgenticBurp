@@ -1,7 +1,6 @@
 """orchestrator_chain_discovery.py -- Stage 1 of investigate_engagement: setup and discovery.
 
-ARC-9 split of the old 2,600-line `investigate_engagement`: the body moved verbatim, cut at
-top-level statements. The stage takes the outputs it reads as typed parameters and returns its own output
+One stage of `investigate_engagement`, cut at top-level statements. The stage takes the outputs it reads as typed parameters and returns its own output
 (orchestrator_chain_stages.py)."""
 from __future__ import annotations
 
@@ -237,7 +236,7 @@ class ChainDiscoveryMixin:
                 pass
 
         # Emit findings for sensitive files discovered during active probing
-        # (/.env, /backup/, etc.). WL-05 (E39): a status code alone is only an
+        # (/.env, /backup/, etc.). A status code alone is only an
         # existence signal. A finding is confirmed only when discovery's record
         # says the 2xx body carried the artifact's content signature; a redirect,
         # an empty or HTML body or an unrecognised type stays an existence-only

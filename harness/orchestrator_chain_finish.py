@@ -1,7 +1,6 @@
 """orchestrator_chain_finish.py -- Stage 6 of investigate_engagement: the follow-up passes and result assembly.
 
-ARC-9 split of the old 2,600-line `investigate_engagement`: the body moved verbatim, cut at
-top-level statements. The stage takes the outputs it reads as typed parameters and returns its own output
+One stage of `investigate_engagement`, cut at top-level statements. The stage takes the outputs it reads as typed parameters and returns its own output
 (orchestrator_chain_stages.py). Its passes (the server-error follow-up, the
 retry rounds and final pass on the run queue, the coverage refresh, the final experiment
 pass) and the result assembly are helpers below; the stage runs them in order."""
@@ -123,7 +122,7 @@ class _ServerErrorPass:
 
 
 class _FinalPassSteps:
-    """R11-4 engagement.final_pass: the steps of the run queue's final_pass phase --
+    """engagement.final_pass: the steps of the run queue's final_pass phase --
     the worklist nodes a budget skipped, the drive legs never attempted, and the
     replays the per-endpoint share held ("held_replay" queue items)."""
 
@@ -276,7 +275,7 @@ class ChainFinishMixin:
                  len(disc._retry_report.get("rounds") or []), disc._retry_report.get("stopped_by"))
 
     async def _finish_final_pass(self, steps: _FinalPassSteps, disc) -> dict:
-        """R11-4 engagement.final_pass: the run queue's final_pass phase. With time left
+        """engagement.final_pass: the run queue's final_pass phase. With time left
         before the deadline (less its reserve for finalise), the work the phase budgets
         left is queued items, run in priority order (harness/run_queue.py, FinalPass).
         Every leg goes through the same dispatch, gates and caps as before; the pass

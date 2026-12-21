@@ -6,9 +6,8 @@ reflected in a response and reasons that it *would* execute. This validator is
 the one that actually checks, by loading candidate URLs in a real headless
 browser and watching for the injected script to run. The payload alerts and
 logs a*b for two random operands; only a console message, or an alert/confirm/
-prompt dialog, exactly equal to the product confirms (RV-L L7; the dialog is
-An owner decision of 2026-10-21, so a sink that lets only alert() run
-is not missed). The product appears nowhere in the payload, so a page that
+prompt dialog, exactly equal to the product confirms (a dialog counts too, so
+a sink that lets only alert() run is not missed). The product appears nowhere in the payload, so a page that
 echoes or logs the payload text, shows it in a dialog, or quotes it in an error
 cannot produce it -- only evaluating the script can. Any other dialog, or a page
 error, is a candidate to check by hand, never a negative. Reflection in the HTML

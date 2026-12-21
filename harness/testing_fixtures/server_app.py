@@ -1,5 +1,5 @@
-"""A server app for one test (refactor item 9; replaces the harness.server module
-facade, which resolved names against one process-wide default app).
+"""A server app for one test: each test builds its own app, never a
+process-wide default one.
 
     app = make_app()                      # harness.server.create_app(), token not published
     srv = server_of(app)                  # its HarnessServer: srv.orchestrator, srv._job_store() ...

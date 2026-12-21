@@ -1,8 +1,8 @@
 """Deadline-based waits for tests.
 
 A fixed-step poll (`for _ in range(50): ...; sleep(0.01)`) gives up after a number
-of tries, so a loaded test process (a job finishing through off-loop store reads,
-item 17) fails it while an idle one passes. These wait against a wall-clock
+of tries, so a loaded test process (a job finishing through off-loop store reads)
+fails it while an idle one passes. These wait against a wall-clock
 deadline instead, checking often, and return the predicate's last value: the
 caller asserts on it, so a timeout fails with the caller's own message.
 """

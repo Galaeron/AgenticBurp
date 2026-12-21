@@ -1,8 +1,7 @@
-"""AR-1 (LOOP half): opt-in agent-family routing -- the P2-2 collapse
-candidate (ablation variant G).
+"""Agent-family routing: the per-agent fan-out collapsed into families
+(ablation variant G).
 
-THE DEFAULT since refactor batch I2 (owner-approved 2026-12-14):
-`coordinator.routing_mode: "families"` in harness/config.yaml. The item-13
+THE DEFAULT: `coordinator.routing_mode: "families"` in harness/config.yaml. The
 ablation measured variant G at the per-agent mode's TP (8.8), FP 18.0 vs 19.6,
 -23% tokens (one app, one local model). `routing_mode: "agents"`, the full
 per-agent fan-out, stays available as the revert state and ablation baseline.

@@ -330,7 +330,7 @@ class CspValidator(Validator):
 
     def judge_headers(self, finding_class: str, exchange: HttpExchange, fetched: FetchedHeaders,
                       source: str) -> ValidationResult:
-        """The verdict on response headers another plane observed (item 12: the
+        """The verdict on response headers another plane observed (the
         Burp plane posts them, this judges). Sends nothing. A class that names
         no CSP or framing claim is judged as a framing claim: the plane runs
         this procedure only for csp_clickjacking_validation."""

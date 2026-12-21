@@ -26,7 +26,7 @@ class ValidationResult:
     evidence: str = ""
     raw_output: str = ""
     command: list[str] = field(default_factory=list)
-    # EFF-1 (harness/control_outcome.py): what the leg's control said about a
+    # harness/control_outcome.py: what the leg's control said about a
     # not_confirmed. ONLY "control_held" (the attack reached the case and the
     # defence was observed working against a reference the leg also observed)
     # is a controlled negative the confirmation gate may count as a refutation.
@@ -411,7 +411,7 @@ def proves_finding_class(validator, result, finding, exchange=None) -> bool:
 
 def binds_routed_class(validator, result, finding, exchange=None, *,
                        routed_class: str = "", catalog_bound: bool = False) -> bool:
-    """The R11-1 class gate for the dispatchers that pick a leg by check or
+    """The proof-class gate for the dispatchers that pick a leg by check or
     by label substring rather than by applies(): the engagement graph's _confirm,
     its shape-precondition legs and its coverage drive (all through
     orchestrator_chain._ConfirmationCache). A confirmed result counts for `finding`

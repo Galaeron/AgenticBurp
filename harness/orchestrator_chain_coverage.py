@@ -1,7 +1,6 @@
 """orchestrator_chain_coverage.py -- Stage 5 of investigate_engagement: the coverage drive.
 
-ARC-9 split of the old 2,600-line `investigate_engagement`: the body moved verbatim, cut at
-top-level statements. The stage takes the outputs it reads as typed parameters and returns its own output
+One stage of `investigate_engagement`, cut at top-level statements. The stage takes the outputs it reads as typed parameters and returns its own output
 (orchestrator_chain_stages.py)."""
 from __future__ import annotations
 
@@ -30,7 +29,7 @@ class ChainCoverageMixin:
         # Coverage matrix (I1/I2/I5): reconcile the finished engagement into the
         # auditable identity x endpoint x check matrix -- every applicable check is
         # confirmed / detected (from real findings), not_detected (only from a REAL
-        # driven leg execution, R01), or skipped WITH A REASON, so "what was NOT
+        # driven leg execution), or skipped WITH A REASON, so "what was NOT
         # tested and why" is answerable. `investigated_keys` only phrases the skip
         # reason for legs that were never recorded as executed; it never infers a
         # not_detected. The coverage-driver path records live leg outcomes cell-by-cell.
@@ -40,7 +39,7 @@ class ChainCoverageMixin:
             if wl._overlap is not None:   # the reserve is the drive's: the review stops here
                 await wl._overlap.drain("coverage request reserve")
             disc._queue.release_requests("coverage")
-        # R11-4 engagement.coverage_drive_rollover (off by default): the drive also gets
+        # engagement.coverage_drive_rollover (off by default): the drive also gets
         # the time the last sliced phase left unused (RunQueue.rollover); the drive's end
         # is the queue's stop time for the coverage phase, clamped to the investigation
         # deadline when it took a rollover. r11's chain rounds used 0.4 s of a 3 h slice
@@ -253,7 +252,7 @@ class ChainCoverageMixin:
                     # Bind a case-bound structured proof to this driven leg
                     # (concrete parameter case when the driver fanned out to one),
                     # so a coverage-driven confirmation carries a stable case id to
-                    # the T01 proof store -- not just a matrix cell.
+                    # the proof store -- not just a matrix cell.
                     proof_id, case_id = await self._coverage_proof(
                         identity=identity, check=check, exchange=ex, result=res,
                         case_key=case_key, run_context=args.run_context, case=leg_case)
@@ -296,7 +295,7 @@ class ChainCoverageMixin:
                 # observed as that identity count here. An identity with none is
                 # either credited to a peer (caller-independent check) or, for an
                 # identity-bound check, replays another identity's capture with its
-                # own credentials (R11-10 substitution, _substituted_variants below).
+                # own credentials (substitution, _substituted_variants below).
                 from harness.engagement import (capture_identity_key, identity_variants,
                                                 replayable_variants, substituted_variant)
                 _identity_role = {_pid(r): r.role for r in args.roles}
@@ -341,7 +340,7 @@ class ChainCoverageMixin:
                             "covered_by": peer, "finding_class": None,
                             "reason": f"{peer} holds the capture and runs this caller-independent check"}
 
-                # R11-10 (owner decision 2026-11-19): an identity-bound check whose
+                # An identity-bound check whose
                 # identity holds no capture of the endpoint replays ANOTHER
                 # identity's capture with only this identity's credentials (none for
                 # anonymous): a capture carries no headers, and _seed_exchange

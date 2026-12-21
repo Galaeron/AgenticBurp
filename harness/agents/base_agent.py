@@ -132,7 +132,7 @@ class BaseAgent(ABC):
     input_body_chars: int | None = None
 
     # Context-window budget (harness/prompt_budget.py), set by AgentManager to a
-    # DiscoveredBudget (TOK-4: the window the model's server reports, capped by
+    # DiscoveredBudget (the window the model's server reports, capped by
     # `ollama.num_ctx` / `prompt_budget.model_context_tokens`, else
     # `prompt_budget.unknown_context_tokens`). An oversized prompt is fitted,
     # with every cut marked in it and recorded in AgentReport.prompt_fit. None

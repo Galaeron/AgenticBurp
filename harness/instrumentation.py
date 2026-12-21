@@ -53,8 +53,8 @@ class PhaseRecorder:
     elapsed_s, budget_s, unused_s, requests_used_delta, model_calls_delta}; a delta
     is None when its counter is unavailable. `budget_s` is the wall time the phase
     was allowed (`set_budget`, or `begin(name, budget_s=...)`), None when nothing
-    bounded it; `unused_s` is what it left of that budget (R11-4: r11's records
-    had no budget, so time a phase left could not be read from the manifest).
+    bounded it; `unused_s` is what it left of that budget, so the time a phase
+    left can be read from the manifest.
     Each finished phase is announced on the activity feed ("phase X finished in Ns")."""
 
     def __init__(self, *, requests=None, model_calls=None, announce=True, clock=time.monotonic,

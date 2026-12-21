@@ -1,5 +1,5 @@
 """
-Multi-step business flows (HU-4 scope): checkout/payment tamper at the
+Multi-step business flows: checkout/payment tamper at the
 settlement step, coupon/voucher misuse, and disabling 2FA without the step-up
 secret.
 

@@ -13,8 +13,8 @@ enough: the wrong config stays.
 fresh_ollama_breaker(testcase) takes the "ollama" entry out of the registry for
 the test, so the test's first OllamaClient creates it with the product config
 and a CLOSED state, and puts the previous entry back when the test ends.
-Since G part 7 the Ollama breaker's default config itself excludes
-BREAKER_EXCLUDED_ERRORS, so a bare first caller no longer gets the wrong config;
+The Ollama breaker's default config itself excludes
+BREAKER_EXCLUDED_ERRORS, so a bare first caller gets the right config;
 this still isolates the breaker's state between tests."""
 import unittest
 

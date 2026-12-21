@@ -23,7 +23,7 @@ oracle, dispatched by the finding's class:
                              pre-logout cookie still reaches the page -- the
                              server never invalidated it. The operator's
                              captured session is never sent to the logout.
-  - session_expiry         -- token expiry (WSTG-SESS-07, R11-8 b): the session
+  - session_expiry         -- token expiry (WSTG-SESS-07): the session
                              bearer JWT (the captured login's token, the
                              request's or a run identity's credential) has no
                              exp claim, so it never expires. Decode only: it
@@ -106,14 +106,14 @@ def _credential_check_readiness(q):
                            "weak-password procedure requires registration")
         q.finding_class, q.mechanism = "weak_password_policy", "auth.weak_password_policy"
     elif q.check_id == "WSTG-ATHN-11":
-        # WG-2 row: the MFA leg replays a step-1 login, never a registration.
+        # The MFA leg replays a step-1 login, never a registration.
         if (any(word in path for word in _REGISTRATION_WORDS)
                 or not any(word in path for word in _LOGIN_WORDS + ("auth",))):
             return Refusal("unsupported", "unsupported_boundary",
                            "MFA procedure requires an observed login")
         q.mechanism = "auth.mfa_bypass"
     elif q.check_id == "WSTG-IDNT-04":
-        # WG-2 row: the enumeration leg swaps the captured username (the
+        # The enumeration leg swaps the captured username (the
         # password is optional), so a capture without one must not spend budget.
         q.mechanism = "auth.username_enumeration"
         if not user or not str(fields.get(user) or "").strip():
@@ -881,7 +881,7 @@ class AuthSequenceValidator(Validator):
                 if anon_got is not None:
                     if _substantive(anon_got.status_code, anon_got.text or ""):
                         continue
-                    # RV-R R1 (owner decision 2026-10-21): only a healthy denial
+                    # Only a healthy denial
                     # counts, the rule session fixation uses (E3). A redirect to the
                     # second-factor step is not "log in first", even under a
                     # login-looking path, and any other answer (a 5xx, a 404, a 429,

@@ -118,7 +118,7 @@ def select_targets(finding, candidates: list[tuple[str, str]], limit: int,
 def tested_inputs(finding, targets) -> tuple[tuple[str, str], ...]:
     """What a leg reports in ValidationResult.tested_parameters: under a
     per-parameter dispatch, the one input it was bound to once that input is its
-    only target; otherwise nothing, so the case driver keeps the R01 rule."""
+    only target; otherwise nothing, so the case driver keeps the request-level rule."""
     if getattr(finding, "parameter_only", False) and len(targets) == 1:
         return (((finding.parameter_location or "").strip().lower(),
                  (finding.parameter_name or "").strip()),)
@@ -150,7 +150,7 @@ PER_PARAMETER_LOCATIONS = {
 # request's last path segment. Such a leg's endpoint check fans out over the
 # parameter inputs it can test alone; once each was tested alone, its
 # request-level attempt still runs, bound to that location only, so it never
-# repeats the parameters' probes (and each input keeps its own R16 account).
+# repeats the parameters' probes (and each input keeps its own mutating-send allowance).
 # dom_xss's request-level attempt places its payload in the raw URL fragment
 # (location.hash), which no parameter case names, and loads the routes of the
 # views a crawl saw issuing the request.

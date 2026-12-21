@@ -341,8 +341,7 @@ def runs_as_script(attributes: dict[str, str]) -> bool:
 def _inside_single_quoted_string_of_attribute_script(s: _HtmlState, body: str, at: int, length: int) -> bool:
     """True if a payload `length` characters long, reflected raw at `at`, sits inside a
     single-quoted string of the script an attribute value holds: an event-handler
-    value, or a javascript: URL in an attribute the browser navigates to (code review
-    02 RV-J residual N4). The value as the browser hands it to the script engine must
+    value, or a javascript: URL in an attribute the browser navigates to. The value as the browser hands it to the script engine must
     leave a single-quoted string open at the payload, and the whole payload must lie
     inside that same value."""
     if s.mode != _TAG or s.closing_tag or s.attribute_name is None or s.value_start < 0:

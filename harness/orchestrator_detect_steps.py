@@ -1,4 +1,4 @@
-"""orchestrator_detect_steps.py -- DetectStepsMixin (ARC-9 split of orchestrator_detect.py).
+"""orchestrator_detect_steps.py -- DetectStepsMixin (split out of orchestrator_detect.py).
 
 The building blocks `analyze()` composes: hardening-fact reuse, agent selection, the
 adaptive re-spin, known-vulnerability resolution / registry ages / rediscovery, and the

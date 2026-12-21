@@ -307,7 +307,7 @@ class SequenceValidator(Validator):
         return self._not_confirmed(
             "no injected privileged field persisted across the write->re-read differential")
 
-    # -- R11-6 (b): an update with no captured body, built from the object's read --
+    # -- An update with no captured body, built from the object's read --
 
     def _read_candidates(self, fields: dict) -> dict:
         """Authority fields the READ itself holds (top level, settable, not already

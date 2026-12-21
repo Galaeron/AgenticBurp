@@ -15,10 +15,9 @@ payload could only have reached a sink via CLIENT-SIDE code reading
 `location.hash` -- proof of a DOM source->sink taint, not server reflection.
 
 Same real-browser driver seam as browser_xss (Playwright/CDP, injectable fake in
-tests), same computed-challenge oracle (RV-L L7: the payload alerts and logs
+tests), same computed-challenge oracle (the payload alerts and logs
 a*b, and only a console message or an alert/confirm/prompt dialog exactly equal
-to the product confirms -- the dialog is RV-O O8, an owner decision of
-2026-10-21; an echo or log of the fragment text cannot produce it, and any
+to the product confirms; an echo or log of the fragment text cannot produce it, and any
 other dialog or a page error is a candidate to check by hand, never a
 negative), same safe posture: GET navigation only, scope-gated, throttled,
 degrades to skipped when no browser is installed.
@@ -63,7 +62,7 @@ def _challenge() -> tuple[int, int, str]:
 def _fragment_payloads(a: int, b: int) -> list[str]:
     """Payloads that, if a client-side sink reads location.hash and writes it to
     an HTML/JS context, show the product a*b in an alert and then log it to the
-    console (RV-O O8: a sink that lets only alert() run still shows it). Placed
+    console (a sink that lets only alert() run still shows it). Placed
     in the fragment, so they never reach the server."""
     js = f"alert({a}*{b});console.log({a}*{b})"
     return [

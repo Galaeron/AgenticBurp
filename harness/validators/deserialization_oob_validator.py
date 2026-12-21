@@ -101,7 +101,7 @@ def _pickle_payload(url: str, shell: bool = False) -> str:
 # A beacon whose connection never opened cannot have reached the target, so its
 # callback is not waited on. Any other transport failure (a read timeout after
 # the request was written) may have delivered it, so the callback window is
-# still waited (the rule RV-O applies to SSRF). The run's gated client
+# still waited (the rule the SSRF leg applies). The run's gated client
 # re-raises the transport's own error class (safety_gate._transport_error); a
 # failed beacon is inconclusive, never a negative.
 _NEVER_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout,

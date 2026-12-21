@@ -733,7 +733,7 @@ class ApiSecurityValidator(Validator):
             source = run_tokens.issued_identity(identities, exchange.request_headers,
                                                 getattr(run, "sessions", None))
             token_bound = source is not None
-        # R11-9 (owner decision 2026-11-19): a capture with no credentials at all is
+        # A capture with no credentials at all is
         # an anonymous caller's read. It proves a data exposure only: no owner is
         # compared (BOLA/BFLA stays authz.owners-bound) and no missing-auth claim
         # is made (that stays authz.protected_paths-bound).

@@ -1,7 +1,6 @@
 """orchestrator_chain_legs.py -- Stage 2 of investigate_engagement: the header audit and the confirmation legs.
 
-ARC-9 split of the old 2,600-line `investigate_engagement`: the body moved verbatim, cut at
-top-level statements. The stage takes the outputs it reads as typed parameters and returns its own output
+One stage of `investigate_engagement`, cut at top-level statements. The stage takes the outputs it reads as typed parameters and returns its own output
 (orchestrator_chain_stages.py)."""
 from __future__ import annotations
 
@@ -231,8 +230,8 @@ class ChainLegsMixin:
         # findings, and its precondition_fn for every shape-driven leg dispatch
         # through _confirm/_apply below) used to stamp `confirmed`/
         # `confirmed_by_leg` with NO persisted ProofRecord and NO evidence_ledger
-        # VALIDATION_DECISION behind it -- the exact GT04/05/06 gap INV-2 traced
-        # (docs/investigations/INV-2-proof-gap.md). One run-scoped id (not
+        # VALIDATION_DECISION behind it -- the GT04/05/06 gap traced in
+        # docs/investigations/INV-2-proof-gap.md. One run-scoped id (not
         # per-call) so every case _apply builds this run shares a stable
         # run_id, matching how PASS1's RunContext-derived run_id is stable across
         # one analyze() call.
@@ -408,7 +407,7 @@ class ChainLegsMixin:
                 # payload confirms only for a route declared protected.
                 # A model label or a privileged-looking path is a hypothesis, not
                 # that declaration; the operator's list of protected path
-                # patterns is (RV-S: authz.protected_paths in config, plus the
+                # patterns is (authz.protected_paths in config, plus the
                 # engagement's protected_paths). A listed route must also return
                 # the authenticated baseline's payload to the anonymous replay; an
                 # unlisted route stays an unconfirmed `unauthenticated_access`
@@ -429,8 +428,7 @@ class ChainLegsMixin:
                     # The anonymous replay keeps only public headers, so a supplied
                     # identity's custom header (X-Tenant) never rides along on it;
                     # the same names count as the baseline's credentials, so an app
-                    # that authenticates only through one can confirm (RV-S
-                    # residuals 2 and 3).
+                    # that authenticates only through one can confirm.
                     supplied = {k.lower() for r in args.roles for k in (r.headers or {})}
 
                     def _credential(name):

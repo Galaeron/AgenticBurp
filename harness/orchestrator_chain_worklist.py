@@ -1,8 +1,7 @@
 """orchestrator_chain_worklist.py -- Stages 3-4 of investigate_engagement: the worklist sweep with its capture review, then
 the chain rounds and second-order confirmation.
 
-ARC-9 split of the old 2,600-line `investigate_engagement`: the body moved verbatim, cut at
-top-level statements. The stage takes the outputs it reads as typed parameters and returns its own output
+Two stages of `investigate_engagement`, cut at top-level statements. The stage takes the outputs it reads as typed parameters and returns its own output
 (orchestrator_chain_stages.py)."""
 from __future__ import annotations
 
@@ -362,8 +361,8 @@ class ChainWorklistMixin:
                 _main_batch = list(legs._all_captured)
 
                 async def _overlap_review(captured, **bounds):
-                    # This pass's batch shares the idle review's limit and content
-                    # groups; a chain round's batch is its own call, as before.
+                    # This pass's captures share the idle review's limit and content
+                    # groups; a chain round's captures are their own call.
                     main = captured is _main_batch
                     return await review_captured_exchanges(
                         self, disc.state, captured, run_context=args.run_context,

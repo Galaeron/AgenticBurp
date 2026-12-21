@@ -126,7 +126,7 @@ def judge_origin_response(probe_origin: str, acao: str | None, acac: str | None)
     (None or "" = absent). Pure; the local probe and the Burp plane's posted
     observation (plane_observations) are judged by it.
 
-    Vulnerable only when the probe origin itself is reflected (RV-R R2: with or
+    Vulnerable only when the probe origin itself is reflected (with or
     without Allow-Credentials, which the wording names). `*` is informational
     with or without credentials. Anything else grants nothing
     (test_name _NO_GRANT_TEST)."""
@@ -153,7 +153,7 @@ def judge_origin_response(probe_origin: str, acao: str | None, acac: str | None)
                    "on its own.",
             evidence="Response header: Access-Control-Allow-Origin: * (no Allow-Credentials)",
             vulnerable=False)
-    # RV-R R2 (owner decision 2026-10-21): a reflected origin confirms with or
+    # A reflected origin confirms with or
     # without Allow-Credentials, but the wording says which: without it the
     # browser sends no cookies, so a cross-origin page reads only what an
     # anonymous visitor could.
@@ -582,7 +582,7 @@ class CorsValidator(Validator):
         # ("simple") request that browsers never preflight is method-INDEPENDENT
         # -- it depends on the Origin, not the verb -- so we probe with GET and
         # never send a mutating method (a POST here was an ungated state-changing
-        # request to the target; see W-1). The OPTIONS preflight below is also
+        # request to the target). The OPTIONS preflight below is also
         # non-mutating.
         test_origin = _PROBE_ORIGIN
         headers = {

@@ -22,7 +22,7 @@ capture_requests`, `default_driver`, `playwright_available`) and
 `harness.models` is reached only indirectly via that driver. It deliberately
 touches NEITHER `playwright.async_api` NOR `harness.role_crawl` itself:
 
-  - Browser/context creation is NC-2's single-context-site invariant
+  - Browser/context creation is the single-context-site invariant
     (test_browser_interception_gate.py): exactly one file -- browser_driver.py
     -- may call the Playwright engine/context-creation entrypoints (async
     playwright, chromium launch, connect-over-CDP, new-context). This module
@@ -110,10 +110,10 @@ async def discover(rc: Any, url: str, **kwargs) -> CaptureObservation:
     (wait_ms, headers, scope, cancel, gate, budget, cdp_endpoint,
     launch_timeout_ms, max_captured).
 
-    This is the single landing point LB-2's acceptance criteria describe:
+    This is the single landing point the capture contract describes:
     "discovery captures the real shape ... feeds them into
     RoleCrawlResult.captured so the existing legs fire." Nothing beyond this
-    (no orchestrator/crawl-loop wiring) is in scope for LB-2.
+    (no orchestrator/crawl-loop wiring) happens here.
     """
     obs = await capture_requests(url, **kwargs)
     existing = {_dedup_key(e) for e in rc.captured}

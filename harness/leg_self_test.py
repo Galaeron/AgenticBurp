@@ -37,7 +37,7 @@ this returns an EMPTY frozenset, never None and never the static default --
 "could not verify anything" must demote everything, not silently keep the
 offline table's claims.
 
-P0-7 (executed-negative-control requirement): a case only counts as a
+Executed-negative-control requirement: a case only counts as a
 double-pass when BOTH probes actually executed to a decisive outcome. The
 positive probe must genuinely confirm (status == "confirmed" and
 confirmed is True); the negative control must genuinely EXECUTE against the
@@ -46,9 +46,8 @@ A negative control that never reached that decisive outcome -- it was
 skipped (validator declined to run, e.g. the safety gate blocked it, a
 required capability/tool was unavailable), it errored mid-run, or it
 returned any other non-"not_confirmed" status -- is NOT treated as a
-refutation. Before P0-7, `_case_passes` accepted any negative status other
-than "confirmed", which let a skipped/errored/blocked/inconclusive control
-qualify a leg as if it had been genuinely refuted; that was the bug. See
+refutation: a skipped/errored/blocked/inconclusive control never qualifies
+a leg as if it had been genuinely refuted. See
 `_is_executed_confirmation` / `_is_executed_refutation` for the exact
 classification.
 
@@ -307,7 +306,7 @@ def _is_executed_confirmation(result) -> bool:
 
 
 def _is_executed_refutation(result) -> bool:
-    """P0-7 core: True only when the negative control genuinely EXECUTED
+    """The core rule: True only when the negative control genuinely EXECUTED
     against the paired safe endpoint and came back with a decisive
     "not_confirmed" verdict. This is the ONLY outcome that counts as a real,
     executed refutation.
@@ -326,11 +325,9 @@ def _is_executed_refutation(result) -> bool:
         treated the same fail-safe way: not proof of a genuine executed
         negative result.
 
-    Before P0-7, `_case_passes` accepted any status other than "confirmed"
-    as a refutation -- which let a skipped/errored/blocked/inconclusive
-    control (i.e. one that never actually ran to a decisive verdict)
-    silently qualify a leg as though it had been genuinely refuted. That
-    was the bug this closes."""
+    Any other status is not a refutation: a skipped/errored/blocked/
+    inconclusive control (one that never ran to a decisive verdict) must not
+    qualify a leg as though it had been genuinely refuted."""
     return result.status == "not_confirmed" and result.confirmed is not True
 
 
@@ -364,7 +361,7 @@ def _case_outcome(case: LegCase, base_url: str, gate=None) -> tuple[bool, str]:
 async def _validate_in_run(validator, case: LegCase, exchange, gate=None):
     """An active leg sends only through a run. Every leg is
     validated inside the self-test's own run, scoped to the loopback fixture under
-    the self-test's scoped gate and marked `pacing_exempt` (P0-7: the fixture is
+    the self-test's scoped gate and marked `pacing_exempt` (the fixture is
     disposable, there is no polite pace to keep with it, and the flag is on this
     run only, so a concurrent real run keeps its throttle). The run is bound to a
     Validator explicitly for the call; a leg object that is not one (a test
@@ -449,7 +446,7 @@ def run_self_test(*, cases: list[LegCase] | None = None, health_timeout: float =
                         "classes fall back to provisional this run")
             return frozenset()
 
-        # P0-7 throttle isolation: the fixture probes are not paced, but only
+        # Throttle isolation: the fixture probes are not paced, but only
         # because each runs in the self-test's own pacing_exempt run
         # (_validate_in_run). The shared global_throttle is never reconfigured
         # or replaced, so a concurrent production run keeps its real pace.

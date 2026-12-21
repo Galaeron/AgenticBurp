@@ -15,8 +15,8 @@ data-flow confirmation (#5): the value provably crosses requests.
                 text/html response on that independent read AND a headless
                 browser loading that page logs a console message, or raises an
                 alert/confirm/prompt dialog, EXACTLY equal to the value THIS
-                attempt's payload computes at run time (R19, E2; the dialog is
-                An owner decision of 2026-10-21). The payload alerts
+                attempt's payload computes at run time (a dialog counts as well as
+                the console). The payload alerts
                 and logs a product of two random operands, so the stored text
                 holds the operands but never the result: a page that logs the
                 stored source (a textarea's value) shows the operands, not the
@@ -681,7 +681,7 @@ class StoredXssValidator(Validator):
         """Load the rendered page in a headless browser and look for a console
         message, or an alert/confirm/prompt dialog, exactly equal to
         ``expected``, the value THIS attempt's payload computes when it runs
-        (RV-O O8 added the dialog). Returns (executed, note): True only for
+        (a dialog counts too). Returns (executed, note): True only for
         that exact event; False when the page loaded and the payload did not
         run, the note saying so when a dialog or page error fired; None when no
         browser could check. Any other output, including a message that merely

@@ -1,7 +1,7 @@
-"""orchestrator_chain_support.py -- helpers of the engagement loop (ARC-9 split of
-orchestrator_chain.py): the confirmation cache, the driver budget scope, the
+"""orchestrator_chain_support.py -- helpers of the engagement loop
+(orchestrator_chain.py): the confirmation cache, the driver budget scope, the
 coverage-drive leg-routing predicates and the per-run object-id harvesters.
-Moved verbatim. The stages' typed inputs and outputs are in orchestrator_chain_stages.py."""
+The stages' typed inputs and outputs are in orchestrator_chain_stages.py."""
 from __future__ import annotations
 
 import contextlib
@@ -20,7 +20,7 @@ from harness.security import is_credential_header
 from harness.validators.base import binds_routed_class, mechanism_class_of
 
 
-# FR-6 (F10) sentinel appended to a header value to make it a genuinely invalid
+# Sentinel appended to a header value to make it a genuinely invalid
 # credential control -- see `_invalidated_headers` below.
 _FR6_INVALID_SENTINEL = "_fr6_invalid"
 
@@ -122,7 +122,7 @@ class _ConfirmationCache:
 
     async def confirm(self, validator, finding_obj, exchange, case_ref=None, *,
                       routed_class: str = "", catalog_bound: bool = False):
-        """validate(), then the R11-1 class gate.
+        """validate(), then the proof-class gate.
 
         Every graph, shape-precondition and coverage leg dispatches through
         here, so this is where the gate PASS1 applies holds for them

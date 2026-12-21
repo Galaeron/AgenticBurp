@@ -925,7 +925,7 @@ class SqlmapValidator(Validator):
         injection point). Enumerates query-string parameters and top-level
         JSON/form body parameters (capped at _MAX_PROBE_PARAMS total), and
         for each sends two requests (four when they differ: the pair is
-        repeated in reverse order, BM-2), identical to the original
+        repeated in reverse order), identical to the original
         exchange except for that one parameter's value:
 
           A (tautology):  <marker>' OR '1'='1' --   -- true whatever the field holds
