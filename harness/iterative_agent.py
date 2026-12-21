@@ -42,7 +42,8 @@ from urllib.parse import urlsplit, urlunsplit
 import httpx  # noqa: F401 -- HTTP transport site; sends now go via run_context.TargetTransport
 
 from harness import circuit_breaker, global_throttle, prompts
-from harness.models import Finding, HttpExchange, request_body_is_placeholder, sanitize_agent_finding
+from harness.models import (Finding, HttpExchange, request_body_is_placeholder, sanitize_agent_finding,
+                            session_principal_ids)
 from harness.ollama_client import OllamaInvalidJSONError, OllamaTransientError
 from harness.security import SECRET_HEADER_NAMES  # the one classifier behind redact_headers
 from harness.security import is_identity_credential_header
@@ -1008,7 +1009,8 @@ class IterativeAgent:
                 fd = action.get("finding")
                 if result.stop_reason == "found" and isinstance(fd, dict):
                     try:
-                        result.findings.append(Finding(**sanitize_agent_finding(fd)))
+                        result.findings.append(Finding(**sanitize_agent_finding(
+                            fd, principals=session_principal_ids(self._run_context))))
                     except Exception as e:  # boundary: logged at debug
                         log.debug("iterative_agent: malformed finding on stop: %s", e)
                 result.handoff_note = action.get("thought", "") or result.handoff_note

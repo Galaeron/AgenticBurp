@@ -262,7 +262,8 @@ class FamilyRunner:
                   prior_context: str = "", effort_budget=None, *,
                   attribution=None) -> "AgentReport":
         from harness.agents.base_agent import required_findings
-        from harness.models import AgentReport, Finding, ComponentCandidate, sanitize_agent_finding
+        from harness.models import (AgentReport, Finding, ComponentCandidate, sanitize_agent_finding,
+                                    session_principal_ids)
         from harness.ollama_client import OllamaError
 
         agent = self._primary
@@ -291,7 +292,9 @@ class FamilyRunner:
             # authority fields from untrusted model output before it
             # becomes a Finding. vulnerability_class itself is preserved
             # verbatim -- this only removes fields like confirmed/proof_id.
-            findings = [Finding(**sanitize_agent_finding(f)) for f in raw_findings]
+            principals = session_principal_ids(getattr(effort_budget, "run", None))
+            findings = [Finding(**sanitize_agent_finding(f, principals=principals))
+                        for f in raw_findings]
             self._emit_hypotheses(findings, getattr(effort_budget, "run_id", "") or "",
                                   attribution)
             raw_components = parsed.get("components", [])
