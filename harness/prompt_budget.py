@@ -43,11 +43,12 @@ import hashlib
 import logging
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from harness.agents.base_agent import BaseAgent
     from harness.models import HttpExchange
+    from harness.config_model import Settings
 
 log = logging.getLogger("harness.prompt_budget")
 
@@ -98,7 +99,7 @@ class PromptBudget:
                 "budget_tokens": self.prompt_tokens, "original_tokens": original_tokens}
 
 
-def _settings(config):
+def _settings(config: Any) -> "Settings":
     """The typed settings: a dict is merged over config.yaml's values and parsed
     strictly (a misspelt or wrong-typed key raises ConfigError)."""
     from harness import config_model

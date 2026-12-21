@@ -31,6 +31,12 @@ first-run behavior; this sandbox has no way to start a long-running proxy
 process and connect a real client to it, so the actual file getting
 written was not observed in this session.
 
+The proxy reads the same policy as the harness: `config.yaml` with
+`config.local.yaml` merged over it. At startup it logs the files it read
+and the effective `validators.active_enabled`, `allow_mutating_replay` and
+`server.allowed_hosts`. An overlay that is not valid YAML, not a mapping,
+or has a misspelt or wrong-typed key stops it from starting.
+
 If `running()` logs `refusing to start` and raises `ProxyConfigurationError`,
 mitmproxy has been given `--set ignore_hosts=...`, `allow_hosts=...`,
 `tcp_hosts=...`, or `udp_hosts=...` somewhere in its config/CLI flags.
@@ -165,8 +171,13 @@ engagement:
 3. Confirm a POST is blocked with `validators.active_enabled=false`
    (the config default) -- check for the 403 response body this addon
    returns.
-4. Turn `active_enabled` and `allow_mutating_replay` on in `config.yaml`,
-   confirm the same POST now succeeds and reaches the real target.
+4. In `harness/config.local.yaml` (never `config.yaml`, which stays at safe
+   defaults), turn `validators.active_enabled` and
+   `validators.allow_mutating_replay` on and list the target's host in
+   `server.allowed_hosts` (with active testing on, an empty scope blocks
+   everything). Restart the proxy, check its startup log names both files
+   and the loosened switches, and confirm the same POST now succeeds and
+   reaches the real target.
 5. Send more mutating requests than `HARD_MAX_COMBINED_MUTATING_PER_WINDOW`
    to the same host within the window and confirm the proxy starts
    blocking them itself, independent of whether `safety_gate.py`'s

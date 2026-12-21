@@ -10,17 +10,18 @@ from __future__ import annotations
 import asyncio
 import logging
 import weakref
-from typing import TYPE_CHECKING, Type
+from typing import TYPE_CHECKING, Any, Type
 
 if TYPE_CHECKING:
     from harness.ollama_client import OllamaClient
     from harness.models import HttpExchange, AgentReport
     from harness.agents.base_agent import BaseAgent
+    from harness.config_settings import AgentSection
 
 log = logging.getLogger("harness.agent_manager")
 
 
-def _agent_entry(name: str, values: dict):
+def _agent_entry(name: str, values: dict) -> "AgentSection":
     """The typed agents.<name> entry for `values` (enabled/model/temperature),
     parsed strictly: an unknown key or a wrong type raises ConfigError."""
     from harness import config_model
@@ -160,7 +161,7 @@ class AgentManager:
                 log.error(f"Failed to initialize agent {name}: {e}")
                 raise
     
-    def _create_agent(self, agent_class, agent_config):
+    def _create_agent(self, agent_class: Any, agent_config: "AgentSection") -> Any:
         """One configuration contract for initial, dynamic and recreated agents."""
         from harness import prompt_budget
         defaults = self.settings.agent_defaults

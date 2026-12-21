@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 import posixpath
 import re
+from typing import Any
 from urllib.parse import unquote, urlsplit
 
 from harness.scope_lock import parse_scope_url
@@ -56,7 +57,7 @@ class TargetRequestPolicy:
     excluded_path_prefixes: tuple[str, ...] = ()
 
     @classmethod
-    def from_config(cls, config=None):
+    def from_config(cls, config: Any = None) -> "TargetRequestPolicy":
         """The policy from transport.captured_only / excluded_path_prefixes and
         operating_profile of typed settings, a LoadedConfig or a config dict
         (merged over config.yaml's values and parsed strictly: a misspelt or
