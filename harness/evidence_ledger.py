@@ -739,7 +739,7 @@ def reconstruct_persisted_many(finding_refs: "list[str]", *, engagement_id: str 
     one report. This does ONE batched events fetch for every ref
     (store.ledger_events_for_many), builds each ref's EvidenceLedger from its
     own slice of that single fetch (never re-querying per ref), and resolves
-    each blob hash AT MOST ONCE across the whole batch via a shared
+    each blob hash AT MOST ONCE across the whole report via a shared
     {hash: bool} memo -- so a report over many findings still does a small,
     bounded number of store reads, not one per finding times its event count.
 

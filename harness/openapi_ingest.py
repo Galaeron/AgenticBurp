@@ -1,4 +1,4 @@
-"""OpenAPI / Swagger ingestion (W-21 discovery slice).
+"""OpenAPI / Swagger ingestion (API discovery).
 
 Many APIs hand you their entire contract at /openapi.json, /swagger.json, or
 /v3/api-docs. api_surface_discovery already PROBES for those, but only kept the

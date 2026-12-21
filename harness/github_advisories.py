@@ -105,7 +105,7 @@ class GitHubAdvisoryClient:
                  snapshot=None, offline: bool = False, external_lookups: bool = True):
         self.token = token or os.environ.get("GITHUB_TOKEN")
         self.timeout_seconds = timeout_seconds
-        # WL-11 (privacy.external_lookups): when not exactly True this client
+        # privacy.external_lookups: when not exactly True this client
         # never opens a connection to api.github.com. `is True` (not bool())
         # so a stray truthy string can only ever fail closed. A local offline
         # snapshot, if any, still answers -- it involves no network call.

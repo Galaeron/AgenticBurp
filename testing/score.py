@@ -44,7 +44,7 @@ from pathlib import Path
 _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
-import eval_metrics  # noqa: E402  (shared precision/recall/f1 -- P1-3)
+import eval_metrics  # noqa: E402  (shared precision/recall/f1)
 
 # --- OWASP 2021 taxonomy -----------------------------------------------------
 # Ordered most-specific -> most-general: classify() returns the FIRST category

@@ -1,7 +1,7 @@
-"""Regenerable safety-defaults manifest for harness/config.yaml (R14 residual).
+"""Regenerable safety-defaults manifest for harness/config.yaml.
 
-PR-6 reconciled SAVED benchmark runs against config.yaml (run-vs-config drift). This
-module guards a different axis: the shipped config's own safety/profile defaults. It
+reconcile_benchmark reconciles SAVED benchmark runs against config.yaml (run-vs-config
+drift). This module guards a different axis: the shipped config's own safety/profile defaults. It
 extracts the safety-critical toggles into a normalized manifest with a content hash,
 so a committed snapshot can be regenerated and compared -- a silent flip of a passive
 default (active_enabled, allow_mutating_replay, cloud egress, fail-open, quarantine)

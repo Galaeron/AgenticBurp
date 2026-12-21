@@ -834,10 +834,10 @@ class TestEarlyTermination(unittest.TestCase):
         self.assertTrue(result[0])
 
     def test_pt3_guard_no_termination_while_core_classes_pending(self):
-        """Review pt 3: a confident, critical -- but UNCONFIRMED -- finding must
+        """A confident, critical -- but UNCONFIRMED -- finding must
         NOT cancel the core injection / access-control checks (sqli/xss/idor)
         while they are still queued. Agents dispatch alphabetically so these
-        sort last; the old behavior let a first-batch anomaly/business_logic
+        sort last; terminating early would let an earlier anomaly/business_logic
         claim starve them entirely."""
         config = EarlyTerminationConfig(enabled=True, min_confidence=0.9, max_agents_before_check=3)
         reports = [

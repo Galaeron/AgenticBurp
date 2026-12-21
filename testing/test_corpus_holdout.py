@@ -1,4 +1,4 @@
-"""Tests for the PR-D/BP-5C frozen clustered holdout splitter.
+"""Tests for the frozen clustered holdout splitter.
 
 Positive properties (determinism, cluster integrity) each paired with a negative
 control (a different seed reshuffles; a hand-crafted leak is refused).

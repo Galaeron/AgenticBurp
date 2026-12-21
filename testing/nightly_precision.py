@@ -181,7 +181,7 @@ def main() -> int:
                   f"got {overall}", file=sys.stderr)
             exit_code = 1
 
-        # R01/P0.7: the four independent process/artifact/target/phase health
+        # The four independent process/artifact/target/phase health
         # signals, explicit rather than a bare exit code -- the SAME failure
         # mode ("green tests, dead pipeline") this whole script exists to
         # guard against also applies to trusting a lone tp/fp/fn check.

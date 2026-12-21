@@ -10,7 +10,7 @@ an authenticated baseline; an unlisted route stays the unconfirmed candidate it 
 Every chain case drives ``Orchestrator.investigate_engagement`` with the real
 ``_confirm`` dispatcher and the real ``missing_auth_probe`` against an owned loopback
 server. Only the engagement builder and the worklist investigator are doubled, as in
-RV-M's ``ChainMissingAuthDeclarationTests``, to hand a node to the real callbacks. The
+``ChainMissingAuthDeclarationTests``, to hand a node to the real callbacks. The
 probe identity is anonymous, as ``investigate_worklist`` picks the lowest-trust role
 that reached the node.
 

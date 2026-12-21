@@ -33,12 +33,12 @@ log = logging.getLogger("harness.coordinator")
 # (RunContext.fail_open_counters) may lack "calls"; every reader and writer tolerates that.
 _FAIL_OPEN = {"count": 0, "calls": 0, "by_reason": {}}
 
-# AR-2 (LOOP half): per-run fail-open counters. A RunContext entered with
+# Per-run fail-open counters. A RunContext entered with
 # `async with` owns its own {"count": 0, "by_reason": {}} dict
 # (RunContext.fail_open_counters); routing for that run names the run -- the run
 # its effort budget meters (RunEffortBudget.run) -- and records there, so
 # concurrent/sequential runs get independent counters. No run, or a run without
-# counters: the module-global _FAIL_OPEN, as before.
+# counters: the module-global _FAIL_OPEN.
 def counters_for(run=None) -> dict:
     """The counters dict that records/reports `run`'s fail-opens: the run's own
     dict when it has one, else the process-wide module global."""

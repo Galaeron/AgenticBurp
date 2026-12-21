@@ -1,4 +1,4 @@
-"""AR-10 P3 (owner decision Q4): part B's frozen acceptance.json and the freeze manifest.
+"""The experiment's frozen acceptance.json and the freeze manifest.
 
 Driven through the CLIs the operator runs: `evaluation.ar10_freeze` after the last
 repeat, then `evaluation.ar10_scorer` on what it froze. Each criterion is shown passing

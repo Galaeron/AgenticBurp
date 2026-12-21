@@ -256,26 +256,34 @@ class CombinedCeilingEnforcedThroughAddonTests(unittest.TestCase):
 
 
 class PolicyFileIsParsedStrictlyTests(unittest.TestCase):
-    """_load_gate reads the policy file's values over config.yaml's schema: a
-    misspelt or wrong-typed validators key stops the proxy (the dict read used
-    its own default for it)."""
+    """_load_gate reads config.yaml with the overlay merged over it, parsed
+    strictly: a misspelt or wrong-typed validators key stops the proxy (the dict
+    read used its own default for it). Every addon here names its overlay file
+    (a temp file, or one that does not exist), never the machine's real
+    harness/config.local.yaml."""
 
     def _write(self, text):
         import tempfile
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        path = Path(tmp.name) / "policy.yaml"
+        path = Path(tmp.name) / "config.local.yaml"
         path.write_text(text, encoding="utf-8")
         return path
 
+    def _missing(self):
+        import tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        return Path(tmp.name) / "config.local.yaml"
+
     def test_shipped_config_gives_the_safe_default_policy(self):
-        gate = SafetyProxyAddon()._gate
+        gate = SafetyProxyAddon(local_path=self._missing())._gate
         self.assertFalse(gate.config.active_enabled)
         self.assertFalse(gate.config.allow_mutating_replay)
 
     def test_file_values_reach_the_gate(self):
         path = self._write("validators:\n  active_enabled: true\n  max_burst_size: 2\n")
-        gate = SafetyProxyAddon(config_path=path)._gate
+        gate = SafetyProxyAddon(local_path=path)._gate
         self.assertTrue(gate.config.active_enabled)
         self.assertEqual(gate.config.max_burst_size, 2)
 
@@ -286,7 +294,82 @@ class PolicyFileIsParsedStrictlyTests(unittest.TestCase):
                      "validators:\n  active_enabled: \"false\"\n",
                      "validators:\n  max_burst_size: \"2\"\n"):
             with self.subTest(text=text), self.assertRaises(ConfigError):
-                SafetyProxyAddon(config_path=self._write(text))
+                SafetyProxyAddon(local_path=self._write(text))
+
+
+class LocalOverlayTests(unittest.TestCase):
+    """The proxy reads the harness's config: config.yaml with config.local.yaml
+    merged over it (config_model.load_config). Temp overlay files only."""
+
+    _LOOSENED = ("server:\n  allowed_hosts: [target.test]\n"
+                 "validators:\n  active_enabled: true\n  allow_mutating_replay: true\n")
+
+    def _dir(self):
+        import tempfile
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        return Path(tmp.name)
+
+    def _overlay(self, text):
+        path = self._dir() / "config.local.yaml"
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def _post(self, addon):
+        flow = _make_flow(method="POST")
+        addon.request(flow)
+        return flow
+
+    def test_overlay_that_loosens_the_policy_allows_a_post(self):
+        addon = SafetyProxyAddon(local_path=self._overlay(self._LOOSENED))
+        self.assertTrue(addon._gate.config.active_enabled)
+        self.assertTrue(addon._gate.config.allow_mutating_replay)
+        flow = self._post(addon)
+        self.assertIsNone(flow.response)
+        self.assertIsNone(flow.error)
+
+    def test_negative_control_without_the_overlay_the_post_is_blocked(self):
+        addon = SafetyProxyAddon(local_path=self._dir() / "config.local.yaml")
+        flow = self._post(addon)
+        self.assertIsNotNone(flow.response)
+        self.assertEqual(flow.response.status_code, 403)
+
+    def test_active_switches_without_a_scope_still_block(self):
+        # The scope lock fails closed on an empty active scope.
+        addon = SafetyProxyAddon(local_path=self._overlay(
+            "validators:\n  active_enabled: true\n  allow_mutating_replay: true\n"))
+        flow = self._post(addon)
+        self.assertEqual(flow.response.status_code, 403)
+
+    def test_malformed_overlay_refuses_to_start(self):
+        from harness.config_model import ConfigError
+        for text in ("validators: [unclosed\n", "- just\n- a list\n"):
+            with self.subTest(text=text), self.assertRaises(ConfigError):
+                SafetyProxyAddon(local_path=self._overlay(text))
+
+    def test_misspelt_overlay_key_refuses_to_start(self):
+        from harness.config_model import ConfigError
+        with self.assertRaises(ConfigError):
+            SafetyProxyAddon(local_path=self._overlay(
+                "validators:\n  allow_mutating_replai: true\n"))
+
+    def test_no_overlay_file_means_config_yaml_values(self):
+        from harness import config_model
+        shipped = config_model.shipped_config()["validators"]
+        gate = SafetyProxyAddon(local_path=self._dir() / "config.local.yaml")._gate
+        self.assertEqual(gate.config.active_enabled, shipped["active_enabled"])
+        self.assertEqual(gate.config.allow_mutating_replay, shipped["allow_mutating_replay"])
+        self.assertEqual(gate.config.max_burst_size, shipped["max_burst_size"])
+
+    def test_startup_logs_the_files_read_and_the_effective_switches(self):
+        overlay = self._overlay(self._LOOSENED)
+        with self.assertLogs("harness.safety_proxy", level="WARNING") as logs:
+            SafetyProxyAddon(local_path=overlay)
+        line = "\n".join(logs.output)
+        self.assertIn(str(overlay), line)
+        self.assertIn("config.yaml", line)
+        self.assertIn("active_enabled=True", line)
+        self.assertIn("allow_mutating_replay=True", line)
 
 
 class StartupBypassOptionCheckTests(unittest.TestCase):

@@ -35,11 +35,15 @@ throughout the rest of this project:
 from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Any
 
 from harness import risk_allocator, security
 from harness.effort import CallKind, EffortLedger
 from harness.engagement import normalize_path
 from harness.categories import canonicalize
+
+if TYPE_CHECKING:
+    from harness.config_settings import ReportingSettings
 
 _SEVERITY_ORDER = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
 
@@ -937,7 +941,7 @@ def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None
     return lines
 
 
-def _reporting(config):
+def _reporting(config: Any) -> "ReportingSettings":
     """The typed reporting section: a dict is merged over config.yaml's values
     and parsed strictly (a misspelt or wrong-typed key raises ConfigError)."""
     from harness import config_model

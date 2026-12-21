@@ -1,4 +1,4 @@
-"""R09 caller controls with ordinary data and exclusively temporary databases."""
+"""SQLite-lifetime caller controls with ordinary data and exclusively temporary databases."""
 from contextlib import contextmanager
 from pathlib import Path
 import sqlite3

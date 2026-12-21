@@ -33,7 +33,11 @@ import logging
 import math
 import time
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable
+from typing import TYPE_CHECKING, Any, Awaitable, Callable
+
+if TYPE_CHECKING:
+    from harness.config_model import Settings
+    from harness.config_settings import EngagementSettings
 
 log = logging.getLogger(__name__)
 
@@ -61,14 +65,14 @@ _WAIT_STEP = 5.0       # a wait for `not_before` checks cancellation this often
 
 # ------------------------------------------------------------------ the queue
 
-def _settings(config):
+def _settings(config: Any) -> "Settings":
     """Typed settings for `config`: a dict is merged over config.yaml's values and
     parsed strictly (a misspelt or wrong-typed key raises ConfigError)."""
     from harness import config_model
     return config_model.settings_from(config)
 
 
-def _engagement(config):
+def _engagement(config: Any) -> "EngagementSettings":
     return _settings(config).engagement
 
 @dataclass
@@ -795,6 +799,9 @@ def review_uses_model(orch) -> bool:
 class _ReviewJob:
     """A background review task on the run queue: its life cycle and reaping."""
     PHASE = ""
+
+    async def _run(self) -> None:  # each job kind runs its own loop
+        raise NotImplementedError
 
     def __init__(self, review, *, deadline: float | None, clock, queue: RunQueue | None):
         self._review = review

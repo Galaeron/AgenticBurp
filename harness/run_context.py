@@ -850,11 +850,9 @@ def transport_for(run_context, *, allowed_hosts, config: dict | None = None, gat
     the request). It only matters when a standalone context is built. If `run_context` is provided, its TargetTransport is used and
     owned_context is None (the caller must NOT close the shared run). Otherwise a
     `standalone_context` is built and returned as owned_context, which the caller
-    must aclose() when done. I05: inside an entered run, a call site that passed no
-    run uses the enclosing one (not owned) instead of a throwaway context that
-    would escape the run's budget and cancellation."""
-    if run_context is None:
-        run_context = current_run_context()
+    must aclose() when done. An entered run is never found implicitly: a call site
+    inside a run passes that run, or its sends escape the run's budget and
+    cancellation."""
     if run_context is not None:
         return run_context.target_transport(), None
     rc = standalone_context(allowed_hosts, config=config, gate=gate,

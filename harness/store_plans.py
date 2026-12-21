@@ -1,6 +1,6 @@
 """Plans, submissions and dispatch repository of the harness state store.
 
-Test plans, validation submissions, plane and plan dispatch, and the SC-12
+Test plans, validation submissions, plane and plan dispatch, and the
 work-item queue.
 
 Split out of harness.store. Import these names from harness.store, the facade,
@@ -255,7 +255,7 @@ PLANE_REFUSAL_REASONS = frozenset({
     # POST /test-plans/{id}/observations carries no observation (or another
     # capability's) for the plan; refused before the nonce is checked.
     "observation_mismatch",
-    # Item 12 step 3: POST /validation-results carries a verdict for a capability
+    # POST /validation-results carries a verdict for a capability
     # Python judges from observations (plane_observations.accepts_verdict).
     "observations_required",
     *_CONTENT_REFUSAL_MESSAGES,

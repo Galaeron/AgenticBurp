@@ -117,10 +117,13 @@ class _IdentityRouter:
     by `visit` and `capture_requests` (see the block comment above)."""
 
     def __init__(self, *, url: str, headers: dict | None, scope: ScopePolicy,
-                 cancel, gate, budget, timeout_s: float, label: str, obs=None):
-        from harness.run_context import AddressPins, current_run_context
+                 cancel, gate, budget, timeout_s: float, label: str, obs=None,
+                 run_context=None):
+        from harness.run_context import AddressPins
         from harness.tls_policy import TLSPolicy
         self.run_origin = ScopePolicy.origin_of(url)
+        # The run this browser drives for (its pins, TLS trust and route feed), or None.
+        self.run_context = run_context
         self.scope, self.cancel, self.gate, self.budget = scope, cancel, gate, budget
         self.timeout_s = timeout_s
         self.label = label
@@ -143,9 +146,9 @@ class _IdentityRouter:
         extra, cookies = _bd._extra_headers_and_cookies(headers, url)
         self.identity_headers = {k.lower(): v for k, v in (extra or {}).items()}
         self.identity_cookies = {c["name"]: c["value"] for c in cookies}
-        # Inside a run: the run's pins (None when the run opted out) and trust.
+        # With a run: the run's pins (None when the run opted out) and trust.
         # Standalone: pins of its own, so special-purpose answers are refused.
-        rc = current_run_context()
+        rc = run_context
         self.pins = rc.address_pins if rc is not None else AddressPins()
         self.tls = rc.tls_policy if rc is not None else TLSPolicy.from_config()
         self._clients: dict = {}
@@ -381,9 +384,7 @@ class _IdentityRouter:
         """route_feed (engagement.recrawl): an XHR/fetch call a page fired is offered
         back to the engagement, so a route a later browser visit reveals reaches
         the worklist. No feed installed: nothing happens."""
-        from harness.run_context import current_run_context
-        rc = current_run_context()
-        feed = getattr(rc, "route_feed", None) if rc is not None else None
+        feed = getattr(self.run_context, "route_feed", None)
         if feed is None:
             return
         try:

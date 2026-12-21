@@ -1,4 +1,4 @@
-"""ARC-9 guard for the h3 split: run_context, ollama_client and browser_driver are each a
+"""Guard for the runtime split: run_context, ollama_client and browser_driver are each a
 facade over sibling modules, and a patch on the facade must reach every caller exactly as
 when each was one module.
 

@@ -1,4 +1,4 @@
-"""Golden output test for refactor item 2: one way of saying a finding is "confirmed".
+"""Golden output test for the one way of saying a finding is "confirmed".
 
 A realistic engagement's findings (an SQLi proved by a leg, a tool-reported
 detection, a passive CORS observation, a refuted XSS, a downgraded IDOR, an

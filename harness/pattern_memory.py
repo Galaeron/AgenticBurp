@@ -16,10 +16,10 @@ text, no summary prose ever enters the store. This is deliberately a much
 narrower signal than a Finding -- it cannot leak a secret because it never
 carries anything but shape.
 
-R04 correction: `engagement.normalize_path` only collapses segments that are
-PURELY numeric or long-hex -- an arbitrary token, an email address, or a
-private project name used as a path segment (or as a query parameter NAME,
-not value) survived verbatim into the shared store. Raw path normalization
+`engagement.normalize_path` only collapses segments that are PURELY numeric
+or long-hex -- an arbitrary token, an email address, or a private project
+name used as a path segment (or as a query parameter NAME, not value) would
+survive verbatim into the shared store. Raw path normalization
 is not a privacy boundary on its own, so this module applies its OWN
 additional, conservative allowlist filter on top of it (`_sanitize_shape`):
 any path segment or parameter NAME that is not an ordinary short

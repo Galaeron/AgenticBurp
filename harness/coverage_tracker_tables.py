@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import uuid
 from collections import deque
+from typing import Any
 
 from harness.coverage_model import CHECKS_BY_ID, CellStatus, Check
 from harness.coverage_model_cells import RESULT_CELL_STATUS
@@ -175,7 +176,7 @@ def _attempt_facts(result, status):
     return True, ({"id": attempt_id or new_attempt_id(), "sent": sent},), ()
 
 
-def resume_context_key(config):
+def resume_context_key(config: Any) -> str:
     """The source and configuration a resumed run must match. `config` is a
     LoadedConfig, typed settings or a config dict; a dict is merged over
     config.yaml's values and parsed strictly (a misspelt or wrong-typed key raises

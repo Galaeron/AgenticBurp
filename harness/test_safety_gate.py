@@ -2,7 +2,7 @@ import unittest
 from harness.safety_gate import (
     SafetyGate, SafetyGateConfig, ActionRiskTier, GatedAsyncClient,
     SafetyGateBlocked, HARD_MAX_BURST_SIZE, get_default_gate, reset_default_gate,
-    ambient_gate, gate_scope,
+    gate_scope, run_gate,
 )
 
 
@@ -838,16 +838,10 @@ class PerFindingMutationCeilingTests(unittest.TestCase):
                                            url="https://x/a", finding_id="F1").allowed)
 
 
-class TestAmbientGateScope(unittest.IsolatedAsyncioTestCase):
-    """2026-09-17 coverage-recovery plan, Step 1: get_default_gate() used to be a
-    process-wide singleton that cached whichever config it saw FIRST and ignored
-    every later invocation -- a real live run armed active_enabled via a runtime
-    toggle, but SQLMap and CSRF (which fall back to a bare get_default_gate() call
-    at their own send site with no run_context of their own) still saw the earlier
-    safe-default gate and were BLOCKED. The ambient gate is the published run's
-    (item 4, G part 8: read from current_run_context, no ContextVar of its own), so
-    a later invocation's policy is visible to these bare callers, and an
-    invocation's gate never leaks into an unrelated one before or after it."""
+class TestRunGate(unittest.IsolatedAsyncioTestCase):
+    """A caller with a run reads that run's gate (run_gate); get_default_gate() is
+    only the process-wide fallback and never finds an entered run on its own, so
+    one invocation's policy cannot leak into a caller that was not given it."""
 
     def setUp(self):
         reset_default_gate()
@@ -861,99 +855,36 @@ class TestAmbientGateScope(unittest.IsolatedAsyncioTestCase):
         return RunContext.create(allowed_hosts=["127.0.0.1", "x"], config={},
                                  gate_config={"allowed_hosts": ["127.0.0.1", "x"], **gate_config})
 
-    async def test_active_run_after_a_default_gate_is_visible_to_bare_get_default_gate(self):
-        # 1. "Create a default gate first" -- a caller with no invocation of its
-        # own (e.g. a standalone script) seeds the safe fallback singleton.
-        default_gate = get_default_gate({"active_enabled": False})
-        self.assertFalse(default_gate.config.active_enabled)
-        # 2. "create an active run afterward" -- publishing it makes its gate ambient.
-        run = self._run(active_enabled=True, allow_mutating_replay=True).publish()
-        try:
-            # SQLMap's exact fallback expression (self.run_context is None):
-            # `get_default_gate()`, then .authorize(POST ...).
-            sqlmap_decision = get_default_gate().authorize(
-                validator_name="sqlmap", method="POST", url="http://127.0.0.1:5002/api/login")
-            self.assertTrue(sqlmap_decision.allowed, sqlmap_decision.reason)
-            # CSRF's exact fallback expression: GatedAsyncClient(get_default_gate(), ...)
-            # -- authorize() is what GatedAsyncClient.request() calls internally.
-            csrf_decision = get_default_gate().authorize(
-                validator_name="csrf", method="POST", url="http://127.0.0.1:5002/api/register")
-            self.assertTrue(csrf_decision.allowed, csrf_decision.reason)
-            self.assertIs(get_default_gate(), run.gate)
-            self.assertIs(ambient_gate(), run.gate)
-        finally:
-            await run.aclose()
+    async def test_run_gate_is_the_runs_own_policy(self):
+        get_default_gate({"active_enabled": False})
+        async with self._run(active_enabled=True, allow_mutating_replay=True) as run:
+            self.assertIs(run_gate(run), run.gate)
+            self.assertTrue(run_gate(run).authorize(
+                validator_name="sqlmap", method="POST", url="http://127.0.0.1:5002/api/login").allowed)
 
-    async def test_a_safe_run_afterward_is_not_contaminated_by_the_earlier_active_one(self):
-        active = self._run(active_enabled=True, allow_mutating_replay=True).publish()
-        try:
-            self.assertTrue(get_default_gate().authorize(
+    async def test_an_entered_run_is_not_the_default_gate(self):
+        # Negative control: inside an entered active run, the fallback stays the
+        # safe default and still refuses the write the run's own gate admits.
+        default_gate = get_default_gate({"active_enabled": False})
+        async with self._run(active_enabled=True, allow_mutating_replay=True) as run:
+            self.assertIs(get_default_gate(), default_gate)
+            self.assertIsNot(get_default_gate(), run.gate)
+            self.assertFalse(get_default_gate().authorize(
                 validator_name="sqlmap", method="POST", url="http://x/login").allowed)
-        finally:
-            await active.aclose()
-        # 3. A later, unrelated safe/default invocation must NOT inherit the
-        # active gate the prior invocation used -- no cross-run leakage forward.
-        safe = self._run(active_enabled=False).publish()
-        try:
-            decision = get_default_gate().authorize(
-                validator_name="sqlmap", method="POST", url="http://x/login")
-            self.assertFalse(decision.allowed)
-        finally:
-            await safe.aclose()
 
-    async def test_run_close_restores_whatever_was_ambient_before_it(self):
-        default_gate = get_default_gate({"active_enabled": False})
-        run = self._run(active_enabled=True, allow_mutating_replay=True).publish()
-        self.assertIs(get_default_gate(), run.gate)
-        await run.aclose()
-        # Back to the fallback singleton once the active invocation ends.
-        self.assertIs(get_default_gate(), default_gate)
-        self.assertIsNone(ambient_gate())
-
-    async def test_nested_runs_unwind_in_order(self):
-        outer = self._run(active_enabled=True, allow_mutating_replay=True).publish()
-        try:
-            self.assertIs(get_default_gate(), outer.gate)
-            inner = self._run(active_enabled=False).publish()
-            self.assertIs(get_default_gate(), inner.gate)
-            await inner.aclose()
-            self.assertIs(get_default_gate(), outer.gate)
-        finally:
-            await outer.aclose()
-
-    async def test_control_a_task_outside_the_run_does_not_see_its_gate(self):
-        import contextvars
-        run = self._run(active_enabled=True, allow_mutating_replay=True).publish()
-        try:
-            # A fresh context: no run published in it.
-            seen = contextvars.Context().run(ambient_gate)
-            self.assertIsNone(seen)
-            self.assertIsNot(contextvars.Context().run(get_default_gate), run.gate)
-        finally:
-            await run.aclose()
-
-    async def test_gate_scope_sets_only_the_fallback_a_run_still_wins(self):
+    def test_no_run_reads_the_fallback(self):
         fallback = SafetyGate(SafetyGateConfig(active_enabled=True, allow_mutating_replay=True))
         with gate_scope(fallback):
-            self.assertIs(get_default_gate(), fallback)
-            self.assertIsNone(ambient_gate())
-            run = self._run(active_enabled=False).publish()
-            try:
-                self.assertIs(get_default_gate(), run.gate)
-            finally:
-                await run.aclose()
-        self.assertIsNot(get_default_gate(), fallback)
+            self.assertIs(run_gate(None), fallback)
+        self.assertIsNot(run_gate(None), fallback)
 
     async def test_active_run_without_allow_mutating_replay_still_denies_mutation(self):
-        # Item 3: active_enabled alone is not enough -- the stricter opt-in
+        # active_enabled alone is not enough: the stricter opt-in
         # (allow_mutating_replay) must still be honored inside an active run.
-        run = self._run(active_enabled=True, allow_mutating_replay=False).publish()
-        try:
-            decision = get_default_gate().authorize(
+        async with self._run(active_enabled=True, allow_mutating_replay=False) as run:
+            decision = run_gate(run).authorize(
                 validator_name="sqlmap", method="POST", url="http://x/login")
             self.assertFalse(decision.allowed)
-        finally:
-            await run.aclose()
 
 
 if __name__ == "__main__":

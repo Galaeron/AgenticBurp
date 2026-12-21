@@ -1,4 +1,4 @@
-"""AR-10 P3 (owner decision Q5): the job result carries a per-run iterative step count
+"""The job result carries a per-run iterative step count
 and a top-level `costs` object, so the sealed scorer computes duplicate share,
 parse-error rate and the cost secondaries instead of reporting null.
 

@@ -164,7 +164,7 @@ class IdentityStoreLeaseTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(alice[0]["role"], "admin")
 
     async def test_analysis_on_the_engagement_run_arms_cross_identity_other_runs_do_not(self):
-        """Item 4 (lease passed explicitly): the confirm path inside the engagement
+        """The lease is passed explicitly: the confirm path inside the engagement
         routes a finding through the registry with the engagement's run, whose lease
         shows the roles the engagement registered, so cross-identity is auto-armed.
         Negative controls: a different run (no lease) sees no identity and arms

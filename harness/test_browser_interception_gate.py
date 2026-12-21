@@ -1,13 +1,12 @@
-"""Regression guards for the browser execution plane (from re-review N04).
+"""Regression guards for the browser execution plane.
 
-The re-review worried a browser-using validator might run on a NON-intercepted
-path and so skip PR-10's per-request policy. Auditing the source shows it cannot
-today: there is exactly ONE place a browser context is created (`PlaywrightDriver.
+A browser-using validator must never run on a NON-intercepted path and so skip
+the per-request interception policy. The source shows it cannot: there is exactly ONE place a browser context is created (`PlaywrightDriver.
 visit`), it always installs `context.route("**/*")` before navigating, and every
 browser-using validator obtains its driver from `browser_driver.default_driver`,
 which only ever returns that intercepting driver or `None` (fail-closed). These
 tests LOCK THAT IN so a future refactor cannot silently reintroduce the gap, and
-re-assert PR-10's policy under the exact same-host fallback the validators rely on
+re-assert the interception policy under the exact same-host fallback the validators rely on
 (they call `visit` without an explicit scope).
 
 Pure and offline: no Playwright, no browser, no network. `evaluate_browser_request`
@@ -90,7 +89,7 @@ class SingleContextSiteTests(unittest.TestCase):
 class ScopelessFallbackPolicyTests(unittest.TestCase):
     """The validators call visit() without a scope, so it falls back to
     ScopePolicy(allowed_hosts={host_of(url)}) (browser_driver.py:266). Re-assert
-    PR-10's policy under exactly that fallback."""
+    the interception policy under exactly that fallback."""
 
     URL = "http://app.example/page"
 

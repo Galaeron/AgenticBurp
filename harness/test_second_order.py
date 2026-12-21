@@ -44,7 +44,7 @@ class SecondOrderSqliTests(unittest.TestCase):
         self.assertFalse(res.confirmed, res.evidence)
 
     def test_not_confirmed_on_literal_echo_of_payload(self):
-        """R12 NEGATIVE CONTROL: B merely REFLECTS the stored value. The two
+        """NEGATIVE CONTROL: B merely REFLECTS the stored value. The two
         responses differ only because the echoed payloads differ ('1'='1' vs
         '1'='2') -- display, not SQL evaluation. Before the fix this false-confirmed
         (raw similarity < threshold); masking the reflection must prevent that."""

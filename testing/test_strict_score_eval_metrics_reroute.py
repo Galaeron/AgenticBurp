@@ -13,7 +13,7 @@ Deterministic and fully offline -- no model/GPU/network. Never opens an
 The golden dicts below were captured by running this exact fixture through
 the PRE-reroute `strict_score.py` (via `git stash`), then diffed byte-for-
 byte against the post-reroute output before being pinned here -- see
-reviews/2026-09-26 for the P1-3 reroute writeup. They are not merely
+reviews/2026-09-26 for the reroute writeup. They are not merely
 hand-derived; they are what the scorer actually returned before the change.
 
 Fixture (one manifest, exercised through both scorer functions):

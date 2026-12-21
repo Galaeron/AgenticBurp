@@ -1,4 +1,4 @@
-"""Caller-level coverage for the ER-2 per-run trace summary.
+"""Caller-level coverage for the per-run trace summary.
 
 orchestrator_detect.py's analyze() emits ONE evidence_ledger.EventType.RUN_SUMMARY
 event at teardown, but ONLY for the call that owns (creates) its own
@@ -86,7 +86,7 @@ def _build(ollama) -> Orchestrator:
 
 class RunSummaryLedgerTests(unittest.IsolatedAsyncioTestCase):
     """One canonical RUN_SUMMARY event per standalone run, carrying the
-    effort breakdown, elapsed wall-clock, the B2-1 degraded flag, and
+    effort breakdown, elapsed wall-clock, the degraded flag, and
     validator/leg dispatch counts -- and zero when analyze() is nested inside
     an engagement's shared run_context."""
 

@@ -24,7 +24,7 @@ from harness import leg_self_test
 from harness.confirmation_gate import apply_confirmation_suppression, leg_tier
 from harness.leg_self_test import LegCase, run_self_test
 from harness.models import AgentReport, Finding
-from harness.validators.base import ValidationResult
+from harness.validators.base import ValidationResult, Validator
 from harness.testing_fixtures.fake_run import enclosed_case
 from harness.config_model import attach_settings
 
@@ -397,17 +397,16 @@ if __name__ == "__main__":
     unittest.main()
 
 
-class _GateRecordingValidator:
-    """A leg with no run wiring at its send site: it reads the bare
-    get_default_gate(), as SQLMap's and CSRF's fallbacks do, and confirms the
+class _GateRecordingValidator(Validator):
+    """A leg that records the gate of the run it was bound to, and confirms the
     positive probe / refutes the negative so the case completes."""
+    name = "gate_probe"
 
     def __init__(self, seen: list):
         self._seen = seen
 
     async def validate(self, finding, exchange) -> ValidationResult:
-        from harness.safety_gate import get_default_gate
-        self._seen.append(get_default_gate())
+        self._seen.append(self.run_context.gate)
         status = "confirmed" if len(self._seen) % 2 else "not_confirmed"
         return ValidationResult("gate_probe", status, finding.vulnerability_class,
                                 confidence=0.9 if status == "confirmed" else 0.0, summary=status)

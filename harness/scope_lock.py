@@ -17,7 +17,7 @@ default for a standalone caller that never set scope. It is deliberately
 fail-OPEN only when unset and fail-CLOSED (deny) for any host not listed once a
 non-empty scope IS configured.
 
-P1-9 CONTRACT: `host_in_scope` (like `ScopePolicy.in_scope` in run_context.py,
+CONTRACT: `host_in_scope` (like `ScopePolicy.in_scope` in run_context.py,
 the other scope authority) is a HOSTNAME-STRING membership check. It runs
 before DNS resolution and does not itself resolve the hostname or pin the
 address ultimately connected to -- httpx resolves and connects afterwards, on
@@ -27,7 +27,7 @@ and later resolves to a different address than it did at scope-check time
 (DNS rebinding) is NOT caught by this function -- the string is still allowed,
 so this still returns True. This is a hostname-authorization boundary, not an
 address-level rebinding defense; see harness/test_dns_resolution_boundary.py
-for the characterization. I05-B builds that defense at the connect: a run's
+for the characterization. That defense lives at the connect: a run's
 clients pin each name to its first answer for the run and refuse special-purpose
 addresses (run_context.AddressPins).
 """

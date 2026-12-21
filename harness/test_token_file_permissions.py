@@ -1,4 +1,4 @@
-"""R14 disposable credential publication; never reads/writes a live token."""
+"""Disposable credential publication; never reads/writes a live token."""
 import json
 import os
 from pathlib import Path

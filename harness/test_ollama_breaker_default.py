@@ -1,4 +1,4 @@
-"""Item 4 (G part 7, slice 0): the shared Ollama breaker is right whoever creates it.
+"""The shared Ollama breaker is right whoever creates it.
 
 `get_ollama_circuit_breaker(name)` keeps the config of its first caller. A bare
 call (run_queue, orchestrator_chain_finish, `ollama_breaker_for(None)`) before any

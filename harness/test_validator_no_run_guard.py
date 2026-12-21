@@ -1,4 +1,4 @@
-"""Refactor item 4 (validator part): an active leg sends only through a run.
+"""An active leg sends only through a run.
 
 Caller-level: every active validator the factory builds WITHOUT a run is asked to
 validate against an owned loopback target; each must answer "skipped: no run" and

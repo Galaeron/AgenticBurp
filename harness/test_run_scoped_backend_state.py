@@ -1,8 +1,8 @@
-"""AR-2 (LOOP half) -- run-scoped model-backend state, named explicitly.
+"""Run-scoped model-backend state, named explicitly.
 
 A RunContext entered with `async with` owns an isolated Ollama circuit breaker
 and fail-open counters, so concurrent/sequential runs cannot poison each
-other's model-backend state. Since refactor item 4 there is no ambient
+other's model-backend state. There is no ambient
 ContextVar: a model call belongs to a run because its caller names the run --
 `staged(client, label, run=run)`, or the run its effort budget meters
 (RunEffortBudget.run) -- and `ollama_breaker_for(run)` /

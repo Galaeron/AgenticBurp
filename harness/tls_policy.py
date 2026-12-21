@@ -7,6 +7,7 @@ import logging
 from dataclasses import dataclass
 from pathlib import Path
 import ssl
+from typing import Any
 from urllib.parse import urlsplit
 
 from harness.scope_lock import parse_scope_url
@@ -29,7 +30,7 @@ class TLSPolicy:
         self._fixture_profiles = {}
 
     @classmethod
-    def from_config(cls, config=None):
+    def from_config(cls, config: Any = None) -> "TLSPolicy":
         """The policy from transport.tls of typed settings, a LoadedConfig or a
         config dict (merged over config.yaml's values and parsed strictly: an
         unknown transport.tls key -- a global verification bypass is not

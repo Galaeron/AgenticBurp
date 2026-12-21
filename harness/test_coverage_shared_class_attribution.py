@@ -1,4 +1,4 @@
-"""WG-2 open items (3) and (4): shared-class coverage attribution and driving.
+"""Shared-class coverage attribution and driving.
 
 Several catalog rows share one canonical class (five rows are ``auth``). Before this
 change ``CoverageTracker.record_findings`` stamped a finding's status on EVERY row of
@@ -51,7 +51,7 @@ def _confirmed(cells):
 
 
 class SharedClassAttributionTests(unittest.TestCase):
-    """A confirmation is attributed to the ONE row it names (WG-2 (4))."""
+    """A confirmation is attributed to the ONE row it names."""
 
     def test_username_enumeration_confirms_idnt04_only(self):
         cells = _attributed("POST", "/login", [{
@@ -167,7 +167,7 @@ class SpecificClassGuardTests(unittest.TestCase):
 
 
 class SharedClassDriverTests(unittest.TestCase):
-    """WG-2 (3): the driver hands a shared row its leg_class."""
+    """The driver hands a shared row its leg_class."""
 
     def test_idnt04_cell_is_driven_with_username_enumeration(self):
         st = _state("POST", "/login", [])

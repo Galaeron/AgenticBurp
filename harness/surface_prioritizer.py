@@ -1,5 +1,5 @@
 """
-LLM-based prioritization pass over a BATCH of candidate endpoints (method,
+LLM-based prioritization pass over a SET of candidate endpoints (method,
 URL, parameter names only -- no request/response bodies), used by the
 Burp extension's "Attack Surface Map" tab (AttackSurfacePanel.java) to
 rank pre-scanned rows beyond what the local, no-LLM PathScorer heuristic

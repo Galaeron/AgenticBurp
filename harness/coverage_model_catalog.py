@@ -482,7 +482,7 @@ CHECK_CATALOG: tuple[Check, ...] = (
           "csrf", _accepts_body, "csrf",
           "Test state-changing requests for anti-CSRF protections",
           "Cross-site request forgery (CSRF)"),
-    # WG-2 rows for registered validators that had none.
+    # Rows for registered validators that no other row covers.
     Check("WSTG-ATHZ-05", "OAuth weaknesses", Phase.ENDPOINT,
           "oauth", _has_oauth_params, "oauth",
           "Test OAuth flows for redirect_uri validation, state/PKCE and token leakage",
@@ -680,7 +680,7 @@ CHECK_CATALOG: tuple[Check, ...] = (
               "create_validation", "weak_create_validation", "duplicate_registration",
               "empty_required_fields", "missing_required_field_validation",
           )),
-    # R11-7 business flows (business_flow_validator): replay the run's own captured
+    # Business flows (business_flow_validator): replay the run's own captured
     # flow on a run-owned identity, read the resulting state back, restore what can be.
     Check("WSTG-BUSL-10", "Payment functionality (settlement tamper, payment skip)",
           Phase.ENDPOINT, "payment_tamper", _flow_shape("payment_tamper"), "business_flow",

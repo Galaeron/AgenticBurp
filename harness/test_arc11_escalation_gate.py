@@ -269,7 +269,7 @@ class AgentOutsideARunTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(default.audit_log), before)
 
     async def test_negative_control_falling_back_to_the_default_gate_shares_its_log(self):
-        with patch("harness.iterative_agent.ambient_gate", safety_gate.get_default_gate):
+        with patch.object(IterativeAgent, "gate", property(lambda self: safety_gate.get_default_gate())):
             _, default, before, sent = await self._drive()
         self.assertEqual(len(sent), 1)
         self.assertGreater(len(default.audit_log), before)

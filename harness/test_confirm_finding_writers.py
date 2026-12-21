@@ -1,4 +1,4 @@
-"""Batch G (H leftover): every finding created already confirmed goes through
+"""Every finding created already confirmed goes through
 confirmation_gate.confirm_finding. A source scan refuses a new `Finding(confirmed=True)`
 or `{"confirmed": True}` literal outside the allow-list below; caller tests show the
 routed creators still mark their findings confirmed, with the leg that did it."""

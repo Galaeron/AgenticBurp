@@ -324,8 +324,8 @@ class EgressPolicy:
         Proxy variables are advisory: a tool may ignore HTTP(S)_PROXY or open raw
         sockets, and ``allowed_hosts`` lands in NO_PROXY -- hosts that BYPASS the
         proxy, not a firewall allowlist. Nothing here enforces a destination, and
-        even ``--network none`` is docker's claim until the OWNER/LIVE NC-O1 proof
-        runs against a real container."""
+        even ``--network none`` is docker's claim until a live proof runs against
+        a real container."""
         if self.network == "none":
             mode = "no_network"
         elif self.proxy_url:
@@ -952,7 +952,7 @@ def run(image: str, args: list[str], *, timeout: float = 120.0,
     `egress` threads a per-run egress policy into the argv; with
     `enforce_egress=True` a run that has NO policy is refused (EgressPolicyRequired,
     fail closed). `cancel` (an asyncio.Event, CancelToken or zero-arg callable)
-    aborts before launch and, I05-C, stops a running tool: its CLI process tree is
+    aborts before launch and stops a running tool: its CLI process tree is
     terminated and the exact container removed before ToolRunCancelled is raised.
     Output is bounded to `max_output` bytes per stream while it is read. When the
     container cannot be proved removed, ToolCleanupFailed is raised. `receipt`, when

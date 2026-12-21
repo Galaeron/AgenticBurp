@@ -14,7 +14,7 @@ def _entry(entry, known_names=None):
     if set(entry) - {'path', 'owner', 'shared_with', 'public', 'authenticated'}:
         raise ValueError('unknown ownership field')
     method, _ = parse_pattern(entry.get('path'))
-    # Reuse RV-S syntax/matcher, but ownership must preserve concrete object IDs.
+    # Reuse the protected-routes pattern syntax/matcher, but ownership must preserve concrete object IDs.
     path = entry['path'].split()[-1]
     owner = entry.get('owner', '')
     shares = entry.get('shared_with', [])

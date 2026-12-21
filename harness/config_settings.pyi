@@ -1,0 +1,857 @@
+"""Typed settings for mypy, generated from harness/config_model.py by
+harness/config_settings_gen.py -- do not edit; run `python -m harness.config_settings_gen`.
+Never imported at run time: config_model.Settings names HarnessConfig under TYPE_CHECKING."""
+from typing import Any, Literal, overload
+
+from pydantic import BaseModel
+
+
+class AccessMatrixSettings(BaseModel):
+    report_section: bool
+    max_questions_per_round: int
+
+
+class AdaptiveRespinSettings(BaseModel):
+    enabled: bool
+    max_rounds: int
+    min_actionable_confidence: int | float
+
+
+class AgentDefaultsSettings(BaseModel):
+    model: str
+    temperature: int | float
+
+
+class AgentSection(BaseModel):
+    enabled: bool | None
+    model: str | None
+    temperature: int | float | None
+
+
+class AnalyzeSettings(BaseModel):
+    max_requests: int | None
+
+
+class AppMapSettings(BaseModel):
+    report_section: bool
+
+
+class AuthzSettings(BaseModel):
+    protected_paths: dict[str, list[Any]] | None
+    owners: dict[str, list[Any]] | None
+    self_observed_ownership: bool
+
+
+class AutonomousDiscoverySettings(BaseModel):
+    enabled: bool
+    trigger_categories: list[str]
+    max_new_requests_per_trigger: int
+    candidate_paths: list[str]
+
+
+class BrowserXssSettings(BaseModel):
+    enabled: bool
+    wait_ms: int
+    max_visits: int
+    cdp_endpoint: str
+
+
+class BusinessContextSettings(BaseModel):
+    enabled: bool
+
+
+class CollaboratorSettings(BaseModel):
+    bind_host: str | None
+    advertise_host: str | None
+    port: int | None
+    approved_origin: str | None
+
+
+class ConcurrencySettings(BaseModel):
+    max_parallel_agents: int
+    max_concurrent_validations: int
+    early_termination_batch_size: int
+
+
+class CoordinatorSettings(BaseModel):
+    model: str
+    temperature: int | float
+    fail_open_mode: str
+    cloud_primary: bool
+    cloud_model: str | None
+    cloud_reasoning: bool
+    routing_mode: str
+    seed: int | None
+    provider: str
+    max_body_chars: int
+    base_url: str
+
+
+class CrossSitePocSettings(BaseModel):
+    enabled: bool
+
+
+class DriverCaptureSettings(BaseModel):
+    enabled: bool
+    wait_ms: int
+    max_captured: int
+    spa_navigation: bool
+    max_views: int
+    max_depth: int
+    declared_views: int
+    route_probes: int
+    file_uploads: bool
+    max_uploads: int
+
+
+class EffortBudgetSettings(BaseModel):
+    mode: str
+    total_tokens: int | None
+
+
+class EngagementExperimentsSettings(BaseModel):
+    enabled: bool
+    max_runs: int
+    planner: bool
+
+
+class EngagementFinalPassSettings(BaseModel):
+    enabled: bool
+    reserve_seconds: int | float
+
+
+class EngagementFormTemplatesSettings(BaseModel):
+    enabled: bool
+    baseline: bool
+    max_forms: int
+
+
+class EngagementRecrawlSettings(BaseModel):
+    enabled: bool
+    max_rounds: int
+    min_new_routes: int
+    max_new_routes: int
+    max_routes_per_round: int
+
+
+class EngagementRetryRoundsSettings(BaseModel):
+    enabled: bool
+    growth: int | float
+    max_rounds: int
+    reserve_seconds: int | float
+    max_step_budget: int
+    breaker_wait_seconds: int | float
+    max_idle_rounds: int
+
+
+class EngagementServerErrorsSettings(BaseModel):
+    enabled: bool
+    max_lead_confirmations: int
+
+
+class EngagementSettings(BaseModel):
+    auto_escalate: bool
+    max_auto_escalations: int
+    driver_execute: bool
+    feature_crawl: bool
+    form_templates: EngagementFormTemplatesSettings
+    coverage_drive_legs: bool
+    discovery_ffuf: bool
+    discovery_ffuf_wordlist: str
+    discovery_ffuf_image: str
+    discovery_recursion_depth: int
+    discovery_recursion_max_requests: int
+    coverage_leg_budget: int
+    coverage_parameter_field_cap: int
+    capture_review_limit: int
+    capture_review_seconds: int | float
+    coverage_request_reserve: int
+    investigation_seconds: int | float
+    coverage_drive_seconds: int | float
+    coverage_endpoint_check_share: int | float
+    coverage_identity_substitution: bool
+    phase_slices: dict[str, int | float]
+    review_overlap: bool
+    review_on_idle_seconds: int | float
+    crawl_per_principal: bool
+    recrawl: EngagementRecrawlSettings
+    max_precondition_legs: int | str
+    discovery_max_endpoints: int
+    retry_rounds: EngagementRetryRoundsSettings
+    final_pass: EngagementFinalPassSettings
+    coverage_drive_rollover: bool
+    server_errors: EngagementServerErrorsSettings
+    experiments: EngagementExperimentsSettings
+    access_expectations: list[dict[str, Any]]
+    driver_max_requests: int | None
+    browser_bindings: list[dict[str, Any]] | None
+    declared_workflows: list[Any] | None
+    coverage_drive_cases: bool
+    coverage_case_budget: int
+
+
+class GithubAdvisoriesSettings(BaseModel):
+    enabled: bool
+    token: str | None
+    max_lookups_per_exchange: int
+    snapshot_path: str | None
+    offline: bool
+
+
+class HarnessConfig(BaseModel):
+    operating_profile: str
+    transport: TransportSettings
+    ollama: OllamaSettings
+    prompt_budget: PromptBudgetSettings
+    concurrency: ConcurrencySettings
+    coordinator: CoordinatorSettings
+    adaptive_respin: AdaptiveRespinSettings
+    throttle: ThrottleSettings
+    models: ModelsSettings
+    iterative_agent: IterativeAgentSettings
+    browser_xss: BrowserXssSettings
+    driver_capture: DriverCaptureSettings
+    cross_site_poc: CrossSitePocSettings
+    engagement: EngagementSettings
+    business_context: BusinessContextSettings
+    retry_budget: RetryBudgetSettings
+    agent_defaults: AgentDefaultsSettings
+    agents: dict[str, AgentSection]
+    privacy: PrivacySettings
+    github_advisories: GithubAdvisoriesSettings
+    package_registry_checks: PackageRegistryChecksSettings
+    kev_check: KevCheckSettings
+    effort_budget: EffortBudgetSettings
+    server: ServerSettings
+    validators: ValidatorsSettings
+    autonomous_discovery: AutonomousDiscoverySettings
+    surface_prioritization: SurfacePrioritizationSettings
+    oracle: OracleSettings
+    reporting: ReportingSettings
+    access_matrix: AccessMatrixSettings
+    app_map: AppMapSettings
+    writeups: WriteupsSettings
+    pattern_memory: PatternMemorySettings
+    store: StoreSettings
+    runs: RunsSettings
+    authz: AuthzSettings
+    analyze: AnalyzeSettings | None
+    collaborator: CollaboratorSettings | None
+    security: SecuritySettings
+    leg_self_test: LegSelfTestSettings
+
+
+class IterativeAgentSettings(BaseModel):
+    enabled: bool
+    max_steps: int
+    model_error_retries: int
+    history_window: int
+    max_requests: int | None
+
+
+class KevCheckSettings(BaseModel):
+    enabled: bool
+    local_file: str | None
+    cache_ttl_hours: int | float
+
+
+class LegSelfTestSettings(BaseModel):
+    enabled: bool
+
+
+class ModelsSettings(BaseModel):
+    cloud: list[str]
+
+
+class OllamaRateLimitSettings(BaseModel):
+    enabled: bool
+    burst_calls: int
+    calls_per_minute: int
+    max_wait_seconds: int
+
+
+class OllamaSettings(BaseModel):
+    base_url: str
+    timeout_seconds: int
+    transient_retries: int
+    allow_cloud_models: bool
+    rate_limit: OllamaRateLimitSettings
+    num_ctx: int | None
+    seed: int | None
+    think: bool | list[str] | None
+    api: str | None
+    max_output_tokens: int | None
+    reasoning_effort: str | None
+
+
+class OracleSettings(BaseModel):
+    enabled: bool
+    n_required: int
+    safe_passive_default: bool
+
+
+class PackageRegistryChecksSettings(BaseModel):
+    enabled: bool
+    minimum_age_days: int | float
+
+
+class PatternMemorySettings(BaseModel):
+    enabled: bool
+    path: str | None
+
+
+class PrivacySettings(BaseModel):
+    external_lookups: bool
+
+
+class PromptBudgetSettings(BaseModel):
+    model_context_tokens: int | None
+    answer_tokens: int
+    unknown_context_tokens: int
+
+
+class ReportingSettings(BaseModel):
+    quarantine_unverified_leads: bool
+    gate_low_confidence_generic: bool
+    generic_confidence_floor: int | float
+    gate_uncorroborated_catchall: bool
+    handoff_section: bool
+    scanner_overlap_appendix: bool
+
+
+class RetryBudgetSettings(BaseModel):
+    max_retries: int
+    max_agents: int
+    max_tokens_per_vuln: int
+    stop_on_found: bool
+    min_actionable_confidence: int | float
+
+
+class RunsHypothesisCacheSettings(BaseModel):
+    enabled: bool
+
+
+class RunsSettings(BaseModel):
+    max_requests: int | None
+    hypothesis_cache: RunsHypothesisCacheSettings
+    journal: bool
+    output_dir: str | None
+    cache_namespace: str | None
+    request_timeout_seconds: int | float
+
+
+class SecuritySettings(BaseModel):
+    pin_connect_address: bool
+
+
+class ServerSettings(BaseModel):
+    host: str
+    port: int
+    auth_token: str | None
+    allowed_hosts: list[Any]
+    max_body_chars: int
+    require_read_auth: bool
+    enable_wipe_endpoint: bool
+    trusted_hosts: list[str] | None
+
+
+class StoreSettings(BaseModel):
+    evidence_retention_days: int | float
+    engagement_retention_days: int | float
+
+
+class SurfacePrioritizationSettings(BaseModel):
+    enabled: bool
+    model: str
+    temperature: int | float
+    max_items_per_call: int
+
+
+class ThrottleSettings(BaseModel):
+    max_requests_per_second: int
+
+
+class TransportSessionFreshnessSettings(BaseModel):
+    enabled: bool
+    window: int
+    min_denials: int
+    min_routes: int
+    denial_rate: int | float
+
+
+class TransportSettings(BaseModel):
+    tls: TransportTlsSettings
+    session_probe: dict[str, Any] | None
+    max_session_refreshes: int
+    session_freshness: TransportSessionFreshnessSettings
+    route_5xx_threshold: int
+    route_circuit_cooldown_seconds: int
+    http2: bool | None
+    captured_only: bool
+    excluded_path_prefixes: list[str]
+
+
+class TransportTlsSettings(BaseModel):
+    ca_bundle: str | None
+    fixture_insecure_origins: list[str]
+    fixture_insecure_reason: str | None
+
+
+class ValidatorSection(BaseModel):
+    enabled: bool | None
+    timeout: int | float | None
+    def __getattr__(self, name: str) -> Any: ...
+
+
+class ValidatorsAuthSequenceSettings(BaseModel):
+    confirm_lookup: bool
+    enabled: bool | None
+
+
+class ValidatorsBusinessFlowSettings(BaseModel):
+    enabled: bool
+    read_backs: list[str]
+    mfa_status_reads: list[str]
+    max_variants: int
+    settlement_race: bool
+    race_copies: int
+    coupons: dict[str, Any] | None
+
+
+class ValidatorsChallengeEchoSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+    confirm: bool
+    active_submit: bool
+    max_submissions: int
+
+
+class ValidatorsCommandInjectionSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+
+
+class ValidatorsCrossIdentitySettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+    max_identities: int
+    delete_restore_method: str | None
+
+
+class ValidatorsOpenRedirectSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+
+
+class ValidatorsPathTraversalSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+
+
+class ValidatorsRateLimitSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+    min_attempts: int
+    confirm_reset_answer: bool
+
+
+class ValidatorsResetTokenSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+    samples: int
+
+
+class ValidatorsSettings(BaseModel):
+    enabled: bool
+    active_enabled: bool
+    allow_mutating_replay: bool
+    confirm_replay: bool
+    max_burst_size: int
+    sqlmap: ValidatorsSqlmapSettings
+    cross_identity: ValidatorsCrossIdentitySettings
+    command_injection: ValidatorsCommandInjectionSettings
+    ssti: ValidatorsSstiSettings
+    path_traversal: ValidatorsPathTraversalSettings
+    open_redirect: ValidatorsOpenRedirectSettings
+    verb_tamper: ValidatorsVerbTamperSettings
+    rate_limit: ValidatorsRateLimitSettings
+    auth_sequence: ValidatorsAuthSequenceSettings
+    challenge_echo: ValidatorsChallengeEchoSettings
+    reset_token: ValidatorsResetTokenSettings
+    toctou: ValidatorsToctouSettings
+    write_integrity: ValidatorsWriteIntegritySettings
+    business_flow: ValidatorsBusinessFlowSettings
+    plan_dispatch_max: int | None
+    oob_callbacks_enabled: bool | None
+    mutating_ceiling_by_check: dict[str, int] | None
+    max_mutating_requests_per_finding: int | None
+    def __getattr__(self, name: str) -> ValidatorSection: ...
+
+
+class ValidatorsSqlmapSettings(BaseModel):
+    enabled: bool
+    binary: str
+    timeout_seconds: int
+    level: int
+    risk: int
+    create_endpoint_max_requests: int
+    endpoint_family_seconds: int
+    container_image: str | None
+
+
+class ValidatorsSstiSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+
+
+class ValidatorsToctouSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+    burst_size: int
+
+
+class ValidatorsVerbTamperSettings(BaseModel):
+    enabled: bool
+    timeout: int | float
+    try_mutating_methods: bool
+
+
+class ValidatorsWriteIntegritySettings(BaseModel):
+    enabled: bool
+    restore_routes: list[str]
+
+
+class WriteupsSettings(BaseModel):
+    export_markdown: bool
+    model_phrasing: bool
+    model: str
+
+
+@overload
+def typed_section(name: Literal['operating_profile'], values: dict[str, Any] | None = None) -> str: ...
+@overload
+def typed_section(name: Literal['transport'], values: dict[str, Any] | None = None) -> TransportSettings: ...
+@overload
+def typed_section(name: Literal['ollama'], values: dict[str, Any] | None = None) -> OllamaSettings: ...
+@overload
+def typed_section(name: Literal['prompt_budget'], values: dict[str, Any] | None = None) -> PromptBudgetSettings: ...
+@overload
+def typed_section(name: Literal['concurrency'], values: dict[str, Any] | None = None) -> ConcurrencySettings: ...
+@overload
+def typed_section(name: Literal['coordinator'], values: dict[str, Any] | None = None) -> CoordinatorSettings: ...
+@overload
+def typed_section(name: Literal['adaptive_respin'], values: dict[str, Any] | None = None) -> AdaptiveRespinSettings: ...
+@overload
+def typed_section(name: Literal['throttle'], values: dict[str, Any] | None = None) -> ThrottleSettings: ...
+@overload
+def typed_section(name: Literal['models'], values: dict[str, Any] | None = None) -> ModelsSettings: ...
+@overload
+def typed_section(name: Literal['iterative_agent'], values: dict[str, Any] | None = None) -> IterativeAgentSettings: ...
+@overload
+def typed_section(name: Literal['browser_xss'], values: dict[str, Any] | None = None) -> BrowserXssSettings: ...
+@overload
+def typed_section(name: Literal['driver_capture'], values: dict[str, Any] | None = None) -> DriverCaptureSettings: ...
+@overload
+def typed_section(name: Literal['cross_site_poc'], values: dict[str, Any] | None = None) -> CrossSitePocSettings: ...
+@overload
+def typed_section(name: Literal['engagement'], values: dict[str, Any] | None = None) -> EngagementSettings: ...
+@overload
+def typed_section(name: Literal['business_context'], values: dict[str, Any] | None = None) -> BusinessContextSettings: ...
+@overload
+def typed_section(name: Literal['retry_budget'], values: dict[str, Any] | None = None) -> RetryBudgetSettings: ...
+@overload
+def typed_section(name: Literal['agent_defaults'], values: dict[str, Any] | None = None) -> AgentDefaultsSettings: ...
+@overload
+def typed_section(name: Literal['agents'], values: dict[str, Any] | None = None) -> dict[str, AgentSection]: ...
+@overload
+def typed_section(name: Literal['privacy'], values: dict[str, Any] | None = None) -> PrivacySettings: ...
+@overload
+def typed_section(name: Literal['github_advisories'], values: dict[str, Any] | None = None) -> GithubAdvisoriesSettings: ...
+@overload
+def typed_section(name: Literal['package_registry_checks'], values: dict[str, Any] | None = None) -> PackageRegistryChecksSettings: ...
+@overload
+def typed_section(name: Literal['kev_check'], values: dict[str, Any] | None = None) -> KevCheckSettings: ...
+@overload
+def typed_section(name: Literal['effort_budget'], values: dict[str, Any] | None = None) -> EffortBudgetSettings: ...
+@overload
+def typed_section(name: Literal['server'], values: dict[str, Any] | None = None) -> ServerSettings: ...
+@overload
+def typed_section(name: Literal['validators'], values: dict[str, Any] | None = None) -> ValidatorsSettings: ...
+@overload
+def typed_section(name: Literal['autonomous_discovery'], values: dict[str, Any] | None = None) -> AutonomousDiscoverySettings: ...
+@overload
+def typed_section(name: Literal['surface_prioritization'], values: dict[str, Any] | None = None) -> SurfacePrioritizationSettings: ...
+@overload
+def typed_section(name: Literal['oracle'], values: dict[str, Any] | None = None) -> OracleSettings: ...
+@overload
+def typed_section(name: Literal['reporting'], values: dict[str, Any] | None = None) -> ReportingSettings: ...
+@overload
+def typed_section(name: Literal['access_matrix'], values: dict[str, Any] | None = None) -> AccessMatrixSettings: ...
+@overload
+def typed_section(name: Literal['app_map'], values: dict[str, Any] | None = None) -> AppMapSettings: ...
+@overload
+def typed_section(name: Literal['writeups'], values: dict[str, Any] | None = None) -> WriteupsSettings: ...
+@overload
+def typed_section(name: Literal['pattern_memory'], values: dict[str, Any] | None = None) -> PatternMemorySettings: ...
+@overload
+def typed_section(name: Literal['store'], values: dict[str, Any] | None = None) -> StoreSettings: ...
+@overload
+def typed_section(name: Literal['runs'], values: dict[str, Any] | None = None) -> RunsSettings: ...
+@overload
+def typed_section(name: Literal['authz'], values: dict[str, Any] | None = None) -> AuthzSettings: ...
+@overload
+def typed_section(name: Literal['analyze'], values: dict[str, Any] | None = None) -> AnalyzeSettings | None: ...
+@overload
+def typed_section(name: Literal['collaborator'], values: dict[str, Any] | None = None) -> CollaboratorSettings | None: ...
+@overload
+def typed_section(name: Literal['security'], values: dict[str, Any] | None = None) -> SecuritySettings: ...
+@overload
+def typed_section(name: Literal['leg_self_test'], values: dict[str, Any] | None = None) -> LegSelfTestSettings: ...
+@overload
+def typed_section(name: str, values: dict[str, Any] | None = None) -> Any: ...
+@overload
+def section_from(name: Literal['operating_profile'], value: Any) -> str: ...
+@overload
+def section_from(name: Literal['transport'], value: Any) -> TransportSettings: ...
+@overload
+def section_from(name: Literal['ollama'], value: Any) -> OllamaSettings: ...
+@overload
+def section_from(name: Literal['prompt_budget'], value: Any) -> PromptBudgetSettings: ...
+@overload
+def section_from(name: Literal['concurrency'], value: Any) -> ConcurrencySettings: ...
+@overload
+def section_from(name: Literal['coordinator'], value: Any) -> CoordinatorSettings: ...
+@overload
+def section_from(name: Literal['adaptive_respin'], value: Any) -> AdaptiveRespinSettings: ...
+@overload
+def section_from(name: Literal['throttle'], value: Any) -> ThrottleSettings: ...
+@overload
+def section_from(name: Literal['models'], value: Any) -> ModelsSettings: ...
+@overload
+def section_from(name: Literal['iterative_agent'], value: Any) -> IterativeAgentSettings: ...
+@overload
+def section_from(name: Literal['browser_xss'], value: Any) -> BrowserXssSettings: ...
+@overload
+def section_from(name: Literal['driver_capture'], value: Any) -> DriverCaptureSettings: ...
+@overload
+def section_from(name: Literal['cross_site_poc'], value: Any) -> CrossSitePocSettings: ...
+@overload
+def section_from(name: Literal['engagement'], value: Any) -> EngagementSettings: ...
+@overload
+def section_from(name: Literal['business_context'], value: Any) -> BusinessContextSettings: ...
+@overload
+def section_from(name: Literal['retry_budget'], value: Any) -> RetryBudgetSettings: ...
+@overload
+def section_from(name: Literal['agent_defaults'], value: Any) -> AgentDefaultsSettings: ...
+@overload
+def section_from(name: Literal['agents'], value: Any) -> dict[str, AgentSection]: ...
+@overload
+def section_from(name: Literal['privacy'], value: Any) -> PrivacySettings: ...
+@overload
+def section_from(name: Literal['github_advisories'], value: Any) -> GithubAdvisoriesSettings: ...
+@overload
+def section_from(name: Literal['package_registry_checks'], value: Any) -> PackageRegistryChecksSettings: ...
+@overload
+def section_from(name: Literal['kev_check'], value: Any) -> KevCheckSettings: ...
+@overload
+def section_from(name: Literal['effort_budget'], value: Any) -> EffortBudgetSettings: ...
+@overload
+def section_from(name: Literal['server'], value: Any) -> ServerSettings: ...
+@overload
+def section_from(name: Literal['validators'], value: Any) -> ValidatorsSettings: ...
+@overload
+def section_from(name: Literal['autonomous_discovery'], value: Any) -> AutonomousDiscoverySettings: ...
+@overload
+def section_from(name: Literal['surface_prioritization'], value: Any) -> SurfacePrioritizationSettings: ...
+@overload
+def section_from(name: Literal['oracle'], value: Any) -> OracleSettings: ...
+@overload
+def section_from(name: Literal['reporting'], value: Any) -> ReportingSettings: ...
+@overload
+def section_from(name: Literal['access_matrix'], value: Any) -> AccessMatrixSettings: ...
+@overload
+def section_from(name: Literal['app_map'], value: Any) -> AppMapSettings: ...
+@overload
+def section_from(name: Literal['writeups'], value: Any) -> WriteupsSettings: ...
+@overload
+def section_from(name: Literal['pattern_memory'], value: Any) -> PatternMemorySettings: ...
+@overload
+def section_from(name: Literal['store'], value: Any) -> StoreSettings: ...
+@overload
+def section_from(name: Literal['runs'], value: Any) -> RunsSettings: ...
+@overload
+def section_from(name: Literal['authz'], value: Any) -> AuthzSettings: ...
+@overload
+def section_from(name: Literal['analyze'], value: Any) -> AnalyzeSettings | None: ...
+@overload
+def section_from(name: Literal['collaborator'], value: Any) -> CollaboratorSettings | None: ...
+@overload
+def section_from(name: Literal['security'], value: Any) -> SecuritySettings: ...
+@overload
+def section_from(name: Literal['leg_self_test'], value: Any) -> LegSelfTestSettings: ...
+@overload
+def section_from(name: str, value: Any) -> Any: ...
+@overload
+def section_of(config: Any, name: Literal['operating_profile']) -> str: ...
+@overload
+def section_of(config: Any, name: Literal['transport']) -> TransportSettings: ...
+@overload
+def section_of(config: Any, name: Literal['ollama']) -> OllamaSettings: ...
+@overload
+def section_of(config: Any, name: Literal['prompt_budget']) -> PromptBudgetSettings: ...
+@overload
+def section_of(config: Any, name: Literal['concurrency']) -> ConcurrencySettings: ...
+@overload
+def section_of(config: Any, name: Literal['coordinator']) -> CoordinatorSettings: ...
+@overload
+def section_of(config: Any, name: Literal['adaptive_respin']) -> AdaptiveRespinSettings: ...
+@overload
+def section_of(config: Any, name: Literal['throttle']) -> ThrottleSettings: ...
+@overload
+def section_of(config: Any, name: Literal['models']) -> ModelsSettings: ...
+@overload
+def section_of(config: Any, name: Literal['iterative_agent']) -> IterativeAgentSettings: ...
+@overload
+def section_of(config: Any, name: Literal['browser_xss']) -> BrowserXssSettings: ...
+@overload
+def section_of(config: Any, name: Literal['driver_capture']) -> DriverCaptureSettings: ...
+@overload
+def section_of(config: Any, name: Literal['cross_site_poc']) -> CrossSitePocSettings: ...
+@overload
+def section_of(config: Any, name: Literal['engagement']) -> EngagementSettings: ...
+@overload
+def section_of(config: Any, name: Literal['business_context']) -> BusinessContextSettings: ...
+@overload
+def section_of(config: Any, name: Literal['retry_budget']) -> RetryBudgetSettings: ...
+@overload
+def section_of(config: Any, name: Literal['agent_defaults']) -> AgentDefaultsSettings: ...
+@overload
+def section_of(config: Any, name: Literal['agents']) -> dict[str, AgentSection]: ...
+@overload
+def section_of(config: Any, name: Literal['privacy']) -> PrivacySettings: ...
+@overload
+def section_of(config: Any, name: Literal['github_advisories']) -> GithubAdvisoriesSettings: ...
+@overload
+def section_of(config: Any, name: Literal['package_registry_checks']) -> PackageRegistryChecksSettings: ...
+@overload
+def section_of(config: Any, name: Literal['kev_check']) -> KevCheckSettings: ...
+@overload
+def section_of(config: Any, name: Literal['effort_budget']) -> EffortBudgetSettings: ...
+@overload
+def section_of(config: Any, name: Literal['server']) -> ServerSettings: ...
+@overload
+def section_of(config: Any, name: Literal['validators']) -> ValidatorsSettings: ...
+@overload
+def section_of(config: Any, name: Literal['autonomous_discovery']) -> AutonomousDiscoverySettings: ...
+@overload
+def section_of(config: Any, name: Literal['surface_prioritization']) -> SurfacePrioritizationSettings: ...
+@overload
+def section_of(config: Any, name: Literal['oracle']) -> OracleSettings: ...
+@overload
+def section_of(config: Any, name: Literal['reporting']) -> ReportingSettings: ...
+@overload
+def section_of(config: Any, name: Literal['access_matrix']) -> AccessMatrixSettings: ...
+@overload
+def section_of(config: Any, name: Literal['app_map']) -> AppMapSettings: ...
+@overload
+def section_of(config: Any, name: Literal['writeups']) -> WriteupsSettings: ...
+@overload
+def section_of(config: Any, name: Literal['pattern_memory']) -> PatternMemorySettings: ...
+@overload
+def section_of(config: Any, name: Literal['store']) -> StoreSettings: ...
+@overload
+def section_of(config: Any, name: Literal['runs']) -> RunsSettings: ...
+@overload
+def section_of(config: Any, name: Literal['authz']) -> AuthzSettings: ...
+@overload
+def section_of(config: Any, name: Literal['analyze']) -> AnalyzeSettings | None: ...
+@overload
+def section_of(config: Any, name: Literal['collaborator']) -> CollaboratorSettings | None: ...
+@overload
+def section_of(config: Any, name: Literal['security']) -> SecuritySettings: ...
+@overload
+def section_of(config: Any, name: Literal['leg_self_test']) -> LegSelfTestSettings: ...
+@overload
+def section_of(config: Any, name: str) -> Any: ...
+@overload
+def section_types_only(name: Literal['operating_profile'], value: Any) -> str: ...
+@overload
+def section_types_only(name: Literal['transport'], value: Any) -> TransportSettings: ...
+@overload
+def section_types_only(name: Literal['ollama'], value: Any) -> OllamaSettings: ...
+@overload
+def section_types_only(name: Literal['prompt_budget'], value: Any) -> PromptBudgetSettings: ...
+@overload
+def section_types_only(name: Literal['concurrency'], value: Any) -> ConcurrencySettings: ...
+@overload
+def section_types_only(name: Literal['coordinator'], value: Any) -> CoordinatorSettings: ...
+@overload
+def section_types_only(name: Literal['adaptive_respin'], value: Any) -> AdaptiveRespinSettings: ...
+@overload
+def section_types_only(name: Literal['throttle'], value: Any) -> ThrottleSettings: ...
+@overload
+def section_types_only(name: Literal['models'], value: Any) -> ModelsSettings: ...
+@overload
+def section_types_only(name: Literal['iterative_agent'], value: Any) -> IterativeAgentSettings: ...
+@overload
+def section_types_only(name: Literal['browser_xss'], value: Any) -> BrowserXssSettings: ...
+@overload
+def section_types_only(name: Literal['driver_capture'], value: Any) -> DriverCaptureSettings: ...
+@overload
+def section_types_only(name: Literal['cross_site_poc'], value: Any) -> CrossSitePocSettings: ...
+@overload
+def section_types_only(name: Literal['engagement'], value: Any) -> EngagementSettings: ...
+@overload
+def section_types_only(name: Literal['business_context'], value: Any) -> BusinessContextSettings: ...
+@overload
+def section_types_only(name: Literal['retry_budget'], value: Any) -> RetryBudgetSettings: ...
+@overload
+def section_types_only(name: Literal['agent_defaults'], value: Any) -> AgentDefaultsSettings: ...
+@overload
+def section_types_only(name: Literal['agents'], value: Any) -> dict[str, AgentSection]: ...
+@overload
+def section_types_only(name: Literal['privacy'], value: Any) -> PrivacySettings: ...
+@overload
+def section_types_only(name: Literal['github_advisories'], value: Any) -> GithubAdvisoriesSettings: ...
+@overload
+def section_types_only(name: Literal['package_registry_checks'], value: Any) -> PackageRegistryChecksSettings: ...
+@overload
+def section_types_only(name: Literal['kev_check'], value: Any) -> KevCheckSettings: ...
+@overload
+def section_types_only(name: Literal['effort_budget'], value: Any) -> EffortBudgetSettings: ...
+@overload
+def section_types_only(name: Literal['server'], value: Any) -> ServerSettings: ...
+@overload
+def section_types_only(name: Literal['validators'], value: Any) -> ValidatorsSettings: ...
+@overload
+def section_types_only(name: Literal['autonomous_discovery'], value: Any) -> AutonomousDiscoverySettings: ...
+@overload
+def section_types_only(name: Literal['surface_prioritization'], value: Any) -> SurfacePrioritizationSettings: ...
+@overload
+def section_types_only(name: Literal['oracle'], value: Any) -> OracleSettings: ...
+@overload
+def section_types_only(name: Literal['reporting'], value: Any) -> ReportingSettings: ...
+@overload
+def section_types_only(name: Literal['access_matrix'], value: Any) -> AccessMatrixSettings: ...
+@overload
+def section_types_only(name: Literal['app_map'], value: Any) -> AppMapSettings: ...
+@overload
+def section_types_only(name: Literal['writeups'], value: Any) -> WriteupsSettings: ...
+@overload
+def section_types_only(name: Literal['pattern_memory'], value: Any) -> PatternMemorySettings: ...
+@overload
+def section_types_only(name: Literal['store'], value: Any) -> StoreSettings: ...
+@overload
+def section_types_only(name: Literal['runs'], value: Any) -> RunsSettings: ...
+@overload
+def section_types_only(name: Literal['authz'], value: Any) -> AuthzSettings: ...
+@overload
+def section_types_only(name: Literal['analyze'], value: Any) -> AnalyzeSettings | None: ...
+@overload
+def section_types_only(name: Literal['collaborator'], value: Any) -> CollaboratorSettings | None: ...
+@overload
+def section_types_only(name: Literal['security'], value: Any) -> SecuritySettings: ...
+@overload
+def section_types_only(name: Literal['leg_self_test'], value: Any) -> LegSelfTestSettings: ...
+@overload
+def section_types_only(name: str, value: Any) -> Any: ...

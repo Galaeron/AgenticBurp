@@ -1,4 +1,4 @@
-"""ARC-9 guard for the store split: harness.store is a facade over nine repositories, and a patch
+"""Guard for the store split: harness.store is a facade over nine repositories, and a patch
 on the facade must reach every caller, exactly as when store.py was one module.
 
 The contract (harness/store.py): the facade owns the mutable state; a repository function reads

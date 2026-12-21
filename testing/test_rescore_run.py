@@ -154,7 +154,7 @@ class RunFromFilesTests(unittest.TestCase):
 
 
 class RescoreCompletionThroughRunnerTests(unittest.TestCase):
-    """R41 at the runner's own boundary: the scorecard's provenance carries the
+    """At the runner's own boundary: the scorecard's provenance carries the
     source run's completion status instead of asserting complete=True."""
 
     def _card(self, complete):

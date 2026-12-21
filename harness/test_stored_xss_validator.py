@@ -55,12 +55,12 @@ class StoredXssGateSelectionTests(unittest.TestCase):
 
 
 class _PolicyAwareDriver:
-    """Records the SC-7 policy kwargs a caller forwards."""
+    """Records the browser gate/budget policy kwargs a caller forwards."""
     def __init__(self):
         self.calls = []
 
     async def visit(self, url, *, wait_ms=1200, headers=None,
-                     scope=None, cancel=None, gate=None, budget=None):
+                     scope=None, cancel=None, gate=None, budget=None, run_context=None):
         self.calls.append(dict(scope=scope, cancel=cancel, gate=gate, budget=budget))
         return ExecutionObservation(url=url, console=[_NONCE])
 

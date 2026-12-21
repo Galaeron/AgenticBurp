@@ -1,4 +1,4 @@
-"""I05 batch D: the run's browser keeps the captured identity on the run's origin.
+"""The run's browser keeps the captured identity on the run's origin.
 
 Real Chromium against owned loopback servers: the run origin A (127.0.0.1), the
 same host on another port B, another in-scope host H (127.0.0.2) and an
@@ -402,7 +402,7 @@ class AddressPinTests(unittest.TestCase):
                 await run.address_pins.address_for("app.test")
                 return await PlaywrightDriver().visit(
                     f"http://app.test:{self.first.port}/page", wait_ms=1000,
-                    headers=headers, scope=run.scope)
+                    headers=headers, scope=run.scope, run_context=run)
 
         patches = [patch("socket.getaddrinfo", side_effect=resolver), *extra_patches]
         for p in patches:
@@ -458,7 +458,8 @@ class ResolverRulesTests(unittest.TestCase):
             async with run:
                 await run.address_pins.address_for("app.test") if pins else None
                 router = _IdentityRouter(url=url, headers=None, scope=run.scope, cancel=None,
-                                         gate=None, budget=None, timeout_s=5, label="test")
+                                         gate=None, budget=None, timeout_s=5, label="test",
+                                         run_context=run)
                 return await router.launch_args()
 
         with patch("socket.getaddrinfo", side_effect=_Resolver(answers)):
@@ -495,6 +496,41 @@ class ConnectionBoundaryTests(_BrowserFixture):
             self._visit("/isolation", wait_ms=2500)
         self.assertTrue(self.o.got,
                         "an unrouted prefetch no longer reaches the out-of-scope host -- vacuous")
+
+
+class RouterRunFeedTests(unittest.TestCase):
+    """A page's own calls are offered to the route feed of the run the router was
+    given; an entered run the router was not given is never consulted."""
+
+    class _Feed:
+        def __init__(self):
+            self.seen = []
+
+        def observe_response(self, **kw):
+            self.seen.append((kw["method"], kw["url"]))
+
+    class _Response:
+        status_code, headers, text = 200, {}, "{}"
+
+    def _offer(self, *, give_run):
+        run = RunContext.create(allowed_hosts=["app.test"], max_requests=5)
+        run.route_feed = feed = self._Feed()
+
+        async def go():
+            async with run:
+                router = _IdentityRouter(url="http://app.test/", headers=None, scope=run.scope,
+                                         cancel=None, gate=None, budget=None, timeout_s=5,
+                                         label="test", run_context=run if give_run else None)
+                router._offer_route("http://app.test/api/items", "GET", None, self._Response())
+
+        asyncio.run(go())
+        return feed.seen
+
+    def test_the_given_runs_feed_is_offered_the_call(self):
+        self.assertEqual(self._offer(give_run=True), [("GET", "http://app.test/api/items")])
+
+    def test_control_an_entered_run_not_given_is_not_offered_anything(self):
+        self.assertEqual(self._offer(give_run=False), [])
 
 
 if __name__ == "__main__":

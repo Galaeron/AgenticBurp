@@ -172,7 +172,7 @@ class TelemetryInvocationBindingTests(unittest.TestCase):
     def test_two_overlapping_analyze_calls_persist_under_distinct_run_ids(self):
         """The real production caller: two top-level Orchestrator.analyze()
         invocations overlapping each name their own run_context.run_id where they
-        persist findings (item 4: passed, not bound), not a shared/global value."""
+        persist findings (passed, not bound), not a shared/global value."""
         import yaml
         cfg = yaml.safe_load((_HARNESS / "config.yaml").read_text(encoding="utf-8")) or {}
         cfg.setdefault("validators", {})["active_enabled"] = False
@@ -227,7 +227,7 @@ class TelemetryInvocationBindingTests(unittest.TestCase):
 
 
 class AdvisoryLookupRunBucketTests(unittest.TestCase):
-    """Item 4 decision: an external advisory lookup made during a run counts in
+    """An external advisory lookup made during a run counts in
     THAT run's bucket -- the orchestrator threads run_context.run_id down to
     each lookup client -- not in the unscoped "" bucket. No network: every
     request answers 404 locally."""

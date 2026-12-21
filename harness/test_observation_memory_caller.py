@@ -1,4 +1,4 @@
-"""I02 batch C (C2): retained observations through the real callers.
+"""Retained observations through the real callers.
 
 Acceptance cases C01, C03, C04, C08 and C09 from
 reviews/2026-10-17-dual-mode-audit-01/ACCEPTANCE_SPEC.md, driven through
@@ -11,7 +11,7 @@ supplied state is "shipped" AND the current response shows "placed" -- a
 regression that neither capture shows alone -- and it cites the earlier
 observation's id. It compares against the LAST earlier observation in prompt
 order, so ordering matters. This establishes the retrieval/transport contract
-only; real-model usefulness is I14. Every case also asserts that nothing was
+only; real-model usefulness needs a live model. Every case also asserts that nothing was
 sent to the target.
 """
 from __future__ import annotations

@@ -1,4 +1,4 @@
-"""Code review 02, batch RV-I: surface discovery keeps the methods a route's Allow header lists.
+"""Surface discovery keeps the methods a route's Allow header lists.
 
 Drives the production caller the way the reviewer's boundary_checks.py did, with
 the reviewer's control as the negative control. Nothing leaves the machine:

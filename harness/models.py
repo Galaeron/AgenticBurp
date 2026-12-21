@@ -217,33 +217,30 @@ AGENT_SETTABLE_FIELDS = frozenset({
 assert not AGENT_SETTABLE_FIELDS & AGENT_AUTHORITY_FIELDS
 
 
-def session_principal_ids(run_context=None) -> frozenset[str]:
-    """The principals of the run's sessions (default: the run whose `async with`
-    encloses this call). Empty when there is no run: then no agent-named
-    principal stands."""
+def session_principal_ids(run_context) -> frozenset[str]:
+    """The principals of `run_context`'s sessions. Empty when there is no run:
+    then no agent-named principal stands."""
     if run_context is None:
-        from harness.run_context import current_run_context
-        run_context = current_run_context()
+        return frozenset()
     try:
         return frozenset(s.principal_id for s in run_context.sessions.all() if s.principal_id)
     except Exception:  # boundary: no own principals: nothing is excluded as self-owned
         return frozenset()
 
 
-def sanitize_agent_finding(raw: dict, *, principals: frozenset[str] | None = None) -> dict:
+def sanitize_agent_finding(raw: dict, *, principals: frozenset[str] = frozenset()) -> dict:
     """Keep only the fields an agent may set (AGENT_SETTABLE_FIELDS) of one
     raw finding dict parsed from an agent's JSON output, before it is passed to
     Finding(**...). Every harness-owned field is dropped: the R02 authority
     fields (confirmed, proof_id, ...) and the case identity (finding_id,
     request_template_id, workflow_state_id), so a model can neither mint a
     confirmation nor choose the id two findings share a case under. A
-    principal_id stands only when it is one of `principals` (default: the
-    current run's session principals); otherwise it is dropped, before the
-    finding is ever fingerprinted."""
+    principal_id stands only when it is one of `principals` (the run's session
+    principals, session_principal_ids; none by default); otherwise it is dropped,
+    before the finding is ever fingerprinted."""
     clean = {k: v for k, v in raw.items() if k in AGENT_SETTABLE_FIELDS}
     if "principal_id" in clean:
-        allowed = session_principal_ids() if principals is None else principals
-        if not (isinstance(clean["principal_id"], str) and clean["principal_id"] in allowed):
+        if not (isinstance(clean["principal_id"], str) and clean["principal_id"] in principals):
             del clean["principal_id"]
     # The parameter a finding names steers which injection point a leg tests
     # first. A model writing null or a non-string there must not fail the whole

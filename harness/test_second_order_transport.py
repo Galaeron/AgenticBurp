@@ -1,4 +1,4 @@
-"""ARCH-2 controls: the second-order PLANT (and read) travel the owning run's ONE
+"""Controls: the second-order PLANT (and read) travel the owning run's ONE
 TargetTransport -- scope + gate + request budget + evidence, under the run's TLS
 trust -- never a separate verify=False client that bypassed all of it.
 

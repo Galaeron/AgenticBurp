@@ -31,6 +31,7 @@ import secrets
 import threading
 import time
 from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlsplit
 
 
@@ -59,7 +60,7 @@ class Settings:
     approved_origin: str = ""
 
     @classmethod
-    def load(cls, config=None, environ=None):
+    def load(cls, config: Any = None, environ: Any = None) -> "Settings":
         """One construction contract; explicit environment overrides local config.
         `config` is typed settings, a LoadedConfig or a config dict; its
         `collaborator` section is parsed strictly (an unknown key or a wrong
@@ -73,7 +74,7 @@ class Settings:
         else:
             raw = config_model.settings_from(config).collaborator
         section = config_model.section_from("collaborator", raw)
-        values = {}
+        values: dict[str, Any] = {}
         for name in ("bind_host", "advertise_host", "port", "approved_origin"):
             key = "AGENTICVIBE_OOB_" + name.upper()
             configured = getattr(section, name)
@@ -111,9 +112,9 @@ class _Recorder(http.server.BaseHTTPRequestHandler):
     def _hit(self):
         try:
             path = urlsplit(self.path).path
-            with self.server.hit_lock:  # type: ignore[attr-defined]
-                if path in self.server.tokens:  # type: ignore[attr-defined]
-                    self.server.hits.add(path)  # type: ignore[attr-defined]
+            with self.server.hit_lock:
+                if path in self.server.tokens:
+                    self.server.hits.add(path)
         except Exception:  # boundary: HTTP handler boundary of the callback listener
             pass
         try:
@@ -134,6 +135,10 @@ class _OwnedServer(http.server.ThreadingHTTPServer):
     # HTTPServer enables SO_REUSEADDR, which permits competing binds on Windows.
     allow_reuse_address = False
     allow_reuse_port = False
+    # Set by Collaborator.start; read by _Recorder under hit_lock.
+    hits: set[str]
+    tokens: set[str]
+    hit_lock: threading.Lock
 
 
 class Collaborator:
@@ -144,9 +149,9 @@ class Collaborator:
         settings.validate()
         self.settings = settings
         self._srv = _OwnedServer((settings.bind_host, settings.port), _Recorder)
-        self._srv.hits = set()  # type: ignore[attr-defined]
-        self._srv.tokens = set()  # type: ignore[attr-defined]
-        self._srv.hit_lock = threading.Lock()  # type: ignore[attr-defined]
+        self._srv.hits = set()
+        self._srv.tokens = set()
+        self._srv.hit_lock = threading.Lock()
         self.host, self.port = self._srv.server_address
         self.advertise_host = settings.advertise_host
         self._stopped = False

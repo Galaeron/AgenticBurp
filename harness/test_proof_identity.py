@@ -139,7 +139,7 @@ class ProofIdentityCallerTests(_CallerBase, unittest.TestCase):
                 self.assertTrue(all(policies), policies)
 
     def test_legacy_proof_without_fingerprint_degrades_and_never_merges(self):
-        # Control: the same two equivalent routes, but one proof predates AR-08a
+        # Control: the same two equivalent routes, but one proof is a legacy row
         # (no persisted fingerprint) and its finding was read back from the store.
         run_id, legs = self._confirm_routes([("/api/me", _JWT), ("/api/orders", _JWT)])
         legacy_id = legs[1][1]["proof_id"]

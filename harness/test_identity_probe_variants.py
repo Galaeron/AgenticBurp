@@ -349,7 +349,7 @@ class DriveCallerTests(_EngagementCallerBase, unittest.TestCase):
         def counting(ep, key):
             lookups.append((ep.key, key))
             return real(ep, key)
-        # R11-10 substitution off: the switch-off behaviour this test pins down
+        # Identity substitution off: the switch-off behaviour this test pins down
         # (harness.test_r11_10_identity_credit covers it on).
         result, calls = self._investigate([ANON, USER1, GHOST], crawled=[ANON, USER1],
                                           extra=[patch("harness.engagement.replayable_variants", counting)],

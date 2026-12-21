@@ -150,7 +150,7 @@ def configured_family_seconds(run_context, default=None) -> float:
     misspelt or wrong-typed key raises ConfigError."""
     from harness import config_model
     cfg = getattr(run_context, "config", None) if run_context is not None else None
-    value = None
+    value: int | float | None = None
     if isinstance(cfg, dict):
         validators = cfg.get("validators")
         sql = validators.get("sqlmap") if isinstance(validators, dict) else None

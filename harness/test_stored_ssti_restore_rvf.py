@@ -1,4 +1,4 @@
-"""Code review 02, batch RV-F, finding R12: a stored-SSTI plant whose restore the
+"""A stored-SSTI plant whose restore the
 mutation ceiling (or the request budget) cannot afford is refused, and a restore that
 did not happen is never reported as one.
 

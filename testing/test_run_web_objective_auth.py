@@ -3,7 +3,7 @@ runner. The pure form-parsing/credential-mapping step is tested directly so the
 authenticated-surface wiring (login-gated labs: IDOR, JWT, 2FA, uploads) has a
 caller-independent regression, including CSRF-token preservation.
 
-Also covers LB-3: a bounded cold-login retry/warmup in ``_authenticate`` (a
+Also covers a bounded cold-login retry/warmup in ``_authenticate`` (a
 freshly-launched instance can intermittently drop the very first request), and
 the ``_auth_info`` degraded marker that stops a dropped authenticated role
 from silently passing a run off as anonymous."""

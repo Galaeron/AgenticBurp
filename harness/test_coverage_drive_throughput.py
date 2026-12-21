@@ -1,4 +1,4 @@
-"""Coverage drive throughput (CURRENT_STATE open item 7), from the r10 ledger.
+"""Coverage drive throughput, from the r10 ledger.
 
 - Time-bound drive order. One cell per check per pass shares a count: in r10 the
   5 h deadline came after about 172 cells of every check, sqlmap's took most of the

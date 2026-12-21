@@ -1,4 +1,4 @@
-"""R22 manually supplied captured text shapes; no browser, proxy or target I/O."""
+"""Manually supplied captured text shapes; no browser, proxy or target I/O."""
 import json
 from pathlib import Path
 import unittest

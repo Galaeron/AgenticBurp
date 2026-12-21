@@ -1,4 +1,4 @@
-"""Methodology notes are read off the event loop (refactor item 13 / E's leftover).
+"""Methodology notes are read off the event loop.
 
 knowledge.retrieve and retrieve_for_family read stored notes from SQLite. Their
 prompt builder, BaseAgent._user_prompt, is synchronous and prompt fitting rebuilds it

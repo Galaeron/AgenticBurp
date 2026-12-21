@@ -453,7 +453,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
 
         log.info(f"Orchestrator initialized with {len(self.agent_manager.get_enabled_agents())} agents")
 
-    def _configure_ownership(self, url, *, engagement_owners=None, run_context=None, install=True):
+    def _configure_ownership(self, url: str, *, engagement_owners=None, run_context=None, install=True):
         from urllib.parse import urlsplit
         from harness import identity_headers
         from harness.ownership_declarations import load_ownership
@@ -485,7 +485,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
             self._managed_ownership = True
         return ledger
 
-    async def _validate_findings(self, exchange, reports, *, run_context=None, only_validators=None,
+    async def _validate_findings(self, exchange, reports: list, *, run_context=None, only_validators=None,
                                  attribution=None):
         from copy import copy
         declared = self.settings.authz.owners is not None

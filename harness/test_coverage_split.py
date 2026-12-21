@@ -1,4 +1,4 @@
-"""ARC-9 guard for the h1 splits: coverage_model, coverage_tracker and api_surface_discovery stay
+"""Guard for the module splits: coverage_model, coverage_tracker and api_surface_discovery stay
 the import path (a facade) over sibling modules, and a patch on the facade must reach every caller,
 exactly as when each was one module.
 

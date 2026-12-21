@@ -1,4 +1,4 @@
-"""The R11-1 class gate holds on every confirmation path, not only PASS1.
+"""The finding-class gate holds on every confirmation path, not only PASS1.
 
 PASS1 (orchestrator_confirm._validate_findings) refuses a confirmation that proves
 another class than the finding's (validators.base.proves_finding_class). The

@@ -1,4 +1,4 @@
-"""I02 batch B: default-history continuity through the real analyze() caller.
+"""Default-history continuity through the real analyze() caller.
 
 Owner decision 2026-10-17: by default every analysis of a site shares ONE pile
 (the host-wide partition); an explicit engagement_id is an optional named pile

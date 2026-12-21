@@ -124,7 +124,7 @@ class _PolicyAwareDomDriver:
         self.calls = []
 
     async def visit(self, url, *, wait_ms=1200, headers=None,
-                     scope=None, cancel=None, gate=None, budget=None):
+                     scope=None, cancel=None, gate=None, budget=None, run_context=None):
         self.calls.append(dict(scope=scope, cancel=cancel, gate=gate, budget=budget))
         obs = ExecutionObservation(url=url)
         obs.console.extend(_executed(urlsplit(url).fragment))
@@ -194,7 +194,7 @@ class _BudgetEnforcingDomDriver:
         self.denied = 0
 
     async def visit(self, url, *, wait_ms=1200, headers=None,
-                     scope=None, cancel=None, gate=None, budget=None):
+                     scope=None, cancel=None, gate=None, budget=None, run_context=None):
         if budget is not None and not budget.reserve(1):
             self.denied += 1
             return ExecutionObservation(url=url)  # denied: no execution sink

@@ -1,6 +1,6 @@
 """
-P3-1 (partial): HTTP-level tests for DELETE /engagement/{host}/evidence --
-the opt-in, auth-gated endpoint that calls the already-landed, callable-only
+HTTP-level tests for DELETE /engagement/{host}/evidence --
+the opt-in, auth-gated endpoint that calls the callable-only
 store.wipe_engagement(host) (see harness/test_store.py::WipeEngagementTests
 for the store-layer coverage of wipe_engagement itself; this file covers the
 HTTP wiring on top of it: the opt-in flag, and that the existing auth/CSRF
@@ -55,7 +55,7 @@ class WipeEndpointTests(unittest.TestCase):
         # Ship-default sanity check: a fresh reload from the committed
         # config.yaml must come up with the endpoint OFF. If this ever
         # fails, config.yaml's server.enable_wipe_endpoint has drifted off
-        # its safe default (config_manifest.py's NC-3 guard also covers
+        # its safe default (testing/config_manifest.py's safe-default guard also covers
         # this independently).
         self.assertFalse(self.server._WIPE_ENDPOINT_ENABLED,
                          "server.enable_wipe_endpoint must ship false")

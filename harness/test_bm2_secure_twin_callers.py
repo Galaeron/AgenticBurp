@@ -13,7 +13,7 @@ without a differential fire:
   * XSS: an escaping echo (regression only; the execution oracle was sound).
 
 The twins are this test's own fixtures, not a corpus or a blind target. IDOR is
-not covered: its single-principal leg never confirms (RV-D2 V2) and confirmation
+not covered: its single-principal leg never confirms and confirmation
 belongs to cross_identity against ``authz.owners``.
 """
 import asyncio

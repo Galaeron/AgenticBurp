@@ -1,4 +1,4 @@
-"""R11-9 open point (owner decision 2026-11-19): an anonymous read is an exposure caller.
+"""Owner decision: an anonymous read is an exposure caller.
 
 A captured GET with no credentials is replayed as the anonymous caller. An unmasked
 credential secret on an account object in that read confirms excessive data

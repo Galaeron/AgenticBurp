@@ -1,4 +1,4 @@
-"""Golden readiness test for refactor item 5: catalog check -> capability decision.
+"""Golden readiness test: catalog check -> capability decision.
 
 The fixture (testing_fixtures/validator_capability_golden.json) was recorded from
 the code BEFORE `ValidatorRegistry.capability_for_check`'s per-family chain moved

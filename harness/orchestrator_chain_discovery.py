@@ -262,7 +262,7 @@ class ChainDiscoveryMixin:
         if self.engagement_feature_crawl:
             try:
                 import harness.engagement as _eng
-                from harness.safety_gate import get_default_gate as _get_gate
+                from harness.safety_gate import run_gate as _run_gate
                 discovered_paths = [ep.path for ep in disc.rc.endpoints] if disc.rc.endpoints else None
                 # ARC-7: the crawl sends only through a run: this one, the enclosing
                 # one, or a standalone one closed here.
@@ -274,7 +274,7 @@ class ChainDiscoveryMixin:
                 try:
                     disc.feature_caps = await engagement_builder.feature_crawl_captures(
                         args.base_url, args.roles, allowed_hosts=self.allowed_hosts,
-                        submit_forms=_get_gate().config.allow_mutating_replay,
+                        submit_forms=_run_gate(args.run_context).config.allow_mutating_replay,
                         seed_paths=discovered_paths, run_context=_fc_run, errors=disc._errors,
                         **({"per_principal": True} if disc._per_principal else {}))
                 finally:

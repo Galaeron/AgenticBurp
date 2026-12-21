@@ -128,8 +128,7 @@ def assess_run_health(outcomes, stored_findings, *, n_expected: int) -> dict:
         analyze -- a run that persisted NOTHING is not distinguishable
         offline from a silently-inoperative detector, so it is never
         certified healthy even if every individual exchange reported no
-        error (this is deliberately conservative: see FR-1 in
-        IMPROVEMENT_BACKLOG.md).
+        error (this is deliberately conservative).
 
     Partial/failed-run metrics stay VISIBLE to the caller regardless --
     this function only decides the `eligible`/`complete` label, never

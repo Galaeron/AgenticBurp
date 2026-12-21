@@ -1,6 +1,6 @@
 """
-Caller-level tests for testing/eval_metrics.py (P1-3: unify the evaluation
-layers' metric arithmetic into one shared module).
+Caller-level tests for testing/eval_metrics.py (the evaluation layers'
+metric arithmetic, in one shared module).
 
 Discovered both via `python -m unittest discover -s testing -p test_*.py`
 (harness.suite's smoke/full tiers) and directly via
@@ -9,8 +9,7 @@ offline -- no model/GPU/network, no *ANSWER_KEY*/blind-target content.
 
 Layout:
   * ``PrimitiveTests`` -- precision/recall/f1/summarize against pinned,
-    by-hand-computed values, plus the mandated negative controls (item 3
-    of the acceptance criteria): swapping fp/fn changes the result, and the
+    by-hand-computed values, plus the mandated negative controls: swapping fp/fn changes the result, and the
     dispersion helper actually responds to spread (pstdev/pvariance > 0 for
     a varied run set, == 0.0 for an identical-value run set).
   * ``AblationHarnessAgreementTests`` -- builds a synthetic

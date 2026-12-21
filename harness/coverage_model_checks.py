@@ -278,8 +278,8 @@ class Check:
     `harness/wstg_ids.py`; `wstg_version` names the release it is anchored to). For a
     scenario with NO clean WSTG mapping it is an INTERNAL `AV-*` id, and the real
     external sources live in `external_refs` -- so the catalog never falsely labels a
-    scenario with a WSTG id that means something else. IDs the catalog used before
-    WG-1 resolve through `LEGACY_CHECK_ID_ALIASES`. WSTG and Academy are *reference
+    scenario with a WSTG id that means something else. The catalog's older check
+    IDs resolve through `LEGACY_CHECK_ID_ALIASES`. WSTG and Academy are *reference
     catalogs* here, not an exploitation runner.
     """
     id: str                              # e.g. "WSTG-INJT-05" or an internal "AV-*" id

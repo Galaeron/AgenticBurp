@@ -9,7 +9,7 @@ A store write that is append-only and whose result the caller does not read
 back at once can instead be queued here: `defer_write` runs it on ONE store
 writer thread, in submission order (the ledger hash chain depends on order),
 against the database that was selected when it was queued. A write takes
-everything it needs by argument (the ledger's LedgerAttribution, G part 8); it
+everything it needs by argument (the ledger's LedgerAttribution); it
 runs in the writer thread's own context, not the caller's. Every reader of the
 deferred tables calls `drain_deferred_writes()` first, so a reader on any other
 thread sees every write queued before it.

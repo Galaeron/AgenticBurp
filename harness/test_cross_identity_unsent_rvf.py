@@ -1,4 +1,4 @@
-"""Code review 02, batch RV-F, finding R10: a cross-identity request that was
+"""A cross-identity request that was
 refused or never sent is not authorization evidence, and only an executed, denied
 request is a held control.
 

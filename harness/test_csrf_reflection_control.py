@@ -139,7 +139,7 @@ class ReflectingEndpointNeverConfirmsCsrfTests(unittest.TestCase):
 
 
 class CsrfManualVerificationGuidanceTests(unittest.TestCase):
-    """I04 follow-up (owner request): when CSRF cannot be confirmed, the operator
+    """Owner request: when CSRF cannot be confirmed, the operator
     gets a plain indication plus copy-ready steps and a click-to-submit form."""
 
     def _guidance(self, headers, body):

@@ -5,7 +5,7 @@ Unit tests for the browser interception policy.
 pure, stdlib-only functions -- no Playwright import anywhere in the policy
 decision code path -- so these tests are deterministic whether the optional
 browser extra is installed or absent. They cover the
-OFFLINE half of PR-10: the interception-DECISION function and the cancel seam.
+offline half of the browser interception policy: the interception-DECISION function and the cancel seam.
 The LIVE half (a real two-origin browser run proving an owned off-scope
 listener gets zero requests/credentials) is OWNER/LIVE and is NOT covered here.
 

@@ -225,8 +225,8 @@ _CALLER_EVIDENCE: dict[str, tuple[str, str, str, str, str]] = {
                      "harness CrossIdentityValidator does not confirm on the patched fixture (the "
                      "second principal's attempt reached the target; verdict is inconclusive, never "
                      "confirmed)"),
-    # The second-factor legs belong to WSTG-ATHN-11 (MFA); WG-2 added that row and
-    # moved them off the authentication-bypass row (ATHN-04) where WG-1 parked them.
+    # The second-factor legs belong to WSTG-ATHN-11 (MFA), not to the
+    # authentication-bypass row (ATHN-04).
     "mfa_confirm": ("WSTG-ATHN-11", _LEG, "test_auth_2fa_bypass_confirms", _CONFIRM,
                     "harness AuthSequenceValidator confirms a second-factor bypass (a step-1-only "
                     "session reaches the account page that a tokenless request is denied)"),

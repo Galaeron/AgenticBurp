@@ -1,4 +1,4 @@
-"""AR-09 (batch 09): the iterative worker offers only supported, ready mechanisms
+"""The iterative worker offers only supported, ready mechanisms
 and accounts for every proposal, through the production run_active_probe caller."""
 import json
 import unittest

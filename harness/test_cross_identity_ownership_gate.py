@@ -323,7 +323,7 @@ class OwnershipGateCallerTests(unittest.TestCase):
                                  [("not_confirmed", "control_held")], [(v.status, v.summary) for v in reports])
                 f = self._finding(resp)
                 self.assertFalse(f.confirmed)
-                self.assertLessEqual(f.confidence, 0.35)   # RA-7 downgrade, then the gate's refutation
+                self.assertLessEqual(f.confidence, 0.35)   # the ownership downgrade, then the gate's refutation
                 self.assertIn("idor", confirmation_gate._controlled_negatives(resp.validation_reports))
 
     # --- (e) fault injection: bypass the ownership gate -------------------------

@@ -1,5 +1,5 @@
-"""Apply the strict scorer to a saved run -- the runner that makes PR-3/PR-5
-load-bearing (from re-review finding N01).
+"""Apply the strict scorer to a saved run -- the runner that makes the strict
+scorer and the shared eval adapter load-bearing.
 
 Why this exists: `testing/strict_score.py` (exact-class scorer + baselines) and
 `testing/eval_adapter.py` (`rescore_saved_run`) were built and tested in cycle 1,

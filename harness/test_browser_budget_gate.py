@@ -1,4 +1,4 @@
-"""SC-7 (OFFLINE half) -- browser-plane gate/budget accounting.
+"""Browser-plane gate/budget accounting (offline tests).
 
 `evaluate_browser_request` (harness/browser_driver.py) previously allowed a
 same-origin non-GET subrequest with NO gate decision and NO budget accounting,
@@ -17,10 +17,10 @@ and lock in the new opt-in `gate`/`budget` parameters:
   - a benign in-scope GET succeeds and IS accounted against the budget (GET
     still costs budget; it only skips the mutating-method gate);
   - budget exhaustion denies a further otherwise-allowed request;
-  - with gate=None and budget=None (every caller before SC-7,
+  - with gate=None and budget=None (a caller that passes neither,
     `test_browser_interception_gate.py`'s negative control included) the
-    function is byte-for-byte behavior-identical to before these two
-    parameters existed.
+    function behaves byte-for-byte as if these two parameters did not
+    exist.
 
 The live-browser wiring/health/doctor half (actually passing a run's real
 gate/budget into `PlaywrightDriver.visit` from a live RunContext) is OUT OF

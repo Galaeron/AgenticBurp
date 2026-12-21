@@ -199,7 +199,7 @@ class RunIssuedTokenTests(_Base):
         self.assertEqual(self.server.received, [], "nothing is sent for a foreign principal")
 
     def test_anonymous_capture_is_read_as_the_anonymous_caller(self):
-        # R11-9 (owner decision 2026-11-19): no longer skipped. This service
+        # Owner decision: an anonymous capture is read, not skipped. This service
         # refuses anonymous reads, so nothing is exposed.
         report = self.exposure({})
         self.assertEqual(report.status, "not_confirmed", report.summary)
@@ -313,7 +313,7 @@ class ReadBuiltBodyTests(_Base):
         self.assertIsNone(read_body.body_from_read({"email": "a", "card": "****1234"})[0])
 
     def test_defect_injection_routing_is_load_bearing(self):
-        """Without the R11-6 routing a bodyless PUT gets no mass-assignment leg."""
+        """Without the read-built-body routing a bodyless PUT gets no mass-assignment leg."""
         import harness.validators.sequence_validator as seq_mod
         node = {"method": "PUT", "path": "/api/users/7"}
         with patch.object(seq_mod, "needs_read_body", lambda ex: False):

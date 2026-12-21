@@ -1,4 +1,4 @@
-"""WL-05 (E39): a sensitive-file probe never confirms from a status code alone.
+"""A sensitive-file probe never confirms from a status code alone.
 
 Discovery used to keep a conventional sensitive path (/.env, /.git/HEAD, ...) when
 it answered 2xx OR 3xx, and investigate_engagement ingested every such hit as a

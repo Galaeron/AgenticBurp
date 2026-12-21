@@ -1,4 +1,4 @@
-"""ARC-1 active-traffic admission, shared by every server router.
+"""Active-traffic admission, shared by every server router.
 
 This module is the single source of the admission dependency and its registry:
 the router modules (harness/server_routes_*.py) import `_ACTIVE_TRAFFIC` and
@@ -43,7 +43,7 @@ async def require_active_traffic(request: Request,
     _admit_active_traffic(srv.orchestrator)
 
 
-# ARC-1 admission registry: every route whose handler reaches RunContext.create,
+# Admission registry: every route whose handler reaches RunContext.create,
 # standalone_context or transport_for. test_active_traffic_admission scans
 # app.routes and requires this registry to list exactly those routes, so a new
 # traffic-sending route cannot ship without an admission decision.

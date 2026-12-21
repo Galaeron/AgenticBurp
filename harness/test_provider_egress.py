@@ -140,7 +140,7 @@ class TestSettingsEndpointExposesRedactedDiagnostics(_EnvVarSandbox):
             authorization=f"Bearer {server_of(app)._mutation_token()}"))
         self.assertIn("llm_providers", result)
         self.assertIn("coordinator", result["llm_providers"])
-        self.assertNotIn("critique", result["llm_providers"])  # removed in batch I2
+        self.assertNotIn("critique", result["llm_providers"])  # the critique pass is removed
         self.assertNotIn("sk-should-never-appear", repr(result))
 
 

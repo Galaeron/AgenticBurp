@@ -14,7 +14,7 @@ reading logs. It is deliberately tiny and dependency-free: a thread-safe counter
 registry plus a snapshot() that composes the answer.
 
 Invocation binding: counters are bucketed by an invocation/run id that
-the caller passes (`run_id=run_context.run_id`, review item 4: no ambient
+the caller passes (`run_id=run_context.run_id`, never an ambient
 contextvar), so concurrent runs never blend each other's counts. Call sites
 that name no run (most unit tests, ad-hoc scripts, server routes outside a run)
 land in the "" bucket, which is what `reset()`/`snapshot()` with no run_id

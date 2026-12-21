@@ -261,7 +261,7 @@ class EvidenceLedgerWiringTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(hyp.provenance.prompt_version)
 
     async def test_durable_reconstruction_survives_in_memory_ledger_rotation(self):
-        """Negative control / regression for P3-4: bounding the in-memory
+        """Negative control / regression: bounding the in-memory
         default ledger must never harm the durable read path. Runs the real
         pipeline (as in the positive test above), then floods the in-memory
         default ledger with far more events than its cap so the finding's
@@ -305,9 +305,9 @@ class EvidenceLedgerWiringTests(unittest.IsolatedAsyncioTestCase):
 
 
 class EvidenceBlobProducerWiringTests(unittest.IsolatedAsyncioTestCase):
-    """FR-2 (F03): _artifact's blob-store wiring at the successful-send call
+    """_artifact's blob-store wiring at the successful-send call
     site. A good send must durably store a hash-verified request+response
-    blob (so the P0-6 resolver can honestly call it resolvable); a blob-store
+    blob (so the evidence resolver can honestly call it resolvable); a blob-store
     failure must NEVER turn that good send into a transport failure -- it must
     instead mark the EXECUTION event's evidence degraded so evidence health,
     not the send outcome, reflects the gap."""
