@@ -3,7 +3,6 @@
 # to say what the code does now, then lower or delete its line. Never add a line for new code.
 harness/config_model.py 3
 harness/orchestrator_chain.py 26
-harness/orchestrator_detect.py 28
 harness/orchestrator_helpers.py 1
 harness/run_context.py 41
 harness/run_context_destination.py 5
