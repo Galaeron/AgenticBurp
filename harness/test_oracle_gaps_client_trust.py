@@ -19,7 +19,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from harness import global_throttle, safety_gate
 from harness.models import Finding, HttpExchange
 from harness.orchestrator_helpers import _has_client_trust_shape
-from harness.validators.client_trust_validator import ClientTrustValidator, has_trust_shape, trust_fields
+from harness.validators.client_trust_validator import ClientTrustValidator, has_trust_shape
+from harness.trust_fields import trust_fields
 from harness.testing_fixtures.fake_run import enclosed_case, use_policy
 
 # An active leg sends only through a run; each test runs in one.

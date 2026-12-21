@@ -194,7 +194,7 @@ _CLIENT_VALUE_PATH = ("cart", "checkout", "basket", "order", "payment", "purchas
 def _flow_shape(kind: str):
     """A predicate: the endpoint's captured write has the business-flow shape `kind`."""
     def predicate(endpoint: dict) -> tuple[bool, str]:
-        from harness.validators.business_flow_validator import endpoint_flow_kind
+        from harness.flow_kinds import endpoint_flow_kind
         got = endpoint_flow_kind(endpoint)
         if got == kind:
             return True, f"captured write has the {kind} flow shape"
@@ -212,7 +212,7 @@ def _has_client_value_field(endpoint: dict) -> tuple[bool, str]:
     if body:
         # The leg's own recogniser (payment source, plan/tier, currency, coupon,
         # role/status flag), so the row applies wherever the leg has a field to tamper.
-        from harness.validators.client_trust_validator import body_trust_fields
+        from harness.trust_fields import body_trust_fields
         found = body_trust_fields(body)
         if found:
             return True, f"write carries a server-owned {found[0].family} field ({found[0].key})"
