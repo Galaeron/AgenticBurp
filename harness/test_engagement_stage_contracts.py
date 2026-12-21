@@ -6,8 +6,10 @@
 2. Stage outputs (runtime): an unset field raises UnboundLocalError (the NameError the
    old locals raised, which `except NameError` guards rely on), an undeclared field
    cannot be set, and the call's arguments are frozen.
-3. Function size (static, AST): no function in the engagement modules is longer than
-   MAX_LINES. RATCHET lists the ones not split yet, each with its current length: an
+3. analyze() steps (static, AST): every `_detect_step_*` method takes only typed step
+   outputs (orchestrator_detect_stages.py), and `_analyze_inner` wires them in order.
+4. Function size (static, AST): no function in the engagement and analyze() modules is
+   longer than MAX_LINES. RATCHET lists the ones not split yet, each with its current length: an
    entry may only shrink or go, and a function on it may not grow.
 """
 from __future__ import annotations
@@ -18,6 +20,7 @@ import pathlib
 import unittest
 
 from harness import orchestrator_chain_stages as stages
+from harness import orchestrator_detect_stages as detect_stages
 
 HARNESS = pathlib.Path(__file__).resolve().parent
 
@@ -36,9 +39,32 @@ STAGES = {  # method -> (module, own output variable, own output class)
     "_engagement_stage_finish": ("orchestrator_chain_finish", "fin", stages.FinishOut),
 }
 
-# The engagement modules under the size limit.
+# analyze() step parameter -> its type (the annotation's name), and the driver's call order.
+DETECT_STEP_TYPES = {"args": "AnalyzeArgs", "ctx": "AnalyzeContext", "inf": "InferenceOut",
+                     "val": "ValidationOut", "known": "KnownVulnOut", "fnd": "FindingsOut",
+                     "summ": "SummaryOut", "response": "AnalysisResponse"}
+DETECT_DRIVER_CALLS = (
+    "ctx = await self._detect_step_context(args)",
+    "cached = self._detect_step_cache_lookup(args, ctx)",
+    "blocked = await self._detect_step_admit(args, ctx)",
+    "inf = await self._detect_step_inference(args, ctx)",
+    "self._detect_step_rule_findings(args, inf)",
+    "val = await self._detect_step_validate(args, ctx, inf)",
+    "known = await self._detect_step_known_vulnerabilities(args, ctx, inf)",
+    "self._detect_step_passive_findings(args, inf)",
+    "await self._detect_step_persist_and_chain(args, ctx, inf)",
+    "fnd = await self._detect_step_plans(args, ctx, inf, val)",
+    "await self._detect_step_discovery(args, ctx, fnd)",
+    "summ = self._detect_step_summary(args, ctx, inf, known, fnd)",
+    "await self._detect_step_engagement_fold(args, ctx, fnd)",
+    "response = self._detect_step_respond(args, ctx, inf, val, fnd, summ)",
+    "self._detect_step_finish(args, ctx, inf, val, fnd, response)",
+)
+
+# The engagement and analyze() modules under the size limit.
 SIZE_MODULES = sorted(
     [p.name for p in HARNESS.glob("orchestrator_chain*.py")]
+    + [p.name for p in HARNESS.glob("orchestrator_detect*.py")]
     + ["worklist_investigator.py", "engagement_builder.py", "run_queue.py"])
 # 80 lines: the 90th percentile of these modules' functions is under 40 and the median 13;
 # above 80 sat only the pre-split stage bodies and a few drivers.
@@ -170,6 +196,53 @@ class StageOutputTest(unittest.TestCase):
         args = stages.EngagementArgs(base_url="http://t", roles=[])
         with self.assertRaises(dataclasses.FrozenInstanceError):
             args.objective_task = object()
+
+
+def _detect_steps():
+    for path in sorted(HARNESS.glob("orchestrator_detect*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                    and node.name.startswith("_detect_step_"):
+                yield node
+
+
+def _driver_body():
+    tree = ast.parse((HARNESS / "orchestrator_detect.py").read_text(encoding="utf-8"))
+    node = next(n for n in ast.walk(tree)
+                if isinstance(n, ast.AsyncFunctionDef) and n.name == "_analyze_inner")
+    return [ast.unparse(stmt) for stmt in node.body]
+
+
+class DetectStepContractTest(unittest.TestCase):
+    def test_every_step_takes_only_typed_step_outputs(self):
+        steps = list(_detect_steps())
+        self.assertEqual(len(steps), len(DETECT_DRIVER_CALLS))
+        for node in steps:
+            params = node.args.args[1:]
+            self.assertTrue(params and params[0].arg == "args", node.name)
+            for a in params:
+                self.assertIn(a.arg, DETECT_STEP_TYPES, f"{node.name}: untyped step input {a.arg!r}")
+                self.assertEqual(ast.unparse(a.annotation), DETECT_STEP_TYPES[a.arg], node.name)
+
+    def test_the_driver_runs_the_steps_in_order(self):
+        body = "\n".join(_driver_body())
+        at = [body.find(call) for call in DETECT_DRIVER_CALLS]
+        self.assertNotIn(-1, at, "a step call is missing from _analyze_inner")
+        self.assertEqual(at, sorted(at), "the steps run out of order")
+
+    def test_the_driver_binds_only_step_outputs(self):
+        # The driver binds step outputs only; it computes nothing itself.
+        allowed = {"args", "ctx", "cached", "blocked", "inf", "val", "known", "fnd", "summ",
+                   "response"}
+        tree = ast.parse("\n".join(_driver_body()))
+        bound = {t.id for n in ast.walk(tree) if isinstance(n, ast.Assign)
+                 for t in n.targets if isinstance(t, ast.Name)}
+        self.assertLessEqual(bound, allowed)
+
+    def test_the_call_is_frozen(self):
+        args = detect_stages.AnalyzeArgs(exchange=None)
+        with self.assertRaises(dataclasses.FrozenInstanceError):
+            args.bypass_cache = True
 
 
 class FunctionSizeTest(unittest.TestCase):

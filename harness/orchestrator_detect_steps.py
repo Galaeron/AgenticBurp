@@ -277,78 +277,10 @@ class DetectStepsMixin:
             result = await self.gha_client.lookup(comp, run_id=run_id)
             if result.status == "matched":
                 for m in result.matches:
-                    # De-dup by (host, advisory id): the same version banner
-                    # appears in every response from a host, so without this
-                    # the same disclosed CVE gets reported again on every
-                    # exchange for the rest of the session.
-                    # Check if component is observed purely via passive header
-                    # (host_dep_dedup owns this classification -- Phase 1.2).
-                    is_passive_banner = host_dep_dedup.is_passive_banner(comp.source)
-
-                    # Deduplicate passive banner advisories per (host, component_name):
-                    # Flag at most 1 representative advisory match per component on that host,
-                    # rather than blasting duplicate CVE findings across every exchange.
-                    if is_passive_banner:
-                        comp_host_key = (host, comp.name.lower())
-                        if comp_host_key in self._reported_banner_components:
-                            duplicates_suppressed += 1
-                            continue
-                        self._reported_banner_components.add(comp_host_key)
-
-                    advisory_key = (host, m.ghsa_id or m.cve_id or f"{comp.name}:{m.vulnerable_range}")
-                    if advisory_key in self._reported_advisories:
+                    if self._is_reported_advisory(host, comp, m):
                         duplicates_suppressed += 1
                         continue
-                    self._reported_advisories.add(advisory_key)
-
-                    severity = {"low": "low", "moderate": "medium",
-                                "high": "high", "critical": "critical"}.get(m.severity, "medium")
-                    # Passive header banners without active reachability or served manifest
-                    # must not ship at actionable severity (medium/high) unless KEV-escalated
-                    # below (host_dep_dedup owns this cap -- Phase 1.2).
-                    severity = host_dep_dedup.cap_passive_banner_severity(severity, is_passive_banner)
-                    summary = (f"{comp.name} ({comp.ecosystem}) has a disclosed advisory: "
-                               f"{m.ghsa_id}" + (f" / {m.cve_id}" if m.cve_id else ""))
-                    kev_note = ""
-
-                    # KEV escalation: a disclosed advisory is one thing; CISA
-                    # confirming active in-the-wild exploitation is a
-                    # different, higher-urgency fact. Escalate severity to
-                    # critical and say so plainly -- but only on an actual
-                    # "listed" result, never on an error (see kev_check.py's
-                    # own handling of that distinction).
-                    if self.kev_enabled and m.cve_id:
-                        kev_result = await self.kev_client.check(m.cve_id, run_id=run_id)
-                        if kev_result.status == "listed":
-                            severity = "critical"
-                            ransomware_note = (" Known ransomware campaign use."
-                                                if kev_result.known_ransomware_use == "Known" else "")
-                            kev_note = (f" ACTIVELY EXPLOITED: {m.cve_id} is in CISA's Known "
-                                        f"Exploited Vulnerabilities catalog (added {kev_result.date_added}).{ransomware_note}")
-                            summary = f"[CISA KEV] {summary}"
-                        elif kev_result.status == "error":
-                            errors.append(f"KEV check for {m.cve_id}: {kev_result.detail}")
-
-                    findings.append(Finding(
-                        vulnerability_class=f"known-vulnerable-dependency:{comp.name}",
-                        confidence=0.9,
-                        confirmed=False,
-                        severity=severity,
-                        owasp_category="A06:2021-Vulnerable and Outdated Components",
-                        summary=summary,
-                        evidence=f"Seen as {comp.name}"
-                                 + (f" version {comp.version}" if comp.version else " (version not observed)")
-                                 + f" via {comp.source or 'unspecified'}. "
-                                 f"Advisory affects range: {m.vulnerable_range or 'unspecified'}. "
-                                 f"{m.summary}{kev_note}",
-                        suggested_test=f"Confirm the exact deployed version falls within the "
-                                        f"affected range ({m.vulnerable_range or 'see advisory'}) "
-                                        f"before treating this as confirmed -- this range check is "
-                                        f"NOT done precisely by this harness. If confirmed, this is "
-                                        f"a known, disclosed issue: {m.url}. No rediscovery needed, "
-                                        f"only confirmation and a patch/upgrade.",
-                        basis="sourced",
-                    ))
+                    findings.append(await self._advisory_finding(comp, m, errors, run_id=run_id))
             elif result.status == "error":
                 errors.append(f"{comp.name}: {result.detail}")
 
@@ -365,6 +297,71 @@ class DetectStepsMixin:
             model="github-advisory-database",
             findings=findings,
             raw_error="; ".join(errors) if errors else None,
+        )
+
+    def _is_reported_advisory(self, host: str, comp, m) -> bool:
+        """Whether this advisory match was already reported on this host (then suppressed).
+
+        The same version banner appears in every response from a host, so without the
+        (host, advisory id) key the same disclosed CVE is reported again on every exchange.
+        A passive header banner (host_dep_dedup owns that classification) is flagged at
+        most once per (host, component name)."""
+        if host_dep_dedup.is_passive_banner(comp.source):
+            comp_host_key = (host, comp.name.lower())
+            if comp_host_key in self._reported_banner_components:
+                return True
+            self._reported_banner_components.add(comp_host_key)
+        advisory_key = (host, m.ghsa_id or m.cve_id or f"{comp.name}:{m.vulnerable_range}")
+        if advisory_key in self._reported_advisories:
+            return True
+        self._reported_advisories.add(advisory_key)
+        return False
+
+    async def _advisory_finding(self, comp, m, errors: list[str], *, run_id: str = "") -> Finding:
+        """The finding for one advisory match, KEV-escalated when CISA lists its CVE."""
+        severity = {"low": "low", "moderate": "medium",
+                    "high": "high", "critical": "critical"}.get(m.severity, "medium")
+        # Passive header banners without active reachability or served manifest must not
+        # ship at actionable severity (medium/high) unless KEV-escalated below
+        # (host_dep_dedup owns this cap).
+        severity = host_dep_dedup.cap_passive_banner_severity(
+            severity, host_dep_dedup.is_passive_banner(comp.source))
+        summary = (f"{comp.name} ({comp.ecosystem}) has a disclosed advisory: "
+                   f"{m.ghsa_id}" + (f" / {m.cve_id}" if m.cve_id else ""))
+        kev_note = ""
+        # KEV escalation: CISA confirming active in-the-wild exploitation is a different,
+        # higher-urgency fact than a disclosed advisory. Escalate to critical and say so,
+        # but only on an actual "listed" result, never on an error (see kev_check.py).
+        if self.kev_enabled and m.cve_id:
+            kev_result = await self.kev_client.check(m.cve_id, run_id=run_id)
+            if kev_result.status == "listed":
+                severity = "critical"
+                ransomware_note = (" Known ransomware campaign use."
+                                   if kev_result.known_ransomware_use == "Known" else "")
+                kev_note = (f" ACTIVELY EXPLOITED: {m.cve_id} is in CISA's Known "
+                            f"Exploited Vulnerabilities catalog (added {kev_result.date_added}).{ransomware_note}")
+                summary = f"[CISA KEV] {summary}"
+            elif kev_result.status == "error":
+                errors.append(f"KEV check for {m.cve_id}: {kev_result.detail}")
+        return Finding(
+            vulnerability_class=f"known-vulnerable-dependency:{comp.name}",
+            confidence=0.9,
+            confirmed=False,
+            severity=severity,
+            owasp_category="A06:2021-Vulnerable and Outdated Components",
+            summary=summary,
+            evidence=f"Seen as {comp.name}"
+                     + (f" version {comp.version}" if comp.version else " (version not observed)")
+                     + f" via {comp.source or 'unspecified'}. "
+                     f"Advisory affects range: {m.vulnerable_range or 'unspecified'}. "
+                     f"{m.summary}{kev_note}",
+            suggested_test=f"Confirm the exact deployed version falls within the "
+                            f"affected range ({m.vulnerable_range or 'see advisory'}) "
+                            f"before treating this as confirmed -- this range check is "
+                            f"NOT done precisely by this harness. If confirmed, this is "
+                            f"a known, disclosed issue: {m.url}. No rediscovery needed, "
+                            f"only confirmation and a patch/upgrade.",
+            basis="sourced",
         )
 
     async def _check_registry_ages(self, exchange: HttpExchange, reports: list[AgentReport], *,
