@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import AsyncMock
 
 from harness.config_model import typed_section
-from harness import coordinator
+from harness import coordinator, telemetry
 from harness.coordinator import Coordinator
 from harness.models import HttpExchange
 from harness.ollama_client import OllamaError, OllamaResult
@@ -234,17 +234,17 @@ class FailOpenTelemetryTests(unittest.IsolatedAsyncioTestCase):
         self.coordinator = Coordinator(self.ollama, typed_section("coordinator", {
             "model": "qwen3:8b", "cloud_primary": True, "cloud_model": "gemma4:31b-cloud"}))
         self.available = ["sqli", "xss", "idor"]
-        coordinator.reset_fail_open_stats()
+        telemetry.reset_fail_open_stats()
 
     def tearDown(self):
-        coordinator.reset_fail_open_stats()  # counters are process-wide -- don't leak
+        telemetry.reset_fail_open_stats()  # counters are process-wide -- don't leak
 
     async def test_error_fail_open_is_recorded(self):
         self.ollama.chat_json_metered.side_effect = RuntimeError("cloud down")
         ex = HttpExchange(url="https://shop.test/x", method="GET", response_status=200)
         dispatch, _ = await self.coordinator.choose_agents_cloud(ex, self.available)
         self.assertEqual(dispatch, self.available)  # failed open
-        stats = coordinator.fail_open_stats()
+        stats = telemetry.fail_open_stats()
         self.assertEqual(stats["count"], 1)
         self.assertEqual(stats["by_reason"].get("cloud:error:RuntimeError"), 1)
 
@@ -254,7 +254,7 @@ class FailOpenTelemetryTests(unittest.IsolatedAsyncioTestCase):
         ex = HttpExchange(url="https://shop.test/x", method="GET", response_status=200)
         dispatch, _ = await self.coordinator.choose_agents_cloud(ex, self.available)
         self.assertEqual(dispatch, self.available)
-        self.assertEqual(coordinator.fail_open_stats()["by_reason"].get("cloud:no-valid-targets"), 1)
+        self.assertEqual(telemetry.fail_open_stats()["by_reason"].get("cloud:no-valid-targets"), 1)
 
     async def test_successful_routing_records_no_fail_open(self):
         # Negative control: a clean route must NOT touch the fail-open counters.
@@ -263,7 +263,7 @@ class FailOpenTelemetryTests(unittest.IsolatedAsyncioTestCase):
         ex = HttpExchange(url="https://shop.test/x", method="GET", response_status=200)
         dispatch, _ = await self.coordinator.choose_agents_cloud(ex, self.available)
         self.assertEqual(dispatch, ["sqli"])
-        self.assertEqual(coordinator.fail_open_stats()["count"], 0)
+        self.assertEqual(telemetry.fail_open_stats()["count"], 0)
 
 
 class FallbackFlagTests(unittest.IsolatedAsyncioTestCase):
@@ -277,10 +277,10 @@ class FallbackFlagTests(unittest.IsolatedAsyncioTestCase):
         self.ollama = AsyncMock()
         self.coordinator = Coordinator(self.ollama, typed_section("coordinator", {"model": "qwen3:8b"}))
         self.available = ["sqli", "xss", "idor"]
-        coordinator.reset_fail_open_stats()
+        telemetry.reset_fail_open_stats()
 
     def tearDown(self):
-        coordinator.reset_fail_open_stats()
+        telemetry.reset_fail_open_stats()
 
     def test_is_fallback_reason_true_for_local_fallback(self):
         self.assertTrue(coordinator.is_fallback_reason(

@@ -14,7 +14,7 @@ import unittest
 from unittest import mock
 
 from harness.config_model import typed_section
-from harness import coordinator
+from harness import coordinator, telemetry
 from harness.coordinator import Coordinator
 from harness.instrumentation import RunInstrumentation
 from harness.models import HttpExchange
@@ -136,25 +136,25 @@ class RoutingFenceTest(unittest.TestCase):
 
 class FailOpenRateTest(unittest.TestCase):
     def setUp(self):
-        coordinator.reset_fail_open_stats()
+        telemetry.reset_fail_open_stats()
 
     def test_rate_counts_every_routing_call(self):
         _route(_RecordingStub(), "a")                                   # routed
         _route(_RecordingStub(dispatch=[]), "a")                        # empty -> fail open
         _route(_RaisingStub(), "a")                                     # error -> fail open
         _route(_RecordingStub(), "a")                                   # routed
-        stats = coordinator.fail_open_stats()
+        stats = telemetry.fail_open_stats()
         self.assertEqual((stats["count"], stats["calls"]), (2, 4))
         self.assertEqual(stats["rate"], 0.5)
 
     def test_rate_is_none_before_any_call(self):
-        self.assertIsNone(coordinator.fail_open_stats()["rate"])
+        self.assertIsNone(telemetry.fail_open_stats()["rate"])
 
     def test_cloud_routing_is_counted_too(self):
         c = Coordinator(_RecordingStub(dispatch=[]), typed_section("coordinator", {"model": "m", "cloud_primary": True,
                                                       "cloud_model": "cloud"}))
         asyncio.run(c.choose_agents_cloud(_exchange("a"), list(_AVAILABLE)))
-        stats = coordinator.fail_open_stats()
+        stats = telemetry.fail_open_stats()
         self.assertEqual((stats["count"], stats["calls"], stats["rate"]), (1, 1, 1.0))
 
     def test_per_run_dict_without_a_calls_key_is_counted_in_isolation(self):
@@ -164,8 +164,8 @@ class FailOpenRateTest(unittest.TestCase):
         run = types.SimpleNamespace(fail_open_counters=run_counters)
         _route(_RecordingStub(dispatch=[]), "a", run=run)
         _route(_RecordingStub(), "a", run=run)
-        self.assertEqual(coordinator.stats_of(run_counters)["rate"], 0.5)
-        self.assertEqual(coordinator.fail_open_stats()["calls"], 0)
+        self.assertEqual(telemetry.stats_of(run_counters)["rate"], 0.5)
+        self.assertEqual(telemetry.fail_open_stats()["calls"], 0)
 
     def test_run_instrumentation_reports_this_runs_share_and_the_manifest_keeps_it(self):
         class _Ctx:
@@ -197,14 +197,14 @@ class FailOpenRateTest(unittest.TestCase):
             dispatch, reason = _route(_RecordingStub(), "a")
         self.assertEqual(set(dispatch), set(_AVAILABLE))
         self.assertIn("fallback", reason)
-        self.assertEqual(coordinator.fail_open_stats()["count"], 1)
+        self.assertEqual(telemetry.fail_open_stats()["count"], 1)
 
     def test_rate_disappears_when_the_call_counter_is_forced_off(self):
         """Negative control: with the denominator counter disabled the run reports no
         calls and no rate, so the assertions above depend on _record_routing_call."""
-        with mock.patch.object(coordinator, "_record_routing_call", lambda run=None: None):
+        with mock.patch.object(telemetry, "record_routing_call", lambda run=None: None):
             _route(_RecordingStub(dispatch=[]), "a")
-        stats = coordinator.fail_open_stats()
+        stats = telemetry.fail_open_stats()
         self.assertEqual((stats["count"], stats["calls"]), (1, 0))
         self.assertIsNone(stats["rate"])
 

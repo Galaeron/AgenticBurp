@@ -14,7 +14,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from harness import cache, coordinator, engagement, store
+from harness import cache, coordinator, engagement, store, telemetry
 from harness.models import HttpExchange
 from harness.orchestrator import review_captured_exchanges
 from harness.test_smoke_phase0_capture_review import _build, _disclosure_on
@@ -60,7 +60,7 @@ class DisclosurePrecisionThroughReview(unittest.TestCase):
         cls._orig_cache = cache._cache
         store._DB_PATH = Path(cls._tmp) / "state.db"
         cache.init_cache(db_path=os.path.join(cls._tmp, "cache.db"))
-        coordinator.reset_fail_open_stats()
+        telemetry.reset_fail_open_stats()
         cls.state = engagement.EngagementState(host="localhost")
         captured = [
             _capture("/i18n/en.json", _I18N),

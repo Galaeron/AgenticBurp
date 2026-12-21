@@ -948,7 +948,7 @@ class RunContext:
                                           compare=False)
     # AR-2 (LOOP half): a per-run Ollama circuit breaker + fail-open counter,
     # built in __aenter__ and named explicitly by the run's model calls (see
-    # circuit_breaker.ollama_breaker_for, coordinator.counters_for), so
+    # circuit_breaker.ollama_breaker_for, telemetry.counters_for), so
     # concurrent/sequential runs cannot poison each other's model-backend
     # state. Only an `async with`-entered run has them; any other run's calls
     # use the shared breaker and counters.
@@ -1148,7 +1148,7 @@ class RunContext:
         # AR-2 (LOOP half): this run's OWN Ollama circuit breaker and fail-open
         # counters, so model-backend state cannot leak between concurrent or
         # sequential runs. Model calls for the run name it (staged(..., run=),
-        # RunEffortBudget.run -> ollama_client.on_run / coordinator.counters_for).
+        # RunEffortBudget.run -> ollama_client.on_run / telemetry.counters_for).
         # Constructed here (not at create()/field-default time) so a RunContext
         # that is never `async with`-entered keeps the shared breaker/counters.
         from harness.circuit_breaker import CircuitBreakerConfig, OllamaCircuitBreaker

@@ -17,7 +17,6 @@ layers: harness.prompt_budget (model_io) -> harness.agents.base_agent (detection
 layers: harness.run_context (run) -> harness.run_handoff (orchestration)
 layers: harness.run_context (run) -> harness.server_errors (surface)
 layers: harness.run_journal (state) -> harness.assessment_health (orchestration)
-layers: harness.telemetry (foundation) -> harness.coordinator (detection)
 layers: harness.validators.business_flow_validator (detection) -> harness.run_handoff (orchestration)
 layers: harness.validators.cross_identity_validator (detection) -> harness.run_handoff (orchestration)
 layers: harness.validators.jwt_forge_validator (detection) -> harness.issues (orchestration)

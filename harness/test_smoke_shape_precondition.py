@@ -38,7 +38,7 @@ _HARNESS = Path(__file__).resolve().parent
 
 from harness import store
 from harness import cache
-from harness import coordinator
+from harness import coordinator, telemetry
 from harness.orchestrator import Orchestrator
 from harness.models import HttpExchange
 from harness.ollama_client import OllamaResult
@@ -156,7 +156,7 @@ class SmokeShapePreconditionTest(unittest.TestCase):
                 if f.vulnerability_class == "xxe"]
 
     def _run(self, hit: bool):
-        coordinator.reset_fail_open_stats()
+        telemetry.reset_fail_open_stats()
         orch = _build(hit=hit)
         # Stub the mutating XML POST so nothing hits the network; the validator
         # ignores the HTTP response and decides purely on the OOB callback.
