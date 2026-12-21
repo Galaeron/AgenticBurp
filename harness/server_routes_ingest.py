@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid as _uuid
+from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import JSONResponse
@@ -24,6 +25,9 @@ from harness import active_verification, security, store
 from harness.models import (AnalysisRequest, AnalysisResponse, EstimateRequest, HttpExchange, PlanDispatchRequest, PlaneValidationSubmission, PrioritizeRequest, PrioritizeResponse, PrioritizeResultItem)
 from harness.ollama_client import OllamaCloudModelRefusedError
 from harness.plane_observations import PlaneObservationSubmission
+
+if TYPE_CHECKING:
+    from harness.server_app import HarnessServer
 
 log = logging.getLogger("harness.server")
 
@@ -70,7 +74,7 @@ class ToolRecommendRequest(_BaseModel):
     findings: list[dict] = []   # [{vulnerability_class, url|source_exchange_url}]
 
 
-def build_router(srv, router: APIRouter | None = None) -> APIRouter:
+def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRouter:
     """The ingest routes, bound to the HarnessServer `srv`, added to `router`
     (a new APIRouter when none is given)."""
     router = APIRouter() if router is None else router
@@ -89,13 +93,12 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         same two flags the Python SafetyGate reads for a run started now (live
         active toggle over config, parsed strictly), and the run request ceiling
         (runs.max_requests; None = no ceiling, as for RunContext)."""
-        from harness.config_schema import parse_validators_flags
-        flags = parse_validators_flags(srv._live_validators_gate_config())
+        flags = srv._live_validators_gate_config()
         budget = srv.orchestrator.settings.runs.max_requests  # an int or None (config_model)
         if budget is not None and budget < 0:
             budget = 0  # a negative ceiling refuses every send rather than lifting the limit
-        return ({"active_enabled": bool(flags["active_enabled"]),
-                 "allow_mutating_replay": bool(flags["allow_mutating_replay"])}, budget)
+        return ({"active_enabled": flags["active_enabled"] is True,
+                 "allow_mutating_replay": flags["allow_mutating_replay"] is True}, budget)
 
     @router.post("/test-plans/{plan_id}/dispatch", responses=documented(PlaneDispatch))
     async def dispatch_test_plan(plan_id: str, req: PlanDispatchRequest,
@@ -221,7 +224,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         try:
             # An omitted name selects the site's shared history. Generating a new
             # partition per request makes prior observations impossible to retrieve.
-            partition = {"engagement_id": req.engagement_id or ""}
+            partition: dict[str, Any] = {"engagement_id": req.engagement_id or ""}
             if attribution:
                 partition["observation_attribution"] = attribution
             return await srv.orchestrator.analyze(req.exchange, req.force_agents, req.attempt_rediscovery,

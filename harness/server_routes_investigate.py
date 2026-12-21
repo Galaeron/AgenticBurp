@@ -14,6 +14,7 @@ import logging
 import time as _time
 import uuid as _uuid
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel as _BaseModel, Field, StrictBool
@@ -25,6 +26,9 @@ from harness.ollama_client import OllamaCloudModelRefusedError
 from harness.server_admission import _ACTIVE_TRAFFIC
 from harness.server_routes_active import _role_sessions
 from harness.server_routes_engagement import _declarations_target
+
+if TYPE_CHECKING:
+    from harness.server_app import HarnessServer
 
 log = logging.getLogger("harness.server")
 
@@ -76,7 +80,7 @@ class InvestigateRequest(_BaseModel):
     use_saved_declarations: StrictBool = False
 
 
-def build_router(srv, router: APIRouter | None = None) -> APIRouter:
+def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRouter:
     """The investigate routes, bound to the HarnessServer `srv`, added to `router`
     (a new APIRouter when none is given)."""
     router = APIRouter() if router is None else router
@@ -247,7 +251,8 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
                      "status": "running", "task": None, "result": None, "error": None,
                      "started_at": _time.time(), "finished_at": None,
                      "manifest_path": str(output_dir / f'{job_id}.json'), "run_context": run_context,
-                     "journal_root": (run_context.run_journal.root_job_id
+                     # RunContext declares run_journal as object; it is a RunJournal here.
+                     "journal_root": (run_context.run_journal.root_job_id  # type: ignore[attr-defined]
                                       if run_context.run_journal is not None else None),
                      "attempt_run_ids": list(dict.fromkeys([*prior_attempts, job_id]))}
         try:

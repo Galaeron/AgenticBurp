@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel as _BaseModel, ConfigDict, Field
@@ -19,6 +20,9 @@ import harness.identity as identity_mod
 from harness.api_models import IdentityInfo, SessionCreated, SessionInfo, documented
 from harness import security, store
 from harness.models import (IdentityCreateRequest, ObservationAttributionCorrection, SessionCreateRequest, SuppressFindingRequest)
+
+if TYPE_CHECKING:
+    from harness.server_app import HarnessServer
 
 log = logging.getLogger("harness.server")
 
@@ -35,7 +39,7 @@ class MergeIssuesRequest(_BaseModel):
     target_id: str
 
 
-def build_router(srv, router: APIRouter | None = None) -> APIRouter:
+def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRouter:
     """The data routes, bound to the HarnessServer `srv`, added to `router`
     (a new APIRouter when none is given)."""
     router = APIRouter() if router is None else router

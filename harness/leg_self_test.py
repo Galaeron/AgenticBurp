@@ -430,6 +430,7 @@ def run_self_test(*, cases: list[LegCase] | None = None, health_timeout: float =
     thread.start()
     base_url = f"http://127.0.0.1:{port}"
 
+    from harness.config_model import section_types_only
     from harness.safety_gate import SafetyGate, SafetyGateConfig
 
     live: set[str] = set()
@@ -457,10 +458,10 @@ def run_self_test(*, cases: list[LegCase] | None = None, health_timeout: float =
         # touches the process-wide default gate a concurrent/enclosing real
         # run relies on, and never grants anything beyond the loopback
         # fixture (allowed_hosts=["127.0.0.1"]).
-        scoped_gate = SafetyGate(SafetyGateConfig.from_dict({
-            "active_enabled": True, "allow_mutating_replay": True,
-            "allowed_hosts": ["127.0.0.1"],
-        }))
+        scoped_gate = SafetyGate(SafetyGateConfig.from_settings(
+            section_types_only("validators", {"active_enabled": True,
+                                              "allow_mutating_replay": True}),
+            allowed_hosts=["127.0.0.1"]))
         for case in cases:
             try:
                 if not case.available():
