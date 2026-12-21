@@ -72,8 +72,8 @@ import re
 import sys
 from pathlib import Path
 
-# The kit drives the repository's real `harness` package (the vendored copy that
-# used to live in ./harness was a stale fork and was deleted, refactor item 14).
+# The kit drives the repository's real `harness` package (there is no vendored
+# copy under ./harness).
 REPO_ROOT = Path(__file__).resolve().parents[2]
 HARNESS_DIR = REPO_ROOT / "harness"
 sys.path.insert(0, str(REPO_ROOT))

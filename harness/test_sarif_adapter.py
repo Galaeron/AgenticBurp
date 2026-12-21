@@ -63,7 +63,7 @@ class TestSarifRoundTrip(unittest.TestCase):
         self.assertEqual(sarif_adapter.validate_sarif_shape(sarif_doc), [])
 
     def test_reviewer_repro_critical_severity_exports_exactly(self):
-        """R09 reproduction: a critical-severity issue must round-trip as
+        """Reproduction: a critical-severity issue must round-trip as
         "critical", not collapse to "high" through SARIF's coarser 4-level
         `level` enum (critical and high both map to "error")."""
         grouped = issues.group_findings_into_issues(
@@ -77,9 +77,9 @@ class TestSarifRoundTrip(unittest.TestCase):
         self.assertEqual(result["properties"]["originalSeverity"], "critical")
 
     def test_export_preserves_method_and_affected_input(self):
-        """R09 reproduction: method and affected-input context, both already
-        present on issues.export_issue()'s output, were previously dropped
-        entirely by the SARIF adapter."""
+        """Reproduction: method and affected-input context, both present on
+        issues.export_issue()'s output, must not be dropped by the SARIF
+        adapter."""
         grouped = issues.group_findings_into_issues(
             [_finding("https://x.test/api/items", "sqli", confirmed=True,
                      case_id="case-1", proof_id="proof-1", pname="id")])

@@ -358,7 +358,7 @@ started_at=time.time(),manifest_path=sys.argv[2],result=None))
                 'synthetic', [Finding(vulnerability_class='information_disclosure', severity='info',
                     confidence=0.7, summary='PARTIAL_CAPTURE', evidence='ordinary',
                     suggested_test='Review captured metadata', basis='derived')],
-                run_id=kwargs['run_context'].run_id)  # the job's run, named (review item 4: no ambient run)
+                run_id=kwargs['run_context'].run_id)  # the job's run, named (never an ambient run)
             await asyncio.Event().wait()
         self.server.orchestrator.investigate_engagement = waiting
         job_id = self.start()

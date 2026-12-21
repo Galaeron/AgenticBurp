@@ -1,9 +1,9 @@
-"""Refactor batch I2: old local configs still start after the critique pass and
+"""Old local configs still start after the critique pass and
 five agents were removed, and family routing is the shipped default.
 
 Real input shapes: the owner's config.local.yaml carries `critique: {temperature: 0}`,
 older run kits carry the full shipped `critique:` block and `agents.<name>`
-entries for the removed agents, and AR-10 think arms list `critique` as a stage.
+entries for the removed agents, and the experiment's think arms list `critique` as a stage.
 """
 from __future__ import annotations
 

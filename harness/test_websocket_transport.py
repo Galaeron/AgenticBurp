@@ -1,4 +1,4 @@
-"""T08 WebSocket raw-socket policy-adapter controls."""
+"""WebSocket raw-socket policy-adapter controls."""
 import socketserver
 import threading
 import unittest

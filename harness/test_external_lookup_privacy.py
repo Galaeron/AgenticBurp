@@ -1,4 +1,4 @@
-"""WL-11 / audit E19: `privacy.external_lookups` gates third-party lookups.
+"""`privacy.external_lookups` gates third-party lookups.
 
 "Passive" analysis looks up components seen in captured target traffic at
 api.github.com, registry.npmjs.org, pypi.org and www.cisa.gov. These tests drive the

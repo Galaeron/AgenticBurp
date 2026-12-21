@@ -1,4 +1,4 @@
-"""EngagementPolicy -- P1-6: one place to answer "what is actually on".
+"""EngagementPolicy -- one place to answer "what is actually on".
 
 Orchestrator.__init__ used to scatter ~10 active/engagement toggle reads
 (adaptive_respin.*, iterative_agent.*, engagement.*) across ~75 lines,
@@ -98,7 +98,7 @@ class EngagementPolicy:
     # (all identities together; access-control checks per identity). Applies only
     # while the drive is time-bound; 0 = no per-endpoint bound.
     coverage_endpoint_check_share: float = 0.05
-    # R11-10 (owner decision 2026-11-19): an identity-bound coverage cell whose
+    # Owner decision: an identity-bound coverage cell whose
     # identity holds no capture of the endpoint replays another identity's capture
     # with this identity's credentials only. Inside the coverage drive (off by default).
     coverage_identity_substitution: bool = True

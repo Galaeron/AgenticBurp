@@ -1,9 +1,9 @@
-"""Versioned SARIF (2.1.0) export adapter (P2.4/R09).
+"""Versioned SARIF (2.1.0) export adapter.
 
 Export renders this harness's issue exports (issues.export_issue) as a
 standard SARIF document another tool (a dashboard, a ticketing pipeline, a
-different scanner's aggregator) can consume. (The SARIF import path had no
-production caller and was deleted as dead code, refactor item 14, 2026-12-13.)
+different scanner's aggregator) can consume. Export only: there is no SARIF
+import path.
 
 Each result carries issue id, tool/rule name+version, source revision, the
 request METHOD, the AFFECTED INPUT, the ORIGINAL severity (not just its lossy
@@ -103,9 +103,8 @@ def _uri_for(issue_export: dict) -> str:
 
 def validate_sarif_shape(sarif_doc: dict) -> list[str]:
     """Describe, honestly, which parts of `sarif_doc` this adapter's schema
-    does NOT recognize/support, rather than silently ignoring them (R09: "the
-    existing 'valid minimal SARIF' test checks a few keys, not the SARIF
-    schema"). Returns a list of human-readable problems; an empty list means
+    does NOT recognize/support, rather than silently ignoring them (checking a
+    few keys is not checking the SARIF schema). Returns a list of human-readable problems; an empty list means
     the document has the minimal SARIF 2.1.0 shape a consumer expects. This is
     NOT a full SARIF 2.1.0 JSON-schema validator -- it checks the structural
     keys this adapter itself reads."""

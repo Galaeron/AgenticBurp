@@ -1,4 +1,4 @@
-"""R18 report-only controls: no analysis, providers, target sends or corpus reads."""
+"""Report-clock report-only controls: no analysis, providers, target sends or corpus reads."""
 from datetime import datetime, timezone
 from pathlib import Path
 import tempfile

@@ -1,4 +1,4 @@
-"""R10 synthetic SQLite/HTTP/passive orchestrator controls; no target traffic."""
+"""Synthetic SQLite/HTTP/passive orchestrator controls; no target traffic."""
 import asyncio
 import json
 import subprocess
@@ -610,8 +610,8 @@ class PassiveAnalyzeSnapshotTests(unittest.IsolatedAsyncioTestCase):
             await ctx.aclose()
 
     async def test_agent_error_is_never_cached_as_success(self):
-        # (A failed critique StageOutcome was the other mode until batch I2
-        # removed the critique pass; the pipeline now returns reports only.)
+        # (A failed critique StageOutcome was the other mode before the
+        # critique pass was removed; the pipeline returns reports only.)
         from harness.models import AgentReport
         for mode in ["agent-error"]:
             with self.subTest(mode=mode):

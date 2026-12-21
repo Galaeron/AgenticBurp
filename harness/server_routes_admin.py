@@ -19,8 +19,8 @@ from harness.models import EffortStatus
 
 
 class _ValidatorToggles(_BaseModel):
-    # RV-G R01: JSON booleans only. A plain `bool(value)` turned the string
-    # "false" into True, so a caller disabling active testing armed it. StrictBool
+    # JSON booleans only. A plain `bool(value)` would turn the string
+    # "false" into True, so a caller disabling active testing would arm it. StrictBool
     # rejects strings, numbers and null with a 422. Unknown keys are ignored.
     model_config = ConfigDict(extra="allow")
     active_enabled: StrictBool = False
@@ -117,7 +117,7 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         (cloud model tags are not pulled locally and are excluded); "degraded"
         otherwise, with `ollama` carrying the detail. The backend probe is cached
         for _HEALTH_PROBE_TTL_SECONDS (`probe_age_seconds`). `model_egress` is
-        SEC-1's record: which slots hold cloud models and whether
+        the cloud-egress record: which slots hold cloud models and whether
         ollama.allow_cloud_models opted in."""
         srv._require_read_auth(authorization)
         from harness import coordinator, model_egress

@@ -1,5 +1,5 @@
 """
-Missing-authentication probe -- A1 part 2.
+Missing-authentication probe.
 
 The single-shot agents and the iterative agent both reason about an exchange the
 tester already captured *with* their credentials attached. That leaves a whole
@@ -375,7 +375,7 @@ async def probe_call_shapes(
     shapes: Iterable[CallShape | tuple[str, str]],
     **kwargs,
 ) -> list[ProbeOutcome]:
-    """Probe a batch of call shapes, in sequence (the throttle already paces
+    """Probe a list of call shapes, in sequence (the throttle already paces
     them). Returns every ProbeOutcome; callers pull `.finding` off the ones that
     flagged. Duplicate (method, path) shapes are collapsed."""
     seen: set[tuple[str, str]] = set()
@@ -392,5 +392,5 @@ async def probe_call_shapes(
 
 
 def findings_from(outcomes: Iterable[ProbeOutcome]) -> list[Finding]:
-    """Collect just the Findings from a batch of outcomes."""
+    """Collect just the Findings from a list of outcomes."""
     return [o.finding for o in outcomes if o.finding is not None]

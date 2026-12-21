@@ -742,7 +742,7 @@ class JournalResumeServerTests(_durable.DurableJobCallerTests, unittest.TestCase
         self.assertEqual(self.server._job_store().get(reply.json()['job_id'])['journal_root'], self.PRIOR)
 
     def test_a_resumed_jobs_journal_units_name_the_resuming_run(self):
-        """G part 9: journal.unit names the run that writes the unit (a per-run event view
+        """journal.unit names the run that writes the unit (a per-run event view
         shows it); the prior root stays in the payload. Control: a journal opened outside
         a run (the prior job's units here) names none."""
         from harness import events

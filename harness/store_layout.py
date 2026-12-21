@@ -1,6 +1,6 @@
 """Engagement store layout and request context of the harness state store.
 
-OPS-5 store selection (one engagement per process) and the engagement and
+Store selection (one engagement per process) and the engagement and
 captured-principal context variables records are attributed to.
 
 Split out of harness.store. Import these names from harness.store, the facade,

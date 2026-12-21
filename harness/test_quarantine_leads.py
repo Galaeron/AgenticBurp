@@ -1,4 +1,4 @@
-"""Tests for should_quarantine_as_lead (Item 3 — precision & blind-control sprint).
+"""Tests for should_quarantine_as_lead (precision & blind-control).
 
 Covers:
   - The pure predicate in confirmation_gate

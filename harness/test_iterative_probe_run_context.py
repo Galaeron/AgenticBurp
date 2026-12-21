@@ -1,4 +1,4 @@
-"""ARCH-1 caller-level controls: the iterative probe must spend the OWNING run's
+"""Caller-level controls: the iterative probe must spend the OWNING run's
 request budget / cancel token / scope and travel its ONE TargetTransport -- never a
 throwaway per-send standalone client that escapes all parent accounting.
 

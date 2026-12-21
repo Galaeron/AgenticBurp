@@ -1,4 +1,4 @@
-"""The test seams of refactor item 9: fake transport, fake model, temporary store
+"""The test seams: fake transport, fake model, temporary store
 and the per-test server app (harness/testing_fixtures)."""
 from __future__ import annotations
 

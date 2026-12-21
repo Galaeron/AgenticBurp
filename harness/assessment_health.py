@@ -318,9 +318,9 @@ def stored_proof_artifacts_resolve(proof):
     return all(ref in found for ref in refs)
 
 
-# Batch 08: mechanisms whose proven flaw is a host trust policy, not a route: the same
-# policy fingerprint on several routes is one issue with several locations. AR-08b:
-# one set, shared with the report path's issue key (issues.py).
+# Mechanisms whose proven flaw is a host trust policy, not a route: the same policy
+# fingerprint on several routes is one issue with several locations. One set,
+# shared with the report path's issue key (issues.py).
 from harness.issues import (ISSUE_UNITS, ROUTE_INDEPENDENT_MECHANISMS, issue_class,  # noqa: E402
                             root_cause_id_for, root_cause_key)
 from harness.evidence import is_tool_reported  # noqa: E402

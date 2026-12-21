@@ -1,4 +1,4 @@
-"""R04 benign policy/caller controls. MockTransport only; no target fixtures."""
+"""Scope benign policy/caller controls. MockTransport only; no target fixtures."""
 import socket
 import unittest
 from unittest.mock import patch

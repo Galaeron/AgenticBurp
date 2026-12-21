@@ -1,4 +1,4 @@
-"""LB-6 caller-level tests: the web-objective smoke runner's typed objective
+"""Caller-level tests: the web-objective smoke runner's typed objective
 profile reaches `objective_completion` through `RunContext` and the safety gate.
 
 Each test runs `run_web_objective_smoke._run` against an owned in-process

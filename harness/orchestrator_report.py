@@ -1,4 +1,4 @@
-"""orchestrator_report.py -- ReportMixin mixin for Orchestrator (W-15 decomposition).
+"""orchestrator_report.py -- ReportMixin mixin for Orchestrator.
 
 Allocation planning, cost estimation, and the model/agent/effort management
 surface (list_models, set_*_model, effort_status, list/register agents).

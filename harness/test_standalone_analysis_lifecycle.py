@@ -1,4 +1,4 @@
-"""ARCH-3 (lifecycle half): a STANDALONE analyze owns its run context -- it creates
+"""A STANDALONE analyze owns its run context -- it creates
 ONE context with an explicit request ceiling and closes it on every exit -- while a
 context BORROWED from an engagement is never created or closed here.
 

@@ -238,8 +238,8 @@ def _is_not_found(status: int, body: str) -> bool:
 def _header_value(headers, name: str) -> str:
     """A response header by name, whatever its capitalisation. The run executor
     hands back a plain dict keyed by LOWERCASE names, so an exact-case lookup
-    (``headers.get("Allow")``) never matched there and dropped every method the
-    route listed (code review 02 R13)."""
+    (``headers.get("Allow")``) would never match there and would drop every
+    method the route lists."""
     wanted = name.lower()
     for key, value in (headers or {}).items():
         if str(key).lower() == wanted:

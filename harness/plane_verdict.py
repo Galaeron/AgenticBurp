@@ -1,7 +1,7 @@
 """The verdict a Burp-plane observation judge returns.
 
-Shared by plane_observations (the route's judge table) and plane_arms (the arms
-moved in part 8), so neither imports the other's judges.
+Shared by plane_observations (the route's judge table) and plane_arms (the second
+module of judges), so neither imports the other's judges.
 """
 from __future__ import annotations
 

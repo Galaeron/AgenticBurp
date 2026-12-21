@@ -1,4 +1,4 @@
-"""Item 4 (G part 9, slice C): a run's model calls write audit events that name the run.
+"""A run's model calls write audit events that name the run.
 
 The model client's `audit.*` events (llm.prompt, llm.response, llm.error,
 security.warning) carry the run id of the breaker governing the call: a run's own

@@ -36,8 +36,7 @@ _LEG_ALIASES = {
 
 
 def confirmation_leg_of(f: dict) -> str:
-    """The confirmation leg that proved a finding (moved here from the deleted
-    recall_benchmark scorer, refactor item 14).
+    """The confirmation leg that proved a finding .
 
     Prefers the STRUCTURED `confirmed_by_leg` field (2026-09-17 coverage-
     recovery plan, Step 4), stamped by _validate_findings/

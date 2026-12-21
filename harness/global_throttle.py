@@ -76,7 +76,7 @@ class GlobalRequestThrottle:
         self._last: float = time.monotonic()
         self._lock = asyncio.Lock()
         self._stats = _ThrottleStats()
-        # ARC-3 per-origin buckets: origin -> [tokens, last refill]. A threading lock
+        # Per-origin buckets: origin -> [tokens, last refill]. A threading lock
         # guards them and is never held across an await, so the buckets are shared
         # by every event loop and thread in the process.
         self._origins: dict[str, list[float]] = {}

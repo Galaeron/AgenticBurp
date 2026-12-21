@@ -1,4 +1,4 @@
-"""Caller-level coverage for the B2-2 (LOOP half) per-run circuit-breaker
+"""Caller-level coverage for the per-run circuit-breaker
 isolation seam and loud-fail starvation assertion.
 
 harness.circuit_breaker.py's shared "ollama" circuit breaker is a

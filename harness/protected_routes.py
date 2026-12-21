@@ -2,9 +2,9 @@
 Operator-declared protected routes.
 
 An anonymous 200 alone cannot tell a public help page from a leaked report, so the
-missing-authentication probe confirms only a route its caller declares protected
-(RV-G R15). A model label or a privileged-looking path is a hypothesis, not that
-declaration (RV-M M1). The declaration comes from the operator, as a list of path
+missing-authentication probe confirms only a route its caller declares protected.
+A model label or a privileged-looking path is a hypothesis, not that
+declaration. The declaration comes from the operator, as a list of path
 patterns per target:
 
   - config (config.local.yaml), keyed by the target's host, or host:port when the

@@ -10,7 +10,7 @@ This module is the engine-free half of the fix. `crawl_views` walks an app bread
 first through a small adapter (open a view, list the link targets the RENDERED DOM
 exposes, drain the XHR/fetch requests the view fired), so it is testable with a fake
 SPA. `harness.browser_driver.PlaywrightDriver.crawl_spa` supplies the real adapter;
-browser/context creation stays in browser_driver.py (NC-2's single-context-site rule).
+browser/context creation stays in browser_driver.py (one place creates browser contexts).
 
 What counts as a view: `<a href>`, Angular `routerLink` (and its dev-mode
 `ng-reflect-router-link` mirror), `data-href`/`data-route`, React-router style

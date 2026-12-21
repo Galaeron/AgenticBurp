@@ -389,7 +389,7 @@ def _judge_cache_poisoning(obs: WebCachePoisoningObservation, plan: dict, can_co
                                 obs.followup_received and obs.followup_reflected,
                                 obs.followup_cache_status, obs.followup_age)
     if not test.vulnerable and not obs.probe_received:
-        # The leg's rule (RV-O O4): a probe that never reached the target cannot show a primitive.
+        # The leg's rule: a probe that never reached the target cannot show a primitive.
         # An unanswered follow-up changes nothing: the leg sends it only after a reflected probe,
         # which is already a candidate, and a probe that was not reflected is a negative.
         return PlaneVerdict("inconclusive", 0.0, "Web cache poisoning check incomplete: the poisoning probe got no "
@@ -649,7 +649,7 @@ def _judge_jwt(obs: JwtObservation, plan: dict, can_confirm: bool) -> PlaneVerdi
     evidence = f"{evidence} | original token alone status={obs.token_alone_status}"
     if not obs.kept_cookie_names:
         return verdict("inconclusive", 0.3, summary, evidence)
-    # Repeated with the cookies that look like no credential kept (RV-Q Q3).
+    # Repeated with the cookies that look like no credential kept.
     evidence += (f" | cookies kept (not credential-like): {', '.join(obs.kept_cookie_names)} | original token "
                  f"with them status={obs.token_with_kept_status}")
     if not 200 <= obs.token_with_kept_status < 300:
@@ -912,7 +912,7 @@ _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "workflow_replay_compare": ("workflow_replay", judge_workflow_replay),
 }
 
-# Item 12 step 3: the capabilities whose Burp arm still posts its own verdict to
+# The capabilities whose Burp arm still posts its own verdict to
 # /validation-results, each waiting on an owner decision: the identity pool and
 # POST /sessions (identityCompare*, sessionFixationCompare*, logoutInvalidationCompare*),
 # Burp Collaborator (controlledCallbackProbe, xxeValidation) and where subdomain

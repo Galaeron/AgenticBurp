@@ -50,7 +50,7 @@ class PackageRegistryClient:
     def __init__(self, timeout_seconds: float = 15.0, minimum_age_days: float = 2.0,
                  external_lookups: bool = True):
         self.timeout_seconds = timeout_seconds
-        # WL-11 (privacy.external_lookups): when not exactly True this client
+        # privacy.external_lookups: when not exactly True this client
         # never contacts registry.npmjs.org or pypi.org
         # (`is True` so a stray truthy string fails closed). Every method that
         # opens a connection checks it independently.

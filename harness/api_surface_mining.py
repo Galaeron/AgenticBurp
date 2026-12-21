@@ -32,7 +32,7 @@ class _MiningMixin:
         extension). The existence oracle is unchanged: only non-404s are kept.
         Hits are tracked in _sensitive_hits for downstream finding emission.
 
-        WL-05 (E39): a 2xx/3xx is an EXISTENCE signal only. Each hit also gets an
+        A 2xx/3xx is an EXISTENCE signal only. Each hit also gets an
         evidence record (_sensitive_record) whose `confirmed` flag is set only when
         the 2xx body carries the artifact's content signature. Redirects are not
         followed here, so a 302 to a login page is recorded as the 302 it is."""

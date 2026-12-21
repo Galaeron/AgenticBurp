@@ -121,7 +121,7 @@ class SafeDefaultGuardTests(unittest.TestCase):
     """
 
     # (dotted path, "is this cfg value the SAFE default?") pairs. Every flag
-    # named in IMPROVEMENT_BACKLOG.md's P0-4 acceptance criteria is covered.
+    # that must ship safe is covered.
     SAFE_CHECKS: list[tuple[str, "callable"]] = [
         ("server.allowed_hosts",
          lambda cfg: cfg.get("server", {}).get("allowed_hosts", []) == []),
@@ -272,7 +272,7 @@ class SafeDefaultGuardTests(unittest.TestCase):
     def test_each_flag_flip_is_caught_by_the_guard(self):
         """Negative control: mutate a COPY of the real committed config, one
         flag at a time, to its unsafe value and assert the guard catches it.
-        This must genuinely fail (not vacuously pass) for every flag P0-4 lists."""
+        This must genuinely fail (not vacuously pass) for every flag listed."""
         for name, _ in self.SAFE_CHECKS:
             with self.subTest(flag=name):
                 cfg = self._load_committed_config()

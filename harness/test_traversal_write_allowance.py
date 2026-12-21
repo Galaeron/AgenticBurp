@@ -9,7 +9,7 @@ remaining allowance before sending, gives every input its strongest encodings fi
 sends no more than the allowance and reports the check as partial.
 
 Caller: PathTraversalValidator.validate through a real RunContext (its own gate, the
-executor, the R16 accounting) against a loopback MockTransport target. Controls: the
+executor, the write-allowance accounting) against a loopback MockTransport target. Controls: the
 allowance planning removed (the r9 behaviour), a spent allowance, and a safe method.
 """
 from __future__ import annotations

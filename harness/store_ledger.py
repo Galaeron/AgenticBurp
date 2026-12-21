@@ -1,6 +1,6 @@
 """Evidence-ledger repository of the harness state store.
 
-ledger_events and the ARC-13 ledger_chain side table, written together in
+ledger_events and the ledger_chain side table (the hash chain), written together in
 one transaction by persist_ledger_event.
 
 Split out of harness.store. Import these names from harness.store, the facade,
@@ -97,7 +97,7 @@ def iter_ledger_chain_rows(db_path=None):
     harness.evidence_ledger.verify_ledger_rows.
 
     Reads the file at `db_path` (default: the live store) read-only and tolerates a
-    store written before ARC-13: an event without a chain row (or a store without
+    store written before the hash chain existed: an event without a chain row (or a store without
     ledger_chain, or a column an older build never added) reads as the legacy
     defaults, so it verifies as "unchained legacy"."""
     _store.drain_deferred_writes()

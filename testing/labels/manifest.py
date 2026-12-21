@@ -202,7 +202,7 @@ class Manifest:
 
     # --- status partitions ----------------------------------------------
     # These are the loader's scoring-relevant query surface: a caller (e.g.
-    # the PR-3 strict scorer) should never re-derive "is this scorable" by
+    # the strict scorer) should never re-derive "is this scorable" by
     # eyeballing status strings itself -- it asks the manifest.
 
     def positives(self) -> list[LabelRecord]:

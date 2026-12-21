@@ -1,4 +1,4 @@
-"""Item 4 (G part 8, slice A): a ledger row names the analysis that emitted it.
+"""A ledger row names the analysis that emitted it.
 
 `store._CURRENT_ENGAGEMENT` / `_CURRENT_CAPTURED_PRINCIPAL` are gone. analyze()
 builds one frozen `evidence_ledger.LedgerAttribution(engagement_id, principal)`

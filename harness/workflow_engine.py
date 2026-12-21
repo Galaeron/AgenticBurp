@@ -1,4 +1,4 @@
-"""Versioned, explicit authenticated workflow records (Astra T07).
+"""Versioned, explicit authenticated workflow records.
 
 This is deliberately separate from feature_workflow's opportunistic crawler: a
 Workflow describes a known state machine whose prerequisites and extracted values
@@ -34,7 +34,7 @@ class StepStatus(str, Enum):
 
 # Version of THIS workflow-execution engine (step/extractor/assertion semantics
 # above). Bumped only when those semantics change in a way a data pack could
-# depend on. SC-11 workflow packs declare a supported engine range and refuse to
+# depend on. Workflow packs declare a supported engine range and refuse to
 # compile outside it, so a pack authored against a newer engine cannot silently
 # run on an older one.
 ENGINE_VERSION = 1

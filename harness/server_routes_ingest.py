@@ -1,6 +1,6 @@
 """Burp capture ingest and analysis routes: /analyze, /estimate, /prioritize (site-map
 prioritisation), confidential-data scan, Burp-plane test plans and validation results,
-agent retries, plan allocation, knowledge notes and the tool catalog. None is an ARC-1
+agent retries, plan allocation, knowledge notes and the tool catalog. None is an
 active-traffic route; /analyze owns a run that stays passive (PASSIVE_RUN_ROUTES).
 
 Split out of harness/server.py. build_router(srv, router) adds these
@@ -63,7 +63,7 @@ class KnowledgeNoteRequest(_BaseModel):
 
 
 class ToolRecommendRequest(_BaseModel):
-    # Either a single class+url, or a batch of findings.
+    # Either a single class+url, or a list of findings.
     vulnerability_class: str = ""
     url: str = ""
     situations: list[str] = []
