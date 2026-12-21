@@ -23,7 +23,7 @@ import logging
 import os
 from typing import TYPE_CHECKING, Any, Protocol
 
-from harness.ollama_client import OllamaClient, OllamaError, OllamaResult
+from harness.ollama_client import OllamaClient, OllamaError, OllamaResult, model_endpoint_refusal
 from harness import security
 
 if TYPE_CHECKING:
@@ -140,6 +140,13 @@ def build_provider(role_config, *, ollama_client: OllamaClient) -> Provider:
 
     if provider_name == "ollama":
         return OllamaProvider(ollama_client)
+
+    # A remote base_url that IS a link-local or metadata address is refused here;
+    # a name resolving there is refused at run start (model_egress).
+    refusal = model_endpoint_refusal(role.base_url) if provider_name != "ollama" else ""
+
+    if provider_name in ("openai", "anthropic") and refusal:
+        raise ProviderConfigError(refusal)
 
     if provider_name == "openai":
         from harness.openai_provider import OpenAiProvider

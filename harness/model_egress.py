@@ -11,6 +11,10 @@ leaves the host. That is refused unless `ollama.allow_cloud_models: true`
   with a cloud model in a slot fails before its first model call, with the slots
   named, instead of degrading call by call.
 
+`refuse_model_endpoints` (run start, before the cloud check) refuses a model
+base_url that is, or resolves to, a link-local or cloud metadata address: the
+Ollama base_url, and a remote provider's base_url when the coordinator uses one.
+
 `egress_state` is the plain-data record of the same check, for the run manifest
 and the authenticated `/health/details`.
 """
@@ -22,8 +26,9 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from harness.config_model import Settings
 
-from harness.ollama_client import (OllamaCloudModelRefusedError, cloud_refusal_reason,
-                                   is_cloud_model, parse_allow_cloud_models)
+from harness.ollama_client import (ModelEndpointRefusedError, OllamaCloudModelRefusedError,
+                                   cloud_refusal_reason, is_cloud_model, model_endpoint_refusal,
+                                   parse_allow_cloud_models)
 
 # Sections whose `model` key names an Ollama model a call is sent to.
 log = logging.getLogger(__name__)
@@ -118,10 +123,41 @@ def agent_models_of(agent_manager) -> dict:
             if isinstance(getattr(agent, "model", None), str)}
 
 
-def refuse_cloud_models(config, agent_models: dict | None = None) -> dict:
+def model_endpoints(config) -> list[dict]:
+    """Every model base_url a run sends prompts to: [{slot, base_url}]."""
+    settings = _settings(config)
+    rows = [{"slot": "ollama.base_url", "base_url": str(settings.ollama.base_url or "")}]
+    coord = settings.coordinator
+    if not _routed_to_ollama("coordinator", coord) and coord.base_url:
+        rows.append({"slot": "coordinator.base_url", "base_url": str(coord.base_url)})
+    return [row for row in rows if row["base_url"].strip()]
+
+
+def _resolve_all(host: str) -> list[str]:
+    from harness import ollama_client
+    return ollama_client._resolve_all(host)
+
+
+def refuse_model_endpoints(config, resolver=None) -> None:
+    """Raise ModelEndpointRefusedError, naming the slot, when a model base_url is
+    or resolves to a link-local or cloud metadata address. A name that does not
+    resolve is not refused here (its model call fails on its own)."""
+    resolve = resolver or _resolve_all
+    for row in model_endpoints(config):
+        reason = model_endpoint_refusal(row["base_url"], resolve)
+        if reason:
+            reason = f"{reason} Slot: {row['slot']}."
+            log.warning("run refused before any model call: %s", reason)
+            raise ModelEndpointRefusedError(reason, slots=[row])
+
+
+def refuse_cloud_models(config, agent_models: dict | None = None, *, resolver=None) -> dict:
     """Raise OllamaCloudModelRefusedError, naming each slot, when a slot holds a
-    cloud model and `ollama.allow_cloud_models` is not true. Called at run start,
-    before any model call. Returns the egress state otherwise."""
+    cloud model and `ollama.allow_cloud_models` is not true, and its subclass
+    ModelEndpointRefusedError when a model base_url points at a metadata address
+    (refuse_model_endpoints). Called at run start, before any model call. Returns
+    the egress state otherwise."""
+    refuse_model_endpoints(config, resolver)
     state = egress_state(config, agent_models)
     if state["refused"]:
         slots = state["cloud_slots"]

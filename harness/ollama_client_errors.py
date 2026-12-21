@@ -119,6 +119,14 @@ class OllamaCloudModelRefusedError(OllamaError):
         self.slots = list(slots or [])
 
 
+class ModelEndpointRefusedError(OllamaCloudModelRefusedError):
+    """A model base_url that is, or resolves to, a link-local or cloud metadata
+    address (169.254.169.254, fd00:ec2::254, 100.100.100.200 ...): prompts sent
+    there would reach the host's metadata service, not a model server. Raised
+    before anything is sent; a config fault, handled wherever a cloud-model
+    refusal is (the run is refused with the reason)."""
+
+
 class OllamaPacerTimeoutError(OllamaError):
     """The process-wide model-call pacer (`ollama.rate_limit`, see
     rate_limiter.pacer_config) did not admit the call within its
@@ -136,6 +144,7 @@ class OllamaPacerTimeoutError(OllamaError):
 BREAKER_EXCLUDED_ERRORS = (OllamaModelNotFoundError, OllamaInvalidJSONError,
                            OllamaContextTruncatedError, OllamaEmptyResponseError,
                            OllamaRateLimitedError, OllamaCloudModelRefusedError,
+                           ModelEndpointRefusedError,
                            OllamaPacerTimeoutError)
 
 
