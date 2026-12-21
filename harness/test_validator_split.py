@@ -29,6 +29,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from harness import flow_kinds
 from harness.models import Finding, HttpExchange
 from harness.validators import (auth_sequence_support, auth_sequence_validator as asv, business_flow_support,
                                 business_flow_validator as bf, registry, sqlmap, sqlmap_params, sqlmap_policy,
@@ -163,8 +164,8 @@ class ExportSurfaceTests(_RunCase, unittest.TestCase):
     def test_the_exports_the_registry_and_orchestrator_use_come_from_the_siblings(self):
         self.assertIs(asv._PASS_KEYS, auth_sequence_support._PASS_KEYS)
         self.assertIs(asv._session_jwts, auth_sequence_support._session_jwts)
-        self.assertIs(bf.flow_kind, business_flow_support.flow_kind)
-        self.assertIs(bf._Tamper, business_flow_support._Tamper)
+        self.assertIs(bf.flow_kind, flow_kinds.flow_kind)
+        self.assertIs(bf._Tamper, flow_kinds._Tamper)
         self.assertIs(sqlmap.parse_injection_points, sqlmap_report.parse_injection_points)
         self.assertIs(sqlmap._mutate_json_param, sqlmap_params._mutate_json_param)
         self.assertIs(sqlmap.create_endpoint_reason, sqlmap_policy.create_endpoint_reason)
