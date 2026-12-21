@@ -114,6 +114,11 @@ jobs:
         env:
           PYTHONPATH: ${{ github.workspace }}
         run: python -m mypy
+      - name: Typed settings stub is current (harness/config_settings.pyi; python -m harness.config_settings_gen)
+        if: success() || failure()
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: python -m harness.config_settings_gen --check
       - name: Import-layer rules + cycle/import-count ceilings (tools/import_rules.py)
         if: success() || failure()
         env:

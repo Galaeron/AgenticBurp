@@ -1088,7 +1088,7 @@ def selected_experiment_tasks(state, hypothesis_ids=None) -> list:
     return [t for t in tasks if t.meta.get("hypothesis_id") in selected or t.id in aliases]
 
 
-def _relevant_policy(plan, run_context):
+def _relevant_policy(plan, run_context) -> dict:
     gate = run_context.gate.config
     if plan.kind == BROWSER_HASH:
         return {'active':gate.active_enabled}
@@ -1383,7 +1383,7 @@ def project_proofs(state, run_context):
 
 # Browser mechanisms are compilers/judges in the same controller, not validators
 # that infer execution from reflected text or guessed consumer URLs.
-def translate_browser(hypothesis_id, asm, run_context, *, check_cost=True):
+def translate_browser(hypothesis_id, asm, run_context, *, check_cost=True) -> "ExperimentPlan":
     from urllib.parse import urlsplit, parse_qsl, urlencode, urlunsplit
     from harness.run_context import ScopePolicy
     bindings = [b for b in section_of(run_context.config, 'engagement').browser_bindings or [] if b.get('hypothesis_id') == hypothesis_id]
@@ -1492,7 +1492,7 @@ def translate_browser(hypothesis_id, asm, run_context, *, check_cost=True):
     return ExperimentPlan('ready',exp,experiment_id=eid,hypothesis_id=hypothesis_id,object_name='browser')
 
 
-def _evaluate_browser(state, asm, run_context):
+def _evaluate_browser(state, asm, run_context) -> None:
     from harness.engagement import add_chain_hypothesis_task
     bindings = section_of(run_context.config, 'engagement').browser_bindings or []
     selected = {b.get('hypothesis_id') for b in bindings}
@@ -1709,7 +1709,7 @@ def _browser_capture(run_context,index):
     return raw if isinstance(raw,HttpExchange) else HttpExchange.model_validate(raw)
 
 
-def _browser_private_binding(plan,run_context):
+def _browser_private_binding(plan,run_context) -> dict:
     bindings=section_of(run_context.config, 'engagement').browser_bindings or []
     matches=[b for b in bindings if b.get('hypothesis_id') == plan.hypothesis_id and b.get('mechanism') == plan.kind]
     if len(matches) != 1:

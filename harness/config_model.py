@@ -36,7 +36,7 @@ import functools
 import logging
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional, cast
 
 import yaml
 from pydantic import (BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr,
@@ -391,7 +391,7 @@ class LoadedConfig:
     `typed` the validated model, `explicit_keys` the dotted paths config.local.yaml
     set (P0-5 provenance for resolve_operating_profile)."""
     data: dict
-    typed: Any  # the generated model (see Settings below): read `typed.<section>.<key>`
+    typed: Settings  # the generated model (see Settings below): read `typed.<section>.<key>`
     explicit_keys: frozenset[str] = frozenset()
     warnings: tuple[str, ...] = ()
     fingerprint: str = ""
@@ -443,10 +443,21 @@ def load_config(config_path: Path | None = None,
 # parses the result with the same strict rules. There is no other way to make a
 # settings object: no bypass that skips validation.
 
-Settings = Any
+if TYPE_CHECKING:
+    from harness.config_settings import HarnessConfig as Settings
+else:
+    Settings = Any
 """The typed config model (built at import from config.yaml by config_model()).
-Annotated Any because the model is generated at runtime: attribute reads are
-checked when they run (an unknown name raises AttributeError), not by mypy."""
+The model is generated at run time, so at run time this is Any; for mypy it is
+the HarnessConfig class of harness/config_settings.pyi, generated from the same
+model (python -m harness.config_settings_gen; --check fails CI when it is
+stale). A reader annotated `settings: Settings` has its reads type-checked: a
+misspelt key is a mypy error, and at run time still an AttributeError."""
+
+Section = Any
+"""One section of Settings (`settings.<section>`) as the section helpers' run-time
+implementations return it; for mypy each helper names the section's own class
+(see the helpers' public names below)."""
 
 
 @functools.lru_cache(maxsize=4)
@@ -463,7 +474,7 @@ def shipped_config(config_path: Path | None = None) -> dict:
     return copy.deepcopy(_shipped_from_text(path.read_text(encoding="utf-8")))
 
 
-def typed_section(name: str, values: dict | None = None) -> Settings:
+def _typed_section(name: str, values: dict | None = None) -> Section:
     """The typed `name` section of build_config({name: values}): config.yaml's
     values for the section with `values` merged over them, parsed strictly. For a
     component built from one section (Coordinator) in a test or a tool."""
@@ -481,31 +492,31 @@ def settings_from(config: Any) -> Settings:
     if config is None or isinstance(config, dict):
         return build_config(config).typed
     if isinstance(config, BaseModel):
-        return config
+        return cast("Settings", config)
     raise ConfigError([f"the config must be a mapping, got {type(config).__name__}"])
 
 
-def section_from(name: str, value: Any) -> Settings:
+def _section_from(name: str, value: Any) -> Section:
     """The typed `name` section for `value`: a typed section is returned as is;
     a dict (or None) is typed_section(name, value), parsed strictly."""
     if value is None or isinstance(value, dict):
-        return typed_section(name, value)
+        return _typed_section(name, value)
     if isinstance(value, BaseModel):
         return value
     raise ConfigError([f"{name} must be a mapping, got {type(value).__name__}"])
 
 
-def section_of(config: Any, name: str) -> Settings:
+def _section_of(config: Any, name: str) -> Section:
     """The typed `name` section of `config` -- typed settings, a LoadedConfig or a
     config dict (or None). Only that section of a dict is parsed (strictly, merged
     over config.yaml's values), so a run's config snapshot, which carries keys the
     run derives (transport_tls_provenance), is accepted."""
     if config is None or isinstance(config, dict):
-        return section_from(name, (config or {}).get(name))
+        return _section_from(name, (config or {}).get(name))
     return getattr(settings_from(config), name)
 
 
-def section_types_only(name: str, value: Any) -> Settings:
+def _section_types_only(name: str, value: Any) -> Section:
     """section_from without config_schema's cross-field rules: `value` (a dict or
     None) merged over config.yaml's `name` section and parsed strictly for
     unknown keys and types only. For a policy assembled at run time rather than
@@ -523,6 +534,22 @@ def section_types_only(name: str, value: Any) -> Settings:
     except ValidationError as e:
         raise ConfigError(_problems(e)) from None
     return getattr(typed, name)
+
+
+# The section helpers' public names. At run time they are the functions above; for
+# mypy they are the overloads harness/config_settings.pyi generates, one per
+# section name (`section_of(config, "transport")` -> TransportSettings), so a read
+# of a section they return is type-checked like a read of Settings.
+if TYPE_CHECKING:
+    from harness.config_settings import section_from as section_from
+    from harness.config_settings import section_of as section_of
+    from harness.config_settings import section_types_only as section_types_only
+    from harness.config_settings import typed_section as typed_section
+else:
+    typed_section = _typed_section
+    section_from = _section_from
+    section_of = _section_of
+    section_types_only = _section_types_only
 
 
 def attach_settings(host: Any, config: dict | None = None) -> Any:

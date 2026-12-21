@@ -17,6 +17,10 @@ and the authenticated `/health/details`.
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from harness.config_model import Settings
 
 from harness.ollama_client import (OllamaCloudModelRefusedError, cloud_refusal_reason,
                                    is_cloud_model, parse_allow_cloud_models)
@@ -27,7 +31,7 @@ log = logging.getLogger(__name__)
 _MODEL_SECTIONS = ("coordinator", "agent_defaults", "surface_prioritization", "writeups")
 
 
-def _settings(config):
+def _settings(config: Any) -> "Settings":
     """The typed settings: a dict is merged over config.yaml's values and parsed
     strictly (a misspelt or wrong-typed key raises ConfigError)."""
     from harness import config_model

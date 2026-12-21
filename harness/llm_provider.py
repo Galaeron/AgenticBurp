@@ -21,10 +21,13 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from harness.ollama_client import OllamaClient, OllamaError, OllamaResult
 from harness import security
+
+if TYPE_CHECKING:
+    from harness.config_settings import CoordinatorSettings
 
 log = logging.getLogger("harness.llm_provider")
 
@@ -93,7 +96,7 @@ def _require_env(var_name: str, provider_name: str) -> str:
 _API_KEY_ENV_VAR = {"openai": "OPENAI_API_KEY", "anthropic": "ANTHROPIC_API_KEY"}
 
 
-def _role(role_config):
+def _role(role_config: Any) -> "CoordinatorSettings":
     """The typed coordinator section: a dict is merged over config.yaml's values
     and parsed strictly (a misspelt or wrong-typed key raises ConfigError)."""
     from harness import config_model

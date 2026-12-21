@@ -22,7 +22,6 @@ if TYPE_CHECKING:
     from harness.models import HttpExchange, AnalysisResponse, AgentReport, Finding, ValidationReport
     from harness.agent_manager import AgentManager
     from harness.effort import EffortBudget
-    from harness.store import Store
 
 log = logging.getLogger("harness.analysis_pipeline")
 

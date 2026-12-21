@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import logging
 import re
+from typing import Any
 
 from harness.categories import canonicalize, legacy_canonicalize
 from harness.models import AgentReport, Finding, HttpExchange, TestPlan
@@ -154,8 +155,8 @@ async def dispatch_plans(orch, exchange: HttpExchange, plans: list[TestPlan],
     case a dispatched validator opened for it."""
     import asyncio
     from harness import store
-    out = {"bound": [], "dispatched": [], "not_dispatchable": [], "deferred": [],
-           "cases": {}}
+    out: dict[str, Any] = {"bound": [], "dispatched": [], "not_dispatchable": [], "deferred": [],
+                           "cases": {}}
     if not plans:
         return out
     if max_dispatch is None:

@@ -16,6 +16,7 @@ import json
 import os
 import secrets
 from pathlib import Path
+from typing import Any
 
 
 # ---------------------------------------------------------------------------
@@ -530,7 +531,7 @@ def apply_engagement_retention(retention_days: float, *, apply: bool = False,
     """The optional retention TTL. Lists expired engagement stores; only with
     apply=True does it close each one (export first, as close_engagement)."""
     expired = _store.expired_engagement_stores(retention_days, now=now)
-    result = {"retention_days": retention_days, "applied": bool(apply),
+    result: dict[str, Any] = {"retention_days": retention_days, "applied": bool(apply),
               "expired": [entry["engagement_id"] for entry in expired], "closed": []}
     if apply:
         result["failed"] = []
