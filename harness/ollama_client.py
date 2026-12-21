@@ -141,16 +141,19 @@ def _resolve_all(host: str) -> list[str]:
 def model_endpoint_refusal(base_url: str, resolver=None) -> str:
     """Why a model endpoint at `base_url` is refused, or "" when it may be used.
 
-    An IP-literal host is judged as written; a name is judged by every address
-    `resolver(host)` returns. With no resolver a name is not resolved ("" for it),
-    so a client can apply the literal check without a DNS lookup."""
+    An IP-literal host is judged as written; `localhost` and `*.localhost` are
+    loopback by definition (RFC 6761) and are never looked up, so a passive analysis
+    against a local model server makes no DNS lookup; any other name is judged by
+    every address `resolver(host)` returns. With no resolver a name is not resolved
+    ("" for it), so a client can apply the literal check without a DNS lookup."""
     from urllib.parse import urlsplit
     from harness.address_ranges import metadata_reason
     try:
         host = (urlsplit(str(base_url or "")).hostname or "").strip()
     except ValueError:
         return ""
-    if not host:
+    if not host or host.lower().rstrip(".") == "localhost" \
+            or host.lower().rstrip(".").endswith(".localhost"):
         return ""
     import ipaddress
     try:

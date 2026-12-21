@@ -106,6 +106,19 @@ class ModelEndpointTests(unittest.TestCase):
                                                          resolver=lambda h, a=answer: [a or "127.0.0.1"])
                 self.assertFalse(state["refused"])
 
+    def test_localhost_model_server_is_never_looked_up(self):
+        """A passive analysis makes no DNS lookup for a local model server; any other
+        name still goes to the resolver (control)."""
+        def no_dns(host):
+            raise AssertionError(f"looked up {host}")
+        for url in ("http://localhost:11434", "http://LOCALHOST.:11434", "http://ollama.localhost:11434"):
+            with self.subTest(url=url):
+                state = model_egress.refuse_cloud_models({"ollama": {"base_url": url}}, resolver=no_dns)
+                self.assertFalse(state["refused"])
+        with self.assertRaises(AssertionError):
+            model_egress.refuse_cloud_models({"ollama": {"base_url": "http://ollama.test:11434"}},
+                                             resolver=no_dns)
+
     def test_remote_provider_base_url_is_checked(self):
         cfg = {"coordinator": {"provider": "openai", "base_url": "http://meta.test/v1"}}
         with self.assertRaises(ModelEndpointRefusedError) as caught:
