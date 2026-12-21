@@ -50,7 +50,7 @@ import time as _time
 import types
 from collections import Counter, OrderedDict, deque
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Header, HTTPException, Query
@@ -61,6 +61,9 @@ from harness import server_admission
 from harness.telemetry import record_error
 from harness.server_admission import _ACTIVE_TRAFFIC, _admit_active_traffic
 from harness.server_routes_investigate import InvestigateRequest
+
+if TYPE_CHECKING:
+    from harness.server_app import HarnessServer
 
 log = logging.getLogger("harness.server")
 
@@ -676,7 +679,8 @@ def build_router(srv: Any, router: APIRouter | None = None) -> APIRouter:
                                            f"({type(exc).__name__})") from None
             profile_orchestrators[name] = orchestrator
         _admit_active_traffic(orchestrator)
-        view = _ProfileServer(srv, orchestrator)
+        # The view stands in for the server: it reads everything else through to `srv`.
+        view = cast("HarnessServer", _ProfileServer(srv, orchestrator))
         start = next(r.endpoint for r in server_routes_investigate.build_router(view).routes
                      if isinstance(r, APIRoute) and r.endpoint.__name__ == "engagement_investigate")
         base = InvestigateRequest.model_validate(req.model_dump(exclude={"operating_profile"}))
