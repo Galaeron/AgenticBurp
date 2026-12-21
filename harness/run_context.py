@@ -34,7 +34,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import contextvars
 import ipaddress
 import json
 import socket
@@ -864,23 +863,9 @@ def transport_for(run_context, *, allowed_hosts, config: dict | None = None, gat
 # RunContext -- the per-run bundle
 # ---------------------------------------------------------------------------
 
-# I03: the run whose `async with` block is active, so a send site with no
-# run_context wiring of its own (safety_gate.GatedAsyncClient) still spends THIS
-# run's budget under its scope, cancellation and TLS trust instead of a private
-# client, and safety_gate.get_default_gate() returns its gate. Plain get/set
-# rather than Token.reset: a run may be entered in one task and closed in another.
-_ambient_run: "contextvars.ContextVar[RunContext | None]" = contextvars.ContextVar(
-    "harness_run_context_ambient", default=None)
-
-
 def _new_change_log(run_id: str):
     from harness.run_handoff import ChangeLog
     return ChangeLog(run_id)
-
-
-def current_run_context() -> "RunContext | None":
-    """The RunContext whose `async with` block encloses this call, if any."""
-    return _ambient_run.get()
 
 
 @dataclass
@@ -909,14 +894,6 @@ class RunContext:
     # the external targets an endpoint redirected to, and public keys a body served.
     observations: RunObservations = field(default_factory=RunObservations, repr=False,
                                           compare=False)
-    # Item 4 (G part 8): True while this run is published, i.e. its gate is the
-    # ambient default gate (safety_gate.get_default_gate reads it from the
-    # enclosing run). A run made current without publishing (a test fixture)
-    # leaves the default gate to the process-wide fallback.
-    _gate_published: bool = field(default=False, repr=False, compare=False)
-    # I03: the run that was ambient before this one entered (restored on aclose).
-    _run_restore: object = field(default=None, repr=False, compare=False)
-    _run_pushed: bool = field(default=False, repr=False, compare=False)
     # AR-2 (LOOP half): a per-run Ollama circuit breaker + fail-open counter,
     # built in __aenter__ and named explicitly by the run's model calls (see
     # circuit_breaker.ollama_breaker_for, coordinator.counters_for), so
@@ -1073,40 +1050,8 @@ class RunContext:
         self._fixture_clients.clear()
         await self.sessions.aclose()
         self.experiment_context = None
-        self._gate_published = False
-        if self._run_pushed:
-            _ambient_run.set(self._run_restore)
-            self._run_pushed = False
-            self._run_restore = None
-
-    def publish(self) -> "RunContext":
-        """Make this run the enclosing one for target sends (current_run_context),
-        task-locally, until aclose(); its gate is then the ambient default gate
-        (safety_gate.get_default_gate reads it from the enclosing run). `async
-        with` does this plus the per-run model-plane state; a caller that owns a
-        run but keeps the shared Ollama breaker and fail-open counters -- a
-        standalone analyze (I05) -- publishes only."""
-        self._gate_published = True
-        if not self._run_pushed:
-            self._run_restore = _ambient_run.get()
-            _ambient_run.set(self)
-            self._run_pushed = True
-        return self
 
     async def __aenter__(self) -> "RunContext":
-        # Install this run's gate as the AMBIENT one (safety_gate.get_default_gate)
-        # for the `async with` block's lifetime, so a validator with no run_context
-        # wiring at its own send site (calls get_default_gate() bare -- CSRF's,
-        # SQLMap's fallback) still sees THIS invocation's policy, not a stale
-        # process-wide default from server startup or an unrelated earlier run
-        # (2026-09-17 coverage-recovery plan, Step 1). Deliberately scoped to
-        # `async with`, not to bare create()/aclose(): every real call site that
-        # needs this (server.py's engagement/probe endpoints) already uses
-        # `async with`, and the ~70 existing tests that construct a RunContext
-        # directly and read `.gate` themselves (never through get_default_gate())
-        # stay exactly as they were -- no eager global side effect at construction
-        # time that a test forgetting to call aclose() could leak into another.
-        self.publish()
         # The provenance snapshot (git subprocesses) once at run start, off the loop,
         # instead of on the run's first analysis.
         from harness import evidence_ledger

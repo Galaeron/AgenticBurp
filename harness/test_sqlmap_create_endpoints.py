@@ -107,14 +107,9 @@ class LightCappedSqlmapTests(_AccountingFixture, unittest.TestCase):
     def test_without_a_run_a_create_endpoint_is_not_scanned(self):
         # With no run the leg never launches (the no-run guard
         # answers before the create-endpoint cap is consulted).
-        from harness import run_context as rc
         from harness.validators.base import NO_RUN_SKIP
         validator = SqlmapValidator(binary=_FAKE_SQLMAP, allowed_hosts=["127.0.0.1"])
-        token = rc._ambient_run.set(None)
-        try:
-            result = asyncio.run(validator.validate(_sqli(), _ex()))
-        finally:
-            rc._ambient_run.reset(token)
+        result = asyncio.run(validator.validate(_sqli(), _ex()))
         self.assertEqual(self.launched, [])
         self.assertEqual(result.status, "skipped")
         self.assertTrue(result.summary.startswith(NO_RUN_SKIP), result.summary)

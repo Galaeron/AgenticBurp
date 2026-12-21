@@ -9,7 +9,7 @@ import asyncio
 from urllib.parse import urlsplit
 import uuid
 
-# FR-6: need the module too (the driver scope reads its ambient run) -- aliased because
+# FR-6: need the module too -- aliased because
 # investigate_engagement and several methods have a `run_context` parameter that would shadow it.
 from harness.orchestrator_chain_stages import (
     DiscoveryOut, EngagementArgs, EngagementValidators, LegsOut, carry,
@@ -447,9 +447,8 @@ class ChainLegsMixin:
                             baseline = {**(baseline or {}), **{
                                 k: v for k, v in top.headers.items() if _credential(k)}}
                     # ARC-7: the probe sends only through a run. This analysis's run
-                    # (or the enclosing one) when there is one, else a standalone one
-                    # that is closed here.
-                    _probe_run = args.run_context or _run_context_mod.current_run_context()
+                    # when there is one, else a standalone one that is closed here.
+                    _probe_run = args.run_context
                     _probe_owned = None
                     if _probe_run is None:
                         _probe_owned = _probe_run = _run_context_mod.standalone_context(

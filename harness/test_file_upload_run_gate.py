@@ -149,7 +149,6 @@ class FileUploadNoRunTests(_RunCase, unittest.TestCase):
     even when the default gate would allow the write."""
 
     def test_no_run_sends_nothing_even_when_the_default_gate_allows(self):
-        from harness import run_context
         from harness.validators.base import NO_RUN_SKIP
         sent, built = [], []
         real = file_upload_validator.GatedAsyncClient
@@ -163,13 +162,9 @@ class FileUploadNoRunTests(_RunCase, unittest.TestCase):
                 return await FileUploadValidator(allowed_hosts=[_HOST], timeout=1.0).validate(
                     _finding(), _exchange())
 
-        token = run_context._ambient_run.set(None)
-        try:
-            with patch.object(httpx.AsyncClient, "request", _target(sent)), \
-                 patch.object(file_upload_validator, "GatedAsyncClient", spy):
-                result = asyncio.run(go())
-        finally:
-            run_context._ambient_run.reset(token)
+        with patch.object(httpx.AsyncClient, "request", _target(sent)), \
+             patch.object(file_upload_validator, "GatedAsyncClient", spy):
+            result = asyncio.run(go())
         self.assertEqual((sent, built), ([], []))
         self.assertEqual(result.status, "skipped")
         self.assertTrue(result.summary.startswith(NO_RUN_SKIP), result.summary)
