@@ -35,6 +35,7 @@ throughout the rest of this project:
 from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from harness import risk_allocator, security
@@ -950,7 +951,7 @@ def _reporting(config: Any) -> "ReportingSettings":
 
 def generate_report_for_host(url: str, effort_ledger: EffortLedger | None = None,
                              *, config: dict | None = None, engagement_id: str = "",
-                             captured_principal: str | None = None) -> str:
+                             captured_principal: str | None = None, preface: str = "") -> str:
     """
     Convenience entry point: pulls findings from store.py for the given
     host's URL. `effort_ledger`: optional, forwarded to
@@ -968,6 +969,9 @@ def generate_report_for_host(url: str, effort_ledger: EffortLedger | None = None
     passing one with the shipped defaults -- yields a byte-identical report.
     The gates only re-bucket a finding to "leads", never drop it, so an
     opt-in never loses recall.
+
+    The report opens with the UNSAFE MODE banner when an unsafe-mode run targeted
+    the host (unsafe_mode_banner), then `preface`, then the findings.
     """
     from harness import store
     findings = store.all_host_findings(url, engagement_id=engagement_id, captured_principal=captured_principal,
@@ -988,11 +992,22 @@ def generate_report_for_host(url: str, effort_ledger: EffortLedger | None = None
         scanner_overlap_appendix=reporting.scanner_overlap_appendix,
     )
     from harness import access_matrix, app_map, run_handoff
-    # Each section is "" unless its report option is on.
-    return (report
+    # Each section is "" unless its report option is on. The UNSAFE MODE banner
+    # opens the report when any unsafe-mode run targeted this host ("" otherwise).
+    return (unsafe_mode_banner(host, config) + preface
+            + report
             + access_matrix.report_section(host, config=config, engagement_id=engagement_id)
             + run_handoff.report_section(host, config)
             + app_map.report_section(host, config=config, engagement_id=engagement_id))
+
+
+def unsafe_mode_banner(host: str, config: Any = None) -> str:
+    """The red UNSAFE MODE banner for `host`'s report, naming each unsafe-mode
+    run's target, dates and operator; "" when no unsafe run targeted it. The
+    runs come from the unsafe-run index in runs.output_dir."""
+    from harness import config_model, unsafe_mode
+    output_dir = config_model.settings_from(config).runs.output_dir or Path(__file__).parent / "run-output"
+    return unsafe_mode.report_banner(unsafe_mode.runs_for_host(output_dir, host))
 
 
 def issue_exports(findings: list[dict], proofs_by_case: dict | None = None,

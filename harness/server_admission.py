@@ -29,6 +29,36 @@ def _admit_active_traffic(orchestrator) -> None:
                    "/ the Burp 'Active testing' toggle), on top of a configured scope.")
 
 
+def admit_unsafe_mode(settings, requested: bool) -> dict | None:
+    """The unsafe-mode gate of a run-start request: None for a safe run (the
+    request did not ask), the acknowledgement for an admitted unsafe run, and a
+    403 when the request asked but the switch is off or the acknowledgement is
+    not valid now. Called before the run starts, so a refused run sends nothing."""
+    if not requested:
+        return None
+    from harness import unsafe_mode
+    from harness.engagement_terms import EngagementTerms
+    reason = unsafe_mode.run_start_refusal(settings)
+    if reason:
+        raise HTTPException(status_code=403, detail=reason)
+    return unsafe_mode.acknowledgement(EngagementTerms.from_config(settings))
+
+
+def record_unsafe_run(srv, ack: dict | None, *, target: str, kind: str,
+                      run_id: str = "") -> None:
+    """List an admitted unsafe run (`ack` not None) in the unsafe-run index beside
+    the run manifests (runs.output_dir), so every report of its target carries the
+    UNSAFE MODE banner. A safe run (`ack` None) records nothing."""
+    if ack is None:
+        return
+    import uuid
+    from pathlib import Path
+    from harness import unsafe_mode
+    output_dir = Path(srv.settings.runs.output_dir or srv.harness_dir / "run-output")
+    unsafe_mode.record_run(output_dir, run_id=run_id or uuid.uuid4().hex[:12], target=target,
+                           ack=ack, kind=kind)
+
+
 async def require_active_traffic(request: Request,
                                  authorization: str | None = Header(default=None)) -> None:
     """The ONE admission dependency for every route that sends target

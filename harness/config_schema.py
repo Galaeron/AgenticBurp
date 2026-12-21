@@ -203,6 +203,8 @@ def validate_config(cfg: dict, *, strict: bool = False) -> ConfigValidationResul
     # protected (fail closed). A warning, not an error: the rest of the list stands.
     from harness import engagement_terms
     errors.extend(engagement_terms.config_problems(cfg))
+    from harness import unsafe_mode
+    errors.extend(unsafe_mode.config_problems(cfg))
     from harness import ownership_declarations
     warnings.extend(ownership_declarations.config_problems(cfg))
     from harness import protected_routes
@@ -525,6 +527,12 @@ def resolve_operating_profile(
         )
 
     preset = OPERATING_PROFILES[name]
+    # A profile can never turn unsafe mode on (or touch it at all): only
+    # config.local.yaml can.
+    unsafe_keys = sorted(k for k in preset if k == "unsafe_mode" or k.startswith("unsafe_mode."))
+    if unsafe_keys:
+        raise ValueError(f"operating_profile {name!r} sets {', '.join(unsafe_keys)}: an "
+                         f"operating profile can never set unsafe mode (config.local.yaml only)")
     result = copy.deepcopy(config)
     for dotted_path, preset_value in preset.items():
         if explicit_keys is not None:
