@@ -114,8 +114,8 @@ def main(argv=None) -> int:
         print(f"harness.server: refusing to start: {e}", file=sys.stderr)
         return 2
     import uvicorn
-    server_cfg = loaded.data["server"]
-    uvicorn.run(app, host=server_cfg["host"], port=server_cfg["port"], reload=False)
+    server_cfg = loaded.typed.server
+    uvicorn.run(app, host=server_cfg.host, port=server_cfg.port, reload=False)
     return 0
 
 

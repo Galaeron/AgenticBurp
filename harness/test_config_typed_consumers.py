@@ -586,5 +586,119 @@ class RunContextAndValidatorConsumerTests(unittest.TestCase):
             {"authz": {"owners": {"app.test": [{"path": "/x"}]}}}).warnings))
 
 
+class LastRawReadConsumerTests(unittest.TestCase):
+    """The reads that went through the config dict last: each now reads the typed
+    settings, and each test's negative control is the case the dict read got wrong."""
+
+    def _config_dir(self, local_text: str | None):
+        import shutil
+        import tempfile
+        from pathlib import Path
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        shutil.copy(config_model.CONFIG_PATH, tmp / "config.yaml")
+        if local_text is not None:
+            (tmp / "config.local.yaml").write_text(local_text, encoding="utf-8")
+        return tmp / "config.yaml", tmp / "config.local.yaml"
+
+    def test_retention_days_load_the_whole_config_strictly(self):
+        from harness import data_maintenance as dm
+        self.assertEqual(dm.configured_engagement_retention_days(*self._config_dir(None)), 0.0)
+        local = "store:\n  engagement_retention_days: 7\n"
+        self.assertEqual(dm.configured_engagement_retention_days(*self._config_dir(local)), 7.0)
+        # Negative controls: the hand-read store section ignored a misspelt key
+        # (0 = keep forever) and never saw an error in another section.
+        self.assertIsNone({"engagement_retention_day": 7}.get("engagement_retention_days"))
+        for bad in ("store:\n  engagement_retention_day: 7\n",
+                    'store:\n  engagement_retention_days: "7"\n',
+                    "validators:\n  activ_enabled: true\n"):
+            with self.subTest(local=bad), self.assertRaises(ConfigError):
+                dm.configured_engagement_retention_days(*self._config_dir(bad))
+
+    def test_retention_command_reports_a_bad_config_as_failed(self):
+        import contextlib
+        import io
+        import json
+        from unittest import mock
+        from harness import data_maintenance as dm
+        bad = ConfigError(["store.engagement_retention_day: unknown key"])
+        out = io.StringIO()
+        with mock.patch.object(config_model, "load_config", side_effect=bad), \
+                contextlib.redirect_stdout(out):
+            self.assertEqual(dm.main(["retention"]), 1)
+        self.assertEqual(json.loads(out.getvalue())["error_type"], "ConfigError")
+
+    def test_orchestrator_operating_profile_is_the_typed_value(self):
+        import dataclasses
+        from harness.orchestrator import Orchestrator
+        unset = build_config()
+        self.assertIs(Orchestrator(unset).config, unset.data)
+        orch = Orchestrator(build_config({"operating_profile": "passive-only"}))
+        self.assertFalse(orch.external_lookups_enabled)
+        # The profile comes from `typed`: a LoadedConfig whose dict says "none"
+        # but whose typed settings say passive-only gets the profile applied.
+        typed_only = dataclasses.replace(
+            unset, typed=build_config({"operating_profile": "passive-only"}).typed)
+        self.assertEqual(typed_only.data["operating_profile"], "none")
+        self.assertFalse(Orchestrator(typed_only).external_lookups_enabled)
+        # Negative control: a wrong-typed profile is refused at the build.
+        with self.assertRaises(ConfigError):
+            Orchestrator({"operating_profile": 1})
+
+    def test_provenance_controls_come_from_the_typed_settings(self):
+        from types import SimpleNamespace as NS
+        from unittest import mock
+        from harness.runtime_provenance import describe
+        from harness.source_identity import SourceSnapshot
+        orch = NS(validator_registry=NS(active_enabled=True), allowed_hosts=["test.invalid"],
+                  ollama=NS(seed=0), coordinator_model="m", coordinator=NS(temperature=0, seed=None),
+                  agent_manager=NS(agents={"idor": NS(model="m", temperature=0)}))
+        snap = SourceSnapshot(content_id="sha256:s", head="c", status="captured")
+        shipped = config_model.shipped_config()
+        with mock.patch("harness.runtime_provenance.capture_source_snapshot", return_value=snap):
+            out = describe(build_config().data, orch, snap)
+            # A partial dict reads config.yaml's values, as the server's full one does.
+            partial = describe({"validators": {"max_burst_size": 3}}, orch, snap)
+            with self.assertRaises(ConfigError):
+                # Negative control: the dict copy hashed a misspelt key and
+                # reported max_burst_size as None.
+                describe({"validators": {"max_burst_sise": 3}}, orch, snap)
+        self.assertEqual(list(out["controls"]),
+                         ["server", "validators", "ollama", "agents", "coordinator", "agent_defaults"])
+        self.assertEqual(out["controls"]["validators"], {
+            "active_enabled": True,
+            "allow_mutating_replay": shipped["validators"]["allow_mutating_replay"],
+            "max_burst_size": shipped["validators"]["max_burst_size"]})
+        self.assertEqual(out["controls"]["coordinator"],
+                         {"model": "m", "temperature": 0,
+                          "provider": "ollama", "seed": None})
+        self.assertEqual(out["controls"]["agent_defaults"],
+                         {"model": shipped["agent_defaults"]["model"],
+                          "temperature": shipped["agent_defaults"]["temperature"],
+                          "provider": "ollama", "seed": None})
+        self.assertEqual(partial["controls"]["validators"]["max_burst_size"], 3)
+        self.assertEqual(partial["controls"]["agent_defaults"], out["controls"]["agent_defaults"])
+
+    def test_sqlmap_family_seconds_set_vs_unset_is_the_explicit_keys(self):
+        from types import SimpleNamespace
+        from harness import sqlmap_targeting as st
+
+        def run(validators):
+            return SimpleNamespace(config={"validators": validators})
+        # Set: the run's value wins over the caller's default, even when it equals
+        # config.yaml's value (a value comparison would call it unset).
+        shipped = config_model.shipped_config()["validators"]["sqlmap"]["endpoint_family_seconds"]
+        self.assertEqual(st.configured_family_seconds(
+            run({"sqlmap": {"endpoint_family_seconds": shipped}}), 30), float(shipped))
+        # Unset: a sibling key, an empty section or no validators leave the default.
+        for cfg in ({"validators": {"sqlmap": {"level": 1}}}, {"validators": {"sqlmap": {}}},
+                    {"validators": None}, {}):
+            with self.subTest(cfg=cfg):
+                self.assertEqual(st.configured_family_seconds(SimpleNamespace(config=cfg), 30), 30.0)
+        # Negative control: a misspelt sibling is refused, not read as unset.
+        with self.assertRaises(ConfigError):
+            st.configured_family_seconds(run({"sqlmap": {"levle": 1}}), 30)
+
+
 if __name__ == "__main__":
     unittest.main()
