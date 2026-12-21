@@ -215,7 +215,7 @@ class _NegativeOutcomeValidator:
     whose NEGATIVE-control outcome is whatever the test asks for --
     including outcomes that never reach a decisive executed verdict at all
     (skipped / errored / a custom non-"not_confirmed" status standing in for
-    "blocked" or "inconclusive"). Used to prove P0-7: none of those may be
+    "blocked" or "inconclusive"). Used to prove that none of those may be
     accepted as a refutation, however "not confirmed" they superficially
     look."""
 
@@ -241,7 +241,7 @@ def _noop_exchange(base_url):
 
 
 class ExecutedNegativeControlRequiredTest(_RunCase, unittest.TestCase):
-    """P0-7 core: a leg must NOT qualify unless the negative control
+    """The core rule: a leg must NOT qualify unless the negative control
     genuinely EXECUTED and was refuted (status == "not_confirmed" and not
     confirmed). A positive probe that confirms is not enough on its own --
     every flavor of a control that never reached that decisive outcome must
@@ -289,7 +289,7 @@ class ExecutedNegativeControlRequiredTest(_RunCase, unittest.TestCase):
     def test_healthy_executed_pair_still_qualifies(self):
         # POSITIVE control for this feature: both probes genuinely executed
         # -- positive confirmed-true, negative executed and decisively
-        # not_confirmed -- so the leg still qualifies. P0-7 must only make
+        # not_confirmed -- so the leg still qualifies. The rule must only make
         # qualification stricter, never break the healthy case.
         derived = run_self_test(cases=[self._case(neg_status="not_confirmed", neg_confirmed=False)])
         self.assertEqual(derived, frozenset({"ssti"}),
@@ -413,8 +413,8 @@ class _GateRecordingValidator(Validator):
 
 
 class SelfTestScopedGateTest(_RunCase, unittest.TestCase):
-    """Item 4 (G part 8, slice B): the self-test's scoped gate reaches its legs by
-    argument (each case's own run carries it), not through an ambient gate var."""
+    """The self-test's scoped gate reaches its legs by argument (each case's own
+    run carries it)."""
 
     def _case(self, seen):
         return LegCase(marker="ssti", finding_class="ssti",

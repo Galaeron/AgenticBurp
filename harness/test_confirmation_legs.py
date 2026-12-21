@@ -61,7 +61,7 @@ class CollaboratorTests(_RunCase, unittest.TestCase):
 
 
     def test_stop_releases_the_listening_socket(self):
-        # I11 socket trace: stop() ended the serve loop but never closed the bound
+        # Socket trace: stop() ended the serve loop but never closed the bound
         # socket, so every stopped collaborator left an unclosed loopback socket that
         # surfaced as a ResourceWarning at garbage collection. Closing it in the owner
         # (not in each caller) is the fix; the warning must not come back.
@@ -93,7 +93,7 @@ class CollaboratorTests(_RunCase, unittest.TestCase):
         self.assertTrue(second.was_hit(tok))
 
     def test_shared_collaborator_socket_is_closed_at_interpreter_exit(self):
-        # I11 socket trace: the process-wide collaborator was never stopped, so its
+        # Socket trace: the process-wide collaborator was never stopped, so its
         # listening socket was still open at interpreter exit. atexit hooks run last-in
         # first-out, so the probe below is registered BEFORE shared() registers its own
         # stop and therefore observes the socket after that hook ran. The warning is not
@@ -295,7 +295,7 @@ class SsrfTests(_GateAllowsMutating):
         # A served vs a closed loopback port change the response, but no OOB hit
         # arrives. A response difference alone is not fetch proof (a URL
         # validator that rejects port 1 produces one too), so it stays an
-        # unconfirmed candidate. Before R17 this fixture expected "confirmed".
+        # unconfirmed candidate, never "confirmed".
         async def fetching_app(self, method, url, headers=None, content=None):
             blob = (url or "") + " " + (content or "")
             class _R: headers = {}

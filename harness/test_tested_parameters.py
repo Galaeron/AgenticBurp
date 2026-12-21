@@ -3,7 +3,7 @@
 The coverage case driver binds a leg's verdict to a parameter case only when the
 leg names exactly that input here. Each leg reports the one input a
 parameter_only finding bound it to, sends to that input alone, and reports
-nothing when it was not bound (the request-level R01 rule then applies).
+nothing when it was not bound (the request-level rule then applies).
 Controls: an unbound run reports nothing, and a bound input the request lacks
 is skipped as untested rather than reported.
 """

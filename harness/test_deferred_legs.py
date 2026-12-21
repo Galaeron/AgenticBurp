@@ -185,7 +185,7 @@ class CsrfHelperTests(_RunCase, unittest.TestCase):
         self.assertIsNone(_session_cookie_samesite(ex))
 
     def test_tokenless_get_method_bypass_is_retired(self):
-        # I04 / LB-CSRF-REPLAY: the same-response "readback" confirmation was
+        # The same-response "readback" confirmation was
         # unsound (see harness/test_csrf_reflection_control.py).
         from harness.validators import csrf_validator
         self.assertFalse(hasattr(csrf_validator, "_method_bypass_url"))
@@ -214,7 +214,7 @@ class CsrfValidatorTests(_RunCase, unittest.TestCase):
 
     @patch("harness.global_throttle.acquire", new_callable=AsyncMock)
     def test_method_dependent_token_shape_never_confirms_from_its_own_response(self, _throttle):
-        # I04 / LB-CSRF-REPLAY: this shape used to be replayed as a tokenless GET
+        # This shape used to be replayed as a tokenless GET
         # and confirmed when that same response echoed the submitted value. With
         # the cross-site PoC off, it is at most the retired 0.4 observation.
         ex = _exchange(
@@ -416,7 +416,7 @@ class FileUploadTests(_RunCase, unittest.TestCase):
 
 
 class RealWrapperFileUploadTests(_RunCase, unittest.TestCase):
-    """R04 regression guard: exercise the REAL GatedAsyncClient (which exposes
+    """Regression guard: exercise the REAL GatedAsyncClient (which exposes
     ONLY .request(), not .post()/.get()) against an in-process httpx.MockTransport.
     The previous mocked tests used an unrestricted AsyncMock that silently
     provided .post()/.get(), so they never caught the AttributeError that fired

@@ -498,7 +498,7 @@ class PathTraversalPerPointCallerTest(_LoopbackDrive):
     """Path traversal per injection point on a POST file route with a form
     parameter: 16 probes per point, 32 in all, more than the hard cap (20). Each
     parameter is dispatched alone, then the request-level attempt probes the path
-    segment alone, each point on its own R16 account. Lowered per check in the
+    segment alone, each point on its own mutating-send allowance. Lowered per check in the
     test's own config only."""
 
     _answered = staticmethod(RequestLevelCeilingCallerTest._answered)

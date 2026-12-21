@@ -1,9 +1,9 @@
 """Validators whose broad ``except`` swallowed a
-failed send. RV-L's record-only sweep could not reach these validators (their
+failed send. A record-only sweep cannot reach these validators (their
 preconditions declined its exchanges), so each test here first builds an
 exchange that passes the validator's preconditions.
 
-The rule, as RV-L: every send failing is ``blocked`` (refused by scope, gate or
+The rule: every send failing is ``blocked`` (refused by scope, gate or
 budget) or inconclusive (transport failure), naming the failed sends; a partial
 failure that leaves a confirming probe unsent is inconclusive, never a negative
 or a pass. A real positive still confirms and completed probes with no finding
@@ -362,7 +362,7 @@ class DeserializationOobUnsentTests(_RvpBase):
         self._assert_not_negative(self._run(fake, collab), "inconclusive")
 
     def _direct(self, fake, collab):
-        """Inside a run (refactor item 4: no leg sends outside one) the transport's
+        """Inside a run (no leg sends outside one) the transport's
         exception class still reaches the validator (safety_gate._transport_error),
         so a timed-out beacon is told from one that never connected."""
         return self._run(fake, collab)
@@ -622,7 +622,7 @@ class PathTraversalUnsentTests(_RvpBase):
         self._assert_not_negative(reports, "inconclusive")
 
     def test_answered_probes_without_a_session_stay_negative(self):
-        # RV-L's sweep shape: no captured credentials, so the scope lock (not the
+        # The sweep's shape: no captured credentials, so the scope lock (not the
         # session's origin check) refuses the backslash path-segment payload.
         sent = []
         ex = _exchange("http://shop.invalid/download?file=report.pdf", {})

@@ -240,7 +240,7 @@ class SqlmapPointsCallerTests(_ProofCallerBase, unittest.TestCase):
                               ("attack", proof["attack_artifact_id"]),
                               ("control", proof["control_artifact_ids"][0]))}
         self.assertEqual(rows, {"baseline": 1, "attack": 40, "control": 0})
-        # true, false, then the BM-2 repeat (false, true), +1 baseline
+        # true, false, then the reversed repeat (false, true), +1 baseline
         self.assertEqual(dict(app.payload_hits), {"q": 4})
         self.assertEqual(app.requests, 5)
 
