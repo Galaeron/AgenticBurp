@@ -11,6 +11,7 @@
 [foundation]
 # Pure data, rules and records: standard library and each other only.
 harness
+harness.address_ranges
 harness.api_models
 harness.api_surface_data
 harness.api_surface_sensitive

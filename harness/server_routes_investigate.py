@@ -300,7 +300,8 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
             try:
                 # The run's request-ceiling outcome (stop_reason budget_exhausted).
                 manifest.finish(status, result=security.sanitize_data(result), error=error,
-                                request_ceiling=run_context.budget.state())
+                                request_ceiling=run_context.budget.state(),
+                                cancel=run_context.cancel.state())
             except Exception as exc:  # boundary: error recorded on the result
                 # Artifact persistence loss is not an unhandled async task failure.
                 # Keep cancellation visible, but never advertise a completed durable
@@ -358,10 +359,15 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
                 _finish_manifest("done", result=job["result"])
             except asyncio.CancelledError:
                 job["status"] = "cancelled"
+                # The operator's cancel named its cause already; a task cancelled
+                # without one was stopped by the server going down.
+                from harness.run_context import CANCEL_SHUTDOWN
+                run_context.cancel.cancel(reason=CANCEL_SHUTDOWN)
                 # Persist evidence already produced by this run even if the chain
                 # never returned its final result. Recovery never resumes execution.
                 attempts = job["attempt_run_ids"]
                 job['result'] = {'partial': True, 'run_id': run_context.run_id,
+                                 'cancel_reason': run_context.cancel.reason,
                                  'attempt_run_ids': list(attempts),
                                  'request_count': run_context.budget.used,
                                  # Synchronous on purpose: an await here could be
@@ -386,6 +392,8 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
                 _finish_manifest("cancelled", result=job['result'])
                 raise
             except Exception as e:  # boundary: a failed job must report, never crash the server
+                from harness.run_context import CANCEL_ERROR
+                run_context.cancel.cancel(reason=CANCEL_ERROR)   # nothing of the run sends on
                 job["status"] = "error"
                 job["error"] = security.safe_error_summary(e)
                 _finish_manifest("error", error=job["error"])
@@ -409,6 +417,8 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
             # Cancellation before the coroutine's first step never enters its
             # try/finally. Preserve terminal polling in that scheduling window too.
             if task.cancelled() and job['status'] in srv._RUNNING_STATUSES:
+                from harness.run_context import CANCEL_SHUTDOWN
+                run_context.cancel.cancel(reason=CANCEL_SHUTDOWN)
                 job.update(status='cancelled', finished_at=_time.time(), task=None, run_context=None)
                 try:
                     _finish_manifest('cancelled')
@@ -492,7 +502,8 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
         if task is not None and not task.done():
             context = job.get("run_context")
             if context is not None:
-                context.cancel.cancel()
+                from harness.run_context import CANCEL_OPERATOR
+                context.cancel.cancel(reason=CANCEL_OPERATOR)
             task.cancel()
             if job["status"] == "running":
                 job["status"] = "cancelling"

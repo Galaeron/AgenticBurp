@@ -36,6 +36,7 @@ import asyncio
 import contextlib
 import ipaddress
 import json
+import logging
 import socket
 import threading
 import time
@@ -257,19 +258,62 @@ class RequestBudget:
                 "denied": denied, "exhausted": exhausted}
 
 
+# Why a run was stopped: CancelToken.cancel(reason=...) records one of these (or
+# another short name) and the run's events and manifest carry it.
+CANCEL_OPERATOR = "operator_cancel"
+CANCEL_DEADLINE = "deadline"
+CANCEL_BUDGET = "budget"
+CANCEL_ESTOP = "e_stop"
+CANCEL_SHUTDOWN = "shutdown"
+CANCEL_ERROR = "error"
+CANCEL_UNSPECIFIED = "unspecified"
+
+
 class CancelToken:
     """A cooperative cancellation flag. Thread-safe so a sync caller can cancel a
-    run whose executor is awaiting."""
+    run whose executor is awaiting.
+
+    `cancel(reason=...)` records why; the first cause holds (a later cancel of a
+    cancelled run changes nothing). A token bound to a run (`bind`) emits one
+    `run.cancelled` event naming the cause into the run's health events."""
 
     def __init__(self):
         self._e = threading.Event()
+        self._lock = threading.Lock()
+        self._reason: str | None = None
+        self._at: float | None = None
+        self._on_cancel = None
 
-    def cancel(self) -> None:
-        self._e.set()
+    def bind(self, on_cancel) -> None:
+        """`on_cancel(reason, at)` is called once, by the first cancel."""
+        self._on_cancel = on_cancel
+
+    def cancel(self, reason: str = CANCEL_UNSPECIFIED) -> None:
+        with self._lock:
+            if self._reason is not None:
+                return
+            self._reason = str(reason or CANCEL_UNSPECIFIED)
+            self._at = time.time()
+            self._e.set()
+            hook, cause, at = self._on_cancel, self._reason, self._at
+        if hook is not None:
+            try:
+                hook(cause, at)
+            except Exception:  # boundary: recording the cause never blocks the stop
+                logging.getLogger(__name__).debug("cancel hook failed", exc_info=True)
 
     @property
     def cancelled(self) -> bool:
         return self._e.is_set()
+
+    @property
+    def reason(self) -> str | None:
+        """The named cause of the cancel, None while the run is not cancelled."""
+        return self._reason
+
+    def state(self) -> dict:
+        """{cancelled, reason, at}: plain data for the run's result and manifest."""
+        return {"cancelled": self.cancelled, "reason": self._reason, "at": self._at}
 
 
 # ---------------------------------------------------------------------------
@@ -953,6 +997,21 @@ class RunContext:
     _freshness_built: bool = field(default=False, repr=False, compare=False)
     _transport_settings: object = field(default=None, repr=False, compare=False)
 
+    def __post_init__(self) -> None:
+        # The first cancel's cause becomes a `run.cancelled` event of this run.
+        if isinstance(self.cancel, CancelToken):
+            self.cancel.bind(self._record_cancel)
+
+    def _record_cancel(self, reason: str, at: float) -> None:
+        """One `run.cancelled` event naming the cause, on the one stream
+        (harness.events); its sink files it with the run's health events."""
+        from harness import events
+
+        def sink(_ev):
+            self.health.record_event("run.cancelled", f"run cancelled: {reason}", reason=reason)
+        events.emit("run_context", "run.cancelled", {"reason": reason, "at": at},
+                    run_id=self.run_id, sink=sink)
+
     def transport_settings(self) -> "TransportSettings":
         """The typed `transport` section of this run's config, parsed (strictly, over
         config.yaml's values) on first use and kept: every send reads it."""
@@ -1058,6 +1117,7 @@ class RunContext:
             "routes_paused": self.health.paused_routes(),
             "events": self.health.events(),
             "budget_by_label": dict(getattr(self.budget, "by_label", {}) or {}),
+            "cancel": self.cancel.state(),
         }
 
     def executor(self) -> "TargetTransport":   # back-compat name for target_transport()

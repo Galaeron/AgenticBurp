@@ -141,8 +141,11 @@ class RunManifest:
         return manifest
 
     def finish(self, status: str, *, result: dict | None = None, error: str | None = None,
-               request_ceiling: dict | None = None) -> None:
+               request_ceiling: dict | None = None, cancel: dict | None = None) -> None:
         result = result or {}
+        # Why the run was cancelled ({cancelled, reason, at}; RunContext.cancel.state()).
+        if cancel is not None:
+            self.data["cancel"] = dict(cancel)
         # Every throttle change made while the run was live (Burp /settings,
         # config), the setting it ended under, and its request-ceiling outcome.
         from harness import global_throttle
