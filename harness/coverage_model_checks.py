@@ -12,9 +12,8 @@ from typing import Callable
 from urllib.parse import parse_qsl, urlsplit
 
 from harness.categories import canonicalize
-from harness.client_routes import (
-    CLIENT_ROUTE_LEGS, route_params_of_template, route_segments_of_template,
-)
+from harness.route_templates import (CLIENT_ROUTE_LEGS, route_params_of_template,
+                                     route_segments_of_template)
 from harness.coverage_model_cells import Phase, captured_parameter_names
 from harness.wstg_ids import WSTG_RELEASE_LABEL
 

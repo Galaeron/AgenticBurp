@@ -36,8 +36,8 @@ from unittest.mock import AsyncMock, patch
 from urllib.parse import unquote, urlsplit
 
 from harness import cache, global_throttle, store
-from harness.client_routes import (HASH, SEGMENT, ClientRoute, ClientRouteMap, payload_url,
-                                   route_segments, route_segments_of_template)
+from harness.client_routes import HASH, ClientRoute, ClientRouteMap, payload_url, route_segments
+from harness.route_templates import SEGMENT, route_segments_of_template
 from harness.coverage_model import (CaseKey, CellStatus, CoverageMatrix,
                                     derive_input_cases_from_template)
 from harness.models import Finding, HttpExchange

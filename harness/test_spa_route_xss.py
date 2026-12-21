@@ -38,8 +38,8 @@ from urllib.parse import parse_qsl, urlsplit
 import yaml
 
 from harness import cache, coverage_tracker, engagement, engagement_builder, store
-from harness.client_routes import (HASH, HISTORY, PAGE, ROUTE, ClientRouteMap, fragment_route,
-                                   payload_url)
+from harness.client_routes import HASH, HISTORY, ClientRouteMap, fragment_route, payload_url
+from harness.route_templates import PAGE, ROUTE
 from harness.coverage_model import (CHECKS_BY_ID, CellStatus, CoverageMatrix,
                                     derive_input_cases_from_template)
 from harness.models import Finding, HttpExchange

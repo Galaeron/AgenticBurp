@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from itertools import chain
 
-from harness.client_routes import CLIENT_ROUTE_LEGS, CLIENT_ROUTE_LOCATIONS
+from harness.route_templates import CLIENT_ROUTE_LEGS, CLIENT_ROUTE_LOCATIONS
 from harness.coverage_model import CHECKS_BY_ID, CellStatus
 from harness.coverage_model_cells import cell_status_of, status_word
 from harness.coverage_tracker_tables import (

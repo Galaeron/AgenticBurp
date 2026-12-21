@@ -4,8 +4,6 @@
 layers: harness.browser_driver (run) -> harness.spa_navigation (discovery)
 layers: harness.browser_driver (run) -> harness.workflow_engine (discovery)
 layers: harness.browser_driver_uploads (run) -> harness.spa_navigation (discovery)
-layers: harness.coverage_model_cells (foundation) -> harness.client_routes (discovery)
-layers: harness.coverage_model_checks (foundation) -> harness.client_routes (discovery)
 layers: harness.coverage_model_checks (foundation) -> harness.validators.business_flow_validator (detection)
 layers: harness.coverage_model_checks (foundation) -> harness.validators.client_trust_validator (detection)
 layers: harness.engagement (state) -> harness.client_routes (discovery)

@@ -30,8 +30,8 @@ import time
 from dataclasses import dataclass
 from urllib.parse import parse_qsl, urlsplit
 
-from harness.client_routes import (PAGE, QUERY, ROUTE, SEGMENT, fragment_route, payload_url,
-                                   route_segments)
+from harness.client_routes import fragment_route, payload_url, route_segments
+from harness.route_templates import PAGE, QUERY, ROUTE, SEGMENT
 
 FRAGMENT = "fragment"
 

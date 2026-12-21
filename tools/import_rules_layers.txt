@@ -55,6 +55,7 @@ harness.replay_dedupe
 harness.rate_limiter
 harness.retry_policy
 harness.risk_allocator
+harness.route_templates
 harness.run_observations
 harness.sarif_adapter
 harness.scope_lock

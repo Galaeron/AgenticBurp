@@ -42,7 +42,8 @@ from urllib.parse import urlsplit, urlunsplit
 
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
-from harness.client_routes import PAGE, QUERY, ROUTE, SEGMENT, fragment_route
+from harness.client_routes import fragment_route
+from harness.route_templates import PAGE, QUERY, ROUTE, SEGMENT
 from .routing import LabelRule
 from .base import Validator, ValidationResult
 from . import route_candidates
