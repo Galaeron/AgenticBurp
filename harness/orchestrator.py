@@ -292,6 +292,11 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         # aggregate request rate every active path sends at the target.
         from harness import global_throttle
         global_throttle.configure(self.settings.throttle.max_requests_per_second)
+        # The engagement terms every tool run is checked against (tool_runner);
+        # sends get them from the run's TargetRequestPolicy.
+        from harness import engagement_terms
+        engagement_terms.set_default(
+            engagement_terms.EngagementTerms.from_section(self.settings.engagement_terms))
 
         # Initialize validator registry
         self.validator_registry = ValidatorRegistry(config)

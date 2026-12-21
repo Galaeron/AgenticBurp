@@ -16,9 +16,20 @@ host's 127.0.0.1 directly. The host is `host.docker.internal`; `localhost_url`
 rewrites a loopback target URL to it, and `--add-host host.docker.internal:
 host-gateway` makes that name resolve on plain Linux Docker too. A container tool
 therefore tests the SAME target the host means by localhost, transparently.
+
+Run tags: every process run_process starts carries HARNESS_RUN=<run tag> (the run
+bound with bind_run_tag, else this process's own tag) and HARNESS_TOOL=<launch id>
+in its environment, and its owned tree is registered under the run tag while it
+runs. kill_run(tag) stops every tree of that run; emergency_stop() stops every
+tree. On Linux a process that left its tree (a grandchild that called setsid) is
+still found by its environment and killed, by kill_run and when its own launch ends.
+
+Engagement terms: run_process refuses (ToolRefusedByTerms, nothing launched) a
+tool whose category, phase, target or time the engagement terms forbid.
 """
 from __future__ import annotations
 
+import contextvars
 import os
 import re
 import shutil
@@ -29,6 +40,8 @@ import time
 from collections import deque
 from dataclasses import dataclass
 from urllib.parse import urlsplit, urlunsplit
+
+from harness import engagement_terms
 
 
 def _resolve_docker() -> str:
@@ -430,6 +443,10 @@ class ToolCleanupFailed(RuntimeError):
     stop while owned work may continue."""
 
 
+class ToolRefusedByTerms(RuntimeError):
+    """The engagement terms forbid this tool run; nothing was launched."""
+
+
 class ToolContainmentUnavailable(RuntimeError):
     """The tool's process tree could not be contained (Windows: no Job Object), so
     the tool was never started. A PID alone cannot find or prove gone a descendant
@@ -694,6 +711,7 @@ class _OwnedTree:
         self._held = []           # Windows: handles to the members a terminate stopped
         self._unproved = False    # Windows: a stopped member could not be held
         self.kind = ""
+        self.kill_requested = False   # set by kill_run; the owning run_process stops it
 
     @staticmethod
     def popen_kwargs() -> dict:
@@ -777,8 +795,118 @@ def _wait_empty(tree: _OwnedTree, seconds: float) -> bool:
         time.sleep(_POLL_SECONDS)
 
 
+RUN_TAG_ENV = "HARNESS_RUN"
+TOOL_TAG_ENV = "HARNESS_TOOL"
+_PROCESS_TAG = f"harness-{os.getpid()}"
+_RUN_TAG: contextvars.ContextVar[str] = contextvars.ContextVar("harness_run_tag", default="")
+_LIVE: dict[str, set] = {}        # run tag -> the _OwnedTree objects running under it
+_LIVE_LOCK = threading.Lock()
+
+
+def bind_run_tag(tag: str) -> contextvars.Token:
+    """Tag every tool this context (task, or a thread call_cancellable starts) runs."""
+    if not isinstance(tag, str) or not tag or "\x00" in tag or "=" in tag:
+        raise ValueError(f"invalid run tag {tag!r}")
+    return _RUN_TAG.set(tag)
+
+
+def unbind_run_tag(token: contextvars.Token) -> None:
+    _RUN_TAG.reset(token)
+
+
+def current_run_tag() -> str:
+    """The bound run tag, else this harness process's own tag."""
+    return _RUN_TAG.get() or _PROCESS_TAG
+
+
+def child_env(env=None, *, run_tag: str | None = None, tool_tag: str = "") -> dict:
+    """`env` (default: this process's environment) with the run and launch tags set."""
+    out = dict(os.environ if env is None else env)
+    out[RUN_TAG_ENV] = run_tag or current_run_tag()
+    if tool_tag:
+        out[TOOL_TAG_ENV] = tool_tag
+    return out
+
+
+def _register(tag: str, tree: "_OwnedTree") -> None:
+    with _LIVE_LOCK:
+        _LIVE.setdefault(tag, set()).add(tree)
+
+
+def _unregister(tag: str, tree: "_OwnedTree") -> None:
+    with _LIVE_LOCK:
+        trees = _LIVE.get(tag)
+        if trees is not None:
+            trees.discard(tree)
+            if not trees:
+                del _LIVE[tag]
+
+
+def live_trees(tag: str | None = None) -> int:
+    """Tool trees running now (under `tag`, or under any tag)."""
+    with _LIVE_LOCK:
+        return sum(len(t) for k, t in _LIVE.items() if tag is None or k == tag)
+
+
+def _kill_tagged(name: str, value: str) -> int:
+    """Linux: SIGKILL every process (not this one) whose environment has name=value.
+    Finds a process that left its tree; 0 where /proc is not available."""
+    if not sys.platform.startswith("linux") or not value:
+        return 0
+    import signal
+    needle = f"{name}={value}".encode()
+    killed = 0
+    try:
+        pids = [int(p) for p in os.listdir("/proc") if p.isdigit()]
+    except OSError:
+        return 0
+    for pid in pids:
+        if pid == os.getpid():
+            continue
+        try:
+            with open(f"/proc/{pid}/environ", "rb") as handle:
+                entries = handle.read().split(b"\x00")
+        except OSError:
+            continue
+        if needle in entries:
+            try:
+                os.kill(pid, signal.SIGKILL)
+                killed += 1
+            except (ProcessLookupError, PermissionError):
+                pass
+    return killed
+
+
+def kill_run(tag: str, *, wait: float = 0.0) -> dict:
+    """Stop every tool tree running under run tag `tag`: each owning run_process
+    terminates its tree and raises ToolRunCancelled. With `wait`, wait up to that
+    many seconds for them to finish. On Linux, any process still carrying the tag
+    is then killed. Returns {"trees", "stopped", "escaped_killed"}."""
+    with _LIVE_LOCK:
+        trees = list(_LIVE.get(tag, ()))
+    for tree in trees:
+        tree.kill_requested = True
+    end = time.monotonic() + max(0.0, wait)
+    while wait > 0 and live_trees(tag) and time.monotonic() < end:
+        time.sleep(_POLL_SECONDS)
+    escaped = _kill_tagged(RUN_TAG_ENV, tag)
+    return {"trees": len(trees), "stopped": live_trees(tag) == 0, "escaped_killed": escaped}
+
+
+def emergency_stop(*, wait: float = 0.0) -> dict:
+    """kill_run for every run tag with a tool running, and this process's own tag."""
+    with _LIVE_LOCK:
+        tags = set(_LIVE) | {_PROCESS_TAG}
+    results = {tag: kill_run(tag) for tag in sorted(tags)}
+    end = time.monotonic() + max(0.0, wait)
+    while wait > 0 and live_trees() and time.monotonic() < end:
+        time.sleep(_POLL_SECONDS)
+    return {"runs": results, "stopped": live_trees() == 0}
+
+
 def run_process(argv, *, timeout: float, cancel=None, env=None,
-                max_output: int = DEFAULT_MAX_OUTPUT) -> ProcessResult:
+                max_output: int = DEFAULT_MAX_OUTPUT, category: str = "",
+                phase: str = "scanning", target_url: str = "") -> ProcessResult:
     """Run one external tool as an owned process tree.
 
     Returns a ProcessResult (returncode/stdout/stderr like CompletedProcess) after a
@@ -787,14 +915,27 @@ def run_process(argv, *, timeout: float, cancel=None, env=None,
     the whole tree has been terminated; the exception carries `.result`. Raises
     ToolCleanupFailed when that termination cannot be proved, and
     ToolContainmentUnavailable (the tool never ran) when its tree cannot be
-    contained. FileNotFoundError from a missing executable propagates unchanged."""
+    contained. FileNotFoundError from a missing executable propagates unchanged.
+
+    The tool's `category`, `phase` and `target_url` are checked against the
+    engagement terms first (ToolRefusedByTerms, nothing launched). The process runs
+    with the run tag and a fresh launch tag in its environment (child_env), and
+    kill_run of its run tag stops it like a cancel."""
     argv = [str(a) for a in argv]
     if _is_cancelled(cancel):
         raise ToolRunCancelled(f"tool run cancelled before launch: {argv[0]!r}")
+    refusal = engagement_terms.current().tool_denial(category=category, phase=phase,
+                                                     target_url=target_url)
+    if refusal:
+        raise ToolRefusedByTerms(f"{argv[0]!r} not launched: {refusal}")
+    import uuid
+    run_tag, tool_tag = current_run_tag(), uuid.uuid4().hex
     tree = _OwnedTree()
     start = time.monotonic()
     proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                            stderr=subprocess.PIPE, env=env, **tree.popen_kwargs())
+                            stderr=subprocess.PIPE,
+                            env=child_env(env, run_tag=run_tag, tool_tag=tool_tag),
+                            **tree.popen_kwargs())
     try:
         tree.attach(proc)
     except BaseException:
@@ -808,6 +949,7 @@ def run_process(argv, *, timeout: float, cancel=None, env=None,
         for stream in (proc.stdout, proc.stderr):
             stream.close()
         raise
+    _register(run_tag, tree)
     sinks = (_BoundedSink(max_output), _BoundedSink(max_output))
     readers = [threading.Thread(target=_drain, args=(stream, sink), daemon=True)
                for stream, sink in ((proc.stdout, sinks[0]), (proc.stderr, sinks[1]))]
@@ -824,7 +966,7 @@ def run_process(argv, *, timeout: float, cancel=None, env=None,
                 break
             except subprocess.TimeoutExpired:
                 pass
-            if _is_cancelled(cancel):
+            if _is_cancelled(cancel) or tree.kill_requested:
                 outcome = "cancelled"
                 break
             if time.monotonic() >= deadline:
@@ -843,6 +985,10 @@ def run_process(argv, *, timeout: float, cancel=None, env=None,
         if stopped:
             proved = _wait_empty(tree, _KILL_WAIT_SECONDS)
         tree.close()
+        _unregister(run_tag, tree)
+        # A descendant that left the tree (Linux: a setsid grandchild) still
+        # carries this launch's tag: it does not outlive the launch.
+        _kill_tagged(TOOL_TAG_ENV, tool_tag)
         for reader in readers:
             reader.join(_KILL_WAIT_SECONDS)
     result = ProcessResult(
@@ -939,7 +1085,8 @@ def run(image: str, args: list[str], *, timeout: float = 120.0,
         egress: "EgressPolicy | None" = None, enforce_egress: bool = False,
         cancel=None, receipt: dict | None = None,
         max_output: int = DEFAULT_MAX_OUTPUT,
-        require_digest: bool = False) -> tuple[int, str, str]:
+        require_digest: bool = False, category: str = "", phase: str = "scanning",
+        target_url: str = "") -> tuple[int, str, str]:
     """Run `image` with `args` in a throwaway container. Returns
     (returncode, stdout, stderr). Raises subprocess.TimeoutExpired on timeout so
     the caller can treat a hung tool distinctly from a clean non-zero exit.
@@ -961,7 +1108,17 @@ def run(image: str, args: list[str], *, timeout: float = 120.0,
     The image reference is validated before launch. A malformed
     `@sha256:` digest is refused (ImageReferenceError), as is an unpinned one when
     `require_digest`; a pinned digest is passed to docker unchanged, so docker
-    runs exactly that content, and the receipt records it."""
+    runs exactly that content, and the receipt records it.
+
+    `category`, `phase` and `target_url` go to run_process's engagement-terms check;
+    a refused tool raises ToolRefusedByTerms before docker is called."""
+    refusal = engagement_terms.current().tool_denial(category=category, phase=phase,
+                                                     target_url=target_url)
+    if refusal:
+        if receipt is not None:
+            receipt.update({"tool_image": image, "outcome": "refused_by_terms",
+                            "refusal": refusal})
+        raise ToolRefusedByTerms(f"{image!r} not launched: {refusal}")
     image_ref = validate_image_ref(image, require_digest=require_digest)
     if enforce_egress and egress is None:
         raise EgressPolicyRequired(
@@ -991,7 +1148,8 @@ def run(image: str, args: list[str], *, timeout: float = 120.0,
         _record_lifecycle(image, "cancelled_before_launch", started_wall, started, None, receipt)
         raise ToolRunCancelled(f"tool run cancelled before launch: {image!r}")
     try:
-        result = run_process(cmd, timeout=timeout, cancel=cancel, max_output=max_output)
+        result = run_process(cmd, timeout=timeout, cancel=cancel, max_output=max_output,
+                             category=category, phase=phase, target_url=target_url)
     except Exception as exc:
         outcome = ("timeout" if isinstance(exc, subprocess.TimeoutExpired)
                    else "cancelled" if isinstance(exc, ToolRunCancelled)
@@ -1088,6 +1246,8 @@ class ToolBroker:
     enforce_egress: bool = False
     require_digest: bool = False
     extra: tuple = ()
+    category: str = ""          # engagement_terms.TOOL_CATEGORIES
+    phase: str = "scanning"     # engagement_terms.PHASES
 
     def __post_init__(self):
         image_ref = validate_image_ref(self.image, require_digest=self.require_digest)
@@ -1109,22 +1269,29 @@ class ToolBroker:
         if self.enforce_egress and self.egress is None:
             raise EgressPolicyRequired(f"refusing to broker {self.image!r}: no egress policy")
         object.__setattr__(self, "extra", _check_broker_extra(self.extra))
+        if self.category and self.category not in engagement_terms.TOOL_CATEGORIES:
+            raise ToolBrokerRejected(f"unknown tool category {self.category!r}")
+        if self.phase not in engagement_terms.PHASES:
+            raise ToolBrokerRejected(f"unknown tool phase {self.phase!r}")
 
     def describe(self) -> dict:
         return {"image": self.image, "image_digest": self._image_ref.digest,
                 "pinned": self._image_ref.pinned, "timeout_seconds": float(self.timeout),
                 "max_output_bytes": self.max_output,
                 "network_policy": self.egress.describe() if self.egress is not None else None,
-                "confinement": _egress_confinement(self.egress), "extra": list(self.extra)}
+                "confinement": _egress_confinement(self.egress), "extra": list(self.extra),
+                "category": self.category or None, "phase": self.phase}
 
-    def run(self, args, *, cancel=None, receipt: dict | None = None) -> tuple[int, str, str]:
+    def run(self, args, *, cancel=None, receipt: dict | None = None,
+            target_url: str = "") -> tuple[int, str, str]:
         receipt = {} if receipt is None else receipt
         receipt["broker"] = self.describe()
         try:
             out = run(self.image, [str(a) for a in args], timeout=self.timeout,
                       extra=list(self.extra), egress=self.egress,
                       enforce_egress=self.enforce_egress, cancel=cancel, receipt=receipt,
-                      max_output=self.max_output, require_digest=self.require_digest)
+                      max_output=self.max_output, require_digest=self.require_digest,
+                      category=self.category, phase=self.phase, target_url=target_url)
         except BaseException as exc:
             self._stamp_owned(receipt)
             try:

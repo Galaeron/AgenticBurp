@@ -326,7 +326,11 @@ class SafetyGate:
             decision = AuthorizationDecision(allowed=True, tier=tier,
                                              reason="Nominally safe method allowed under scope and endpoint policy; side effects are not established.")
         else:  # MUTATING
-            if not self.config.active_enabled:
+            terms = self.config.target_policy.terms
+            terms_reason = terms.mutating_denial(url) if terms is not None else ""
+            if terms_reason:
+                decision = AuthorizationDecision(allowed=False, tier=tier, reason=terms_reason)
+            elif not self.config.active_enabled:
                 decision = AuthorizationDecision(
                     allowed=False, tier=tier,
                     reason="Mutating method requires active testing to be enabled "

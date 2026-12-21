@@ -26,6 +26,7 @@ harness.coverage_manifest
 harness.coverage_model*
 harness.coverage_summary
 harness.effort
+harness.engagement_terms
 harness.events*
 harness.evidence
 harness.evidence_audit
