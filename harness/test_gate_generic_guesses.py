@@ -33,6 +33,7 @@ Covers:
   - No-op control: flag off -> output identical to the pre-feature baseline
 """
 import unittest
+from datetime import datetime, timezone
 
 from harness.categories import canonicalize
 from harness.confirmation_gate import (
@@ -267,10 +268,10 @@ class TestGateGenericGuessesReportIntegration(unittest.TestCase):
     """Caller-level: generate_markdown_report routes gated findings to leads."""
 
     def _run(self, findings, gate_low_confidence_generic=True, generic_confidence_floor=0.5,
-             quarantine_leads=False):
+             quarantine_leads=False, generated_at=None):
         from harness.report_generator import generate_markdown_report
         return generate_markdown_report(
-            "test.host", findings,
+            "test.host", findings, generated_at=generated_at,
             quarantine_leads=quarantine_leads,
             gate_low_confidence_generic=gate_low_confidence_generic,
             generic_confidence_floor=generic_confidence_floor,
@@ -320,14 +321,17 @@ class TestGateGenericGuessesReportIntegration(unittest.TestCase):
                          confirmed=False, url="https://test.host/api/d"),
         ]
         from harness.report_generator import generate_markdown_report
-        baseline = generate_markdown_report("test.host", findings)
+        # One fixed stamp: the header prints the minute, so renders taken either
+        # side of a minute boundary would differ in that line alone.
+        at = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+        baseline = generate_markdown_report("test.host", findings, generated_at=at)
         explicit_off = generate_markdown_report(
-            "test.host", findings,
+            "test.host", findings, generated_at=at,
             quarantine_leads=False,
             gate_low_confidence_generic=False,
             generic_confidence_floor=0.5,
         )
-        gated_off_via_helper = self._run(findings, gate_low_confidence_generic=False)
+        gated_off_via_helper = self._run(findings, gate_low_confidence_generic=False, generated_at=at)
         self.assertEqual(baseline, explicit_off,
                          "default call must be byte-for-byte identical to an explicit flag-off call")
         self.assertEqual(baseline, gated_off_via_helper)
@@ -366,10 +370,10 @@ class TestGateUncorroboratedCatchallReportIntegration(unittest.TestCase):
     TestGateGenericGuessesReportIntegration above for the new predicate."""
 
     def _run(self, findings, gate_uncorroborated_catchall=True, quarantine_leads=False,
-             gate_low_confidence_generic=False):
+             gate_low_confidence_generic=False, generated_at=None):
         from harness.report_generator import generate_markdown_report
         return generate_markdown_report(
-            "test.host", findings,
+            "test.host", findings, generated_at=generated_at,
             quarantine_leads=quarantine_leads,
             gate_low_confidence_generic=gate_low_confidence_generic,
             gate_uncorroborated_catchall=gate_uncorroborated_catchall,
@@ -442,15 +446,18 @@ class TestGateUncorroboratedCatchallReportIntegration(unittest.TestCase):
                          confirmed=False, url="https://test.host/api/d"),
         ]
         from harness.report_generator import generate_markdown_report
-        baseline = generate_markdown_report("test.host", findings)
+        # One fixed stamp: the header prints the minute, so renders taken either
+        # side of a minute boundary would differ in that line alone.
+        at = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+        baseline = generate_markdown_report("test.host", findings, generated_at=at)
         explicit_off = generate_markdown_report(
-            "test.host", findings,
+            "test.host", findings, generated_at=at,
             quarantine_leads=False,
             gate_low_confidence_generic=False,
             generic_confidence_floor=0.5,
             gate_uncorroborated_catchall=False,
         )
-        gated_off_via_helper = self._run(findings, gate_uncorroborated_catchall=False)
+        gated_off_via_helper = self._run(findings, gate_uncorroborated_catchall=False, generated_at=at)
         self.assertEqual(baseline, explicit_off,
                          "default call must be byte-for-byte identical to an explicit flag-off call")
         self.assertEqual(baseline, gated_off_via_helper)
