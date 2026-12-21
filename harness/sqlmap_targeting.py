@@ -1,6 +1,6 @@
 """Which captured requests sqlmap may scan, and how long it may spend per endpoint family.
 
-R11-3 (r11, 24 h run). sqlmap sent 52% of all target requests. About 2 h of that went
+In one 24 h run sqlmap sent 52% of all target requests. About 2 h of that went
 to a long-polling transport route and a few list routes, with no model calls in that
 window. Two generic rules follow from that:
 

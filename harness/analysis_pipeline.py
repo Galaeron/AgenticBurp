@@ -52,8 +52,8 @@ class AnalysisPipeline:
             store: Data store for persistence
             config: Configuration dictionary (the validator registry reads it)
             ollama_client: The orchestrator's shared OllamaClient, kept for
-                callers that pass it. Since batch I2 removed the critique
-                pass, nothing in this pipeline makes its own model call.
+                callers that pass it. Nothing in this pipeline makes its own
+                model call (there is no critique pass).
             settings: The typed config; None parses `config` strictly
                 (config_model.settings_from: a misspelt or wrong-typed key
                 raises ConfigError).
@@ -94,7 +94,7 @@ class AnalysisPipeline:
                 num_ctx=ollama_cfg.num_ctx,  # opt-in; None => unchanged
                 seed=ollama_cfg.seed,  # run-level reproducibility seed; None => omit
                 transient_retries=ollama_cfg.transient_retries,  # bounded; 0 => off
-                think=ollama_cfg.think,  # AR-10 P2 opt-in; unset => think off
+                think=ollama_cfg.think,  # opt-in; unset => think off
                 # ollama.api / max_output_tokens / reasoning_effort; unset => Ollama, unchanged
                 **backend_options(ollama_cfg),
             )
@@ -139,10 +139,10 @@ class AnalysisPipeline:
             attribution: the analysis' evidence_ledger.LedgerAttribution (None outside one)
 
         Returns:
-            The agent reports after the deterministic precision gates. (The
-            adversarial critique pass that used to run here was removed in
-            refactor batch I2: the item-13 ablation measured it as no better
-            for TP/FP at -32% wall time and -8% tokens without it.)
+            The agent reports after the deterministic precision gates. (There
+            is no adversarial critique pass: an ablation measured it as no
+            better for TP/FP, and without it wall time was 32% lower and
+            tokens 8% lower.)
         """
         # Run agents
         reports = await self.agent_manager.run_multiple_agents(

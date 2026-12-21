@@ -1003,7 +1003,7 @@ def issue_exports(findings: list[dict], proofs_by_case: dict | None = None,
     (not just a winner + count) and links case/proof ids, so an issue exported
     from one run maps to the same issue id on a patched-fixture retest.
 
-    `merges` (P1.8), when given, applies operator-declared REVERSIBLE
+    `merges`, when given, applies operator-declared REVERSIBLE
     root-cause merges on top of the automatic grouping -- see
     issues.apply_merge_overrides. Omitted/empty -> unchanged automatic
     grouping, exactly as before this parameter existed."""
@@ -1050,8 +1050,8 @@ def export_issues_for_host(url: str, *, config: dict | None = None, engagement_i
     """Convenience: pull a host's findings from store.py and return their issue
     exports, enriched with the FULL append-only proof-attempt history per case
     (store.proofs_for_case) -- so every attempt, including a patched-fixture retest,
-    is preserved with its own proof id and verdict (T06 history preservation).
-    Also applies any operator-declared merge overrides for this host (P1.8).
+    is preserved with its own proof id and verdict (proof history is preserved).
+    Also applies any operator-declared merge overrides for this host.
 
     `config`: optional effective config. When supplied, applies the
     SAME reporting.* surfacing gates generate_report_for_host honors on the
