@@ -49,9 +49,9 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
             config=srv.config,
             engagement_id=engagement_id,
             captured_principal=captured_principal_id,
+            preface=("" if engagement_id else
+                     "> Shared site history (unnamed engagement). Use engagement_id to select a named partition.\n\n"),
         )
-        if not engagement_id:
-            markdown = "> Shared site history (unnamed engagement). Use engagement_id to select a named partition.\n\n" + markdown
         return PlainTextResponse(markdown, media_type="text/markdown")
 
     @router.get("/report/sarif")

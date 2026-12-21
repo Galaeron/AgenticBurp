@@ -208,6 +208,9 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     "engagement_terms.max_phase": (Optional[StrictStr], None),
     "engagement_terms.target": (Optional[StrictStr], None),
     "engagement_terms.operator": (Optional[StrictStr], None),
+    # Unsafe mode (unsafe_mode.py): off. Only config.local.yaml may turn it on, and
+    # only with the engagement_terms acknowledgement (target, operator, start, end).
+    "unsafe_mode.enabled": (StrictBool, False),
 }
 
 # Sections whose keys are the operator's names: section path -> value type.
@@ -424,6 +427,15 @@ class LoadedConfig:
     local_path: Path | None = field(default=None, compare=False)
 
 
+def _refuse_committed_unsafe(committed: dict, config_path: Path) -> None:
+    """ConfigError when the committed config.yaml (before any overlay) enables
+    unsafe mode: only config.local.yaml may."""
+    from harness import unsafe_mode
+    problems = unsafe_mode.committed_config_problems(committed)
+    if problems:
+        raise ConfigError(problems, source=f"config file {config_path.name}")
+
+
 def load_config(config_path: Path | None = None,
                 local_path: Path | None = None) -> LoadedConfig:
     """config.yaml with config.local.yaml (when present) merged over it, parsed
@@ -432,6 +444,7 @@ def load_config(config_path: Path | None = None,
     config_path = Path(config_path or CONFIG_PATH)
     local_path = Path(local_path or LOCAL_CONFIG_PATH)
     cfg = _read_yaml(config_path, f"config file {config_path.name}")
+    _refuse_committed_unsafe(cfg, config_path)
     explicit: set[str] = set()
     used_local = None
     if local_path.exists():
@@ -643,6 +656,7 @@ def build_config(cfg: LoadedConfig | dict | None = None, *,
     if cfg is not None and not isinstance(cfg, dict):
         raise ConfigError([f"the config must be a mapping, got {type(cfg).__name__}"])
     merged = shipped_config(config_path)
+    _refuse_committed_unsafe(merged, Path(config_path or CONFIG_PATH))
     if cfg:
         deep_merge(merged, copy.deepcopy(cfg))
     deprecated = deprecation_warnings(merged)

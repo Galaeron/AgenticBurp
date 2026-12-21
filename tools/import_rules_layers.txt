@@ -61,6 +61,7 @@ harness.security
 harness.source_identity
 harness.task_graph
 harness.telemetry
+harness.unsafe_mode
 harness.upload_files
 harness.volatile_params
 harness.wstg_ids

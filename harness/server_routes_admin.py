@@ -124,7 +124,7 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
         the cloud-egress record: which slots hold cloud models and whether
         ollama.allow_cloud_models opted in."""
         srv._require_read_auth(authorization)
-        from harness import coordinator, model_egress
+        from harness import coordinator, model_egress, unsafe_mode
         from harness.ollama_client import is_cloud_model
         probe, probe_age = await srv._cached_backend_probe()
         present = set(probe.get("models") or [])
@@ -172,6 +172,9 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
                 srv.settings, model_egress.agent_models_of(srv.orchestrator.agent_manager)),
             # installed-versus-lock mismatches found at startup (advisory).
             "dependency_lock": srv._dependency_lock,
+            # Whether the unsafe-mode switch is on (read-only: config.local.yaml
+            # only) and, when on, the acknowledgement and whether it is valid now.
+            "unsafe_mode": unsafe_mode.status(srv.settings),
         }
 
     @router.get("/pairing/check")

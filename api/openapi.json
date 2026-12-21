@@ -276,6 +276,11 @@
                 "type": "null"
               }
             ]
+          },
+          "unsafe_mode": {
+            "default": false,
+            "title": "Unsafe Mode",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1794,6 +1799,11 @@
             "title": "Step Budget",
             "type": "integer"
           },
+          "unsafe_mode": {
+            "default": false,
+            "title": "Unsafe Mode",
+            "type": "boolean"
+          },
           "use_saved_declarations": {
             "default": false,
             "title": "Use Saved Declarations",
@@ -3267,6 +3277,11 @@
             "default": 10,
             "title": "Max Targets",
             "type": "integer"
+          },
+          "unsafe_mode": {
+            "default": false,
+            "title": "Unsafe Mode",
+            "type": "boolean"
           }
         },
         "title": "RunEngagementRequest",

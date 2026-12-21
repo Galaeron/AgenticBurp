@@ -23,7 +23,7 @@ import harness.run_manifest as _run_manifest
 from harness import security, store, tool_runner
 from harness.models import HttpExchange
 from harness.ollama_client import OllamaCloudModelRefusedError
-from harness.server_admission import _ACTIVE_TRAFFIC
+from harness.server_admission import _ACTIVE_TRAFFIC, admit_unsafe_mode
 from harness.server_routes_active import _role_sessions
 from harness.server_routes_engagement import _declarations_target
 
@@ -78,6 +78,10 @@ class InvestigateRequest(_BaseModel):
     # to a request that did not ask. Per field, a non-empty request list REPLACES
     # the saved one (never merged); an empty request field takes the saved list.
     use_saved_declarations: StrictBool = False
+    # Ask for an unsafe-mode run (unsafe_mode.py). Refused with 403 unless
+    # unsafe_mode.enabled is on in config.local.yaml and the engagement
+    # acknowledgement is valid now; an admitted run is marked, never different.
+    unsafe_mode: StrictBool = False
 
 
 def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRouter:
@@ -92,6 +96,7 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
         a job_id to poll. The job is cancellable. This is the single API entry to
         investigate_engagement."""
         srv._require_auth(authorization)
+        unsafe_ack = admit_unsafe_mode(srv.settings, req.unsafe_mode)
         try:  # Refuse before a job exists, so the client sees why (409)
             from harness import model_egress
             model_egress.refuse_cloud_models(
@@ -268,6 +273,7 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
             manifest = _run_manifest.RunManifest.start(
                 run_id=job_id, target_identifier=host, config=security.sanitize_data(srv.config),
                 cache_namespace=run_context.cache_namespace, output_dir=runs_cfg.output_dir,
+                unsafe_mode=unsafe_ack, target_url=req.base_url,
                 model_versions={"coordinator": srv.orchestrator.coordinator_model,
                             "reasoning": __import__("harness.coordinator", fromlist=["reasoning_model"]).reasoning_model(srv.settings.coordinator),
                             "surface_prioritization": srv.settings.surface_prioritization.model,

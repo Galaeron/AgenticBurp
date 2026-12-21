@@ -1,6 +1,6 @@
 from __future__ import annotations
 from typing import Literal, Optional
-from pydantic import BaseModel, Field, computed_field, model_validator
+from pydantic import BaseModel, Field, StrictBool, computed_field, model_validator
 
 
 class HttpExchange(BaseModel):
@@ -311,6 +311,9 @@ class AnalysisRequest(BaseModel):
     # tenant it belongs to). Stored as revision 1 of the observation's
     # attribution; correct it later with POST /observations/{id}/attribution.
     observation_attribution: Optional[ObservationAttribution] = None
+    # Ask for an unsafe-mode run (unsafe_mode.py): 403 unless unsafe_mode.enabled
+    # is on in config.local.yaml and the engagement acknowledgement is valid now.
+    unsafe_mode: StrictBool = False
 
 
 class ObservationAttributionCorrection(ObservationAttribution):
