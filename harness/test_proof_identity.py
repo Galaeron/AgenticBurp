@@ -20,7 +20,8 @@ import sqlite3
 import unittest
 
 from harness import store, telemetry
-from harness.assessment_health import confirmed_issue_accounting, stored_proof_artifacts_resolve
+from harness.assessment_health import confirmed_issue_accounting
+from harness.store import stored_proof_artifacts_resolve
 from harness.evidence import ProofRecord
 from harness.models import AgentReport
 from harness.run_context import _CREDENTIAL_HEADERS, RunContext, ScopePolicy

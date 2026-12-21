@@ -18,8 +18,8 @@ from harness import principals
 from harness.models import Finding, HttpExchange
 from harness.run_handoff import RESTORED, RESTORE_FAILED, RESTORE_SEND
 from harness.test_b1_write_authz import _Fixture, _Handler
-from harness.validators.cross_identity_validator import (
-    _choose_write_field, _protected_field, _unwrap_envelope)
+from harness.validators.cross_identity_validator import _choose_write_field, _protected_field
+from harness.read_bodies import _unwrap_envelope
 from harness.chain_stage_patch import chain_patch
 
 

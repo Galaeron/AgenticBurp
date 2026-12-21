@@ -258,6 +258,29 @@ def proofs_for_run(run_id: str) -> list[dict]:
         conn.close()
 
 
+def stored_proof_artifacts_resolve(proof):
+    """Require exact case-bound successful execution events and intact evidence blobs."""
+    case = proof.get('case') or {}
+    case_id = case.get('case_id')
+    refs = [proof.get('baseline_artifact_id'), proof.get('attack_artifact_id'),
+            *(proof.get('control_artifact_ids') or [])]
+    if not case_id or not all(refs) or len(set(refs)) < 3:
+        return False
+    events = _store.ledger_events_for(case_id)
+    if case.get('finding_ref') and case['finding_ref'] != case_id:
+        events += _store.ledger_events_for(case['finding_ref'])
+    found = set()
+    for event in events:
+        data = event.get('data') or {}
+        if (event.get('case_ref') == case_id and event.get('event_type') == 'execution'
+                and data.get('outcome') == 'ok' and data.get('artifact_id') in refs
+                and data.get('request') and data.get('response')
+                and _store.evidence_blob_resolves(data.get('request_blob', ''))
+                and _store.evidence_blob_resolves(data.get('response_blob', ''))):
+            found.add(data['artifact_id'])
+    return all(ref in found for ref in refs)
+
+
 # The facade, bound last: the functions above read harness.store names through it at call
 # time, and binding it here lets this module be imported before harness.store.
 from harness import store as _store  # noqa: E402

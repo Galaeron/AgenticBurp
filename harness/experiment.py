@@ -26,7 +26,7 @@ The privacy expectation is OPERATOR-DECLARED (`engagement.access_expectations`).
 It is never inferred from a successful read: a read that works proves reachability,
 not that the object was meant to be private. The baseline/attack/control sends
 carry the proof's case id as their case_ref, so the stored proof's artifact ids
-resolve (assessment_health.stored_proof_artifacts_resolve) to execution events
+resolve (store.stored_proof_artifacts_resolve) to execution events
 filed under that case.
 """
 from __future__ import annotations
@@ -1001,6 +1001,27 @@ def supports(hypothesis) -> bool:
                 & SUPPORTED_CLASSES)
 
 
+@dataclass
+class SemanticExperiments:
+    """The inputs that turn an Application Semantic Model's IDOR/BOLA hypotheses
+    into cross-account experiments (EngagementState.apply_semantic_model): the
+    declared access expectations, the (principal_id, session) pairs, optional
+    known values and the target's base URL."""
+    expectations: list = field(default_factory=list)
+    sessions: list = field(default_factory=list)
+    values: dict | None = None
+    base_url: str = ""
+
+    def supports(self, hypothesis) -> bool:
+        """True when `hypothesis` is one an experiment is built for."""
+        return supports(hypothesis)
+
+    def evaluate(self, state, asm) -> dict:
+        """evaluate_experiments for `asm`'s hypotheses on `state` with these inputs."""
+        return evaluate_experiments(state, asm, self.expectations, self.sessions, self.values,
+                                    base_url=self.base_url)
+
+
 def experiment_tasks(state) -> list:
     return [t for t in state.graph.tasks.values() if t.kind == "experiment"]
 
@@ -1336,7 +1357,7 @@ async def run_experiment_loop(state, run_context, *, ledger, expectations, sessi
 def project_proofs(state, run_context):
     """Project only this run's stored attempts; never broaden a case to a family."""
     from harness import store
-    from harness.assessment_health import stored_proof_artifacts_resolve
+    from harness.store import stored_proof_artifacts_resolve
     if run_context is None:
         return {"cases": [], "findings": []}
     references = {ref for task in experiment_tasks(state)
@@ -1583,7 +1604,7 @@ async def _run_browser_experiment(plan, run_context):
             verdict,reason = Verdict.CONTROLLED_NEGATIVE,'all three observations completed without input execution'
         else:
             reason = 'unmatched or control browser signal; execution boundary inconclusive'
-    from harness.assessment_health import stored_proof_artifacts_resolve
+    from harness.store import stored_proof_artifacts_resolve
     if verdict in (Verdict.CONFIRMED,Verdict.CONTROLLED_NEGATIVE) and not stored_proof_artifacts_resolve({'case':case.to_dict(),'baseline_artifact_id':arts.get(BASELINE,''),'attack_artifact_id':arts.get(ATTACK,''),'control_artifact_ids':[arts.get(CONTROL,'')]}):
         verdict,reason = Verdict.INCONCLUSIVE,'durable browser evidence unavailable'
     control_verified = (any(s.step_id == 'plant_control' and s.status == StepStatus.PASSED for s in result.steps)

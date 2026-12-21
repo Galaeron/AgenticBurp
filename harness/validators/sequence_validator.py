@@ -348,7 +348,7 @@ class SequenceValidator(Validator):
         from harness.engagement import normalize_path
         from .base import artifact_id_of
         from .cross_identity_validator import _stable
-        from .read_body import body_from_read, read_object, settable_fields
+        from harness.read_bodies import body_from_read, read_object, settable_fields
         method, url = (exchange.method or "").upper(), exchange.url
         path = normalize_path(url)
         if self.allowed_hosts and not scope_lock.host_in_scope(url, self.allowed_hosts):

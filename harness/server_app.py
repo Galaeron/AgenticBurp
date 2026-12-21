@@ -369,8 +369,8 @@ class HarnessServer:
     def _attempt_accounting(attempts, findings) -> tuple[list, dict]:
         """(proof-bound case refs, issue accounting) over every attempt of this
         assessment (r9). One attempt is the single-run accounting, unchanged."""
-        from harness.assessment_health import (confirmed_issue_inventory, confirmed_issue_accounting,
-                                               stored_proof_artifacts_resolve)
+        from harness.assessment_health import confirmed_issue_inventory, confirmed_issue_accounting
+        from harness.store import stored_proof_artifacts_resolve
         scope = attempts[0] if len(attempts) == 1 else list(attempts)
         proven = confirmed_issue_inventory(findings, scope, store.proofs_for_case)
         accounting = confirmed_issue_accounting(

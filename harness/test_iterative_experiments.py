@@ -6,7 +6,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 from harness import store
-from harness.assessment_health import stored_proof_artifacts_resolve
+from harness.store import stored_proof_artifacts_resolve
 from harness.engagement import EngagementState
 from harness.models import HttpExchange
 from harness.run_context import RunContext

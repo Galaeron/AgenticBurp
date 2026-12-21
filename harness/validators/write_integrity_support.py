@@ -10,7 +10,8 @@ import re
 from dataclasses import dataclass, field as dc_field
 from urllib.parse import quote, urlsplit, urlunsplit
 
-from .cross_identity_validator import _principal_for, _unwrap_envelope
+from .cross_identity_validator import _principal_for
+from harness.read_bodies import _unwrap_envelope
 from harness import naming
 from harness.models import Finding, HttpExchange
 

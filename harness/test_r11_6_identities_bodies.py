@@ -32,7 +32,7 @@ from harness.models import GENERIC_JSON_BODY
 from harness.run_context import RunContext
 from harness.test_default_history_caller import _config, _RecordingModel
 from harness.test_oracle_gaps_api_security import _LISTING, _MD5, _token
-from harness.validators import read_body
+from harness import read_bodies
 from harness.validators.api_security_validator import ApiSecurityValidator
 from harness.validators.sequence_validator import SequenceValidator
 
@@ -305,12 +305,12 @@ class ReadBuiltBodyTests(_Base):
         self.assertEqual(self.sent_bodies(), [])
 
     def test_read_only_fields(self):
-        fields, why = read_body.body_from_read({"data": _OBJECT})
+        fields, why = read_bodies.body_from_read({"data": _OBJECT})
         self.assertEqual(sorted(fields), ["email", "isAdmin", "name", "role"], why)
         for key in ("accountType", "footprint", "totalPrice"):
-            self.assertFalse(read_body.read_only_field(key, "x"), key)
-        self.assertIsNone(read_body.body_from_read({"data": [_OBJECT, _OBJECT]})[0])
-        self.assertIsNone(read_body.body_from_read({"email": "a", "card": "****1234"})[0])
+            self.assertFalse(read_bodies.read_only_field(key, "x"), key)
+        self.assertIsNone(read_bodies.body_from_read({"data": [_OBJECT, _OBJECT]})[0])
+        self.assertIsNone(read_bodies.body_from_read({"email": "a", "card": "****1234"})[0])
 
     def test_defect_injection_routing_is_load_bearing(self):
         """Without the read-built-body routing a bodyless PUT gets no mass-assignment leg."""
@@ -323,7 +323,7 @@ class ReadBuiltBodyTests(_Base):
     def test_defect_injection_read_only_filter_is_load_bearing(self):
         """With the read-only filter disabled the read-only fields WOULD be sent:
         the assertion above depends on the new code, not on the fixture."""
-        with patch.object(read_body, "read_only_field", lambda k, v: False):
+        with patch.object(read_bodies, "read_only_field", lambda k, v: False):
             self.dispatch(ApiSecurityValidator(), self.put(), "mass_assignment")
         with self.assertRaises(AssertionError):
             self.assert_read_only_never_sent()

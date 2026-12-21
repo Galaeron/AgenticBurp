@@ -61,16 +61,10 @@ from urllib.parse import urlsplit
 from harness.models import Finding, HttpExchange
 from .base import ValidationResult, Validator
 from .readiness import Refusal, needs_writes
-from .cross_identity_validator import (
-    _PRIVILEGED_ROLE,
-    _auth_signature,
-    _distinct_other_principals,
-    _masked_paths,
-    _object_lock,
-    _principal_for,
-    _source_identity,
-    _stable,
-)
+from .cross_identity_validator import (_PRIVILEGED_ROLE, _auth_signature,
+                                       _distinct_other_principals, _object_lock, _principal_for,
+                                       _source_identity, _stable)
+from harness.read_bodies import _masked_paths
 # ARC-9: these helpers moved verbatim into sibling modules. The names below are what this
 # module's own code reads, or what callers import from it.
 from .write_integrity_support import (

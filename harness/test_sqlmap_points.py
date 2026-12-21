@@ -17,7 +17,7 @@ from urllib.parse import parse_qsl, urlsplit
 import httpx
 
 from harness import store
-from harness.assessment_health import stored_proof_artifacts_resolve
+from harness.store import stored_proof_artifacts_resolve
 from harness.models import HttpExchange
 from harness.test_confirmation_soundness_rve import _finding, _verdicts
 from harness.test_proof_artifacts import _execution_event, _ProofCallerBase, _Target
