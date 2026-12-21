@@ -15,7 +15,9 @@ This leg is the interleaved-check-then-write differential:
   1. BASELINE read   -- GET the resource, record the authority fields (reusing the
                         sequence leg's authority-field detection so the two agree).
   2. CONCURRENT burst -- fire N genuinely-overlapping copies of the captured
-                        state-changing request (asyncio.gather, like race_condition).
+                        state-changing request: one HTTP/2 single-packet send when
+                        the target speaks h2 (harness/wire_raw.py), else an
+                        asyncio.gather burst (like race_condition).
   3. VERIFY read     -- GET again; CONFIRM only when a privileged/authority field
                         FLIPPED to a privileged value that the baseline did not have
                         AND >= 2 of the concurrent requests came back a clean success.
@@ -104,6 +106,34 @@ class ToctouValidator(Validator):
         if not super().applies(finding, exchange):
             return False
         return (exchange.method or "").upper() in ("POST", "PUT", "PATCH")
+
+    async def _fire_h2(self, method, url, headers, content, n, unanswered, refusals):
+        """The burst as one HTTP/2 single-packet send (harness/wire_raw.py), or
+        None when the target does not speak h2 or nothing was sent (the caller
+        fires its asyncio burst instead)."""
+        from types import SimpleNamespace
+        from harness import wire_raw
+        from .transport import bind_session
+        if not wire_raw.h2_candidate(self.run_context, url):
+            return None
+        session_ref, request_headers = bind_session(self.run_context, headers)
+        request = wire_raw.WireRequest(method, url, tuple(request_headers.items()),
+                                       content.encode())
+        result = await wire_raw.send_h2_single_packet(
+            self.run_context, [request] * n, capability=self.name, session_ref=session_ref)
+        if not result.executed:
+            log.debug("h2 single-packet burst not used: %s", result.error or result.mode)
+            return None
+        out = []
+        for i, outcome in enumerate(result.outcomes, start=1):
+            if outcome.ok:
+                out.append(SimpleNamespace(status_code=outcome.status, text=outcome.body,
+                                           headers=outcome.headers))
+                continue
+            (unanswered if outcome.executed else refusals).append(
+                f"{method} #{i}: {_unanswered(outcome)}")
+            out.append(None)
+        return out
 
     def _skip(self, why: str) -> ValidationResult:
         return ValidationResult(self.name, "skipped", "toctou", summary=why)
@@ -223,7 +253,12 @@ class ToctouValidator(Validator):
                 unanswered.append(f"{method} #{i}: {e.__class__.__name__}")
                 return None
 
-        responses = await asyncio.gather(*[fire_one(i) for i in range(1, n + 1)])
+        responses = await self._fire_h2(method, exchange.url, headers, content, n,
+                                        unanswered, refusals)
+        burst_how = "in one HTTP/2 single packet"
+        if responses is None:
+            responses = await asyncio.gather(*[fire_one(i) for i in range(1, n + 1)])
+            burst_how = "(asyncio.gather)"
         clean = 0
         for r in responses:
             if r is None:
@@ -263,7 +298,7 @@ class ToctouValidator(Validator):
                         f"{n}-way concurrent burst ({clean} clean successes), confirmed by an "
                         f"independent re-read.",
                 evidence=f"Baseline showed {flipped} not privileged; {n} genuinely-concurrent "
-                         f"{method}s were fired (asyncio.gather), {clean} returned a clean success, and "
+                         f"{method}s were fired {burst_how}, {clean} returned a clean success, and "
                          f"a fresh GET shows the privileged value set. A single serialized write is the "
                          f"sequence leg's case; requiring concurrency + a state re-read isolates a "
                          f"check-then-write atomicity failure on a privilege boundary.")

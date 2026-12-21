@@ -1,0 +1,669 @@
+"""Wire-level target sends: a byte-exact HTTP/1.1 send and an HTTP/2
+single-packet send.
+
+The run's TargetTransport sends through httpx, which writes its own framing: it
+cannot put a request on the wire with both Content-Length and
+Transfer-Encoding, a duplicated header, or a body that disagrees with its
+length, and it cannot hold N requests back so their last bytes leave together.
+The request-smuggling probe needs the first, and the race and TOCTOU bursts the
+second. This module does both on a socket of its own, under the same policy as
+every other target send, in the same order:
+
+  1. cancel, session and credential checks (TargetTransport's rules),
+  2. scope (ScopePolicy) and the target request policy, which carries the
+     engagement terms (window, excluded hosts, max_phase) and the path exclusions,
+  3. the run's safety gate, once per request,
+  4. the connect address: the run's AddressPins (one address per name for the
+     run, special-purpose addresses refused) BEFORE any socket opens,
+  5. the origin's pace (global_throttle) and the request budget, one unit per
+     request, reserved only once the connection is open (a refused destination
+     spends nothing),
+  6. evidence: a PLANNED_ACTION and an EXECUTION/AUTHORIZATION_DECISION event per
+     request, and the run's change log and handoff, as TargetTransport.execute.
+
+The Host header and request target always come from the URL that was checked:
+a caller supplies the method, the URL, an ordered header list (duplicates and
+framing headers allowed, Host not) and the body bytes. What is written is
+returned byte for byte (`WireResult.sent`).
+
+Not applied here (TargetTransport-only): redirect following (a wire send never
+follows one), the per-route 5xx circuit, passive observers (server_errors,
+observations, route_feed, self_ownership) and session health feedback.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import socket
+import ssl
+import time
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
+
+from harness import global_throttle
+from harness.run_context import (DestinationBlocked, ExecutionOutcome, ScopePolicy,
+                                 TargetTransport, TypedRequest, _case_attribution,
+                                 _session_expired_message, case_ref_of,
+                                 is_transport_controlled_header)
+from harness.security import is_identity_credential_header
+
+if TYPE_CHECKING:
+    from harness.run_context import RunContext
+
+log = logging.getLogger("harness.wire_raw")
+
+MODE_RAW_H1 = "raw_h1"
+MODE_H2_SINGLE_PACKET = "h2_single_packet"
+MODE_NOT_SENT = "not_sent"          # refused, or the connection never carried a request
+MODE_NOT_H2 = "not_h2"              # the target did not negotiate HTTP/2; nothing was sent
+
+_HEAD_LIMIT = 65536
+_H2_MAX_BODY = 16384     # held bodies stay inside the initial flow-control window
+_BODY_LIMIT = 1 << 20
+# Request headers an HTTP/2 request may not carry (RFC 9113 8.2.2) or that the
+# h2 send writes itself.
+_H2_DROPPED = frozenset({"connection", "keep-alive", "proxy-connection", "transfer-encoding",
+                         "upgrade", "te", "host", "content-length", "accept-encoding"})
+
+
+@dataclass
+class WireResponse:
+    status: int
+    headers: list[tuple[str, str]] = field(default_factory=list)
+    body: bytes = b""
+
+    @property
+    def text(self) -> str:
+        return self.body.decode("utf-8", errors="replace")
+
+    def header_dict(self) -> dict:
+        joined: dict[str, str] = {}
+        for k, v in self.headers:
+            joined[k] = f"{joined[k]}, {v}" if k in joined else v
+        return joined
+
+
+@dataclass
+class WireResult:
+    """What a wire send did. `outcomes` holds one ExecutionOutcome per request
+    (each with its evidence artifact); `sent` the exact bytes written for a raw
+    HTTP/1.1 send; `dispatch` the timing of an HTTP/2 single-packet send."""
+    mode: str
+    outcomes: list[ExecutionOutcome] = field(default_factory=list)
+    responses: list[WireResponse | None] = field(default_factory=list)
+    sent: bytes = b""
+    error: str = ""
+    dispatch: dict = field(default_factory=dict)
+
+    @property
+    def framing_sent(self) -> bool:
+        """The caller's bytes really went out on a socket, as written."""
+        return self.mode == MODE_RAW_H1 and bool(self.sent)
+
+    @property
+    def executed(self) -> bool:
+        """At least one request reached the network."""
+        return self.mode in (MODE_RAW_H1, MODE_H2_SINGLE_PACKET)
+
+    @property
+    def response(self) -> WireResponse | None:
+        return self.responses[0] if self.responses else None
+
+
+@dataclass(frozen=True)
+class WireRequest:
+    method: str
+    url: str
+    headers: tuple[tuple[str, str], ...] = ()
+    body: bytes = b""
+
+
+# ---------------------------------------------------------------------------
+# Whether a wire send can be used at all
+# ---------------------------------------------------------------------------
+
+def real_network(ctx: "RunContext") -> bool:
+    """True when `ctx` is a RunContext whose HTTP clients reach the network
+    themselves. Another run object (its own executor), or a run whose client
+    factory or httpx send was replaced (a recorded, replayed or fake transport),
+    keeps every send on that path: a wire send would go around it."""
+    import httpx
+    from harness import run_context, run_context_destination
+    return (isinstance(ctx, run_context.RunContext)
+            and run_context._target_client is run_context_destination._target_client
+            and getattr(httpx.AsyncClient.request, "__module__", "") == "httpx._client")
+
+
+def h2_candidate(ctx: "RunContext", url: str) -> bool:
+    """Whether an HTTP/2 single-packet send is worth trying for `url`: HTTPS (the
+    target chooses h2 by ALPN, nothing is sent otherwise), or cleartext when the
+    run's transport.http2 is on (prior knowledge, as the run's clients do)."""
+    if not real_network(ctx):
+        return False
+    scheme = urlsplit(url).scheme.lower()
+    if scheme == "https":
+        return True
+    return scheme == "http" and ctx.transport_settings().http2 is True
+
+
+# ---------------------------------------------------------------------------
+# Policy: TargetTransport's checks before any socket opens
+# ---------------------------------------------------------------------------
+
+class _Refused(Exception):
+    def __init__(self, outcome: str, error: str, artifact_outcome: str = ""):
+        super().__init__(error)
+        self.outcome = outcome
+        self.error = error
+        self.artifact_outcome = artifact_outcome or outcome
+
+
+@dataclass
+class _Send:
+    """One request's bookkeeping across the policy steps."""
+    ctx: "RunContext"
+    request: WireRequest
+    capability: str
+    session_ref: str | None
+    case_ref: str
+    finding_ref: str
+    transport: TargetTransport
+    headers: list[tuple[str, str]] = field(default_factory=list)
+
+    def artifact(self, outcome: str, **kw):
+        return self.transport._artifact(self.request.url, outcome, self.session_ref,
+                                        case_ref=self.case_ref, finding_ref=self.finding_ref, **kw)
+
+    def refused(self, refusal: _Refused) -> ExecutionOutcome:
+        return ExecutionOutcome(outcome=refusal.outcome, final_url=self.request.url,
+                                error=refusal.error,
+                                artifact=self.artifact(refusal.artifact_outcome))
+
+
+def _planned(send: _Send) -> None:
+    if not send.case_ref:
+        return
+    try:
+        from harness import evidence_ledger
+        method, url = send.request.method, send.request.url
+        evidence_ledger.emit(
+            evidence_ledger.EventType.PLANNED_ACTION, send.finding_ref, f"{method} {url}"[:500],
+            data={"request": f"{method} {url}", "capability": send.capability},
+            provenance=evidence_ledger.Provenance.capture(config=send.ctx.config),
+            case_ref=send.case_ref, run_id=send.ctx.run_id,
+            attribution=_case_attribution(send.ctx, send.case_ref))
+    except Exception:  # boundary: evidence-ledger bookkeeping; never changes the send
+        pass
+
+
+def _admit(send: _Send) -> None:
+    """Steps 1-3 for one request; raises _Refused. Fills send.headers with what
+    goes on the wire (the session's credentials attached on its own origin)."""
+    ctx, req = send.ctx, send.request
+    if ctx.cancel.cancelled:
+        raise _Refused("cancelled", "run cancelled")
+    session = ctx.sessions.get(send.session_ref)
+    if send.session_ref and session is None:
+        raise _Refused("unknown_session", f"unknown session reference: {send.session_ref}")
+    if not send.session_ref and any(is_identity_credential_header(k) for k, _ in req.headers):
+        raise _Refused("blocked", "credential-bearing request requires an explicit session reference",
+                       "credentials_require_session")
+    origin = ScopePolicy.origin_of(req.url)
+    if session and origin not in session.allowed_origins:
+        raise _Refused("blocked", "session is not authorized for the requested destination",
+                       "credential_destination_blocked")
+    if session and session.health in ("expired", "stale"):
+        raise _Refused("session_expired", _session_expired_message(session))
+    if any((k or "").lower() == "host" for k, _ in req.headers):
+        raise _Refused("blocked", "a wire send writes Host from the checked URL; none may be supplied")
+    if not ctx.scope.in_scope(req.url):
+        raise _Refused("out_of_scope", "destination is out of scope")
+    reason = ctx.target_policy.denial_reason(req.url)
+    if reason:
+        raise _Refused("blocked", reason)
+    body_text = req.body.decode("utf-8", errors="replace") if req.body else None
+    decision = ctx.gate.authorize(validator_name=send.capability, method=req.method.upper(),
+                                  url=req.url, body=body_text,
+                                  finding_id=send.finding_ref or None)
+    if not decision.allowed:
+        raise _Refused("blocked", decision.reason)
+    headers = list(req.headers)   # identity credentials without a session were refused above
+    if session is not None:
+        present = {k.lower() for k, _ in headers}
+        headers += [(k, v) for k, v in session.headers.items() if k.lower() not in present]
+    send.headers = headers
+
+
+async def _address(ctx: "RunContext", url: str) -> tuple[str, str, int]:
+    """(host, connect address, port) for `url`, through the run's AddressPins."""
+    parts = urlsplit(url)
+    host = parts.hostname or ""
+    port = parts.port or (443 if parts.scheme.lower() == "https" else 80)
+    pins = ctx.address_pins
+    address = await pins.address_for(host) if pins is not None else host
+    return host, address, port
+
+
+async def _reserve(ctx: "RunContext", sends: list[_Send]) -> None:
+    """Step 5: pace each request on its origin, then reserve the budget for all."""
+    for send in sends:
+        if getattr(ctx.budget, "remaining", None) != 0 and not global_throttle.pacing_exempt(ctx):
+            await global_throttle.acquire_origin(ScopePolicy.origin_of(send.request.url),
+                                                 capability=send.capability)
+    if ctx.cancel.cancelled:
+        raise _Refused("cancelled", "run cancelled")
+    n = len(sends)
+    label = sends[0].capability
+    ok = (ctx.budget.reserve(n, label=label) if hasattr(ctx.budget, "by_label")
+          else ctx.budget.reserve(n))
+    if not ok:
+        raise _Refused("budget_exhausted", f"request budget cannot cover {n} request(s)")
+
+
+def _record(send: _Send, outcome: ExecutionOutcome) -> ExecutionOutcome:
+    """Step 6 for an executed request: the run's change log and handoff."""
+    for counter in getattr(send.ctx, "send_counters", ()):
+        counter[0] += 1
+    request = TypedRequest(method=send.request.method.upper(), url=send.request.url,
+                           headers=dict(send.headers),
+                           body=send.request.body.decode("utf-8", errors="replace") or None)
+    send.transport.observe(request, outcome, capability=send.capability, case_ref=send.case_ref)
+    return outcome
+
+
+def _ok(send: _Send, response: WireResponse, elapsed_ms: float) -> ExecutionOutcome:
+    hdrs = response.header_dict()
+    text = response.text
+    return _record(send, ExecutionOutcome(
+        outcome="ok", status=response.status, body=text, headers=hdrs,
+        final_url=send.request.url,
+        artifact=send.artifact("ok", status=response.status, method=send.request.method.upper(),
+                               req_headers=dict(send.headers),
+                               req_body=send.request.body.decode("utf-8", errors="replace") or None,
+                               resp_headers=hdrs, resp_body=text, capability=send.capability,
+                               elapsed_ms=elapsed_ms, size_bytes=len(response.body))))
+
+
+def _error(send: _Send, e: BaseException) -> ExecutionOutcome:
+    return _record(send, ExecutionOutcome(
+        outcome="error", final_url=send.request.url, error=str(e) or type(e).__name__,
+        artifact=send.artifact(f"error:{type(e).__name__}")))
+
+
+def _sends(ctx, requests, *, capability, session_ref, case_ref) -> list[_Send]:
+    mutation_key = case_ref
+    case = case_ref_of(ctx) or case_ref
+    transport = ctx.target_transport()
+    return [_Send(ctx, r, capability, session_ref, case, mutation_key or case, transport)
+            for r in requests]
+
+
+def _refuse_all(sends: list[_Send], refusal: _Refused) -> WireResult:
+    return WireResult(MODE_NOT_SENT, outcomes=[s.refused(refusal) for s in sends],
+                      responses=[None] * len(sends), error=refusal.error)
+
+
+# ---------------------------------------------------------------------------
+# The socket
+# ---------------------------------------------------------------------------
+
+async def _open(address: str, port: int, *, ssl_context, server_hostname, timeout: float):
+    """Open the TCP (and TLS) connection to an already-checked address."""
+    reader, writer = await asyncio.wait_for(
+        asyncio.open_connection(address, port, ssl=ssl_context,
+                                server_hostname=server_hostname if ssl_context else None),
+        timeout=timeout)
+    sock = writer.get_extra_info("socket")
+    if sock is not None:
+        try:
+            sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        except OSError:
+            pass
+    return reader, writer
+
+
+def _tls_context(ctx: "RunContext", url: str, alpn: list[str]) -> ssl.SSLContext | None:
+    if urlsplit(url).scheme.lower() != "https":
+        return None
+    context = ctx.tls_policy.profile_for(url).context
+    context.set_alpn_protocols(alpn)   # set per connect, as httpcore does
+    return context
+
+
+async def _close(writer) -> None:
+    try:
+        writer.close()
+        await asyncio.wait_for(writer.wait_closed(), timeout=2)
+    except Exception:  # boundary: closing a socket we are done with
+        pass
+
+
+# ---------------------------------------------------------------------------
+# Byte-exact HTTP/1.1
+# ---------------------------------------------------------------------------
+
+def build_h1(method: str, url: str, headers, body: bytes) -> bytes:
+    """The exact HTTP/1.1 request bytes: request line and Host from `url`, then
+    `headers` in order and spelling as given, a blank line, then `body`. No
+    header is added, dropped, merged or re-framed."""
+    parts = urlsplit(url)
+    target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+    lines = [f"{method} {target} HTTP/1.1", f"Host: {parts.netloc}"]
+    lines += [f"{k}: {v}" for k, v in headers]
+    return ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1") + (body or b"")
+
+
+def _decoded(body: bytes, headers) -> bytes:
+    """`body` with its Content-Encoding undone (as the run's clients do); raises
+    ValueError when it does not decode, so the send is an error, never a
+    readable answer."""
+    import zlib
+    codings = [c.strip().lower() for k, v in headers if k.lower() == "content-encoding"
+               for c in v.split(",") if c.strip()]
+    try:
+        for coding in reversed(codings):
+            if coding in ("gzip", "x-gzip"):
+                body = zlib.decompress(body, zlib.MAX_WBITS | 16)
+            elif coding == "deflate":
+                try:
+                    body = zlib.decompress(body)
+                except zlib.error:
+                    body = zlib.decompress(body, -zlib.MAX_WBITS)
+            elif coding == "br":
+                import brotli   # httpx's optional decoder
+                body = brotli.decompress(body)
+            elif coding != "identity":
+                raise ValueError(f"unsupported content-encoding {coding!r}")
+    except ValueError:
+        raise
+    except Exception as e:  # boundary: zlib/brotli errors, a missing decoder
+        raise ValueError(f"response body could not be decoded ({type(e).__name__})") from e
+    return body
+
+
+async def _read_h1(reader: asyncio.StreamReader, method: str) -> WireResponse:
+    response = await _read_h1_raw(reader, method)
+    response.body = _decoded(response.body, response.headers)
+    return response
+
+
+async def _read_h1_raw(reader: asyncio.StreamReader, method: str) -> WireResponse:
+    while True:
+        head = await reader.readuntil(b"\r\n\r\n")
+        if len(head) > _HEAD_LIMIT:
+            raise ValueError("response head too large")
+        lines = head.decode("latin-1").split("\r\n")
+        status_parts = lines[0].split(" ", 2)
+        if len(status_parts) < 2 or not status_parts[0].startswith("HTTP/"):
+            raise ValueError(f"not an HTTP/1 response: {lines[0][:80]!r}")
+        status = int(status_parts[1])
+        headers = [(k.strip(), v.strip()) for k, _, v in
+                   (line.partition(":") for line in lines[1:] if line)]
+        if 100 <= status < 200 and status != 101:
+            continue
+        break
+    lower = {k.lower(): v for k, v in headers}
+    if method.upper() == "HEAD" or status in (204, 304):
+        return WireResponse(status, headers)
+    if "chunked" in lower.get("transfer-encoding", "").lower():
+        body = b""
+        while True:
+            size_line = await reader.readuntil(b"\r\n")
+            size = int(size_line.split(b";", 1)[0].strip() or b"0", 16)
+            if size == 0:
+                while (await reader.readuntil(b"\r\n")) != b"\r\n":
+                    pass
+                break
+            body += await reader.readexactly(size)
+            await reader.readexactly(2)
+            if len(body) > _BODY_LIMIT:
+                break
+        return WireResponse(status, headers, body)
+    if "content-length" in lower:
+        n = min(int(lower["content-length"]), _BODY_LIMIT)
+        return WireResponse(status, headers, await reader.readexactly(n))
+    return WireResponse(status, headers, await reader.read(_BODY_LIMIT))
+
+
+async def send_raw_h1(ctx: "RunContext", method: str, url: str, *,
+                      headers=(), body: bytes = b"", capability: str,
+                      session_ref: str | None = None, case_ref: str = "",
+                      timeout: float = 10.0) -> WireResult:
+    """Write one byte-exact HTTP/1.1 request on a fresh connection, read the first
+    response, and close. Counts one request against the budget. The connection is
+    never reused, so anything left over on it (a smuggled prefix) reaches only the
+    server, never a later send of this run."""
+    req = WireRequest(method, url, tuple(headers), body or b"")
+    [send] = _sends(ctx, [req], capability=capability, session_ref=session_ref,
+                    case_ref=case_ref)
+    _planned(send)
+    try:
+        _admit(send)
+        host, address, port = await _address(ctx, url)
+    except _Refused as r:
+        return _refuse_all([send], r)
+    except DestinationBlocked as e:
+        return _refuse_all([send], _Refused("blocked", str(e), "destination_blocked"))
+    except Exception as e:  # boundary: resolve failure, nothing sent
+        return _refuse_all([send], _Refused("error", f"resolve: {e}", f"error:resolve:{type(e).__name__}"))
+    raw = build_h1(method, url, send.headers, req.body)
+    writer = None
+    try:
+        try:
+            reader, writer = await _open(address, port, ssl_context=_tls_context(ctx, url, ["http/1.1"]),
+                                         server_hostname=host, timeout=timeout)
+            await _reserve(ctx, [send])
+        except _Refused as r:
+            return _refuse_all([send], r)
+        except Exception as e:  # boundary: connect failure, nothing sent
+            return _refuse_all([send], _Refused("error", f"connect: {e}", f"error:{type(e).__name__}"))
+        started = time.perf_counter()
+        try:
+            writer.write(raw)
+            await writer.drain()
+        except Exception as e:  # boundary: the write may have partly reached the server
+            return WireResult(MODE_RAW_H1, outcomes=[_error(send, e)], responses=[None],
+                              sent=raw, error=str(e))
+        try:
+            response = await asyncio.wait_for(_read_h1(reader, method), timeout=timeout)
+        except Exception as e:  # boundary: sent, no readable answer
+            name = "timeout" if isinstance(e, asyncio.TimeoutError) else type(e).__name__
+            return WireResult(MODE_RAW_H1, outcomes=[_error(send, e)], responses=[None],
+                              sent=raw, error=f"{name}: {e}")
+        elapsed = (time.perf_counter() - started) * 1000.0
+        return WireResult(MODE_RAW_H1, outcomes=[_ok(send, response, elapsed)],
+                          responses=[response], sent=raw)
+    finally:
+        if writer is not None:
+            await _close(writer)
+
+
+# ---------------------------------------------------------------------------
+# HTTP/2 single packet
+# ---------------------------------------------------------------------------
+
+def _h2_headers(req: WireRequest, headers) -> list[tuple[str, str]]:
+    parts = urlsplit(req.url)
+    path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+    out = [(":method", req.method.upper()), (":scheme", parts.scheme.lower()),
+           (":authority", parts.netloc), (":path", path)]
+    out += [(k.lower(), v) for k, v in headers
+            if k.lower() not in _H2_DROPPED and not is_transport_controlled_header(k)]
+    if req.body:
+        out.append(("content-length", str(len(req.body))))
+    return out
+
+
+async def _h2_settle(reader, writer, conn, timeout: float) -> bool:
+    """Read until the server's SETTINGS arrive; False if what came back is not h2."""
+    import h2.events
+    import h2.exceptions
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        data = await asyncio.wait_for(reader.read(65536), timeout=max(0.05, deadline - time.monotonic()))
+        if not data:
+            return False
+        try:
+            events = conn.receive_data(data)
+        except h2.exceptions.ProtocolError:
+            return False
+        writer.write(conn.data_to_send())
+        await writer.drain()
+        if any(isinstance(e, h2.events.RemoteSettingsChanged) for e in events):
+            return True
+    return False
+
+
+async def send_h2_single_packet(ctx: "RunContext", requests: list[WireRequest], *,
+                                capability: str, session_ref: str | None = None,
+                                case_ref: str = "", timeout: float = 15.0,
+                                hold_ms: float = 50.0) -> WireResult:
+    """Send `requests` on ONE HTTP/2 connection so that their final frames leave
+    in a single write: each request's HEADERS and all of its body but the last
+    byte go first, then after `hold_ms` one write carries every request's closing
+    DATA frame. Every request is admitted (scope, terms, gate) before the
+    connection opens and the budget is reserved for all of them once it is open.
+
+    If the target does not negotiate HTTP/2 the connection is closed with no
+    request sent and mode is MODE_NOT_H2 (the caller falls back to its burst)."""
+    import h2.config
+    import h2.connection
+    import h2.events
+    if not requests:
+        return WireResult(MODE_NOT_SENT)
+    origins = {ScopePolicy.origin_of(r.url) for r in requests}
+    sends = _sends(ctx, requests, capability=capability, session_ref=session_ref,
+                   case_ref=case_ref)
+    if len(origins) != 1:
+        return _refuse_all(sends, _Refused("blocked", "a single-packet send targets one origin"))
+    if any(len(r.body) > _H2_MAX_BODY for r in requests):
+        return WireResult(MODE_NOT_H2, error="a body larger than the initial h2 window")
+    for s in sends:
+        _planned(s)
+    try:
+        for s in sends:
+            _admit(s)
+        host, address, port = await _address(ctx, requests[0].url)
+    except _Refused as r:
+        return _refuse_all(sends, r)
+    except DestinationBlocked as e:
+        return _refuse_all(sends, _Refused("blocked", str(e), "destination_blocked"))
+    except Exception as e:  # boundary: resolve failure, nothing sent
+        return _refuse_all(sends, _Refused("error", f"resolve: {e}", f"error:resolve:{type(e).__name__}"))
+    url = requests[0].url
+    tls = _tls_context(ctx, url, ["h2"])
+    writer = None
+    try:
+        try:
+            reader, writer = await _open(address, port, ssl_context=tls, server_hostname=host,
+                                         timeout=timeout)
+        except Exception as e:  # boundary: connect failure, nothing sent
+            return _refuse_all(sends, _Refused("error", f"connect: {e}", f"error:{type(e).__name__}"))
+        if tls is not None and writer.get_extra_info("ssl_object").selected_alpn_protocol() != "h2":
+            return WireResult(MODE_NOT_H2, error="target did not negotiate h2 by ALPN")
+        conn = h2.connection.H2Connection(h2.config.H2Configuration(
+            client_side=True, header_encoding="utf-8"))
+        conn.initiate_connection()
+        try:
+            writer.write(conn.data_to_send())
+            await writer.drain()
+            if not await _h2_settle(reader, writer, conn, min(timeout, 5.0)):
+                return WireResult(MODE_NOT_H2, error="target did not answer the h2 preface")
+        except Exception as e:  # boundary: no h2 on this connection; no request was sent
+            return WireResult(MODE_NOT_H2, error=f"h2 preface: {type(e).__name__}")
+        if conn.remote_settings.max_concurrent_streams < len(sends):
+            return WireResult(MODE_NOT_H2, error=(
+                f"target allows {conn.remote_settings.max_concurrent_streams} concurrent "
+                f"streams, fewer than {len(sends)}"))
+        try:
+            await _reserve(ctx, sends)
+        except _Refused as r:
+            return _refuse_all(sends, r)
+
+        streams: dict[int, int] = {}
+        for i, s in enumerate(sends):
+            sid = conn.get_next_available_stream_id()
+            streams[sid] = i
+            conn.send_headers(sid, _h2_headers(s.request, s.headers), end_stream=False)
+            if len(s.request.body) > 1:
+                conn.send_data(sid, s.request.body[:-1])
+        started = time.perf_counter()
+        writer.write(conn.data_to_send())
+        await writer.drain()
+        await asyncio.sleep(hold_ms / 1000.0)
+        for sid, i in streams.items():
+            conn.send_data(sid, sends[i].request.body[-1:], end_stream=True)
+        final = conn.data_to_send()
+        released = time.perf_counter()
+        writer.write(final)          # every request's last frame: one write
+        await writer.drain()
+
+        status: dict[int, int] = {}
+        hdrs: dict[int, list] = {sid: [] for sid in streams}
+        bodies: dict[int, bytearray] = {sid: bytearray() for sid in streams}
+        done: dict[int, float] = {}
+        errors: dict[int, str] = {}
+        deadline = time.monotonic() + timeout
+        try:
+            while len(done) + len(errors) < len(streams) and time.monotonic() < deadline:
+                data = await asyncio.wait_for(reader.read(65536),
+                                              timeout=max(0.05, deadline - time.monotonic()))
+                if not data:
+                    break
+                for ev in conn.receive_data(data):
+                    sid = int(getattr(ev, "stream_id", None) or 0)
+                    if isinstance(ev, h2.events.ResponseReceived):
+                        for raw_k, raw_v in ev.headers or ():
+                            k = raw_k.decode() if isinstance(raw_k, bytes) else str(raw_k)
+                            v = raw_v.decode() if isinstance(raw_v, bytes) else str(raw_v)
+                            if k == ":status":
+                                status[sid] = int(v)
+                            elif sid in hdrs:
+                                hdrs[sid].append((k, v))
+                    elif isinstance(ev, h2.events.DataReceived):
+                        if sid in bodies:
+                            bodies[sid] += ev.data or b""
+                        conn.acknowledge_received_data(ev.flow_controlled_length or 0, sid)
+                    elif isinstance(ev, h2.events.StreamEnded):
+                        done[sid] = time.perf_counter()
+                    elif isinstance(ev, h2.events.StreamReset):
+                        errors[sid] = f"stream reset (code {ev.error_code})"
+                    elif isinstance(ev, h2.events.ConnectionTerminated):
+                        for other in streams:
+                            if other not in done:
+                                errors.setdefault(other, "connection terminated")
+                writer.write(conn.data_to_send())
+                await writer.drain()
+        except Exception as e:  # boundary: sent; unanswered streams are errors below
+            log.debug("h2 single-packet read stopped: %s", e)
+        outcomes: list[ExecutionOutcome] = []
+        responses: list[WireResponse | None] = []
+        for sid, i in streams.items():
+            s = sends[i]
+            response = None
+            if sid in done and sid in status:
+                try:
+                    response = WireResponse(status[sid], hdrs[sid],
+                                            _decoded(bytes(bodies[sid]), hdrs[sid]))
+                except ValueError as e:
+                    errors[sid] = str(e)
+            if response is not None:
+                outcomes.append(_ok(s, response, (done[sid] - started) * 1000.0))
+                responses.append(response)
+            else:
+                why = errors.get(sid, "no response")
+                outcomes.append(_error(s, (ValueError if sid in done else TimeoutError)(why)))
+                responses.append(None)
+
+        def rel(t):
+            return round((t - released) * 1000.0, 3)
+        dispatch = {"mode": MODE_H2_SINGLE_PACKET, "copies": len(sends), "sent": len(sends),
+                    "spread_ms": 0.0, "final_write_bytes": len(final),
+                    "hold_ms": hold_ms,
+                    "complete_ms": [rel(done[sid]) if sid in done else None for sid in streams]}
+        return WireResult(MODE_H2_SINGLE_PACKET, outcomes=outcomes, responses=responses,
+                          dispatch=dispatch)
+    finally:
+        if writer is not None:
+            await _close(writer)
