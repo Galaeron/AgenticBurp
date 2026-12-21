@@ -196,6 +196,18 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     "oracle.enabled": (StrictBool, False),
     "oracle.safe_passive_default": (StrictBool, True),
     "oracle.n_required": (StrictInt, 3),
+    # Engagement terms (engagement_terms.py): every default constrains nothing. Dates
+    # take a YAML date or an ISO string, so their values are checked there
+    # (config_schema.validate_config reports the problems), not typed here.
+    "engagement_terms.start": (Any, None),
+    "engagement_terms.end": (Any, None),
+    "engagement_terms.daily_hours": (Optional[StrictStr], None),
+    "engagement_terms.timezone": (StrictStr, "UTC"),
+    "engagement_terms.excluded_hosts": (list[StrictStr], []),
+    "engagement_terms.forbidden_tool_categories": (list[StrictStr], []),
+    "engagement_terms.max_phase": (Optional[StrictStr], None),
+    "engagement_terms.target": (Optional[StrictStr], None),
+    "engagement_terms.operator": (Optional[StrictStr], None),
 }
 
 # Sections whose keys are the operator's names: section path -> value type.

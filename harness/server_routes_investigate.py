@@ -20,7 +20,7 @@ from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel as _BaseModel, Field, StrictBool
 
 import harness.run_manifest as _run_manifest
-from harness import security, store
+from harness import security, store, tool_runner
 from harness.models import HttpExchange
 from harness.ollama_client import OllamaCloudModelRefusedError
 from harness.server_admission import _ACTIVE_TRAFFIC
@@ -309,6 +309,9 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
                 log.warning('job manifest persistence failed (%s)', type(exc).__name__)
 
         async def _run():
+            # Every tool this job starts carries its run id (tool_runner run tag),
+            # so the cancel route can stop its process trees.
+            tool_runner.bind_run_tag(run_context.run_id)
             try:
                 # Finding persistence and diagnostics name run_context explicitly
                 # No task-local run binding to establish here.
@@ -493,6 +496,9 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
             context = job.get("run_context")
             if context is not None:
                 context.cancel.cancel()
+                # Stop the job's tool process trees (and, on Linux, any process
+                # still carrying its run tag) without waiting on them here.
+                await asyncio.to_thread(tool_runner.kill_run, context.run_id)
             task.cancel()
             if job["status"] == "running":
                 job["status"] = "cancelling"

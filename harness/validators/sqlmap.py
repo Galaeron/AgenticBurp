@@ -541,6 +541,8 @@ class SqlmapValidator(Validator):
                         enforce_egress=True,
                         receipt=_tool_receipt,
                         cancel=_cancel,
+                        category="sql_injection", phase="exploitation",
+                        target_url=exchange.url,
                     )
                     proc = subprocess.CompletedProcess(
                         _tool_receipt.get("argv", run_cmd), rc, out, err)
@@ -556,6 +558,8 @@ class SqlmapValidator(Validator):
                         timeout=self.timeout_seconds,
                         env=os.environ.copy(),
                         cancel=_cancel,
+                        category="sql_injection", phase="exploitation",
+                        target_url=exchange.url,
                     )
             except FileNotFoundError:
                 # sqlmap is an optional, heavier dependency -- don't let its

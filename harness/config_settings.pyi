@@ -190,6 +190,18 @@ class EngagementSettings(BaseModel):
     coverage_case_budget: int
 
 
+class EngagementTermsSettings(BaseModel):
+    start: Any
+    end: Any
+    daily_hours: str | None
+    timezone: str
+    excluded_hosts: list[str]
+    forbidden_tool_categories: list[str]
+    max_phase: str | None
+    target: str | None
+    operator: str | None
+
+
 class GithubAdvisoriesSettings(BaseModel):
     enabled: bool
     token: str | None
@@ -239,6 +251,7 @@ class HarnessConfig(BaseModel):
     collaborator: CollaboratorSettings | None
     security: SecuritySettings
     leg_self_test: LegSelfTestSettings
+    engagement_terms: EngagementTermsSettings
 
 
 class IterativeAgentSettings(BaseModel):
@@ -615,6 +628,8 @@ def typed_section(name: Literal['security'], values: dict[str, Any] | None = Non
 @overload
 def typed_section(name: Literal['leg_self_test'], values: dict[str, Any] | None = None) -> LegSelfTestSettings: ...
 @overload
+def typed_section(name: Literal['engagement_terms'], values: dict[str, Any] | None = None) -> EngagementTermsSettings: ...
+@overload
 def typed_section(name: str, values: dict[str, Any] | None = None) -> Any: ...
 @overload
 def section_from(name: Literal['operating_profile'], value: Any) -> str: ...
@@ -696,6 +711,8 @@ def section_from(name: Literal['collaborator'], value: Any) -> CollaboratorSetti
 def section_from(name: Literal['security'], value: Any) -> SecuritySettings: ...
 @overload
 def section_from(name: Literal['leg_self_test'], value: Any) -> LegSelfTestSettings: ...
+@overload
+def section_from(name: Literal['engagement_terms'], value: Any) -> EngagementTermsSettings: ...
 @overload
 def section_from(name: str, value: Any) -> Any: ...
 @overload
@@ -779,6 +796,8 @@ def section_of(config: Any, name: Literal['security']) -> SecuritySettings: ...
 @overload
 def section_of(config: Any, name: Literal['leg_self_test']) -> LegSelfTestSettings: ...
 @overload
+def section_of(config: Any, name: Literal['engagement_terms']) -> EngagementTermsSettings: ...
+@overload
 def section_of(config: Any, name: str) -> Any: ...
 @overload
 def section_types_only(name: Literal['operating_profile'], value: Any) -> str: ...
@@ -860,6 +879,8 @@ def section_types_only(name: Literal['collaborator'], value: Any) -> Collaborato
 def section_types_only(name: Literal['security'], value: Any) -> SecuritySettings: ...
 @overload
 def section_types_only(name: Literal['leg_self_test'], value: Any) -> LegSelfTestSettings: ...
+@overload
+def section_types_only(name: Literal['engagement_terms'], value: Any) -> EngagementTermsSettings: ...
 @overload
 def section_types_only(name: str, value: Any) -> Any: ...
 @overload

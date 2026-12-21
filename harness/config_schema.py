@@ -201,6 +201,8 @@ def validate_config(cfg: dict, *, strict: bool = False) -> ConfigValidationResul
         )
     # A malformed protected-route entry is ignored, so it declares nothing
     # protected (fail closed). A warning, not an error: the rest of the list stands.
+    from harness import engagement_terms
+    errors.extend(engagement_terms.config_problems(cfg))
     from harness import ownership_declarations
     warnings.extend(ownership_declarations.config_problems(cfg))
     from harness import protected_routes
