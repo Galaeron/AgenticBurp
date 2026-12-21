@@ -90,12 +90,8 @@ class DetectMixin(DetectStepsMixin):
                 max_requests=int(_ceiling))
         try:
             if owns_run:
-                # I05 (owner decision 2026-10-19): a standalone analysis publishes its
-                # run, so sends without explicit run wiring (GatedAsyncClient
-                # validators, get_default_gate() callers) spend this run's ceiling
-                # under its scope and TLS policy. The model plane (shared Ollama
-                # breaker, fail-open stats) stays shared. aclose() below undoes it.
-                run_context.publish()
+                # The model plane (shared Ollama breaker, fail-open stats) stays
+                # shared: a standalone analysis does not enter its run.
                 self._seed_identities_from_store(run_context, exchange)
                 await self._bind_captured_session(run_context, exchange)
             if getattr(run_context, "self_ownership", None) is not None:

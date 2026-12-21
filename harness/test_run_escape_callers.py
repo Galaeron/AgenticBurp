@@ -35,7 +35,7 @@ from urllib.parse import unquote_plus
 from harness import cache, evidence_ledger, global_throttle, safety_gate, store
 from harness.models import HttpExchange
 from harness.orchestrator import Orchestrator
-from harness.run_context import RunContext, current_run_context, transport_for
+from harness.run_context import RunContext, transport_for
 from harness.validators.base import ValidationResult
 from harness.test_engagement_transport_callers import (
     _ROLES, _Model, _Target, _canned, _config, _install_model)

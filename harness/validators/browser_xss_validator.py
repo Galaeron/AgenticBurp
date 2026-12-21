@@ -288,7 +288,6 @@ class BrowserXssValidator(Validator):
         # entirely otherwise, so a standalone/no-context caller (and every
         # fake driver in the test suite, which doesn't accept these kwargs)
         # sees byte-identical behavior to before this wiring existed.
-        # I03: fall back to the enclosing run when this instance was not bound.
         rc = self.run_context
         # Item 17: the stored route map is read off the event loop, here.
         routes = await route_candidates.resolve_routes(exchange, rc)

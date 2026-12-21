@@ -134,27 +134,6 @@ def bind_run(test, validator, allowed_hosts: Iterable[str] | None = None, *,
     return run
 
 
-def publish_run(test, allowed_hosts: Iterable[str] = ("127.0.0.1",), *, handler=None,
-                **kwargs) -> RunContext:
-    """A run made the enclosing one (current_run_context, and its gate the ambient
-    gate) for `test`'s lifetime, for code that builds its own unbound legs (a
-    registry, an orchestrator); unpublished and closed when `test` ends."""
-    run = run_for(test, allowed_hosts, handler=handler, **kwargs)
-    run.publish()
-    test.addCleanup(_unpublish, run)   # runs before _close (cleanups are LIFO)
-    return run
-
-
-def _unpublish(run: RunContext) -> None:
-    """Undo publish() in THIS (the test's) context: aclose() under asyncio.run
-    would restore the ambient run and gate only in the event loop's copy."""
-    from harness import run_context
-    run._gate_published = False
-    if run._run_pushed:
-        run_context._ambient_run.set(run._run_restore)
-        run._run_pushed, run._run_restore = False, None
-
-
 def register_identities(run: RunContext, url: str) -> None:
     """Register the configured identities for `url`'s host (identity_headers) as
     sessions of `run`, plus an anonymous one, as the engagement does before a
@@ -174,12 +153,11 @@ def register_identities(run: RunContext, url: str) -> None:
 
 
 def enclosed_case(allowed_hosts: Iterable[str] = ("127.0.0.1", "localhost"), **kwargs):
-    """A TestCase mixin: every test runs with a fresh run enclosing it, as an
-    engagement encloses its legs (current_run_context), so an unbound leg the test
-    builds sends through that run. Only the run is made current, not published:
-    the test states its policy with use_policy(self, ...), which sets this run's
-    gate (and makes it get_default_gate()'s answer). `allowed_hosts`/kwargs as
-    make_run(); a class sets `enclosed_hosts = None` to run with no run at all.
+    """A TestCase mixin: every test gets a fresh run (`enclosed_run`), as an
+    engagement owns the run its legs send through; `leg(validator)` binds it. The
+    test states its policy with use_policy(self, ...), which sets this run's gate.
+    `allowed_hosts`/kwargs as make_run(); a class sets `enclosed_hosts = None` to
+    run with no run at all.
 
         _RunCase = enclosed_case(["t.test"])
         class SsrfTests(_RunCase, unittest.TestCase): ...
@@ -197,23 +175,12 @@ def enclosed_case(allowed_hosts: Iterable[str] = ("127.0.0.1", "localhost"), **k
             return validator
 
         def run(self, result=None):
-            from harness import run_context
             if self.enclosed_hosts is None:
                 return super().run(result)
             run = self.enclosed_run = make_run(self.enclosed_hosts, **kwargs)
-            previous = run_context._ambient_run.get()
-            run_context._ambient_run.set(run)
-            # IsolatedAsyncioTestCase runs setUp, the test and tearDown in a
-            # context it copied at construction: make the run current there too.
-            async_ctx = getattr(self, "_asyncioTestContext", None)
-            async_token = async_ctx.run(run_context._ambient_run.set, run) \
-                if async_ctx is not None else None
             try:
                 return super().run(result)
             finally:
-                if async_token is not None:
-                    async_ctx.run(run_context._ambient_run.reset, async_token)
-                run_context._ambient_run.set(previous)
                 self.enclosed_run = None
                 _close(run)
 

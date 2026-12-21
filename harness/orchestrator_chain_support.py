@@ -8,9 +8,6 @@ import contextlib
 import re as _re
 from urllib.parse import urlsplit
 
-# FR-6: need the module too (the driver scope reads its ambient run) -- aliased because
-# investigate_engagement and several methods have a `run_context` parameter that would shadow it.
-from harness import run_context as _run_context_mod
 from harness import access_control_gate, identity_compare
 from harness.execution_registry import ExecutionRegistry
 from harness.models import HttpExchange

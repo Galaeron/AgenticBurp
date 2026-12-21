@@ -16,7 +16,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-# FR-6: need the module too (the driver scope reads its ambient run) -- aliased because
+# FR-6: need the module too -- aliased because
 # investigate_engagement and several methods have a `run_context` parameter that would shadow it.
 from harness import run_context as _run_context_mod
 from harness import global_throttle, identity_headers, run_queue, scope_discovery, store
