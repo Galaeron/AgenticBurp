@@ -262,7 +262,7 @@ class VerbTamperValidator(Validator):
         if orig_status not in (401, 403, 405):
             return self._skip(f"original status {orig_status} is not a denial (401/403/405)")
 
-        # Sends that got no response (RV-P P6): an alternate or override that was
+        # Sends that got no response: an alternate or override that was
         # never answered is not part of a negative. A refusal that ends the run
         # (budget, cancellation) stops the remaining sends.
         refused: list[str] = []

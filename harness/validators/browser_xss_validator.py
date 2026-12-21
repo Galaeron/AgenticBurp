@@ -7,7 +7,7 @@ the one that actually checks, by loading candidate URLs in a real headless
 browser and watching for the injected script to run. The payload alerts and
 logs a*b for two random operands; only a console message, or an alert/confirm/
 prompt dialog, exactly equal to the product confirms (RV-L L7; the dialog is
-RV-O O8, an owner decision of 2026-10-21, so a sink that lets only alert() run
+An owner decision of 2026-10-21, so a sink that lets only alert() run
 is not missed). The product appears nowhere in the payload, so a page that
 echoes or logs the payload text, shows it in a dialog, or quotes it in an error
 cannot produce it -- only evaluating the script can. Any other dialog, or a page
@@ -59,7 +59,7 @@ def _payloads(a: int, b: int) -> list[str]:
     runs, shows the product a*b in an alert and then logs it to the console."""
     # Every payload leads with a dialog: a dialog is the completion oracle used
     # by common XSS benchmark labs, and a sink that lets only alert() run (a
-    # filter that strips the console call) still shows the product (RV-O O8).
+    # filter that strips the console call) still shows the product.
     js = f"alert({a}*{b});console.log({a}*{b})"
     return [
         f"<script>{js}</script>",
@@ -86,8 +86,7 @@ def _dialog_messages(obs) -> list[str]:
 
 def _unmatched_signal(obs) -> tuple[str, str]:
     """(note, detail) for a page that raised a dialog or a page error without
-    the computed product -- a candidate to check by hand, never a negative
-    (RV-O O8) -- or ("", "") when it raised neither."""
+    the computed product -- a candidate to check by hand, never a negative -- or ("", "") when it raised neither."""
     if getattr(obs, "dialogs", None):
         return ("a dialog fired, but not with the computed value; check manually",
                 f"dialog {str(obs.dialogs[0])[:120]!r}")
@@ -321,7 +320,7 @@ class BrowserXssValidator(Validator):
             if obs.load_error:
                 errors.append(f"{url[:120]}: {obs.load_error}")
                 continue
-            # RV-L L7 / RV-O O8: an exact console message, or dialog message,
+            # An exact console message, or dialog message,
             # equal to the computed product. A page that shows the payload's own
             # text carries a*b, never the product, so it cannot match.
             how = ("console" if any(str(m).strip() == expected for m in obs.console) else

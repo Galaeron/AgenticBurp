@@ -1,4 +1,4 @@
-"""Code review 02, batch RV-I: recon follows links the captured response already showed.
+"""Recon follows links the captured response already showed.
 
 Drives the production caller the way the reviewer's boundary_checks.py did, with
 the reviewer's control as the negative control. Nothing leaves the machine:

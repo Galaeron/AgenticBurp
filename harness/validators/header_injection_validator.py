@@ -41,7 +41,7 @@ class HeaderInjectionTestResult:
     evidence: str
     vulnerable: bool = False
     checked: bool = True
-    # RV-O O1: why the probe got no response, as "blocked" (refused by scope,
+    # Why the probe got no response, as "blocked" (refused by scope,
     # gate or budget) or "error" (transport failure); empty when it was answered.
     unsent: str = ""
 
@@ -143,7 +143,7 @@ class HeaderInjectionValidator(Validator):
 
             vulnerable_tests = [t for t in tests if t.vulnerable]
             vulnerable = bool(vulnerable_tests)
-            # A probe that never reached the target is not a negative (RV-L rule).
+            # A probe that never reached the target is not a negative.
             unsent = [t for t in tests if t.unsent]
             if unsent and not vulnerable:
                 answered = len(tests) - len(unsent)

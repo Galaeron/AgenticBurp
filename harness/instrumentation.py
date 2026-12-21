@@ -215,7 +215,7 @@ def numeric_delta(before, after):
 
 
 def run_costs(instrumentation: dict | None, wall_seconds) -> dict:
-    """The job result's top-level `costs` block (AR-10 P3, spec 3.4/4.4), read from
+    """The job result's top-level `costs` block (spec 3.4/4.4), read from
     this run's model-client counters in its `instrumentation` block. model_calls is
     every call started (failed ones included; a transient retry is not a new call,
     it is counted in retries). A counter the client did not report is None, never 0."""

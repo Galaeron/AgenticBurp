@@ -1,4 +1,4 @@
-"""Code review 02, batch RV-F, finding R11: a leg that was blocked, skipped or
+"""Finding R11: a leg that was blocked, skipped or
 gave no verdict is untested coverage; only an executed negative satisfies it.
 
 Drives the production coverage driver (``build_coverage_driven``, and

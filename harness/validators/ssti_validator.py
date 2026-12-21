@@ -135,7 +135,7 @@ class SstiValidator(Validator):
                     f"{reads} readback(s) and the restore need {need}")
         finding_id = getattr(finding, "finding_id", "") or ""
         if finding_id:
-            # RV-L L6: the gate's public read-only view; anything it cannot
+            # The gate's public read-only view; anything it cannot
             # answer refuses the plant (fail closed).
             try:
                 left, used, ceiling = run.gate.mutating_headroom(finding_id, self.name)
@@ -190,7 +190,7 @@ class SstiValidator(Validator):
         residual: list[str] = []
         last_plant = ""
         answered = 0
-        # RV-L L3: sends that got no response. A check that never reached the
+        # Sends that got no response. A check that never reached the
         # target is not a negative.
         failed: list[str] = []
         sends = 0

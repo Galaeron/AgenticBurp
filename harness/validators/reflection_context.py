@@ -3,7 +3,7 @@
 Ported from the Burp extension's XssPayloadLogic.classify: the Burp arm sends each payload with a fresh canary and posts
 what came back; this module decides the verdict.
 
-Proof is bound to the injected payload (code review 02 R28): a confirmation
+Proof is bound to the injected payload: a confirmation
 needs the whole rendered payload, unique canary included, to appear raw in the
 body at a position where the HTML/JS parser would execute it. A page that merely
 contains a ``<script>`` tag of its own, or echoes the payload inside a textarea,
@@ -150,7 +150,7 @@ def classify(template: str, canary: str, body: Optional[str]) -> str:
 def executes_at(context: str, body: str, at: int, length: int) -> bool:
     """True if a payload of the given context, `length` characters long and reflected
     raw at offset `at`, executes there. Nothing inside <template> content executes:
-    the parser puts it in an inert fragment (batch RV-Q item Q5)."""
+    the parser puts it in an inert fragment."""
     if context == HTML_TAG_BREAKOUT:
         # The payload is "><script>...: scanning through its own "> must leave the
         # parser in HTML text, so its <script> opens a script.
@@ -317,7 +317,7 @@ class _HtmlState:
 
 def runs_as_script(attributes: dict[str, str]) -> bool:
     """True if a <script> start tag with these attribute values (as written, by
-    lower-case name) holds script the browser runs (batch RV-Q item Q5), as the HTML
+    lower-case name) holds script the browser runs, as the HTML
     spec's "prepare the script element" decides: an empty or absent type, with no
     language or an empty one, is JavaScript; otherwise the type, else "text/" plus the
     language, with references decoded and ASCII whitespace trimmed, must be a

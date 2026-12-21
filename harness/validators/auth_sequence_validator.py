@@ -847,7 +847,7 @@ class AuthSequenceValidator(Validator):
             # with the partial, step-1-only session.
             candidates = ([f"/my-account?id={username}"] if username else []) + list(_PROTECTED_CANDIDATES)
             seen = set()
-            unproven = ""  # RV-L L8: a reachable page whose anonymous control did not deny
+            unproven = ""  # A reachable page whose anonymous control did not deny
             for path in candidates:
                 if path in seen:
                     continue

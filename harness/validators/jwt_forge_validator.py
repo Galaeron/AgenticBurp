@@ -400,7 +400,7 @@ class JwtForgeValidator(Validator):
 
     async def _probe(self, url: str, headers: dict) -> tuple[int | None, str]:
         """(status, body), or (None, why) when the probe got no response: the
-        refusal outcome or the transport exception class (RV-P P9)."""
+        refusal outcome or the transport exception class."""
         try:
             # Only through the run (Validator's no-run guard).
             from harness.run_context import ScopePolicy, TypedRequest
@@ -552,7 +552,7 @@ class JwtForgeValidator(Validator):
                 "does not gate on the token at all (an access-control leg covers that, not a "
                 "signature-verification bug)"))
 
-        # Probes that got no response (RV-P P9): a forgery that never answered
+        # Probes that got no response: a forgery that never answered
         # was not rejected, and a JWKS fetch that never answered leaves the
         # algorithm-confusion forgery unbuilt.
         misses: list[str] = []

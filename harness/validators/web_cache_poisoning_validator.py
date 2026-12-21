@@ -144,7 +144,7 @@ class WebCachePoisoningValidator(Validator):
                 summary=scope_lock.out_of_scope_reason(exchange.url, self.allowed_hosts))
         tests: list[CacheTestResult] = []
         # Every send, as ("ok" | "blocked" | "error", description): a probe that
-        # never reached the target is not a negative (RV-L rule).
+        # never reached the target is not a negative.
         attempts: list[tuple[str, str]] = []
 
         try:

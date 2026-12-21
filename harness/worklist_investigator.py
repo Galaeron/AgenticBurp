@@ -380,7 +380,7 @@ def _findings_from_outcome(outcome: dict) -> list[dict]:
     return out
 
 
-# AR-10 P1: the AR-09 per-probe counts a run sums. Counts and attempt IDs only;
+# The AR-09 per-probe counts a run sums. Counts and attempt IDs only;
 # prompt, payload and response text never leave the iterative result.
 DIAGNOSTIC_COUNTS = ("parse_errors", "refusals", "rejected_proposals",
                      "unavailable_selections", "duplicate_proposals", "blocked_attempts",
@@ -409,7 +409,7 @@ def _probe_diagnostics(outcome: dict) -> dict | None:
     ids = list(ids) if isinstance(ids, (list, tuple)) else []
     out["evidence_attempts"] = len(ids)
     out["evidence_attempt_ids"] = _bounded_ids(ids, _MAX_PROBE_ATTEMPT_IDS)
-    # AR-10 P3: the probe's model turns, one transcript entry each (parse errors,
+    # The probe's model turns, one transcript entry each (parse errors,
     # duplicates, rejections and the stop decision included), the denominator of
     # duplicate share and parse-error rate. None when no transcript was kept.
     transcript = (outcome.get("iterative_result") or {}).get("transcript")
@@ -418,7 +418,7 @@ def _probe_diagnostics(outcome: dict) -> dict | None:
 
 
 def iterative_diagnostics(outcomes: list[dict]) -> dict:
-    """AR-10 P1: sum the per-probe diagnostics over a run, in total and per stop
+    """Sum the per-probe diagnostics over a run, in total and per stop
     reason. `probes` counts agent probes whose outcome recorded diagnostics (resumed
     ones included); `probes_without_diagnostics` counts agent probes that ran but
     recorded none (an errored probe, or a result without the AR-09 block), so a
@@ -573,7 +573,7 @@ async def investigate_worklist(
     what makes a "max coverage" claim checkable instead of asserted: a run
     with a nonempty `skipped_by_reason[budget_exhausted]` reached its node
     budget with eligible work still on the table. It also gets
-    `iterative_diagnostics` (AR-10 P1): the agent probes' AR-09 counts summed per
+    `iterative_diagnostics`: the agent probes' AR-09 counts summed per
     run and per stop reason; see `iterative_diagnostics()`.
 
     `max_precondition_legs` bounds the nodes whose shape-driven legs one sweep
@@ -926,7 +926,7 @@ async def investigate_worklist(
             # E4: captures identical to an earlier one (same route, identity,
             # request and response) that were not investigated a second time.
             "duplicates_skipped": duplicates,
-            # AR-10 P1: the run's summed AR-09 probe diagnostics.
+            # The run's summed AR-09 probe diagnostics.
             "iterative_diagnostics": iterative_diagnostics(outcomes),
         })
     return outcomes

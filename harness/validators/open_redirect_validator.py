@@ -271,7 +271,7 @@ class OpenRedirectValidator(Validator):
         headers = replay_headers(exchange)
         candidate = ""  # sentinel reached Location, but no off-origin redirect
         # Sends that got no response: a check that never reached the target is
-        # not a negative (RV-L L2). The gate's refusal stops the remaining sends.
+        # not a negative. The gate's refusal stops the remaining sends.
         refused, errors, sends = "", [], 0
         bypass_tried = 0   # allowlist-bypass shapes sent (an observed allowed target)
         for loc, param in targets:

@@ -25,9 +25,9 @@ too. So the foreign read is replayed once more with every credential header
 removed (R_anon). The object counts as protected only when R_anon is a healthy,
 interpretable denial (`_denial`): 401/403, a redirect to a login page, or a login
 page. A 5xx, a transport failure or any other answer proves nothing about
-authorization (RV-D2 V1), and neither does an absent-id control that failed.
+authorization, and neither does an absent-id control that failed.
 
-On its own this validator never confirms (RV-D2 V2). One principal reading a
+On its own this validator never confirms. One principal reading a
 protected object at another id cannot show the object belongs to someone else:
 alice may own orders 1 and 2. Its best result is an "inconclusive" candidate that
 names the missing evidence -- a second identity's session, so cross_identity can

@@ -260,8 +260,8 @@ def _default_cases() -> list[LegCase]:
                 lambda b: _auth_post(b, "/auth/login-uniform", '{"username": "alice", "password": "alicepw"}')),
 
         # Stored XSS confirms only when the planted payload executes in a
-        # browser (RV-E R19, RV-E2 E2), so without Playwright the case cannot
-        # pass and is reported unavailable instead of run (RV-M M4).
+        # browser, so without Playwright the case cannot
+        # pass and is reported unavailable instead of run.
         LegCase("xss", "xss",
                 lambda: _leg("stored_xss"),
                 lambda b: _comment_post(b, "/stored/comments"), lambda b: _comment_post(b, "/stored/comments-safe"),
@@ -411,7 +411,7 @@ def run_self_test(*, cases: list[LegCase] | None = None, health_timeout: float =
     `report_out`, if given, receives one entry per case that was reached,
     `{marker: {"status": "live" | "failed" | "unavailable" | "error",
     "reason": str}}`, so a case left out says why: an unavailable tool
-    (e.g. "needs Playwright") is not an unexplained failure (RV-M M4)."""
+    (e.g. "needs Playwright") is not an unexplained failure."""
     cases = _default_cases() if cases is None else cases
     if not cases:
         return frozenset()

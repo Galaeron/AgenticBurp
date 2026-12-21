@@ -39,7 +39,7 @@ _URL_VALUE = re.compile(r"^https?://", re.IGNORECASE)
 
 # Transport failures after the request was written: the response was lost, but
 # the server may still have fetched the callback URL, so an out-of-band send
-# that fails this way still waits for its callback (RV-O O5). A send that never
+# that fails this way still waits for its callback. A send that never
 # connected (ConnectError, ConnectTimeout, a refusal) is not waited on.
 _DELIVERED = ("ReadTimeout", "ReadError", "RemoteProtocolError")
 
@@ -240,7 +240,7 @@ class SsrfValidator(Validator):
         #    merely validates URL syntax (rejects port 1, accepts port 80) answers
         #    the two probes differently without ever making a request.
         # Every send that got no response, as ("blocked" | "error", description):
-        # a check that never reached the target is not a negative (RV-L L1).
+        # a check that never reached the target is not a negative.
         unsent: list[tuple[str, str]] = []
         sends = 0
         inband = await self._inband_differential(exchange, cands, method, headers, unsent)

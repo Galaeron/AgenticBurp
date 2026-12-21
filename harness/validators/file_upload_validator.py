@@ -347,7 +347,7 @@ class FileUploadValidator(Validator):
     async def _after_upload(self, client, resp, url, headers, marker, filename,
                             source_failures: list[str] | None = None, *,
                             policy_ctx: dict | None = None):
-        # A send that got no response is not part of a negative (RV-P P9): a
+        # A send that got no response is not part of a negative: a
         # rejection may be the token the unread source page would have minted,
         # and a stored copy may sit behind a fetch-back that never answered.
         if resp.status_code >= 400 and source_failures:

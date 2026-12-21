@@ -1,4 +1,4 @@
-"""Code review 02, batch RV-P: validators whose broad ``except`` swallowed a
+"""Validators whose broad ``except`` swallowed a
 failed send. RV-L's record-only sweep could not reach these validators (their
 preconditions declined its exchanges), so each test here first builds an
 exchange that passes the validator's preconditions.

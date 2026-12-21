@@ -540,5 +540,5 @@ class ChainFinishMixin:
             "errors": disc._errors,
             "review_stats": disc._review_stats,
             "degraded": bool(disc._errors) or health["status"] == "incomplete",
-            **disc._instr.result_blocks(),  # instrumentation + top-level costs (AR-10 P3)
+            **disc._instr.result_blocks(),  # instrumentation + top-level costs
         }

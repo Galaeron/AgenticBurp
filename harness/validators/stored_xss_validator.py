@@ -16,7 +16,7 @@ data-flow confirmation (#5): the value provably crosses requests.
                 browser loading that page logs a console message, or raises an
                 alert/confirm/prompt dialog, EXACTLY equal to the value THIS
                 attempt's payload computes at run time (R19, E2; the dialog is
-                RV-O O8, an owner decision of 2026-10-21). The payload alerts
+                An owner decision of 2026-10-21). The payload alerts
                 and logs a product of two random operands, so the stored text
                 holds the operands but never the result: a page that logs the
                 stored source (a textarea's value) shows the operands, not the
@@ -73,7 +73,7 @@ def _challenge() -> tuple[int, int, str]:
 
 
 def _payloads(a: int, b: int) -> list[str]:
-    # Alert first: a sink that lets only alert() run still shows the product (RV-O O8).
+    # Alert first: a sink that lets only alert() run still shows the product.
     js = f"alert({a}*{b});console.log({a}*{b})"
     return [f"<svg/onload={js}>", f"<script>{js}</script>", f"<img src=x onerror={js}>"]
 
@@ -94,8 +94,7 @@ def _dialog_messages(obs) -> list[str]:
 
 def _unmatched_signal(obs) -> tuple[str, str]:
     """(note, detail) for a page that raised a dialog or a page error without
-    the computed product -- a candidate to check by hand, never a negative
-    (RV-O O8) -- or ("", "") when it raised neither."""
+    the computed product -- a candidate to check by hand, never a negative -- or ("", "") when it raised neither."""
     if getattr(obs, "dialogs", None):
         return ("a dialog fired, but not with the computed value; check manually",
                 f"dialog {str(obs.dialogs[0])[:120]!r}")
@@ -106,7 +105,7 @@ def _unmatched_signal(obs) -> tuple[str, str]:
 
 
 # The closing sentence of a confirm shown by a dialog alone, and the marker of a
-# candidate note that asks for a manual check (RV-O O8).
+# candidate note that asks for a manual check.
 _DIALOG_ONLY = "Execution was shown by a dialog only, not by the console."
 _CHECK_MANUALLY = "check manually"
 
@@ -253,7 +252,7 @@ class StoredXssValidator(Validator):
 
     def _incomplete(self, attempts: list, method: str, write_path: str,
                     via: str = "") -> ValidationResult:
-        """A plant or render that got no response is not a negative (RV-L rule)."""
+        """A plant or render that got no response is not a negative."""
         unsent = [(kind, why) for kind, why in attempts if kind != "ok"]
         answered = len(attempts) - len(unsent)
         refused = any(kind == "blocked" for kind, _ in unsent)
@@ -501,7 +500,7 @@ class StoredXssValidator(Validator):
                    if k.lower() not in ("content-length", "host")}
         render_urls = self._render_urls(exchange.url)
         # Every send, as ("ok" | "blocked" | "error", description): a plant that
-        # never landed, or a render never read back, is not a negative (RV-L rule).
+        # never landed, or a render never read back, is not a negative.
         attempts: list[tuple[str, str]] = []
 
         # Form (urlencoded) writes are commonly CSRF-token-bound: the captured

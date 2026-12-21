@@ -225,7 +225,7 @@ class PathTraversalValidator(Validator):
         headers = replay_headers(exchange)
         from .transport import bind_session
         session_ref, request_headers = bind_session(self.run_context, headers)
-        # Probes that got no response (RV-P P7). A payload the scope lock or the
+        # Probes that got no response. A payload the scope lock or the
         # session's origin check cannot send (e.g. a backslash path segment) is
         # refused on its own and the rest still run; a refusal that ends the
         # run (budget, cancellation, mutating replay) stops the leg, and so does

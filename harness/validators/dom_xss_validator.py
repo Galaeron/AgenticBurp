@@ -92,8 +92,7 @@ def _dialog_messages(obs) -> list[str]:
 
 def _unmatched_signal(obs) -> tuple[str, str]:
     """(note, detail) for a page that raised a dialog or a page error without
-    the computed product -- a candidate to check by hand, never a negative
-    (RV-O O8) -- or ("", "") when it raised neither."""
+    the computed product -- a candidate to check by hand, never a negative -- or ("", "") when it raised neither."""
     if getattr(obs, "dialogs", None):
         return ("a dialog fired, but not with the computed value; check manually",
                 f"dialog {str(obs.dialogs[0])[:120]!r}")
@@ -312,7 +311,7 @@ class DomXssValidator(Validator):
             if getattr(obs, "load_error", None):
                 errors.append(f"{url[:120]}: {obs.load_error}")
                 continue
-            # RV-L L7 / RV-O O8: an exact console message, or dialog message,
+            # An exact console message, or dialog message,
             # equal to the computed product. A page that logs or shows the
             # fragment text carries a*b, not the product, so it never confirms.
             how = ("console" if any(str(m).strip() == expected for m in obs.console) else

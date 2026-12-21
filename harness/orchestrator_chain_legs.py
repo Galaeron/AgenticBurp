@@ -405,9 +405,9 @@ class ChainLegsMixin:
             if _leg == MISSING_AUTH:
                 # Replay the captured read with every credential stripped. This is
                 # not an IDOR/BFLA comparison and needs no second user. An anonymous
-                # payload confirms only for a route declared protected (RV-G R15).
+                # payload confirms only for a route declared protected.
                 # A model label or a privileged-looking path is a hypothesis, not
-                # that declaration (RV-M M1); the operator's list of protected path
+                # that declaration; the operator's list of protected path
                 # patterns is (RV-S: authz.protected_paths in config, plus the
                 # engagement's protected_paths). A listed route must also return
                 # the authenticated baseline's payload to the anonymous replay; an

@@ -692,7 +692,7 @@ class SqlmapValidator(Validator):
                 )
             # Not a held control: sqlmap's "not injectable" is the absence of its
             # oracle signal, so control_outcome stays unset and the confirmation
-            # gate reports the finding UNVERIFIED, not refuted (EFF-1 inventory).
+            # gate reports the finding UNVERIFIED, not refuted.
             return ValidationResult(
                 self.name, "not_confirmed", finding.vulnerability_class,
                 confidence=0.2 if proc.returncode == 0 else 0.0,

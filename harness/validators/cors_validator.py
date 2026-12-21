@@ -42,14 +42,14 @@ _PROBE_ORIGIN = "https://evil-attacker.com"
 # once that is true, so they never confirm on their own.
 # `Access-Control-Allow-Origin: *` is not a credentialed grant whatever
 # Allow-Credentials says: the Fetch standard's CORS check (section 3.3.5) fails
-# a credentialed request whose response carries `*` (RV-D2 V3).
+# a credentialed request whose response carries `*`.
 _ORIGIN_GRANT_TESTS = {"Origin Reflection", "Null Origin"}
 _WILDCARD_CREDENTIALS_DETAIL = (
     "Server returns Access-Control-Allow-Origin: * together with "
     "Access-Control-Allow-Credentials: true. Browsers refuse this combination for credentialed "
     "requests (Fetch standard, CORS check), so it grants no credentialed cross-origin read: an "
     "informational misconfiguration, not exploitable on its own")
-# Origin reflection confirms either way (RV-R R2, owner decision 2026-10-21);
+# Origin reflection confirms either way;
 # Allow-Credentials decides what the attacker's page can read.
 _REFLECTION_CREDENTIALED_DETAIL = (
     "Server reflects arbitrary Origin header with Access-Control-Allow-Credentials: true: the "
@@ -128,7 +128,7 @@ def judge_origin_response(probe_origin: str, acao: str | None, acac: str | None)
 
     Vulnerable only when the probe origin itself is reflected (RV-R R2: with or
     without Allow-Credentials, which the wording names). `*` is informational
-    with or without credentials (RV-D2 V3). Anything else grants nothing
+    with or without credentials. Anything else grants nothing
     (test_name _NO_GRANT_TEST)."""
     acao = (acao or "").strip()
     acac = (acac or "").strip()
@@ -138,7 +138,7 @@ def judge_origin_response(probe_origin: str, acao: str | None, acac: str | None)
         # credentials to a wildcard origin. Marking it vulnerable was the single
         # largest source of false "confirmed" findings in the Juice Shop run (58
         # of 60 confirmations). Wildcard WITH credentials is no different for an
-        # attacker (RV-D2 V3): browsers fail the CORS check for a credentialed
+        # attacker: browsers fail the CORS check for a credentialed
         # request answered with `*`, so it is a misconfiguration, informational.
         if acac.lower() == "true":
             return CorsTestResult(
@@ -536,7 +536,7 @@ class CorsValidator(Validator):
     async def _test_credentials_wildcard(self, base_url: str, exchange: HttpExchange) -> CorsTestResult:
         """Test if server allows credentials with wildcard origin."""
         # A spec violation that browsers refuse for credentialed requests, so it
-        # is reported as an informational misconfiguration (RV-D2 V3).
+        # is reported as an informational misconfiguration.
         test_origin = _PROBE_ORIGIN
         
         headers = {

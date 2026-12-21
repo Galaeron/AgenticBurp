@@ -309,7 +309,7 @@ class ChainWorklistMixin:
                 "review_stats": disc._review_stats,
                 "degraded": bool(disc._errors),
                 "stopped_on_confirmation": stopped,
-                **disc._instr.result_blocks(),  # instrumentation + top-level costs (AR-10 P3)
+                **disc._instr.result_blocks(),  # instrumentation + top-level costs
             }
 
         if args.stop_on_confirm and _early_confirmed:

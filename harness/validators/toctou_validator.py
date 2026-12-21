@@ -58,7 +58,7 @@ _REJECTION = re.compile(
 
 class _NoResponse(Exception):
     """An in-run read that got no response: refused by the run (nothing was
-    sent) or a transport failure. Not a negative (RV-P P5)."""
+    sent) or a transport failure. Not a negative."""
 
     def __init__(self, why: str, *, refused: bool = False):
         super().__init__(why)
@@ -197,7 +197,7 @@ class ToctouValidator(Validator):
             return self._skip(f"burst ceiling {n} < 2 -- raise validators.max_burst_size to test a "
                               f"check-then-write race (inconclusive)")
 
-        # Burst sends that got no response (RV-P P5): a race whose writes never
+        # Burst sends that got no response: a race whose writes never
         # answered is not a negative, and a flip under a partly failed burst
         # cannot be told apart from a plain mass-assignment.
         unanswered: list[str] = []

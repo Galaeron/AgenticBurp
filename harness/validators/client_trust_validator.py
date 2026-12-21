@@ -595,7 +595,7 @@ class ClientTrustValidator(Validator):
         origin = f"{p.scheme}://{p.netloc}"
 
         # A read-back or token refresh that got no response is not a negative
-        # (RV-P P1): the confirming page may be the one that never answered.
+        # The confirming page may be the one that never answered.
         refresh_failures: list[str] = []
         refused, errors = "", []
         try:

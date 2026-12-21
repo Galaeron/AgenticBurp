@@ -17,7 +17,7 @@ from harness.testing_fixtures.fake_run import enclosed_case
 # An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['shop.test', '127.0.0.1'])
 
-# RV-L L7: a payload that runs logs the product a*b; that product, never the
+# A payload that runs logs the product a*b; that product, never the
 # payload text, is what a computing double puts in the console.
 _LOGGED = re.compile(r"console\.log\((\d+)\*(\d+)\)")
 

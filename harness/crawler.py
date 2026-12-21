@@ -274,7 +274,7 @@ async def crawl(
                     rendered = parts.path or "/"
                     if parts.query:
                         rendered += "?" + parts.query
-                    # RV-G R07: a robots directive is a URL source like a link;
+                    # A robots directive is a URL source like a link;
                     # a destructive-looking path (Disallow: /logout) is recorded
                     # as suppressed, never fetched or promoted to the probe list.
                     if _DESTRUCTIVE_NAVIGATION.search(parts.path or "/"):

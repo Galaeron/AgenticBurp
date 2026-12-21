@@ -1,4 +1,4 @@
-"""Code review 02, batch RV-M: a model label is not evidence, and coverage
+"""A model label is not evidence, and coverage
 records must say what was not tested.
 
 M1  the engagement chain's missing-auth leg asserted `expected_protected=True` from a

@@ -137,7 +137,7 @@ class CommandInjectionValidator(Validator):
         session_ref, request_headers = bind_session(self.run_context, headers)
 
         # Every send that got no response, as ("blocked" | "error", description):
-        # a check that never reached the target is not a negative (RV-L rule).
+        # a check that never reached the target is not a negative.
         unsent: list[tuple[str, str]] = []
         sends = 0
 
