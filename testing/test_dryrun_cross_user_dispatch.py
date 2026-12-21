@@ -73,7 +73,7 @@ class DryRunCrossUserDispatchTest(unittest.TestCase):
         self.exchanges = _load_exchanges()
         # Since r5 applies() admits only shapes the leg can test (a dispatch that
         # can only skip was recorded as having tested the shape). The corpus's 9
-        # GETs arm it; of its 5 writes, the 2 object PUTs arm the B1-T2 write leg
+        # GETs arm it; of its 5 writes, the 2 object PUTs arm the write leg
         # when mutating replay is on, and the 3 POSTs never do.
         self.reads = [e for e in self.exchanges if e["method"].upper() == "GET"]
         self.writes = [e for e in self.exchanges if e["method"].upper() != "GET"]
@@ -120,7 +120,7 @@ class DryRunCrossUserDispatchTest(unittest.TestCase):
         self.assertEqual(dispatched, len(self.reads) + len(self.object_writes))
 
     def test_writes_never_arm_with_mutating_replay_off(self):
-        # Negative control for B1-T2: with the write gate off, reads stay the
+        # Negative control for the write leg: with the write gate off, reads stay the
         # only shape that arms cross_identity (GET-only, as before).
         self._register_two()
         reg = _armed_registry(writes=False)

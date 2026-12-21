@@ -1,6 +1,6 @@
 """
-Caller-level + negative-control tests for testing/pool_strict_runs.py (FR-3,
-F15 -- reviews/2026-09-25/founder-review/REVIEW.md Sec. 9).
+Caller-level + negative-control tests for testing/pool_strict_runs.py
+(reviews/2026-09-25/founder-review/REVIEW.md Sec. 9).
 
 Discovered both via `python -m unittest discover -s testing -p test_*.py`
 (harness.suite's smoke/full tiers) and directly via

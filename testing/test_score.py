@@ -93,9 +93,8 @@ class ScoreProvenanceWiringTest(unittest.TestCase):
     it lazily itself via `_ensure_harness_importable`)."""
 
     def test_complete_run_with_a_real_input_file_is_historical_not_fresh(self):
-        # Tightened for R45: this used to accept ("fresh", "historical") for a
-        # refresh=False run, which is exactly the contradictory label R45 is
-        # about -- a cache rescore reads inference from an earlier run, so the
+        # Accepting ("fresh", "historical") for a refresh=False run would allow
+        # a contradictory label -- a cache rescore reads inference from an earlier run, so the
         # only truthful label for it is "historical".
         import tempfile
         from pathlib import Path

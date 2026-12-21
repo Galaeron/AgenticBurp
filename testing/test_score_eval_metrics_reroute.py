@@ -1,5 +1,5 @@
 """
-Byte-identical regression coverage for the P1-3 (partial) reroute of
+Byte-identical regression coverage for the reroute of
 testing/score.py's `score()` -- the nested `_row(c)` per-category helper and
 the micro (overall) block -- onto the shared testing/eval_metrics.py
 primitives. Mirrors testing/test_strict_score_eval_metrics_reroute.py.
@@ -110,7 +110,7 @@ class ScoreByteIdenticalTest(unittest.TestCase):
 
 
 class ZeroDenominatorNegativeControlTest(unittest.TestCase):
-    """Load-bearing negative control (P1-3 acceptance criterion 3): the
+    """Load-bearing negative control (an acceptance criterion): the
     zero-denominator distinction must survive the reroute -- per-category
     precision/recall stay `None` on a zero denominator (`on_zero=None`),
     while micro/overall stay `0.0` (`on_zero=0.0`), never the reverse and

@@ -1,4 +1,4 @@
-"""Tests for the SC-14 release doctor (offline tiers).
+"""Tests for the release doctor (offline tiers).
 
 Each tier's check has a positive and a negative-control case; the aggregate
 ``report`` is ready only when required checks pass, and a runtime-gated check is
