@@ -84,3 +84,9 @@ pre { white-space: pre-wrap; word-break: break-word; background: var(--bg); bord
 .filters input[type=text] { min-width: 260px; }
 pre.report { max-height: 70vh; }
 td .note { margin: 2px 0 0; }
+/* Unsafe mode: a persistent red page banner, a run badge and the armed toggle's notice */
+.unsafe-banner { flex-basis: 100%; background: #b42318; color: #ffffff; font-weight: 700; letter-spacing: .02em;
+                 padding: 6px 12px; border-radius: 6px; }
+.unsafe-banner[hidden] { display: none; }
+.badge.unsafe { background: #b42318; color: #ffffff; text-transform: uppercase; }
+.alert.unsafe { border-color: #b42318; background: var(--bad-bg); color: var(--bad); font-weight: 600; }

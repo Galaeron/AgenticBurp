@@ -5,7 +5,8 @@ read routes the page needs beside the existing API:
 
     GET  /ui, /ui/app.js, /ui/app.css     the page; public (it holds no data), served
                                           with a strict Content-Security-Policy
-    GET  /ui/api/overview                 scope, operating profiles, run limits, master switch
+    GET  /ui/api/overview                 scope, operating profiles, run limits, master switch,
+                                          and the unsafe-mode status (read-only)
     GET  /ui/api/runs                     the run manager: every investigation job (all hosts)
                                           with progress and counts, plus the past runs known
                                           only by their run manifest in runs.output_dir
@@ -36,6 +37,13 @@ an orchestrator built for that profile from the startup config (config.local.yam
 still win over an enabling profile, as at startup). It needs the server's master switch
 (the shared admission dependency) AND the profile's own validators.active_enabled: a
 profile narrows or selects behaviour, it never bypasses the live switch.
+
+Unsafe mode is read-only here: only config.local.yaml turns the switch on and holds the
+acknowledgement (unsafe_mode.py). The overview carries the switch's status, the
+acknowledgement and whether a run may ask for it now, so the page can offer or disable its
+toggle; the run start's own gate (server_admission.admit_unsafe_mode) still decides. Each
+run row says whether it ran in unsafe mode, from its run manifest's `unsafe_mode` block or
+the unsafe-run index beside the manifests.
 """
 from __future__ import annotations
 
@@ -69,9 +77,12 @@ log = logging.getLogger("harness.server")
 
 UI_DIR = Path(__file__).resolve().parent / "ui"
 # Served path -> (file in UI_DIR, media type). server_app._PUBLIC_READS lists these paths.
+# The scripts load in this order (index.html): app.js defines the shared helpers, each
+# view file adds its tab, boot.js starts the page.
+UI_SCRIPTS = ("app.js", "runs.js", "start.js", "agents.js", "settings.js", "tools.js", "boot.js")
 UI_FILES: dict[str, tuple[str, str]] = {
     "/ui": ("index.html", "text/html; charset=utf-8"),
-    "/ui/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    **{f"/ui/{name}": (name, "text/javascript; charset=utf-8") for name in UI_SCRIPTS},
     "/ui/app.css": ("app.css", "text/css; charset=utf-8"),
 }
 # The page loads only its own script and style and talks only to this origin; it can
@@ -333,7 +344,85 @@ def _record_summary(doc: Any) -> dict | None:
             "confirmed_issues": _int(doc.get("confirmed_issues")),
             "records": _int(findings.get("records")),
             "unproven_records": _int(findings.get("unproven_records")),
-            "stop_reason": doc.get("stop_reason"), "degraded": doc.get("degraded")}
+            "stop_reason": doc.get("stop_reason"), "degraded": doc.get("degraded"),
+            "unsafe_acknowledgement": _manifest_unsafe(doc)}
+
+
+def _manifest_unsafe(doc: dict) -> dict | None:
+    """The acknowledgement of a manifest that records an unsafe-mode run; None for a
+    safe run (or a manifest written before the field existed)."""
+    block = doc.get("unsafe_mode")
+    if not isinstance(block, dict) or block.get("enabled") is not True:
+        return None
+    ack = block.get("acknowledgement")
+    return dict(ack) if isinstance(ack, dict) else {}
+
+
+# --- unsafe mode: the switch's status and each run's mark ---------------------------
+
+UNSAFE_OFF_REASON = "off: set unsafe_mode.enabled and engagement_terms in config.local.yaml"
+
+
+def unsafe_mode_view(settings: Any) -> dict:
+    """The unsafe-mode status /health/details gives (unsafe_mode.status), plus whether
+    a run may ask for unsafe mode now (`available`) and, when not, why (`reason`).
+    The run start's own gate checks the same rule again."""
+    from harness import unsafe_mode
+    view = unsafe_mode.status(settings)
+    if not view.get("enabled"):
+        return {**view, "available": False, "reason": UNSAFE_OFF_REASON}
+    refusal = unsafe_mode.run_start_refusal(settings)
+    return {**view, "available": not refusal, "reason": refusal}
+
+
+class UnsafeRunIndex:
+    """The unsafe-run index (unsafe_mode.INDEX_NAME) by run id, re-read only when the
+    file's size or mtime changes."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._key: tuple[str, int, int] | None = None
+        self._runs: dict[str, dict] = {}
+
+    def runs(self, output_dir: Path) -> dict[str, dict]:
+        from harness import unsafe_mode
+        path = Path(output_dir) / unsafe_mode.INDEX_NAME
+        try:
+            stat = path.stat()
+        except OSError:
+            return {}
+        key = (str(path), stat.st_mtime_ns, stat.st_size)
+        with self._lock:
+            if key == self._key:
+                return self._runs
+        runs: dict[str, dict] = {}
+        try:
+            text = path.read_text(encoding="utf-8")
+        except OSError:
+            return {}
+        for raw in text.splitlines():
+            try:
+                entry = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(entry, dict) and isinstance(entry.get("run_id"), str):
+                runs[entry["run_id"]] = entry
+        with self._lock:
+            self._key, self._runs = key, runs
+        return runs
+
+
+def _mark_unsafe(row: dict, attempts: list[str], record: dict | None, index: dict[str, dict]) -> dict:
+    """Set the row's unsafe mark: `unsafe_mode` true when the run's manifest records an
+    unsafe run or the index lists any of its attempts, with the acknowledgement."""
+    ack = (record or {}).get("unsafe_acknowledgement")
+    if ack is None:
+        listed = next((index[a] for a in attempts if a in index), None)
+        if listed is not None:
+            ack = listed.get("acknowledgement") if isinstance(listed.get("acknowledgement"), dict) else {}
+    row["unsafe_mode"] = ack is not None
+    row["unsafe_acknowledgement"] = ack
+    return row
 
 
 def _counts(result_summary: dict | None, record: dict | None) -> dict:
@@ -490,6 +579,7 @@ def build_router(srv: Any, router: APIRouter | None = None) -> APIRouter:
     router = APIRouter() if router is None else router
     ensure_event_tap()
     run_records = RunRecords()
+    unsafe_index = UnsafeRunIndex()
     profile_orchestrators: dict[str, Any] = {}
     run_profiles: dict[str, str] = {}   # job_id -> operating profile of a per-run-profile job
 
@@ -525,6 +615,8 @@ def build_router(srv: Any, router: APIRouter | None = None) -> APIRouter:
                              if isinstance(f.default, (int, bool, str, type(None)))},
             "run_bounds": {"max_nodes": [1, 100], "step_budget": [1, 64], "max_chain_rounds": [0, 10],
                            "discovery_max_probes": [1, 20000], "discovery_max_endpoints": [0, 100000]},
+            # Read-only: no UI route can turn the switch on or change the acknowledgement.
+            "unsafe_mode": unsafe_mode_view(srv.settings),
         }
 
     @router.get("/ui/api/runs")
@@ -542,9 +634,12 @@ def build_router(srv: Any, router: APIRouter | None = None) -> APIRouter:
         jobs = sorted(durable.values(), key=lambda j: j.get("started_at") or 0, reverse=True)
         output_dir = _output_dir(srv)
         records = await asyncio.to_thread(run_records.list, output_dir)
+        index = await asyncio.to_thread(unsafe_index.runs, output_dir)
         by_id = {r["run_id"]: r for r in records}
-        return {"jobs": [_run_row(srv, j, run_profiles, by_id.get(j["job_id"])) for j in jobs],
-                "records": [_record_row(r) for r in records if r["run_id"] not in durable],
+        return {"jobs": [_mark_unsafe(_run_row(srv, j, run_profiles, by_id.get(j["job_id"])), _attempts(j),
+                                      by_id.get(j["job_id"]), index) for j in jobs],
+                "records": [_mark_unsafe(_record_row(r), [r["run_id"]], r, index)
+                            for r in records if r["run_id"] not in durable],
                 "records_dir": str(output_dir), "record_limit": run_records.limit}
 
     @router.get("/ui/api/runs/{job_id}")
@@ -552,12 +647,16 @@ def build_router(srv: Any, router: APIRouter | None = None) -> APIRouter:
         """One run, its live progress, and once it is terminal its result."""
         srv._require_read_auth(authorization)
         run, is_job = _find_run(srv, job_id)
+        index = await asyncio.to_thread(unsafe_index.runs, _output_dir(srv))
         if is_job:
             manifest = await asyncio.to_thread(_read_json, _artifact_path(srv, job_id, "manifest"))
-            row = _run_row(srv, run, run_profiles, _record_summary(manifest))
+            record = _record_summary(manifest)
+            row = _run_row(srv, run, run_profiles, record)
             row.update(srv._job_public(run, include_result=True))
         else:
-            row = _record_row(run["record"], run["base_url"])
+            record = run["record"]
+            row = _record_row(record, run["base_url"])
+        _mark_unsafe(row, _attempts(run), record, index)
         if "phases" not in row["progress"]:
             # A finished run: what its handoff file says was not tested.
             handoff = await asyncio.to_thread(_read_json, _artifact_path(srv, _attempts(run)[-1], "handoff"))
