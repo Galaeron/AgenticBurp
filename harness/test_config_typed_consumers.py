@@ -432,5 +432,159 @@ class RunSnapshotSectionConsumerTests(unittest.TestCase):
                 case()
 
 
+class RunContextAndValidatorConsumerTests(unittest.TestCase):
+    """The run's transport/runs/security reads, its gate policy, the validator
+    factory and registry, the handoff report and the ownership warnings read the
+    typed config; each dict read defaulted silently on a typo or a quoted flag."""
+
+    def tearDown(self):
+        from harness.safety_gate import reset_default_gate
+        reset_default_gate()
+
+    def test_run_context_reads_are_strict_and_accept_its_own_snapshot(self):
+        from harness.run_context import RunContext
+        rc = RunContext.create(allowed_hosts=["app.test"], config={
+            "transport": {"route_5xx_threshold": 3, "http2": True,
+                          "session_probe": {"path": "/whoami", "expect_status": [200, 204]}},
+            "runs": {"cache_namespace": "ns"}, "security": {"pin_connect_address": False}})
+        self.assertEqual(rc.transport_settings().route_5xx_threshold, 3)
+        self.assertTrue(rc.cache_namespace.startswith("ns:"))
+        self.assertIsNone(rc.address_pins)
+        probe = rc.target_transport()._probe_for(
+            type("S", (), {"_probe": None})(), "https://app.test/x")
+        self.assertEqual((probe.method, probe.expect_status), ("GET", (200, 204)))
+        # The snapshot carries a derived key; its own reads accept it.
+        self.assertIn("transport_tls_provenance", rc.config)
+        # Control: config.yaml's values when unset.
+        plain = RunContext.create(allowed_hosts=["app.test"])
+        self.assertEqual(plain.transport_settings().route_5xx_threshold, 8)
+        self.assertIsNotNone(plain.address_pins)
+        # Negative control: the dict read took the misspelt key's default.
+        self.assertEqual({"route_5xx_treshold": 3}.get("route_5xx_threshold", 8), 8)
+        cases = [{"runs": {"cache_namespce": "ns"}},
+                 {"security": {"pin_connect_address": "false"}},
+                 {"runs": {"cache_namespace": 7}}]
+        for config in cases:
+            with self.subTest(config=config), self.assertRaises(ConfigError):
+                RunContext.create(allowed_hosts=["app.test"], config=config)
+        for transport in ({"route_5xx_treshold": 3}, {"http2": "false"},
+                          {"session_probe": {"pth": "/whoami"}},
+                          {"session_probe": {"path": "/w", "expect_status": "200"}}):
+            with self.subTest(transport=transport), self.assertRaises(ConfigError):
+                RunContext.create(allowed_hosts=["app.test"],
+                                  config={"transport": transport}).transport_settings()
+            # A context built directly (not through create) refuses at its first read.
+            direct = RunContext(run_id="r", scope=plain.scope, gate=plain.gate, budget=plain.budget,
+                                cancel=plain.cancel, sessions=plain.sessions,
+                                config={"transport": transport})
+            with self.subTest(direct=transport), self.assertRaises(ConfigError):
+                direct.transport_settings()
+
+    def test_gate_policy_is_the_typed_validators_section(self):
+        from harness.orchestrator_helpers import per_run_gate_config
+        from harness.run_context import RunContext
+        registry = type("R", (), {"active_enabled": True})()
+        policy = per_run_gate_config({"validators": {"max_burst_size": 4}}, registry)
+        self.assertEqual((policy.active_enabled, policy.max_burst_size), (True, 4))
+        self.assertFalse(per_run_gate_config(build_config().typed).active_enabled)
+        rc = RunContext.create(allowed_hosts=["app.test"], gate_config=policy)
+        self.assertEqual((rc.gate.config.active_enabled, rc.gate.config.max_burst_size), (True, 4))
+        self.assertEqual(set(rc.gate.config.allowed_hosts), {"app.test"})
+        for validators in ({"active_enabled": "false"}, {"max_burst_sise": 4}):
+            with self.subTest(validators=validators), self.assertRaises(ConfigError):
+                per_run_gate_config({"validators": validators})
+            with self.subTest(gate_config=validators), self.assertRaises(ConfigError):
+                RunContext.create(allowed_hosts=["app.test"], gate_config=validators)
+
+    def test_factory_reads_typed_sections_and_operator_sections(self):
+        from harness.validators.factory import ValidatorFactory, build_validator
+        factory = ValidatorFactory({"validators": {"rate_limit": {"min_attempts": 5},
+                                                   "cors": {"max_redirects": 2, "timeout": 3}}})
+        self.assertEqual(factory.build("rate_limit").min_attempts, 5)
+        cors = factory.build("cors")
+        self.assertEqual((cors.max_redirects, cors.timeout), (2, 3.0))
+        # Control: config.yaml's value, and an unset operator key's leg default.
+        self.assertEqual(ValidatorFactory({}).build("rate_limit").min_attempts, 12)
+        self.assertEqual(ValidatorFactory({}).build("cors").max_redirects, 5)
+        self.assertFalse(factory.enabled("cross_identity"))
+        self.assertTrue(ValidatorFactory({"validators": {"cross_identity": {"enabled": True}}})
+                        .enabled("cross_identity"))
+        # Negative controls: a misspelt shipped key, a quoted flag, a wrong-typed timeout.
+        for validators in ({"rate_limit": {"min_atempts": 5}},
+                           {"challenge_echo": {"active_submit": "false"}},
+                           {"cors": {"timeout": "3"}}):
+            with self.subTest(validators=validators), self.assertRaises(ConfigError):
+                ValidatorFactory({"validators": validators})
+        # A run's snapshot (with derived keys) builds a leg.
+        leg = build_validator("toctou", config={"transport_tls_provenance": {},
+                                                "validators": {"toctou": {"burst_size": 3}}})
+        self.assertEqual(leg.burst_size, 3)
+
+    def test_validator_sections_are_reached_through_the_accessor(self):
+        validators = build_config({"validators": {"cors": {"enabled": False, "max_redirects": 1}}}
+                                  ).typed.validators
+        self.assertIs(config_model.validator_section(validators, "sqlmap"), validators.sqlmap)
+        self.assertEqual(config_model.validator_section(validators, "cors").max_redirects, 1)
+        self.assertIsNone(config_model.validator_section(validators, "csp").enabled)
+        self.assertFalse(config_model.validator_sections(validators)["cors"].enabled)
+        self.assertIn("sqlmap", config_model.validator_sections(validators))
+        with self.assertRaises(ValueError):
+            config_model.validator_section(validators, "active_enabled")
+
+    def test_registry_disables_a_section_set_off(self):
+        from harness.validators.registry import ValidatorRegistry
+        registry = ValidatorRegistry({"validators": {"cors": {"enabled": False}}})
+        self.assertNotIn("cors", registry.validators)
+        self.assertIn("cors", ValidatorRegistry({}).validators)
+        self.assertIn("cors", registry._disabled_capabilities)
+        with self.assertRaises(ConfigError):
+            ValidatorRegistry({"validators": {"cors": {"enabled": "false"}}})
+
+    def test_write_integrity_opt_in_is_declared(self):
+        from types import SimpleNamespace
+        from harness.validators.write_integrity_validator import WriteIntegrityValidator
+        leg = WriteIntegrityValidator(allowed_hosts=[])
+        leg.run_context = SimpleNamespace(config={"validators": {"write_integrity": {
+            "allow_unrestorable_self_service_creates": True}}})
+        self.assertTrue(leg._allows_unrestorable())
+        leg.run_context = SimpleNamespace(config={})
+        self.assertFalse(leg._allows_unrestorable())
+        leg.run_context = SimpleNamespace(config={"validators": {"write_integrity": {
+            "allow_unrestorable_self_service_creates": "true"}}})
+        with self.assertRaises(ConfigError):
+            leg._allows_unrestorable()
+
+    def test_handoff_report_and_output_dir_are_strict(self):
+        from pathlib import Path
+        from harness import run_handoff
+        self.assertEqual(run_handoff.report_section("h", {}), "")
+        self.assertEqual(run_handoff.output_dir_for({"runs": {"output_dir": "x"}}), Path("x"))
+        self.assertEqual(run_handoff.output_dir_for(build_config().typed).name, "run-output")
+        # Negative control: the dict read took the quoted "false" as on.
+        self.assertTrue(bool({"handoff_section": "false"}.get("handoff_section")))
+        for config in ({"reporting": {"handoff_section": "false"}},
+                       {"reporting": {"handof_section": True}}):
+            with self.subTest(config=config), self.assertRaises(ConfigError):
+                run_handoff.report_section("h", config)
+        with self.assertRaises(ConfigError):
+            run_handoff.output_dir_for({"runs": {"outptu_dir": "x"}})
+
+    def test_ownership_config_problems_report_a_refused_section(self):
+        from harness import config_schema, ownership_declarations as od
+        entry = {"path": "/notes/{id}", "owner": "alice"}
+        self.assertEqual(od.config_problems({"authz": {"owners": {"app.test": [entry]}}}), [])
+        self.assertEqual(od.config_problems(build_config().typed), [])
+        for authz in ({"owner": {}}, {"owners": ["app.test"]}, {"owners": {"app.test": "alice"}}):
+            with self.subTest(authz=authz):
+                problems = od.config_problems({"authz": authz})
+                self.assertTrue(problems and all(p.startswith("authz: ") for p in problems), problems)
+                with self.assertRaises(ConfigError):
+                    build_config({"authz": authz})
+        bad_entry = od.config_problems({"authz": {"owners": {"app.test": [{"path": "/x"}]}}})
+        self.assertEqual(len(bad_entry), 1)
+        self.assertTrue(any("authz.owners" in w for w in config_schema.validate_config(
+            {"authz": {"owners": {"app.test": [{"path": "/x"}]}}}).warnings))
+
+
 if __name__ == "__main__":
     unittest.main()
