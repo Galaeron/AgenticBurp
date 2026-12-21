@@ -25,6 +25,7 @@ from harness.models import HttpExchange
 from harness.orchestrator_chain_support import _fold_worklist_summary
 from harness.orchestrator_helpers import log, second_order_identities, shape_precondition_legs
 from harness.orchestrator_review import review_captured_exchanges
+from harness.safety_gate import run_gate
 
 
 class ChainWorklistMixin:
@@ -91,7 +92,7 @@ class ChainWorklistMixin:
                 _objective_node = {"method": _objective_ex.method,
                                    "path": _objective_path}
                 warranted = [v for v, _ in shape_precondition_legs(
-                    _objective_node, _objective_ex, args.roles, args.base_url)]
+                    _objective_node, _objective_ex, args.roles, args.base_url, gate=run_gate(args.run_context))]
                 if args.objective_class not in warranted:
                     continue
                 _objective_finding = await legs._confirm_leg(
@@ -479,8 +480,7 @@ class ChainWorklistMixin:
             import json as _json
             import harness.chaining as _chaining
             import harness.second_order as _so
-            from harness.safety_gate import get_default_gate as _gg2
-            if _gg2().config.allow_mutating_replay:
+            if run_gate(args.run_context).config.allow_mutating_replay:
                 _MARK_FIELDS = ("q", "name", "value", "comment", "data", "note", "subject", "title")
                 # R13: plant AS an authenticated attacker/owner (never anonymously),
                 # and read AS the appropriate identity -- the planter for the SQLi

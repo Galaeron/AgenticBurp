@@ -14,7 +14,7 @@ import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from harness.run_context import RunContext, ScopePolicy, TypedRequest
-from harness.safety_gate import get_default_gate, reset_default_gate
+from harness.safety_gate import get_default_gate, reset_default_gate, run_gate
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -222,13 +222,10 @@ class GateBudgetCancelTests(unittest.TestCase):
         self.assertEqual(self.srv.paths(), [])
 
 
-class AmbientGateAcrossInvocationsTests(unittest.TestCase):
-    """2026-09-17 coverage-recovery plan, Step 1, at the production seam: a
-    RunContext installs ITS gate as the ambient default (safety_gate.get_default_gate)
-    for its whole lifetime, so a validator with no run_context wiring at its own send
-    site -- CSRF's `GatedAsyncClient(get_default_gate(), ...)`, SQLMap's
-    `get_default_gate()` fallback -- still sees THIS run's policy, not a stale gate
-    left by an earlier, unrelated run (or none at all)."""
+class RunGateAcrossInvocationsTests(unittest.TestCase):
+    """A run's gate is its own: a send through the run reads that gate, and the
+    process-wide fallback (safety_gate.get_default_gate) never becomes the run's, so
+    neither a stale gate nor an unrelated run's policy reaches another caller."""
 
     def setUp(self):
         self.srv = _Fixture()
@@ -238,25 +235,21 @@ class AmbientGateAcrossInvocationsTests(unittest.TestCase):
         self.srv.close()
         reset_default_gate()
 
-    def test_active_run_makes_bare_get_default_gate_calls_see_its_policy(self):
-        # A prior, unrelated safe/default call (e.g. a standalone script) first.
+    def test_an_entered_active_run_leaves_the_fallback_gate_safe(self):
         reset_default_gate()
         get_default_gate({"active_enabled": False})
 
         async def scenario():
-            # `async with` (not bare create()+aclose()) is what installs the
-            # ambient gate -- exactly how server.py's job/probe endpoints use a
-            # RunContext for the duration of the actual work.
             async with RunContext.create(
                     allowed_hosts=["127.0.0.1"],
-                    gate_config={"active_enabled": True, "allow_mutating_replay": True}):
-                # No run_context passed to authorize() -- this is exactly CSRF/
-                # SQLMap's own fallback expression when they have no run_context.
-                return get_default_gate().authorize(
-                    validator_name="csrf", method="POST", url=f"{self.srv.base}/register")
+                    gate_config={"active_enabled": True, "allow_mutating_replay": True}) as run:
+                url = f"{self.srv.base}/register"
+                return (run_gate(run).authorize(validator_name="csrf", method="POST", url=url),
+                        get_default_gate().authorize(validator_name="csrf", method="POST", url=url))
 
-        decision = asyncio.run(scenario())
-        self.assertTrue(decision.allowed, decision.reason)
+        own, fallback = asyncio.run(scenario())
+        self.assertTrue(own.allowed, own.reason)
+        self.assertFalse(fallback.allowed)
 
     def test_later_safe_run_is_not_contaminated_by_an_earlier_active_one(self):
         async def scenario():
@@ -266,8 +259,8 @@ class AmbientGateAcrossInvocationsTests(unittest.TestCase):
                 pass  # active run does its work and closes
 
             async with RunContext.create(allowed_hosts=["127.0.0.1"],
-                                         gate_config={"active_enabled": False}):
-                return get_default_gate().authorize(
+                                         gate_config={"active_enabled": False}) as run:
+                return run_gate(run).authorize(
                     validator_name="sqlmap", method="POST", url=f"{self.srv.base}/login")
 
         decision = asyncio.run(scenario())
@@ -301,13 +294,13 @@ class AmbientGateAcrossInvocationsTests(unittest.TestCase):
         self.assertEqual(out.outcome, "out_of_scope")
         self.assertEqual(self.srv.paths(), [])
 
-    def test_closing_a_run_restores_the_ambient_gate_that_preceded_it(self):
+    def test_entering_a_run_never_replaces_the_fallback_gate(self):
         outer_default = get_default_gate({"active_enabled": False})
 
         async def scenario():
             ctx = RunContext.create(allowed_hosts=["127.0.0.1"], gate_config={"active_enabled": True})
             async with ctx:
-                self.assertIs(get_default_gate(), ctx.gate)
+                self.assertIs(get_default_gate(), outer_default)
             return get_default_gate()
 
         after_close = asyncio.run(scenario())

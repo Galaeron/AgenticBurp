@@ -2,7 +2,7 @@ from __future__ import annotations
 import logging
 from .base import Validator
 from .cross_identity_validator import CrossIdentityValidator
-from harness.safety_gate import get_default_gate, record_active_enabled, reset_default_gate
+from harness.safety_gate import get_default_gate, record_active_enabled, reset_default_gate, run_gate
 
 log = logging.getLogger(__name__)
 
@@ -98,7 +98,7 @@ class ValidatorRegistry:
         # flows and the command-injection/SSTI/XXE/deserialization OOB sends were
         # all blocked at the gate. Warn up front, when the gate is armed, rather
         # than leaving the operator to infer it from per-send BLOCKED logs.
-        gate = run_context.gate if run_context is not None else get_default_gate()
+        gate = run_gate(run_context)
         if enabled and not gate.config.allow_mutating_replay:
             log.warning(
                 "active mode armed (validators.active_enabled=on) but "

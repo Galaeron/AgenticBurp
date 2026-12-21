@@ -82,7 +82,7 @@ harness/run_context_destination.py 5
 harness/run_context_requests.py 3
 harness/run_context_sessions.py 5
 harness/run_handoff.py 1
-harness/safety_gate.py 11
+harness/safety_gate.py 7
 harness/sarif_adapter.py 3
 harness/scope_discovery.py 2
 harness/scope_lock.py 2
@@ -225,7 +225,7 @@ harness/test_run_start_snapshot.py 1
 harness/test_run_summary_ledger.py 2
 harness/test_runtime_provenance.py 1
 harness/test_runtime_split_facade.py 1
-harness/test_safety_gate.py 11
+harness/test_safety_gate.py 8
 harness/test_sarif_adapter.py 2
 harness/test_scanner_overlap_appendix.py 1
 harness/test_scope_discovery.py 5

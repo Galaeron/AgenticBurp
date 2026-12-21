@@ -44,7 +44,6 @@ import httpx  # noqa: F401 -- HTTP transport site; sends now go via run_context.
 from harness import circuit_breaker, global_throttle, prompts
 from harness.models import Finding, HttpExchange, request_body_is_placeholder, sanitize_agent_finding
 from harness.ollama_client import OllamaInvalidJSONError, OllamaTransientError
-from harness.safety_gate import ambient_gate
 from harness.security import SECRET_HEADER_NAMES  # the one classifier behind redact_headers
 from harness.security import is_identity_credential_header
 from harness.run_context import transport_for  # The single TargetTransport
@@ -621,17 +620,11 @@ class IterativeAgent:
 
     @property
     def gate(self):
-        # Resolved fresh on every access, never cached: this agent is built once
-        # at Orchestrator startup, long before any particular run's RunContext
-        # (and its ambient gate) exists. Caching get_default_gate() at __init__
-        # time pinned every later _execute() to whatever gate was ambient (or
-        # the safe fallback) at STARTUP, forever -- exactly the stale-gate defect
-        # this property closes (2026-09-17 coverage-recovery plan, Step 1).
-        # The ambient run's gate, or None -- never the process-wide default
-        # gate, whose policy is frozen at startup and whose audit log and mutation
-        # counts every caller shares. With None, a send outside any run gets a gate
-        # of its own (transport_for -> standalone_context) with the strict defaults.
-        return ambient_gate()
+        # The gate of the run this probe was given, or None -- never the
+        # process-wide default gate, whose policy is frozen at startup and whose
+        # audit log and mutation counts every caller shares. With None, a send gets a
+        # gate of its own (transport_for -> standalone_context) with the strict defaults.
+        return getattr(self._run_context, "gate", None)
 
     def _build_request(self, exchange: HttpExchange, action: dict, headers_state: dict,
                        current: tuple[str, str] | None = None) -> tuple:
