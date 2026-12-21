@@ -6,7 +6,8 @@ more field renders differently, and the same comparison reports the line.
 
 Rendering: the strict parse types map to the plain types mypy checks
 (StrictInt -> int, a number -> int | float, Optional -> X | None), `agents` is a
-dict of AgentSection, the validators section takes further named sections, and
+dict of AgentSection, the validators section takes further named sections (reached
+through validator_section, not by attribute), and
 every top-level section has an overload on each section helper.
 
 No files are written: main(["--check"]) only reads the committed stub.
@@ -65,9 +66,15 @@ class RenderingTests(unittest.TestCase):
         # A key config.yaml ships as 0 but declares a number.
         self.assertIn("    evidence_retention_days: int | float\n", self.stub)
 
-    def test_validators_take_further_named_sections(self):
+    def test_validators_take_further_named_sections_through_the_accessor(self):
         validators = self.stub.split("class ValidatorsSettings(BaseModel):", 1)[1].split("\n\n", 1)[0]
-        self.assertIn("def __getattr__(self, name: str) -> ValidatorSection: ...", validators)
+        # No __getattr__: a misspelt settings.validators.<flag> is a mypy error.
+        self.assertNotIn("__getattr__", validators)
+        self.assertIn("class ValidatorSection(BaseModel):", self.stub)
+        self.assertIn("def validator_section(validators: ValidatorsSettings, name: "
+                      "Literal['sqlmap']) -> ValidatorsSqlmapSettings: ...", self.stub)
+        self.assertIn("def validator_section(validators: ValidatorsSettings, name: str) -> Any: ...",
+                      self.stub)
         strict = create_model("HarnessConfig_closed", __base__=BaseModel, x=(StrictInt, 0))
         self.assertNotIn("__getattr__", config_settings_gen._class_source(strict, [strict]))
         open_section = type("_Open", (BaseModel,), {"model_config": ConfigDict(extra="allow")})

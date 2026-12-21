@@ -568,13 +568,15 @@ def gate_scope(gate: SafetyGate):
         _default_gate = previous
 
 
-def get_default_gate(config: dict | None = None) -> SafetyGate:
+def get_default_gate(config: "SafetyGateConfig | dict | None" = None) -> SafetyGate:
     """The process-wide fallback gate, for a caller with no run of its own: built
-    from `config` the first time and reused, ignoring `config`, afterwards. A
-    caller with a run reads the run's gate instead (`run_gate`)."""
+    from `config` (a SafetyGateConfig, or a validators-section dict as from_dict
+    takes it) the first time and reused, ignoring `config`, afterwards. A caller
+    with a run reads the run's gate instead (`run_gate`)."""
     global _default_gate
     if _default_gate is None:
-        _default_gate = SafetyGate(SafetyGateConfig.from_dict(config or {}))
+        _default_gate = SafetyGate(config if isinstance(config, SafetyGateConfig)
+                                   else SafetyGateConfig.from_dict(config or {}))
     return _default_gate
 
 

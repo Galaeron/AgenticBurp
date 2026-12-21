@@ -355,6 +355,12 @@ class ServerSettings(BaseModel):
     trusted_hosts: list[str] | None
 
 
+class SessionProbe(BaseModel):
+    path: str | None
+    method: str | None
+    expect_status: int | list[int] | None
+
+
 class StoreSettings(BaseModel):
     evidence_retention_days: int | float
     engagement_retention_days: int | float
@@ -381,7 +387,7 @@ class TransportSessionFreshnessSettings(BaseModel):
 
 class TransportSettings(BaseModel):
     tls: TransportTlsSettings
-    session_probe: dict[str, Any] | None
+    session_probe: SessionProbe | None
     max_session_refreshes: int
     session_freshness: TransportSessionFreshnessSettings
     route_5xx_threshold: int
@@ -405,6 +411,7 @@ class ValidatorSection(BaseModel):
 
 class ValidatorsAuthSequenceSettings(BaseModel):
     confirm_lookup: bool
+    timeout: int | float | None
     enabled: bool | None
 
 
@@ -485,7 +492,6 @@ class ValidatorsSettings(BaseModel):
     oob_callbacks_enabled: bool | None
     mutating_ceiling_by_check: dict[str, int] | None
     max_mutating_requests_per_finding: int | None
-    def __getattr__(self, name: str) -> ValidatorSection: ...
 
 
 class ValidatorsSqlmapSettings(BaseModel):
@@ -519,6 +525,7 @@ class ValidatorsVerbTamperSettings(BaseModel):
 class ValidatorsWriteIntegritySettings(BaseModel):
     enabled: bool
     restore_routes: list[str]
+    allow_unrestorable_self_service_creates: bool
 
 
 class WriteupsSettings(BaseModel):
@@ -855,3 +862,34 @@ def section_types_only(name: Literal['security'], value: Any) -> SecuritySetting
 def section_types_only(name: Literal['leg_self_test'], value: Any) -> LegSelfTestSettings: ...
 @overload
 def section_types_only(name: str, value: Any) -> Any: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['sqlmap']) -> ValidatorsSqlmapSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['cross_identity']) -> ValidatorsCrossIdentitySettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['command_injection']) -> ValidatorsCommandInjectionSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['ssti']) -> ValidatorsSstiSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['path_traversal']) -> ValidatorsPathTraversalSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['open_redirect']) -> ValidatorsOpenRedirectSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['verb_tamper']) -> ValidatorsVerbTamperSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['rate_limit']) -> ValidatorsRateLimitSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['auth_sequence']) -> ValidatorsAuthSequenceSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['challenge_echo']) -> ValidatorsChallengeEchoSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['reset_token']) -> ValidatorsResetTokenSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['toctou']) -> ValidatorsToctouSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['write_integrity']) -> ValidatorsWriteIntegritySettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: Literal['business_flow']) -> ValidatorsBusinessFlowSettings: ...
+@overload
+def validator_section(validators: ValidatorsSettings, name: str) -> Any: ...
+def validator_sections(validators: ValidatorsSettings) -> dict[str, Any]: ...

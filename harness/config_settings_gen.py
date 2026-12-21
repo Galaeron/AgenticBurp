@@ -6,9 +6,11 @@ config_model builds the settings model at run time (pydantic create_model), so
 mypy cannot see its fields. The stub declares the same model as plain classes:
 one per section, each field typed as the strict parse types it (StrictInt ->
 int, a number -> int | float, Optional -> X | None, `agents` -> dict[str,
-AgentSection]); the `validators` section, which accepts further named validator
-sections, declares `__getattr__` returning ValidatorSection. config_model.Settings
-is the root class under TYPE_CHECKING, so `settings.server.prot` is a mypy error.
+AgentSection]). The `validators` section, which accepts further named validator
+sections, declares only the keys config.yaml ships: an operator's section is reached
+through config_model.validator_section(validators, name), so a misspelt
+`settings.validators.<flag>` is a mypy error. config_model.Settings is the root
+class under TYPE_CHECKING, so `settings.server.prot` is a mypy error.
 
     python -m harness.config_settings_gen          # rewrite harness/config_settings.pyi
     python -m harness.config_settings_gen --check  # exit 1 if it is stale
@@ -108,7 +110,11 @@ def _class_source(model: type[BaseModel], models: list[type[BaseModel]]) -> str:
         lines.append(f"    {name}: {render_type(info.annotation, models)}")
     extra = _extra_type(model)
     if extra is not None:
-        lines.append(f"    def __getattr__(self, name: str) -> {render_type(extra, models)}: ...")
+        rendered = render_type(extra, models)  # queues a section class it names
+        # Open keys are read by attribute. Further named sections (validators.<name>)
+        # are reached only through validator_section: see _validator_overloads.
+        if not _is_model(extra):
+            lines.append(f"    def __getattr__(self, name: str) -> {rendered}: ...")
     if len(lines) == 1:
         lines.append("    pass")
     return "\n".join(lines) + "\n"
@@ -131,7 +137,8 @@ def render(root: type[BaseModel] | None = None) -> str:
         sources[name] = source
         i += 1
     body = "\n\n".join(sources[name] for name in sorted(sources))
-    return _HEADER + "\n\n" + body + "\n\n" + _helper_overloads(root, models)
+    return (_HEADER + "\n\n" + body + "\n\n" + _helper_overloads(root, models)
+            + _validator_overloads(root, models))
 
 
 # config_model's section helpers: (name, parameters before `name`, parameters after).
@@ -153,6 +160,24 @@ def _helper_overloads(root: type[BaseModel], models: list[type[BaseModel]]) -> s
             out.append(f"@overload\ndef {helper}({before}name: Literal[{name!r}]{after}) -> "
                        f"{render_type(info.annotation, models)}: ...")
         out.append(f"@overload\ndef {helper}({before}name: str{after}) -> Any: ...")
+    return "\n".join(out) + "\n"
+
+
+def _validator_overloads(root: type[BaseModel], models: list[type[BaseModel]]) -> str:
+    """config_model.validator_section: one overload per section config.yaml ships
+    under `validators`; any other name (an operator's section, or a name that is
+    not a literal) falls back to Any, as the section helpers do. validator_sections
+    maps names to either."""
+    validators: Any = root.model_fields["validators"].annotation
+    head = "validators: ValidatorsSettings, name: "
+    out: list[str] = []
+    for name, info in validators.model_fields.items():
+        if _is_model(info.annotation):
+            out.append(f"@overload\ndef validator_section({head}Literal[{name!r}]) -> "
+                       f"{render_type(info.annotation, models)}: ...")
+    render_type(_extra_type(validators), models)
+    out.append(f"@overload\ndef validator_section({head}str) -> Any: ...")
+    out.append("def validator_sections(validators: ValidatorsSettings) -> dict[str, Any]: ...")
     return "\n".join(out) + "\n"
 
 

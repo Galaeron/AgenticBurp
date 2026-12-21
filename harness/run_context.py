@@ -42,6 +42,7 @@ import time
 import uuid
 from copy import deepcopy
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, cast
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpcore
@@ -56,6 +57,9 @@ from harness.safety_gate import SafetyGate, SafetyGateConfig
 from harness.security import is_credential_header, is_identity_credential_header
 from harness.tls_policy import TLSPolicy
 from harness.target_request_policy import TargetRequestPolicy
+
+if TYPE_CHECKING:
+    from harness.config_settings import TransportSettings, ValidatorsSettings
 
 # ARC-9: parts of this module live in sibling modules; every name stays importable
 # from here. The siblings read this module's names at call time (patches reach them).
@@ -493,7 +497,7 @@ class TargetTransport:
                 outcome="session_expired", final_url=request.url,
                 error=_session_expired_message(session),
                 artifact=self._artifact(request.url, "session_expired", session_ref, case_ref=case_ref, finding_ref=finding_ref))
-        transport_cfg = ctx.config.get("transport", {}) or {}
+        transport_cfg = ctx.transport_settings()
         method = (request.method or "GET").upper()
         url = request.url
         headers = dict(request.headers or {})
@@ -530,8 +534,8 @@ class TargetTransport:
             #     probed further (after the gate-free checks above so an unsent request
             #     spends neither gate nor budget). One send per cooldown is let through.
             route_key = TransportHealth.route_key_for(method, url, session)
-            if ctx.health.route_blocked(route_key, float(
-                    transport_cfg.get("route_circuit_cooldown_seconds", 300))):
+            if ctx.health.route_blocked(route_key,
+                                        float(transport_cfg.route_circuit_cooldown_seconds)):
                 return ExecutionOutcome(
                     outcome="route_unavailable", final_url=url,
                     error=f"route {route_key[0]} {route_key[2]} answered 5xx to every request; "
@@ -582,7 +586,7 @@ class TargetTransport:
                     send_headers.setdefault(k, v)
             send_headers = _drop_transport_controlled(send_headers,
                                                       allow_framing=allow_framing_headers)
-            use_http2 = bool((ctx.config.get("transport", {}) or {}).get("http2", False))
+            use_http2 = transport_cfg.http2 is True
             client = (session.client(ctx.timeout, http2=use_http2,
                                      trust_policy=ctx.tls_policy, destination=url,
                                      address_pins=ctx.address_pins)
@@ -604,7 +608,7 @@ class TargetTransport:
             for counter in getattr(ctx, "send_counters", ()):
                 counter[0] += 1
             ctx.health.route_observed(route_key, resp.status_code,
-                                      int(transport_cfg.get("route_5xx_threshold", 8)))
+                                      transport_cfg.route_5xx_threshold)
             if capability != _HEALTH_CAPABILITY and ctx.server_errors is not None:
                 # Passive: a 5xx body is scanned for the follow-up; never raises.
                 ctx.server_errors.observe(
@@ -694,8 +698,7 @@ class TargetTransport:
         if session.health in ("expired", "stale"):
             return
         evidence = monitor.evidence(session)
-        cfg = self.ctx.config.get("transport", {}) or {}
-        limit = int(cfg.get("max_session_refreshes", 2))
+        limit = self.ctx.transport_settings().max_session_refreshes
         if session._refresh_fn is not None and session._refreshes < limit:
             session._refreshes += 1
             try:
@@ -742,13 +745,13 @@ class TargetTransport:
         names on the origin the 401 came from; None means nothing can be checked."""
         if session._probe is not None:
             return session._probe
-        cfg = (self.ctx.config.get("transport", {}) or {}).get("session_probe") or {}
-        path = cfg.get("path") if isinstance(cfg, dict) else None
+        cfg = self.ctx.transport_settings().session_probe
+        path = cfg.path if cfg is not None else None
         origin = ScopePolicy.origin_of(url)
-        if not path or not origin:
+        if cfg is None or not path or not origin:
             return None
-        expect = cfg.get("expect_status", (200,))
-        return HealthProbe(str(cfg.get("method") or "GET").upper(), origin + str(path),
+        expect = (200,) if cfg.expect_status is None else cfg.expect_status
+        return HealthProbe((cfg.method or "GET").upper(), origin + path,
                            (expect,) if isinstance(expect, int) else tuple(expect))
 
     async def _recheck_session(self, session: ManagedSession, url: str) -> None:
@@ -775,8 +778,7 @@ class TargetTransport:
             if verdict == "inconclusive":    # the probe never got an answer: do not expire on a guess
                 session.health = "suspect"
                 return
-            cfg = self.ctx.config.get("transport", {}) or {}
-            limit = int(cfg.get("max_session_refreshes", 2))
+            limit = self.ctx.transport_settings().max_session_refreshes
             if session._refresh_fn is not None and session._refreshes < limit:
                 session._refreshes += 1
                 try:
@@ -949,6 +951,15 @@ class RunContext:
     identity_lease: object = field(default=None, repr=False, compare=False)
     _freshness: object = field(default=None, repr=False, compare=False)
     _freshness_built: bool = field(default=False, repr=False, compare=False)
+    _transport_settings: object = field(default=None, repr=False, compare=False)
+
+    def transport_settings(self) -> "TransportSettings":
+        """The typed `transport` section of this run's config, parsed (strictly, over
+        config.yaml's values) on first use and kept: every send reads it."""
+        if self._transport_settings is None:
+            from harness import config_model
+            self._transport_settings = config_model.section_of(self.config, "transport")
+        return cast("TransportSettings", self._transport_settings)
 
     def freshness(self):
         """The run's session-freshness tracker, or None when the feature is off."""
@@ -968,29 +979,40 @@ class RunContext:
     case_attribution: dict = field(default_factory=dict, repr=False, compare=False)
 
     @classmethod
-    def create(cls, *, run_id: str | None = None, allowed_hosts=None, gate_config: dict | None = None,
+    def create(cls, *, run_id: str | None = None, allowed_hosts=None,
+               gate_config: "ValidatorsSettings | dict | None" = None,
                gate: "SafetyGate | None" = None, max_requests: int | None = None,
                config: dict | None = None, timeout: float = 15.0,
                objective_task=None) -> "RunContext":
+        """A new run. Its gate policy is `gate_config`: the typed validators section
+        (orchestrator_helpers.per_run_gate_config gives the live one), or a
+        validators-section dict parsed strictly over config.yaml's values (a
+        misspelt or wrong-typed key raises ConfigError); None = config.yaml's."""
         # A FRESH gate per run (never the process-global default) -- the #3 isolation
         # fix: authorization state is per run, so two runs cannot contaminate each
         # other's mutation budgets or audit log. Pass `gate` to reuse an existing
         # gate (e.g. the caller's own) instead of building one from gate_config.
+        from harness import config_model
         resolved_run_id = run_id or uuid.uuid4().hex
         config_snapshot = deepcopy(config or {})
         target_policy = TargetRequestPolicy.from_config(config_snapshot)
         tls_policy = TLSPolicy.from_config(config_snapshot)
         config_snapshot['transport_tls_provenance'] = tls_policy.provenance()
-        configured_namespace = str(
-            ((config_snapshot.get("runs", {}) or {}).get("cache_namespace") or "")
-        )
+        configured_namespace = config_model.section_of(config_snapshot, "runs").cache_namespace or ""
         # Safety item #12: fold this run's scope into the gate config so the gate
         # itself refuses any off-scope send (central defense-in-depth), matching
         # the ScopePolicy the transport already enforces.
         entries = scope_lock.configured_entries(allowed_hosts)
-        _gate_cfg = {**(gate_config or {}), "allowed_hosts": list(entries)}
-        _gate_cfg['target_policy'] = target_policy
-        resolved_gate = gate if gate is not None else SafetyGate(SafetyGateConfig.from_dict(_gate_cfg))
+        if gate is None:
+            if gate_config is None or isinstance(gate_config, dict):
+                policy = SafetyGateConfig.from_dict({**(gate_config or {}),
+                                                     "allowed_hosts": list(entries),
+                                                     "target_policy": target_policy})
+            else:
+                policy = SafetyGateConfig.from_settings(gate_config, allowed_hosts=list(entries),
+                                                        target_policy=target_policy)
+            gate = SafetyGate(policy)
+        resolved_gate = gate
         from harness import self_ownership
         return cls(
             run_id=resolved_run_id,
@@ -1010,7 +1032,7 @@ class RunContext:
 
     def default_client(self, *, destination: str | None = None) -> httpx.AsyncClient:
         profile = self.tls_policy.profile_for(destination)
-        use_http2 = bool((self.config.get("transport", {}) or {}).get("http2", False))
+        use_http2 = self.transport_settings().http2 is True
         if profile.pool_key:
             if profile.pool_key not in self._fixture_clients:
                 self._fixture_clients[profile.pool_key] = _target_client(

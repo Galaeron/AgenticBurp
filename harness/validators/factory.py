@@ -20,59 +20,81 @@ from typing import Any, Callable
 
 # name -> ("module:Class", kwargs(section, factory)). Insertion order is the
 # registry's registration order, which for_finding's result order follows.
-_Spec = tuple[str, Callable[[dict, "ValidatorFactory"], dict]]
+# `section` is the typed validators.<name> section (config_model.validator_section):
+# a section config.yaml ships is read by attribute (its keys are typed and always
+# present); a section it does not ship holds enabled/timeout plus the operator's
+# own keys, read with setting() and the leg's default.
+_Spec = tuple[str, Callable[[Any, "ValidatorFactory"], dict]]
 
 
-def _t(sec: dict, default: float) -> float:
-    return float(sec.get("timeout", default))
+def setting(sec: Any, key: str, default: Any) -> Any:
+    """`sec.<key>` of a typed validator section, or `default` when it is unset
+    (None). A key the section's class does not declare is an operator key of an
+    open section (one config.yaml does not ship); on a section config.yaml ships
+    (strict) such a read is a programming error and raises AttributeError."""
+    if key in type(sec).model_fields:
+        value = getattr(sec, key)
+    elif type(sec).model_config.get("extra") == "allow":
+        value = (sec.model_extra or {}).get(key)
+    else:
+        raise AttributeError(f"{type(sec).__name__} declares no key {key!r}")
+    return default if value is None else value
 
 
-def _scoped(default_timeout: float) -> Callable[[dict, "ValidatorFactory"], dict]:
+def _t(sec: Any, default: float) -> float:
+    return float(setting(sec, "timeout", default))
+
+
+def _scoped(default_timeout: float) -> Callable[[Any, "ValidatorFactory"], dict]:
     return lambda s, f: {"allowed_hosts": f.allowed_hosts, "timeout": _t(s, default_timeout)}
 
 
-def _oob(s: dict, f: "ValidatorFactory") -> dict:
+def _oob(s: Any, f: "ValidatorFactory") -> dict:
+    flag = f.validators.oob_callbacks_enabled
     return {"allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0),
             "collaborator": f.collaborator,
-            "oob_callbacks_enabled": bool(f.validators_cfg.get("oob_callbacks_enabled", True))}
+            "oob_callbacks_enabled": True if flag is None else flag}
 
 
-def _browser(s: dict, f: "ValidatorFactory") -> dict:
+def _browser(s: Any, f: "ValidatorFactory") -> dict:
     return {"timeout": _t(s, 15.0), "allowed_hosts": f.allowed_hosts,
-            "wait_ms": int(s.get("wait_ms", 1200)), "max_visits": int(s.get("max_visits", 8)),
-            "cdp_endpoint": s.get("cdp_endpoint") or None}
+            "wait_ms": int(setting(s, "wait_ms", 1200)), "max_visits": int(setting(s, "max_visits", 8)),
+            "cdp_endpoint": setting(s, "cdp_endpoint", None) or None}
+
+
+def _redirects(default: int) -> Callable[[Any], int]:
+    return lambda s: int(setting(s, "max_redirects", default))
 
 
 SPECS: dict[str, _Spec] = {
     "sqlmap": (".sqlmap:SqlmapValidator", lambda s, f: {
-        "binary": s.get("binary", "sqlmap"),
-        "timeout_seconds": int(s.get("timeout_seconds", 90)),
-        "level": int(s.get("level", 1)), "risk": int(s.get("risk", 1)),
-        "create_endpoint_max_requests": int(s.get("create_endpoint_max_requests", 200)),
-        "container_image": s.get("container_image"), "allowed_hosts": f.allowed_hosts}),
+        "binary": s.binary, "timeout_seconds": s.timeout_seconds,
+        "level": s.level, "risk": s.risk,
+        "create_endpoint_max_requests": s.create_endpoint_max_requests,
+        "container_image": s.container_image, "allowed_hosts": f.allowed_hosts}),
     "cors": (".cors_validator:CorsValidator", lambda s, f: {
-        "timeout": _t(s, 10.0), "max_redirects": int(s.get("max_redirects", 5)),
+        "timeout": _t(s, 10.0), "max_redirects": _redirects(5)(s),
         "allowed_hosts": f.allowed_hosts}),
     "recon": (".recon_validator:ReconValidator", lambda s, f: {
-        "timeout": _t(s, 15.0), "max_redirects": int(s.get("max_redirects", 10)),
-        "max_depth": int(s.get("max_depth", 5)), "allowed_hosts": f.allowed_hosts}),
+        "timeout": _t(s, 15.0), "max_redirects": _redirects(10)(s),
+        "max_depth": int(setting(s, "max_depth", 5)), "allowed_hosts": f.allowed_hosts}),
     "http_request_smuggling": (".http_request_smuggling_validator:HttpRequestSmugglingValidator",
                                lambda s, f: {"timeout": _t(s, 30.0),
-                                             "max_redirects": int(s.get("max_redirects", 0)),
+                                             "max_redirects": _redirects(0)(s),
                                              "allowed_hosts": f.allowed_hosts}),
     "web_cache_poisoning": (".web_cache_poisoning_validator:WebCachePoisoningValidator",
                             lambda s, f: {"timeout": _t(s, 15.0),
-                                          "max_redirects": int(s.get("max_redirects", 5)),
+                                          "max_redirects": _redirects(5)(s),
                                           "allowed_hosts": f.allowed_hosts}),
     "oauth": (".oauth_validator:OAuthValidator", lambda s, f: {
-        "timeout": _t(s, 10.0), "max_redirects": int(s.get("max_redirects", 0))}),
+        "timeout": _t(s, 10.0), "max_redirects": _redirects(0)(s)}),
     "subdomain_takeover": (".subdomain_takeover_validator:SubdomainTakeoverValidator",
                            lambda s, f: {"timeout": _t(s, 15.0),
-                                         "max_redirects": int(s.get("max_redirects", 3))}),
+                                         "max_redirects": _redirects(3)(s)}),
     "crypto": (".crypto_validator:CryptoValidator", lambda s, f: {
         "timeout": _t(s, 10.0), "allowed_hosts": f.allowed_hosts}),
     "csp": (".csp_validator:CspValidator", lambda s, f: {
-        "timeout": _t(s, 10.0), "max_redirects": int(s.get("max_redirects", 5)),
+        "timeout": _t(s, 10.0), "max_redirects": _redirects(5)(s),
         "allowed_hosts": f.allowed_hosts}),
     "header_injection": (".header_injection_validator:HeaderInjectionValidator", lambda s, f: {
         "timeout": _t(s, 10.0), "allowed_hosts": f.allowed_hosts}),
@@ -81,9 +103,9 @@ SPECS: dict[str, _Spec] = {
     "websocket": (".websocket_validator:WebsocketValidator", lambda s, f: {
         "timeout": _t(s, 10.0), "allowed_hosts": f.allowed_hosts}),
     "race_condition": (".race_condition_validator:RaceConditionValidator", lambda s, f: {
-        "timeout": _t(s, 15.0), "burst_size": int(s.get("burst_size", 12)),
-        "target_email": s.get("target_email"), "mailbox_url": s.get("mailbox_url"),
-        "email_race_rounds": int(s.get("email_race_rounds", 6))}),
+        "timeout": _t(s, 15.0), "burst_size": int(setting(s, "burst_size", 12)),
+        "target_email": setting(s, "target_email", None), "mailbox_url": setting(s, "mailbox_url", None),
+        "email_race_rounds": int(setting(s, "email_race_rounds", 6))}),
     "deserialization": (".deserialization_validator:DeserializationValidator", lambda s, f: {}),
     "jwt_forge": (".jwt_forge_validator:JwtForgeValidator", _scoped(10.0)),
     "ssrf": (".ssrf_validator:SsrfValidator", _oob),
@@ -99,42 +121,39 @@ SPECS: dict[str, _Spec] = {
                                           "collaborator": f.collaborator}),
     "auth_sequence": (".auth_sequence_validator:AuthSequenceValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0),
-        "confirm_lookup": bool(s.get("confirm_lookup", True))}),
+        "confirm_lookup": s.confirm_lookup}),
     "challenge_echo": (".challenge_echo_validator:ChallengeEchoValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0),
-        "confirm": bool(s.get("confirm", True)),
-        "active_submit": bool(s.get("active_submit", False)),
-        "max_submissions": int(s.get("max_submissions", 4))}),
+        "confirm": s.confirm, "active_submit": s.active_submit,
+        "max_submissions": s.max_submissions}),
     "password_change_session": (".password_change_validator:PasswordChangeSessionValidator",
                                 _scoped(10.0)),
     "stored_xss": (".stored_xss_validator:StoredXssValidator", _scoped(10.0)),
     "verb_tamper": (".verb_tamper_validator:VerbTamperValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0),
-        "try_mutating_methods": bool(s.get("try_mutating_methods", False)),
-        "restore_routes": f.section("write_integrity").get("restore_routes") or ()}),
+        "try_mutating_methods": s.try_mutating_methods,
+        "restore_routes": f.validators.write_integrity.restore_routes or ()}),
     "csrf": (".csrf_validator:CsrfValidator", _scoped(10.0)),
     "nosql": (".nosql_validator:NosqlValidator", _scoped(10.0)),
     "file_upload": (".file_upload_validator:FileUploadValidator", _scoped(15.0)),
     "client_trust": (".client_trust_validator:ClientTrustValidator", _scoped(10.0)),
     "rate_limit": (".rate_limit_validator:RateLimitValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0),
-        "min_attempts": int(s.get("min_attempts", 12)),
-        "confirm_reset_answer": bool(s.get("confirm_reset_answer", True))}),
+        "min_attempts": s.min_attempts, "confirm_reset_answer": s.confirm_reset_answer}),
     "reset_token": (".reset_token_validator:ResetTokenValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0),
-        "samples": int(s.get("samples", 5))}),
+        "samples": s.samples}),
     "toctou": (".toctou_validator:ToctouValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0),
-        "burst_size": int(s.get("burst_size", 12))}),
+        "burst_size": s.burst_size}),
     "write_integrity": (".write_integrity_validator:WriteIntegrityValidator", lambda s, f: {
-        "allowed_hosts": f.allowed_hosts, "restore_routes": s.get("restore_routes") or (),
+        "allowed_hosts": f.allowed_hosts, "restore_routes": s.restore_routes or (),
         "allow_writes": f.allow_mutating_replay}),
     "business_flow": (".business_flow_validator:BusinessFlowValidator", lambda s, f: {
-        "allowed_hosts": f.allowed_hosts, "read_backs": s.get("read_backs") or (),
-        "coupons": s.get("coupons") or {}, "mfa_status_reads": s.get("mfa_status_reads") or (),
-        "settlement_race": s.get("settlement_race") is True,
-        "race_copies": int(s.get("race_copies", 2) or 2),
-        "max_variants": int(s.get("max_variants", 2) or 2),
+        "allowed_hosts": f.allowed_hosts, "read_backs": s.read_backs or (),
+        "coupons": s.coupons or {}, "mfa_status_reads": s.mfa_status_reads or (),
+        "settlement_race": s.settlement_race,
+        "race_copies": s.race_copies or 2, "max_variants": s.max_variants or 2,
         "allow_writes": f.allow_mutating_replay}),
     "dom_xss": (".dom_xss_validator:DomXssValidator", _browser),
     "verbose_error": (".verbose_error_validator:VerboseErrorValidator", lambda s, f: {}),
@@ -149,10 +168,22 @@ SPECS: dict[str, _Spec] = {
     "browser_xss": (".browser_xss_validator:BrowserXssValidator", _browser),
     "cross_identity": (".cross_identity_validator:CrossIdentityValidator", lambda s, f: {
         "allowed_hosts": f.allowed_hosts, "timeout": _t(s, 10.0),
-        "max_identities": int(s.get("max_identities", 3)),
-        "delete_restore_method": str(s.get("delete_restore_method", "")),
+        "max_identities": s.max_identities,
+        "delete_restore_method": s.delete_restore_method or "",
         "allow_writes": f.allow_mutating_replay}),
 }
+
+def validators_of(config: Any) -> Any:
+    """The typed validators section of `config` (typed settings, a LoadedConfig or
+    a config dict; None = config.yaml's). Of a dict only that section is parsed,
+    for unknown keys and types (a quoted "false" for a flag raises ConfigError),
+    not for the config file's cross-field rules: a registry's active_enabled is
+    toggled at run time, so it may be off while allow_mutating_replay is on."""
+    from harness import config_model
+    if config is None or isinstance(config, dict):
+        return config_model.section_types_only("validators", (config or {}).get("validators"))
+    return config_model.settings_from(config).validators
+
 
 # `collaborator=CONFIGURED` (the default): a ConfiguredCollaborator from the config,
 # built on first use. `collaborator=None`: the process-wide shared listener, which
@@ -170,13 +201,17 @@ def validator_class(name: str):
 
 
 class ValidatorFactory:
-    """Builds validators from one config, for one scope and one collaborator."""
+    """Builds validators from one config, for one scope and one collaborator.
+    `config` is typed settings, a LoadedConfig or a config dict (None = config.yaml's
+    values); of a dict only the validators and server sections are parsed, so a
+    run's config snapshot with derived keys is accepted (see validators_of)."""
 
-    def __init__(self, config: dict | None, *, collaborator=CONFIGURED, allowed_hosts=None):
-        self.config = config or {}
-        self.validators_cfg = self.config.get("validators", {}) or {}
+    def __init__(self, config: Any, *, collaborator=CONFIGURED, allowed_hosts=None):
+        from harness import config_model
+        self.config = config
+        self.validators = validators_of(config)
         if allowed_hosts is None:
-            allowed_hosts = (self.config.get("server", {}) or {}).get("allowed_hosts", []) or []
+            allowed_hosts = list(config_model.section_of(config, "server").allowed_hosts)
         self.allowed_hosts = allowed_hosts
         self._collaborator = collaborator
 
@@ -185,19 +220,25 @@ class ValidatorFactory:
         """The configured OOB listener (lazy: built on first OOB leg, bound on first probe)."""
         if self._collaborator is CONFIGURED:
             from harness.collaborator import ConfiguredCollaborator
-            self._collaborator = ConfiguredCollaborator(self.config)
+            self._collaborator = ConfiguredCollaborator(self.config or {})
         return self._collaborator
 
     @property
     def allow_mutating_replay(self) -> bool:
-        from harness.config_schema import parse_validators_flags
-        return parse_validators_flags(self.validators_cfg)["allow_mutating_replay"]
+        return self.validators.allow_mutating_replay
 
-    def section(self, name: str) -> dict:
-        return self.validators_cfg.get(name, {}) or {}
+    def section(self, name: str) -> Any:
+        """The typed validators.<name> section (config_model.validator_section)."""
+        from harness import config_model
+        return config_model.validator_section(self.validators, name)
+
+    def option(self, name: str, key: str, default: Any) -> Any:
+        """validators.<name>.<key>, or `default` when unset (see setting)."""
+        return setting(self.section(name), key, default)
 
     def enabled(self, name: str) -> bool:
-        return bool(self.section(name).get("enabled", name not in _DEFAULT_OFF))
+        flag = self.section(name).enabled
+        return name not in _DEFAULT_OFF if flag is None else flag
 
     def build(self, name: str, *, run_context=None, **overrides: Any):
         """Build validator `name` from its config section; `overrides` replace or add
@@ -212,8 +253,7 @@ class ValidatorFactory:
             validator.run_context = run_context
         return validator
 
-
-def build_validator(name: str, *, config: dict | None = None, run_context=None,
+def build_validator(name: str, *, config: Any = None, run_context=None,
                     allowed_hosts=None, collaborator=CONFIGURED, **overrides: Any):
     """One-call form: a site with a config (or a run, whose config is used) builds
     one leg. `allowed_hosts` defaults to the config's server.allowed_hosts."""

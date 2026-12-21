@@ -224,8 +224,10 @@ def _target_client(*, verify, timeout: float, http2: bool,
 
 
 def _address_pins_from_config(config: dict | None) -> "AddressPins | None":
-    security = (config or {}).get("security", {}) or {}
-    return _rc.AddressPins() if security.get("pin_connect_address", True) is not False else None
+    """The run's address pins, or None when security.pin_connect_address is off."""
+    from harness import config_model
+    pin = config_model.section_of(config, "security").pin_connect_address
+    return _rc.AddressPins() if pin else None
 
 
 # Bound last (run_context imports this module): read only at call time.

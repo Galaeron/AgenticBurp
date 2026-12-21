@@ -198,8 +198,8 @@ class ChainMixin(
                              "analyze.max_requests) must be a nonnegative integer")
         return _run_context_mod.RunContext.create(
             allowed_hosts=self.allowed_hosts, config=cfg, max_requests=ceiling,
-            gate_config={**per_run_gate_config(cfg, getattr(self, "validator_registry", None)),
-                         "allow_mutating_replay": False},
+            gate_config=per_run_gate_config(cfg, getattr(self, "validator_registry", None))
+            .model_copy(update={"allow_mutating_replay": False}),
             timeout=float(runs.request_timeout_seconds))
 
     async def _driver_execute_targets(self, run, _tt, funded, origin, seen_urls) -> list[dict]:
@@ -573,7 +573,8 @@ class ChainMixin(
             return {"ready": [], "unavailable": []}
         candidates = [(experiment.KIND, h.id) for h in getattr(context["asm"], "chaining_hypotheses", [])
                       if experiment.supports(h)]
-        bindings = ((run_context.config or {}).get("engagement", {}) or {}).get("browser_bindings", []) or []
+        from harness import config_model
+        bindings: list = config_model.section_of(run_context.config, "engagement").browser_bindings or []
         candidates += [(b.get("mechanism"), b.get("hypothesis_id")) for b in bindings
                        if b.get("mechanism") in experiment.BROWSER_KINDS]
         catalog = {"ready": [], "unavailable": []}
