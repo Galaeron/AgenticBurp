@@ -9,11 +9,15 @@ gets its own state."""
 from __future__ import annotations
 
 import asyncio
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel as _BaseModel, Field
 
 from harness import store
+
+if TYPE_CHECKING:
+    from harness.server_app import HarnessServer
 
 
 class DeclarationsRequest(_BaseModel):
@@ -64,7 +68,7 @@ class AccessMatrixAnswersRequest(_BaseModel):
     engagement_id: str = Field(default="", max_length=128)
 
 
-def build_router(srv, router: APIRouter | None = None) -> APIRouter:
+def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRouter:
     """The engagement routes, bound to the HarnessServer `srv`, added to `router`
     (a new APIRouter when none is given)."""
     router = APIRouter() if router is None else router

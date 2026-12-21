@@ -181,8 +181,12 @@ class WriteupCallerTests(unittest.TestCase):
         host = self.h.fx.base.split("//", 1)[1]
         client = TestClient(server.app, base_url="http://localhost",
                             headers={"Authorization": f"Bearer {server._mutation_token()}"})
+        from harness.config_model import build_config
         for enabled in (False, True):
-            with self.subTest(enabled=enabled), patch.object(server, "config", _cfg(export_markdown=enabled)):
+            # The route reads the typed settings; the export reads the config dict.
+            cfg = _cfg(export_markdown=enabled)
+            with (self.subTest(enabled=enabled), patch.object(server, "config", cfg),
+                  patch.object(server, "settings", build_config(cfg).typed)):
                 body = client.get(f"/engagement/{host}/writeups").json()
                 self.assertEqual((body["enabled"], body["sends_traffic"]), (enabled, False))
                 self.assertEqual(body["writeup_count"], int(enabled))
