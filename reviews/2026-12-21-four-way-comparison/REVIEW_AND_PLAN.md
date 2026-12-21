@@ -221,3 +221,78 @@ This is ARTEX's pattern, re-implemented.
 - Auto-approval of scope widening (ARTEX Turbo approves only inside the approved scope; keep even that out).
 - `docker.sock` mounts.
 - Code or prompt text from AGPL projects.
+
+## 8. 50 improvements beyond the OpenHack review
+
+These 50 add to the 36 in `reviews/2026-12-21-openhack-comparison/REVIEW.md` and its doc. Items already there are left out: the retester through `fix_verifier.py`, sandbox hardening, egress logging, function splits and coverage feedback.
+
+How to read the tags:
+
+- **RA** is RedAmon (MIT, so code can be reused with attribution). **AX** is ARTEX (AGPL, so ideas only).
+- **[P1]** to **[P4]** name the plan phase that needs the item.
+- *(check first)* means AgenticBurp may already have it.
+
+### Detection
+
+1. Send race requests as one HTTP/2 single packet; today the race validator fires an asyncio.gather burst (AX `wire/race.go`). [P4]
+2. Add a byte-exact raw-HTTP send for the smuggling validator (AX `wire/rawhttp.go`). [P4] *(check first)*
+3. Give exploratory mode a host-pinned `http_send`: the model picks the changes, the harness sends them, and the host is fixed (RA `traffic_tools.py:571-593`). [P2]
+4. Let the model search, diff and map parameters over captured traffic, with no sending (RA proxy_brain read functions). [P2]
+5. Rate every step and check the rating against harness-owned state growth, not the model's claim (RA `productivity.py`). [P2]
+6. Track the dimension the agent keeps holding constant, and name it after 3 failures (RA axis ledger). [P2]
+7. Fingerprint responses, so identical "200, empty" replies count as no progress (RA `_output_fingerprint`). [P2]
+8. Make a re-plan list at least 2 hypotheses with a probe that separates them. Reject a plan too similar to the last one (RA Deep Think and Jaccard check). [P2]
+9. Set a recon budget: after N recon steps, push the agent to commit to a class (RA `recon_budget_block_reason`). [P2]
+10. Add a read-only white-box analyst whose citations code checks; it feeds leads only (RA `code_intel/analyst.py:15-17`). [P4]
+11. Remember across engagements what failed against a host, so later runs skip dead ends. This differs from OpenHack review item 31, which resumes one run (RA EvoGraph, kept local). [P4]
+12. Let parallel agents search each other's traces for hidden parameters and error messages (AX `search_all_worker_traces`). [P2]
+13. Run agents in bounded parallel waves: no recursion, a fixed phase, mutex groups for stateful tools (RA fireteam, `TOOL_MUTEX_GROUPS`). [P2]
+14. For MFA or CAPTCHA targets, let an operator record the login and the harness replay it (AX browser extension and take-over). *(check first)*
+15. When the model's text says "confirmed" but it made no structured lead, surface that next turn and never record it for the model (RA `finding_guard.py`). [P3]
+
+### Proof and evidence
+
+16. Give each bound exchange a role (baseline, proof, verification, supporting), and require a baseline for *confirmed* (AX `traffic_refs`). [P3]
+17. Store evidence by hash, apart from captured traffic, so pruning captures never breaks a finding (AX evidence store). [P3]
+18. Ship an offline verifier for exported evidence bundles that checks hashes, lengths and manifests (AX `artex-evidence-verify`).
+19. Version evidence, and reject a report written against evidence that changed meanwhile (AX `evidence_version`).
+20. Check report quotes verbatim against stored bodies in code (AX `finding_verification.go`). [P3]
+21. Record a proof level from 0 to 4 on each finding, set by the harness rather than declared by the model.
+22. Add counterevidence and confidence-rationale fields to each finding (AX).
+23. Require a measured impact with its denominator, such as "3 of 20 payloads returned rows" (AX quality gates).
+24. Label how each finding was proven: executed live, executed in a lab, or static only (AX).
+25. Set testing bounds: touch at most 3 objects you don't own, record their IDs and restore originals (AX).
+26. Record precise negatives ("class X tested on Y with Z: clean"), and count zero findings as a valid result (AX).
+27. Keep facts apart from findings, with provenance computed by the harness, not supplied by the model (AX `record_fact`).
+28. Don't report low-impact oracles (account enumeration, timing differences, permissive CORS) on their own unless they chain into impact (AX). *(check first, against the severity rules)*
+
+### Safety
+
+29. Pin DNS at connect time, so a rebinding name can't slip through (AX `PinnedDialer`, ADR-002). *(check first, against TargetTransport)*
+30. Deny address ranges that are never allowed, including IPv4-mapped and NAT64 forms, CGNAT and management overlays (AX `IsNeverAllowedPrefix`). [P1]
+31. Treat any host the agent proposes as a coverage note until the operator approves it (AX egress-guard). [P1]
+32. Make approval rules match a command's argv prefix, so pipes, wrappers and `sh -c` never inherit an allow (AX `intercept/argv_compound.go`). [P2]
+33. Record who made each approval decision: human, rule, model or system (AX). *(check first, against the confirmation gate)*
+34. Enforce phases in the executor, not only in the prompt (RA `tools.py:2892`). [P2]
+35. Encode the engagement terms in code: dates, a hard time window, excluded hosts, forbidden tool categories and a maximum phase. RedAmon leaves the window advisory; make it hard (RA `roe_gate.py`).
+36. Add a hard floor for government, military and intergovernmental targets that can't be turned off, behind `allowed_hosts` (RA `hard_guardrail.py`).
+37. Make any model-based safety check fail closed: an error blocks (RA soft guardrail).
+38. Give each parallel agent its own confirmation channel, so approvals don't queue behind one another (RA fireteam).
+39. Add token and turn budgets per task and per intent, keep a wrap-up reserve, and restore spend after a restart (AX). [P2]
+40. Cap sends per session, and pace each host with backoff on 429 and 503, as courtesy rather than stealth (RA 1,000-send budget; AX noise governor). [P2]
+41. Make emergency stop kill child processes, found by a run tag in their environment (RA `REDAMON_RUN`).
+42. Seal stored credentials with AES-GCM, tied to their table and column (AX `db/secrets.go`). *(check first)*
+43. Let imported documents and plugins only tighten settings, never set scope (RA `tighten_only`).
+44. Refuse custom model endpoints that resolve to metadata IPs (RA `llm_url_guard.py`).
+
+### Operations
+
+45. Let the operator queue a course correction that applies before the next tool call, without restarting the run (AX steer box).
+46. On an environment failure (a blocked host, a missing binary), stop at the first failure and ask the operator for one command, never hunt for a bypass (AX operator handoff).
+47. Record a named cause on every stop and cancel in the trace (AX `WithCancelCause`).
+
+### Cleanliness
+
+48. Add one test that drives every executor path (single call, wave, parallel member) and fails if any path skips the safety gate (RA `test_roe_gate.py`).
+49. Add registry tests that fail when a category or class maps to no tool or validator (RA `CATEGORY_TOOL_MAP` test).
+50. Keep a residual-risks list in `SECURITY.md` and short decision records (RA security posture §20; AX ADRs).
