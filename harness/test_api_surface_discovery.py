@@ -1,7 +1,8 @@
 import asyncio
 import unittest
 
-from harness.api_surface_discovery import SurfaceDiscovery, Route, _is_not_found, _paths_from_spec
+from harness.api_surface_discovery import SurfaceDiscovery, _is_not_found, _paths_from_spec
+from harness.api_surface_data import Route
 from harness.run_context import RunContext, ScopePolicy
 from harness.test_run_context import _Fixture
 
@@ -599,7 +600,7 @@ class FfufIntegrationTests(unittest.TestCase):
         import json as _json
         from unittest.mock import patch
         from harness.ffuf_runner import FfufResult
-        from harness.api_surface_discovery import Route as R
+        from harness.api_surface_data import Route as R
 
         ffuf_routes = [R(path="/api/login", status=200, length=50, source="ffuf"),
                        R(path="/api/secret", status=403, length=10, source="ffuf")]
@@ -655,7 +656,7 @@ class FfufIntegrationTests(unittest.TestCase):
         """A path found by ffuf isn't re-probed by the Python wordlist sweep."""
         from unittest.mock import patch
         from harness.ffuf_runner import FfufResult
-        from harness.api_surface_discovery import Route as R
+        from harness.api_surface_data import Route as R
 
         ffuf_routes = [R(path="/api/login", status=200, length=50, source="ffuf")]
         mock_result = FfufResult(routes=ffuf_routes, returncode=0)

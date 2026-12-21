@@ -7,7 +7,6 @@ layers: harness.browser_driver_uploads (run) -> harness.spa_navigation (discover
 layers: harness.engagement (state) -> harness.client_routes (discovery)
 layers: harness.engagement (state) -> harness.experiment (orchestration)
 layers: harness.engagement (state) -> harness.validators.read_body (detection)
-layers: harness.ffuf_runner (run) -> harness.api_surface_discovery (discovery)
 layers: harness.form_capture (discovery) -> harness.run_handoff (orchestration)
 layers: harness.run_context (run) -> harness.run_handoff (orchestration)
 layers: harness.run_context (run) -> harness.server_errors (surface)

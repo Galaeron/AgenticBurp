@@ -524,7 +524,8 @@ class ActiveDiscoveryMethodPropagationTests(unittest.TestCase):
         global_throttle.configure(0)
 
     def test_declared_post_only_route_needs_gated_run_context(self):
-        from harness.api_surface_discovery import Route, SurfaceResult
+        from harness.api_surface_discovery import SurfaceResult
+        from harness.api_surface_data import Route
 
         async def fake_discover(self):
             return SurfaceResult(
@@ -557,7 +558,8 @@ class ActiveDiscoveryMethodPropagationTests(unittest.TestCase):
         self.assertEqual(gets, [], "must not also probe the known-wrong GET method")
 
     def test_declared_get_only_route_still_uses_get(self):
-        from harness.api_surface_discovery import Route, SurfaceResult
+        from harness.api_surface_discovery import SurfaceResult
+        from harness.api_surface_data import Route
 
         async def fake_discover(self):
             return SurfaceResult(
@@ -577,7 +579,8 @@ class ActiveDiscoveryMethodPropagationTests(unittest.TestCase):
         self.assertEqual(ep.by_role["user"], 200)
 
     def test_live_transport_carries_post_template_and_gate_negative_control(self):
-        from harness.api_surface_discovery import Route, SurfaceResult
+        from harness.api_surface_discovery import SurfaceResult
+        from harness.api_surface_data import Route
 
         async def fake_discover(self):
             return SurfaceResult(base_url=self.base_url,
@@ -626,7 +629,8 @@ class ActiveDiscoveryMethodPropagationTests(unittest.TestCase):
             fixture.close()
 
     def test_live_transport_preserves_get_and_put_operations(self):
-        from harness.api_surface_discovery import Route, SurfaceResult
+        from harness.api_surface_discovery import SurfaceResult
+        from harness.api_surface_data import Route
 
         async def fake_discover(self):
             return SurfaceResult(base_url=self.base_url,
