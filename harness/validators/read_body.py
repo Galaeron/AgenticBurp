@@ -1,7 +1,7 @@
 """A write body built from an object's observed read representation.
 
 r11 skipped 38 mass-assignment plans for want of a captured JSON write body, and
-the role crawler's guessed body (`role_crawl._GENERIC_JSON_BODY`) stood in for the
+the role crawler's guessed body (`models.GENERIC_JSON_BODY`) stood in for the
 real fields on every write it probed. When an update endpoint (PUT/PATCH of one
 object) has no captured body, its own GET says which fields the object has.
 

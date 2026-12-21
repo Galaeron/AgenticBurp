@@ -42,10 +42,33 @@ class HttpExchange(BaseModel):
 PLACEHOLDER_BODY_NOTE = "request body is a harness-guessed placeholder, not the endpoint's known parameters"
 
 
+# The role crawler's body guesses (role_crawl._synthesize_body). No OpenAPI spec
+# and no HTML form means no schema to build a body from -- guess a minimal,
+# generically-plausible one from common field-name conventions in the path,
+# rather than sending an empty body that trips a uniform error across every
+# identity and gets a real POST/PUT-only endpoint misread as unreachable.
+GUESSED_BODY_HEURISTICS: tuple[tuple[tuple[str, ...], str], ...] = (
+    (("login", "signin", "sign-in", "authenticate"),
+     '{"username": "probe_user", "password": "ProbeUser123!"}'),
+    (("regist", "signup", "sign-up"),
+     '{"username": "probe_user", "password": "ProbeUser123!", "email": "probe@example.com"}'),
+    (("password", "reset"),
+     '{"password": "ProbeUser123!", "new_password": "ProbeUser123!"}'),
+    (("profile", "account", "settings", "/me"),
+     '{"name": "Probe User", "email": "probe@example.com"}'),
+)
+GENERIC_JSON_BODY = '{"name": "probe", "value": "probe"}'
+
+
+def synthesized_bodies() -> frozenset[str]:
+    """Every body the role crawler can guess: a template carrying one of these
+    holds the crawler's guess, not a captured request's parameters."""
+    return frozenset([GENERIC_JSON_BODY, *(body for _, body in GUESSED_BODY_HEURISTICS)])
+
+
 def body_is_placeholder(body: str) -> bool:
     """True when `body` is one the role crawler guesses (role_crawl._synthesize_body);
     such a body also reaches worklist templates, which carry no analyst note."""
-    from harness.role_crawl import synthesized_bodies  # (cycle: it imports us)
     return bool((body or "").strip()) and body.strip() in synthesized_bodies()
 
 

@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, patch
 
 from harness import global_throttle
 from harness import role_crawl
+from harness.models import GENERIC_JSON_BODY
 from harness.role_crawl import RoleSession, _distinct_discovery_roles, _feature_key
 from harness.run_context import RunContext, ScopePolicy
 from harness.test_run_context import _Fixture
@@ -495,7 +496,7 @@ class ProbeSynthesisHelperTests(unittest.TestCase):
 
     def test_synthesize_body_falls_back_generic(self):
         body, ctype = role_crawl._synthesize_body("POST", "/api/widgets")
-        self.assertEqual(body, role_crawl._GENERIC_JSON_BODY)
+        self.assertEqual(body, GENERIC_JSON_BODY)
         self.assertEqual(ctype, "application/json")
 
     def test_synthesize_query_only_for_search_like_paths(self):

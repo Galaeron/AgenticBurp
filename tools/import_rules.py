@@ -59,7 +59,7 @@ RULES: list[tuple[str, tuple[str, ...], tuple[str, ...], tuple[str, ...]]] = [
 # Today's numbers. They may only go down.
 # largest_cycle counts every import (function-local and TYPE_CHECKING ones too);
 # import_time_cycle only those that run when the module is imported.
-CEILINGS = {"largest_cycle": 108, "import_time_cycle": 12, "validators_base_loads": 16}
+CEILINGS = {"largest_cycle": 75, "import_time_cycle": 12, "validators_base_loads": 16}
 
 # Import modes: every import; every import but `if TYPE_CHECKING:` ones (what can run);
 # only those that run when the module is imported.

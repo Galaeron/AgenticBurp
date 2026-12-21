@@ -28,7 +28,7 @@ from harness import cache, global_throttle, run_tokens, safety_gate, store
 from harness.models import AgentReport, Finding, HttpExchange
 from harness.orchestrator import Orchestrator
 from harness.orchestrator_helpers import shape_precondition_legs
-from harness.role_crawl import _GENERIC_JSON_BODY
+from harness.models import GENERIC_JSON_BODY
 from harness.run_context import RunContext
 from harness.test_default_history_caller import _config, _RecordingModel
 from harness.test_oracle_gaps_api_security import _LISTING, _MD5, _token
@@ -238,7 +238,7 @@ class ReadBuiltBodyTests(_Base):
 
     def test_shape_routing_gives_a_bodyless_put_a_mass_assignment_leg(self):
         node = {"method": "PUT", "path": "/api/users/7"}
-        for ex in (self.put(), self.put(_GENERIC_JSON_BODY)):
+        for ex in (self.put(), self.put(GENERIC_JSON_BODY)):
             legs = [v for v, _ in shape_precondition_legs(node, ex, [], self.origin)]
             self.assertEqual(legs.count("mass_assignment"), 1, legs)
         collection = HttpExchange(url=self.origin + "/api/users", method="PUT",
@@ -262,7 +262,7 @@ class ReadBuiltBodyTests(_Base):
         self.assert_read_only_never_sent()
 
     def test_api_security_guessed_body_is_replaced_by_the_read(self):
-        report = self.dispatch(ApiSecurityValidator(), self.put(_GENERIC_JSON_BODY), "mass_assignment")
+        report = self.dispatch(ApiSecurityValidator(), self.put(GENERIC_JSON_BODY), "mass_assignment")
         self.assertEqual(report.status, "confirmed", report.summary)
         self.assertIn("body_source=read of GET", report.evidence)
         for body in self.sent_bodies():
@@ -300,7 +300,7 @@ class ReadBuiltBodyTests(_Base):
 
     def test_guessed_post_body_is_never_sent(self):
         ex = HttpExchange(url=self.origin + "/api/users", method="POST",
-                          request_headers=dict(self.AUTH), request_body=_GENERIC_JSON_BODY)
+                          request_headers=dict(self.AUTH), request_body=GENERIC_JSON_BODY)
         self.dispatch(ApiSecurityValidator(), ex, "mass_assignment")
         self.assertEqual(self.sent_bodies(), [])
 
