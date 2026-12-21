@@ -256,7 +256,7 @@ _DEDUP_SYNONYMS: dict[str, str] = {
     "create_validation": "business_logic", "create validation": "business_logic",
     "mass_assignment_create": "api_security", "mass assignment create": "api_security",
     "write_integrity": "business_logic", "write integrity": "business_logic",
-    # business_flow_validator's classes (R11-7: multi-step flows on run-owned accounts).
+    # business_flow_validator's classes (multi-step flows on run-owned accounts).
     "payment_tamper": "business_logic", "payment tamper": "business_logic",
     "coupon_misuse": "business_logic", "coupon misuse": "business_logic",
     "mfa_disable_stepup": "business_logic", "mfa disable stepup": "business_logic",
@@ -404,8 +404,8 @@ def distinctive_token(raw: str | None) -> str | None:
     return next(iter(hits)) if len(hits) == 1 else None
 
 
-# R11-2 (r11, 2026-11-18): issue GROUPING reads agent label variants that canonicalize()
-# leaves alone. r11 filed one metrics exposure as `exposed_metrics_endpoint`, `exposed
+# Issue GROUPING reads agent label variants that canonicalize() leaves alone. A live
+# run filed one metrics exposure as `exposed_metrics_endpoint`, `exposed
 # metrics endpoint` and `exposed_public_metrics_endpoint`, and `potential_idor` beside
 # `idor`; each spelling was its own issue. Grouping only: canonicalize() routes
 # validators and keys the coverage ledger, legacy_canonicalize() keys the stored
@@ -464,13 +464,13 @@ def grouping_class(raw: str | None) -> str | None:
 
 
 def finding_class(raw: str | None) -> str:
-    """The one class reading used wherever a proof meets a claim: the R11-1
+    """The one class reading used wherever a proof meets a claim: the
     class gate (validators.base.proves_finding_class), proof binding to stored rows
     (store.bind_confirmation_proof) and issue grouping (issues.issue_class).
 
     The canonical class, else a distinctive class token in the label ("Broken Access
-    Control (BOLA) on Workflow Scope" -> idor), else the label variant's class (R11-2:
-    case and separators folded, a "potential_"/lead marker dropped,
+    Control (BOLA) on Workflow Scope" -> idor), else the label variant's class
+    (case and separators folded, a "potential_"/lead marker dropped,
     "exposed_public_metrics_endpoint" -> metrics_exposure; see grouping_class), else
     the raw lowercased label. The stored fingerprint keeps legacy_canonicalize, so
     suppressions stay valid."""

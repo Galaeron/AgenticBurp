@@ -1,4 +1,4 @@
-"""Code review 02 batch RV-H: evidence states at their real callers.
+"""Evidence states at their real callers.
 
 A stored confirmed, oracle-verified finding whose proof is missing is demoted
 by store.all_host_findings. The demotion must take the oracle verdict with
@@ -61,7 +61,7 @@ class _TempStore(unittest.TestCase):
 
 
 class MissingProofDemotesOracleStateTests(_TempStore):
-    """R49 through store -> report_generator (Markdown), issue export and SARIF."""
+    """Missing proof demotes the oracle state, through store -> report_generator (Markdown), issue export and SARIF."""
 
     _URL = "http://shop.invalid/review"
 
@@ -145,7 +145,7 @@ class MissingProofDemotesOracleStateTests(_TempStore):
 
 
 class CapturedBearerSessionTests(_TempStore):
-    """R05 through Orchestrator.analyze -> SstiValidator -> run-context executor."""
+    """A captured bearer session through Orchestrator.analyze -> SstiValidator -> run-context executor."""
 
     def _analyze(self, headers, *, allowed_hosts=("shop.invalid",), respond=None):
         from harness.validators.ssti_validator import SstiValidator
@@ -246,7 +246,7 @@ class _Holds(Validator):
 
 
 class ValidatorExceptionReportTests(_TempStore):
-    """R06 through Orchestrator._validate_findings with real proof storage."""
+    """A validator exception's report through Orchestrator._validate_findings with real proof storage."""
 
     def _validate(self, validator):
         orch = self._orch()

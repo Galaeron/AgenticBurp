@@ -1,7 +1,7 @@
 """Directory walking of SurfaceDiscovery: the ffuf fast paths (direct and through the run), the
 directory scan and its bounded recursion, and prefix derivation.
 
-Part of the ARC-9 split of harness.api_surface_discovery. Import these names from
+Split out of harness.api_surface_discovery. Import these names from
 harness.api_surface_discovery, the facade, not from this module.
 """
 from __future__ import annotations

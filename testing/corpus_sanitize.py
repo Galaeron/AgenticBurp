@@ -1,4 +1,4 @@
-"""Corpus ground-truth contamination audit + sanitizer (PR-13 / from PR-2).
+"""Corpus ground-truth contamination audit + sanitizer.
 
 Why this exists: a path-traversal exploit exchange can legitimately disclose a
 target's own source in its response body -- a real attacker would see exactly

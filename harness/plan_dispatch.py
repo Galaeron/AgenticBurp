@@ -95,9 +95,13 @@ def prioritize(plans: list[TestPlan]) -> list[TestPlan]:
     return sorted(plans, key=plan_priority)
 
 
-def dispatch_limit(config: dict | None) -> int:
-    raw = ((config or {}).get("validators", {}) or {}).get("plan_dispatch_max")
-    if isinstance(raw, bool) or not isinstance(raw, int) or raw < 0:
+def dispatch_limit(config) -> int:
+    """validators.plan_dispatch_max of typed settings, a LoadedConfig or a config
+    dict (only its validators section parsed, strictly: a misspelt or wrong-typed
+    key raises ConfigError); unset or negative = DEFAULT_MAX_DISPATCH."""
+    from harness import config_model
+    raw = config_model.section_of(config, "validators").plan_dispatch_max
+    if raw is None or raw < 0:
         return DEFAULT_MAX_DISPATCH
     return raw
 
@@ -154,7 +158,11 @@ async def dispatch_plans(orch, exchange: HttpExchange, plans: list[TestPlan],
            "cases": {}}
     if not plans:
         return out
-    limit = dispatch_limit(getattr(orch, "config", {})) if max_dispatch is None else max_dispatch
+    if max_dispatch is None:
+        settings = getattr(orch, "settings", None)
+        limit = dispatch_limit(settings if settings is not None else getattr(orch, "config", None))
+    else:
+        limit = max_dispatch
     registry = getattr(orch, "validator_registry", None)
     # Every finding of a class rides one dispatch, so per-parameter follow-ups
     # of one class are each tested (the planner keeps one plan per class).

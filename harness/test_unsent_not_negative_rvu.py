@@ -1,12 +1,12 @@
-"""Code review 02, batch RV-U: the validators RV-P's record-only sweep found
-swallowing a failed send (U1 idor_read, U2 http_request_smuggling, U3
-race_condition, U4 oauth, U5 subdomain_takeover, U6 crypto).
+"""Validators that must not swallow a failed send (U1 idor_read, U2
+http_request_smuggling, U3 race_condition, U4 oauth, U5 subdomain_takeover, U6
+crypto).
 
-The rule, as RV-L and RV-P: a check whose sends failed, were refused or never
+The rule: a check whose sends failed, were refused or never
 ran is not a negative. Every send refused is ``blocked``; every send failing in
 transport is inconclusive; both name the failed sends. A partial failure that
 leaves a confirming probe unsent is inconclusive. A fully answered run keeps
-today's verdict, positive or negative.
+its verdict, positive or negative.
 
 Every test drives the production caller, ``Orchestrator._validate_findings``,
 standalone (``_validate``) or inside an explicit run seeded with the captured
@@ -50,7 +50,7 @@ def _headers(kwargs) -> dict:
 class _RvuBase(_RvpBase, unittest.TestCase):
     def _run_in(self, key, validator, finding, exchange, fake, *, hosts=_HOSTS,
                 max_requests=500, mutating=True):
-        """RV-P's explicit run (the captured session registered, as production
+        """An explicit run (the captured session registered, as production
         analyze() does), with the scope this test needs."""
         orch = self._orch(hosts=hosts)
         orch.validator_registry.validators = {key: validator}

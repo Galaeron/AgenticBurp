@@ -1,4 +1,4 @@
-"""Tests for Astra T01 -- case-bound structured proof (evidence.py + store).
+"""Tests for case-bound structured proof (evidence.py + store).
 
 Covers the handoff's required checks: two same-class findings receive only their
 own proof; serialization/store round-trip; unknown case rejected; an error cannot
@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 from harness import evidence
 from harness import store
+from harness.config_model import attach_settings
 from harness.evidence import ExchangeArtifact, ProofLedger, ProofRecord, TestCaseRef, Verdict
 
 
@@ -206,12 +207,12 @@ class StoreTests(unittest.TestCase):
     def test_additive_migration_preserves_legacy_data(self):
         # Old-world data written before the proof table exists...
         self.assertTrue(store.save_knowledge_note(["legacy"], "pre-T01 note"))
-        # ...simulate a database from before T01 by dropping the new table...
+        # ...simulate a database from before the proof table by dropping it...
         conn = store._connect()
         conn.execute("DROP TABLE proof_records")
         conn.commit()
         conn.close()
-        # ...a T01 write heals the schema (CREATE TABLE IF NOT EXISTS) and succeeds,
+        # ...a proof write heals the schema (CREATE TABLE IF NOT EXISTS) and succeeds,
         # and the legacy note is still readable.
         ok, reason = store.persist_proof_record(ProofRecord.from_validation_result(
             case=_case(), validator="sqlmap", status="confirmed", confirmed=True))
@@ -258,7 +259,7 @@ class _PerFindingRegistry:
 
 
 class ValidateFindingsWiringTests(unittest.TestCase):
-    """The T01 'Done' bar: the PRODUCTION confirmation path (_validate_findings)
+    """The PRODUCTION confirmation path (_validate_findings)
     persists structured proofs and returns them through the response data -- not
     just a dataclass held in memory."""
 
@@ -283,7 +284,7 @@ class ValidateFindingsWiringTests(unittest.TestCase):
 
     def _run(self, reports, exchange, registry):
         from harness import orchestrator
-        orch = orchestrator.Orchestrator.__new__(orchestrator.Orchestrator)
+        orch = attach_settings(orchestrator.Orchestrator.__new__(orchestrator.Orchestrator))
         orch.validator_registry = registry
         return asyncio.run(orch._validate_findings(exchange, reports))
 
@@ -435,7 +436,7 @@ class ValidateFindingsWiringTests(unittest.TestCase):
         from harness.run_context import RunContext
         reg = _FakeRegistry({"sqli": _FakeValidator("sqlmap", "confirmed", True)})
         from harness import orchestrator
-        orch = orchestrator.Orchestrator.__new__(orchestrator.Orchestrator)
+        orch = attach_settings(orchestrator.Orchestrator.__new__(orchestrator.Orchestrator))
         orch.validator_registry = reg
 
         async def scenario():
@@ -455,7 +456,7 @@ class ValidateFindingsWiringTests(unittest.TestCase):
     def test_overlapping_invocations_do_not_mutate_orchestrator_run_id(self):
         from harness.run_context import RunContext
         from harness import orchestrator
-        orch = orchestrator.Orchestrator.__new__(orchestrator.Orchestrator)
+        orch = attach_settings(orchestrator.Orchestrator.__new__(orchestrator.Orchestrator))
         orch.validator_registry = _FakeRegistry(
             {"sqli": _FakeValidator("sqlmap", "confirmed", True)})
 

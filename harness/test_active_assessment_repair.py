@@ -47,7 +47,7 @@ class PortScopeCallers(_RunCase, unittest.IsolatedAsyncioTestCase):
         async def send(client, request, **kwargs):
             sent.append(str(request.url))
             return httpx.Response(200, text="ok", request=request)
-        validator = CorsValidator(allowed_hosts=["127.0.0.1:3002"])
+        validator = self.leg(CorsValidator(allowed_hosts=["127.0.0.1:3002"]))
         finding = Finding(vulnerability_class="cors", severity="medium", confidence=.8,
                           summary="test", evidence="", suggested_test="", basis="derived")
         gate = SafetyGate(SafetyGateConfig(active_enabled=True, allowed_hosts=frozenset({"127.0.0.1:3002"})))

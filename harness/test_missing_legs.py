@@ -87,7 +87,7 @@ class AnalyzeTokensTests(_RunCase, unittest.TestCase):
 class ResetTokenValidatorTests(_RunCase, unittest.TestCase):
     def setUp(self):
         use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
-        self.v = ResetTokenValidator(allowed_hosts=["target.test"], samples=3)
+        self.v = self.leg(ResetTokenValidator(allowed_hosts=["target.test"], samples=3))
 
     def test_skip_out_of_scope(self):
         r = asyncio.run(self.v.validate(_finding("reset_token"),
@@ -178,12 +178,12 @@ class RateLimitValidatorTests(_RunCase, unittest.TestCase):
 
     def test_skip_on_get(self):
         self._gate(20)
-        v = RateLimitValidator(allowed_hosts=["target.test"], min_attempts=5)
+        v = self.leg(RateLimitValidator(allowed_hosts=["target.test"], min_attempts=5))
         self.assertFalse(v.applies(_finding("rate_limit"), _ex(method="GET")))
 
     def test_skip_when_burst_ceiling_below_2(self):
         self._gate(1)  # ceiling 1 < minimum 2
-        v = RateLimitValidator(allowed_hosts=["target.test"], min_attempts=5)
+        v = self.leg(RateLimitValidator(allowed_hosts=["target.test"], min_attempts=5))
         r = asyncio.run(v.validate(_finding("rate_limit"), _ex()))
         self.assertEqual(r.status, "skipped")
         self.assertIn("below 2", r.summary)
@@ -193,7 +193,7 @@ class RateLimitValidatorTests(_RunCase, unittest.TestCase):
         max_burst_size) whose transport answers answer(n) -> (status, text)."""
         import httpx
         from harness.testing_fixtures.fake_run import bind_run
-        v = RateLimitValidator(allowed_hosts=["target.test"], min_attempts=5, **kw)
+        v = self.leg(RateLimitValidator(allowed_hosts=["target.test"], min_attempts=5, **kw))
         sent = []
 
         def handler(request):
@@ -240,7 +240,7 @@ class RateLimitValidatorTests(_RunCase, unittest.TestCase):
         # =False (the property under test) and not to an out-of-scope refusal.
         use_policy(self, {"active_enabled": True, "allow_mutating_replay": False,
                           "max_burst_size": 20})
-        v = RateLimitValidator(allowed_hosts=["target.test"], min_attempts=5)
+        v = self.leg(RateLimitValidator(allowed_hosts=["target.test"], min_attempts=5))
         r = asyncio.run(v.validate(_finding("rate_limit"), _ex()))
         self.assertEqual(r.status, "skipped")
 

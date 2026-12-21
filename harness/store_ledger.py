@@ -3,7 +3,7 @@
 ledger_events and the ARC-13 ledger_chain side table, written together in
 one transaction by persist_ledger_event.
 
-Part of the ARC-9 split of harness.store. Import these names from harness.store, the facade,
+Split out of harness.store. Import these names from harness.store, the facade,
 not from this module. A function here reads every store-level name through the facade at
 call time (`_store.<name>`), so a patch or assignment on harness.store (`store._DB_PATH = ...`,
 `patch.object(store, "_connect")`) reaches it. The facade owns the mutable state; this

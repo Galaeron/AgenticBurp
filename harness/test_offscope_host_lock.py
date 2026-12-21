@@ -113,7 +113,7 @@ class TestSqlmapScopeRegression(_RunCase, unittest.TestCase):
     """The known gap this item fixed: sqlmap had no scope check at all."""
     def test_sqlmap_skips_offscope(self):
         from harness.validators.sqlmap import SqlmapValidator
-        v = SqlmapValidator(allowed_hosts=[IN_SCOPE])
+        v = self.leg(SqlmapValidator(allowed_hosts=[IN_SCOPE]))
         f = Finding(vulnerability_class="sqli", confidence=0.9, summary="s",
                     evidence="e", suggested_test="t", basis="derived")
         ex = HttpExchange(url=f"http://{OFF_SCOPE}/i?id=1", method="GET")

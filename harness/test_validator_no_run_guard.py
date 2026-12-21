@@ -115,7 +115,10 @@ class NoRunSendsNothingTest(unittest.TestCase):
         self.assertTrue(self.target.requests, "the bound run's leg sent nothing")
         self.assertGreater(run.budget.used, 0, "the send bypassed the run's budget")
 
-    def test_negative_control_an_entered_run_carries_an_unbound_leg(self):
+    def test_an_entered_run_does_not_carry_an_unbound_leg(self):
+        """A leg sends under the run bound to it, never one entered around it:
+        entering a run leaves an unbound leg with no run (the bound-run test above
+        is the control that the same leg sends once bound)."""
         run = RunContext.create(allowed_hosts=["127.0.0.1"], max_requests=50,
                                 config=_config(self.target.base),
                                 gate_config={"active_enabled": True,
@@ -129,9 +132,9 @@ class NoRunSendsNothingTest(unittest.TestCase):
             finally:
                 await run.aclose()
         result = asyncio.run(go())
-        self.assertNotIn(NO_RUN_SKIP, result.summary)
-        self.assertTrue(self.target.requests)
-        self.assertGreater(run.budget.used, 0)
+        self.assertTrue(result.summary.startswith(NO_RUN_SKIP), result.summary)
+        self.assertEqual(self.target.requests, [])
+        self.assertEqual(run.budget.used, 0)
 
     def test_negative_control_removing_the_guard_changes_the_verdict(self):
         """Fault injection: with the no-run guard bypassed (the unwrapped validate),

@@ -1,4 +1,4 @@
-"""HU-3: the application map, caller level.
+"""The application map, caller level.
 
 A real ThreadingHTTPServer on 127.0.0.1 plays a generic two-role application:
 orders are private to their creator, items are a catalogue only the admin may

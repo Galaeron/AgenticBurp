@@ -216,7 +216,7 @@ class CrossIdentityOwnershipWiringTests(_RunCase, unittest.TestCase):
 
     def _validator(self, ownership=None):
         from harness.validators.cross_identity_validator import CrossIdentityValidator
-        v = CrossIdentityValidator(allowed_hosts=["t.local"], ownership=ownership)
+        v = self.leg(CrossIdentityValidator(allowed_hosts=["t.local"], ownership=ownership))
 
         async def _fake_probe(url, headers, session_ref=None):
             from harness import identity_compare

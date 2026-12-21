@@ -106,7 +106,7 @@ class OracleGapUploadTests(_RunCase, unittest.TestCase):
                                 request_body="", response_status=204, analyst_note=note)
         finding = Finding(vulnerability_class="file_upload", severity="medium", confidence=0.5,
                           summary="s", evidence="e", suggested_test="t", basis="derived")
-        leg = FileUploadValidator(allowed_hosts=["127.0.0.1"], timeout=5.0)
+        leg = self.leg(FileUploadValidator(allowed_hosts=["127.0.0.1"], timeout=5.0))
         return asyncio.run(leg.validate(finding, exchange)), list(_App.uploads)
 
     def test_policy_parser_reads_generic_uploader_keys(self):

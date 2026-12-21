@@ -1,5 +1,5 @@
 """
-principals.py -- explicit principal / session / ownership model (Astra T02).
+principals.py -- explicit principal / session / ownership model.
 
 The harness has conflated three different things behind "identity":
 
@@ -43,7 +43,7 @@ from urllib.parse import urlsplit
 
 ANON = "anonymous"
 
-# WL-04 / D1: the run segment of a DECLARED fact. An operator's declaration ("object
+# The run segment of a DECLARED fact. An operator's declaration ("object
 # 7 belongs to alice", "the announcements are shared with every account") describes
 # the application, not one run's observation, so it is keyed run-agnostically and
 # found by `OwnershipLedger.lookup` from any run's object reference.
@@ -72,7 +72,7 @@ def object_reference(url: str, *, run_id: str = "", tenant: str | None = None) -
 
 def declared_reference(url: str, *, tenant: str | None = None) -> str:
     """The run-agnostic object reference an OPERATOR-DECLARED fact is recorded
-    under (WL-04 / D1). `OwnershipLedger.lookup` falls back to it from the
+    under. `OwnershipLedger.lookup` falls back to it from the
     run-scoped reference a validator computes, so a declaration made before a run
     starts (when its run id is not yet known) still governs that run."""
     return object_reference(url, run_id=ANY_RUN, tenant=tenant)
@@ -234,7 +234,7 @@ class OwnershipLedger:
 
     def declare(self, url: str, *, owner: str = "", shared_with=(), public: bool = False,
                 tenant: str | None = None, provenance: str = "operator-declared") -> OwnershipFact:
-        """Record an OPERATOR-DECLARED fact about the object at `url` (WL-04 / D1):
+        """Record an OPERATOR-DECLARED fact about the object at `url`:
         who owns it, whom it is explicitly shared with, or that it is public. It is
         keyed run-agnostically (`declared_reference`), so a validator in any run
         finds it through `lookup`. Declaring nothing known (no owner, no share, not

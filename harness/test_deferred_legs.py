@@ -78,7 +78,7 @@ class NosqlValidatorTests(_RunCase, unittest.IsolatedAsyncioTestCase):
 
 class VerbTamperTests(_RunCase, unittest.TestCase):
     def setUp(self):
-        self.v = VerbTamperValidator(allowed_hosts=["target.test"])
+        self.v = self.leg(VerbTamperValidator(allowed_hosts=["target.test"]))
 
     def test_skip_2xx_original(self):
         ex = _exchange(status=200)
@@ -128,7 +128,7 @@ class VerbTamperTests(_RunCase, unittest.TestCase):
         # only tried under the explicit try_mutating_methods opt-in. RETIRED
         # (review 2026-09-09): this is an observation, not a confirmed bypass.
         use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
-        v = VerbTamperValidator(allowed_hosts=["target.test"], try_mutating_methods=True)
+        v = self.leg(VerbTamperValidator(allowed_hosts=["target.test"], try_mutating_methods=True))
         ex = _exchange(url="http://target.test/api/item/1", method="GET", status=403)
         # safe methods all deny (403), the first mutating method (PUT) succeeds
         sent = self._serve(lambda method: (403, "denied") if method in ("HEAD", "OPTIONS", "GET", "POST")
@@ -198,7 +198,7 @@ class CsrfHelperTests(_RunCase, unittest.TestCase):
 
 class CsrfValidatorTests(_RunCase, unittest.TestCase):
     def setUp(self):
-        self.v = CsrfValidator(allowed_hosts=["target.test"])
+        self.v = self.leg(CsrfValidator(allowed_hosts=["target.test"]))
 
     def test_applies_only_to_mutating_methods(self):
         f = _finding("csrf")
@@ -331,7 +331,7 @@ class RunContextTransportTests(_RunCase, unittest.TestCase):
         ex = _exchange(method="POST", status=200, request_body="action=delete",
                        response_headers={"Set-Cookie": "session=abc; Path=/"})
         sent = _serve_run(self, 403)
-        r = asyncio.run(CsrfValidator(allowed_hosts=["target.test"]).validate(
+        r = asyncio.run(self.leg(CsrfValidator(allowed_hosts=["target.test"])).validate(
             _finding("csrf"), ex))
         self.assertEqual(r.status, "not_confirmed")
         self.assertFalse(r.confirmed)
@@ -345,7 +345,7 @@ class FileUploadTests(_RunCase, unittest.TestCase):
         # The leg checks allow_mutating_replay before sending anything, so
         # the mocked-client tests run with it on; the gate itself is mocked out.
         use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
-        self.v = FileUploadValidator(allowed_hosts=["target.test"])
+        self.v = self.leg(FileUploadValidator(allowed_hosts=["target.test"]))
 
     def test_applies_post(self):
         f = _finding("file_upload")
@@ -425,7 +425,7 @@ class RealWrapperFileUploadTests(_RunCase, unittest.TestCase):
     def setUp(self):
         # The run's gate (scope: target.test) admits the upload POST.
         use_policy(self, {"active_enabled": True, "allow_mutating_replay": True})
-        self.v = FileUploadValidator(allowed_hosts=["target.test"])
+        self.v = self.leg(FileUploadValidator(allowed_hosts=["target.test"]))
 
     def _validate_with(self, handler):
         # The leg's GatedAsyncClient sends through the enclosing

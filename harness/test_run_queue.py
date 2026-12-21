@@ -1,4 +1,4 @@
-"""The run queue (harness/run_queue.py, review item 6).
+"""The run queue (harness/run_queue.py).
 
 One deterministic test per row of the scheduling inventory (batch D HANDOFF): each
 replays the failed run's shape on a fake clock and request budget and shows the queue

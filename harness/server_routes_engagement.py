@@ -1,4 +1,4 @@
-"""Engagement state routes: the engagement view, the I16 declarations (protected paths,
+"""Engagement state routes: the engagement view, the operator declarations (protected paths,
 owners) and the access-matrix questions.
 
 Split out of harness/server.py. build_router(srv, router) adds these
@@ -38,7 +38,7 @@ def _declarations_target(host: str, base_url: str) -> tuple[str, int]:
 
 
 def _validated_declarations(protected_paths: list, owners: list) -> None:
-    """422 unless every entry parses under the RV-S / RV-T grammars, so only route
+    """422 unless every entry parses under the protected-path / owner grammars, so only route
     patterns and identity labels are ever saved."""
     from harness.protected_routes import parse_pattern
     from harness.ownership_declarations import _entry
@@ -57,7 +57,7 @@ def _validated_declarations(protected_paths: list, owners: list) -> None:
         raise HTTPException(status_code=422, detail=problems[:20])
 
 
-# --- HU-1: the operator access matrix (logic in harness/access_matrix.py) ---------
+# --- The operator access matrix (logic in harness/access_matrix.py) ---------
 class AccessMatrixAnswersRequest(_BaseModel):
     operator: str = Field(min_length=1, max_length=64)
     answers: list[dict] = Field(default_factory=list, max_length=500)

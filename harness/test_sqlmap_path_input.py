@@ -78,7 +78,7 @@ class SqlmapPathCaseDriveTest(_LoopbackDrive):
 
 
 class SqlmapPathInputValidatorTest(_RunCase, _LoopbackDrive):
-    """The validator on its own (inside an enclosing run), for a GET with a query string."""
+    """The validator on its own (bound to the test's run), for a GET with a query string."""
 
     def _validate(self, url, name="object_id", **kw):
         argvs = []
@@ -88,7 +88,8 @@ class SqlmapPathInputValidatorTest(_RunCase, _LoopbackDrive):
         exchange = HttpExchange(method="GET", url=url, request_headers={}, request_body="",
                                 response_status=200, response_headers={}, response_body="")
         with patch.object(tool_runner, "run_process", side_effect=_fake_sqlmap(argvs)):
-            res = asyncio.run(SqlmapValidator(allowed_hosts=["127.0.0.1"], **kw).validate(finding, exchange))
+            validator = self.leg(SqlmapValidator(allowed_hosts=["127.0.0.1"], **kw))
+            res = asyncio.run(validator.validate(finding, exchange))
         return res, argvs
 
     def test_a_marked_url_keeps_the_query_and_tests_the_segment_only(self):

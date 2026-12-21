@@ -1,4 +1,4 @@
-"""FR-7 (F11): caller-level coverage for the run-INDEPENDENT hypothesis
+"""Caller-level coverage for the run-INDEPENDENT hypothesis
 cache (harness/cache.py ExchangeCache.get_hypothesis/put_hypothesis), wired
 into Orchestrator.analyze() in orchestrator_detect.py behind
 runs.hypothesis_cache.enabled (config.yaml default: false).
@@ -138,8 +138,8 @@ def _fresh_run_context(orch: Orchestrator, host: str) -> RunContext:
     """A brand-new RunContext (fresh run_id -> fresh cache_namespace) each
     call -- the run-namespaced full-response cache (ExchangeCache.get/put)
     can therefore never cross-run-hit between two calls that each pass one
-    of these in, exactly the gap FR-7 exists to close for the pre-proof
-    half of the work."""
+    of these in; the run-independent hypothesis cache covers the pre-proof
+    half of the work across runs."""
     return RunContext.create(allowed_hosts=[host], config=orch.config)
 
 
@@ -410,15 +410,13 @@ class HypothesisCacheDefaultOffTests(_HypothesisCacheTestBase):
 
 
 class FailedStageNotCachedTests(_HypothesisCacheTestBase):
-    """#5 -- R6 (FR-7 lifecycle): a FAILED inference stage must never be cached
+    """#5 -- lifecycle: a FAILED inference stage must never be cached
     as a reusable hypothesis. With the flag ON, run analyze() twice on identical
     traffic under fresh RunContexts. Run 1's pipeline FAILS (its model agent
-    reports a raw_error; batch I2 removed the critique stage that used to
-    carry a failed StageOutcome) and comes back degraded; because that failure is NOT cached,
+    reports a raw_error) and comes back degraded; because that failure is NOT cached,
     run 2 (a fresh RunContext) RE-INVOKES the pipeline instead of replaying the
-    failure, and recovers healthy. Pre-R6, the failed stage was put_hypothesis'd,
-    so run 2 hit the cache -- staying degraded with NO new pipeline call, which
-    prolonged the outage until TTL/bypass."""
+    failure, and recovers healthy. A cached failed stage would make run 2 hit
+    the cache -- staying degraded with NO new pipeline call until TTL/bypass."""
 
     async def test_failed_stage_is_not_cached_and_next_run_recovers(self):
         from unittest.mock import patch, AsyncMock

@@ -157,7 +157,7 @@ class EvidenceOrderTests(_RunCase, unittest.IsolatedAsyncioTestCase):
     async def _validate(self, output):
         with _sqlmap_says(output), \
                 patch("httpx.AsyncClient.request", new_callable=AsyncMock, return_value=self.same):
-            return await SqlmapValidator(binary="sqlmap").validate(_finding("sqli"), self.exchange)
+            return await self.leg(SqlmapValidator(binary="sqlmap")).validate(_finding("sqli"), self.exchange)
 
     async def test_points_lead_the_evidence_and_the_banner_trails(self):
         result = await self._validate(GET_BOOLEAN)
@@ -326,7 +326,7 @@ class CoverageCellEvidenceTests(_RunCase, unittest.TestCase):
         same = httpx.Response(200, content=b"same", request=httpx.Request("POST", exchange.url))
 
         async def run_leg(*args):
-            return await SqlmapValidator(binary="sqlmap").validate(_finding("sqli"), exchange)
+            return await self.leg(SqlmapValidator(binary="sqlmap")).validate(_finding("sqli"), exchange)
         with _sqlmap_says(_JSON_Q_BOOLEAN), \
                 patch("httpx.AsyncClient.request", new_callable=AsyncMock, return_value=same):
             asyncio.run(tracker.drive_coverage_legs(run_leg, driveable={"sqlmap"}, budget=1))

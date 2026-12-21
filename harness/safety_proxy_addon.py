@@ -245,10 +245,16 @@ class SafetyProxyAddon:
         cross-process visibility, and it does that by being the single
         vantage point all traffic passes through, not by sharing memory
         with the in-process gate.
+
+        Only that file is read (config.local.yaml is not merged); its values
+        are parsed as strictly as the server's config (harness/config.yaml is
+        the schema): a misspelt or wrong-typed key raises ConfigError and the
+        proxy does not start.
         """
+        from harness import config_model
         try:
-            with open(self._config_path) as f:
-                full_config = yaml.safe_load(f) or {}
+            with open(self._config_path, encoding="utf-8") as f:
+                values = yaml.safe_load(f) or {}
         except FileNotFoundError:
             log.critical(
                 "safety_proxy: could not find config.yaml at %s -- refusing to "
@@ -256,8 +262,8 @@ class SafetyProxyAddon:
                 self._config_path,
             )
             raise
-        validators_cfg = full_config.get("validators", {})
-        return safety_gate.SafetyGate(safety_gate.SafetyGateConfig.from_dict(validators_cfg))
+        validators = config_model.build_config(values).typed.validators
+        return safety_gate.SafetyGate(safety_gate.SafetyGateConfig.from_settings(validators))
 
     # ------------------------------------------------------------------
     # mitmproxy lifecycle hooks

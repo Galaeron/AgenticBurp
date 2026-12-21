@@ -1,5 +1,5 @@
 """
-Byte-identical regression coverage for the P1-3 (partial) reroute of
+Byte-identical regression coverage for the reroute of
 testing/strict_score.py's four inline precision/recall/F1 blocks onto the
 shared testing/eval_metrics.py primitives (score_exact_class's per-class +
 micro blocks, score_evidence_supported's per-class + micro blocks).
@@ -138,7 +138,7 @@ class ScoreEvidenceSupportedByteIdenticalTest(unittest.TestCase):
 
 
 class ZeroDenominatorNegativeControlTest(unittest.TestCase):
-    """Load-bearing negative control (P1-3 acceptance criterion 3): the
+    """Load-bearing negative control: the
     zero-denominator distinction must survive the reroute -- per-class
     precision/recall stay `None` on a zero denominator (`on_zero=None`),
     while micro/overall stay `0.0` (`on_zero=0.0`), never the reverse and

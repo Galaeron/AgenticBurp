@@ -270,7 +270,7 @@ class MatrixTests(unittest.TestCase):
         nt = m.not_tested()
         self.assertGreater(len(nt), 0)
         for item in nt:
-            # RV-O O6: an unfinalized matrix lists its still-pending cells too
+            # An unfinalized matrix lists its still-pending cells too
             # (the old ("not_applicable", "skipped") set hid them).
             self.assertIn(item["status"], ("not_applicable", "skipped", "pending"))
             self.assertTrue(item["reason"])
@@ -322,8 +322,8 @@ class NegativeControlTests(unittest.TestCase):
         self.assertEqual(len(m.cells()), 0)
 
     def test_not_tested_lists_unexecuted_cells_never_an_executed_verdict(self):
-        # RV-O O7: renamed from test_not_tested_lists_only_na_and_skipped, the
-        # rule before RV-M M2 (blocked/inconclusive/error) and RV-O O6 (pending).
+        # Every unexecuted cell is listed: not_applicable and skipped, and also
+        # blocked/inconclusive/error and pending.
         m = CoverageMatrix()
         m.fill_applicability(["user"], {"GET /x": {"path": "/x", "methods": ("GET",),
                                                     "access": {}, "reachable_roles": [],

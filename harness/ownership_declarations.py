@@ -55,22 +55,35 @@ def config_problems(config):
     return problems
 
 
+def configured_owners(config):
+    """authz.owners (None when unset) of typed settings, a LoadedConfig or a
+    config dict. Only the authz section of a dict is parsed (strictly: a misspelt
+    authz key, or owners that do not map hosts to lists, raise ConfigError), so a
+    run's config snapshot with derived keys is accepted."""
+    from harness import config_model
+    if config is None or isinstance(config, dict):
+        return config_model.section_from('authz', (config or {}).get('authz')).owners
+    return config_model.settings_from(config).authz.owners
+
+
 def load_ownership(config, target_url, identities, *, engagement_owners=None):
+    """The ownership ledger for `target_url` from the config's authz.owners
+    (typed settings, a LoadedConfig or a config dict: see configured_owners) and
+    an engagement's own declared owners. An entry that does not parse is logged
+    and ignored; the section's shape is checked strictly."""
     ledger = OwnershipLedger()
     known = {i.get('name') for i in identities}
     target = _target_of(target_url)
     scheme = urlsplit(target_url).scheme.lower()
-    problems = config_problems(config)
-    authz = (config or {}).get('authz', {})
-    mapping = authz.get('owners', {}) if isinstance(authz, dict) else {}
+    mapping = configured_owners(config) or {}
+    problems = config_problems({'authz': {'owners': mapping}})
     lists = []
-    if isinstance(mapping, dict):
-        for host, entries in mapping.items():
-            try:
-                if target and _key_matches(_parse_host_key(host), target, scheme):
-                    lists.append((f'config authz.owners[{host!r}]', entries))
-            except ValueError:
-                pass
+    for host, entries in mapping.items():
+        try:
+            if target and _key_matches(_parse_host_key(host), target, scheme):
+                lists.append((f'config authz.owners[{host!r}]', entries))
+        except ValueError:
+            pass
     if engagement_owners is not None:
         lists.append(('engagement owners', engagement_owners))
     for source, entries in lists:

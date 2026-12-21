@@ -1,7 +1,7 @@
 """WL-05 sensitive-file content signatures: which artifact class a path is, whether a 2xx body
 carries that class's structure, the verdict and the finding it becomes.
 
-Part of the ARC-9 split of harness.api_surface_discovery. Import these names from
+Split out of harness.api_surface_discovery. Import these names from
 harness.api_surface_discovery, the facade, not from this module.
 """
 from __future__ import annotations

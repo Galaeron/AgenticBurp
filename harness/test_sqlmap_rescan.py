@@ -94,7 +94,7 @@ class FullScanCoverPredicateTests(_RunCase, unittest.TestCase):
         return finding
 
     def test_query_and_form_parameters_present_in_the_request(self):
-        v = SqlmapValidator()
+        v = self.leg(SqlmapValidator())
         query = _ex("http://127.0.0.1/a?q=1&page=2")
         form = _ex("http://127.0.0.1/a", "POST",
                    {"Content-Type": "application/x-www-form-urlencoded"}, "user=x&pw=y")
@@ -102,7 +102,7 @@ class FullScanCoverPredicateTests(_RunCase, unittest.TestCase):
         self.assertEqual(v.full_scan_covers(self._finding("body_form", "pw"), form), ("body_form", "pw"))
 
     def test_control_absent_json_path_and_unbound_inputs_are_not_covered(self):
-        v = SqlmapValidator()
+        v = self.leg(SqlmapValidator())
         query = _ex("http://127.0.0.1/a/7?q=1")
         json_body = _ex("http://127.0.0.1/a", "POST", {"Content-Type": "application/json"},
                         '{"q": 1}')
@@ -114,7 +114,7 @@ class FullScanCoverPredicateTests(_RunCase, unittest.TestCase):
             self.assertIsNone(v.full_scan_covers(finding, exchange))
 
     def test_a_full_scan_that_detected_something_covers_no_case(self):
-        registry, validator = ExecutionRegistry(), _Counting()      # confirmed scans
+        registry, validator = ExecutionRegistry(), self.leg(_Counting())      # confirmed scans
         validator.full_scan_covers = lambda finding, exchange: ("query", "q")
         exchange = _ex("http://127.0.0.1/a?q=1")
 
@@ -136,8 +136,8 @@ class ClassFreeKeyTests(_RunCase, unittest.TestCase):
     CLASSES = ("sqli", "sql_injection", "insecure_direct_object_reference")
 
     def _validate_each(self):
-        registry, validator = ExecutionRegistry(), _Counting(status="not_confirmed",
-                                                             confirmed=False)
+        registry, validator = ExecutionRegistry(), self.leg(_Counting(status="not_confirmed",
+                                                             confirmed=False))
         cache = _ConfirmationCache(None, lambda *a: "unused", registry=registry)
         exchange = _ex("http://127.0.0.1/api/items/1?q=a")
 

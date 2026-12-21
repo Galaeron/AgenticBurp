@@ -22,7 +22,7 @@ class _Resp:
 
 
 def _with_run(fn, *, gate=None, hosts=("t.test",)):
-    """Run `fn(ctx)` against a standalone run context (ARC-7: the probe sends only
+    """Run `fn(ctx)` against a standalone run context (the probe sends only
     through a run). The tests patch httpx.AsyncClient.request, which that run's
     transport uses, so no socket is opened."""
     async def go():
@@ -74,7 +74,7 @@ class MissingAuthProbeTests(unittest.TestCase):
         self.assertEqual(o.finding.severity, "high")
 
     def test_unauth_2xx_on_undeclared_endpoint_is_only_a_candidate(self):
-        # RV-G R15: data served anonymously is not missing authentication unless
+        # Data served anonymously is not missing authentication unless
         # the endpoint is known to need it; a public catalogue looks the same.
         m = {("GET", "http://t.test/api/report"): {"unauth": (200, '{"salary": 90000}')}}
         o = self._probe(m, CallShape("GET", "/api/report"))
@@ -248,7 +248,7 @@ class MissingAuthProbeTests(unittest.TestCase):
         finally:
             fixture.close()
 
-    # --- ARC-7: no raw fallback; a run is required ---
+    # --- No raw fallback; a run is required ---
     def test_a_missing_run_context_is_a_type_error(self):
         """Negative control for the signature: forgetting the run cannot silently
         fall back to a private client."""

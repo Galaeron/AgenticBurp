@@ -13,7 +13,7 @@ client-trusted value flows (price/quantity/role/is_admin/id), sensitive sinks
 (payment/PII/admin/file), and RANKED chaining hypotheses linking an object/
 workflow weakness to a sink.
 
-Design constraints (P2-1, enforced by tests):
+Design constraints (enforced by tests):
   - STRUCTURE-ONLY, ANONYMIZED input by default (mirrors feature_projection.py):
     method / path template with ids collapsed to `{id}` / parameter NAMES /
     roles / response shape -- never raw bodies/values/ids. A richer projection
@@ -23,10 +23,10 @@ Design constraints (P2-1, enforced by tests):
     anonymized projection, so it performs no egress at all.
   - The ASM is hypotheses, not facts: this module NEVER sets `confirmed`, NEVER
     produces a validator-ready URL/command, and produces ZERO live sends.
-  - Every chaining hypothesis emits an evidence-ledger HYPOTHESIS event (P0-1)
+  - Every chaining hypothesis emits an evidence-ledger HYPOTHESIS event
     keyed on the hypothesis id, so a later proposed chain step is reconstructable
     to its originating hypothesis and the observed (structure-only) evidence.
-  - Treat all response/body text as untrusted (P1-1): the deterministic core
+  - Treat all response/body text as untrusted: the deterministic core
     keys only off endpoint SHAPE and parameter NAMES, never off attacker-
     controllable response prose.
 
@@ -453,7 +453,7 @@ class BusinessContextAgent:
     def _emit_hypotheses(self, asm: ApplicationSemanticModel, run_id: str = "") -> None:
         """One evidence-ledger HYPOTHESIS event per chaining hypothesis, keyed on
         the hypothesis id, so a later proposed chain step is reconstructable to
-        its origin + the structure-only evidence it rests on (P0-1). Best-effort:
+        its origin + the structure-only evidence it rests on. Best-effort:
         a ledger hiccup must never break the planning pass."""
         try:
             from harness import evidence_ledger

@@ -126,14 +126,14 @@ class GradeFindingsTests(unittest.TestCase):
         self.assertEqual(graded["f1"]["support"], "supported")
         self.assertEqual(graded["f1"]["tier"], "differential_reproduced")
 
-    def test_one_exchange_recorded_as_baseline_and_attack_is_not_differential(self):  # R40
+    def test_one_exchange_recorded_as_baseline_and_attack_is_not_differential(self):
         findings = [_finding("f1", "EX1", "sql injection")]
         proofs = [_proof(baseline_artifact_id="a1", attack_artifact_id="a1")]
         graded = grade_findings(findings, proofs, [_case()], [_artifact("a1")])
         self.assertEqual(graded["f1"]["support"], "supported")
         self.assertEqual(graded["f1"]["tier"], "captured")
 
-    def test_baseline_and_attack_ids_differing_only_by_padding_are_one_exchange(self):  # R40
+    def test_baseline_and_attack_ids_differing_only_by_padding_are_one_exchange(self):
         findings = [_finding("f1", "EX1", "sql injection")]
         proofs = [_proof(baseline_artifact_id="a1", attack_artifact_id=" a1 ")]
         graded = grade_findings(findings, proofs, [_case()], [_artifact("a1"), _artifact(" a1 ")])
@@ -146,7 +146,7 @@ class GradeFindingsTests(unittest.TestCase):
         self.assertEqual(report["per_finding"]["f1"]["tier"], "captured")
         self.assertEqual(report["tier_counts"], {"captured": 1})
 
-    def test_fault_injection_old_differential_rule_is_detected(self):  # R40 defect injection
+    def test_fault_injection_old_differential_rule_is_detected(self):  # defect injection
         import evidence_grade
 
         def pre_fix(proof):  # id presence only: the rule this fix replaced
@@ -193,7 +193,7 @@ class PredictionsFromFindingsTests(unittest.TestCase):
 
 class ScoreWithEvidenceTests(unittest.TestCase):
     """Caller-level: drives real strict_score.score() with a real hook built
-    from synthetic evidence artifacts -- proves the full PR-3 -> PR-4 wiring,
+    from synthetic evidence artifacts -- proves the full evidence-artifact -> tier wiring,
     not just the tier classifier in isolation."""
 
     def test_class_correct_and_captured_finding_is_evidence_supported_tp(self):

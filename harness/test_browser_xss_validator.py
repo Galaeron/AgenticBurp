@@ -87,7 +87,7 @@ class BrowserXssValidatorTests(_RunCase, unittest.TestCase):
         global_throttle.configure(0)
 
     def _validate(self, driver, exchange=None, **kw):
-        v = BrowserXssValidator(allowed_hosts=["shop.test"], driver=driver, **kw)
+        v = self.leg(BrowserXssValidator(allowed_hosts=["shop.test"], driver=driver, **kw))
         return asyncio.run(v.validate(_finding(), exchange or _exchange()))
 
     def test_confirms_on_console_execution(self):
@@ -166,7 +166,7 @@ class BrowserXssValidatorTests(_RunCase, unittest.TestCase):
         browser_driver.default_driver = lambda *a, **k: None
         browser_driver.available = lambda *a, **k: (False, "no engine -- run `pip install playwright && playwright install chromium`")
         try:
-            v = BrowserXssValidator(allowed_hosts=["shop.test"], driver=None)
+            v = self.leg(BrowserXssValidator(allowed_hosts=["shop.test"], driver=None))
             r = asyncio.run(v.validate(_finding(), _exchange()))
         finally:
             browser_driver.default_driver, browser_driver.available = orig_d, orig_a
@@ -189,7 +189,7 @@ class BrowserXssValidatorTests(_RunCase, unittest.TestCase):
         self.assertTrue(all("q=" in u for u in driver.visited))
 
     def test_applies_to_xss_finding(self):
-        v = BrowserXssValidator()
+        v = self.leg(BrowserXssValidator())
         self.assertTrue(v.applies(_finding(), _exchange()))
 
 
@@ -237,23 +237,18 @@ class BrowserXssRunContextWiringTests(_RunCase, unittest.TestCase):
         self.assertIs(call["cancel"], rc.cancel)
 
     def test_no_run_never_drives_the_browser(self):
-        """With no run (none bound, none enclosing) the leg skips
-        and never drives the browser. Negative control: the same leg inside the
-        test's enclosing run drives it and forwards that run's policy."""
+        """With no run bound the leg skips and never drives the browser, though
+        the test owns a run. Negative control: the same leg bound to the test's
+        run drives it and forwards that run's policy."""
         from harness.validators.base import NO_RUN_SKIP
-        from harness import run_context as _rc
-        token = _rc._ambient_run.set(None)
-        try:
-            driver = _PolicyAwareDriver()
-            v = BrowserXssValidator(allowed_hosts=["shop.test"], driver=driver)
-            r = asyncio.run(v.validate(_finding(), _exchange()))
-        finally:
-            _rc._ambient_run.reset(token)
+        driver = _PolicyAwareDriver()
+        v = BrowserXssValidator(allowed_hosts=["shop.test"], driver=driver)
+        r = asyncio.run(v.validate(_finding(), _exchange()))
         self.assertEqual(r.status, "skipped")
         self.assertTrue(r.summary.startswith(NO_RUN_SKIP))
         self.assertEqual(driver.calls, [])
         driver = _PolicyAwareDriver()
-        v = BrowserXssValidator(allowed_hosts=["shop.test"], driver=driver)
+        v = self.leg(BrowserXssValidator(allowed_hosts=["shop.test"], driver=driver))
         r = asyncio.run(v.validate(_finding(), _exchange()))
         self.assertEqual(r.status, "confirmed")
         self.assertIs(driver.calls[0]["scope"], self.enclosed_run.scope)

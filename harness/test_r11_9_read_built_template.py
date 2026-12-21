@@ -152,10 +152,10 @@ class GuessedBodyIsNotParametersTest(_RunCase, unittest.TestCase):
 
     def test_stored_xss_does_not_plant_into_a_guess(self):
         f = Finding(vulnerability_class="stored_xss", confidence=0.5, summary="s", evidence="", suggested_test="", basis="derived")
-        self.assertFalse(StoredXssValidator().applies(f, _write()))
+        self.assertFalse(self.leg(StoredXssValidator()).applies(f, _write()))
 
     def test_sqlmap_is_not_launched_on_a_guess_without_query(self):
-        v = SqlmapValidator(allowed_hosts=["127.0.0.1"])
+        v = self.leg(SqlmapValidator(allowed_hosts=["127.0.0.1"]))
         f = Finding(vulnerability_class="sqli", confidence=0.5, summary="s", evidence="", suggested_test="", basis="derived")
         res = asyncio.run(v.validate(f, _write()))
         self.assertEqual(res.status, "skipped", res.summary)

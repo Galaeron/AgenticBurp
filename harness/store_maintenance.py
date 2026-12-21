@@ -3,7 +3,7 @@
 Evidence-blob retention, the host-scoped wipe, and listing, closing and
 expiring per-engagement stores.
 
-Part of the ARC-9 split of harness.store. Import these names from harness.store, the facade,
+Split out of harness.store. Import these names from harness.store, the facade,
 not from this module. A function here reads every store-level name through the facade at
 call time (`_store.<name>`), so a patch or assignment on harness.store (`store._DB_PATH = ...`,
 `patch.object(store, "_connect")`) reaches it. The facade owns the mutable state; this
@@ -19,14 +19,12 @@ from pathlib import Path
 
 
 # ---------------------------------------------------------------------------
-# P3-1 (partial): retention/expiry for evidence_blobs. Config-gated, OFF by
-# default (evidence_retention_days=0 => keep-forever, today's current
-# behavior, byte-identical). Purging is safe because evidence_blob_resolves()
+# Retention/expiry for evidence_blobs. Config-gated, OFF by default
+# (evidence_retention_days=0 => keep forever). Purging is safe because evidence_blob_resolves()
 # (store_proofs) already reports a deleted (or corrupted) blob as unresolved, and
 # blobs are read-only w.r.t. every verdict/severity/scope decision (see the
-# _EVIDENCE_BLOB_SCHEMA comment). Nothing calls these automatically yet --
-# wiring this to a scheduler/endpoint, and a "wipe engagement" action, are
-# later P3-1 slices.
+# _EVIDENCE_BLOB_SCHEMA comment). No scheduler or endpoint calls these
+# automatically; they are explicit maintenance seams.
 # ---------------------------------------------------------------------------
 
 def purge_evidence_blobs_older_than(max_age_seconds: float, *, now: float | None = None) -> int:
@@ -49,8 +47,8 @@ def purge_evidence_blobs_older_than(max_age_seconds: float, *, now: float | None
 def apply_retention_policy(retention_days: float, *, now: float | None = None) -> int:
     """Explicit maintenance seam: purge evidence blobs older than
     `retention_days`. retention_days <= 0 (the shipped default) => disabled,
-    no-op returning 0. Returns rows deleted. Wiring this to a scheduler/endpoint
-    is a later P3-1 slice."""
+    no-op returning 0. Returns rows deleted. No scheduler or endpoint calls
+    it."""
     if retention_days <= 0:
         return 0
     return _store.purge_evidence_blobs_older_than(retention_days * 86400.0, now=now)
@@ -67,11 +65,10 @@ def apply_retention_from_config(cfg, *, now: float | None = None) -> int:
 
 
 # ---------------------------------------------------------------------------
-# P3-1 (partial): the explicit "wipe engagement" action -- host-scoped
-# deletion of a host's persisted evidence. Callable-only: nothing in this
-# codebase invokes it automatically (no server endpoint/startup wiring --
-# that wiring, if ever wanted, is a later P3-1 slice), mirroring the already-
-# landed retention functions above.
+# The explicit "wipe engagement" action -- host-scoped deletion of a host's
+# persisted evidence. Nothing invokes it automatically: its only caller is the
+# opt-in, auth-gated DELETE /engagement/{host}/evidence route
+# (server_routes_data, off unless server.enable_wipe_endpoint is set).
 #
 # Table inventory (every CREATE TABLE in store_schema was checked; each is
 # either touched below via a column CONFIRMED to exist on it, or deliberately
@@ -85,28 +82,28 @@ def apply_retention_from_config(cfg, *, now: float | None = None) -> int:
 #     sessions               -- host
 #     issue_merges           -- host
 #     engagement_state       -- host (also scoped_engagement_state and its
-#                                engagement_parts, item 17)
+#                                engagement_parts)
 #     finding_suppressions   -- fingerprint (structurally host-scoped: `host`
 #                                is the first component hashed into
 #                                finding_fingerprint(), so two different
 #                                hosts never share a fingerprint)
 #     finding_observations   -- fingerprint (the SAME fingerprint persist_
 #                                findings() computes and writes there)
-#     exchange_observations  -- host (I02-C; every pile on that host); its
+#     exchange_observations  -- host (every pile on that host); its
 #                                evidence_sha256 joins the blob guard below
 #     observation_attributions -- observation_id of those observations
 #     proof_records          -- case_id / finding_ref / proof_id (all three
 #                                are real columns on this table; a row
 #                                matching any of them belongs to one of the
 #                                target host's findings)
-#     proof_identity         -- proof_id no longer in proof_records (AR-08a)
+#     proof_identity         -- proof_id no longer in proof_records
 #     finding_inputs         -- fingerprint (finding dedup; same fingerprints
 #                                as finding_observations)
-#     engagement_declarations -- host, or host:port (I16 persistence)
+#     engagement_declarations -- host, or host:port (saved declarations)
 #     ledger_events          -- finding_ref (sizes case_ids UNION finding_ids
 #                                of the target host's findings -- see the
 #                                blob-guard comment below for why)
-#     ledger_chain           -- event_id of those ledger_events (ARC-13),
+#     ledger_chain           -- event_id of those ledger_events,
 #                                deleted just before them
 #     evidence_blobs         -- sha256, but ONLY the `candidate -
 #                                other_referenced` subset (see below); this
@@ -236,7 +233,7 @@ def wipe_engagement(host: str) -> dict:
 
         candidate = _store._ledger_blob_hashes(conn, target_refs)
         other_referenced = _store._ledger_blob_hashes(conn, other_refs)
-        # I02-C: observation evidence follows the same shared-blob rule -- the
+        # Observation evidence follows the same shared-blob rule -- the
         # target host's observation blobs are candidates, and any blob another
         # host's observation names is protected.
         target_observations = conn.execute(
@@ -273,8 +270,8 @@ def wipe_engagement(host: str) -> dict:
         else:
             counts["evidence_blobs"] = 0
 
-        # (d) ledger_events -- finding_ref IN (case_ids UNION finding_ids). ARC-13:
-        # their ledger_chain rows go first (the subquery needs the events).
+        # (d) ledger_events -- finding_ref IN (case_ids UNION finding_ids).
+        # Their ledger_chain rows go first (the subquery needs the events).
         if target_refs:
             placeholders = ",".join("?" for _ in target_refs)
             counts["ledger_chain"] = conn.execute(
@@ -308,7 +305,7 @@ def wipe_engagement(host: str) -> dict:
             counts["proof_records"] = cur.rowcount
         else:
             counts["proof_records"] = 0
-        # AR-08a: a proof's persisted fingerprint goes with the proof.
+        # A proof's persisted fingerprint goes with the proof.
         counts["proof_identity"] = conn.execute(
             "DELETE FROM proof_identity WHERE proof_id NOT IN (SELECT proof_id FROM proof_records)"
         ).rowcount
@@ -349,7 +346,7 @@ def wipe_engagement(host: str) -> dict:
 
         conn.execute("DELETE FROM plan_dispatch_notes WHERE plan_id IN "
                      "(SELECT plan_id FROM test_plans WHERE host = ?)", (host,))
-        # ARC-4: the plane's dispatch nonces, and the dispatch/submission/refusal
+        # The plane's dispatch nonces, and the dispatch/submission/refusal
         # ledger events the server keys on "plan:<plan_id>".
         conn.execute("DELETE FROM plane_dispatches WHERE plan_id IN "
                      "(SELECT plan_id FROM test_plans WHERE host = ?)", (host,))
@@ -397,13 +394,13 @@ def wipe_engagement(host: str) -> dict:
         counts["scoped_engagement_state"] = cur.rowcount
         cur = conn.execute("DELETE FROM engagement_parts WHERE host = ?", (host,))
         counts["engagement_parts"] = cur.rowcount
-        # I16: the operator's saved declarations for this host (any port when the
+        # The operator's saved declarations for this host (any port when the
         # caller names the bare host, one port when it names host:port).
         cur = conn.execute(
             "DELETE FROM engagement_declarations WHERE host = lower(?) OR host || ':' || port = lower(?)",
             (host, host))
         counts["engagement_declarations"] = cur.rowcount
-        # HU-1: the operator's access-matrix answers for this host, every
+        # The operator's access-matrix answers for this host, every
         # engagement (the bare host covers every port, host:port only that one).
         # The table is created on first save, so a store without it has none.
         try:
@@ -421,7 +418,7 @@ def wipe_engagement(host: str) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# OPS-5: list, close and expire engagement stores (layout in store_layout).
+# List, close and expire engagement stores (layout in store_layout).
 # Close is the one destructive path: it always exports first, and
 # data_maintenance.close_engagement_store does the file work.
 # ---------------------------------------------------------------------------

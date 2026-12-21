@@ -1,7 +1,7 @@
 """The WSTG / PortSwigger Academy check catalog: CHECK_CATALOG (the code-defined rows), the
 caller-independent set that marks rows, and CHECKS_BY_ID.
 
-Part of the ARC-9 split of harness.coverage_model. Import these names from
+Split out of harness.coverage_model. Import these names from
 harness.coverage_model, the facade, not from this module.
 """
 from __future__ import annotations

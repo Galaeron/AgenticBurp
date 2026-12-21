@@ -67,15 +67,19 @@ class VulnBudgetPolicy:
     min_actionable_confidence: float = 0.4
 
     @classmethod
-    def from_dict(cls, cfg: dict | None) -> "VulnBudgetPolicy":
-        cfg = cfg or {}
-        cap = cfg.get("max_tokens_per_vuln")
+    def from_config(cls, section) -> "VulnBudgetPolicy":
+        """The policy from the typed `retry_budget` section, or a dict of it (or
+        None) merged over config.yaml's retry_budget and parsed strictly: a
+        misspelt or wrong-typed key raises ConfigError. max_tokens_per_vuln 0
+        means no per-vulnerability token cap."""
+        from harness import config_model
+        budget = config_model.section_from("retry_budget", section)
         return cls(
-            max_retries=int(cfg.get("max_retries", 2)),
-            max_agents=int(cfg.get("max_agents", 3)),
-            max_tokens_per_vuln=int(cap) if cap else None,
-            stop_on_found=bool(cfg.get("stop_on_found", True)),
-            min_actionable_confidence=float(cfg.get("min_actionable_confidence", 0.4)),
+            max_retries=budget.max_retries,
+            max_agents=budget.max_agents,
+            max_tokens_per_vuln=budget.max_tokens_per_vuln or None,
+            stop_on_found=budget.stop_on_found,
+            min_actionable_confidence=float(budget.min_actionable_confidence),
         )
 
     def merged_with(self, overrides: dict | None) -> "VulnBudgetPolicy":

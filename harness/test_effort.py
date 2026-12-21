@@ -129,18 +129,12 @@ class EffortBudgetDurationTests(unittest.TestCase):
 
     def test_deadline_set_at_construction_not_first_spend(self):
         """
-        SC-8 contract inversion, not a weakening: the test this replaces
-        (test_deadline_set_on_first_spend_not_construction) asserted the
-        PRE-SC-8 contract -- that the deadline armed only on the first
-        record(), so an idle budget with max_duration_s set could never
-        expire from time alone before any work was dispatched. SC-8
-        deliberately inverts that: __post_init__ now sets the deadline at
-        construction, so a budget is live (and can expire) from the
-        moment it exists. This is harder-not-looser (a stalled/idle
-        dispatcher can no longer sit past its wall-clock budget
-        unnoticed), so the old assertion (allowed, reason) == (True, "")
-        with no record() call is now REQUIRED to fail once time passes
-        the deadline -- which is what this test checks.
+        __post_init__ sets the deadline at construction, not on the first
+        record(), so a budget is live (and can expire) from the moment it
+        exists: a stalled/idle dispatcher cannot sit past its wall-clock
+        budget unnoticed. With no record() call, (allowed, reason) ==
+        (True, "") is REQUIRED to fail once time passes the deadline --
+        which is what this test checks.
         """
         clock = _FakeClock()
         budget = EffortBudget(mode=BudgetMode.HARD, max_duration_s=10, clock=clock)
@@ -175,7 +169,7 @@ class EffortBudgetReservationTests(unittest.TestCase):
         total_tokens=3 HARD budget. Without a lock serializing
         check-then-increment, multiple threads could all observe
         spent(0) + _reserved(0) < 3 and all succeed, jointly overshooting
-        the budget -- the exact race SC-8 closes. With the lock,
+        the budget -- the race the lock closes. With the lock,
         reservation k is admitted only while spent(0) + _reserved(k-1) < 3
         (k = 1, 2, 3), so exactly 3 of the 10 succeed, deterministically,
         every run.
@@ -220,8 +214,7 @@ class EffortBudgetReservationTests(unittest.TestCase):
         """Admission must include the REQUESTED amount, not just
         committed+in-flight spend -- a HARD budget of 1000 must reject a
         single reserve(1600) outright instead of admitting it and ending up
-        120% over cap. (Previously accepted -- this is the exact
-        counterexample the R4 review named.)"""
+        120% over cap."""
         budget = EffortBudget(mode=BudgetMode.HARD, total_tokens=1000)
         ok, reason = budget.reserve(1600)
         self.assertFalse(ok)
@@ -242,7 +235,7 @@ class EffortBudgetReservationTests(unittest.TestCase):
         self.assertTrue(reason2)
 
     def test_reserve_admission_uses_actual_requested_amount_unequal_sizes(self):
-        """R4 (acceptance: the unequal-size case): admission is judged on each
+        """The unequal-size case: admission is judged on each
         call's ACTUAL requested amount, not a fixed step. Against a 1000 HARD
         budget, reserve(700) is admitted; a differently-sized reserve(400) is
         refused because 700+400=1100 > 1000, leaving _reserved at 700. A

@@ -1,6 +1,6 @@
 """Check model: the applicability predicates, ExternalRef and the Check row type.
 
-Part of the ARC-9 split of harness.coverage_model. Import these names from
+Split out of harness.coverage_model. Import these names from
 harness.coverage_model, the facade, not from this module.
 """
 from __future__ import annotations
@@ -132,7 +132,7 @@ def _accepts_create(endpoint: dict) -> tuple[bool, str]:
     return False, "endpoint accepts no POST create"
 
 
-# --- WG-2: narrow predicates for the rows of already-registered validators. Each
+# --- Narrow predicates for the rows of already-registered validators. Each
 # fires only where the exchange shape fits the validator's own oracle, so a new row
 # does not add coverage-drive work on endpoints its leg would decline anyway.
 
@@ -274,7 +274,7 @@ class Check:
     """A single security check in the catalog.
 
     The `id` is the check's PRIMARY identifier. For checks that map cleanly onto a
-    WSTG test it is the current WSTG id (WG-1: checked against the vendored list in
+    WSTG test it is the current WSTG id (checked against the vendored list in
     `harness/wstg_ids.py`; `wstg_version` names the release it is anchored to). For a
     scenario with NO clean WSTG mapping it is an INTERNAL `AV-*` id, and the real
     external sources live in `external_refs` -- so the catalog never falsely labels a
@@ -294,12 +294,12 @@ class Check:
     wstg_version: str = WSTG_RELEASE_LABEL   # the WSTG release a genuine WSTG id is anchored to
     external_refs: tuple[ExternalRef, ...] = ()   # independently-verified external sources
     origin_scoped: bool = False  # A transport/deployment fact, not a response policy.
-    # WG-2 (4): finding-class tokens (lower-case; space and snake forms) that pick out
+    # Finding-class tokens (lower-case; space and snake forms) that pick out
     # THIS row among the rows sharing its canonical class, so one finding is attributed
     # to the one cell it names, not to every sibling. Required on every row of a shared
     # class (`shared_class_specificity_problems`); no token may sit on two rows.
     specific_classes: tuple[str, ...] = ()
-    # WG-2 (3): the class the coverage driver hands the leg. Empty = vulnerability_class.
+    # The class the coverage driver hands the leg. Empty = vulnerability_class.
     # Lets a shared-class row route to its own sub-check (e.g. auth_sequence's enum leg).
     leg_class: str = ""
     # True when the check's verdict on an endpoint does not depend on who

@@ -99,7 +99,7 @@ class OobOracleTest(_RunCase, unittest.TestCase):
         the collaborator really receives the callback -- the oracle reproduces
         N-of-N with no negative control required (self-controlling OOB) ->
         VERIFIED."""
-        validator = SsrfValidator(allowed_hosts=["127.0.0.1"], timeout=2.0)
+        validator = self.leg(SsrfValidator(allowed_hosts=["127.0.0.1"], timeout=2.0))
         registry = OracleRegistry(FakeSsrfOnlyRegistry(validator), n_required=2)
         exchange = HttpExchange(
             url=f"{self._base}/ssrf/fetch?url=http://example.invalid/x", method="GET",
@@ -115,7 +115,7 @@ class OobOracleTest(_RunCase, unittest.TestCase):
         server-side fetch, so the collaborator never sees a callback -- the
         oracle must NOT reproduce, and the finding must stay a CANDIDATE, not
         be fake-verified."""
-        validator = SsrfValidator(allowed_hosts=["127.0.0.1"], timeout=2.0)
+        validator = self.leg(SsrfValidator(allowed_hosts=["127.0.0.1"], timeout=2.0))
         registry = OracleRegistry(FakeSsrfOnlyRegistry(validator), n_required=2)
         exchange = HttpExchange(
             url=f"{self._base}/ssrf/safe?url=http://example.invalid/x", method="GET",

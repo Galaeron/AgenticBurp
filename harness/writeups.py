@@ -1,4 +1,4 @@
-"""HU-6: draft write-ups for proven issues, bound to the proof facts.
+"""Draft write-ups for proven issues, bound to the proof facts.
 
 Read-only; sends no target traffic. A write-up is drafted only for a
 PROOF-BOUND issue: one whose export evidence_state is ``confirmed`` and that

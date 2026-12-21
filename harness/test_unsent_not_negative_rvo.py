@@ -1,5 +1,5 @@
-"""Code review 02, batch RV-O: RV-L's rule for four more validators, SSRF's late
-callback, RV-M's coverage-record residuals, and the owner's XSS dialog rule.
+"""Unsent is not negative for four more validators, SSRF's late callback, the
+coverage-record residuals, and the owner's XSS dialog rule.
 
 O1 header_injection, O2 command_injection, O3 stored_xss and O4
 web_cache_poisoning returned a negative when no probe was answered. O5 lets an
@@ -276,7 +276,7 @@ class _ExecutingDriver:
 
 class StoredXssUnsentTests(_RvoBase):
     """O3: a plant that never landed, or a render that was never read back, is
-    not a negative. RV-E2's execution rule is unchanged."""
+    not a negative. The stored-XSS execution rule still applies."""
 
     URL = "http://shop.invalid/note"
 

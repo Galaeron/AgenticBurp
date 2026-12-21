@@ -114,9 +114,9 @@ class ReconCapturedLinkTests(_StateBase):
                            live_page='<html><a href="/account/logout">logout</a></html>')
         self.assertFalse([u for u in sent if "logout" in u], sent)
 
-    def test_standalone_crawl_without_a_run_is_scope_and_navigation_checked(self):
-        # No RunContext executor on this path, so nothing but the validator's own
-        # gates stands between a captured link and the network.
+    def test_standalone_crawl_is_scope_and_navigation_checked(self):
+        # A validator validated directly (no orchestrator) under the test's run:
+        # the validator's own gates decide which captured links reach the network.
         page = ('<html><a href="/distinct-child">child</a>'
                 '<a href="//evil.invalid/steal">off scope</a>'
                 '<a href="/account/logout">logout</a></html>')
@@ -136,7 +136,7 @@ class ReconCapturedLinkTests(_StateBase):
 
         async def go():
             async with _recon_validator() as validator:
-                return await validator.validate(finding, ex)
+                return await self.leg(validator).validate(finding, ex)
 
         with patch.object(httpx.AsyncClient, "request", fake_request):
             asyncio.run(go())
