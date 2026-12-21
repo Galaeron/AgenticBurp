@@ -17,7 +17,8 @@ implement or duplicate any confirmation-tier / scope-policy logic.
 Deliberately OUT of scope (left where they already live, to avoid a
 second implementation of the same concern):
 - `validators.active_enabled` / `validators.allow_mutating_replay` --
-  owned by `ValidatorRegistry` / `config_schema.parse_validators_flags`.
+  owned by `ValidatorRegistry`, which reads them from the typed
+  validators section (`settings.validators`).
 - `autonomous_discovery.enabled` -- owned by the autonomous_discovery
   module itself (see orchestrator_detect.py's own comment).
 - `coordinator.cloud_primary` / `coordinator.cloud_reasoning` -- owned by

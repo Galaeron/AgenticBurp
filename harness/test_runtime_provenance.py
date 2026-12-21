@@ -16,7 +16,7 @@ class RuntimeProvenanceTests(_RunCase, unittest.TestCase):
         config = {"server": {"auth_token": "synthetic-private"},
                   "validators": {"active_enabled": False, "allow_mutating_replay": False},
                   "critique": {"temperature": 0},
-                  "agents": {"idor": {"custom_prompt": "synthetic-private-prompt"}}}
+                  "agents": {"idor": {"model": "m"}}}
         original = copy.deepcopy(config)
         orch = NS(validator_registry=NS(active_enabled=True), allowed_hosts=["test.invalid"],
                   ollama=NS(seed=0), coordinator_model="m", coordinator=NS(temperature=0, seed=None),
@@ -26,9 +26,9 @@ class RuntimeProvenanceTests(_RunCase, unittest.TestCase):
             first = describe(config, orch, snapshot)
             orch.ollama.seed = 1
             second = describe(config, orch, snapshot)
-            config["agents"]["idor"]["custom_prompt"] = "changed"
+            config["server"]["auth_token"] = "synthetic-private-changed"
             third = describe(config, orch, snapshot)
-            config["agents"]["idor"]["custom_prompt"] = "synthetic-private-prompt"
+            config["server"]["auth_token"] = "synthetic-private"
         self.assertNotEqual(first["config_hash"], second["config_hash"])
         self.assertNotEqual(second["config_hash"], third["config_hash"])
         self.assertEqual(first["controls"]["ollama"]["seed"], 0)

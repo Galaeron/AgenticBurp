@@ -151,7 +151,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
                 back to resolve_operating_profile's documented no-provenance
                 heuristic -- see its docstring for the residual limitation.
         """
-        # Resolve the named operating profile (config["operating_profile"],
+        # Resolve the named operating profile (settings.operating_profile,
         # default "none") FIRST, before anything below reads `config`. This isn't
         # just about the attributes this method sets on self below -- AgentManager,
         # ValidatorRegistry, Coordinator, and AnalysisPipeline further down all take
@@ -170,7 +170,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         # model every reader uses; `self.config` the same values as a dict.
         loaded = config_model.build_config(config, explicit_keys=explicit_keys)
         config = config_schema.resolve_operating_profile(
-            loaded.data, loaded.data.get("operating_profile"), explicit_keys=explicit_keys)
+            loaded.data, loaded.typed.operating_profile, explicit_keys=explicit_keys)
         self.config = config
         self.settings: config_model.Settings = (
             loaded.typed if config is loaded.data else config_model.parse_config(config))
