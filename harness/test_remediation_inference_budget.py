@@ -1,4 +1,4 @@
-"""R07 benign caller controls. No target sends or active confirmation."""
+"""Inference-budget benign caller controls. No target sends or active confirmation."""
 import asyncio
 import unittest
 from types import SimpleNamespace

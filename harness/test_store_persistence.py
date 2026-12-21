@@ -129,7 +129,7 @@ class WriteBehindTests(_TempStore):
         self.assertEqual(len(chain), 20)
 
     def test_a_write_queued_inside_a_published_run_carries_its_owner_not_the_run(self):
-        """G part 9 slice D: defer_write carries no ContextVar. A ledger write queued
+        """defer_write carries no ContextVar. A ledger write queued
         inside a published run lands with the attribution it was given, and the write
         itself sees no ambient run. Control: the caller, on the loop, does see the run."""
         from harness import run_context as rc
@@ -362,7 +362,7 @@ class EngagementPartsTests(_TempStore):
 # 3. Versioned migrations
 # ---------------------------------------------------------------------------
 def _build_c1d0db35(db: Path) -> dict:
-    """The c1d0db35 schema plus one row in each table this batch touches. Returns
+    """The c1d0db35 schema plus one row in each table the upgrade touches. Returns
     the snapshot it stored, as that build wrote it."""
     snapshot = dict(_real_snapshot(), host="legacy.example", _engagement_id="eng-L", _snapshot_revision=7)
     conn = sqlite3.connect(db)

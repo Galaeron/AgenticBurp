@@ -1,4 +1,4 @@
-"""P3-2 supply-chain hardening: digest-pinned image references (tool_runner), the
+"""Supply-chain hardening: digest-pinned image references (tool_runner), the
 offline CycloneDX SBOM and image-pin report (supply_chain), and the CI audit job.
 The docker seam is mocked -- nothing is pulled or run."""
 import json

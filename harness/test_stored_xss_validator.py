@@ -55,7 +55,7 @@ class StoredXssGateSelectionTests(unittest.TestCase):
 
 
 class _PolicyAwareDriver:
-    """Records the SC-7 policy kwargs a caller forwards."""
+    """Records the browser gate/budget policy kwargs a caller forwards."""
     def __init__(self):
         self.calls = []
 

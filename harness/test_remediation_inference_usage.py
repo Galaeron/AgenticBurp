@@ -1,4 +1,4 @@
-"""R08 caller controls using benign responses and a no-network MockTransport."""
+"""Inference-usage caller controls using benign responses and a no-network MockTransport."""
 import asyncio
 import json
 import unittest

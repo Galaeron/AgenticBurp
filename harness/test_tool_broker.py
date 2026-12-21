@@ -2,7 +2,7 @@
 
 Every run uses the real launch path (ToolBroker.run -> tool_runner.run ->
 run_process) with the docker CLI swapped, inside subprocess.Popen, for the
-harmless I05-C worker: it logs its PID, starts one child and sleeps, and never
+harmless cancellation worker: it logs its PID, starts one child and sleeps, and never
 touches the network. A fake docker CLI records `docker rm -f <name>`. Nothing
 runs docker. Temp files stay inside the repository tree.
 
@@ -33,7 +33,7 @@ _DIGEST = "sha256:" + "ab" * 32
 
 
 class _BrokerFixture(_ToolFixture):
-    """The I05-C fixture, with its temp dir inside the repo (not %TEMP%)."""
+    """The cancellation fixture, with its temp dir inside the repo (not %TEMP%)."""
 
     def setUp(self):
         _REPO_TMP.mkdir(parents=True, exist_ok=True)

@@ -253,7 +253,7 @@ class UnauthorizedUpdateTests(_Fixture):
 class CrossIdentityCallerTests(_Fixture):
     """The r11 path: an access-control finding on an anonymous PUT capture reached
     cross_identity's write leg, which had no owner session for it and skipped. It now
-    runs the update check, and the R11-1 gate binds the confirmation."""
+    runs the update check, and the finding-class gate binds the confirmation."""
 
     async def dispatch(self, path, cls="broken_access_control", **kw):
         reg, run = self.build(xid=True, **kw)

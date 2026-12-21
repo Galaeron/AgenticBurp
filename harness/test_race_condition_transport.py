@@ -1,4 +1,4 @@
-"""T08 race-condition transport routing and invocation-isolation controls."""
+"""Race-condition transport routing and invocation-isolation controls."""
 import asyncio
 import unittest
 

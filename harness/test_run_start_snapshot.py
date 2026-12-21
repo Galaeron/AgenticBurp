@@ -1,4 +1,4 @@
-"""Batch G (X leftover): the provenance snapshot (git subprocesses) is taken once
+"""The provenance snapshot (git subprocesses) is taken once
 at run start, not on the run's first analysis. Caller level: a real RunContext
 entered with `async with`; the git work is replaced by a counting fake."""
 import subprocess

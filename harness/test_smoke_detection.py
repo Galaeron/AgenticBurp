@@ -195,7 +195,7 @@ class SmokeDetectionTest(unittest.TestCase):
         )
 
     def test_finding_is_persisted_with_api_shape(self):
-        """PERSISTENCE + read-back stage (W-10 coverage gap).
+        """PERSISTENCE + read-back stage.
 
         A finding that survives analyze() but never reaches the store -- or
         persists malformed -- would pass the spine test above yet be invisible
@@ -229,7 +229,7 @@ class SmokeDetectionTest(unittest.TestCase):
         self.assertEqual(row["url"], exchange.url)
         self.assertEqual(row["method"], exchange.method)
         # severity/confidence are legitimately ADJUSTED by gating (an
-        # unconfirmed model finding is demoted -- the behavior W-7 formalizes),
+        # unconfirmed model finding is demoted -- the lifecycle state formalizes it),
         # so assert they are well-formed, not that they equal the stub's input.
         self.assertIn(
             str(row["severity"]).lower(),

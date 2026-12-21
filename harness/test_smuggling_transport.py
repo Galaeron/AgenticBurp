@@ -1,4 +1,4 @@
-"""T08 request-smuggling anomaly-sampler transport controls.
+"""Request-smuggling anomaly-sampler transport controls.
 
 These tests deliberately make no raw-desync claim: the validator remains
 observation-only until a framing-capable adapter and paired proxy fixture exist.

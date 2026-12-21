@@ -1,4 +1,4 @@
-"""Golden routing test for refactor item 5: label -> validator(s) must not move.
+"""Golden routing test: label -> validator(s) must not move.
 
 The fixture (testing_fixtures/validator_routing_golden.json) was recorded from the
 code BEFORE validator routing moved to class declarations (c1d0db35):

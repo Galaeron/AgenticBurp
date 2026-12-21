@@ -1,5 +1,4 @@
-"""Refactor item 8 (server app factory) and item 10 (strict typed config), at
-caller level.
+"""The server app factory and strict typed config, at caller level.
 
 create_app() builds the app; importing harness.server builds nothing (no
 app, orchestrator, token or thread); two apps hold separate state; the routes of

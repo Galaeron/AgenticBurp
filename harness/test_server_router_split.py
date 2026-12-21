@@ -1,4 +1,4 @@
-"""ARC-9 (2026-11-19 principal audit), server part: harness.server split into
+"""The server split: harness.server is split into
 router modules (harness/server_routes_*.py), registered on the app create_app()
 builds (harness.server.app is the default one). Each router receives the app's
 HarnessServer, never the server module.

@@ -1,4 +1,4 @@
-"""Code review 02, batch RV-I: the worklist replays every captured path id, not just the leaf.
+"""The worklist replays every captured path id, not just the leaf.
 
 Drives the production caller the way the reviewer's boundary_checks.py did, with
 the reviewer's control as the negative control. Nothing leaves the machine:
