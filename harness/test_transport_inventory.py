@@ -256,6 +256,9 @@ class RoutingAuditTests(unittest.TestCase):
         self.assertEqual(by_mod["validators/websocket_validator.py"].channel, ti.CHANNEL_SOCKET)
         self.assertEqual(by_mod["validators/websocket_validator.py"].routing,
                          ti.ROUTING_CAPABILITY_ADAPTER)
+        self.assertEqual(by_mod["wire_raw.py"].channel, ti.CHANNEL_SOCKET)
+        self.assertEqual(by_mod["wire_raw.py"].scope, ti.SCOPE_TARGET)
+        self.assertFalse(by_mod["wire_raw.py"].is_routing_gap)
 
     def test_egress_and_llm_are_not_target_scoped(self):
         # public advisory/registry APIs and the model plane must NOT be counted as

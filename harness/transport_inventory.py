@@ -280,6 +280,15 @@ TRANSPORT_SITES: tuple[TransportSite, ...] = (
                        "invocation scope, budget, cancellation and executor routing."),
 
     # ---- target: raw socket ----
+    TransportSite("wire_raw.py", CHANNEL_SOCKET, SCOPE_TARGET, ROUTING_CAPABILITY_ADAPTER,
+                  owner="confirmation", constructs_client=False,
+                  note="byte-exact HTTP/1.1 (smuggling probe) and HTTP/2 single-packet (h2; "
+                       "race/TOCTOU burst) sends on a socket of their own. Before any socket "
+                       "opens: TargetTransport's session/credential rules, scope, the target "
+                       "request policy (engagement terms, path exclusions), the gate per "
+                       "request and the run's AddressPins; then pace and budget per request, "
+                       "and the same evidence events, change log and handoff. Used only when "
+                       "the run's client is not substituted (wire_raw.real_network)."),
     TransportSite("validators/websocket_validator.py", CHANNEL_SOCKET, SCOPE_TARGET, ROUTING_CAPABILITY_ADAPTER,
                   owner="confirmation",
                   note="raw WebSocket Upgrade adapter applies invocation scope, cancellation, "

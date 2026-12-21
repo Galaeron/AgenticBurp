@@ -109,6 +109,7 @@ harness.tls_policy
 harness.tool_proxy
 harness.tool_runner
 harness.transport_inventory
+harness.wire_*
 
 [discovery]
 # Finding the application's surface: crawls, probes, captures.

@@ -500,10 +500,16 @@ class TargetTransport:
                                       case_ref=case_ref, max_redirects=max_redirects,
                                       allow_cancelled_cleanup=allow_cancelled_cleanup,
                                       allow_framing_headers=allow_framing_headers)
+        self.observe(request, outcome, capability=capability, case_ref=case_ref)
+        return outcome
+
+    def observe(self, request: TypedRequest, outcome: ExecutionOutcome, *, capability: str,
+                case_ref: str = "") -> None:
+        """Offer one send's outcome to the run's change log and handoff (also
+        used by wire_raw's sends). Bookkeeping only; never raises."""
         from harness import run_handoff
         run_handoff.observe_execution(self.ctx, request, outcome, capability=capability,
                                       case_ref=case_ref_of(self.ctx) or case_ref)
-        return outcome
 
     async def _execute(self, request: TypedRequest, *, capability: str,
                        session_ref: str | None = None, case_ref: str = "",
