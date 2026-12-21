@@ -1,4 +1,4 @@
-"""app_map.py -- HU-3: the application map, shown to the tester.
+"""app_map.py -- the application map, shown to the tester.
 
 A tester's first day goes into drawing this by hand. The harness already holds
 most of it, so `build_map` assembles it deterministically from the store, with
@@ -11,7 +11,7 @@ no model call and no traffic:
     status flags) found in captured REQUESTS, by field name and value shape;
   - workflows observed: each principal's captures in capture order.
 
-Object types and roles come from HU-1's derivation (`access_matrix.build_draft`
+Object types and roles come from the access matrix's derivation (`access_matrix.build_draft`
 and `access_matrix.object_and_action`), never a second copy of it.
 
 When a stored ApplicationSemanticModel exists (the newest investigation result

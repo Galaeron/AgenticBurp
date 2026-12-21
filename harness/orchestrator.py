@@ -22,10 +22,9 @@ Architecture:
 - Uses Coordinator for intelligent agent dispatch decisions
 - Uses AnalysisPipeline for streamlined analysis workflow
 
-W-15 decomposition: the ~2,500-line Orchestrator class was split by concern into
-mixins, each in its own module, so this file is now just the shared-state __init__
-plus the assembly. Behavior is unchanged -- the methods moved verbatim and every
-`self.` call still resolves across the mixins via the MRO:
+The Orchestrator class is split by concern into mixins, each in its own module,
+so this file holds only the shared-state __init__ plus the assembly. Every
+`self.` call resolves across the mixins via the MRO:
 - orchestrator_helpers.py -- shared constants and the free helper functions (leaf
   module); orchestrator_review.py holds the capture-review passes. The names other
   modules import from here are re-exported explicitly (`__all__` below).
@@ -141,7 +140,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
 
         Args:
             config: Full application configuration
-            explicit_keys: P0-5 provenance seam -- the set of dotted config
+            explicit_keys: provenance seam -- the set of dotted config
                 paths the OPERATOR explicitly set (e.g. via the git-ignored
                 config.local.yaml overlay; harness/server.py's load_config()
                 sources it that way and passes it through here). Threaded
@@ -159,11 +158,11 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         # this SAME `config` dict and read their own knobs straight out of it, so
         # the profile has to be applied to the dict itself, not layered on after.
         # Unset/"none" (the shipped config.yaml default) returns `config` unchanged
-        # -- byte-for-byte today's behavior. See config_schema.resolve_operating_profile
-        # for the documented profile-vs-explicit-override composition rule (P0-5
-        # tightened this: passive-only now forces active/mutating/discovery/
-        # engagement/cloud knobs off unconditionally, and explicit_keys above lets
-        # an enabling profile respect an explicit operator disable).
+        # byte for byte. See config_schema.resolve_operating_profile for the
+        # profile-vs-explicit-override composition rule: passive-only forces
+        # active/mutating/discovery/engagement/cloud knobs off unconditionally, and
+        # explicit_keys above lets an enabling profile respect an explicit
+        # operator disable.
         #
         # A plain dict (a test, a tool) is merged over config.yaml's
         # shipped values and parsed strictly (config_model.build_config); the
@@ -176,10 +175,10 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         self.settings: config_model.Settings = (
             loaded.typed if config is loaded.data else config_model.parse_config(config))
 
-        # WL-11 (audit E19): privacy.external_lookups gates every outbound call
+        # privacy.external_lookups gates every outbound call
         # the "passive" analysis makes to third-party services about components
         # seen in captured traffic (GitHub advisories, npm/PyPI, Aikido, CISA
-        # KEV). Default true = today's behaviour unchanged. Parsed strictly and
+        # KEV). Default true: lookups run. Parsed strictly and
         # EARLY so a non-boolean (e.g. the string "false") raises at startup
         # instead of being read as truthy and silently leaving lookups on.
         self.external_lookups_enabled = self.settings.privacy.external_lookups
@@ -195,7 +194,7 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
             num_ctx=ollama_cfg.num_ctx,  # opt-in; None => unchanged
             seed=ollama_cfg.seed,  # run-level reproducibility seed; None => omit
             transient_retries=ollama_cfg.transient_retries,  # bounded; 0 => off
-            think=ollama_cfg.think,  # AR-10 P2 opt-in; unset => think off
+            think=ollama_cfg.think,  # opt-in; unset => think off
             # ollama.api / max_output_tokens / reasoning_effort; unset => Ollama, unchanged
             **backend_options(ollama_cfg),
         )

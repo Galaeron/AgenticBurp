@@ -91,7 +91,7 @@ class CoverageTracker(_MatrixMixin, _DriveMixin, _ReportMixin):
         for c in checks:
             for token in {c.vulnerability_class, canonicalize(c.vulnerability_class) or c.vulnerability_class}:
                 self._class_to_checks.setdefault(token, []).append(c.id)
-        # WG-2 (4): snake token -> the ONE row whose specific_classes names it (the
+        # Snake token -> the ONE row whose specific_classes names it (the
         # catalog guard keeps tokens unique; on an injected clash the first row wins).
         self._specific_to_check: dict[str, str] = {}
         for c in checks:
@@ -101,8 +101,8 @@ class CoverageTracker(_MatrixMixin, _DriveMixin, _ReportMixin):
     # --- mapping a finding's class to catalog checks ---
 
     # Access-control free-text words (canonicalize misses most of these). Each one is
-    # in a row's specific_classes, so it resolves to that ONE row (WG-2: "idor" no
-    # longer also fills ATHZ-02). BFLA wording is tried first, as before.
+    # in a row's specific_classes, so it resolves to that ONE row ("idor" does not
+    # also fill ATHZ-02). BFLA wording is tried first.
     _ACCESS_CONTROL_WORDS = (
         ("bfla", "function-level", "function level", "broken function"),
         ("idor", "bola", "object-level", "object level", "insecure direct object"),
@@ -119,7 +119,7 @@ def endpoint_view(state) -> dict[str, dict]:
             "methods": (ep.method,),
             "access": ep.access,
             "reachable_roles": ep.reachable_roles,
-            # WL-02 principal cells: reachability is decided per principal.
+            # Principal cells: reachability is decided per principal.
             "access_by_principal": getattr(ep, "access_by_principal", None) or {},
             "object_scoped": ep.object_scoped,
             "findings": ep.findings,
@@ -177,7 +177,7 @@ def build_coverage(state, roles, investigated_keys: set[str] | None = None,
     engagement and return the auditable report. `roles` is the list of
     role_crawl.RoleSession; `investigated_keys` are the endpoint keys the worklist
     actually probed this run (used only to phrase the skip reason for a leg that
-    was never recorded as executed -- NOT to infer a not_detected, R01);
+    was never recorded as executed -- NOT to infer a not_detected);
     `execution_events` are real per-cell leg executions to record (see
     `record_execution_events`)."""
     tracker = CoverageTracker()
@@ -208,7 +208,7 @@ async def build_coverage_driven(state, roles, run_leg, *, driveable: set[str] | 
     tracker.record_findings_from_state(endpoints, identities, identity_roles)
     # The driver records REAL leg outcomes cell-by-cell; there is no inference to
     # add afterwards. Cells the driver did not reach stay pending and are given an
-    # honest skip reason below (R01: never fabricate a not_detected).
+    # honest skip reason below (never fabricate a not_detected).
     tracker.restore_checkpoint(checkpoint, context_key)
     tracker.on_checkpoint = on_checkpoint
     driven = await tracker.drive_coverage_legs(run_leg, driveable=driveable, budget=budget,

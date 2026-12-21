@@ -2,7 +2,7 @@
 cell status, which legs confirm which rows, fair-share scheduling of the drive queue,
 attempt facts and the resume-context key.
 
-Part of the ARC-9 split of harness.coverage_tracker. Import these names from
+Part of harness.coverage_tracker, split by concern. Import these names from
 harness.coverage_tracker, the facade, not from this module.
 """
 from __future__ import annotations
@@ -267,7 +267,7 @@ _LEG_CONFIRMATIONS = {
     "csp", "cors", "nosql", "header_injection", "http_request_smuggling",
     "security_headers", "error_handling", "content_exposure", "write_integrity",
     "listing_exposure", "filter_bypass", "metrics_exposure", "sensitive_file", "well_known",
-    # WG-2 item 5. Each keeps its own gate: client_trust tampers are writes (readiness
+    # Each keeps its own gate: client_trust tampers are writes (readiness
     # needs active_enabled and allow_mutating_replay); websocket and oauth are active.
     "client_trust", "websocket", "oauth",
     # multi-step flows; needs an explicit mutating_ceiling_by_check.business_flow.

@@ -228,8 +228,7 @@ def estimate_round_cost(
     """Estimated token cost of ONE retry round (its agent dispatches),
     calibrated from the ledger's real observed averages when available (falls
     back to effort.py's labeled priors otherwise). One round =
-    `avg_agents_per_round` agent dispatches. (It used to add a share of a
-    critique pass; batch I2 removed the critique.)"""
+    `avg_agents_per_round` agent dispatches (there is no critique pass to add)."""
     from harness.effort import CallKind
     agent = ledger.average_tokens(CallKind.AGENT_DISPATCH)
     return int(avg_agents_per_round * agent)

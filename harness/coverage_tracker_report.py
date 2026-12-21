@@ -1,7 +1,7 @@
 """The finishing methods of CoverageTracker: pending reasons, caller-independent credit,
 checkpoint and restore, the phase ledger and the report.
 
-Part of the ARC-9 split of harness.coverage_tracker. Import these names from
+Part of harness.coverage_tracker, split by concern. Import these names from
 harness.coverage_tracker, the facade, not from this module.
 
 `_listed_in_compact_ledger` and the logger are read as `_ct.<name>` at call time (a test patches
@@ -56,7 +56,7 @@ class _ReportMixin:
             n += 1
         return n
 
-    # --- R11-10: identity-independent checks are not one gap per identity ---
+    # --- identity-independent checks are not one gap per identity ---
 
     def _lacks_capture(self, key, cell) -> bool:
         """The cell's identity holds no capture of the endpoint: the drive's readiness

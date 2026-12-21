@@ -1,4 +1,4 @@
-"""BusinessContextAgent -- P2-1: one bounded application-context planning pass.
+"""BusinessContextAgent -- one bounded application-context planning pass.
 
 Routing + detection elsewhere are per-exchange and class-shaped. This agent is
 the opposite: ONE pass over the whole discovered surface that answers "what is

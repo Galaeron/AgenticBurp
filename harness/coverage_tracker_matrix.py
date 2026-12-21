@@ -1,7 +1,7 @@
 """The matrix-building methods of CoverageTracker: resolving a finding's class to catalog rows,
 filling cells from the engagement state and execution events, readiness and pending legs.
 
-Part of the ARC-9 split of harness.coverage_tracker. Import these names from
+Part of harness.coverage_tracker, split by concern. Import these names from
 harness.coverage_tracker, the facade, not from this module.
 """
 from __future__ import annotations
@@ -23,7 +23,7 @@ class _MatrixMixin:
 
     def resolve_class(self, vuln_class: str, validator: str | None = None) -> tuple[list[str], bool]:
         """Catalog check ids a finding of `vuln_class` bears on, and whether that
-        result is AMBIGUOUS (more than one row left). Order (WG-2 (4)):
+        result is AMBIGUOUS (more than one row left). Order:
 
         (a) the raw/snake class is one of a row's `specific_classes` -> that row only;
         (b) the canonical/raw class match; when several rows share it and `validator`
@@ -173,7 +173,7 @@ class _MatrixMixin:
                 status = CellStatus.CONFIRMED if confirmed else CellStatus.DETECTED
                 reason = f"{'confirmed' if confirmed else 'detected'} {vc}"
                 if confirmed and ambiguous:
-                    # WG-2 (4): one confirmation proves ONE cell; when the class is
+                    # One confirmation proves ONE cell; when the class is
                     # shared and the finding names no specific row, every candidate is
                     # DETECTED (still visible, still drivable), never CONFIRMED.
                     status = CellStatus.DETECTED

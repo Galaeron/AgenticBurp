@@ -1,11 +1,9 @@
-"""ARC-10: a library-only module is marked, so nobody mistakes it for an enforced control.
+"""A library-only module is marked, so nobody mistakes it for an enforced control.
 
-Seven modules had no production importer. Six of them (execution_planes, report_share,
-provider_trace, mcp_adapter, fix_verifier, rag_retriever) were deleted as dead code
-(refactor item 14, 2026-12-13); `work_queue` went with refactor item 6 (2026-12-14: the
-run scheduler is the in-memory harness/run_queue.py). Each listed
-module that is still not imported by production code must say so: an `EXPERIMENTAL = True` constant and an "EXPERIMENTAL" line in its
-docstring. Wiring one in later (then it has an importer) or deleting it are owner
+Each module in ARC10_MODULES (none today) that is not imported by production code must
+say so: an `EXPERIMENTAL = True` constant and an "EXPERIMENTAL" line in its docstring.
+The dead library modules in DELETED_MODULES must stay off disk (the run scheduler is
+the in-memory harness/run_queue.py, not `work_queue`). Wiring one in later (then it has an importer) or deleting it are owner
 decisions; this test only makes sure the state is stated, not hidden.
 
 Controls: a module with neither an importer nor the marker fails the check, and so does a
@@ -90,7 +88,7 @@ def production_importers(module: str, overrides: dict | None = None) -> list[str
 
 def marker_problems(module: str, *, source: str | None = None,
                     overrides: dict | None = None) -> list[str]:
-    """What is wrong with `module`'s ARC-10 state; [] when it has a production importer
+    """What is wrong with `module`'s library-only marking; [] when it has a production importer
     or carries the full marker. `source` replaces the module's own text (controls)."""
     if production_importers(module, overrides):
         return []
