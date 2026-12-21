@@ -122,7 +122,7 @@ class ReportAppendixTests(_Store):
 
 
 class ExportSplitTests(_Store):
-    """HU-8 (r7): the issue/SARIF export ignored the appendix. With the option on,
+    """The issue/SARIF export honours the appendix. With the option on,
     the issues the report moves carry report_section (SARIF: reportSection) and
     no issue mixes main and appendix rows; off, the export is unchanged."""
 

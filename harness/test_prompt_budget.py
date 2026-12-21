@@ -111,7 +111,7 @@ def _sent(system: str, user: str) -> int:
 
 class _RecordingOllama:
     """Silent model that records every prompt it is sent, with the stage its caller
-    named through `ollama_client.staged` (batch G: the stage is a call argument).
+    named through `ollama_client.staged` (the stage is a call argument).
     `window` is the context window its server reports; None = unknown."""
 
     def __init__(self, window=None):

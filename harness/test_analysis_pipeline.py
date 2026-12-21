@@ -1,6 +1,6 @@
 """
-Tests for AnalysisPipeline: the injected ollama_client, no critique pass
-(removed in refactor batch I2), and no duplicate known-vulnerability lookup.
+Tests for AnalysisPipeline: the injected ollama_client, no critique pass,
+and no duplicate known-vulnerability lookup.
 """
 import unittest
 from unittest.mock import AsyncMock, MagicMock
@@ -53,9 +53,8 @@ class InjectedOllamaClientTests(unittest.TestCase):
 
 
 class NoCritiquePassTests(unittest.IsolatedAsyncioTestCase):
-    """Refactor batch I2 removed the adversarial critique pass. A high-confidence
-    finding -- exactly what the critique used to send back to the model -- now
-    leaves run_full_analysis with no further model call, its confidence and
+    """There is no adversarial critique pass. A high-confidence finding -- exactly
+    what such a pass would send back to the model -- leaves run_full_analysis with no further model call, its confidence and
     review fields untouched."""
 
     async def test_high_confidence_finding_gets_no_model_review(self):

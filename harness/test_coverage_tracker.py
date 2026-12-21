@@ -107,7 +107,7 @@ class BuildTests(unittest.TestCase):
 
     def test_execution_event_marks_not_detected(self):
         """A REAL recorded leg execution with a not_detected outcome marks the
-        cell not_detected (R01: only actual executions, never inference)."""
+        cell not_detected (only actual executions, never inference)."""
         st = _state_with([
             ("GET", "/api/tickets/{id}", {"reachable_roles": ["user"]}),
         ])
@@ -132,7 +132,7 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(cell.status, CellStatus.CONFIRMED)
 
     def test_no_execution_events_never_invents_not_detected(self):
-        """R01 NEGATIVE CONTROL: an endpoint the worklist investigated, with NO
+        """NEGATIVE CONTROL: an endpoint the worklist investigated, with NO
         recorded leg execution, must NOT be marked not_detected. It is skipped
         with an explicit "attempt not tracked" reason -- never inferred as tested."""
         st = _state_with([

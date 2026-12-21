@@ -1,7 +1,7 @@
 """Write-ups for proof-bound issues, bound to the proof facts.
 
 Caller-level: a real cross-identity confirmation is produced through
-Orchestrator.analyze against an owned loopback fixture (the WL-04 harness in
+Orchestrator.analyze against an owned loopback fixture (the harness in
 test_cross_identity_ownership_gate: alice owns object 7, bob reads it), then the
 write-up is read back through report_generator.export_issues_for_host -- the
 existing issue-export path. Only the model is canned.
