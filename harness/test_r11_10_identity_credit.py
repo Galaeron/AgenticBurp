@@ -13,7 +13,7 @@ substitution (owner decision 2026-11-19, below) replays another identity's captu
 with only this identity's credentials.
 
 Through the production builder (`build_coverage_driven`) and, at caller level,
-`investigate_engagement` with the real builder and crawl (the R11 identity-probe
+`investigate_engagement` with the real builder and crawl (the identity-probe
 fixture), where an identity the crawl never ran holds no capture.
 """
 import asyncio
@@ -31,7 +31,7 @@ from harness.validators.base import ValidationResult
 _EP = "POST /search"
 _NO_CAPTURE = {"status": "needs_prerequisite", "reason_code": "missing_principal",
                "reason": "capture the request as this identity"}
-# Rows whose verdict is about who calls (the owner's list in IMPROVEMENT_BACKLOG R11-10).
+# Rows whose verdict is about who calls (the owner's list).
 _BOUND_PREFIXES = ("WSTG-ATHZ-", "WSTG-ATHN-", "WSTG-SESS-", "AV-EXPOSURE-",
                    "AV-WRITE-XID-", "AV-WRITE-AUTHOR-")
 

@@ -1,5 +1,5 @@
 """Principal-keyed access matrix: the parity, negative controls, active probe,
-readers and API inputs that the WL-02 matrix tests do not cover (X03).
+readers and API inputs that the other access-matrix tests do not cover.
 
 Ported from the 2026-10-17 dual-mode audit probe
 (reviews/2026-10-17-dual-mode-audit-opus55/evidence/role_matrix_probe.py) and

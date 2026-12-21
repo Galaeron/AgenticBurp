@@ -1,4 +1,4 @@
-"""Pure unit tests for the LB-5 cross-site-submit route POLICY
+"""Pure unit tests for the cross-site-submit route POLICY
 (`evaluate_cross_site_submit_request` / `CrossSitePlan` in browser_driver.py).
 
 Mirrors how `evaluate_browser_request` is unit-tested in

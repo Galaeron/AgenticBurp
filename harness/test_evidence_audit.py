@@ -88,7 +88,7 @@ class TestAuditProof(unittest.TestCase):
         self.assertEqual(audit_proof(finding, proof_dict, "run-1"), AUDIT_VERIFIED)
 
     def test_reviewer_repro_proof_id_mismatch_is_rejected_not_verified(self):
-        """R02 reproduction: a finding declaring proof_id="requested-proof"
+        """Reproduction: a finding declaring proof_id="requested-proof"
         must not be verified by an unrelated proof, even if case/run happen
         to line up -- proof_id binding was previously never checked at all.
         Uses the store-shaped dict form (like the reviewer's diagnostic) since
@@ -106,7 +106,7 @@ class TestAuditProof(unittest.TestCase):
         self.assertEqual(audit_proof(finding, proof, "run-1"), AUDIT_REJECTED)
 
     def test_non_executed_proof_is_rejected_not_verified(self):
-        """R02 reproduction: executed=False must never verify, even with a
+        """Reproduction: executed=False must never verify, even with a
         matching case/run and a CONFIRMED verdict on the record."""
         case = _case()
         finding = _finding_for(case)
@@ -118,7 +118,7 @@ class TestAuditProof(unittest.TestCase):
         self.assertEqual(audit_proof(finding, proof, "run-1"), AUDIT_REJECTED)
 
     def test_empty_finding_case_id_and_empty_run_id_are_unverifiable(self):
-        """R02 reproduction: an empty finding (no case_id) audited with an
+        """Reproduction: an empty finding (no case_id) audited with an
         empty requested run_id must be unverifiable, not pass through a
         weakened check that only compares nonempty fields."""
         case = _case()

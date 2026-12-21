@@ -381,7 +381,7 @@ class LegacyLedgerTests(_StoreCase):
 
 
 class ContextCloseTests(_StoreCase):
-    """OPS-5's close and wipe of one engagement's rows in a shared store
+    """The close and wipe of one engagement's rows in a shared store
     (data_maintenance.close_context / wipe_context) must take the events' chain
     rows with them and carry them into the export, so both files still verify."""
 
@@ -416,7 +416,7 @@ class ContextCloseTests(_StoreCase):
         self.assertTrue(self.verify(strict=True)["ok"])
 
     def test_negative_control_close_without_the_chain_handling(self):
-        """With ledger_chain left out of the close (the ARC-13 handling removed), the
+        """With ledger_chain left out of the close (the chain handling removed), the
         export's events are unchained and the source keeps orphan chain rows."""
         export = Path(self._tmp) / "eng-A-blind.db"
         with patch.object(data_maintenance, "_LEDGER_CHAIN", "no_such_table"):

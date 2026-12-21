@@ -1,4 +1,4 @@
-"""RV-T caller controls: declared entitlement, passive privacy and nested budgets."""
+"""Cross-request caller controls: declared entitlement, passive privacy and nested budgets."""
 import contextlib
 import unittest
 from unittest.mock import patch

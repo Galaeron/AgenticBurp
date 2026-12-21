@@ -1,4 +1,4 @@
-"""SC-7 (OFFLINE half) -- browser-plane gate/budget accounting.
+"""Browser-plane gate/budget accounting (offline tests).
 
 `evaluate_browser_request` (harness/browser_driver.py) previously allowed a
 same-origin non-GET subrequest with NO gate decision and NO budget accounting,

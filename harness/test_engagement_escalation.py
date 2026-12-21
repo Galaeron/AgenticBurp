@@ -72,7 +72,7 @@ class AutoEscalateGuardTests(unittest.TestCase):
         self.assertEqual(self.orch._escalation_counts["shop.test"], 1)
 
     def test_verified_credential_reaches_protected_owner_bound_object_triggers_crawl(self):
-        """SC-2 positive control: a genuine credential reaching a protected,
+        """Positive control: a genuine credential reaching a protected,
         owner-bound object (a distinct privileged body) escalates, while
         anonymous/invalid-token controls are denied with a login page. Distinct
         from test_verified_credential_triggers_crawl's generic "granted" body --
@@ -97,7 +97,7 @@ class AutoEscalateGuardTests(unittest.TestCase):
         self.assertEqual(self.orch._escalation_counts["shop.test"], 1)
 
     def test_noisy_public_bogus_credential_does_not_escalate(self):
-        """SC-2 negative control: EVERY probe (genuine-cred, anonymous,
+        """Negative control: EVERY probe (genuine-cred, anonymous,
         invalid-token -- regardless of Authorization header) reaches the SAME
         public page, differing only by a per-request volatile token (a CSRF
         meta tag that increments each call). The old byte-exact differential

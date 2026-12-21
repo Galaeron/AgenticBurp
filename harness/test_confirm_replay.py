@@ -1,4 +1,4 @@
-"""Tests for ER-4: the optional reproduction-replay determinism gate.
+"""Tests for the optional reproduction-replay determinism gate.
 
 A single successful observation can confirm an active leg (ssrf/ssti/
 command_injection); a flaky one-shot confirmation would not reproduce,
@@ -136,7 +136,7 @@ class ConfirmReplayTests(unittest.TestCase):
 
     def test_off_is_byte_for_byte_one_call_negative_control(self):
         """The key regression guard: confirm_replay OFF (the shipped default)
-        must be indistinguishable from before ER-4 existed -- one validate()
+        must behave as if the gate did not exist -- one validate()
         call, confirmed=True passed straight through, no second send."""
         finding = self._finding("ssrf")
         report = AgentReport(agent="ssrf", model="m", findings=[finding])

@@ -7,8 +7,8 @@ Pins the review fixes:
   - issue 2: evidence is bound to the run id (a stale artifact can't satisfy a new
     run) and outcomes are recorded THROUGH the runner (fail/skip are recorded);
   - issue 3: exact non-empty test_id match, schema validation, duplicate rejection;
-  - issue 4: the mass-assignment scenario keeps its external refs (WG-1: its id is now
-    WSTG-INJT-20, formerly the internal AV-MASSASSIGN-01);
+  - issue 4: the mass-assignment scenario keeps its external refs (its id is
+    WSTG-INJT-20; the internal AV-MASSASSIGN-01 is an alias);
   - issue 5: each aspect is a separate labelled artifact;
   - issue 6: applicability with rationale (incl. requirement-level not_applicable),
     and residual aspects are retained in gaps even under partial coverage.
@@ -367,7 +367,7 @@ class RegisteredLiveTestStatusTests(unittest.TestCase):
     """A requirement with a registered live test reports that test's real status,
     never `gap_unimplemented`, and the statuses that block the gate are the documented ones."""
 
-    # Requirements GAP-2 registered from live loopback legs that already existed.
+    # Requirements registered from existing live loopback legs.
     GAP2_REGISTERED = {"WSTG-IDNT-04", "WSTG-BUSL-02", "WSTG-BUSL-05", "WSTG-INJT-05.6",
                        "WSTG-CLNT-07"}
 

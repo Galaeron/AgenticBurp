@@ -1,4 +1,4 @@
-"""I05 batch B: redirects and DNS rebinding cannot move a run's sends elsewhere.
+"""Redirects and DNS rebinding cannot move a run's sends elsewhere.
 
 Scope is an exact-hostname check made before DNS. These tests use real
 sockets: owned HTTP(S) servers on 127.0.0.1 and 127.0.0.2 (same port), each

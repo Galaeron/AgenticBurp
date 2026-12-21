@@ -1,4 +1,4 @@
-"""R15 authenticated evidence/report callers; synthetic SQLite, no target I/O."""
+"""Authenticated evidence/report callers; synthetic SQLite, no target I/O."""
 import unittest
 from unittest.mock import patch
 

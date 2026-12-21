@@ -161,9 +161,8 @@ class EmptyScopeCallerTests(_Base):
         self.assertGreaterEqual(self.sent, 1, "control: with both fences off it sends")
 
     def test_cross_identity_probe_without_a_run(self):
-        """Refactor item 4 (26e63e93) removed _probe's standalone no-run transport
-        (the passive-default path this test used to force). Without a run the leg
-        now sends nothing at all; inside a run an empty scope still sends nothing.
+        """_probe has no standalone no-run transport (no passive-default
+        path). Without a run the leg sends nothing at all; inside a run an empty scope still sends nothing.
         Control: the same probe in a run scoped to the fixture reaches it."""
         from harness.testing_fixtures.fake_run import make_run
         from harness.validators.base import NO_RUN_SKIP

@@ -1,4 +1,4 @@
-"""AR-10 P3: the sealed scorer, driven through its CLI on synthetic fixtures only.
+"""The experiment's sealed scorer, driven through its CLI on synthetic fixtures only.
 
 Every mapping and export here is invented for the test. No real mapping, answer key,
 blind label or target implementation is read.

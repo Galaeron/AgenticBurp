@@ -143,7 +143,7 @@ class RoutingIdentityTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(routed.vulnerability_class, "sqli")
             self.assertEqual((routed.finding_id, routed.parameter_name, routed.principal_id),
                              ("original-id", "id", "principal"))
-            # Each leg ran on its case's view of the run (item 4: case passed explicitly).
+            # Each leg ran on its case's view of the run (the case is passed explicitly).
             self.assertTrue(all(item[2].run is context for item in observed))
             self.assertIsNone(original_leg.run_context)
             self.assertIsNone(fallback_leg.run_context)

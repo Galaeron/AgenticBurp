@@ -1,4 +1,4 @@
-"""I02 batch C (C1): storage contract for supplied observations.
+"""Storage contract for supplied observations.
 
 These are store-level tests of record_observation / select_observations and the
 analyst actions, with real temporary SQLite. They do not establish caller
@@ -87,7 +87,7 @@ class DuplicateRuleTests(_TempStore):
         self.assertEqual(self._rows("SELECT * FROM exchange_observations"), before)
 
     def test_same_capture_id_from_other_credentials_is_rejected(self):
-        """I07's same-ID/different-tenant case: other credentials change the digest."""
+        """Same-ID/different-tenant case: other credentials change the digest."""
         store.record_observation(_exchange(capture_id="cap-1"))
         self.assertEqual(store.record_observation(_exchange(capture_id="cap-1", token=_TOKEN_B))["status"],
                          "conflict")

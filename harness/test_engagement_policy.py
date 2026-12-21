@@ -3,7 +3,7 @@
 Covers three things:
 1. Enumeration + safe defaults: on the committed harness/config.yaml, every
    active/engagement toggle the policy holds is OFF (negative control,
-   mirrors P0-4's SafeDefaultGuardTests style/intent for this new surface).
+   mirrors test_config_schema's SafeDefaultGuardTests for this surface).
 2. Parity: `EngagementPolicy.from_config` reads the exact same keys, exact
    same defaults, and exact same coercion that Orchestrator.__init__ used
    to apply inline -- for both an all-default config and one with several
@@ -31,7 +31,7 @@ def _load_committed_config() -> dict:
 
 
 # Owner-approved default-on switches -> the off-by-default drive each refines.
-# R11-10 (owner decision 2026-11-19): credential substitution for identity-bound
+# Owner decision: credential substitution for identity-bound
 # coverage cells; it acts only inside the coverage drive (coverage_drive_legs).
 _OWNER_DEFAULT_ON = {"coverage_identity_substitution": "engagement_coverage_drive"}
 
@@ -147,7 +147,7 @@ class ParityTests(unittest.TestCase):
             # Added after the refactor: the per-(endpoint, check) share of a
             # time-bound coverage drive.
             coverage_endpoint_check_share=float(eng_cfg.get("coverage_endpoint_check_share", 0.05)),
-            # R11-10 (owner decision 2026-11-19): default on.
+            # Owner decision: default on.
             coverage_identity_substitution=bool(eng_cfg.get("coverage_identity_substitution", True)),
         )
 

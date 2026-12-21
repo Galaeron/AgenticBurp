@@ -1,4 +1,4 @@
-"""AR-10 P2: opt-in thinking mode (`ollama.think`), caller-level.
+"""Opt-in thinking mode (`ollama.think`), caller-level.
 
 Every test builds the real Orchestrator from the shipped config.yaml, points its
 `ollama.base_url` at a loopback fake Ollama HTTP server, and drives the client the

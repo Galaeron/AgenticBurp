@@ -1,4 +1,4 @@
-"""Benign HTTP caller controls for R02; no provider or target network calls.
+"""Benign HTTP caller controls for claim/proof pairing; no provider or target network calls.
 
 The endpoint boundary uses a fake passive orchestrator and real temporary
 SQLite persistence. This is not Java integration or inference validation.

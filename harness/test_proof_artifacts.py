@@ -373,8 +373,8 @@ class CommandInjectionProofTests(_ProofCallerBase):
 
     def test_control_that_also_shows_the_marker_does_not_confirm(self):
         # A target that joins the pieces without any shell syntax: the control
-        # shows the same marker, so the attack's marker proves nothing (BM-2;
-        # before it, this confirmed with an unnamed control as a candidate).
+        # shows the same marker, so the attack's marker proves nothing (a
+        # control must be named and differ from the attack).
         def joins_anything(method, path, headers, body):
             host = _query(path).get("host", "")
             if "%s " in host:

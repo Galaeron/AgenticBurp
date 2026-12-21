@@ -1,7 +1,7 @@
 """Explicit CONFIRMED / SUSPECTED / LEAD finding lifecycle state.
 
 The demotion of unconfirmed findings already lives in confirmation_gate
-(apply_confirmation_suppression). W-7 adds one canonical state label derived
+(apply_confirmation_suppression). This adds one canonical state label derived
 from (confirmed, review_verdict) and surfaces it through the findings API
 (store.all_host_findings) and the report, so "unconfirmed != confirmed" is
 visible at a glance instead of hidden behind a raw confidence number.

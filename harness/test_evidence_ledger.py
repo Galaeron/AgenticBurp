@@ -13,7 +13,7 @@ class ProvenanceTests(unittest.TestCase):
     def test_capture_pulls_code_and_config_fingerprint(self):
         prov = Provenance.capture(config={"validators": {"active_enabled": False}},
                                   model="qwen3:8b", prompt_version="abc123")
-        self.assertTrue(prov.config_fingerprint)  # W-20 fingerprint present
+        self.assertTrue(prov.config_fingerprint)  # config fingerprint present
         self.assertEqual(prov.model, "qwen3:8b")
         self.assertEqual(prov.prompt_version, "abc123")
         self.assertEqual(prov.evidence_schema_version, el.EVIDENCE_SCHEMA_VERSION)
@@ -329,13 +329,13 @@ class SplitPairResolvabilityTests(unittest.TestCase):
         # execution's own pair resolves.
         self.assertFalse(recipe["steps"][0]["replayable"])
         self.assertFalse(recipe["steps"][1]["replayable"])
-        # RA-1 invariant preserved: recipe and completeness still agree.
+        # Invariant: recipe and completeness still agree.
         self.assertEqual(recipe["resolvable"], recon["completeness"]["resolvable"])
 
     def test_single_execution_with_own_pair_is_resolvable_and_agrees(self):
         """Positive control: one execution carrying BOTH its own resolving
         request_blob and response_blob -- must be resolvable on both
-        completeness and the recipe, and the two must agree (RA-1 invariant)."""
+        completeness and the recipe, and the two must agree (an invariant)."""
         req_hash = store.put_evidence_blob(b'{"method": "POST", "url": "https://a.test/pair"}')
         resp_hash = store.put_evidence_blob(b'{"status": 201}')
         ref = "F-single-pair"

@@ -1,4 +1,4 @@
-"""Hermetic tests for coverage_summary.py (P0.6/R07). Builds CoverageMatrix
+"""Hermetic tests for coverage_summary.py. Builds CoverageMatrix
 cells directly -- no discovery/crawl/live target involved."""
 from __future__ import annotations
 
@@ -95,7 +95,7 @@ class TestSummarizeCoverageAllUnknown(unittest.TestCase):
 
 
 class TestValidatorNameIsNotExecutionEvidence(unittest.TestCase):
-    """R07 reproduction: a validator NAME attached to a cell is provenance,
+    """Reproduction: a validator NAME attached to a cell is provenance,
     not proof of a dispatched request. A CONFIRMED cell with only a
     `validator` string and no `executed` flag must count as inferred, never
     executed."""

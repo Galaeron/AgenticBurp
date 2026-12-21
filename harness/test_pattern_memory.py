@@ -32,7 +32,7 @@ class TestSignatures(unittest.TestCase):
         self.assertIn("token", sig)  # the NAME is fine -- it's structural
 
     def test_reviewer_repro_private_path_token_never_survives(self):
-        """R04 reproduction: a reset path containing an arbitrary,
+        """Reproduction: a reset path containing an arbitrary,
         non-hex/non-numeric private token must not survive into the
         signature verbatim -- only normalize_path's numeric/hex collapse was
         applied before, and this token is neither."""
@@ -42,7 +42,7 @@ class TestSignatures(unittest.TestCase):
         self.assertIn("{id}", sig)
 
     def test_reviewer_repro_private_query_param_name_never_survives(self):
-        """R04 reproduction: an email-shaped query parameter NAME must not
+        """Reproduction: an email-shaped query parameter NAME must not
         survive -- some applications put identifiers/private data in names,
         not just values."""
         sig = pattern_memory.signature_for(
@@ -94,8 +94,8 @@ class TestAppendOnlyStore(unittest.TestCase):
         self.assertEqual(patterns, {("idor", sig)})  # one entry despite 3 appends
 
     def test_reviewer_repro_synthetic_private_data_never_written_to_disk(self):
-        """R04 reproduction, on disk: the exact synthetic private path token
-        and email-shaped query param name from the review must not appear in
+        """Reproduction, on disk: the exact synthetic private path token
+        and email-shaped query param name above must not appear in
         the written JSONL record."""
         sig = pattern_memory.signature_for_finding(
             {},

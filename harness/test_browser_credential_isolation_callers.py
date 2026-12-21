@@ -1,4 +1,4 @@
-"""I05 batch D: the run's browser keeps the captured identity on the run's origin.
+"""The run's browser keeps the captured identity on the run's origin.
 
 Real Chromium against owned loopback servers: the run origin A (127.0.0.1), the
 same host on another port B, another in-scope host H (127.0.0.2) and an

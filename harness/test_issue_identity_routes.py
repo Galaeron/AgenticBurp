@@ -132,9 +132,9 @@ class RouteIndependentIssueIdentityTests(_CallerBase, unittest.TestCase):
 
 
 class HeaderPolicyStorePathTests(_CallerBase, unittest.TestCase):
-    """E2 csp/cors grouping read the in-run Finding.header_fingerprint only, which
-    the findings table does not keep. The report path now reads the fingerprint
-    AR-08a persists with the proof, so a stored csp policy on two routes is one
+    """csp/cors grouping cannot rely on the in-run Finding.header_fingerprint,
+    which the findings table does not keep. The report path reads the fingerprint
+    persisted with the proof, so a stored csp policy on two routes is one
     issue. Proofs and findings go through the real persistence functions."""
     ORIGIN = "http://shop.test"
 

@@ -46,7 +46,7 @@ class IngestTests(unittest.TestCase):
         self.assertTrue(ep.findings[0]["confirmed"])
 
     def test_confirmed_finding_not_downgraded_by_confident_hypothesis(self):
-        """R07 NEGATIVE CONTROL: a confirmed proof must never be replaced by a
+        """NEGATIVE CONTROL: a confirmed proof must never be replaced by a
         LATER unconfirmed hypothesis, even one with higher model confidence."""
         ep = SurfaceEndpoint("GET", "/x")
         ep.add_finding({"vulnerability_class": "sqli", "severity": "high",

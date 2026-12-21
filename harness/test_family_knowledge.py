@@ -1,9 +1,9 @@
-"""SKL-5 caller-level tests: a family call grounds every routed member.
+"""Caller-level tests: a family call grounds every routed member.
 
-Before SKL-5, `FamilyRunner.run` built the family's user prompt through the
-primary member's `_user_prompt`, which retrieved methodology notes with that
-member's name alone, so an `injection` family prompt carried the sqli note and
-none of the nosql/xss/... notes. These tests drive the real
+Building the family's user prompt through the primary member's `_user_prompt`
+would retrieve methodology notes with that member's name alone, so an
+`injection` family prompt would carry the sqli note and none of the
+nosql/xss/... notes. These tests drive the real
 `AgentManager.run_multiple_agents` with a recording stub at the model boundary
 (the same principle as harness.test_agent_families) and read the user prompt
 the family call actually sent.

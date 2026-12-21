@@ -1,4 +1,4 @@
-"""I02 batch A: claim/proof binding through real storage and API/Markdown/SARIF export.
+"""Claim/proof binding through real storage and API/Markdown/SARIF export.
 
 test_confirmation_class_binding_caller proves claim-A evidence cannot confirm
 claim B at the decision seam, but mocks proof persistence, the oracle gate and

@@ -1,4 +1,4 @@
-"""R05 no-I/O caller controls; no target, provider or active fixture."""
+"""Captured-only policy: no-I/O caller controls; no target, provider or active fixture."""
 import unittest
 import socket
 import tempfile

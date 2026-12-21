@@ -21,8 +21,9 @@ DNS lookup, no off-host connection):
      is decided on the hostname string alone, the send is still allowed to
      proceed to whatever address it resolves to at connect time. This test
      asserts that TRUE, current behaviour -- it does NOT assert a protection
-     that does not exist. Address-level rebinding enforcement is NOT built
-     here; it is tracked as the P1-9 follow-up (see module docstring below).
+     that does not exist. Address-level rebinding enforcement is NOT in
+     scope_lock; it lives at the connect (run_context.AddressPins, see
+     test_connect_address_pin.py).
   3. NEGATIVE CONTROL -- an UNLISTED hostname is still refused (out_of_scope).
      This shows ordinary scope enforcement is intact; per the backlog's
      explicit warning, it must NOT be read as rebinding protection -- it only
@@ -154,7 +155,7 @@ class DnsResolutionBoundaryTests(unittest.TestCase):
     def test_unlisted_hostname_still_refused_not_rebinding_protection(self):
         # unlisted.example is NOT in allowed_hosts. This shows ordinary scope
         # enforcement is intact -- it must NOT be read as rebinding protection
-        # (per IMPROVEMENT_BACKLOG.md P1-9's explicit warning): it only shows
+        # (an explicit warning): it only shows
         # an unlisted hostname is refused, regardless of what it resolves to,
         # not that an ALREADY-allowed hostname is pinned to one address (test 2
         # above shows it is not).

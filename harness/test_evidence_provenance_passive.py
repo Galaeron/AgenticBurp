@@ -1,4 +1,4 @@
-"""R15 passive controls: temp Git/SQLite only; no target or model calls."""
+"""Evidence provenance passive controls: temp Git/SQLite only; no target or model calls."""
 import hashlib
 from contextlib import closing
 import subprocess

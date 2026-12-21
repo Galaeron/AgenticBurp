@@ -52,8 +52,8 @@ class _Handler(BaseHTTPRequestHandler):
             return self.reply(500, {})
         if not writer and self.server.slow_marker_reads and "harness_authz_" in json.dumps(self.server.obj):
             # Widen the window on the restore side too: the race control must not
-            # depend on how long the harness takes between verify and restore (it
-            # once did, through store writes on the event loop -- item 17).
+            # depend on how long the harness takes between verify and restore (store
+            # writes on the event loop would otherwise stretch it).
             time.sleep(0.3)
         if writer and self.server.mode == "unchanged":
             return self.reply(200, self.server.obj)   # accepted, silently ignored
