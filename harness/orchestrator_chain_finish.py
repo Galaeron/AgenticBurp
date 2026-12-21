@@ -27,7 +27,8 @@ def _sweep_kwargs(args, disc, legs, budgets) -> dict:
     return dict(confirm_fn=legs._confirm, precondition_fn=legs._precondition,
                 max_nodes=budgets["max_nodes"], step_budget=budgets["step_budget"],
                 max_precondition_legs=budgets["max_precondition_legs"],
-                stop_on_confirm=args.stop_on_confirm)
+                stop_on_confirm=args.stop_on_confirm,
+                scanner_overlap_appendix=disc._worklist_kwargs.get("scanner_overlap_appendix"))
 
 
 class _ServerErrorPass:

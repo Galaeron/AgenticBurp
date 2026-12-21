@@ -9,6 +9,7 @@ gets its own state."""
 from __future__ import annotations
 
 import secrets
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Header, HTTPException
 from pydantic import BaseModel as _BaseModel, ConfigDict, Field, model_validator as _model_validator, StrictBool
@@ -16,6 +17,9 @@ from pydantic import BaseModel as _BaseModel, ConfigDict, Field, model_validator
 from harness.api_models import ActivitySnapshot, ModelsInfo, documented
 from harness import security
 from harness.models import EffortStatus
+
+if TYPE_CHECKING:
+    from harness.server_app import HarnessServer
 
 
 class _ValidatorToggles(_BaseModel):
@@ -90,7 +94,7 @@ class SelectModelRequest(_BaseModel):
     agent: str = ""
 
 
-def build_router(srv, router: APIRouter | None = None) -> APIRouter:
+def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRouter:
     """The admin routes, bound to the HarnessServer `srv`, added to `router`
     (a new APIRouter when none is given)."""
     router = APIRouter() if router is None else router

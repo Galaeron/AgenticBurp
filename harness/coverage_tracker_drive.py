@@ -1,7 +1,7 @@
 """The drive loops of CoverageTracker: running the queued legs and the per-parameter cases within
 the leg and time budgets, and recording each result into the matrix.
 
-Part of the ARC-9 split of harness.coverage_tracker. Import these names from
+Part of harness.coverage_tracker, split by concern. Import these names from
 harness.coverage_tracker, the facade, not from this module.
 
 A name the facade owns and tests patch (`time`, `REQUEST_LEVEL_INPUTS`, `_LEG_STATUS`,
@@ -106,7 +106,7 @@ class _DriveMixin:
             evidence=(getattr(res, "evidence", "") or "")[:200],
             executed=executed, attempts=fresh, referenced_attempts=referenced)
 
-    # --- R11-4 final pass (harness/run_queue.py FinalPass): the drive goes on, same tracker ---
+    # --- final pass (harness/run_queue.py FinalPass): the drive goes on, same tracker ---
 
     def reopen_unattempted(self) -> int:
         """Put back to PENDING each queued cell the drive never attempted, which
@@ -288,7 +288,7 @@ class _DriveMixin:
                                    remainder_only: bool = False) -> None:
         """Drive the leg once on the request-level representative; its verdict
         binds to that case only, and every other case in `cks` is recorded
-        INCONCLUSIVE (R01: no per-parameter attribution). `remainder_only` (a leg
+        INCONCLUSIVE (no per-parameter attribution). `remainder_only` (a leg
         in REQUEST_LEVEL_INPUTS, every parameter case already tested alone) asks
         the leg to test only the input no parameter case names."""
         check_id = check.id
@@ -351,7 +351,7 @@ class _DriveMixin:
         """Bind one per-parameter dispatch's result to `case`. A verdict binds only
         when the leg reports it tested exactly that input
         (ValidationResult.tested_parameters); a leg that does not say keeps the
-        R01 rule: the case stays INCONCLUSIVE, never tested, and a confirmation
+        no-attribution rule: the case stays INCONCLUSIVE, never tested, and a confirmation
         it cannot place marks the request-level case instead. A result with no
         verdict (skipped, blocked, error, inconclusive) is recorded as it is."""
         status = cell_status_of(getattr(res, "status", ""), _CASE_STATUS)

@@ -17,7 +17,7 @@ Usage:
     tok = c.token(); url = c.url(tok)        # embed url in the payload
     ... send the payload ...
     if await c.wait_for_hit(tok): CONFIRMED   # the target fetched our url
-    hit = await c.wait_for_any([tok1, tok2])  # one wait for a batch of probes
+    hit = await c.wait_for_any([tok1, tok2])  # one wait for a group of probes
 """
 from __future__ import annotations
 
@@ -212,7 +212,7 @@ class Collaborator:
         return None
 
     async def wait_for_any(self, tokens, timeout: float = 6.0) -> str | None:
-        """One wait for a batch of probes: poll for a callback carrying ANY of
+        """One wait for a group of probes: poll for a callback carrying ANY of
         `tokens`, up to `timeout` seconds. Returns the first token (in the order
         given) that was hit, or None."""
         tokens = list(tokens)

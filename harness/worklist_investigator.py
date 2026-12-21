@@ -602,17 +602,13 @@ async def investigate_worklist(
     (scanner_overlap.is_scanner_equivalent_node) runs no agent probe and spends no
     `max_nodes` slot; it is skipped as `scanner_overlap` (its shape-driven legs
     still run). A node whose request carries query, form or JSON parameters keeps
-    its injection probe either way. None reads `reporting.scanner_overlap_appendix` from the enclosing
-    RunContext's config; with no run or the shipped default it is off.
+    its injection probe either way. The engagement passes its run's
+    `reporting.scanner_overlap_appendix`; None or the shipped default is off.
 
     Returns a per-node outcome list; findings are folded back into `state`."""
     from harness.coverage_tracker import _principal_of
     from harness.engagement import principal_reached
     from harness import scanner_overlap as _scanner_overlap
-    if scanner_overlap_appendix is None:
-        from harness.run_context import current_run_context
-        scanner_overlap_appendix = _scanner_overlap.enabled(
-            getattr(current_run_context(), "config", None))
     role_headers = {r.role: dict(r.headers or {}) for r in roles}
     outcomes: list[dict] = []
     investigated = 0

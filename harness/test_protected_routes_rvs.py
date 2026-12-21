@@ -37,6 +37,7 @@ import yaml
 
 from harness import (config_schema, engagement_builder, protected_routes, role_crawl,
                      worklist_investigator)
+from harness.config_model import ConfigError, build_config
 from harness.engagement import EngagementState
 from harness.orchestrator import Orchestrator
 from harness.role_crawl import RoleSession
@@ -604,22 +605,49 @@ class ConfigSchemaWarningTests(unittest.TestCase):
     def test_malformed_entries_are_warnings_not_errors(self):
         cfg = {"authz": {"protected_paths": {
             "app.example.test": ["/admin/**", "", 7, "admin", "/a/**b", "/x?y=1"],
-            "other.test": "/admin/**", "http://bad.test": ["/x"]}}}
+            "http://bad.test": ["/x"]}}}
         result = config_schema.validate_config(cfg)
         self.assertTrue(result.ok, result.errors)
         text = "\n".join(result.warnings)
-        for bad in ("''", "7", "'admin'", "'/a/**b'", "'/x?y=1'", "'other.test'",
-                    "'http://bad.test'"):
+        for bad in ("''", "7", "'admin'", "'/a/**b'", "'/x?y=1'", "'http://bad.test'"):
             self.assertIn(bad, text)
         self.assertNotIn("'/admin/**' ignored", text)
-        self.assertEqual(len(result.warnings), 7, result.warnings)
+        self.assertEqual(len(result.warnings), 6, result.warnings)
+        build_config(cfg)  # a malformed entry does not stop loading
 
-    def test_wrong_section_types_are_warnings(self):
-        for cfg in ({"authz": "x"}, {"authz": {"protected_paths": ["/admin/**"]}}):
+    _WRONG_STRUCTURE = ({"authz": "x"}, {"authz": {"protected_paths": ["/admin/**"]}},
+                        {"authz": {"protected_paths": {"other.test": "/admin/**"}}},
+                        {"authz": {"protected_paths": {7: ["/admin/**"]}}},
+                        {"authz": {"protected_path": {"a.test": ["/admin/**"]}}})
+
+    def test_wrong_section_structure_is_reported_and_refused(self):
+        for cfg in self._WRONG_STRUCTURE:
             with self.subTest(cfg=cfg):
                 result = config_schema.validate_config(cfg)
                 self.assertTrue(result.ok)
-                self.assertTrue(any("ignored" in w for w in result.warnings), result.warnings)
+                self.assertTrue(any(w.startswith("authz: ") and "ignored" in w
+                                    for w in result.warnings), result.warnings)
+                with self.assertRaises(ConfigError):
+                    build_config(cfg)
+
+    def test_the_loader_refuses_a_wrong_structure_or_a_misspelt_key(self):
+        for cfg in self._WRONG_STRUCTURE:
+            with self.subTest(cfg=cfg):
+                with self.assertRaises(ConfigError):
+                    protected_routes.ProtectedRoutes.for_target(cfg, "https://a.test/")
+        # Control: the correctly spelt key declares the route.
+        routes = protected_routes.ProtectedRoutes.for_target(
+            {"authz": {"protected_paths": {"a.test": ["/admin/**"]}}}, "https://a.test/")
+        self.assertIsNotNone(routes.match("GET", "https://a.test/admin/x"))
+
+    def test_typed_settings_are_read(self):
+        cfg = {"authz": {"protected_paths": {"a.test": ["/admin/**"]}}}
+        for config in (build_config(cfg), build_config(cfg).typed):
+            with self.subTest(config=type(config).__name__):
+                routes = protected_routes.ProtectedRoutes.for_target(config, "https://a.test/")
+                self.assertIsNotNone(routes.match("GET", "https://a.test/admin/x"))
+        self.assertEqual(protected_routes.ProtectedRoutes.for_target(
+            build_config({}).typed, "https://a.test/").patterns, [])
 
     def test_valid_and_absent_lists_have_no_warning(self):
         for cfg in ({}, {"authz": {"protected_paths": {"a.test:8080": ["GET /x/*"]}}}):

@@ -450,18 +450,8 @@ class RunHandoff:
 # Run wiring (RunContext attributes: change_log, handoff)
 # ---------------------------------------------------------------------------
 
-def _run(run_context=None):
-    if run_context is not None:
-        return run_context
-    try:
-        from harness.run_context import current_run_context
-        return current_run_context()
-    except Exception:  # boundary: handoff bookkeeping; never decides a result
-        return None
-
-
 def for_run(run_context=None) -> RunHandoff | None:
-    return getattr(_run(run_context), "handoff", None)
+    return getattr(run_context, "handoff", None)
 
 
 def attach(run_context, *, host: str = "", base_url: str = "",
@@ -493,34 +483,30 @@ def finish(run_context, status: str, result: dict | None = None) -> None:
 
 
 def observe_execution(ctx, request, outcome, *, capability: str, case_ref: str = "") -> None:
-    """TargetTransport.execute's one hook: change log + handoff. Never raises."""
+    """TargetTransport.execute's one hook: `ctx`'s change log + handoff. Never raises."""
     try:
-        runs = [ctx]
-        ambient = _run(None)
-        if ambient is not None and ambient is not ctx:
-            runs.append(ambient)
         method = (getattr(request, "method", "") or "GET").upper()
         url = getattr(request, "url", "") or ""
         executed = bool(getattr(outcome, "executed", False))
-        for rc in runs:
-            log_ = getattr(rc, "change_log", None)
-            if log_ is not None and outcome.outcome == "ok" and outcome.status is not None:
-                session = None
-                try:
-                    session = rc.sessions.get(getattr(outcome.artifact, "session_ref", None) or None)
-                except Exception:  # boundary: handoff bookkeeping; never decides a result
-                    pass
-                log_.record_send(
-                    method=method, url=url, status=outcome.status, capability=capability,
-                    case_ref=case_ref, artifact_id=getattr(outcome.artifact, "artifact_id", "") or "",
-                    principal=getattr(session, "principal_id", "") or "",
-                    final_url=outcome.final_url or "", response_body=outcome.body,
-                    restore_ref=getattr(request, "restore_ref", "") or "")
-            handoff = getattr(rc, "handoff", None)
-            if handoff is not None:
-                handoff.note_send(method=method, url=url, executed=executed,
-                                  outcome=outcome.outcome, reason=outcome.error or "",
-                                  capability=capability)
+        rc = ctx
+        log_ = getattr(rc, "change_log", None)
+        if log_ is not None and outcome.outcome == "ok" and outcome.status is not None:
+            session = None
+            try:
+                session = rc.sessions.get(getattr(outcome.artifact, "session_ref", None) or None)
+            except Exception:  # boundary: handoff bookkeeping; never decides a result
+                pass
+            log_.record_send(
+                method=method, url=url, status=outcome.status, capability=capability,
+                case_ref=case_ref, artifact_id=getattr(outcome.artifact, "artifact_id", "") or "",
+                principal=getattr(session, "principal_id", "") or "",
+                final_url=outcome.final_url or "", response_body=outcome.body,
+                restore_ref=getattr(request, "restore_ref", "") or "")
+        handoff = getattr(rc, "handoff", None)
+        if handoff is not None:
+            handoff.note_send(method=method, url=url, executed=executed,
+                              outcome=outcome.outcome, reason=outcome.error or "",
+                              capability=capability)
     except Exception:  # boundary: logged at debug
         log.debug("observe_execution failed", exc_info=True)
 
@@ -528,12 +514,8 @@ def observe_execution(ctx, request, outcome, *, capability: str, case_ref: str =
 def mark_restore(run_context, artifact_ids, *, ok: bool, detail: str = "") -> int:
     """Record the result of a cleanup that undoes the writes made by `artifact_ids`."""
     total = 0
-    seen = set()
-    for rc in (run_context, _run(None)):
-        log_ = getattr(rc, "change_log", None)
-        if log_ is None or id(log_) in seen:
-            continue
-        seen.add(id(log_))
+    log_ = getattr(run_context, "change_log", None)
+    if log_ is not None:
         try:
             total += log_.mark_restore(artifact_ids, ok=ok, detail=detail)
         except Exception:  # boundary: logged at debug
@@ -547,12 +529,8 @@ def mark_restore(run_context, artifact_ids, *, ok: bool, detail: str = "") -> in
 def note_object(run_context, artifact_ids, *, object_ref: str = "", detail: str = "") -> int:
     """Name what the writes made by `artifact_ids` created, or why they stay."""
     total = 0
-    seen = set()
-    for rc in (run_context, _run(None)):
-        log_ = getattr(rc, "change_log", None)
-        if log_ is None or id(log_) in seen:
-            continue
-        seen.add(id(log_))
+    log_ = getattr(run_context, "change_log", None)
+    if log_ is not None:
         try:
             total += log_.note_object(artifact_ids, object_ref=object_ref, detail=detail)
         except Exception:  # boundary: logged at debug

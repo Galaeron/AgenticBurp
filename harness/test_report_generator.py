@@ -36,7 +36,7 @@ class TestConfidenceAndBasisLabels(unittest.TestCase):
 
 
 class TestEvidenceTierIsThePrimarySignal(unittest.TestCase):
-    """EFF-4 (S): each finding's status block leads with the evidence tier and shows
+    """Each finding's status block leads with the evidence tier and shows
     confidence only as an uncalibrated model score, never as a probability."""
 
     _PROBABILITY = re.compile(r"(?i)\d(?:\.\d+)?\s*\((?:very likely|likely|possible|speculative)\)"

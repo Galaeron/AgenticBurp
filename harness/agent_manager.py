@@ -348,7 +348,7 @@ class AgentManager:
                                   effort_budget=None, *, attribution=None) -> list:
         """
         Run multiple agents on an exchange. With `coordinator.routing_mode`
-        "families" (the default since refactor batch I2) dispatched
+        "families" (the default) dispatched
         agents that belong to a `harness.agent_families.DEFAULT_FAMILIES`
         family are collapsed into one composed model call per routed family;
         "agents" runs one model call per agent. Either way, agent SELECTION (`agent_names`, produced by
@@ -431,7 +431,7 @@ class AgentManager:
                                             max_body_chars: int = 6000,
                                             prior_context: str = "", effort_budget=None,
                                             *, attribution=None) -> list:
-        """AR-1 families path: group `agent_names` (already filtered to
+        """Families path: group `agent_names` (already filtered to
         agents this manager actually has initialized) into
         `agent_families.DEFAULT_FAMILIES` families -- only members present in
         THIS dispatch form a routed family, so a family with zero dispatched

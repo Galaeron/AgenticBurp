@@ -58,7 +58,7 @@ BROWSER_STORED = "browser_stored_input_execution"
 BROWSER_KINDS = (BROWSER_HASH, BROWSER_STORED)
 SUPPORTED_KINDS = (KIND, *BROWSER_KINDS)
 SUPPORTED_CLASSES = frozenset({"idor", "bola"})
-# HU-1: `private_to_creator` (the access matrix's `owner_only`), `admin_only` and
+# `private_to_creator` (the access matrix's `owner_only`), `admin_only` and
 # `denied` all say the other identity's cross read must NOT succeed; `allowed` says
 # it may, so the same traffic can never confirm. The kinds come from config or from
 # an operator answer in the access matrix (access_matrix.expectation_for).
@@ -467,7 +467,7 @@ def translate_cross_account(hypothesis_or_task, asm, expectations, sessions, val
     exp = _expectation_for(expectations, obj.name if obj else "", endpoints)
     name = (obj.name if obj else "") or str((exp or {}).get("object", "")).strip() \
         or _object_name_from_source(hyp)
-    # HU-1: an operator answer in the access matrix for the other identity's read.
+    # An operator answer in the access matrix for the other identity's read.
     exp, conflict = _with_matrix(exp, _matrix_expectation(
         base_url, _identities(sessions)[1], [name, *_endpoint_objects(endpoints)]), name)
     if exp is None and not conflict:
@@ -925,7 +925,7 @@ async def run_experiment(experiment: Experiment, run_context, *, ledger,
     declared = str(experiment.access_expectation.get("expectation", ""))
     inferred = bool(experiment.access_expectation.get("inferred"))
     if declared == "allowed" and outcome in (CONFIRMED, NEGATIVE):
-        # HU-1: the operator said this read is permitted. The same traffic that would
+        # The operator said this read is permitted. The same traffic that would
         # confirm under owner_only is the expected behaviour here, and an allowed
         # read establishes no ownership boundary, so no fact is recorded.
         outcome = NEGATIVE

@@ -7,11 +7,12 @@ from __future__ import annotations
 
 import time
 
-# FR-6: need the module too (the driver scope reads its ambient run) -- aliased because
+# FR-6: need the module too -- aliased because
 # investigate_engagement and several methods have a `run_context` parameter that would shadow it.
 from harness.orchestrator_chain_stages import DiscoveryOut, EngagementArgs
 from harness import run_context as _run_context_mod
 from harness import run_journal
+from harness import scanner_overlap
 from harness.execution_registry import ExecutionRegistry
 from harness.models import HttpExchange
 from harness.orchestrator_helpers import log
@@ -65,15 +66,14 @@ class ChainDiscoveryMixin:
         disc._recrawl_cfg = RecrawlConfig.from_config(self.config)
         disc._per_principal = self.settings.engagement.crawl_per_principal
         disc._coverage_hold, disc._run_budget = run_queue.reserve_requests(
-            disc._queue, args.run_context or _run_context_mod.current_run_context(), "coverage",
+            disc._queue, args.run_context, "coverage",
             self.coverage_request_reserve)
         # E9: observation only. Each `phases.begin(...)` below closes the previous
         # phase and opens the next; nothing is reordered or skipped by it.
-        disc._instr = RunInstrumentation(self, args.run_context or _run_context_mod.current_run_context(),
-                                       disc._run_budget)
+        disc._instr = RunInstrumentation(self, args.run_context, disc._run_budget)
         # R11-4b: the server reads it from the run when the job is cancelled before
         # this returns, so a cancelled job still reports its phase_timings.
-        _instr_run = args.run_context or _run_context_mod.current_run_context()
+        _instr_run = args.run_context
         if _instr_run is not None:
             try:
                 _instr_run.instrumentation = disc._instr
@@ -196,6 +196,8 @@ class ChainDiscoveryMixin:
         (disc._retry_cfg, disc._retry_ledger, disc._retry_report, disc._final_cfg, disc._final_ledger,
          disc._final_report, disc._worklist_kwargs) = run_queue.finish_jobs(
             self.config, disc._investigation_deadline, disc._worklist_kwargs, disc._review_kwargs)
+        disc._worklist_kwargs["scanner_overlap_appendix"] = scanner_overlap.enabled(
+            getattr(args.run_context, "config", None))
         # The shape-driven legs one sweep may attempt: by default no count bound when
         # the run is time-boxed (its deadline bounds them), else 24.
         disc._max_precondition_legs = worklist_investigator.resolve_precondition_legs(
@@ -264,9 +266,9 @@ class ChainDiscoveryMixin:
                 import harness.engagement as _eng
                 from harness.safety_gate import run_gate as _run_gate
                 discovered_paths = [ep.path for ep in disc.rc.endpoints] if disc.rc.endpoints else None
-                # ARC-7: the crawl sends only through a run: this one, the enclosing
-                # one, or a standalone one closed here.
-                _fc_run = args.run_context or _run_context_mod.current_run_context()
+                # ARC-7: the crawl sends only through a run: this one, or a
+                # standalone one closed here.
+                _fc_run = args.run_context
                 _fc_owned = None
                 if _fc_run is None:
                     _fc_owned = _fc_run = _run_context_mod.standalone_context(

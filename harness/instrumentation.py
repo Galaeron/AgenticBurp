@@ -13,6 +13,10 @@ import contextlib
 import itertools
 import logging
 import time
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from harness.config_model import Settings
 
 log = logging.getLogger("harness.instrumentation")
 
@@ -229,7 +233,7 @@ def ollama_models(orchestrator) -> list[str]:
     """The models an engagement sends to Ollama: the coordinator and reasoning
     models (a role a config moves to another provider is left out) and every
     agent's model."""
-    settings = getattr(orchestrator, "settings", None)
+    settings: Settings | None = getattr(orchestrator, "settings", None)
     coord = settings.coordinator if settings is not None else None
     models = set()
     if coord is not None and coord.provider == "ollama":

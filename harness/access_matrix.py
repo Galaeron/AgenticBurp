@@ -1,4 +1,4 @@
-"""access_matrix.py -- HU-1: the operator access matrix.
+"""access_matrix.py -- the operator access matrix.
 
 The bugs that matter most here (access control, data exposure) depend on intent,
 and intent used to come only from hand-written `engagement.access_expectations`.

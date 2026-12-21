@@ -29,10 +29,13 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from harness.categories import canonicalize, legacy_canonicalize
 from harness.models import AgentReport, Finding, HttpExchange, TestPlan
+
+if TYPE_CHECKING:
+    from harness.config_model import Settings
 
 log = logging.getLogger(__name__)
 
@@ -160,7 +163,7 @@ async def dispatch_plans(orch, exchange: HttpExchange, plans: list[TestPlan],
     if not plans:
         return out
     if max_dispatch is None:
-        settings = getattr(orch, "settings", None)
+        settings: Settings | None = getattr(orch, "settings", None)
         limit = dispatch_limit(settings if settings is not None else getattr(orch, "config", None))
     else:
         limit = max_dispatch

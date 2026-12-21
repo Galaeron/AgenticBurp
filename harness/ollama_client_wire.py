@@ -93,7 +93,7 @@ def _strip_inline_thinking(content: str) -> tuple[str, int]:
 
 
 def parse_think_setting(value) -> bool | frozenset[str]:
-    """AR-10 P2: the `ollama.think` config key, normalised.
+    """The `ollama.think` config key, normalised.
 
     Unset, null, false or an empty list => False: every call sends
     `"think": False`, exactly as before this key existed. `true` => every call
@@ -199,7 +199,7 @@ def backend_options(ollama_config) -> dict:
     """The backend keyword arguments for OllamaClient(...) from the typed `ollama`
     section (a dict is merged over config.yaml's values and parsed strictly, so a
     misspelt or wrong-typed key raises ConfigError), so every construction site
-    passes the same keys (SEC-1 added allow_cloud_models: every client refuses
+    passes the same keys (including allow_cloud_models: every client refuses
     cloud models unless it is true)."""
     from harness import config_model
     cfg = config_model.section_from("ollama", ollama_config)

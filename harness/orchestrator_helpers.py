@@ -505,7 +505,7 @@ def shape_precondition_legs(node: dict, exchange: HttpExchange, roles, base_url:
         (write-then-re-read differential, sequence validator)
       - form/JSON login, or a JSON PUT/PATCH with scalar fields whose writes
         the gate admits -> nosql operator differential (`gate` defaults to the
-        run's ambient gate)
+        process-wide fallback gate)
 
     The xxe/ssrf/mass-assignment legs need a real body/param, which route-
     discovery seeds don't carry, so they fire only on a captured exchange that

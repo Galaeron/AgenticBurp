@@ -9,13 +9,16 @@ gets its own state."""
 from __future__ import annotations
 
 import asyncio
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Header, HTTPException, Query
 from fastapi.responses import JSONResponse, PlainTextResponse
 
+if TYPE_CHECKING:
+    from harness.server_app import HarnessServer
 
 
-def build_router(srv, router: APIRouter | None = None) -> APIRouter:
+def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRouter:
     """The reports routes, bound to the HarnessServer `srv`, added to `router`
     (a new APIRouter when none is given)."""
     router = APIRouter() if router is None else router
@@ -166,9 +169,9 @@ def build_router(srv, router: APIRouter | None = None) -> APIRouter:
         only from the recorded proof. Empty unless writeups.export_markdown is on. Sends nothing."""
         srv._require_auth(authorization)
         srv._require_read_auth(authorization)
-        from harness import report_generator, writeups
+        from harness import report_generator
         url = host if "//" in host else f"http://{host}/"
-        enabled = writeups.settings(srv.config)["export_markdown"]
+        enabled = srv.settings.writeups.export_markdown
         exports = (await asyncio.to_thread(report_generator.export_issues_for_host, url, config=srv.config,
                                            engagement_id=engagement_id,
                                            captured_principal=captured_principal_id)) if enabled else []

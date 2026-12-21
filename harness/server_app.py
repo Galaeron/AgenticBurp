@@ -19,7 +19,7 @@ import secrets
 import time as _time
 import uuid as _uuid
 from pathlib import Path
-from typing import Any, Callable
+from typing import TYPE_CHECKING, Any, Callable
 from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException
@@ -28,6 +28,9 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from harness import store
 from harness.config_model import LoadedConfig, Settings, build_config
+
+if TYPE_CHECKING:
+    from harness.orchestrator import Orchestrator
 
 log = logging.getLogger("harness.server")
 
@@ -169,7 +172,7 @@ class HarnessServer:
         if orchestrator is None:
             from harness.orchestrator import Orchestrator
             orchestrator = Orchestrator(loaded, explicit_keys=set(self.explicit_keys))
-        self.orchestrator = orchestrator
+        self.orchestrator: Orchestrator = orchestrator
         if surface_prioritizer is None:
             from harness import surface_prioritizer
         self.surface_prioritizer = surface_prioritizer
@@ -211,15 +214,19 @@ class HarnessServer:
     # --- config and admission -------------------------------------------------
 
     def _live_validators_gate_config(self) -> dict:
-        """The validators config for a NEW invocation started RIGHT NOW: the
-        static startup config as a base, with the live `active_enabled` toggle
-        (POST /settings, in-memory only) always taking precedence. 2026-09-17
-        coverage-recovery plan, Step 1."""
-        live = dict(self.config.get("validators", {}) or {})
-        live["active_enabled"] = self.orchestrator.validator_registry.active_enabled
-        from harness.target_request_policy import TargetRequestPolicy
-        live['target_policy'] = TargetRequestPolicy.from_config(self.orchestrator.config)
-        return live
+        """The safety-gate policy for a NEW invocation started RIGHT NOW, as the
+        `gate_config` RunContext.create takes: the typed startup `validators`
+        settings, with the live `active_enabled` toggle (POST /settings,
+        in-memory only) always taking precedence. RunContext adds the run's
+        scope and target policy."""
+        validators = self.settings.validators
+        return {
+            "active_enabled": self.orchestrator.validator_registry.active_enabled,
+            "allow_mutating_replay": validators.allow_mutating_replay,
+            "max_burst_size": validators.max_burst_size,
+            "max_mutating_requests_per_finding": validators.max_mutating_requests_per_finding,
+            "mutating_ceiling_by_check": dict(validators.mutating_ceiling_by_check or {}),
+        }
 
     def _require_target_fetch(self, url: str, *, bulk: bool = False) -> None:
         """Admission for API operations that fetch rather than analyze supplied data."""

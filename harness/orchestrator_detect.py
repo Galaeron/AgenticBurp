@@ -67,12 +67,10 @@ class DetectMixin(DetectStepsMixin):
             from harness import model_egress
             model_egress.refuse_cloud_models(
                 self.config, model_egress.agent_models_of(getattr(self, "agent_manager", None)))
-        # I02-C: only a supplied capture is retained as an observation -- this call
-        # owns its run AND no other run encloses it. Engagement, discovery and
-        # harness-fetched work passes or runs inside an existing run. Read before
-        # this call publishes its own run (I05-A2), which would always be found.
-        from harness.run_context import current_run_context
-        retain_observation = retain_observation and owns_run and current_run_context() is None
+        # I02-C: only a supplied capture is retained as an observation, i.e. a call
+        # that owns its run. Engagement, discovery and harness-fetched work passes
+        # the run it belongs to.
+        retain_observation = retain_observation and owns_run
         if owns_run:
             from harness.run_context import RunContext
             # The per-run gate carries the operator's active/mutating POLICY (not
@@ -92,12 +90,8 @@ class DetectMixin(DetectStepsMixin):
                 max_requests=int(_ceiling))
         try:
             if owns_run:
-                # I05 (owner decision 2026-10-19): a standalone analysis publishes its
-                # run, so sends without explicit run wiring (GatedAsyncClient
-                # validators, get_default_gate() callers) spend this run's ceiling
-                # under its scope and TLS policy. The model plane (shared Ollama
-                # breaker, fail-open stats) stays shared. aclose() below undoes it.
-                run_context.publish()
+                # The model plane (shared Ollama breaker, fail-open stats) stays
+                # shared: a standalone analysis does not enter its run.
                 self._seed_identities_from_store(run_context, exchange)
                 await self._bind_captured_session(run_context, exchange)
             if getattr(run_context, "self_ownership", None) is not None:

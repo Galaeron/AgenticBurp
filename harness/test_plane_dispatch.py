@@ -14,6 +14,7 @@ from unittest.mock import patch
 
 from harness import store
 from harness.models import TestPlan, ValidationSubmission
+from harness.testing_fixtures.server_app import set_section
 
 
 def _plan(plan_id="plane-plan-1", *, plane="burp", capability="cross_identity_compare"):
@@ -100,7 +101,7 @@ class PlaneDispatchRouteTests(_PlaneRouteFixture):
         self.assertNotIn(body["dispatch_nonce"], stored)  # only the digest is kept
 
         self.registry.active_enabled = True
-        self.server.config["validators"] = {"allow_mutating_replay": True}
+        set_section(self.server, "validators", {"active_enabled": True, "allow_mutating_replay": True})
         self.server.orchestrator.settings.runs.max_requests = None   # no ceiling
         body = self._dispatch().json()
         self.assertEqual(body["policy"], {"active_enabled": True, "allow_mutating_replay": True})
@@ -120,8 +121,22 @@ class PlaneDispatchRouteTests(_PlaneRouteFixture):
         self.assertEqual(reply.json()["request_budget"], 0)
 
     def test_a_quoted_flag_is_parsed_strictly(self):
+        # A quoted "false" is refused by the typed config, so it can never read
+        # as enabled; the policy handed out is the typed settings' real boolean.
+        from harness.config_model import ConfigError
         self.registry.active_enabled = True
-        self.server.config["validators"] = {"allow_mutating_replay": "false"}
+        with self.assertRaises(ConfigError):
+            set_section(self.server, "validators", {"allow_mutating_replay": "false"})
+        set_section(self.server, "validators", {"allow_mutating_replay": False})
+        self.assertFalse(self._dispatch().json()["policy"]["allow_mutating_replay"])
+        # Control: the same route reads the typed flag when it is on.
+        set_section(self.server, "validators", {"active_enabled": True, "allow_mutating_replay": True})
+        self.assertTrue(self._dispatch().json()["policy"]["allow_mutating_replay"])
+
+    def test_the_policy_ignores_the_raw_config_dict(self):
+        # The route reads the typed settings, not the server's config dict.
+        self.registry.active_enabled = True
+        self.server.config["validators"] = {"allow_mutating_replay": True}
         self.assertFalse(self._dispatch().json()["policy"]["allow_mutating_replay"])
 
     def test_dispatched_result_is_accepted_once(self):

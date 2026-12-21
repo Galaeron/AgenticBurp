@@ -13,6 +13,7 @@ gets its own state."""
 from __future__ import annotations
 
 import logging
+from typing import TYPE_CHECKING
 
 from fastapi import APIRouter, Header, HTTPException
 from fastapi.responses import JSONResponse
@@ -23,6 +24,10 @@ from harness import security, server_admission, store
 from harness.models import HttpExchange
 from harness.orchestrator_confirm import ProbeScopeRefused
 from harness.server_admission import _ACTIVE_TRAFFIC
+
+if TYPE_CHECKING:
+    from harness.run_context import RunContext
+    from harness.server_app import HarnessServer
 
 log = logging.getLogger("harness.server")
 
@@ -176,12 +181,12 @@ class AdvanceRequest(_BaseModel):
     max_endpoints: int = 100
 
 
-def build_router(srv, router: APIRouter | None = None) -> APIRouter:
+def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRouter:
     """The active routes, bound to the HarnessServer `srv`, added to `router`
     (a new APIRouter when none is given)."""
     router = APIRouter() if router is None else router
 
-    def _crawl_route_run():
+    def _crawl_route_run() -> RunContext:
         """The run a /crawl, /crawl-roles or /engagement/{host}/advance call owns,
         as a standalone analyze() owns one.
 
