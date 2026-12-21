@@ -7,15 +7,17 @@ from harness.run_manifest import RunManifest, config_fingerprint, redact
 
 class RunManifestTests(unittest.TestCase):
     def test_serializes_and_redacts_nested_secrets(self):
+        # validators accepts named entries, so a nested header map there is a real config.
         cfg = {"server": {"auth_token": "bearer-value"},
-               "headers": {"Cookie": "session=live", "X-Mode": "safe"}, "model": "qwen3:8b"}
+               "validators": {"replay_fixture": {"headers": {"Cookie": "session=live", "X-Mode": "safe"}}}}
         with tempfile.TemporaryDirectory() as td:
             run = RunManifest.start(run_id="run-redact", target_identifier="fixture:vulnerable",
                                     config=cfg, output_dir=td)
             saved = json.loads(run.path.read_text(encoding="utf-8"))
         self.assertEqual(saved["config"]["server"]["auth_token"], "[REDACTED]")
-        self.assertEqual(saved["config"]["headers"]["Cookie"], "[REDACTED]")
-        self.assertEqual(saved["config"]["headers"]["X-Mode"], "safe")
+        headers = saved["config"]["validators"]["replay_fixture"]["headers"]
+        self.assertEqual(headers["Cookie"], "[REDACTED]")
+        self.assertEqual(headers["X-Mode"], "safe")
         self.assertNotIn("bearer-value", json.dumps(saved))
         self.assertEqual(saved["config_fingerprint"], config_fingerprint(cfg))
 
