@@ -27,15 +27,18 @@ segment, matches zero or more segments. Paths compare case-sensitively; the meth
 compares upper-cased. A glob, never a regex, and matched segment by segment with no
 backtracking blow-up.
 
-Fail closed: a malformed entry (wrong type, empty, unparsable) is ignored with a
-logged warning and never makes a route protected. config_schema reports the same
-problems as warnings.
+Fail closed: a malformed entry (not a string, empty, unparsable) or host key is
+ignored with a logged warning and never makes a route protected; config_schema
+reports the same problems as warnings. The section's structure is typed and
+strict: an authz that is not a mapping, protected_paths that is not a mapping of
+host to a list, or a misspelt authz key raises ConfigError.
 """
 from __future__ import annotations
 
 import logging
 import re
 from dataclasses import dataclass
+from typing import Any
 from urllib.parse import urlsplit
 
 from harness.path_keys import normalize_path
@@ -222,38 +225,40 @@ def _compile(entries, source: str, where: str, problems: list[str]) -> list[_Pat
     return out
 
 
-def _config_lists(config) -> tuple[list[tuple[object, object]], list[str]]:
-    """The (key, entries) pairs of authz.protected_paths, plus structural problems.
-    An absent section is an empty list, not a problem."""
-    problems: list[str] = []
-    section = (config or {}).get(CONFIG_SECTION) if isinstance(config, dict) else None
-    if section is None:
-        return [], problems
-    if not isinstance(section, dict):
-        problems.append(f"{CONFIG_SECTION} is not a mapping; ignored")
-        return [], problems
-    mapping = section.get(CONFIG_KEY)
-    if mapping is None:
-        return [], problems
-    if not isinstance(mapping, dict):
-        problems.append(f"{CONFIG_SECTION}.{CONFIG_KEY} is not a mapping of host to a list "
-                        f"of patterns; ignored")
-        return [], problems
-    return list(mapping.items()), problems
+def _config_lists(config) -> list[tuple[str, list[Any]]]:
+    """The (host key, entries) pairs of authz.protected_paths. `config` is
+    typed settings, a LoadedConfig or a config dict (None = no config): of a dict
+    only the authz section is parsed, strictly (merged over config.yaml's, which
+    ships no protected_paths), so a misspelt or wrong-typed authz key raises
+    ConfigError instead of declaring nothing protected without a word. An absent
+    section is an empty list."""
+    from harness import config_model
+    if config is None or isinstance(config, dict):
+        # Not section_of: config_schema.validate_config calls this, and
+        # section_of's parse would run validate_config again.
+        authz = config_model.section_types_only(CONFIG_SECTION, (config or {}).get(CONFIG_SECTION))
+    else:
+        authz = config_model.settings_from(config).authz
+    return list((authz.protected_paths or {}).items())
 
 
 def config_problems(config) -> list[str]:
-    """Every malformed authz.protected_paths entry, for every host, as warning text."""
-    pairs, problems = _config_lists(config)
+    """Every malformed authz.protected_paths entry, for every host, as warning
+    text. A section the typed config refuses (see _config_lists) is reported as
+    its ConfigError's problems rather than raised: config_schema.validate_config
+    reports, and loading such a config raises the same error."""
+    from harness.config_model import ConfigError
+    try:
+        pairs = _config_lists(config)
+    except ConfigError as e:
+        return [f"{CONFIG_SECTION}: {problem}; ignored" for problem in e.problems]
+    problems: list[str] = []
     for key, entries in pairs:
         where = f"{CONFIG_SECTION}.{CONFIG_KEY}[{key!r}]"
         try:
             _parse_host_key(key)
         except ValueError as e:
             problems.append(f"{where} ignored: {e}")
-            continue
-        if not isinstance(entries, list):
-            problems.append(f"{where} ignored: not a list of patterns")
             continue
         _compile(entries, SOURCE_CONFIG, where, problems)
     return problems
@@ -275,9 +280,7 @@ class ProtectedRoutes:
         patterns: list[_Pattern] = []
         target = _target_of(target_url)
         scheme = (urlsplit(target_url or "").scheme or "").lower()
-        pairs, problems_ = _config_lists(config)
-        problems.extend(problems_)
-        for key, entries in pairs:
+        for key, entries in _config_lists(config):
             where = f"{CONFIG_SECTION}.{CONFIG_KEY}[{key!r}]"
             try:
                 parsed = _parse_host_key(key)
@@ -285,9 +288,6 @@ class ProtectedRoutes:
                 problems.append(f"{where} ignored: {e}")
                 continue
             if target is None or not _key_matches(parsed, target, scheme):
-                continue
-            if not isinstance(entries, list):
-                problems.append(f"{where} ignored: not a list of patterns")
                 continue
             patterns.extend(_compile(entries, SOURCE_CONFIG, where, problems))
         if engagement_paths is not None:
