@@ -204,27 +204,6 @@ class PairOnlyConclusionTests(_CallerBase):
         self.assertEqual(asyncio.run(borrowed()).observation_context, {})
         self.assertEqual(self._observation_count(), 0)
 
-    def _inside_enclosing_run(self):
-        """analyze() with no run argument while another run is published around
-        it -- engagement-style work that owns a run of its own since I05-A2."""
-        from harness.run_context import RunContext
-        orch, _ = _orchestrator()
-
-        async def nested():
-            async with RunContext.create(allowed_hosts=[], config=_config(), max_requests=0):
-                return await orch.analyze(_exchange(_SHIPPED), force_agents=["business_logic"])
-        return asyncio.run(nested())
-
-    def test_analysis_inside_an_enclosing_run_is_not_retained(self):
-        self.assertEqual(self._inside_enclosing_run().observation_context, {})
-        self.assertEqual(self._observation_count(), 0)
-
-    def test_fault_ignoring_the_enclosing_run_is_detected(self):
-        with patch("harness.run_context.current_run_context", return_value=None):
-            response = self._inside_enclosing_run()
-        self.assertEqual(response.observation_context["write"]["status"], "stored")
-        self.assertEqual(self._observation_count(), 1)
-
     def _observation_count(self) -> int:
         conn = store._connect()
         try:

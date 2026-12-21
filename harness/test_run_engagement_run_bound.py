@@ -233,7 +233,7 @@ class RunEngagementRunBoundTests(unittest.TestCase):
         shutil.rmtree(self._tmp, ignore_errors=True)
 
     def _drive(self, cfg, *, execute=True, scripted=True, enclosing=None, extra_patches=(),
-               allowed_hosts=(_HOST,)):
+               allowed_hosts=(_HOST,), give_run=True):
         orch = Orchestrator(cfg)
         orch.allowed_hosts = list(allowed_hosts)
         _install_model(orch, _SilentModel())
@@ -244,7 +244,8 @@ class RunEngagementRunBoundTests(unittest.TestCase):
                                                  max_rounds=3, execute=execute)
             async with enclosing:
                 return await orch.run_engagement(_HOST, self.target.base, max_targets=_TARGETS,
-                                                 max_rounds=3, execute=execute)
+                                                 max_rounds=3, execute=execute,
+                                                 run_context=enclosing if give_run else None)
 
         patches = [self._spy, patch("harness.browser_driver.default_driver", return_value=None),
                    *extra_patches]
@@ -336,6 +337,18 @@ class RunEngagementRunBoundTests(unittest.TestCase):
         self.assertEqual(enclosing.budget.used, 4)
         self.assertEqual(result["run"]["owned"], False)
         self.assertEqual(result["run"]["run_id"], enclosing.run_id)
+
+    def test_an_entered_run_not_given_is_not_borrowed(self):
+        """Control: a run entered around the call but not passed as run_context is
+        not spent; run_engagement owns its own run."""
+        enclosing = RunContext.create(allowed_hosts=[_HOST], max_requests=4,
+                                      gate_config={"active_enabled": False})
+        self.created.clear()
+        result = self._drive(_config(runs_max=100), enclosing=enclosing, give_run=False)
+        self.assertEqual(len(self.created), 1)
+        self.assertEqual(enclosing.budget.used, 0)
+        self.assertEqual(result["run"]["owned"], True)
+        self.assertNotEqual(result["run"]["run_id"], enclosing.run_id)
 
     def test_real_analysis_path_borrows_the_owned_run(self):
         """No scripted boundary: the production analyze() pipeline runs per page."""

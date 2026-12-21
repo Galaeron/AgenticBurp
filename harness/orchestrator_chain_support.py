@@ -314,13 +314,9 @@ async def _driver_scope(run, maximum):
     child.budget = run.budget if maximum is None else _DriverBudget(run.budget, maximum)
     child.gate = copy.copy(run.gate)
     child.gate.config = replace(run.gate.config, allow_mutating_replay=False)
-    child._gate_published = True   # the child's gate is the ambient default gate
-    # Task-local binding: sibling drivers retain their own child budget.
-    token = _run_context_mod._ambient_run.set(child)
     try:
         yield child
     finally:
-        _run_context_mod._ambient_run.reset(token)
         # A lazily opened default client belongs to this child, not its parent.
         if child._default_client is not None and child._default_client is not run._default_client:
             await child._default_client.aclose()

@@ -107,7 +107,8 @@ class ChainMixin(
                 "budget": plan.get("total_budget"), "executed": False}
 
     async def run_engagement(self, host: str, base_url: str, *, max_targets: int = 5,
-                             max_rounds: int = 3, execute: bool = False) -> dict:
+                             max_rounds: int = 3, execute: bool = False,
+                             run_context=None) -> dict:
         """The planner-executor RE-PLANNING LOOP (VulnBot Plan-Session /
         Task-Session / Summarizer). Each round: PLAN from the current fused
         worklist (governor-budgeted), EXECUTE the funded GET targets (fetch +
@@ -120,7 +121,7 @@ class ChainMixin(
         enabled in config (double-gated -- never tests automatically).
 
         WL-12 (E40): an executing call owns ONE run for all its rounds (or borrows
-        the run that already encloses it). Every target GET and every page
+        the `run_context` it is given). Every target GET and every page
         analysis (which borrows the run instead of creating its own) spends that
         run's single request ceiling under its scope, gate, TLS policy and
         cancellation. The owned run mirrors the RV-G route run
@@ -141,7 +142,7 @@ class ChainMixin(
         driver_ceiling = self.settings.engagement.driver_max_requests
         if driver_ceiling is not None and (type(driver_ceiling) is not int or driver_ceiling < 0):
             raise ValueError("engagement.driver_max_requests must be a nonnegative integer")
-        enclosing = _run_context_mod.current_run_context()
+        enclosing = run_context
         owned = self._driver_owned_run() if enclosing is None else None
 
         p = urlsplit(base_url)
