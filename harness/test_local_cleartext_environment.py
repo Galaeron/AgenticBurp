@@ -15,8 +15,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from harness.analysis_pipeline import AnalysisPipeline
 from harness.confirmation_gate import (
-    STATE_LEAD, STATE_SUSPECTED, apply_confirmation_suppression, finding_lifecycle_state,
-    finding_triage)
+    STATE_LEAD, STATE_SUSPECTED, apply_confirmation_suppression, finding_lifecycle_state)
+from harness.finding_triage import finding_triage
 from harness.header_noise_gate import ENVIRONMENT_VERDICT, local_plain_http_host
 from harness.models import AgentReport, Finding, HttpExchange, StageOutcome
 

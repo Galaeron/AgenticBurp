@@ -190,13 +190,13 @@ class Finding(BaseModel):
     @computed_field
     @property
     def evidence_maturity(self) -> str:
-        from harness.confirmation_gate import finding_triage
+        from harness.finding_triage import finding_triage
         return finding_triage(self)["evidence_maturity"]
 
     @computed_field
     @property
     def triage_priority(self) -> str:
-        from harness.confirmation_gate import finding_triage
+        from harness.finding_triage import finding_triage
         return finding_triage(self)["triage_priority"]
 
     @computed_field

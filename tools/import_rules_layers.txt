@@ -32,6 +32,7 @@ harness.evidence
 harness.evidence_audit
 harness.evidence_redaction
 harness.exchange_text
+harness.finding_triage
 harness.global_throttle
 harness.host_dep_dedup
 harness.identity*

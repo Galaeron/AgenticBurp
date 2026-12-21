@@ -33,7 +33,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
 
-from harness import (cache, confirmation_gate, evidence_ledger, report_generator, safety_gate,
+from harness import (cache, confirmation_gate, evidence_ledger, finding_triage, report_generator, safety_gate,
                      sarif_adapter, store)
 from harness.orchestrator import Orchestrator
 from harness.test_csrf_reflection_control import _Reflector, _RetiredDecisionDouble, _capture
@@ -160,7 +160,7 @@ class CsrfLabelStorageExportTests(unittest.TestCase):
         self.assertIn("NEEDS MANUAL CHECK", row["summary"])
         self.assertIn("csrf-test.html", row["suggested_test"])
         # manual_verification is derived, not a column: the same triage the exports use.
-        self.assertEqual(confirmation_gate.finding_triage(row)["triage_priority"], "manual_verification")
+        self.assertEqual(finding_triage.finding_triage(row)["triage_priority"], "manual_verification")
         raw = self._raw_rows()
         self.assertEqual(len(raw), 1)
         confirmed, severity, confidence, summary, suggested_test = raw[0]
