@@ -2,12 +2,12 @@
 
 ARC-9 split of the old 2,600-line `investigate_engagement`: the body moved verbatim, cut at
 top-level statements. The stage takes the outputs it reads as typed parameters and returns its own output
-(orchestrator_chain_stages.py, refactor item 3)."""
+(orchestrator_chain_stages.py)."""
 from __future__ import annotations
 
 import time
 
-# FR-6: need the module too -- aliased because
+# Need the module too -- aliased because
 # investigate_engagement and several methods have a `run_context` parameter that would shadow it.
 from harness.orchestrator_chain_stages import DiscoveryOut, EngagementArgs
 from harness import run_context as _run_context_mod
@@ -26,7 +26,7 @@ class ChainDiscoveryMixin:
         disc = DiscoveryOut()
         disc.discovery_max_endpoints = args.discovery_max_endpoints
         disc.objective_task = args.objective_task
-        # SEC-1: a cloud-suffixed model in any slot, without
+        # A cloud-suffixed model in any slot, without
         # ollama.allow_cloud_models, refuses the run here, before any model call.
         from harness import model_egress
         model_egress.refuse_cloud_models(
@@ -34,7 +34,7 @@ class ChainDiscoveryMixin:
         from harness import engagement_builder
         from harness import worklist_investigator
         from harness import chain_linker
-        # LB-6: a runner declares its objective on the RunContext it owns; an
+        # A runner declares its objective on the RunContext it owns; an
         # explicit `objective_task` argument still takes precedence.
         if disc.objective_task is None and args.run_context is not None:
             disc.objective_task = getattr(args.run_context, "objective_task", None)
@@ -60,7 +60,7 @@ class ChainDiscoveryMixin:
                                            clock=time.monotonic, review_jobs=args.review_jobs)
 
         def _budget_left(deadline):
-            """R11-4: a phase's wall-time budget, for phase_timings (None: unbounded)."""
+            """A phase's wall-time budget, for phase_timings (None: unbounded)."""
             return None if deadline is None else max(0.0, deadline - time.monotonic())
         disc._budget_left = _budget_left
         disc._recrawl_cfg = RecrawlConfig.from_config(self.config)
@@ -160,7 +160,7 @@ class ChainDiscoveryMixin:
         if args.run_context is not None and getattr(disc.state, "client_routes", None) is not None:
             args.run_context.client_routes = disc.state.client_routes
 
-        # I16: the operator's declarations for this engagement, added after discovery
+        # The operator's declarations for this engagement, added after discovery
         # (built or restored) so both paths carry them. Malformed entries are left to
         # the readers, which ignore them with a warning (fail closed).
         for _field, _declared in (("protected_paths", args.protected_paths), ("owners", args.owners)):
@@ -212,7 +212,7 @@ class ChainDiscoveryMixin:
         # and request shape, instead of granting every supplied capture anonymous
         # reachability here.
 
-        # R30: operational failures in the additive phases below are caught so one
+        # Operational failures in the additive phases below are caught so one
         # broken phase can't sink the run -- but they must not vanish silently. Each
         # is recorded here and surfaced in the result as `errors` + `degraded`, so a
         # run that skipped a phase is declared incomplete rather than looking clean.
@@ -266,7 +266,7 @@ class ChainDiscoveryMixin:
                 import harness.engagement as _eng
                 from harness.safety_gate import run_gate as _run_gate
                 discovered_paths = [ep.path for ep in disc.rc.endpoints] if disc.rc.endpoints else None
-                # ARC-7: the crawl sends only through a run: this one, or a
+                # The crawl sends only through a run: this one, or a
                 # standalone one closed here.
                 _fc_run = args.run_context
                 _fc_owned = None

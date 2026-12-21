@@ -1,4 +1,4 @@
-"""Code review 02, batch RV-M (I10/I11): a model label is not evidence, and coverage
+"""Code review 02, batch RV-M: a model label is not evidence, and coverage
 records must say what was not tested.
 
 M1  the engagement chain's missing-auth leg asserted `expected_protected=True` from a
@@ -37,7 +37,7 @@ from harness.validators.base import ValidationResult
 from harness.chain_stage_patch import chain_patch
 from harness.testing_fixtures.fake_run import enclosed_case
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['shop.invalid', '127.0.0.1'])
 
 _HARNESS = Path(__file__).resolve().parent

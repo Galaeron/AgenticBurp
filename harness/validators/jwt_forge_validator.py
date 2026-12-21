@@ -248,7 +248,7 @@ def _kid_forgeries(header: dict, payload: dict) -> list[tuple[str, str]]:
     return out
 
 
-# R11-1: the canonical classes a forged JWT's acceptance proves -- the token
+# The canonical classes a forged JWT's acceptance proves -- the token
 # itself, and the authentication it stands for (broken_authentication -> auth).
 _JWT_CLAIM_CLASSES = frozenset({"jwt", "auth"})
 
@@ -317,7 +317,7 @@ class JwtForgeValidator(Validator):
         return None
     # Engagement-path labels this leg confirms (validators/routing.py).
     engagement_labels = LabelRule(phrases=("jwt", "algorithm confusion", "algorithm_confusion", "weak_token"))
-    # R11-1: a forged token's acceptance, filed apart from a finding of another
+    # A forged token's acceptance, filed apart from a finding of another
     # class, is a jwt finding (not "auth", the first of finding_classes' canonicals).
     mechanism_class = "jwt"
     finding_classes = {"jwt", "algorithm_confusion", "jwt_algorithm_confusion",
@@ -338,7 +338,7 @@ class JwtForgeValidator(Validator):
         return jwtish and _extract_jwt(exchange.request_headers or {}) is not None
 
     def claims_class(self, finding: Finding, exchange: HttpExchange | None = None) -> bool:
-        """R11-1: the class half of applies(), without the JWT-present shape. A
+        """The class half of applies(), without the JWT-present shape. A
         finding whose issue class is another canonical class is never a JWT
         forgery's to confirm -- a reset token or a CSRF token is not a JWT, even
         though finding_classes' "weak_token" canonicalises to reset_token and so
@@ -402,7 +402,7 @@ class JwtForgeValidator(Validator):
         """(status, body), or (None, why) when the probe got no response: the
         refusal outcome or the transport exception class (RV-P P9)."""
         try:
-            # Refactor item 4: only through the run (Validator's no-run guard).
+            # Only through the run (Validator's no-run guard).
             from harness.run_context import ScopePolicy, TypedRequest
             credential_headers = {k: v for k, v in headers.items()
                                   if k.lower() in ("authorization", "cookie", "proxy-authorization")}
@@ -631,7 +631,7 @@ class JwtForgeValidator(Validator):
                 evidence=f"garbage -> HTTP {g_status}; {total - len(misses)} answered probe(s) were "
                          f"rejected at {exchange.url}, but a forgery that never answered was not "
                          f"rejected."))
-        # EFF-1: the control HELD only when the captured token's own replay was seen
+        # The control HELD only when the captured token's own replay was seen
         # accepted (r_sent, the positive reference) while the garbage control and
         # every forgery were rejected. Without that replay a rejection could be the
         # route rejecting every token (an expired capture), so it is not a held

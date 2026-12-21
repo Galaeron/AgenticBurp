@@ -142,7 +142,7 @@ class PathTraversalValidator(Validator):
         return bool(_file_shaped(exchange)) or _fileish_segment(exchange.url)
 
     def claims_class(self, finding: Finding, exchange: HttpExchange | None = None) -> bool:
-        """R11-1: applies() also routes by a file-shaped exchange; a confirmation proves
+        """applies() also routes by a file-shaped exchange; a confirmation proves
         this validator's class only for a finding of that class."""
         return Validator.applies(self, finding, exchange)
 
@@ -176,7 +176,7 @@ class PathTraversalValidator(Validator):
         return mutate(exchange, loc, param, value)
 
     def _ceiling_spent(self, finding: Finding, method: str) -> bool:
-        """Whether the run gate's per-finding mutating ceiling (R16) has no send
+        """Whether the run gate's per-finding mutating ceiling has no send
         left for this leg's finding. Once it is spent, every remaining mutating
         payload is refused too, so the refusal ends the leg rather than marking one
         payload unsendable. Read from the gate's own accounting, never from the
@@ -195,8 +195,7 @@ class PathTraversalValidator(Validator):
             return True
 
     def _write_allowance(self, finding: Finding, method: str) -> int | None:
-        """How many more mutating sends the run gate allows this leg's finding
-        (R16), or None when its sends are not counted (a safe method, no finding
+        """How many more mutating sends the run gate allows this leg's finding, or None when its sends are not counted (a safe method, no finding
         id, no run gate, or an accounting the gate cannot answer: then the ceiling
         cut below still ends the leg at the first refusal)."""
         finding_id = getattr(finding, "finding_id", "") or ""
@@ -230,7 +229,7 @@ class PathTraversalValidator(Validator):
         # session's origin check cannot send (e.g. a backslash path segment) is
         # refused on its own and the rest still run; a refusal that ends the
         # run (budget, cancellation, mutating replay) stops the leg, and so does
-        # the per-finding mutating ceiling (R16) once it is spent: the gate would
+        # the per-finding mutating ceiling once it is spent: the gate would
         # refuse every remaining payload alike. A probe that never answered is
         # not part of a negative.
         plan = [(loc, param, prefix, target) for loc, param in targets
@@ -260,7 +259,7 @@ class PathTraversalValidator(Validator):
         unsendable: list[str] = []
         errors: list[str] = []
         refused = ""
-        # BM-2: the captured answer is the benign baseline for this endpoint. A
+        # The captured answer is the benign baseline for this endpoint. A
         # file signature it already carries (a default page quoting a passwd line,
         # a viewer that ignores the parameter) is not a read the payload caused, so
         # a probe confirms only with a signature match the baseline lacks.
@@ -276,7 +275,7 @@ class PathTraversalValidator(Validator):
             url, body = self._mutated(exchange, loc, param, prefix + target)
             label = f"{'path segment' if loc == _PATHSEG else param} <- {prefix + target}"
             try:
-                # Refactor item 4: only through the run (Validator's no-run guard).
+                # Only through the run (Validator's no-run guard).
                 from harness.run_context import TypedRequest
                 outcome = await self.run_context.executor().execute(
                     TypedRequest(method, url, headers=request_headers,

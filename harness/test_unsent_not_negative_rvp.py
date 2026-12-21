@@ -44,7 +44,7 @@ from harness.validators.toctou_validator import ToctouValidator
 from harness.validators.verb_tamper_validator import VerbTamperValidator
 from harness.testing_fixtures.fake_run import enclosed_case
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['shop.invalid'])
 
 _HOSTS = ["shop.invalid"]
@@ -654,7 +654,7 @@ class PathTraversalUnsentTests(_RvpBase):
         self._assert_not_negative(reports, "inconclusive")
 
     def test_post_leg_cut_by_the_mutating_ceiling_is_not_a_negative(self):
-        # The safe default allows one mutating send per finding (R16): the first
+        # The safe default allows one mutating send per finding: the first
         # POST probe answers and the gate refuses the rest. Each refusal used to
         # be filed as one unsendable payload, so the leg ended not_confirmed.
         # The GET leg above (no mutating accounting) is the control.

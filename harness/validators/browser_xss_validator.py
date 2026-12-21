@@ -118,11 +118,11 @@ class BrowserXssValidator(Validator):
         # An injected driver (tests / a custom engine) wins; otherwise the best
         # available real driver is resolved lazily at validate() time.
         self._driver = driver
-        # R7: optional RunContext, bound per-dispatch by
+        # Optional RunContext, bound per-dispatch by
         # ValidatorRegistry.bind_run_context (same seam every other active
         # validator uses -- see orchestrator_confirm.py's for_finding/
         # bind_run_context call). When present, its scope/gate/budget/cancel
-        # are threaded into the browser's own request interception (SC-7), so
+        # are threaded into the browser's own request interception, so
         # a redirect or subresource the payload triggers mid-visit is policed
         # by the SAME capability policy as every other outbound send in this
         # run, instead of falling back to the driver's same-origin-only
@@ -284,12 +284,12 @@ class BrowserXssValidator(Validator):
         tested = tested_inputs(finding, [only] if only is not None else [])
 
         a, b, expected = _challenge()
-        # R7: forwarded only when a RunContext is actually bound -- omitted
+        # Forwarded only when a RunContext is actually bound -- omitted
         # entirely otherwise, so a standalone/no-context caller (and every
         # fake driver in the test suite, which doesn't accept these kwargs)
         # sees byte-identical behavior to before this wiring existed.
         rc = self.run_context
-        # Item 17: the stored route map is read off the event loop, here.
+        # The stored route map is read off the event loop, here.
         routes = await route_candidates.resolve_routes(exchange, rc)
         candidates = self._candidates(exchange, a, b, only, location, rc, routes)
         if not candidates:
@@ -311,7 +311,7 @@ class BrowserXssValidator(Validator):
                 continue
             await global_throttle.acquire(self.run_context)
             try:
-                # R25: drive the browser AS the captured identity (auth headers +
+                # Drive the browser AS the captured identity (auth headers +
                 # cookies), so an AUTHENTICATED reflected-XSS sink is reachable.
                 obs = await driver.visit(url, wait_ms=self.wait_ms,
                                          headers=exchange.request_headers, **visit_kw)

@@ -287,7 +287,7 @@ def _owner_keys(value) -> set:
 _UNREGISTERED = "unregistered-account:"
 
 
-# R11-9: the owner an anonymous read's account object is attributed to when no
+# The owner an anonymous read's account object is attributed to when no
 # registered session holds it (an anonymous caller owns no account).
 _ANY_ACCOUNT = "an account no session holds"
 
@@ -302,7 +302,7 @@ def _exposure_hits(outcome, accounts: dict, caller_id: str, anonymous: bool = Fa
     shown to differ from the caller's (an account no session is registered
     for). A JWT value is read as its claims. Only a 2xx JSON answer is read.
 
-    `anonymous` (R11-9): the caller sent no credentials, so every account is
+    `anonymous`: the caller sent no credentials, so every account is
     another's: an account object (it carries an owner key) that no session holds
     counts too, for credential material and allowlisted secret fields only."""
     import hashlib
@@ -548,7 +548,7 @@ class ApiSecurityValidator(Validator):
         return super().applies(finding, exchange) or bool(exposure_evidence(finding, exchange))
 
     def claims_class(self, finding: Finding, exchange: HttpExchange | None = None) -> bool:
-        """R11-1: the label half of applies(). A finding routed here by response
+        """The label half of applies(). A finding routed here by response
         evidence alone is bound only by the exposure result's own mechanism
         (data exposure; access control when another account's object leaked)."""
         return Validator.applies(self, finding, exchange)
@@ -584,7 +584,7 @@ class ApiSecurityValidator(Validator):
         )
 
     async def _mass_assignment_from_read(self, finding: Finding, exchange: HttpExchange):
-        """R11-6 (b): an update with no captured body (or only the crawler's guess)
+        """An update with no captured body (or only the crawler's guess)
         is probed by the sequence leg with a body built from the object's own read
         (settable fields only, snapshot restored and verified)."""
         seq = _build_validator("sequence", run_context=self.run_context,
@@ -619,7 +619,7 @@ class ApiSecurityValidator(Validator):
         try:
             if (exchange.method.upper() in ("POST", "PUT", "PATCH") and exchange.request_body
                     and not request_body_is_placeholder(exchange)):
-                # R11-6: a harness-guessed placeholder body is never sent as the
+                # A harness-guessed placeholder body is never sent as the
                 # write: it holds none of the endpoint's real fields.
                 result = await self._probe_mass_assignment(exchange, finding)
                 if result is not None:
@@ -706,7 +706,7 @@ class ApiSecurityValidator(Validator):
                                                 _principal_for, _source_identity)
 
         def result(status, summary, evidence="", limitation="", other_account=False):
-            # R11-1: what an exposure proof proves -- a data exposure, plus an
+            # What an exposure proof proves -- a data exposure, plus an
             # object-level access-control break when the secret is another account's.
             proves = ("excessive data exposure", "info_disclosure") + (
                 ("idor",) if other_account else ())
@@ -726,7 +726,7 @@ class ApiSecurityValidator(Validator):
         source = _source_identity(identities, signature)
         token_bound = False
         if source is None and signature:
-            # R11-6: credentials not byte-equal to a session's (server cookies added,
+            # Credentials not byte-equal to a session's (server cookies added,
             # or a token from before a refresh) but carrying a token the run issued
             # to exactly one identity: the capture is that identity's request.
             from harness import run_tokens
@@ -965,7 +965,7 @@ class ApiSecurityValidator(Validator):
                     exchange.method, url,
                     headers=headers, content=jsonlib.dumps(probed_body),
                 )
-                # R18: an echo is not persistence (a 400 that names the field to
+                # An echo is not persistence (a 400 that names the field to
                 # reject it echoes it too). Only an accepted write is re-read,
                 # with an independent GET of the object that was baselined.
                 if 200 <= response.status_code < 300:
@@ -1101,7 +1101,7 @@ class ApiSecurityValidator(Validator):
         probe_url = _limit_url(parsed, qs, limit_param, _HUGE_LIMIT)
         small = small_note = None
         try:
-            # I05: the gated client, like the mass-assignment probe, so inside an
+            # The gated client, like the mass-assignment probe, so inside an
             # entered run this probe spends that run (budget, scope, cancellation, TLS).
             async with GatedAsyncClient(
                 self.run_context.gate, self.get_name(), run_context=self.run_context,

@@ -1,5 +1,5 @@
 """Response and tool-output classifiers for the sqlmap validator (proxy stop reasons, connection
-blips, database error markers): moved verbatim out of sqlmap.py (ARC-9)."""
+blips, database error markers): moved verbatim out of sqlmap.py."""
 
 from __future__ import annotations
 

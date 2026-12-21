@@ -1,4 +1,4 @@
-"""Code review 02, batch RV-F (I10), finding R11: a leg that was blocked, skipped or
+"""Code review 02, batch RV-F, finding R11: a leg that was blocked, skipped or
 gave no verdict is untested coverage; only an executed negative satisfies it.
 
 Drives the production coverage driver (``build_coverage_driven``, and
@@ -22,7 +22,7 @@ from harness.orchestrator import Orchestrator
 from harness.test_default_history_caller import _config, _exchange
 from harness.testing_fixtures.fake_run import PERMISSIVE_GATE, enclosed_case, run_for
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['shop.invalid'])
 
 ORIGIN = "http://shop.invalid"
@@ -39,9 +39,9 @@ def _brief(report):
                                        "skipped", "confirmed", "error", "legs_driven")}
 
 
-# ------------------------------------------------------------------ R11
+# ----------------------------------------------------------------
 class CoverageBlockedLegTests(_RunCase, unittest.TestCase):
-    """R11: only an executed negative satisfies tested coverage."""
+    """Only an executed negative satisfies tested coverage."""
 
     def _state(self):
         return SimpleNamespace(endpoints={"POST /search": SimpleNamespace(

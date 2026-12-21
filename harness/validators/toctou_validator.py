@@ -113,7 +113,7 @@ class ToctouValidator(Validator):
                                 summary=why)
 
     async def _get_json(self, url, headers):
-        # Refactor item 4: only through the run (Validator's no-run guard).
+        # Only through the run (Validator's no-run guard).
         from harness.run_context import TypedRequest
         from .transport import bind_session
         session_ref, request_headers = bind_session(self.run_context, headers)
@@ -205,7 +205,7 @@ class ToctouValidator(Validator):
 
         async def fire_one(i):
             try:
-                # Refactor item 4: only through the run (Validator's no-run guard).
+                # Only through the run (Validator's no-run guard).
                 from types import SimpleNamespace
                 from harness.run_context import TypedRequest
                 from .transport import bind_session

@@ -225,7 +225,7 @@ class StoredXssValidator(Validator):
         self.allowed_hosts = allowed_hosts or []
         self.timeout = timeout
         self._driver = driver
-        # R7: see browser_xss_validator's identical field -- bound per-dispatch
+        # See browser_xss_validator's identical field -- bound per-dispatch
         # by ValidatorRegistry.bind_run_context. Used both to pick THIS run's
         # own gate for the plant/render client (instead of always the process
         # default) and to thread scope/gate/budget/cancel into the optional
@@ -281,7 +281,7 @@ class StoredXssValidator(Validator):
             return False
         from .injection_targets import guessed_body
         if guessed_body(exchange):
-            return False   # R11-9: a guessed body's fields are not the endpoint's inputs
+            return False   # A guessed body's fields are not the endpoint's inputs
         # need at least one text field to plant into (JSON string field or a form value)
         obj = self._json_object(exchange.request_body or "")
         if obj is not None:
@@ -544,7 +544,7 @@ class StoredXssValidator(Validator):
                         if "html" not in ct and _in_json(r.text or "", payload):
                             json_renders.append(rurl)
                         if "html" in ct and payload in (r.text or ""):
-                            # R19: an unescaped string is not execution (an inert
+                            # An unescaped string is not execution (an inert
                             # <textarea>, a comment, a CSP). Only the payload's
                             # computed value, logged or shown in a dialog by a
                             # browser, confirms.

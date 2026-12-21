@@ -1,5 +1,5 @@
 """
-Run-derived confirmation trust tiers (P0-2).
+Run-derived confirmation trust tiers.
 
 `harness/confirmation_gate.py`'s LIVE_VERIFIED_MARKERS is a hand-maintained
 frozenset asserting which confirmation legs are known to actually confirm
@@ -129,7 +129,7 @@ def _reset(path: str):
 
 
 def _cross_site_poc_enabled() -> bool:
-    """Fail-safe config read for the csrf LegCase's `available` gate (LB-5),
+    """Fail-safe config read for the csrf LegCase's `available` gate,
     mirroring how the command_injection case below gates on
     `shutil.which("curl")`: the self-test only attempts the real cross-site
     browser PoC when the operator has explicitly turned harness/config.yaml's
@@ -206,7 +206,7 @@ def _default_cases() -> list[LegCase]:
                             request_headers={"Authorization": f"Bearer {seed}"}, request_body="")
 
     def _leg(name, **overrides):
-        # Refactor item 1: the self-test builds each leg through the one factory,
+        # The self-test builds each leg through the one factory,
         # scoped to the loopback fixture, with the shared OOB listener.
         from harness.validators.factory import build_validator
         return build_validator(name, allowed_hosts=["127.0.0.1"], collaborator=None, **overrides)
@@ -274,7 +274,7 @@ def _default_cases() -> list[LegCase]:
                 lambda: _leg("jwt_forge"),
                 lambda b: _jwt_get(b, "/jwt/kid"), lambda b: _jwt_get(b, "/jwt/kid-safe")),
 
-        # LB-5: cross-site browser PoC for CSRF -- gated on BOTH Playwright
+        # cross-site browser PoC for CSRF -- gated on BOTH Playwright
         # being installed AND the operator explicitly opting into
         # config.yaml's `cross_site_poc.enabled` (default OFF). Unlike every
         # other case above, an unset flag means this case is simply never
@@ -362,7 +362,7 @@ def _case_outcome(case: LegCase, base_url: str, gate=None) -> tuple[bool, str]:
 
 
 async def _validate_in_run(validator, case: LegCase, exchange, gate=None):
-    """Refactor item 4: an active leg sends only through a run. Every leg is
+    """An active leg sends only through a run. Every leg is
     validated inside the self-test's own run, scoped to the loopback fixture under
     the self-test's scoped gate and marked `pacing_exempt` (P0-7: the fixture is
     disposable, there is no polite pace to keep with it, and the flag is on this

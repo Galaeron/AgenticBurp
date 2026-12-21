@@ -1,5 +1,5 @@
 """
-Multi-step business flows (R11-7, HU-4 scope): checkout/payment tamper at the
+Multi-step business flows (HU-4 scope): checkout/payment tamper at the
 settlement step, coupon/voucher misuse, and disabling 2FA without the step-up
 secret.
 
@@ -70,7 +70,7 @@ from .base import Validator, ValidationResult
 from .readiness import Refusal, needs_writes
 from .client_trust_validator import _discounts, _flat, _flatten, _json
 from .cross_identity_validator import _auth_signature, _object_lock
-# ARC-9: these helpers moved verbatim into sibling modules. The names below are what this
+# These helpers moved verbatim into sibling modules. The names below are what this
 # module's own code reads, or what callers import from it.
 from .business_flow_support import (
     _amount_tampers, _AUTH_PATH, _CART_PATH, _Case, _claimed_kind, _CLASS_TOKENS, coupon_location,

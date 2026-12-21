@@ -48,7 +48,7 @@ _REDIRECT_PARAM_NAMES = {"url", "redirect", "redirect_uri", "redirect_url", "red
 # A sentinel host no legitimate same-origin redirect would ever point to.
 _SENTINEL_HOST = "oob-openredirect.example"
 # Statuses a browser follows to the Location header. A Location on any other
-# status (a 200, a 300 choice page, a 304) is not a redirect (R16).
+# status (a 200, a 300 choice page, a 304) is not a redirect.
 _REDIRECT_STATUSES = {301, 302, 303, 307, 308}
 _SCHEME = re.compile(r"^([A-Za-z][A-Za-z0-9+.-]*):(.*)$", re.DOTALL)
 # Allowed targets a parameter's bypass shapes are built from, and the captures
@@ -62,7 +62,7 @@ def _destination_host(location: str, request_url: str) -> str:
     request URL the way browsers parse http(s) URLs: tab/newline dropped, outer
     whitespace trimmed, a backslash read as a slash. An origin- or path-relative
     Location (``/oob-openredirect.example/x``) resolves to the request's own host,
-    so a sentinel that only appears in the path never counts as off-origin (R16)."""
+    so a sentinel that only appears in the path never counts as off-origin."""
     loc = re.sub(r"[\t\r\n]", "", location or "").strip().replace("\\", "/")
     base = urlsplit(request_url)
     m = _SCHEME.match(loc)
@@ -176,7 +176,7 @@ class OpenRedirectValidator(Validator):
             or bool(_redirect_params(exchange))
 
     def claims_class(self, finding: Finding, exchange: HttpExchange | None = None) -> bool:
-        """R11-1: applies() also routes by redirect-shaped parameters; a confirmation proves
+        """applies() also routes by redirect-shaped parameters; a confirmation proves
         this validator's class only for a finding of that class."""
         return Validator.applies(self, finding, exchange)
 

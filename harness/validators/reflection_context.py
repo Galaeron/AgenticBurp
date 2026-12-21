@@ -1,7 +1,6 @@
 """reflection_context_validation's judge: does a reflected XSS payload execute?
 
-Ported from the Burp extension's XssPayloadLogic.classify (review item 12,
-batch F2 part 6): the Burp arm sends each payload with a fresh canary and posts
+Ported from the Burp extension's XssPayloadLogic.classify: the Burp arm sends each payload with a fresh canary and posts
 what came back; this module decides the verdict.
 
 Proof is bound to the injected payload (code review 02 R28): a confirmation

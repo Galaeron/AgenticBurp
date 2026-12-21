@@ -321,7 +321,7 @@ class FileUploadValidator(Validator):
                 read_headers = {k: v for k, v in (headers or {}).items()
                                 if (k or "").lower() != "content-type"}
                 files_data = {file_field: (filename, io.BytesIO(marker.encode()), "text/html")}
-                # GatedAsyncClient exposes only .request() (R04): calling .post()/.get()
+                # GatedAsyncClient exposes only .request(): calling .post()/.get()
                 # raised AttributeError before any request was ever sent.
                 resp = await client.request(method, url, headers=read_headers or None,
                                             data=extra_fields or None, files=files_data)
@@ -459,7 +459,7 @@ class FileUploadValidator(Validator):
                             f"context (content-type: {content_type}).",
                     evidence=f"Uploaded {filename} (text/html) -> stored at {upload_url}. Retrieved and "
                              f"found our marker, served as {content_type} (no attachment disposition).")
-            # EFF-1: held -- the stored copy WAS served back (our marker found), and
+            # Held -- the stored copy WAS served back (our marker found), and
             # the defence (an inert content type or an attachment disposition) was
             # observed on that very copy.
             return ValidationResult(

@@ -1,5 +1,5 @@
 """Write-integrity verdict judges and record shaping: methods of WriteIntegrityValidator moved
-verbatim out of write_integrity_validator.py (ARC-9). Every write, undo and scope check stays
+verbatim out of write_integrity_validator.py. Every write, undo and scope check stays
 in the validator module; these methods classify what came back."""
 
 from __future__ import annotations

@@ -303,7 +303,7 @@ class StoreInitTests(unittest.TestCase):
                 conn.close()
 
     def _check_save_engagement_records_bytes_and_ms(self):
-        # Item 17: the bytes are what the save wrote -- each stored part's key and JSON.
+        # The bytes are what the save wrote -- each stored part's key and JSON.
         # The first save writes every part; saving it again unchanged writes only the
         # revision part.
         before = store.timing_snapshot()["save_engagement"]
@@ -554,7 +554,7 @@ class _InvestigateBase(unittest.TestCase):
 
         async def drive():
             if run_context is None:
-                # As the server's engagement job: legs send only through a run (refactor item 4).
+                # As the server's engagement job: legs send only through a run.
                 return await smoke._in_run(orch, investigate)
             try:
                 return await investigate(run_context)

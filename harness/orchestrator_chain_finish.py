@@ -2,7 +2,7 @@
 
 ARC-9 split of the old 2,600-line `investigate_engagement`: the body moved verbatim, cut at
 top-level statements. The stage takes the outputs it reads as typed parameters and returns its own output
-(orchestrator_chain_stages.py, refactor item 3). Its passes (the server-error follow-up, the
+(orchestrator_chain_stages.py). Its passes (the server-error follow-up, the
 retry rounds and final pass on the run queue, the coverage refresh, the final experiment
 pass) and the result assembly are helpers below; the stage runs them in order."""
 from __future__ import annotations
@@ -365,9 +365,9 @@ class ChainFinishMixin:
         return result
 
     def _finish_model_errors(self, disc) -> None:
-        """B2-1: an OPEN model circuit breaker at result assembly means agent calls may
+        """An OPEN model circuit breaker at result assembly means agent calls may
         have short-circuited; model replies that did not fit the context window were
-        discarded. Both use the errors -> degraded contract (R30)."""
+        discarded. Both use the errors -> degraded contract."""
         from harness.ollama_client import context_window_error
         try:
             if get_ollama_circuit_breaker("ollama").is_open:
@@ -434,7 +434,7 @@ class ChainFinishMixin:
             max_runs=self._experiments_config().max_runs,
             planner_enabled=self._experiments_config().planner)
         disc._instr.phases.begin("finalise")
-        # RB-5/INV-3: re-link chains over the FINAL findings set. The chain rounds linked
+        # re-link chains over the FINAL findings set. The chain rounds linked
         # `all_findings` before the second-order and coverage phases appended confirmed
         # findings, so a chain whose second step confirmed late was missing. The set is
         # append-only, so this recompute can only ADD chains; it decides nothing itself.
@@ -473,7 +473,7 @@ class ChainFinishMixin:
             "review_overlap": wl._overlap.report() if wl._overlap is not None else None,
             "idle_review": wl._idle_review.report() if wl._idle_review is not None else None,
             "retry_rounds": disc._retry_report,
-            # R11-4: the final pass over the work the phase budgets left.
+            # The final pass over the work the phase budgets left.
             "final_pass": final_report,
             "session_events": list(getattr(args.run_context.freshness(), "events", []) or [])
                               if args.run_context is not None and hasattr(args.run_context, "freshness") else [],
@@ -489,7 +489,7 @@ class ChainFinishMixin:
                 "capture_review_seconds": self.capture_review_seconds,
                 "investigation_seconds": self.investigation_seconds,
                 "coverage_drive_seconds": self.coverage_drive_seconds,
-                # R11-4: time the drive took over from the last sliced phase.
+                # Time the drive took over from the last sliced phase.
                 "coverage_drive_rollover_seconds": round(cov._coverage_rollover, 3)}
 
     def _finish_result(self, args, disc, legs, wl, rounds_out, cov, *, health, chains, coverage,
@@ -512,7 +512,7 @@ class ChainFinishMixin:
             # engagement.server_errors: the 5xx answers this run's own sends drew, and
             # the disclosures and injection leads followed up from them.
             "server_errors": server_errors,
-            # P2-1: the Application Semantic Model built this run (None when the
+            # The Application Semantic Model built this run (None when the
             # business-context pass is off).
             "application_semantic_model": wl._asm.to_dict() if wl._asm else None,
             "experiments": wl._experiments,
@@ -535,7 +535,7 @@ class ChainFinishMixin:
             "auth_bypass_candidates": disc.rc.auth_bypass_candidates,
             "idor_candidates": disc.rc.idor_candidates,
             "idor_findings": disc.rc.idor_findings,
-            # R30: operational failures are surfaced, not swallowed -- a run that
+            # Operational failures are surfaced, not swallowed -- a run that
             # skipped a phase is declared degraded rather than presented as clean.
             "errors": disc._errors,
             "review_stats": disc._review_stats,

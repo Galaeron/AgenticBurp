@@ -1,4 +1,4 @@
-"""Deadline-based waits for tests (refactor item 9).
+"""Deadline-based waits for tests.
 
 A fixed-step poll (`for _ in range(50): ...; sleep(0.01)`) gives up after a number
 of tries, so a loaded test process (a job finishing through off-loop store reads,

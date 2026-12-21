@@ -588,7 +588,7 @@ class ReconValidator(Validator):
             failures.attempted += 1
         
         try:
-            # Refactor item 4: only through the run (Validator's no-run guard).
+            # Only through the run (Validator's no-run guard).
             from harness.run_context import TypedRequest
             outcome = await self.run_context.executor().execute(
                 TypedRequest(method, url, headers=headers),

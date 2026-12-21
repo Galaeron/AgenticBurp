@@ -205,7 +205,7 @@ class HeaderInjectionValidator(Validator):
         probe_url = urlunparse(parsed._replace(query=flat_qs))
 
         try:
-            # Refactor item 4: only through the run (Validator's no-run guard).
+            # Only through the run (Validator's no-run guard).
             from types import SimpleNamespace
             from harness.run_context import TypedRequest
             outcome = await self.run_context.executor().execute(
@@ -246,7 +246,7 @@ class HeaderInjectionValidator(Validator):
         return json.dumps([t.to_dict() for t in tests], indent=2)
 
 
-# Item 12: the pure judge below is also the Burp plane's header_injection_validation
+# The pure judge below is also the Burp plane's header_injection_validation
 # judge (harness/plane_observations.py); the rules marked "ported" come from its
 # deleted HeaderInjectionLogic.
 

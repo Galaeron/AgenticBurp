@@ -1,4 +1,4 @@
-"""Readiness declarations for catalog dispatch (refactor item 5).
+"""Readiness declarations for catalog dispatch.
 
 `ValidatorRegistry.capability_for_check` answers, without I/O, whether a coverage
 check's leg can run on a capture. The generic steps (adapter missing, validator

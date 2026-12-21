@@ -3,13 +3,13 @@ the chain rounds and second-order confirmation.
 
 ARC-9 split of the old 2,600-line `investigate_engagement`: the body moved verbatim, cut at
 top-level statements. The stage takes the outputs it reads as typed parameters and returns its own output
-(orchestrator_chain_stages.py, refactor item 3)."""
+(orchestrator_chain_stages.py)."""
 from __future__ import annotations
 
 import time
 from urllib.parse import urlsplit
 
-# FR-6: need the module too -- aliased because
+# Need the module too -- aliased because
 # investigate_engagement and several methods have a `run_context` parameter that would shadow it.
 from harness.orchestrator_chain_stages import (
     DiscoveryOut, EngagementArgs, LegsOut, RoundsOut, WorklistOut,
@@ -40,7 +40,7 @@ class ChainWorklistMixin:
         from harness.route_feed import endpoint_route_keys
         from harness import engagement_builder
         from harness import worklist_investigator
-        # P2-1: ONE business-context planning pass, BEFORE the worklist sweep, so
+        # ONE business-context planning pass, BEFORE the worklist sweep, so
         # its business-impact re-ranking actually changes what the bounded node
         # budget investigates first (a checkout/payment/role endpoint ahead of a
         # generic page). Default off -- when off this is a no-op and the ranking
@@ -383,7 +383,7 @@ class ChainWorklistMixin:
                     groups=_review_groups, **disc._review_kwargs)
                 disc._journal_phase("review")
 
-        # R19: supply link_findings the RESPONSE MAP it needs to detect a leaked
+        # Supply link_findings the RESPONSE MAP it needs to detect a leaked
         # credential (url -> {headers, body}), built from the real captured
         # exchanges. Without it the closed loop was starved -- no response body was
         # ever inspected, so a leaked bearer/cookie never triggered a re-test.
@@ -456,7 +456,7 @@ class ChainWorklistMixin:
                     **disc._review_kwargs)
             wl.outcomes.extend(outs2)
             wl.all_findings.extend(new_findings)
-            # R19: merge the derived-identity state back into the primary state, so
+            # Merge the derived-identity state back into the primary state, so
             # the surface + findings reachable ONLY as the leaked credential appear
             # in the final summary/worklist/coverage/report -- not just in a local
             # list. Also feed the re-crawl's responses into credential detection.
@@ -482,7 +482,7 @@ class ChainWorklistMixin:
             import harness.second_order as _so
             if run_gate(args.run_context).config.allow_mutating_replay:
                 _MARK_FIELDS = ("q", "name", "value", "comment", "data", "note", "subject", "title")
-                # R13: plant AS an authenticated attacker/owner (never anonymously),
+                # Plant AS an authenticated attacker/owner (never anonymously),
                 # and read AS the appropriate identity -- the planter for the SQLi
                 # differential, a DISTINCT identity for the cross-identity IDOR read.
                 _plant_headers, _other_headers = second_order_identities(args.roles)
@@ -492,7 +492,7 @@ class ChainWorklistMixin:
                 async def _plant(a_url, marker, case_ref=""):
                     await global_throttle.acquire()
                     body = _json.dumps({f: marker for f in _MARK_FIELDS})
-                    # ARCH-2: the plant travels the owning run's ONE TargetTransport
+                    # The plant travels the owning run's ONE TargetTransport
                     # (scope + gate + request budget + evidence, under the run's TLS
                     # trust), exactly like the read below -- never a separate
                     # verify=False client that bypassed central accounting and trust.
@@ -504,7 +504,7 @@ class ChainWorklistMixin:
                     except Exception as e:  # boundary: logged at debug
                         log.debug("second_order plant to %s failed: %s", a_url, e)
                         return False
-                    # R13: a failed write is surfaced, not silently swallowed -- the
+                    # A failed write is surfaced, not silently swallowed -- the
                     # confirmation must not proceed as if the value was stored. A
                     # blocked/budget/scope/cancelled outcome (out.ok False) or a non-2xx/3xx
                     # status is NOT a successful plant.
@@ -521,7 +521,7 @@ class ChainWorklistMixin:
                     # other identity explicitly.
                     hdrs = _plant_headers if headers is None else headers
                     hdrs = {k: v for k, v in (hdrs or {}).items() if (k or "").lower() != "content-type"}
-                    # W-16/ARCH-2: second-order read through the single TargetTransport
+                    # second-order read through the single TargetTransport
                     # (this run's when present, else standalone), sharing the plant's
                     # case_ref so per-case accounting cannot be sidestepped.
                     try:
@@ -534,7 +534,7 @@ class ChainWorklistMixin:
                         return ""
 
                 async def _confirm_sqli(a_url, b_url):
-                    # ARCH-2: one stable case ref ties the plant and the trigger-read
+                    # One stable case ref ties the plant and the trigger-read
                     # of THIS pair together, so per-case budget/evidence cannot be
                     # bypassed by omitting the case identity on either leg.
                     cr = f"second_order_sqli:{a_url}=>{b_url}"
@@ -545,7 +545,7 @@ class ChainWorklistMixin:
                 async def _confirm_idor(a_url, b_url):
                     if not _other_headers:
                         # No DISTINCT second identity -> a cross-identity read would be a
-                        # self-comparison. Do not fake-confirm (R13/R10).
+                        # self-comparison. Do not fake-confirm.
                         return _so.SecondOrderResult(
                             confirmed=False,
                             reason="no distinct second identity configured for a cross-identity "
@@ -562,7 +562,7 @@ class ChainWorklistMixin:
                 for cf in _confirmed_so:
                     wl.all_findings.append(cf)
                     disc.state.ingest_findings(cf["url"], "GET", [cf])
-                # Discovery-driven chain candidates (R14): POST-that-stores +
+                # Discovery-driven chain candidates: POST-that-stores +
                 # GET-that-renders pairs from the raw capture surface, catching
                 # chains the finding-based path misses. TYPED ROUTING: each pair is
                 # sent to the oracle its kind actually supports, never force-routed

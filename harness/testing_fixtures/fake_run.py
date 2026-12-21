@@ -1,4 +1,4 @@
-"""A real run for a validator under test (refactor item 4, validator part).
+"""A real run for a validator under test (validator part).
 
 An active validator sends only through its run's transport: asked to validate with
 no run (none bound, none entered) it answers "skipped: no run" and sends nothing

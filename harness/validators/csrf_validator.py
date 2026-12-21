@@ -59,7 +59,7 @@ def _session_cookie_samesite(exchange: HttpExchange) -> str | None:
                                     if name.lower() == "set-cookie"])
 
 
-# -- The Burp plane's forged-request probe, judged here (review item 12) ------
+# -- The Burp plane's forged-request probe, judged here ------
 # Ported from the extension's CsrfLogic. Burp sends what a cross-site page could
 # make the browser send (session cookie kept, token removed or invalidated, no
 # header such a page cannot set, a foreign Origin), a no-cookie control, and
@@ -226,7 +226,7 @@ _SENSITIVE_FIELD = re.compile(r"pass|secret|token|key|otp|pin|card|cvv|ssn", re.
 
 
 def _manual_verification(exchange: HttpExchange) -> str:
-    """Operator guidance for a CSRF candidate the harness does not confirm (I04).
+    """Operator guidance for a CSRF candidate the harness does not confirm.
 
     Plain steps plus a click-to-submit test form built from the captured write.
     Token fields are omitted and secret-looking values replaced, so the text is
@@ -381,7 +381,7 @@ class CsrfValidator(Validator):
 
     async def _attempt_cross_site_poc(self, exchange: HttpExchange, method: str,
                                       headers_lower: dict) -> "ValidationResult | None":
-        """LB-5: attempt the real cross-site browser PoC instead of settling
+        """Attempt the real cross-site browser PoC instead of settling
         for the RETIRED token-strip-replay observation below. Returns a
         ValidationResult ONLY on a decisive CONFIRM; returns None for every
         other outcome (disabled, no driver, no ambient cookie, no readback
@@ -500,7 +500,7 @@ class CsrfValidator(Validator):
         stripped_body = _CSRF_TOKEN_NAMES.sub("REMOVED", body) if body else ""
 
         try:
-            # Refactor item 4: only through the run (Validator's no-run guard).
+            # Only through the run (Validator's no-run guard).
             from harness.run_context import TypedRequest
             from .transport import bind_session
             session_ref, request_headers = bind_session(self.run_context, strip_headers)

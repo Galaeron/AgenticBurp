@@ -1,4 +1,4 @@
-"""P0-2: run-derived confirmation trust tiers.
+"""Run-derived confirmation trust tiers.
 
 Exercises harness/leg_self_test.py (fires confirmation legs against the
 owned loopback fixture testing/leg-verification/vuln_fixture.py and its
@@ -28,7 +28,7 @@ from harness.validators.base import ValidationResult, Validator
 from harness.testing_fixtures.fake_run import enclosed_case
 from harness.config_model import attach_settings
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['127.0.0.1'])
 
 
@@ -297,7 +297,7 @@ class ExecutedNegativeControlRequiredTest(_RunCase, unittest.TestCase):
 
 
 class ThrottleIsolationTest(_RunCase, unittest.TestCase):
-    """P0-7: the self-test's fixture-only rate policy must not clobber a
+    """The self-test's fixture-only rate policy must not clobber a
     concurrent production run's throttle -- neither during self-test
     execution nor after its cleanup."""
 
@@ -380,7 +380,7 @@ class ThrottleIsolationTest(_RunCase, unittest.TestCase):
                 after["per_origin"]["acquired"] - before["per_origin"]["acquired"])
 
     def test_self_test_run_is_pacing_exempt_through_the_real_leg(self):
-        # Refactor item 4: the exemption is the self-test run's own pacing_exempt
+        # The exemption is the self-test run's own pacing_exempt
         # flag, read by the leg's global_throttle.acquire(self.run_context) and by
         # TargetTransport's per-origin pace: neither is charged.
         self.assertEqual(self._paced_counts_after_open_redirect_self_test(), (0, 0))

@@ -1,5 +1,5 @@
 """Session, token and login-flow readers for the auth-sequence validator: moved verbatim out of
-auth_sequence_validator.py (ARC-9). Pure functions over captured exchanges and responses;
+auth_sequence_validator.py. Pure functions over captured exchanges and responses;
 every send, gate call and scope check stays in the validator module."""
 
 from __future__ import annotations
@@ -461,7 +461,7 @@ def _revocation_routes(bodies, exchange, ctx) -> list[tuple[str, str, str | None
     return unique
 
 
-# R11-8 (c): the summary the recovery-lookup shape leg gives its finding.
+# The summary the recovery-lookup shape leg gives its finding.
 RECOVERY_LOOKUP_SHAPE = "account identifier in the query"
 
 

@@ -109,7 +109,7 @@ class VerbTamperValidator(Validator):
 
     async def _request(self, method: str, url: str, headers: dict, *, cleanup: bool = False,
                        restore_ref: str = ""):
-        # Refactor item 4: only through the run (Validator's no-run guard).
+        # Only through the run (Validator's no-run guard).
         from harness.run_context import TypedRequest
         from .transport import bind_session
         session_ref, request_headers = bind_session(self.run_context, headers)

@@ -1,5 +1,5 @@
 """Write-integrity plan builders (which identities, which payload variants): the planning methods
-of WriteIntegrityValidator, moved verbatim out of write_integrity_validator.py (ARC-9). The
+of WriteIntegrityValidator, moved verbatim out of write_integrity_validator.py. The
 login plan that spends the gate (_plan_logins) stays in the validator module."""
 
 from __future__ import annotations

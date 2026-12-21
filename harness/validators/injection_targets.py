@@ -56,7 +56,7 @@ def param_targets(exchange: HttpExchange) -> list[tuple[str, str]]:
     JSON/form body params. Order is stable so a leg that stops at the first
     confirmation is deterministic.
 
-    R11-9: a guessed body (`guessed_body`) names no parameter of the endpoint, so
+    A guessed body (`guessed_body`) names no parameter of the endpoint, so
     its keys are never targets; only the query string's are."""
     out: list[tuple[str, str]] = []
     for k in _query_top_level_params(exchange.url):
@@ -74,7 +74,7 @@ def param_targets(exchange: HttpExchange) -> list[tuple[str, str]]:
 
 # control_outcome markers for a not_confirmed that is NOT a controlled negative for
 # the finding's own case (defined in harness/control_outcome.py). The confirmation
-# gate counts only "control_held" as refuting (EFF-1), so either marker lands the
+# gate counts only "control_held" as refuting, so either marker lands the
 # finding as inconclusive, never refuted; coverage reads them as a case left open.
 from harness.control_outcome import NAMED_PARAMETER_UNTESTED, PARTIAL_COVERAGE  # noqa: E402,F401
 

@@ -1,4 +1,4 @@
-"""A fake model wire (refactor item 9): a scripted Ollama server under a real
+"""A fake model wire: a scripted Ollama server under a real
 OllamaClient, counting calls and tokens, with no network.
 
     model = FakeModel([{"findings": []}, "not json", {"findings": [...]}])

@@ -1,4 +1,4 @@
-"""Readiness rules too long for their class's module (refactor item 5).
+"""Readiness rules too long for their class's module.
 
 A class declares its rule in one line, e.g. `readiness = classmethod(cross_identity)`;
 the rule reads only the ReadinessQuery (validators/readiness.py) and sends nothing.

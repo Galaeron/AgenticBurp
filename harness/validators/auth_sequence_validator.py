@@ -57,7 +57,7 @@ from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
 from .routing import LabelRule
 from .base import Validator, ValidationResult
 from .readiness import Ready, Refusal
-# ARC-9: these helpers moved verbatim into sibling modules. The names below are what this
+# These helpers moved verbatim into sibling modules. The names below are what this
 # module's own code reads, or what callers import from it.
 from .auth_sequence_support import (
     _anonymous_denial, _authenticated_signal, _carrier_label, _carry, _encode, _find_key,
@@ -92,7 +92,7 @@ def _credential_check_readiness(q):
     path = q.path
     if (q.check_id == "WSTG-IDNT-04" and q.method == "GET"
             and _query_identifier(q.exchange) is not None):
-        # R11-8 (c): a GET lookup that takes the account identifier in its
+        # A GET lookup that takes the account identifier in its
         # query (a recovery lookup). r11 never dispatched one: only a
         # captured credential write passed this gate.
         q.mechanism = "auth.account_lookup"
@@ -120,7 +120,7 @@ def _credential_check_readiness(q):
             return Refusal("needs_prerequisite", "missing_credentials",
                            "a captured username/email field is required")
     elif q.check_id == "WSTG-SESS-06":
-        # WG-3: the logout leg mints its own throwaway login from the
+        # The logout leg mints its own throwaway login from the
         # captured one, so it needs that login, as session fixation does.
         if not any(word in path for word in _LOGIN_WORDS):
             return Refusal("unsupported", "unsupported_boundary",
@@ -145,7 +145,7 @@ class AuthSequenceValidator(Validator):
     @classmethod
     def readiness(cls, q):
         if q.check_id == "WSTG-SESS-07":
-            # R11-8 (b): decodes the session JWTs the run already holds; sends nothing,
+            # Decodes the session JWTs the run already holds; sends nothing,
             # so it needs no mutating-replay permission, and no JWT means no case.
             if not _session_jwts(q.exchange, q.run_context):
                 return Refusal("needs_prerequisite", "missing_credentials",
@@ -185,7 +185,7 @@ class AuthSequenceValidator(Validator):
                  confirm_lookup: bool = True):
         self.allowed_hosts = allowed_hosts or []
         self.timeout = timeout
-        # R11-8 (c): a GET lookup reached by the NEW recovery-lookup paths (the
+        # A GET lookup reached by the NEW recovery-lookup paths (the
         # shape leg, or the coverage drive's IDNT-04 GET cell) that discriminates a
         # run identity's account from an unknown one is a labelled LEAD until the
         # owner signs off (validators.auth_sequence.confirm_lookup). The older
@@ -196,7 +196,7 @@ class AuthSequenceValidator(Validator):
         return ValidationResult(self.name, "skipped", fc, summary=why)
 
     def _not(self, why: str, fc, control_outcome: str = "") -> ValidationResult:
-        # EFF-1: "" (unknown) unless the caller observed the defence hold.
+        # "" (unknown) unless the caller observed the defence hold.
         return ValidationResult(self.name, "not_confirmed", fc, confidence=0.0,
                                 summary=why, control_outcome=control_outcome)
 
@@ -323,7 +323,7 @@ class AuthSequenceValidator(Validator):
 
     # --- session fixation -----------------------------------------------------
     async def _check_session_fixation(self, exchange) -> ValidationResult:
-        """R20: a pre-login cookie that was not rotated is only a candidate. The
+        """A pre-login cookie that was not rotated is only a candidate. The
         login must succeed, and the fixed identifier ALONE (no other cookie, no
         captured credential header) must then reach an authenticated page that
         an anonymous request is denied (E3: a healthy denial, not a 5xx or a
@@ -378,7 +378,7 @@ class AuthSequenceValidator(Validator):
         # Pre-auth cookies that survive login: re-issued unchanged, or not replaced.
         fixed = {n: v for n, v in pre_cookies.items() if post_cookies.get(n, v) == v}
         if not fixed:
-            # EFF-1: a held control only when a pre-login id existed and a login that
+            # A held control only when a pre-login id existed and a login that
             # succeeded replaced it; with no pre-login cookie nothing was rotated.
             return self._not("session id rotated on login (no fixation)", fc,
                              CONTROL_HELD if pre_cookies and resp.status_code < 400 else "")
@@ -494,7 +494,7 @@ class AuthSequenceValidator(Validator):
 
     # --- token expiry (session_expiry, WSTG-SESS-07) ---------------------------
     def _check_token_expiry(self, exchange) -> ValidationResult:
-        """R11-8 (b), owner decision 2026-11-19: a session bearer JWT with no exp
+        """Owner decision 2026-11-19: a session bearer JWT with no exp
         claim confirms as its own finding. The JWTs read are the session tokens
         the run already holds: the captured login response's token, the captured
         request's credential headers, and the run identities' credential headers.
@@ -654,7 +654,7 @@ class AuthSequenceValidator(Validator):
         denial_c = _anonymous_denial(after.status_code, after.text or "",
                                      after.headers.get("location") or "")
         if denial_c:
-            # EFF-1: held -- the same session was seen authenticated before the
+            # Held -- the same session was seen authenticated before the
             # logout (the positive control above) and denied after it.
             return done("not_confirmed",
                         f"Session invalidated on logout: after {lo_method} {urlsplit(lo_url).path} the "
@@ -792,7 +792,7 @@ class AuthSequenceValidator(Validator):
                 confidence=0.9).with_artifacts(baseline=read, attack=after, controls=[anon])
         revoked = _token_denial(after, identifiers)
         if revoked:
-            # EFF-1: held -- the token read the account before the logout and is
+            # Held -- the token read the account before the logout and is
             # denied after it.
             return done("not_confirmed",
                         f"Token revoked on logout: after {lo_method} {lo_path} the pre-logout bearer "
@@ -995,7 +995,7 @@ class AuthSequenceValidator(Validator):
                 summary=f"Weak password policy confirmed: '{_WEAK_PASSWORD}' accepted at {urlsplit(exchange.url).path}.",
                 evidence=f"Registering with password '{_WEAK_PASSWORD}' returned HTTP {resp.status_code} with no "
                          f"strength/complexity rejection -- the endpoint enforces no meaningful password policy.")
-        # EFF-1: held only when the policy rejection itself was observed; a bare
+        # Held only when the policy rejection itself was observed; a bare
         # non-2xx without a policy message may be a broken request.
         return self._not(f"weak password rejected or not accepted (HTTP {resp.status_code})", fc,
                          CONTROL_HELD if rejected else "")
@@ -1143,7 +1143,7 @@ class AuthSequenceValidator(Validator):
                         f"non-existent one's proves nothing.",
                 evidence="Register an identity whose token names its account and re-run.")
         if query is not None:
-            # EFF-1: held when the account known to exist got a successful answer
+            # Held when the account known to exist got a successful answer
             # that matched a non-existent one's (a uniform response observed).
             return self._not(
                 f"an existing account ({known_as}) and a non-existent one produced indistinguishable "

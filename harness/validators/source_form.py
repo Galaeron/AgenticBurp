@@ -1,5 +1,5 @@
 """
-Shared in-session source-form replay primitive (LB-1).
+Shared in-session source-form replay primitive.
 
 Four validators independently reimplemented the same shape: a crawled write
 (POST/PUT/PATCH) was captured with a session- and token-bound body that cannot

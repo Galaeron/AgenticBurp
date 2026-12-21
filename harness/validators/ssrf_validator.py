@@ -66,8 +66,7 @@ def _fetch_outcome_differs(status_a: int | None, body_a: str,
                            status_c: int | None, body_c: str) -> bool:
     """True when two same-host/different-port SSRF probes produced responses that
     differ after the echoed URL is stripped from both bodies. A real fetch causes
-    this, but so does an app that validates the URL and rejects one of the ports
-    (R17), so a difference is a candidate signal, never proof of a fetch."""
+    this, but so does an app that validates the URL and rejects one of the ports, so a difference is a candidate signal, never proof of a fetch."""
     if status_a != status_c:
         return True
     if body_a == body_c:
@@ -237,7 +236,7 @@ class SsrfValidator(Validator):
         headers = {k: v for k, v in (exchange.request_headers or {}).items()
                    if k.lower() not in ("host", "content-length")}
         # 1) In-band differential: fast (two loopback reads) and needs no reachable
-        #    collaborator, but it is a CANDIDATE signal only (R17). An app that
+        #    collaborator, but it is a CANDIDATE signal only. An app that
         #    merely validates URL syntax (rejects port 1, accepts port 80) answers
         #    the two probes differently without ever making a request.
         # Every send that got no response, as ("blocked" | "error", description):

@@ -2,14 +2,14 @@
 
 ARC-9 split of the old 2,600-line `investigate_engagement`: the body moved verbatim, cut at
 top-level statements. The stage takes the outputs it reads as typed parameters and returns its own output
-(orchestrator_chain_stages.py, refactor item 3)."""
+(orchestrator_chain_stages.py)."""
 from __future__ import annotations
 
 import asyncio
 from urllib.parse import urlsplit
 import uuid
 
-# FR-6: need the module too -- aliased because
+# Need the module too -- aliased because
 # investigate_engagement and several methods have a `run_context` parameter that would shadow it.
 from harness.orchestrator_chain_stages import (
     DiscoveryOut, EngagementArgs, EngagementValidators, LegsOut, carry,
@@ -26,7 +26,7 @@ from harness.orchestrator_chain_support import (
 )
 from harness.orchestrator_helpers import log, shape_precondition_legs
 from harness.orchestrator_review import universal_header_audit
-# W-16: the single TargetTransport. Imported by name (not as the module) because
+# The single TargetTransport. Imported by name (not as the module) because
 # investigate_engagement has a `run_context` parameter that would shadow the module;
 # `transport_for(run_context, ...)` then reads as "use this run's transport, or a
 # standalone one when it is None".
@@ -85,8 +85,7 @@ def engagement_factory(orch):
 
 def build_engagement_validators(orch, *, run_context, ownership, roles, all_captured, state,
                                 stop_on_confirm, objective_class) -> EngagementValidators:
-    """Every engagement leg, bound to `run_context`, from the one validator factory
-    (refactor item 1)."""
+    """Every engagement leg, bound to `run_context`, from the one validator factory."""
     factory = engagement_factory(orch)
     run = run_context
     legs = EngagementValidators()
@@ -94,11 +93,11 @@ def build_engagement_validators(orch, *, run_context, ownership, roles, all_capt
     def build(name, **overrides):
         return factory.build(name, run_context=run, **overrides)
 
-    # WL-04: the declared-ownership source (D1 seam); None means a cross-identity
+    # The declared-ownership source (D1 seam); None means a cross-identity
     # match is a `supported` lead, never a confirmation.
     legs._xval = build("cross_identity", ownership=ownership)
     # Single-principal IDOR read-differential, seeded with foreign ids observed in the
-    # run and any target ids the operator declared. Alone it never confirms (RV-D2).
+    # run and any target ids the operator declared. Alone it never confirms.
     legs._idor_read = build("idor_read", ownership=ownership, candidate_ids=(
         list(factory.section("idor_read").get("candidate_ids", []) or [])
         + _harvest_object_ids(all_captured, {r.principal_id() for r in roles})))
@@ -162,7 +161,7 @@ class ChainLegsMixin:
                 _record_swallowed("universal_header_audit", e, run_id=_run_id(args.run_context))
 
         async def _probe(exchange, hypothesis, specialty, sb):
-            # ARCH-1: forward THIS engagement's run_context so the iterative
+            # Forward THIS engagement's run_context so the iterative
             # probe's sends spend the run's budget/transport, not a throwaway one.
             return await self.run_active_probe(exchange, hypothesis, specialty,
                                                step_budget=sb, run_context=args.run_context,
@@ -191,7 +190,7 @@ class ChainLegsMixin:
                                        "error": f"{type(e).__name__}: {e}"})
         for r in args.roles:
             if r.headers:
-                # Register under a DISTINCT principal id (R10): two same-role users
+                # Register under a DISTINCT principal id: two same-role users
                 # with different credentials must not overwrite each other under a
                 # shared `role` key. Role is still carried for privilege checks.
                 identity_headers.set_identity(host, r.principal_id(), dict(r.headers), r.role,
@@ -199,7 +198,7 @@ class ChainLegsMixin:
         legs.ownership = self._configure_ownership(args.base_url, engagement_owners=getattr(disc.state, "owners", None),
                                                  run_context=args.run_context, install=False)
         if args.run_context is not None:
-            # R11-5: the engagement's protected routes, for the write checks.
+            # The engagement's protected routes, for the write checks.
             args.run_context.protected_paths = list(getattr(disc.state, "protected_paths", None) or [])
         if (legs.ownership is None and args.run_context is not None
                 and self._experiments_config().enabled):
@@ -207,7 +206,7 @@ class ChainLegsMixin:
             # cross-identity validator, so an ownership fact an experiment
             # establishes is what that validator consults.
             legs.ownership = self._experiment_ownership(disc.state, args.run_context, args.base_url)
-        # Refactor item 1: every leg comes from the one validator factory, from this
+        # Every leg comes from the one validator factory, from this
         # run's config and bound to this run (build_engagement_validators).
         val = legs.validators = build_engagement_validators(
             self, run_context=args.run_context, ownership=legs.ownership, roles=args.roles,
@@ -228,7 +227,7 @@ class ChainLegsMixin:
             args.run_context, lambda cls, exchange: _rb4_case(cls, exchange).case_id,
             registry=disc._exec_registry).confirm
 
-        # RB-4/INV-2: this path (worklist_investigator's confirm_fn for agent
+        # This path (worklist_investigator's confirm_fn for agent
         # findings, and its precondition_fn for every shape-driven leg dispatch
         # through _confirm/_apply below) used to stamp `confirmed`/
         # `confirmed_by_leg` with NO persisted ProofRecord and NO evidence_ledger
@@ -305,7 +304,7 @@ class ChainLegsMixin:
         legs._bind_stored = _bind_stored
 
         async def _apply(finding, res, leg, floor, exchange):
-            # I04: an unconfirmed check that leaves a human-verifiable candidate
+            # An unconfirmed check that leaves a human-verifiable candidate
             # puts its copy-ready steps in the finding's next step.
             _guide = getattr(res, "manual_verification", "") if res is not None else ""
             if _guide and not res.confirmed:
@@ -316,14 +315,14 @@ class ChainLegsMixin:
                     if _previous and _guide not in _previous else "")
             if res is not None and evidence.status_confirms(res.status) and res.confirmed:
                 # Step 4: the STRUCTURED leg name, set with the flag by the one
-                # writer (batch H); the proof is bound below once persisted.
+                # writer; the proof is bound below once persisted.
                 confirmation_gate.confirm_finding(finding, None, leg=leg.replace("-", "_"))
                 finding["confidence"] = max(float(finding.get("confidence", 0) or 0), float(res.confidence or floor))
                 finding["evidence"] = ((finding.get("evidence") or "") + f" || {leg} CONFIRMED: "
                                        + (res.summary or "")).strip(" |")
                 if getattr(res, "header_fingerprint", ""):
                     finding["header_fingerprint"] = res.header_fingerprint   # E2: issue grouping
-                # RB-4/INV-2: route this GENUINE confirmation through the SAME
+                # Route this GENUINE confirmation through the SAME
                 # proof persistence + evidence_ledger emission PASS1's
                 # _validate_findings uses (ConfirmMixin._persist_confirmation_proof)
                 # -- reused, not reimplemented. Only reached when res.confirmed is
@@ -390,7 +389,7 @@ class ChainLegsMixin:
                            parameter_name=str(finding.get("parameter_name") or ""))
         legs._as_finding = _as_finding
 
-        _protected: list = []   # RV-S: this target's declared routes, built on first use
+        _protected: list = []   # This target's declared routes, built on first use
 
         async def _confirm(finding, exchange):
             """Dispatch a finding to the deterministic confirmation leg for its class:
@@ -399,7 +398,7 @@ class ChainLegsMixin:
             vc = (finding.get("vulnerability_class") or "")
             low = vc.lower()
             _method = (exchange.method or "GET").upper()
-            # Refactor item 5: the leg is decided by validators/routing.py -- the
+            # The leg is decided by validators/routing.py -- the
             # shape rules first, then each leg class's `engagement_labels`.
             _leg = engagement_leg(vc, _method, exchange, write_integrity_enabled=(
                 self.settings.validators.write_integrity.enabled is not False))
@@ -446,7 +445,7 @@ class ChainLegsMixin:
                             top = max(authed, key=lambda r: role_crawl._trust(r.role))
                             baseline = {**(baseline or {}), **{
                                 k: v for k, v in top.headers.items() if _credential(k)}}
-                    # ARC-7: the probe sends only through a run. This analysis's run
+                    # The probe sends only through a run. This analysis's run
                     # when there is one, else a standalone one that is closed here.
                     _probe_run = args.run_context
                     _probe_owned = None
@@ -483,7 +482,7 @@ class ChainLegsMixin:
                             finding["protected_route"] = declared.to_dict()
                         elif declared is None and not finding.get("confirmed"):
                             # The route served data anonymously but is not declared:
-                            # say how to declare it (I16), in the next step only, so
+                            # say how to declare it, in the next step only, so
                             # the summary and evidence stay as they were.
                             _hint = _protected[0].declaration_hint(method, exchange.url)
                             _previous = (finding.get("suggested_test") or "").strip()
@@ -510,7 +509,7 @@ class ChainLegsMixin:
                 # A write takes its own owner baseline inside the write leg.
                 if (_method == "GET" and exchange.response_status is None
                         and scope_discovery.is_host_allowed(exchange.url, self.allowed_hosts)):
-                    # W-16: baseline read through the single TargetTransport (this run's
+                    # Baseline read through the single TargetTransport (this run's
                     # when present, else a standalone one). send_creds forwards the probe
                     # role's own credentials; max_redirects=0 == follow_redirects=False.
                     _tt, _owned = transport_for(args.run_context, allowed_hosts=self.allowed_hosts,
@@ -533,7 +532,7 @@ class ChainLegsMixin:
                     # Single-principal follow-up: if no second identity confirmed a
                     # cross-identity breach, run the object-id read differential
                     # (own vs foreign vs absent) as the captured principal. It never
-                    # confirms (RV-D2), so `_apply` leaves the finding unconfirmed
+                    # confirms, so `_apply` leaves the finding unconfirmed
                     # and keeps only any manual-verification guidance it carries.
                     if not finding.get("confirmed"):
                         await _apply(finding, await legs._cached_validate(val._idor_read, _as_finding(finding, "idor"), exchange, routed_class="idor"), "idor-read", 0.75, exchange)

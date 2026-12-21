@@ -62,7 +62,7 @@ def app_server(test, **kwargs):
 
 def set_section(srv, name: str, values: dict[str, Any]) -> None:
     """Set config section `name` on a built server: its config dict and the typed
-    settings the routes and the orchestrator read (item 10), parsed strictly from
+    settings the routes and the orchestrator read, parsed strictly from
     the same values (an omitted key takes config.yaml's value). Writing only
     `srv.config[name]` after build no longer reaches a route that reads settings."""
     from harness.config_model import build_config

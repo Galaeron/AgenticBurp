@@ -121,7 +121,7 @@ class DomXssValidator(Validator):
         self.max_visits = max_visits
         self.cdp_endpoint = cdp_endpoint or None
         self._driver = driver
-        # R7: see browser_xss_validator's identical field -- bound per-dispatch
+        # See browser_xss_validator's identical field -- bound per-dispatch
         # by ValidatorRegistry.bind_run_context, threaded into the browser's
         # request interception below so mid-visit redirects/subresources are
         # policed by this run's actual scope/gate/budget.
@@ -280,10 +280,10 @@ class DomXssValidator(Validator):
         tested = tested_inputs(finding, [only] if only is not None else [])
 
         a, b, expected = _challenge()
-        # R7: only forwarded when a RunContext is bound -- see
+        # Only forwarded when a RunContext is bound -- see
         # browser_xss_validator's identical comment.
         rc = self.run_context
-        # Item 17: the stored route map is read off the event loop, here.
+        # The stored route map is read off the event loop, here.
         routes = await route_candidates.resolve_routes(exchange, rc)
         candidates = self._candidates(exchange, a, b, only, location, rc, routes)
         if not candidates:
@@ -303,7 +303,7 @@ class DomXssValidator(Validator):
                 continue
             await global_throttle.acquire(self.run_context)
             try:
-                # R25: drive the browser AS the captured identity, not anonymously.
+                # Drive the browser AS the captured identity, not anonymously.
                 obs = await driver.visit(url, wait_ms=self.wait_ms,
                                          headers=exchange.request_headers, **visit_kw)
             except Exception as e:  # boundary: error recorded in the result's errors
