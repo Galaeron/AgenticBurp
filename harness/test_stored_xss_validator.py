@@ -60,7 +60,7 @@ class _PolicyAwareDriver:
         self.calls = []
 
     async def visit(self, url, *, wait_ms=1200, headers=None,
-                     scope=None, cancel=None, gate=None, budget=None):
+                     scope=None, cancel=None, gate=None, budget=None, run_context=None):
         self.calls.append(dict(scope=scope, cancel=cancel, gate=gate, budget=budget))
         return ExecutionObservation(url=url, console=[_NONCE])
 

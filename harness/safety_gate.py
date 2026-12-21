@@ -445,8 +445,8 @@ class GatedAsyncClient:
         import httpx
         self._client = httpx.AsyncClient(**httpx_kwargs)
         self._gate = gate
-        # A validator bound to a run (registry/drive `run_context`) sends through
-        # THAT run even where no run is ambient, or a different gate is pushed.
+        # A client built with a run (the validator's bound run) sends through THAT run;
+        # one built without a run authorizes on `gate` and sends on its own client.
         self._run_context = run_context
         self._validator_name = validator_name
         self._headers = dict(httpx_kwargs.get("headers") or {})
@@ -462,12 +462,9 @@ class GatedAsyncClient:
 
     async def request(self, method: str, url: str, *, content=None, headers=None,
                       restore_ref: str = "", **kwargs):
-        # I03: inside an entered RunContext, send through THAT run's transport so
-        # the request spends the run's budget under its scope, cancellation, TLS
-        # trust and evidence policy. Without this, every validator built on this
-        # client sent through a private (usually verify=False) httpx client.
-        from harness.run_context import current_run_context
-        run = self._run_context if self._run_context is not None else current_run_context()
+        # With a run, the request spends that run's budget under its scope,
+        # cancellation, TLS trust and evidence policy.
+        run = self._run_context
         if run is not None:
             return await self._request_through_run(run, method, url, content=content,
                                                    headers=headers, restore_ref=restore_ref, **kwargs)
@@ -553,27 +550,8 @@ def _transport_error(outcome, request):
 
 _default_gate: SafetyGate | None = None
 
-# R-gate-01 (2026-09-17 coverage-recovery plan, Step 1): the module-level
-# singleton above was a process-wide cache that, once seeded, ignored every
-# later invocation's configuration, so callers of a bare get_default_gate()
-# (IterativeAgent, missing_auth_probe, feature_workflow, validators without run
-# wiring at their send site) kept the gate cached at first use.
-#
-# The invocation's gate is its run's: RunContext.publish() (and the coverage
-# driver's child run) makes the run the enclosing one (run_context.
-# current_run_context) and marks its gate published, and get_default_gate()/
-# ambient_gate() read `.gate` from it. Item 4 (G part 8) removed the separate `_gate_ctx` ContextVar that mirrored
-# it: every push went with publishing a run, so the gate cannot differ from the
-# published run's. Only a caller with no enclosing run falls back to the
-# process-wide singleton.
-
-
-def _published_gate() -> "SafetyGate | None":
-    """The gate of the published run enclosing this call (current_run_context;
-    RunContext.publish() marks it), or None."""
-    from harness.run_context import current_run_context
-    run = current_run_context()
-    return getattr(run, "gate", None) if getattr(run, "_gate_published", False) else None
+# The process-wide fallback gate is for a caller with no run of its own. A caller
+# that has a run reads that run's gate (`run_gate`); no run is found implicitly.
 
 
 @contextmanager
@@ -591,27 +569,19 @@ def gate_scope(gate: SafetyGate):
 
 
 def get_default_gate(config: dict | None = None) -> SafetyGate:
-    """
-    Returns the gate for the CURRENT invocation.
-
-    Resolution order:
-    1. If a run encloses this call (RunContext.publish(), done by its `async
-       with` block), that run's gate is returned and `config` is ignored: the
-       invocation's own validated configuration already built it, and it is
-       what every validator in this call tree -- including one with no
-       run_context wiring of its own -- must see.
-    2. Otherwise, fall back to a process-wide singleton built from `config`
-       the first time this path is taken (and reused, ignoring `config`, on
-       later no-scope calls) -- unchanged behaviour for a standalone caller
-       that opens no invocation of its own.
-    """
-    ambient = _published_gate()
-    if ambient is not None:
-        return ambient
+    """The process-wide fallback gate, for a caller with no run of its own: built
+    from `config` the first time and reused, ignoring `config`, afterwards. A
+    caller with a run reads the run's gate instead (`run_gate`)."""
     global _default_gate
     if _default_gate is None:
         _default_gate = SafetyGate(SafetyGateConfig.from_dict(config or {}))
     return _default_gate
+
+
+def run_gate(run_context, config: dict | None = None) -> SafetyGate:
+    """`run_context`'s gate, or the process-wide fallback gate when there is no run."""
+    gate = getattr(run_context, "gate", None)
+    return gate if gate is not None else get_default_gate(config)
 
 
 def reset_default_gate() -> None:
@@ -619,12 +589,6 @@ def reset_default_gate() -> None:
     so tests don't leak state into each other."""
     global _default_gate
     _default_gate = None
-
-
-def ambient_gate() -> "SafetyGate | None":
-    """ARC-11: the gate of the run enclosing this call, or None. Unlike
-    get_default_gate() it never falls back to the process-wide gate."""
-    return _published_gate()
 
 
 # ARC-11: validators.active_enabled as last set, and every change to it (the

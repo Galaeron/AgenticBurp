@@ -229,7 +229,7 @@ async def build_engagement(
                         crawl = await driver_capture.crawl_spa(
                             base_url, headers=role.norm_headers(), scope=run_context.scope,
                             gate=run_context.gate, budget=run_context.budget,
-                            cancel=run_context.cancel, wait_ms=wait_ms, max_captured=room,
+                            cancel=run_context.cancel, run_context=run_context, wait_ms=wait_ms, max_captured=room,
                             max_views=max(1, capture_config.max_views),
                             max_depth=max(0, capture_config.max_depth),
                             declared_views=max(0, capture_config.declared_views),
@@ -258,7 +258,7 @@ async def build_engagement(
                     observation = await driver_capture.capture_requests(
                         base_url, headers=role.norm_headers(), scope=run_context.scope,
                         gate=run_context.gate, budget=run_context.budget,
-                        cancel=run_context.cancel, wait_ms=wait_ms, max_captured=room)
+                        cancel=run_context.cancel, run_context=run_context, wait_ms=wait_ms, max_captured=room)
                     supplied.extend(observation.exchanges[:200 - len(supplied)])
                     if observation.load_error:
                         seed_errors.append("browser capture incomplete: " + observation.load_error)

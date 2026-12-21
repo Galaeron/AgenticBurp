@@ -6,7 +6,7 @@ from typing import NamedTuple
 
 from harness.ollama_client import OllamaClient, OllamaError, staged
 from harness.models import (HttpExchange, AgentReport, Finding, ComponentCandidate, sanitize_agent_finding,
-                            request_body_is_placeholder)
+                            request_body_is_placeholder, session_principal_ids)
 from harness import knowledge
 import secrets
 
@@ -486,7 +486,9 @@ class BaseAgent(ABC):
             # case_id, review_verdict, ...) before it becomes a Finding. Only
             # the deterministic validator pipeline (orchestrator_confirm) may
             # set confirmed=True, always alongside a linked proof_id/case_id.
-            findings = [Finding(**sanitize_agent_finding(f)) for f in raw_findings]
+            principals = session_principal_ids(getattr(effort_budget, "run", None))
+            findings = [Finding(**sanitize_agent_finding(f, principals=principals))
+                        for f in raw_findings]
             self._emit_hypotheses(findings, getattr(effort_budget, "run_id", "") or "",
                                   attribution)
             raw_components = parsed.get("components", [])

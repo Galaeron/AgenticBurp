@@ -12,8 +12,8 @@ to a private client or a throwaway context when no run is handed to them:
 
 Both are driven here through their real callers against an owned loopback target
 that counts what it actually receives. The class-level guards are tested at their
-seams: an unbound validator, or transport_for(None), inside an entered run uses
-that run. Disabling each guard must be detected.
+seams: neither an unbound validator nor transport_for(None) inside an entered run
+takes that run implicitly. Disabling each guard must be detected.
 
 Caller verification only: no live target, no tool or container launch (the
 sqlmap binary is deliberately absent), no recall or accuracy measurement.
@@ -417,21 +417,22 @@ class EnclosingRunSeamTests(_RunCase, unittest.TestCase):
                          "a validator sends under the run bound to it, never an enclosing one")
         self.assertIs(explicit, other, "an explicitly bound run is the validator's run")
 
-    def test_transport_for_without_a_run_uses_the_enclosing_run(self):
+    def test_transport_for_takes_only_the_run_it_is_given(self):
         rc = RunContext.create(allowed_hosts=["127.0.0.1"], max_requests=1)
 
         async def go():
             async with rc:
-                inside = transport_for(None, allowed_hosts=["127.0.0.1"], active_mode=True)
-                self.assertIs(current_run_context(), rc)
-            outside = transport_for(None, allowed_hosts=["127.0.0.1"], active_mode=True)
-            await outside[1].aclose()
-            return inside, outside
+                given = transport_for(rc, allowed_hosts=["127.0.0.1"], active_mode=True)
+                unpassed = transport_for(None, allowed_hosts=["127.0.0.1"], active_mode=True)
+                await unpassed[1].aclose()
+            return given, unpassed
 
-        (tt_in, owned_in), (tt_out, owned_out) = asyncio.run(go())
-        self.assertIsNone(owned_in, "inside a run nothing may build a throwaway context")
-        self.assertIs(tt_in.ctx, rc)
-        self.assertIsNotNone(owned_out, "outside any run the standalone context remains")
+        (tt_given, owned_given), (tt_none, owned_none) = asyncio.run(go())
+        self.assertIsNone(owned_given, "a given run is borrowed, never owned")
+        self.assertIs(tt_given.ctx, rc)
+        # Control: an entered run is not found implicitly; no run means standalone.
+        self.assertIsNotNone(owned_none)
+        self.assertIsNot(tt_none.ctx, rc)
 
 
 if __name__ == "__main__":

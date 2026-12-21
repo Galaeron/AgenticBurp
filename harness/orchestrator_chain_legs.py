@@ -31,6 +31,7 @@ from harness.orchestrator_review import universal_header_audit
 # `transport_for(run_context, ...)` then reads as "use this run's transport, or a
 # standalone one when it is None".
 from harness.run_context import transport_for
+from harness.safety_gate import run_gate
 from harness.telemetry import record_error as _record_error
 from harness.telemetry import record_swallowed_exception as _record_swallowed
 
@@ -594,7 +595,8 @@ class ChainLegsMixin:
             Returns only CONFIRMED findings."""
             path = node.get("path", "/")
             confirmed = []
-            for vclass, ex in shape_precondition_legs(node, exchange, args.roles, args.base_url):
+            for vclass, ex in shape_precondition_legs(node, exchange, args.roles, args.base_url,
+                                                        gate=run_gate(args.run_context)):
                 if args.objective_class and vclass != args.objective_class:
                     continue
                 r = await _confirm_leg(vclass, ex, path)
@@ -607,5 +609,6 @@ class ChainLegsMixin:
         # warrant a leg (pure: shape routing sends nothing).
         _precondition.warranted = lambda node, exchange: any(
             not args.objective_class or vclass == args.objective_class
-            for vclass, _ in shape_precondition_legs(node, exchange, args.roles, args.base_url))
+            for vclass, _ in shape_precondition_legs(node, exchange, args.roles, args.base_url,
+                                                     gate=run_gate(args.run_context)))
         return legs

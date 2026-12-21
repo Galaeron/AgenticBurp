@@ -170,11 +170,8 @@ def _synthesize_query(path: str) -> str:
 
 def mutating_policy_reason(run_context=None) -> str:
     """Why this run's gate refuses every write, or "" when writes are allowed."""
-    gate = getattr(run_context, "gate", None)
-    if gate is None:
-        from harness.safety_gate import get_default_gate
-        gate = get_default_gate()
-    cfg = getattr(gate, "config", None)
+    from harness.safety_gate import run_gate
+    cfg = getattr(run_gate(run_context), "config", None)
     if not getattr(cfg, "active_enabled", False):
         return "active_testing_disabled"
     if not getattr(cfg, "allow_mutating_replay", False):
