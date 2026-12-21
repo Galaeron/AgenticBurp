@@ -151,7 +151,7 @@ class EngagementValidators(_StageOutput):
     _deser: Any = UNSET
     _auth: Any = UNSET
     _ct: Any = UNSET
-    _wi_cfg: dict = UNSET
+    _wi_cfg: Any = UNSET
     _wi: Any = UNSET
     _sxss: Any = UNSET
     _rate: Any = UNSET

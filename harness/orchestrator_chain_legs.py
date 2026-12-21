@@ -100,7 +100,7 @@ def build_engagement_validators(orch, *, run_context, ownership, roles, all_capt
     # Single-principal IDOR read-differential, seeded with foreign ids observed in the
     # run and any target ids the operator declared. Alone it never confirms (RV-D2).
     legs._idor_read = build("idor_read", ownership=ownership, candidate_ids=(
-        list(factory.section("idor_read").get("candidate_ids", []) or [])
+        list(factory.option("idor_read", "candidate_ids", []) or [])
         + _harvest_object_ids(all_captured, {r.principal_id() for r in roles})))
     legs._bxss = build("browser_xss")
     legs._jwt = build("jwt_forge")

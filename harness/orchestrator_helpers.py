@@ -12,10 +12,14 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from harness import evidence
 from harness.models import ComponentCandidate, Finding, HttpExchange
+
+if TYPE_CHECKING:
+    from harness.config_settings import ValidatorsSettings
 
 
 log = logging.getLogger("harness.orchestrator")
@@ -745,7 +749,7 @@ def reflected_parameter_findings(exchange: HttpExchange) -> list[Finding]:
     return out
 
 
-def per_run_gate_config(config: dict | None, registry=None) -> dict:
+def per_run_gate_config(config, registry=None) -> "ValidatorsSettings":
     """Gate POLICY for a freshly-created per-run RunContext on the standalone
     analysis path.
 
@@ -757,11 +761,19 @@ def per_run_gate_config(config: dict | None, registry=None) -> dict:
     allowed to make (the reproduced "blocked: active_enabled off" on a POST
     SQL-injection in a run configured active=true). active_enabled additionally
     reflects the live runtime toggle (ValidatorRegistry.set_active_enabled),
-    which arms the registry without rewriting `config`. Returns the
-    `validators:` subconfig with active_enabled overridden by the registry's
-    live value when a registry is supplied.
+    which arms the registry without rewriting `config`.
+
+    `config` is typed settings, a LoadedConfig or a config dict (of a dict only the
+    validators section is parsed, for unknown keys and types: a quoted "false"
+    raises ConfigError). Returns the typed validators section, with active_enabled
+    the registry's live value when a registry is supplied.
     """
-    cfg = dict((config or {}).get("validators", {}) or {})
+    from harness import config_model
+    if config is None or isinstance(config, dict):
+        validators = config_model.section_types_only("validators", (config or {}).get("validators"))
+    else:
+        validators = config_model.settings_from(config).validators
     if registry is not None:
-        cfg["active_enabled"] = getattr(registry, "active_enabled", cfg.get("active_enabled", False))
-    return cfg
+        live = getattr(registry, "active_enabled", validators.active_enabled)
+        validators = validators.model_copy(update={"active_enabled": live is True})
+    return validators

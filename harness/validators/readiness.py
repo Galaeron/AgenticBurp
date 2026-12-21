@@ -36,11 +36,12 @@ class Ready(NamedTuple):
 @dataclass
 class ReadinessQuery:
     """One readiness question: a catalog check, the capture it would run on, the
-    owning run (None outside a run) and the leg's `validators.<name>` settings."""
+    owning run (None outside a run) and the leg's typed `validators.<name>` section
+    (config_model.validator_section; read an operator key with factory.setting)."""
     check: Any
     exchange: Any
     run_context: Any
-    settings: dict
+    settings: Any
     mechanism: str
     finding_class: str
 

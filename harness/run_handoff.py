@@ -545,9 +545,12 @@ def note_object(run_context, artifact_ids, *, object_ref: str = "", detail: str 
 # Reading persisted runs (report section, server route)
 # ---------------------------------------------------------------------------
 
-def output_dir_for(config: dict | None) -> Path:
-    runs = (config or {}).get("runs") or {}
-    return Path(runs.get("output_dir") or Path(__file__).parent / "run-output")
+def output_dir_for(config) -> Path:
+    """runs.output_dir of `config` (typed settings, a LoadedConfig or a config dict),
+    else harness/run-output."""
+    from harness import config_model
+    output_dir = config_model.section_of(config, "runs").output_dir
+    return Path(output_dir or Path(__file__).parent / "run-output")
 
 
 def _matches(doc: dict, host: str) -> bool:
@@ -662,10 +665,12 @@ def render_markdown(bundle: dict, *, limit: int = 25) -> str:
     return "\n".join(lines)
 
 
-def report_section(host: str, config: dict | None) -> str:
-    """The report's handoff section, or "" unless `reporting.handoff_section` is on."""
-    reporting = (config or {}).get("reporting") or {}
-    if reporting.get("handoff_section", False) is not True:
+def report_section(host: str, config) -> str:
+    """The report's handoff section, or "" unless `reporting.handoff_section` is on.
+    `config`: typed settings, a LoadedConfig or a config dict (its reporting section
+    parsed strictly: a quoted "true" raises ConfigError)."""
+    from harness import config_model
+    if not config_model.section_of(config, "reporting").handoff_section:
         return ""
     try:
         text = render_markdown(latest_for_host(host, output_dir_for(config)))

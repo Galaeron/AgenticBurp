@@ -82,10 +82,10 @@ class FactoryTest(unittest.TestCase):
     def test_build_validator_takes_the_runs_config(self):
         run = types.SimpleNamespace(config={"server": {"allowed_hosts": ["h.test"]},
                                             "validators": {"write_integrity": {
-                                                "restore_routes": [{"x": 1}]}}})
+                                                "restore_routes": ["DELETE /x/{id}"]}}})
         leg = build_validator("write_integrity", run_context=run, allow_writes=True)
         self.assertIs(leg.run_context, run)
-        self.assertEqual(list(leg.restore_routes), [{"x": 1}])
+        self.assertEqual(list(leg.restore_routes), ["DELETE /x/{id}"])
 
     def test_collaborator_none_means_the_shared_listener(self):
         leg = build_validator("ssrf", collaborator=None)

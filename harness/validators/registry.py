@@ -2,22 +2,29 @@ from __future__ import annotations
 import logging
 from .base import Validator
 from .cross_identity_validator import CrossIdentityValidator
-from harness.safety_gate import get_default_gate, record_active_enabled, reset_default_gate, run_gate
+from harness.safety_gate import (SafetyGateConfig, get_default_gate, record_active_enabled,
+                                 reset_default_gate, run_gate)
 
 log = logging.getLogger(__name__)
 
 
 class ValidatorRegistry:
-    def __init__(self, config: dict):
+    def __init__(self, config):
+        """`config`: typed settings, a LoadedConfig or a config dict; of a dict only
+        the validators and server sections are parsed (factory.validators_of: a
+        misspelt or wrong-typed key -- a quoted "false" for a flag -- raises
+        ConfigError)."""
+        from harness import config_model
         from harness.collaborator import ConfiguredCollaborator
+        from .factory import validators_of
         # Validate approval at construction, before any validator can send.
         self.collaborator = ConfiguredCollaborator(config)
-        cfg = config.get("validators", {})
-        self._disabled_capabilities = {name for name, value in cfg.items()
-                                       if isinstance(value, dict) and value.get("enabled") is False
-                                       and name != "cross_identity"}
-        self.enabled = bool(cfg.get("enabled", True))
-        self.active_enabled = bool(cfg.get("active_enabled", False))
+        validators = validators_of(config)
+        self._disabled_capabilities = {
+            name for name, section in config_model.validator_sections(validators).items()
+            if section.enabled is False and name != "cross_identity"}
+        self.enabled = validators.enabled
+        self.active_enabled = validators.active_enabled
         record_active_enabled(self.active_enabled, source="config")   # ARC-11
         # Seed the process-wide safety gate from the real config now,
         # before any validator's validate() call can lazily initialize
@@ -27,8 +34,8 @@ class ValidatorRegistry:
         reset_default_gate()
         # Safety item #12: seed the gate with the engagement scope so every gated
         # send is centrally scope-locked, not only method-gated.
-        _sqlmap_allowed = config.get("server", {}).get("allowed_hosts", [])
-        get_default_gate({**cfg, "allowed_hosts": _sqlmap_allowed})
+        _sqlmap_allowed = list(config_model.section_of(config, "server").allowed_hosts)
+        get_default_gate(SafetyGateConfig.from_settings(validators, allowed_hosts=_sqlmap_allowed))
         # Refactor item 1: every validator is built by the one factory, from this
         # config, sharing this registry's collaborator. Registration order is the
         # factory's SPECS order (for_finding returns matches in that order);
@@ -49,11 +56,10 @@ class ValidatorRegistry:
         # (Burp "Cross-Identity" panel -> POST /settings) without a restart or a
         # config-file edit -- in-memory only, gone on restart, matching how the
         # identities it needs are supplied (identity_headers.py).
-        self._xid_cfg = cfg.get("cross_identity", {})
+        self._xid_cfg = validators.cross_identity
         # B1-T2: a captured write arms cross_identity only with mutating replay on.
-        from harness.config_schema import parse_validators_flags
-        self._allow_mutating_replay = parse_validators_flags(cfg)["allow_mutating_replay"]
-        self._allowed_hosts = config.get("server", {}).get("allowed_hosts", [])
+        self._allow_mutating_replay = validators.allow_mutating_replay
+        self._allowed_hosts = _sqlmap_allowed
         # WL-04 / owner decision D1: the ownership source every cross-identity
         # validator this registry builds consults before confirming (a
         # principals.OwnershipLedger). None -- the production default until D1
@@ -61,7 +67,7 @@ class ValidatorRegistry:
         # fixture) -- means no cross-identity confirmation: a response match with
         # anonymous denied is then a `supported` lead. set_ownership() injects one.
         self.ownership = None
-        if self._xid_cfg.get("enabled", False):
+        if self._xid_cfg.enabled:
             self.validators["cross_identity"] = self._build_cross_identity()
 
     def _build_cross_identity(self) -> CrossIdentityValidator:
@@ -140,10 +146,12 @@ class ValidatorRegistry:
             self._auto_xid = self._build_cross_identity()
         return self._auto_xid
 
-    def _leg_settings(self, name: str) -> dict:
-        """The leg's validators.<name> section ({} for a registry built without one)."""
+    def _leg_settings(self, name: str):
+        """The leg's typed validators.<name> section (config.yaml's for a registry
+        built without a factory)."""
+        from .factory import ValidatorFactory
         factory = getattr(self, "factory", None)
-        return factory.section(name) if factory is not None else {}
+        return (factory if factory is not None else ValidatorFactory(None)).section(name)
 
     def capability_for_check(self, check, exchange, *, run_context=None, validator=None):
         """Exact procedure/readiness for catalog dispatch; performs no I/O.
