@@ -478,7 +478,7 @@ def build_leads(url: str, *, engagement_id: str = "", captured_principal: str | 
 
 
 # --------------------------------------------------------------------------- #
-# Report: reproduction text (HU-2 c)
+# Report: reproduction text
 # --------------------------------------------------------------------------- #
 
 NO_REPRO_TEXT = "no reproducible request recorded"

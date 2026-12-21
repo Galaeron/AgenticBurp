@@ -1,4 +1,4 @@
-"""Burp-plane observations and their Python judges, part 8.
+"""Burp-plane observations and their Python judges (second module).
 
 Same contract as plane_observations (which routes them): the Burp arm executes
 and posts what it saw; the judge here applies the rule of the capability's own
@@ -264,8 +264,8 @@ def judge_workflow_replay(obs: WorkflowReplayObservation, plan: dict, can_confir
     rule): the untampered control must be accepted first; a tamper is the finding
     only when the effect is shown (a negative computed amount), an echo of the value
     is a lead, an accepted tamper nothing shows took hold is no negative, and every
-    tamper refused is a negative. A 2xx alone never confirms (item 12 FLIP: Java
-    confirmed an accepted negative value when non-numeric junk was refused)."""
+    tamper refused is a negative. A 2xx alone never confirms (an accepted negative
+    value proves nothing when non-numeric junk is refused)."""
     from harness.validators.client_trust_validator import echoed, negative_amount, response_doc
     if not obs.parameter:
         return PlaneVerdict("inconclusive", 0.0, "No numeric quantity/amount-shaped parameter with a positive value "

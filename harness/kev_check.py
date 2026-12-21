@@ -61,7 +61,7 @@ class KevClient:
     def __init__(self, local_file: str | None = None, cache_ttl_hours: float = 24.0,
                  timeout_seconds: float = 15.0, external_lookups: bool = True):
         self.local_file = Path(local_file) if local_file else None
-        # WL-11 (privacy.external_lookups): when not exactly True the CISA feed
+        # privacy.external_lookups: when not exactly True the CISA feed
         # is never fetched (`is True` so a stray truthy string fails closed). A
         # configured local_file still works -- reading it is not egress.
         self.external_lookups = external_lookups is True

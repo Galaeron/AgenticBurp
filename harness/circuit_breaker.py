@@ -684,7 +684,7 @@ def raise_if_ollama_starved(context: str = "", name: str = "ollama", run=None) -
 
 
 # =============================================================================
-# Run-scoped breaker (LOOP half, explicit since refactor item 4)
+# Run-scoped breaker (the run is named explicitly at every call site)
 # =============================================================================
 #
 # scoped_ollama_breaker (above) snapshot-and-restores the ONE shared registry

@@ -1,4 +1,4 @@
-"""tool_proxy.py -- I05: an external tool's traffic is accounted to the owning run.
+"""tool_proxy.py -- an external tool's traffic is accounted to the owning run.
 
 A tool such as sqlmap makes its own HTTP requests, which the run's TargetTransport
 never sees: they would escape the run's request budget, scope, gate, cancellation

@@ -58,7 +58,7 @@ class ObservationDeleted(LookupError):
 
 
 def _supplied_capture_fields(exchange) -> dict:
-    """The I07 capture fields the client actually supplied (absent = unknown)."""
+    """The optional capture fields the client actually supplied (absent = unknown)."""
     return {name: getattr(exchange, name, default)
             for name, default in _store._CAPTURE_FIELD_DEFAULTS.items()
             if getattr(exchange, name, default) != default}
@@ -68,7 +68,7 @@ def exchange_identity(exchange) -> tuple[str, str]:
     """(exchange_id, source) shared by finding provenance and observations.
 
     The capture driver's own id wins ("client"). Otherwise the id is the content
-    hash persist_findings has always used ("content"). Supplied I07 capture
+    hash persist_findings has always used ("content"). Supplied optional capture
     fields join that hash only when present, so a legacy exchange keeps its old
     id, and the same body captured at two different times stays two captures.
     """

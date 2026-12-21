@@ -136,7 +136,7 @@ class EffortLedger:
 
     def record(self, kind: CallKind, model: str, prompt_tokens: int,
                completion_tokens: int, **meta) -> CallRecord:
-        """Append one call. Extra keyword args (SC-13 trace fields: provider,
+        """Append one call. Extra keyword args (trace fields: provider,
         prompt_version, latency_ms, retries, outcome, streamed, case_ref,
         run_id) enrich the row; none is required, so a bare 4-arg call is
         unchanged. Returns the appended record so a tracer can read it back
@@ -330,7 +330,7 @@ class EffortBudget:
         a bare record() of those actuals. Calls self.ledger.record
         directly, NOT self.record -- self._lock is a plain (non-reentrant)
         threading.Lock, so re-entering it via self.record here would
-        deadlock. SC-13 trace fields (provider, latency_ms, ...) pass
+        deadlock. Trace fields (provider, latency_ms, ...) pass
         through as **meta; returns the appended record.
         """
         with self._lock:

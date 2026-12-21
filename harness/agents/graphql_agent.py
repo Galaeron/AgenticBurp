@@ -19,7 +19,7 @@ class GraphQLAgent(BaseAgent):
     - Broken Function-Level Authorization (BFLA)
     - Mass assignment / BOPLA vulnerabilities
     - Query depth and complexity DoS
-    - Batch operations abuse
+    - Batched-query (bulk operation) abuse
     - CSRF on GraphQL endpoints
     - Field-suggestion information disclosure
     - GraphQL injection (SQLi/NoSQLi via resolvers)

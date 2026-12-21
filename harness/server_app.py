@@ -155,7 +155,7 @@ class HarnessServer:
             raise RuntimeError(
                 "Refusing non-loopback harness.server.host without authentication. "
                 "Set server.auth_token or HARNESS_BEARER_TOKEN, or bind to 127.0.0.1.")
-        # P3-1 (partial): ships false -- see config.yaml server.enable_wipe_endpoint.
+        # Ships false -- see config.yaml server.enable_wipe_endpoint.
         self._WIPE_ENDPOINT_ENABLED = server_cfg.enable_wipe_endpoint
         # The hostnames the HARNESS SERVER answers to (DNS-rebinding defense),
         # not the target scope server.allowed_hosts.
@@ -187,7 +187,7 @@ class HarnessServer:
             if publish_token is not None:
                 publish_token(self._EPHEMERAL_TOKEN)
 
-        # R18 investigation jobs (in-process status; durable copy in the job store).
+        # Investigation jobs (in-process status; durable copy in the job store).
         self._INVESTIGATE_JOBS: dict[str, dict] = {}
         self._JOB_OWNER = _uuid.uuid4().hex
         self._health_probe_cache: dict = {}
@@ -428,7 +428,7 @@ def build_app(srv: HarnessServer, *, routers: tuple | None = None) -> FastAPI:
 
     # Routes go on app.router itself, not through app.include_router: from
     # FastAPI 0.141 an included router is one lazy entry that hides its APIRoutes
-    # from app.routes, which the ARC-1 admission scan and the route audits read.
+    # from app.routes, which the active-traffic admission scan and the route audits read.
     # The shared admission dependency finds `srv` through app.state.harness_server.
     app.state.harness_server = srv
     for module in routers if routers is not None else router_modules():

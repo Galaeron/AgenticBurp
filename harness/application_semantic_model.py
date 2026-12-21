@@ -1,4 +1,4 @@
-"""Application Semantic Model (ASM) -- P2-1's data spine.
+"""Application Semantic Model (ASM) -- the engagement's data spine.
 
 The engagement machinery (engagement_builder / worklist_investigator /
 chain_linker / second_order) can link findings to capabilities, but it has NO
@@ -12,7 +12,7 @@ serialization + one deterministic scorer (`business_impact_for`): no network, no
 LLM, no import of the engagement/orchestrator machinery, so it is trivially
 unit-tested and safe to serialize into state and the report.
 
-Hard invariants (P2-1 design constraints -- enforced by tests):
+Hard invariants (design constraints -- enforced by tests):
   - The ASM is HYPOTHESES, not facts. Nothing here carries a `confirmed` flag,
     nothing here holds a validator-ready URL or command. It may only inform
     RE-RANKING and PROPOSE chains; confirmation stays with the deterministic

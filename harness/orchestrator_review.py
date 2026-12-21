@@ -1,7 +1,7 @@
-"""orchestrator_review.py -- the Phase-0 capture-review passes (ARC-9 split of
+"""orchestrator_review.py -- the Phase-0 capture-review passes (split out of
 orchestrator_helpers.py): `review_captured_exchanges` (model review of the captured
 exchanges, bounded by a count and a deadline) and `universal_header_audit` (the
-deterministic header validators over every capture). Moved verbatim.
+deterministic header validators over every capture).
 """
 from __future__ import annotations
 

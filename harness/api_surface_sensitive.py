@@ -1,4 +1,4 @@
-"""WL-05 sensitive-file content signatures: which artifact class a path is, whether a 2xx body
+"""Sensitive-file content signatures: which artifact class a path is, whether a 2xx body
 carries that class's structure, the verdict and the finding it becomes.
 
 Split out of harness.api_surface_discovery. Import these names from
@@ -16,7 +16,7 @@ from harness import evidence
 
 
 # ---------------------------------------------------------------------------
-# WL-05 (E39): sensitive-file content signatures.
+# Sensitive-file content signatures.
 #
 # A status code alone never proves a sensitive file is exposed: a redirect to a
 # login page, a catch-all HTML shell, an empty 200 or an error page all answer

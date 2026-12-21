@@ -5,7 +5,7 @@ This module provides intelligent caching of analysis results to avoid
 re-processing identical HTTP exchanges. This is particularly valuable for:
 - Repeated spidering of the same endpoints
 - Re-analysis during active testing
-- Batch operations where the same exchange appears multiple times
+- Bulk analyses where the same exchange appears multiple times
 
 Design principles:
 1. Cache key is based on exchange content hash, not URL alone
@@ -97,7 +97,7 @@ class CacheEntry:
 
 @dataclass
 class HypothesisCacheEntry:
-    """FR-7 (F11): a run-INDEPENDENT cache entry for the *pre-proof* half of an
+    """A run-INDEPENDENT cache entry for the *pre-proof* half of an
     analysis -- the model-inference-derived `reports` (list[AgentReport]) plus
     exactly the tail metadata Orchestrator.analyze() needs to finish the run
     (dispatch/reason/stage_outcomes).
@@ -498,7 +498,7 @@ class ExchangeCache:
                 log.warning(f"Cache store failed: {e}")
 
     # ------------------------------------------------------------------
-    # FR-7 (F11): run-independent hypothesis cache.
+    # Run-independent hypothesis cache.
     #
     # Sibling of get()/put() above, but keyed WITHOUT a run namespace and
     # storing only the pre-proof half of an analysis (reports/dispatch/

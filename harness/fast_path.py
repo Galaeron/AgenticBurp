@@ -263,7 +263,7 @@ _ID_NOUNS = (
 
 _QUERY_PARAM_PATTERNS: list[tuple[_ParamNameRule, list[str]]] = [
     # ID parameters (IDOR risk). `uuid` is a compound, `guid` deliberately is
-    # not (owner decision: see the TOK-2 handoff); the one-letter forms are
+    # not (an owner decision); the one-letter forms are
     # the usual short ids (`pid=`, `cid=`, `uid=`).
     (_ParamNameRule(
         tokens=('id', 'ids'),
@@ -853,17 +853,13 @@ def select_fast_path_agents(exchange: HttpExchange, available_agents: set[str]) 
 class EarlyTerminationConfig:
     """Configuration for confidence-based early termination.
 
-    Default min_severity narrowed from {"critical", "high"} to {"critical"}
-    only -- found live, root-caused precisely via the orchestrator's own
-    "Early termination: ..." log line: a real Juice Shop CORS misconfiguration
-    finding (confidence 0.95, severity "high" -- and CORS fires at that
-    exact confidence/severity on nearly every exchange against this
-    particular target, since it has a genuinely permissive CORS policy
-    everywhere) was triggering this on the FIRST 3-agent batch and silently
-    cancelling the remaining batch outright -- confirmed directly, twice,
-    with `sqli`/`idor`/`xss`/`csp`/`misconfig`/`nosql`/`rate_limit` never
-    even receiving an AgentReport at all (not an empty one, not an error --
-    literally never dispatched). The underlying premise ("a confident,
+    min_severity defaults to {"critical"} only, not {"critical", "high"}: a
+    CORS misconfiguration finding (confidence 0.95, severity "high") fires on
+    nearly every exchange against a target with a permissive CORS policy, and
+    with "high" included it would stop the analysis after the first three
+    agents, so `sqli`/`idor`/`xss`/`csp`/`misconfig`/`nosql`/`rate_limit` would
+    never be dispatched at all (no report, not even an empty one or an
+    error). The underlying premise ("a confident,
     severe finding means checking OTHER, unrelated vulnerability classes is
     unnecessary") doesn't hold for "high" severity in practice: CORS/XSS/
     header-based findings routinely reach "high" independent of whether

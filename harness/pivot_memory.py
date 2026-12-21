@@ -89,7 +89,7 @@ def attach_to_proven_issues(held: list[Finding], exchange: HttpExchange, rows: l
 
     A finding that names no input attaches only when the route holds exactly one
     proven issue of its class -- never a choice among several (an unknown input is
-    not a wildcard, R04). The proven row must be confirmed, carry a resolved proof
+    not a wildcard). The proven row must be confirmed, carry a resolved proof
     of this run (`run_id`, when known), and not be tool-reported. The binding is
     the harness's own proof, never the model's claim: the finding takes that row's
     proof/case pointers, input coordinates and class label, so the store records it
