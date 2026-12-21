@@ -420,7 +420,7 @@ class RaceConditionValidator(Validator):
         self.target_email = target_email
         self.mailbox_url = mailbox_url
         self.email_race_rounds = max(1, min(int(email_race_rounds), 12))
-        # SKL-1: injectable monotonic clock for burst dispatch timing.
+        # Injectable monotonic clock for burst dispatch timing.
         self._clock = clock or time.perf_counter
         self.user_agent = (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -520,14 +520,14 @@ class RaceConditionValidator(Validator):
             def send_failed(e: Exception) -> None:
                 failures.exception(label, e)
 
-            # SKL-1: every copy is fully prepared (session binding, typed
+            # Every copy is fully prepared (session binding, typed
             # request, client) BEFORE the shared release, so the copies'
             # sends are separated only by event-loop scheduling, not by
             # per-copy setup. The overlap is the point: all N requests are
             # genuinely in flight together. effective_burst_size, not
             # self.burst_size: the gate may have clamped it down to the
             # operator's or the hard ceiling.
-            # Refactor item 4: only through the run (Validator's no-run guard).
+            # Only through the run (Validator's no-run guard).
             from types import SimpleNamespace
             from harness.run_context import TypedRequest
             from .transport import bind_session
@@ -801,7 +801,7 @@ class RaceConditionValidator(Validator):
         return result
 
     async def _fire_together(self, sends: list, on_error=None) -> tuple[list, dict]:
-        """Release already-prepared sends together and time each one (SKL-1).
+        """Release already-prepared sends together and time each one.
 
         ``sends`` holds zero-argument coroutine functions (or None for a copy
         whose preparation failed, which yields None without sending). Every
@@ -952,7 +952,7 @@ class RaceConditionValidator(Validator):
             return result
 
         def prepare_change(email_value: str):
-            # SKL-1: build the typed request before the shared release.
+            # Build the typed request before the shared release.
             typed = TypedRequest(exchange.method, exchange.url,
                                  headers=request_headers, body=body_for(email_value))
 

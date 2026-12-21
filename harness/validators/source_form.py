@@ -1,5 +1,5 @@
 """
-Shared in-session source-form replay primitive (LB-1).
+Shared in-session source-form replay primitive.
 
 Four validators independently reimplemented the same shape: a crawled write
 (POST/PUT/PATCH) was captured with a session- and token-bound body that cannot
@@ -80,7 +80,7 @@ async def fetch_source_form(
     the same way. Returns None when no candidate yields a match, so the
     caller can fall back to its own captured-body behavior. A caller passing
     `failures` gets one entry per candidate GET that raised, so it can tell
-    "no source page answered" from "no form matched" (RV-P P8): a fallback
+    "no source page answered" from "no form matched": a fallback
     after a failed fetch is not the same evidence as one after a page with
     no matching form.
 

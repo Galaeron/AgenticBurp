@@ -15,7 +15,7 @@ from harness.planner import exchange_fingerprint, plan_key_fingerprint
 from harness.categories import canonicalize
 from .routing import LabelRule
 from .base import TOOL_REPORTED, Validator, ValidationResult
-# ARC-9: these helpers moved verbatim into sibling modules. The names below are what this
+# These helpers moved verbatim into sibling modules. The names below are what this
 # module's own code reads, or what callers import from it.
 from .sqlmap_policy import (
     create_endpoint_reason, DEFAULT_CREATE_ENDPOINT_MAX_REQUESTS, _ERROR_PROBE_SENDS, _light_note,
@@ -82,7 +82,7 @@ class SqlmapValidator(Validator):
         self.quick_only = bool(quick_only)
         # Hard cap on the requests one light (create-endpoint) sqlmap scan may send.
         self.create_endpoint_max_requests = max(1, int(create_endpoint_max_requests))
-        # R11-3: per-endpoint-family wall-time share (harness/sqlmap_targeting.py).
+        # per-endpoint-family wall-time share (harness/sqlmap_targeting.py).
         # None reads validators.sqlmap.endpoint_family_seconds from the run's config.
         self.endpoint_family_seconds = endpoint_family_seconds
 
@@ -124,7 +124,7 @@ class SqlmapValidator(Validator):
         if not self.applies(finding, exchange):
             return None
         if self._targeting().transport_reason(exchange):
-            return None  # a long-polling transport endpoint is never queued (R11-3)
+            return None  # a long-polling transport endpoint is never queued
         return TestPlan(
             # The id ignores cache-buster parameters (planner.plan_key_fingerprint);
             # the binding below stays the exact capture.
@@ -164,7 +164,7 @@ class SqlmapValidator(Validator):
             return ValidationResult(self.name, "skipped", finding.vulnerability_class,
                                     summary=scope_lock.out_of_scope_reason(exchange.url, self.allowed_hosts))
 
-        # R11-3: a long-polling transport endpoint's parameters are transport state
+        # A long-polling transport endpoint's parameters are transport state
         # (protocol version, transport, session id, cache-buster), not application
         # input; nothing is sent to it. Past the endpoint family's time share the
         # next target waits; a started scan always finishes.
@@ -211,7 +211,7 @@ class SqlmapValidator(Validator):
             only = [(loc, name)]
         from .injection_targets import guessed_body  # (cycle: it imports us)
         if only is None and guessed_body(exchange):
-            # R11-9: the crawler's guessed body names no parameter of the endpoint;
+            # The crawler's guessed body names no parameter of the endpoint;
             # only the query string's parameters are inputs to test.
             queries = _query_top_level_params(exchange.url)
             if not queries:
@@ -283,7 +283,7 @@ class SqlmapValidator(Validator):
                     summary="bounded boolean preflight found no injectable parameter",
                 )
 
-        # I05-C: sqlmap is a separate process with its own traffic. Inside a run it
+        # Sqlmap is a separate process with its own traffic. Inside a run it
         # launches only while that run could still send: not cancelled, budget left,
         # URL in the run's scope. The run's cancel token then reaches the process.
         run = self.run_context
@@ -483,7 +483,7 @@ class SqlmapValidator(Validator):
             # `docker run --rm` and rewrite the -u target to host.docker.internal.
             # The safety-flag assertions above ran on the raw sqlmap `cmd`, so the
             # denied-flag invariant holds regardless of how the process is spawned.
-            # I05: inside a run sqlmap never sees the real target. It is pointed at a
+            # Inside a run sqlmap never sees the real target. It is pointed at a
             # loopback proxy that replays each of its requests through the run --
             # budget, scope, gate, cancellation, TLS -- so its own traffic is counted,
             # and the run's budget running out stops it. `cmd` keeps the real target
@@ -513,7 +513,7 @@ class SqlmapValidator(Validator):
                     for i in range(1, len(_container_args)):
                         if _container_args[i - 1] == "-u":
                             _container_args[i] = tool_runner.localhost_url(_container_args[i])
-                    # PR-11/R02: a containerised sqlmap makes its OWN outbound
+                    # A containerised sqlmap makes its OWN outbound
                     # requests, so this run's egress is constrained by a per-run
                     # EgressPolicy (the container should only reach the in-container
                     # host alias the target was rewritten to), it FAILS CLOSED if
@@ -530,7 +530,7 @@ class SqlmapValidator(Validator):
             try:
                 if _use_container:
                     from harness import tool_runner
-                    # I05-C: cancellable -- a cancelled run or task stops the CLI tree
+                    # Cancellable -- a cancelled run or task stops the CLI tree
                     # and removes the exact container before this returns.
                     rc, out, err = await tool_runner.call_cancellable(
                         tool_runner.run,
@@ -546,7 +546,7 @@ class SqlmapValidator(Validator):
                         _tool_receipt.get("argv", run_cmd), rc, out, err)
                 else:
                     from harness import tool_runner
-                    # I05-C: an owned process tree with bounded output, stopped as a
+                    # An owned process tree with bounded output, stopped as a
                     # whole on cancel/timeout. stdin is DEVNULL there: sqlmap can block
                     # on a stdin read even with --batch (verified: it hung silently
                     # until the timeout, indistinguishable from a slow scan).
@@ -673,7 +673,7 @@ class SqlmapValidator(Validator):
                     control_outcome=NAMED_PARAMETER_UNTESTED, limitation=verdict)
             blips = _blip_note(output)
             if proc.returncode != 0 and not _PARAMETER_VERDICT_RE.search(output):
-                # EFF-1: sqlmap exited nonzero WITHOUT reaching its own "not
+                # Sqlmap exited nonzero WITHOUT reaching its own "not
                 # injectable" verdict (a crash, a bad option, a tool error). Nothing
                 # was compared, so this is "we don't know", never a negative. A
                 # nonzero exit that carries the verdict is sqlmap's normal negative
@@ -692,7 +692,7 @@ class SqlmapValidator(Validator):
                 )
             # Not a held control: sqlmap's "not injectable" is the absence of its
             # oracle signal, so control_outcome stays unset and the confirmation
-            # gate reports the finding UNVERIFIED, not refuted (EFF-1 inventory).
+            # gate reports the finding UNVERIFIED, not refuted.
             return ValidationResult(
                 self.name, "not_confirmed", finding.vulnerability_class,
                 confidence=0.2 if proc.returncode == 0 else 0.0,
@@ -827,7 +827,7 @@ class SqlmapValidator(Validator):
                     probe_body = mutate(body, param, value)
                 if url is None or probe_body is None:
                     raise ValueError("the parameter could not be mutated")
-            # Refactor item 4: only through the run (Validator's no-run guard).
+            # Only through the run (Validator's no-run guard).
             from harness.run_context import TypedRequest
             from .transport import bind_session
             session, request_headers = bind_session(self.run_context, headers)
@@ -925,7 +925,7 @@ class SqlmapValidator(Validator):
         injection point). Enumerates query-string parameters and top-level
         JSON/form body parameters (capped at _MAX_PROBE_PARAMS total), and
         for each sends two requests (four when they differ: the pair is
-        repeated in reverse order, BM-2), identical to the original
+        repeated in reverse order), identical to the original
         exchange except for that one parameter's value:
 
           A (tautology):  <marker>' OR '1'='1' --   -- true whatever the field holds
@@ -1018,7 +1018,7 @@ class SqlmapValidator(Validator):
             label = f"{location}:{param}"
             cmd_desc = [f"boolean-probe {exchange.method.upper()} {exchange.url} param={label}"]
             try:
-                # Refactor item 4: only through the run (Validator's no-run guard).
+                # Only through the run (Validator's no-run guard).
                 from harness.run_context import TypedRequest
                 from .transport import bind_session
 
@@ -1054,7 +1054,7 @@ class SqlmapValidator(Validator):
 
                 resp_a = await routed(target_a, body_a)
                 resp_b = await routed(target_b, body_b)
-                # BM-2: two sequential answers also differ when the endpoint
+                # Two sequential answers also differ when the endpoint
                 # changes between calls (a notice or lockout after the first
                 # request, rotating content). Repeat the pair in reverse order:
                 # the differential counts only when each probe answers as it

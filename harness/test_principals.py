@@ -1,4 +1,4 @@
-"""Tests for Astra T02 -- explicit principal / session / ownership model.
+"""Tests for the explicit principal / session / ownership model.
 
 The handoff's test matrix: Alice & Bob in tenant A, Carol in tenant B, an
 explicitly-permitted privileged principal, and anonymous; own-object success,
@@ -30,7 +30,7 @@ ALICE = Principal(id="alice", role="user", trust=1, tenant="A")
 BOB = Principal(id="bob", role="user", trust=1, tenant="A")
 CAROL = Principal(id="carol", role="user", trust=1, tenant="B")
 PRIV = Principal(id="ops", role="admin", trust=3, tenant="A",
-                 expected_permissions=frozenset({"item:7"}))   # explicitly permitted to read item 7
+                 expected_permissions=frozenset({"item:7"}))   # explicitly permitted to read item:7
 ANON = Principal.anonymous()
 
 
@@ -45,7 +45,7 @@ class AuthorizationMatrixTests(_RunCase, unittest.TestCase):
         self.assertEqual(self.ledger.authorization(ALICE, "item:7"), AuthzDecision.AUTHORIZED)
 
     def test_same_tenant_other_user_unauthorized(self):
-        # Bob shares Alice's tenant but does NOT own item 7 -> a real crossing.
+        # Bob shares Alice's tenant but does NOT own item:7 -> a real crossing.
         self.assertEqual(self.ledger.authorization(BOB, "item:7"), AuthzDecision.UNAUTHORIZED)
 
     def test_cross_tenant_unauthorized(self):

@@ -1,7 +1,7 @@
-"""I05 batch A: target sends that belong to a run must not escape it.
+"""Target sends that belong to a run must not escape it.
 
-I03 proved the engagement's own legs spend the owning run. Two opt-in production
-paths still sent outside their run, through validators or helpers that fall back
+The engagement's own legs spend the owning run. Two opt-in production
+paths could send outside their run, through validators or helpers that fall back
 to a private client or a throwaway context when no run is handed to them:
 
   - engagement.coverage_drive_legs: the coverage drive dispatched the registry's
@@ -69,7 +69,7 @@ def _captured_alice_search(base):
 
 async def _skip_timing_leg(self, finding, exchange):
     """The command-injection leg waits on real time-delay probes (~140 s here) and
-    is not under test; I03 covers the engagement legs' accounting in general."""
+    is not under test; the engagement legs' accounting is covered elsewhere."""
     return ValidationResult(self.name, "skipped", finding.vulnerability_class,
                             summary="stubbed in the I05 caller test")
 

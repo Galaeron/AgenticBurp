@@ -451,7 +451,7 @@ class CorsWildcardGateTests(_RunCase, unittest.TestCase):
     """A bare `Access-Control-Allow-Origin: *` without credentials must NOT
     be reported as a vulnerability (Juice Shop full-run: this was 58 of 60
     false 'confirmed' findings). Wildcard with credentials is no exploit
-    either (RV-D2 V3): browsers fail the CORS check for a credentialed request
+    either: browsers fail the CORS check for a credentialed request
     answered with `*` (Fetch standard), so it is an informational
     misconfiguration, never a confirmation."""
 
@@ -505,7 +505,7 @@ class CorsWildcardGateTests(_RunCase, unittest.TestCase):
             {"Access-Control-Allow-Origin": "https://evil-attacker.com"}
         )
         self.assertTrue(result.vulnerable)
-        # RV-R R2: without credentials it still confirms, noting the limited impact.
+        # Without credentials it still confirms, noting the limited impact.
         self.assertIn("without the user's cookies", result.detail)
 
     def _run_vary(self, headers):

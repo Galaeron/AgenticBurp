@@ -1,4 +1,4 @@
-"""A fake target transport (refactor item 9): a responder that answers every HTTP
+"""A fake target transport: a responder that answers every HTTP
 send the code under test makes, records each one, and never touches the network.
 
     target = FakeTarget(lambda request: (200, "ok")).install(self)

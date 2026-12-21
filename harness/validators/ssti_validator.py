@@ -79,7 +79,7 @@ def judge_ssti_probe(evaluated_seen: bool, payload_seen: bool) -> str:
 
 
 def _restore_succeeded(outcome) -> tuple[bool, str]:
-    """Whether the restore send reached the target and was accepted (R12). A send the
+    """Whether the restore send reached the target and was accepted. A send the
     gate or budget refused, one that errored, and one the target rejected (HTTP 4xx/5xx)
     all leave the planted value in place, so none of them is a restoration."""
     if not getattr(outcome, "executed", False):
@@ -121,7 +121,7 @@ class SstiValidator(Validator):
 
     def _cleanup_unaffordable(self, finding: Finding, reads: int) -> str | None:
         """Why the run cannot pay for a stored plant AND its restore, or None when it
-        can (R12). The restore is a second mutating send plus its own request, and the
+        can. The restore is a second mutating send plus its own request, and the
         readbacks sit between them: if the per-finding write ceiling or the request
         budget cannot cover all of it, the plant must not be written, because the
         restore would be refused and the planted value would stay behind."""
@@ -135,7 +135,7 @@ class SstiValidator(Validator):
                     f"{reads} readback(s) and the restore need {need}")
         finding_id = getattr(finding, "finding_id", "") or ""
         if finding_id:
-            # RV-L L6: the gate's public read-only view; anything it cannot
+            # The gate's public read-only view; anything it cannot
             # answer refuses the plant (fail closed).
             try:
                 left, used, ceiling = run.gate.mutating_headroom(finding_id, self.name)
@@ -161,7 +161,7 @@ class SstiValidator(Validator):
         session_ref, request_headers = bind_session(self.run_context, headers)
         async def _send(send_method: str, send_url: str, *, send_body=None,
                         send_headers=None, redirects=0):
-            # Refactor item 4: only through the run (Validator's no-run guard).
+            # Only through the run (Validator's no-run guard).
             from harness.run_context import TypedRequest
             return await self.run_context.executor().execute(
                 TypedRequest(send_method, send_url, headers=send_headers or {}, body=send_body),
@@ -185,12 +185,12 @@ class SstiValidator(Validator):
                 baseline_product[read_url] = _PRODUCT in (out.body or "")
                 baseline_reads[read_url] = out
 
-        # R12: every attempt to put the captured request back is checked, and any that
+        # Every attempt to put the captured request back is checked, and any that
         # failed is disclosed on whatever result this call returns.
         residual: list[str] = []
         last_plant = ""
         answered = 0
-        # RV-L L3: sends that got no response. A check that never reached the
+        # Sends that got no response. A check that never reached the
         # target is not a negative.
         failed: list[str] = []
         sends = 0
@@ -243,7 +243,7 @@ class SstiValidator(Validator):
                 nonce = payload[:6]
                 evaluated = f"{nonce}{_PRODUCT}{nonce}"
                 if readbacks:
-                    # R12: do not write a plant the run cannot afford to take back.
+                    # Do not write a plant the run cannot afford to take back.
                     unaffordable = self._cleanup_unaffordable(
                         finding, len(readbacks) if payload == _EXPR else 0)
                     if unaffordable:
@@ -328,7 +328,7 @@ class SstiValidator(Validator):
                         if (rendered.ok and not baseline_product.get(read_url, False)
                                 and _PRODUCT in (rendered.body or "")):
                             # Restore the captured setting before returning, and say
-                            # only what the restore send actually achieved (R12).
+                            # only what the restore send actually achieved.
                             restore = await _restore_original()
                             if restore and restore[0]:
                                 replayed = (f"The original captured setting was replayed afterward "

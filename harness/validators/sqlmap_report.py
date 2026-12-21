@@ -1,5 +1,5 @@
 """Parsing of sqlmap's report: injection points, payload boundaries, union column counts and
-verdict lines. Moved verbatim out of sqlmap.py (ARC-9); the validator reads these through its
+verdict lines. Moved verbatim out of sqlmap.py; the validator reads these through its
 own module so a patch on `sqlmap.parse_injection_points` still reaches it."""
 
 from __future__ import annotations

@@ -19,7 +19,7 @@ class HttpExchange(BaseModel):
     # back-compat: empty for older callers, which fall back to a content
     # hash of the exchange (see cache.ExchangeCache.compute_exchange_hash).
     capture_id: str = ""
-    # I02-C / I07 shared capture contract. All optional: an absent value means
+    # Shared capture contract. All optional: an absent value means
     # unknown and is never fabricated. `captured_at` is when the exchange was
     # captured (epoch seconds), kept apart from when the harness ingested it;
     # `state_version` is a supplied application state/version label, never
@@ -130,8 +130,8 @@ class Finding(BaseModel):
     # authoritative values; the orchestrator derives a stable invocation-local
     # finding_id when a finding has none.  An agent's JSON never sets
     # finding_id, request_template_id or workflow_state_id, and its principal_id
-    # stands only when it names a session principal of the run (ARC-5,
-    # sanitize_agent_finding).  proof_id/case_id are populated only after the
+    # stands only when it names a session principal of the run
+    # (sanitize_agent_finding).  proof_id/case_id are populated only after the
     # exact finding's proof is durably persisted.
     finding_id: str = ""
     principal_id: str = ""
@@ -203,7 +203,7 @@ AGENT_AUTHORITY_FIELDS = frozenset({
 
 
 # The only fields an agent's JSON may set -- its hypothesis. Everything
-# else on Finding is the harness's: the R02 authority fields above, and the case
+# else on Finding is the harness's: the authority fields above, and the case
 # identity (finding_id, request_template_id, workflow_state_id) that keys case
 # refs and proofs. An allowlist, so a field added to Finding later stays the
 # harness's until it is listed here. principal_id is listed but stands only when
@@ -231,7 +231,7 @@ def session_principal_ids(run_context) -> frozenset[str]:
 def sanitize_agent_finding(raw: dict, *, principals: frozenset[str] = frozenset()) -> dict:
     """Keep only the fields an agent may set (AGENT_SETTABLE_FIELDS) of one
     raw finding dict parsed from an agent's JSON output, before it is passed to
-    Finding(**...). Every harness-owned field is dropped: the R02 authority
+    Finding(**...). Every harness-owned field is dropped: the authority
     fields (confirmed, proof_id, ...) and the case identity (finding_id,
     request_template_id, workflow_state_id), so a model can neither mint a
     confirmation nor choose the id two findings share a case under. A
@@ -407,7 +407,7 @@ class ValidationReport(BaseModel):
     confirmed: bool = False
     summary: str = ""
     evidence: str = ""
-    # FR-5 (F09): case-identity coordinates for this validation attempt, so a
+    # Case-identity coordinates for this validation attempt, so a
     # controlled negative can be bound to the SAME case (parameter) it actually
     # tested rather than just its class. Optional/default-empty for backward
     # compatibility -- every pre-existing constructor call and serialized form
@@ -448,8 +448,8 @@ class ValidationReport(BaseModel):
 class StageOutcome(BaseModel):
     """Typed health outcome for one model-backed pipeline stage.
 
-    No stage emits one since refactor batch I2 removed the critique pass, its only
-    producer; the type stays for API compatibility and any future stage.
+    No pipeline stage emits one; the type stays for API compatibility and any
+    future stage.
 
     Before this existed, the critique stage returned a bare
     (0, 0) tuple on THREE different situations -- critique disabled by config,
@@ -492,8 +492,8 @@ class AnalysisResponse(BaseModel):
     summary: str
     highest_confidence_finding: Optional[Finding] = None
     # How many findings were reviewed, and how many were rejected -- a
-    # reader-visible signal that review happened. The critique pass that
-    # filled these was removed in refactor batch I2; they stay 0.
+    # reader-visible signal that review happened. No stage fills these; they
+    # stay 0.
     findings_reviewed: int = 0
     findings_rejected: int = 0
     validation_reports: list[ValidationReport] = Field(default_factory=list)
@@ -527,17 +527,16 @@ class AnalysisResponse(BaseModel):
     # result is degraded/false-negative-shaped rather than a clean miss.
     # Observability only: does not change breaker trip/reset behavior.
     agents_circuit_open: bool = False
-    # Astra T01: case-bound structured proof records for this analysis, one per
+    # Case-bound structured proof records for this analysis, one per
     # validator attempt (evidence.ProofRecord.to_dict()). This is the API/report
     # surface for structured, verdict-honest evidence -- distinct from the
     # free-text validation_reports compatibility view above. Empty when no
     # validator ran.
     proof_records: list[dict] = Field(default_factory=list)
-    # The typed per-stage health record(s) for this analysis. Empty
-    # since refactor batch I2 removed the critique pass, the only stage that
-    # recorded one. See StageOutcome above for what distinguishes "completed with 0
+    # The typed per-stage health record(s) for this analysis. Empty:
+    # no stage records one. See StageOutcome above for what distinguishes "completed with 0
     # reviewed", "disabled" and "failed". Additive/default-empty: a caller that
-    # predates this field simply sees an empty list, exactly as before.
+    # does not read this field sees an empty list.
     stage_outcomes: list[StageOutcome] = Field(default_factory=list)
     # True when this result is degraded -- some stage FAILED (see
     # stage_outcomes) and shipped its input unreviewed, OR the shared ollama
@@ -586,7 +585,7 @@ class EstimateRequest(BaseModel):
 class PrioritizeRequestItem(BaseModel):
     """Structure only -- method, URL, and parameter names -- deliberately
     no request/response bodies. This is a triage/ranking pass over a
-    potentially large batch of endpoints (see surface_prioritizer.py),
+    potentially large set of endpoints (see surface_prioritizer.py),
     not a per-exchange vulnerability analysis; sending full bodies for
     every scanned row would defeat the point of keeping this bounded to
     a handful of LLM calls."""

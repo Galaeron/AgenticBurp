@@ -1,4 +1,4 @@
-"""A run-owned identity's declared login (R11-8 b).
+"""A run-owned identity's declared login.
 
 Legs that must log in -- the failed-login burst, the password-change token check
 -- act only on an identity the run owns: one whose login the operator declared

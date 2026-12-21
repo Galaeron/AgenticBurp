@@ -1,5 +1,5 @@
 """Session, token and login-flow readers for the auth-sequence validator: moved verbatim out of
-auth_sequence_validator.py (ARC-9). Pure functions over captured exchanges and responses;
+auth_sequence_validator.py. Pure functions over captured exchanges and responses;
 every send, gate call and scope check stays in the validator module."""
 
 from __future__ import annotations
@@ -68,7 +68,7 @@ def _anonymous_denial(status: int, body: str, location: str) -> str:
     is not one (E3). Only an answer that says "log in first" counts: 401/403, a
     redirect to a login page, or a 2xx login page. A 5xx, a 404, a rate limit or
     a page that is neither the account nor a login wall says nothing about
-    whether the page needs the session (the rule RV-D2 applies to IDOR)."""
+    whether the page needs the session (the rule the IDOR read leg applies)."""
     from harness.missing_auth_probe import _LOGIN_PAGE
     if status in (401, 403):
         return f"HTTP {status}"
@@ -461,12 +461,12 @@ def _revocation_routes(bodies, exchange, ctx) -> list[tuple[str, str, str | None
     return unique
 
 
-# R11-8 (c): the summary the recovery-lookup shape leg gives its finding.
+# The summary the recovery-lookup shape leg gives its finding.
 RECOVERY_LOOKUP_SHAPE = "account identifier in the query"
 
 
 def is_recovery_lookup_leg(finding) -> bool:
-    """True for a finding the R11-8 (c) recovery-lookup paths raised: the shape
+    """True for a finding the recovery-lookup paths raised: the shape
     leg (its summary names RECOVERY_LOOKUP_SHAPE) or the coverage drive, whose
     derived finding carries only its class (summary == class, no evidence). An
     agent's finding carries its own summary and keeps the older behaviour."""

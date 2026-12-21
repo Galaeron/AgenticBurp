@@ -57,9 +57,8 @@ def _observed_slot_values(raw_path: str) -> list:
     """For each `{id}` slot of _template_ids(raw_path), in order: the concrete
     OPAQUE id observed there (a UUID or long-hex value), else None. A numeric
     slot or an already-templated `{id}` is None, so it keeps the `id_fill`
-    probe value exactly as before WL-02; an opaque id keeps the concrete value
-    the route was discovered with -- before WL-02 such a path was not templated
-    and was probed with that value, and `id_fill` ("1") can never address it."""
+    probe value; an opaque id keeps the concrete value the route was discovered
+    with, since `id_fill` ("1") can never address it."""
     out: list = []
     for i, seg in enumerate((raw_path or "").split("/")):
         if seg == "{id}":
@@ -333,7 +332,7 @@ class RoleSession:
 class EndpointAccess:
     method: str
     path: str                 # normalized (may contain {id})
-    # ROLE VIEW (backward compatible, derived from by_principal -- WL-02):
+    # ROLE VIEW (backward compatible, derived from by_principal):
     # role -> status (int, or None on error); when principals sharing a role
     # observed different statuses, the sorted list of those statuses (e.g.
     # [200, 403]) instead of one status that would contradict reachability.
@@ -1062,7 +1061,7 @@ def _derive_candidates(result: RoleCrawlResult, roles: list[RoleSession]) -> Non
     """Auth-bypass, function-level and IDOR candidates from the matrix. Roles
     decide the privilege direction (that is a role-level question); every
     candidate also names the PRINCIPALS behind it (`reached_by_principals`,
-    `by_principal`, WL-02) next to the existing role keys."""
+    `by_principal`) next to the existing role keys."""
     anon_roles = {r.role for r in roles if _trust(r.role) == 0}
     for e in result.endpoints:
         reachable = set(e.reachable_roles)

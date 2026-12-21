@@ -1,4 +1,4 @@
-"""AR-1 (LOOP half) caller-level tests: opt-in agent-family routing mode.
+"""Caller-level tests: agent-family routing mode.
 
 Stubs ONLY the model boundary (same principle as
 harness.test_pipeline_gate._install_silent_model /
@@ -8,8 +8,7 @@ ollama)` (see AgentManager._create_agent's `ollama=ollama`), and
 FamilyRunner (harness/agent_families.py) calls out through
 `member.ollama` -- a member agent's own client -- so a single counting stub
 installed at construction time sees every model call either path makes,
-family or per-agent. This is the "STUB REACHABILITY" requirement from the
-AR-1 acceptance criteria: the counter would silently under-count if the
+family or per-agent. This is the "STUB REACHABILITY" requirement: the counter would silently under-count if the
 family path used a different client than the agents it was built from.
 
 No live model, no `*ANSWER_KEY*`, no blind target -- synthetic fixtures only.
@@ -312,7 +311,7 @@ class StubReachabilityTests(unittest.TestCase):
 
 
 class NegativeControlTests(unittest.TestCase):
-    """agents mode dispatch and call counts are identical to before AR-1:
+    """agents mode dispatch and call counts match the per-agent fan-out:
     an explicit routing_mode "agents" still fires one call per agent."""
 
     def test_agents_mode_unaffected_by_ar1(self):

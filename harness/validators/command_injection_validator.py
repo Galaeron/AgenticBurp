@@ -52,7 +52,7 @@ _MAX_PARAMS = 6
 # `%s`; Windows cmd removes the caret escape before echoing.
 _INBAND = (";whoami;printf {a}%s {b}", "|whoami;printf {a}%s {b}",
            "& whoami & echo {a}^{b}")
-# BM-2: the same two pieces with the joining syntax but no command separator. A
+# The same two pieces with the joining syntax but no command separator. A
 # target that answers this with the joined marker transforms text (a sanitiser
 # stripping `^`, a formatter expanding `%s`) instead of running a shell, so an
 # in-band marker only confirms when its control comes back without it.
@@ -137,7 +137,7 @@ class CommandInjectionValidator(Validator):
         session_ref, request_headers = bind_session(self.run_context, headers)
 
         # Every send that got no response, as ("blocked" | "error", description):
-        # a check that never reached the target is not a negative (RV-L rule).
+        # a check that never reached the target is not a negative.
         unsent: list[tuple[str, str]] = []
         sends = 0
 
@@ -148,7 +148,7 @@ class CommandInjectionValidator(Validator):
             so the out-of-band wait still runs) or "failed" (a standalone one)."""
             nonlocal sends
             sends += 1
-            # Refactor item 4: only through the run (Validator's no-run guard).
+            # Only through the run (Validator's no-run guard).
             from harness.run_context import TypedRequest
             outcome = await self.run_context.executor().execute(
                 TypedRequest(method, url, headers=request_headers, body=body or None),
@@ -170,7 +170,7 @@ class CommandInjectionValidator(Validator):
             """Ticket 6 proof exchanges. Control: the same parameter given the
             marker pieces without shell syntax, named only when its answer lacks
             the joined marker; an in-band confirmation passes the control its
-            verdict already used (BM-2). Baseline: the original request replayed,
+            verdict already used. Baseline: the original request replayed,
             sent last so the target is left as captured. Outside a run neither is
             sent: it would name nothing."""
             if self.run_context is None:

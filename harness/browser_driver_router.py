@@ -1,4 +1,4 @@
-"""I05-D identity router: every request the browser makes is checked and sent
+"""Identity router: every request the browser makes is checked and sent
 through the run, split from browser_driver.py. Import these names
 from harness.browser_driver; this module reads browser_driver's names at
 call time, so the scope and egress policy stays single-sourced there.

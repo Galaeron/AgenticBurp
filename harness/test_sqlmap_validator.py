@@ -648,7 +648,7 @@ class SqlmapLoginDiscriminationTests(_RunCase, unittest.IsolatedAsyncioTestCase)
         self.assertEqual(result.status, "confirmed")
         self.assertTrue(result.confirmed)
         self.assertIn("body:email", result.summary)
-        # The BM-2 repeat sends the pair again in reverse order; then the run
+        # The reversed repeat sends the pair again in reverse order; then the run
         # replays the original value as the proof baseline (Ticket 6).
         self.assertEqual([status for _, status in login.answers], [200, 401, 401, 200, 200])
 

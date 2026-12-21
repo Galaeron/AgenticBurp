@@ -56,7 +56,7 @@ def param_targets(exchange: HttpExchange) -> list[tuple[str, str]]:
     JSON/form body params. Order is stable so a leg that stops at the first
     confirmation is deterministic.
 
-    R11-9: a guessed body (`guessed_body`) names no parameter of the endpoint, so
+    A guessed body (`guessed_body`) names no parameter of the endpoint, so
     its keys are never targets; only the query string's are."""
     out: list[tuple[str, str]] = []
     for k in _query_top_level_params(exchange.url):
@@ -74,7 +74,7 @@ def param_targets(exchange: HttpExchange) -> list[tuple[str, str]]:
 
 # control_outcome markers for a not_confirmed that is NOT a controlled negative for
 # the finding's own case (defined in harness/control_outcome.py). The confirmation
-# gate counts only "control_held" as refuting (EFF-1), so either marker lands the
+# gate counts only "control_held" as refuting, so either marker lands the
 # finding as inconclusive, never refuted; coverage reads them as a case left open.
 from harness.control_outcome import NAMED_PARAMETER_UNTESTED, PARTIAL_COVERAGE  # noqa: E402,F401
 
@@ -118,7 +118,7 @@ def select_targets(finding, candidates: list[tuple[str, str]], limit: int,
 def tested_inputs(finding, targets) -> tuple[tuple[str, str], ...]:
     """What a leg reports in ValidationResult.tested_parameters: under a
     per-parameter dispatch, the one input it was bound to once that input is its
-    only target; otherwise nothing, so the case driver keeps the R01 rule."""
+    only target; otherwise nothing, so the case driver keeps the request-level rule."""
     if getattr(finding, "parameter_only", False) and len(targets) == 1:
         return (((finding.parameter_location or "").strip().lower(),
                  (finding.parameter_name or "").strip()),)
@@ -150,7 +150,7 @@ PER_PARAMETER_LOCATIONS = {
 # request's last path segment. Such a leg's endpoint check fans out over the
 # parameter inputs it can test alone; once each was tested alone, its
 # request-level attempt still runs, bound to that location only, so it never
-# repeats the parameters' probes (and each input keeps its own R16 account).
+# repeats the parameters' probes (and each input keeps its own mutating-send allowance).
 # dom_xss's request-level attempt places its payload in the raw URL fragment
 # (location.hash), which no parameter case names, and loads the routes of the
 # views a crawl saw issuing the request.

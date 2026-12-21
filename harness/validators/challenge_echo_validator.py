@@ -1,5 +1,5 @@
 """
-Challenge-echo leg (R11-8 c): a challenge whose issuing response carries its own
+Challenge-echo leg: a challenge whose issuing response carries its own
 answer (WSTG-BUSL-07, anti-automation).
 
 Oracle. A challenge endpoint answers a GET with a JSON object. A later request

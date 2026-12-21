@@ -192,7 +192,7 @@ class ResetTokenValidator(Validator):
                    if k.lower() not in ("content-length", "host")}
         content = exchange.request_body.encode() if exchange.request_body else None
         tokens: list[str] = []
-        # Samples that got no response (RV-P P9): a sample never drawn is not
+        # Samples that got no response: a sample never drawn is not
         # evidence the tokens are random. A refusal stops sampling.
         refused, errors, answered = "", [], 0
         try:

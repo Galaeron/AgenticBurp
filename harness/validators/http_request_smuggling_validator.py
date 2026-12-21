@@ -588,8 +588,8 @@ class HttpRequestSmugglingValidator(Validator):
         
         try:
             from harness.run_context import TypedRequest
-            # Refactor item 4: only through the run (Validator's no-run guard).
-            # ARC-6: the probe writes CL/TE/Connection on purpose; the
+            # Only through the run (Validator's no-run guard).
+            # The probe writes CL/TE/Connection on purpose; the
             # transport drops them for every caller that has not opted in.
             outcome = await self.run_context.executor().execute(
                 TypedRequest(method, url, headers=headers, body=body or None),

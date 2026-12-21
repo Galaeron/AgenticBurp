@@ -38,7 +38,7 @@ class RuntimeProvenanceTests(_RunCase, unittest.TestCase):
 
     def test_route_requires_auth_and_returns_server_identity(self):
         # Build the production routes with an inert orchestrator and a synthetic
-        # read-auth token (create_app() takes the config explicitly; refactor item 8).
+        # read-auth token (create_app() takes the config explicitly).
         import copy
         from pathlib import Path
         from fastapi.testclient import TestClient

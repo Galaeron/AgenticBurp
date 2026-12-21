@@ -218,7 +218,7 @@ class AnsweredRetryTests(_RunCase, unittest.TestCase):
             self.assertIn("answered 45 times", ref.summary)
 
     def test_control_unbound_dispatch_counts_no_sends(self):
-        """Item 4 control: the count reaches the result only through the dispatch's
+        """Control: the count reaches the result only through the dispatch's
         case view (bind_case); a dispatch that does not bind one counts nothing."""
         with patch("harness.orchestrator_chain_support.bind_case",
                    new=lambda validator, case_ref, counter=None: validator):

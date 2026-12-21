@@ -49,7 +49,7 @@ def is_host_allowed(url: str, allowed_hosts: list[str], *, active_mode: bool = F
 
     Empty `allowed_hosts` means "no application-level scope configured". In
     PASSIVE mode that fails open (historical behavior -- passive analysis sends
-    nothing), but in ACTIVE mode (`active_mode=True`) it fails CLOSED (W-17):
+    nothing), but in ACTIVE mode (`active_mode=True`) it fails CLOSED:
     dispatching live probes against an undeclared scope is precisely what must
     never happen by default. Passive callers omit `active_mode`, so their
     behavior is unchanged.
@@ -118,7 +118,7 @@ async def discover_from_scope_change(
     }
 
     discovered: list[HttpExchange] = []
-    # ARC-7: no raw client. Without a run the probes send through a standalone one
+    # No raw client. Without a run the probes send through a standalone one
     # (transport_for): scope, budget and the connect-time pin apply, and an empty
     # scope admits no host.
     _tt, _owned = (None, None)

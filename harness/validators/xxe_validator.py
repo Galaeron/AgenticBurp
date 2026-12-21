@@ -176,7 +176,7 @@ class XxeValidator(Validator):
                 or multipart_xml_part(exchange) is not None)
 
     def claims_class(self, finding: Finding, exchange: HttpExchange | None = None) -> bool:
-        """R11-1: applies() also routes by an XML body or XML multipart part; a confirmation proves
+        """applies() also routes by an XML body or XML multipart part; a confirmation proves
         this validator's class only for a finding of that class."""
         return Validator.applies(self, finding, exchange)
 

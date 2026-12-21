@@ -1,5 +1,5 @@
 """
-Run-derived confirmation trust tiers (P0-2).
+Run-derived confirmation trust tiers.
 
 `harness/confirmation_gate.py`'s LIVE_VERIFIED_MARKERS is a hand-maintained
 frozenset asserting which confirmation legs are known to actually confirm
@@ -37,7 +37,7 @@ this returns an EMPTY frozenset, never None and never the static default --
 "could not verify anything" must demote everything, not silently keep the
 offline table's claims.
 
-P0-7 (executed-negative-control requirement): a case only counts as a
+Executed-negative-control requirement: a case only counts as a
 double-pass when BOTH probes actually executed to a decisive outcome. The
 positive probe must genuinely confirm (status == "confirmed" and
 confirmed is True); the negative control must genuinely EXECUTE against the
@@ -46,9 +46,8 @@ A negative control that never reached that decisive outcome -- it was
 skipped (validator declined to run, e.g. the safety gate blocked it, a
 required capability/tool was unavailable), it errored mid-run, or it
 returned any other non-"not_confirmed" status -- is NOT treated as a
-refutation. Before P0-7, `_case_passes` accepted any negative status other
-than "confirmed", which let a skipped/errored/blocked/inconclusive control
-qualify a leg as if it had been genuinely refuted; that was the bug. See
+refutation: a skipped/errored/blocked/inconclusive control never qualifies
+a leg as if it had been genuinely refuted. See
 `_is_executed_confirmation` / `_is_executed_refutation` for the exact
 classification.
 
@@ -129,7 +128,7 @@ def _reset(path: str):
 
 
 def _cross_site_poc_enabled() -> bool:
-    """Fail-safe config read for the csrf LegCase's `available` gate (LB-5),
+    """Fail-safe config read for the csrf LegCase's `available` gate,
     mirroring how the command_injection case below gates on
     `shutil.which("curl")`: the self-test only attempts the real cross-site
     browser PoC when the operator has explicitly turned harness/config.yaml's
@@ -206,7 +205,7 @@ def _default_cases() -> list[LegCase]:
                             request_headers={"Authorization": f"Bearer {seed}"}, request_body="")
 
     def _leg(name, **overrides):
-        # Refactor item 1: the self-test builds each leg through the one factory,
+        # The self-test builds each leg through the one factory,
         # scoped to the loopback fixture, with the shared OOB listener.
         from harness.validators.factory import build_validator
         return build_validator(name, allowed_hosts=["127.0.0.1"], collaborator=None, **overrides)
@@ -260,8 +259,8 @@ def _default_cases() -> list[LegCase]:
                 lambda b: _auth_post(b, "/auth/login-uniform", '{"username": "alice", "password": "alicepw"}')),
 
         # Stored XSS confirms only when the planted payload executes in a
-        # browser (RV-E R19, RV-E2 E2), so without Playwright the case cannot
-        # pass and is reported unavailable instead of run (RV-M M4).
+        # browser, so without Playwright the case cannot
+        # pass and is reported unavailable instead of run.
         LegCase("xss", "xss",
                 lambda: _leg("stored_xss"),
                 lambda b: _comment_post(b, "/stored/comments"), lambda b: _comment_post(b, "/stored/comments-safe"),
@@ -274,7 +273,7 @@ def _default_cases() -> list[LegCase]:
                 lambda: _leg("jwt_forge"),
                 lambda b: _jwt_get(b, "/jwt/kid"), lambda b: _jwt_get(b, "/jwt/kid-safe")),
 
-        # LB-5: cross-site browser PoC for CSRF -- gated on BOTH Playwright
+        # cross-site browser PoC for CSRF -- gated on BOTH Playwright
         # being installed AND the operator explicitly opting into
         # config.yaml's `cross_site_poc.enabled` (default OFF). Unlike every
         # other case above, an unset flag means this case is simply never
@@ -307,7 +306,7 @@ def _is_executed_confirmation(result) -> bool:
 
 
 def _is_executed_refutation(result) -> bool:
-    """P0-7 core: True only when the negative control genuinely EXECUTED
+    """The core rule: True only when the negative control genuinely EXECUTED
     against the paired safe endpoint and came back with a decisive
     "not_confirmed" verdict. This is the ONLY outcome that counts as a real,
     executed refutation.
@@ -326,11 +325,9 @@ def _is_executed_refutation(result) -> bool:
         treated the same fail-safe way: not proof of a genuine executed
         negative result.
 
-    Before P0-7, `_case_passes` accepted any status other than "confirmed"
-    as a refutation -- which let a skipped/errored/blocked/inconclusive
-    control (i.e. one that never actually ran to a decisive verdict)
-    silently qualify a leg as though it had been genuinely refuted. That
-    was the bug this closes."""
+    Any other status is not a refutation: a skipped/errored/blocked/
+    inconclusive control (one that never ran to a decisive verdict) must not
+    qualify a leg as though it had been genuinely refuted."""
     return result.status == "not_confirmed" and result.confirmed is not True
 
 
@@ -362,9 +359,9 @@ def _case_outcome(case: LegCase, base_url: str, gate=None) -> tuple[bool, str]:
 
 
 async def _validate_in_run(validator, case: LegCase, exchange, gate=None):
-    """Refactor item 4: an active leg sends only through a run. Every leg is
+    """An active leg sends only through a run. Every leg is
     validated inside the self-test's own run, scoped to the loopback fixture under
-    the self-test's scoped gate and marked `pacing_exempt` (P0-7: the fixture is
+    the self-test's scoped gate and marked `pacing_exempt` (the fixture is
     disposable, there is no polite pace to keep with it, and the flag is on this
     run only, so a concurrent real run keeps its throttle). The run is bound to a
     Validator explicitly for the call; a leg object that is not one (a test
@@ -411,7 +408,7 @@ def run_self_test(*, cases: list[LegCase] | None = None, health_timeout: float =
     `report_out`, if given, receives one entry per case that was reached,
     `{marker: {"status": "live" | "failed" | "unavailable" | "error",
     "reason": str}}`, so a case left out says why: an unavailable tool
-    (e.g. "needs Playwright") is not an unexplained failure (RV-M M4)."""
+    (e.g. "needs Playwright") is not an unexplained failure."""
     cases = _default_cases() if cases is None else cases
     if not cases:
         return frozenset()
@@ -449,7 +446,7 @@ def run_self_test(*, cases: list[LegCase] | None = None, health_timeout: float =
                         "classes fall back to provisional this run")
             return frozenset()
 
-        # P0-7 throttle isolation: the fixture probes are not paced, but only
+        # Throttle isolation: the fixture probes are not paced, but only
         # because each runs in the self-test's own pacing_exempt run
         # (_validate_in_run). The shared global_throttle is never reconfigured
         # or replaced, so a concurrent production run keeps its real pace.

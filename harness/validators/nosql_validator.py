@@ -78,7 +78,7 @@ _ADMIN_READBACK = re.compile(
     r"(?:username|account|user)[^\n]{0,80}\badmin[a-z0-9_-]*\b)", re.I)
 
 
-# Ported from the Burp plane's NoSqlInjectionLogic (review item 12): text a NoSQL
+# Ported from the Burp plane's NoSqlInjectionLogic: text a NoSQL
 # engine or driver emits when an operator value reaches it unsanitised.
 NOSQL_ERROR_SIGNATURES = ("mongoerror", "bson", "$where", "unexpected token", "castfromstring",
                           "com.mongodb", "e11000", "unknown operator", "couchdb", "n1ql", "cassandra")
@@ -618,7 +618,7 @@ class NosqlValidator(Validator):
         if not control.ok:
             return self._result("error", "negative-control login request failed to execute")
         if _administrator_readback(control.final_url, control.body or ""):
-            # EFF-1: the negative control itself misbehaved, so nothing was compared.
+            # The negative control itself misbehaved, so nothing was compared.
             result = self._result("not_confirmed",
                                   "negative control unexpectedly reached an administrator page")
             result.control_outcome = CONTROL_FAILED

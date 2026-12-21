@@ -39,7 +39,7 @@ _URL_VALUE = re.compile(r"^https?://", re.IGNORECASE)
 
 # Transport failures after the request was written: the response was lost, but
 # the server may still have fetched the callback URL, so an out-of-band send
-# that fails this way still waits for its callback (RV-O O5). A send that never
+# that fails this way still waits for its callback. A send that never
 # connected (ConnectError, ConnectTimeout, a refusal) is not waited on.
 _DELIVERED = ("ReadTimeout", "ReadError", "RemoteProtocolError")
 
@@ -66,8 +66,7 @@ def _fetch_outcome_differs(status_a: int | None, body_a: str,
                            status_c: int | None, body_c: str) -> bool:
     """True when two same-host/different-port SSRF probes produced responses that
     differ after the echoed URL is stripped from both bodies. A real fetch causes
-    this, but so does an app that validates the URL and rejects one of the ports
-    (R17), so a difference is a candidate signal, never proof of a fetch."""
+    this, but so does an app that validates the URL and rejects one of the ports, so a difference is a candidate signal, never proof of a fetch."""
     if status_a != status_c:
         return True
     if body_a == body_c:
@@ -237,11 +236,11 @@ class SsrfValidator(Validator):
         headers = {k: v for k, v in (exchange.request_headers or {}).items()
                    if k.lower() not in ("host", "content-length")}
         # 1) In-band differential: fast (two loopback reads) and needs no reachable
-        #    collaborator, but it is a CANDIDATE signal only (R17). An app that
+        #    collaborator, but it is a CANDIDATE signal only. An app that
         #    merely validates URL syntax (rejects port 1, accepts port 80) answers
         #    the two probes differently without ever making a request.
         # Every send that got no response, as ("blocked" | "error", description):
-        # a check that never reached the target is not a negative (RV-L L1).
+        # a check that never reached the target is not a negative.
         unsent: list[tuple[str, str]] = []
         sends = 0
         inband = await self._inband_differential(exchange, cands, method, headers, unsent)

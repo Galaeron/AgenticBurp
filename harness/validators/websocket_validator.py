@@ -253,7 +253,7 @@ class WebsocketValidator(Validator):
 
     def _authorize_raw_handshake(self, ws_url: str, cookie_header: str | None) -> str:
         """Apply RunContext policy before the capability-specific raw socket send."""
-        if self.run_context is None:   # refactor item 4: nothing is sent outside a run
+        if self.run_context is None:   # Nothing is sent outside a run
             return "no run"
         http_url = (ws_url.replace("ws://", "http://", 1)
                     if ws_url.startswith("ws://")

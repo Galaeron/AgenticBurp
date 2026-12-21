@@ -21,7 +21,7 @@ lockout-trigger variant needs explicit authorization). Mutating; the burst is
 authorised once through the gate (needs allow_mutating_replay) then fired via a
 plain client, exactly like the race-condition leg.
 
-Reset-answer mode (R11-8 c). A reset or recovery-answer write (an account
+Reset-answer mode. A reset or recovery-answer write (an account
 identifier plus an answer field) is NOT replayed unchanged: replaying a
 successful reset resets again. Instead the burst sends WRONG answers, each one
 different, and every other field exactly as captured. It sends only when:
@@ -34,7 +34,7 @@ All wrong answers rejected, every attempt answered, none throttled: a
 confirmation (validators.rate_limit.confirm_reset_answer, on by default since the
 owner decision of 2026-11-19); with the key set false, a LEAD.
 
-Failed-login mode (R11-8 b, owner decision 2026-11-19). When the captured
+Failed-login mode. When the captured
 exchange is the declared login of a run-owned identity (validators/owned_login),
 the leg sends `min_attempts` WRONG-password logins for that identity (through
 authorize_burst, so validators.max_burst_size caps it), then one login with its
@@ -178,12 +178,12 @@ class RateLimitValidator(Validator):
         completed = 0
         statuses: dict[int, int] = {}
         # Attempts that got no response are never counted as "not limited"
-        # (RV-P P4): a dropped or refused attempt may itself be the throttle.
+        # A dropped or refused attempt may itself be the throttle.
         refused, errors = "", []
         try:
             for attempt in range(1, allowed + 1):
                 try:
-                    # Refactor item 4: only through the run (Validator's no-run guard).
+                    # Only through the run (Validator's no-run guard).
                     from types import SimpleNamespace
                     from harness.run_context import TypedRequest
                     from .transport import bind_session

@@ -1,7 +1,7 @@
-"""orchestrator_chain_support.py -- helpers of the engagement loop (ARC-9 split of
-orchestrator_chain.py): the confirmation cache, the driver budget scope, the
+"""orchestrator_chain_support.py -- helpers of the engagement loop
+(orchestrator_chain.py): the confirmation cache, the driver budget scope, the
 coverage-drive leg-routing predicates and the per-run object-id harvesters.
-Moved verbatim. The stages' typed inputs and outputs are in orchestrator_chain_stages.py."""
+The stages' typed inputs and outputs are in orchestrator_chain_stages.py."""
 from __future__ import annotations
 
 import contextlib
@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from harness import access_control_gate, identity_compare
 from harness.execution_registry import ExecutionRegistry
 from harness.models import HttpExchange
-# W-16: the single TargetTransport. Imported by name (not as the module) because
+# The single TargetTransport. Imported by name (not as the module) because
 # investigate_engagement has a `run_context` parameter that would shadow the module;
 # `transport_for(run_context, ...)` then reads as "use this run's transport, or a
 # standalone one when it is None".
@@ -20,7 +20,7 @@ from harness.security import is_credential_header
 from harness.validators.base import binds_routed_class, mechanism_class_of
 
 
-# FR-6 (F10) sentinel appended to a header value to make it a genuinely invalid
+# Sentinel appended to a header value to make it a genuinely invalid
 # credential control -- see `_invalidated_headers` below.
 _FR6_INVALID_SENTINEL = "_fr6_invalid"
 
@@ -72,7 +72,7 @@ class _ConfirmationCache:
 
     Delegates to the run's ExecutionRegistry (execution_registry.py), whose key
     includes the IDENTITY (auth headers) and finding subtype, so a probe AS one
-    identity never returns a result computed AS another (R03), and which the
+    identity never returns a result computed AS another, and which the
     model-review path shares so one run does not repeat a check across paths.
     Each entry also remembers the case its sends were recorded under."""
 
@@ -122,7 +122,7 @@ class _ConfirmationCache:
 
     async def confirm(self, validator, finding_obj, exchange, case_ref=None, *,
                       routed_class: str = "", catalog_bound: bool = False):
-        """validate(), then the R11-1 class gate (EFF-2).
+        """validate(), then the proof-class gate.
 
         Every graph, shape-precondition and coverage leg dispatches through
         here, so this is where the gate PASS1 applies holds for them
@@ -149,7 +149,7 @@ class _ConfirmationCache:
 
 # Foreign object identifiers to try in a single-principal IDOR read (usernames of
 # OTHER people mentioned in public content, numeric ids seen in links). Purely a
-# seed list: the IDOR read validator never confirms (RV-D2), so its best result
+# seed list: the IDOR read validator never confirms, so its best result
 # for any id is an inconclusive candidate and a stray id cannot confirm anything.
 _ID_QUERY_KEYS = {"id", "user", "user_id", "userid", "uid", "account", "account_id",
                   "customer", "customer_id", "profile", "pid", "oid", "owner"}
@@ -360,7 +360,7 @@ def _access_control_shape_gap(exchange, xval=None) -> str:
     """Why neither cross-identity nor idor-read can test this request ('' if one can).
 
     A captured object write (PUT/PATCH/DELETE) is testable by `xval`'s write leg
-    when that validator was built with mutating replay permitted (B1-T2). r7: this
+    when that validator was built with mutating replay permitted. r7: this
     gate predated the write leg and refused every non-GET, so a write-method BOLA
     finding never reached cross_identity even with allow_mutating_replay on."""
     from harness.validators.cross_identity_validator import CrossIdentityValidator, _WRITE_METHODS

@@ -53,13 +53,13 @@ class PhaseRecorder:
     elapsed_s, budget_s, unused_s, requests_used_delta, model_calls_delta}; a delta
     is None when its counter is unavailable. `budget_s` is the wall time the phase
     was allowed (`set_budget`, or `begin(name, budget_s=...)`), None when nothing
-    bounded it; `unused_s` is what it left of that budget (R11-4: r11's records
-    had no budget, so time a phase left could not be read from the manifest).
+    bounded it; `unused_s` is what it left of that budget, so the time a phase
+    left can be read from the manifest.
     Each finished phase is announced on the activity feed ("phase X finished in Ns")."""
 
     def __init__(self, *, requests=None, model_calls=None, announce=True, clock=time.monotonic,
                  on_event=None, run_id=""):
-        # HU-5: on_event(event, name) with event "begin", "end" or "abort" (the
+        # on_event(event, name) with event "begin", "end" or "abort" (the
         # phase was left by an exception, e.g. a cancellation). Observation only.
         # run_id: the run whose phases these are; every phase event names it.
         self._on_event = on_event
@@ -112,7 +112,7 @@ class PhaseRecorder:
             self._notify("abort" if aborted else "end", name, elapsed=elapsed)
 
     def _notify(self, event: str, name: str, *extra, elapsed: float | None = None) -> None:
-        """Item 19: one `phase.<event>` event per boundary on the one stream
+        """One `phase.<event>` event per boundary on the one stream
         (harness.events). Its sink feeds the two readers that used to be written
         separately: the on_event hook (the run handoff) and, for a finished phase,
         the activity feed's "phase X finished" note."""
@@ -215,7 +215,7 @@ def numeric_delta(before, after):
 
 
 def run_costs(instrumentation: dict | None, wall_seconds) -> dict:
-    """The job result's top-level `costs` block (AR-10 P3, spec 3.4/4.4), read from
+    """The job result's top-level `costs` block (spec 3.4/4.4), read from
     this run's model-client counters in its `instrumentation` block. model_calls is
     every call started (failed ones included; a transient retry is not a new call,
     it is counted in retries). A counter the client did not report is None, never 0."""
@@ -273,7 +273,7 @@ class RunInstrumentation:
             on_event=self._phase_event, run_id=getattr(run_context, "run_id", "") or "")
 
     def _phase_event(self, event: str, name: str, reason: str | None = None) -> None:
-        """HU-5: forward a phase boundary to the run's handoff, when it has one."""
+        """Forward a phase boundary to the run's handoff, when it has one."""
         from harness import run_handoff
         handoff = run_handoff.for_run(self._run_context)
         if handoff is not None:
@@ -288,7 +288,7 @@ class RunInstrumentation:
 
     def _routing_stats(self) -> dict | None:
         """The coordinator's fail-open counters: this run's own dict when its run
-        context has one, else the process-wide counters (TOK-5)."""
+        context has one, else the process-wide counters."""
         try:
             from harness import coordinator
             counters = getattr(self._run_context, "fail_open_counters", None)
@@ -330,7 +330,7 @@ class RunInstrumentation:
             model["stages"] = {label: row for label, row in model.get("stages", {}).items()
                                if row.get("calls") or row.get("completed")}
         out["model_metrics"] = model
-        # TOK-5: how often routing failed open to a wider agent set on this run.
+        # How often routing failed open to a wider agent set on this run.
         out["coordinator_routing"] = self._routing_report()
         try:
             from harness import tool_runner
@@ -348,7 +348,7 @@ class RunInstrumentation:
                 log.debug("health_report failed", exc_info=True)
         if self.context_preflight is not None:
             out["context_preflight"] = self.context_preflight
-        # R11-3/R11-4: sqlmap's held targets per endpoint family and the transport
+        # sqlmap's held targets per endpoint family and the transport
         # endpoints it skipped, beside the phase walls (None: sqlmap never asked).
         try:
             from harness import sqlmap_targeting

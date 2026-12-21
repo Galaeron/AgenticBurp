@@ -1,4 +1,4 @@
-"""Small validator-to-RunContext adapter helpers (T08).
+"""Small validator-to-RunContext adapter helpers.
 
 Credentials remain session-owned: validators identify the matching run session
 from a captured exchange, then send only non-credential request headers through

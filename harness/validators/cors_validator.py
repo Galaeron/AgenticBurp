@@ -35,21 +35,21 @@ if TYPE_CHECKING:
 log = logging.getLogger("harness.validators.cors")
 
 # The attacker origin every probe sends. Confirmation compares the returned
-# Access-Control-Allow-Origin with THIS origin (R09).
+# Access-Control-Allow-Origin with THIS origin.
 _PROBE_ORIGIN = "https://evil-attacker.com"
 # Tests whose vulnerable result means the browser grants the attacker origin
 # itself (or "null") access. The other tests are weaknesses that only matter
-# once that is true, so they never confirm on their own (R09).
+# once that is true, so they never confirm on their own.
 # `Access-Control-Allow-Origin: *` is not a credentialed grant whatever
 # Allow-Credentials says: the Fetch standard's CORS check (section 3.3.5) fails
-# a credentialed request whose response carries `*` (RV-D2 V3).
+# a credentialed request whose response carries `*`.
 _ORIGIN_GRANT_TESTS = {"Origin Reflection", "Null Origin"}
 _WILDCARD_CREDENTIALS_DETAIL = (
     "Server returns Access-Control-Allow-Origin: * together with "
     "Access-Control-Allow-Credentials: true. Browsers refuse this combination for credentialed "
     "requests (Fetch standard, CORS check), so it grants no credentialed cross-origin read: an "
     "informational misconfiguration, not exploitable on its own")
-# Origin reflection confirms either way (RV-R R2, owner decision 2026-10-21);
+# Origin reflection confirms either way;
 # Allow-Credentials decides what the attacker's page can read.
 _REFLECTION_CREDENTIALED_DETAIL = (
     "Server reflects arbitrary Origin header with Access-Control-Allow-Credentials: true: the "
@@ -64,7 +64,7 @@ class _ProbeNotes:
     """One validate()'s record, held by that validation's own probe copy of the
     validator (one instance serves concurrent validations):
     - `probes`: each probe's fate ("ok", "blocked", "error"), so a probe that never
-      ran is not read as a pass (R08);
+      ran is not read as a pass;
     - `policies`: the CORS policy each Origin probe was answered with (E2):
       (grant, Allow-Credentials, Vary). A grant equal to the probe's own origin is
       written "<reflected>", so a server that echoes the origin has one policy
@@ -126,9 +126,9 @@ def judge_origin_response(probe_origin: str, acao: str | None, acac: str | None)
     (None or "" = absent). Pure; the local probe and the Burp plane's posted
     observation (plane_observations) are judged by it.
 
-    Vulnerable only when the probe origin itself is reflected (RV-R R2: with or
+    Vulnerable only when the probe origin itself is reflected (with or
     without Allow-Credentials, which the wording names). `*` is informational
-    with or without credentials (RV-D2 V3). Anything else grants nothing
+    with or without credentials. Anything else grants nothing
     (test_name _NO_GRANT_TEST)."""
     acao = (acao or "").strip()
     acac = (acac or "").strip()
@@ -138,7 +138,7 @@ def judge_origin_response(probe_origin: str, acao: str | None, acac: str | None)
         # credentials to a wildcard origin. Marking it vulnerable was the single
         # largest source of false "confirmed" findings in the Juice Shop run (58
         # of 60 confirmations). Wildcard WITH credentials is no different for an
-        # attacker (RV-D2 V3): browsers fail the CORS check for a credentialed
+        # attacker: browsers fail the CORS check for a credentialed
         # request answered with `*`, so it is a misconfiguration, informational.
         if acac.lower() == "true":
             return CorsTestResult(
@@ -153,7 +153,7 @@ def judge_origin_response(probe_origin: str, acao: str | None, acac: str | None)
                    "on its own.",
             evidence="Response header: Access-Control-Allow-Origin: * (no Allow-Credentials)",
             vulnerable=False)
-    # RV-R R2 (owner decision 2026-10-21): a reflected origin confirms with or
+    # A reflected origin confirms with or
     # without Allow-Credentials, but the wording says which: without it the
     # browser sends no cookies, so a cross-origin page reads only what an
     # anonymous visitor could.
@@ -197,7 +197,7 @@ class CorsValidator(Validator):
         # Scope guard: like ssrf/xxe/etc., refuse to probe a host outside the
         # configured engagement scope. Passed from the registry
         # (server.allowed_hosts). Empty means "not scoped here" -- the central
-        # backstop in orchestrator dispatch (W-2) still applies.
+        # backstop in orchestrator dispatch still applies.
         self.allowed_hosts = allowed_hosts or []
         self.user_agent = (
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -301,7 +301,7 @@ class CorsValidator(Validator):
             tests.append(await self._test_expose_headers(base_url, exchange))
             tests.append(await self._test_max_age(base_url, exchange))
 
-            # R09: confirm only when the browser would grant the attacker origin
+            # Confirm only when the browser would grant the attacker origin
             # access. Header weaknesses (Allow-Headers *, exposed headers, a long
             # Max-Age, ...) matter only then; on their own they are informational.
             origin_granted = any(t.vulnerable and t.test_name in _ORIGIN_GRANT_TESTS
@@ -317,7 +317,7 @@ class CorsValidator(Validator):
             # Check if any test found a vulnerability
             vulnerable = any(t.vulnerable for t in tests)
 
-            # R08: a probe that was blocked (budget, gate, scope) or failed is not a
+            # A probe that was blocked (budget, gate, scope) or failed is not a
             # pass. Without every probe answered, a negative is incomplete.
             unanswered = [p for p in probes if p != "ok"]
             if not vulnerable and (unanswered or not probes):
@@ -436,7 +436,7 @@ class CorsValidator(Validator):
         headers["User-Agent"] = self.user_agent
 
         try:
-            # Refactor item 4: only through the run (Validator's no-run guard).
+            # Only through the run (Validator's no-run guard).
             from harness.run_context import TypedRequest
             outcome = await self.run_context.executor().execute(
                 TypedRequest(method, url, headers=headers),
@@ -536,7 +536,7 @@ class CorsValidator(Validator):
     async def _test_credentials_wildcard(self, base_url: str, exchange: HttpExchange) -> CorsTestResult:
         """Test if server allows credentials with wildcard origin."""
         # A spec violation that browsers refuse for credentialed requests, so it
-        # is reported as an informational misconfiguration (RV-D2 V3).
+        # is reported as an informational misconfiguration.
         test_origin = _PROBE_ORIGIN
         
         headers = {
@@ -582,7 +582,7 @@ class CorsValidator(Validator):
         # ("simple") request that browsers never preflight is method-INDEPENDENT
         # -- it depends on the Origin, not the verb -- so we probe with GET and
         # never send a mutating method (a POST here was an ungated state-changing
-        # request to the target; see W-1). The OPTIONS preflight below is also
+        # request to the target). The OPTIONS preflight below is also
         # non-mutating.
         test_origin = _PROBE_ORIGIN
         headers = {
@@ -610,7 +610,7 @@ class CorsValidator(Validator):
         acao = response.headers.get("Access-Control-Allow-Origin", "")
 
         if acao and acao != "*" and acao.lower() != test_origin.lower():
-            # R09: one fixed allowed origin that is NOT the probe origin is the
+            # One fixed allowed origin that is NOT the probe origin is the
             # secure allow-list pattern -- the browser refuses the attacker origin
             # whatever Allow-Credentials says. It is not a bypass.
             return CorsTestResult(

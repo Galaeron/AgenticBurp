@@ -1,5 +1,5 @@
 """sqlmap request budgets, tool capability labels and the create-endpoint classifier: moved
-verbatim out of sqlmap.py (ARC-9). create_endpoint_reason only names a reason; it sends nothing."""
+verbatim out of sqlmap.py. create_endpoint_reason only names a reason; it sends nothing."""
 
 from __future__ import annotations
 

@@ -1,4 +1,4 @@
-"""Session token survives a password change (R11-8 b, owner decision 2026-11-19).
+"""Session token survives a password change.
 
 Oracle: for a run-owned identity (one whose login the operator declared, see
 validators/owned_login), log in and keep its token T1; change the password with

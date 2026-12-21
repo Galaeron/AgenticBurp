@@ -496,7 +496,7 @@ class DuplicateProposalTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_header_value_difference_is_not_a_duplicate(self):
         """Requests differing only in one header value -- a tenant header, a probe
-        header -- are all sent. (ARC-6: an Authorization header is no longer a knob
+        header -- are all sent. (An Authorization header is not a knob
         the model may turn; see test_iterative_header_policy.)"""
         hdr = lambda n, v: {"action": "set_header", "name": n, "value": v}
         result, net, ollama = await self._drive([
@@ -513,7 +513,7 @@ class DuplicateProposalTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("hdr[X-Probe=two]", last)  # a non-secret header value is shown
 
     def test_secret_named_header_values_render_as_fingerprints(self):
-        """Defence in depth behind the ARC-6 refusal: were a secret-named header ever
+        """Defence in depth behind the Authorization-header refusal: were a secret-named header ever
         shown, it reads as a fingerprint of the value, never the value, and two
         tokens still read as two attempts."""
         from harness.iterative_agent import _header_value_view

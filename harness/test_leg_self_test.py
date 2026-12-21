@@ -1,4 +1,4 @@
-"""P0-2: run-derived confirmation trust tiers.
+"""Run-derived confirmation trust tiers.
 
 Exercises harness/leg_self_test.py (fires confirmation legs against the
 owned loopback fixture testing/leg-verification/vuln_fixture.py and its
@@ -28,7 +28,7 @@ from harness.validators.base import ValidationResult, Validator
 from harness.testing_fixtures.fake_run import enclosed_case
 from harness.config_model import attach_settings
 
-# Refactor item 4: an active leg sends only through a run; each test runs in one.
+# An active leg sends only through a run; each test runs in one.
 _RunCase = enclosed_case(['127.0.0.1'])
 
 
@@ -172,7 +172,7 @@ class GetRunDerivedLiveMarkersTest(_RunCase, unittest.TestCase):
     def test_enabled_but_self_test_crashes_yields_empty_frozenset_not_none(self):
         inst = self._mixin_instance({"leg_self_test": {"enabled": True}})
 
-        def _boom(**_kwargs):  # RV-O O6: the wrapper now passes report_out
+        def _boom(**_kwargs):  # The wrapper now passes report_out
             raise RuntimeError("self-test blew up")
 
         real = leg_self_test.run_self_test
@@ -189,7 +189,7 @@ class GetRunDerivedLiveMarkersTest(_RunCase, unittest.TestCase):
         inst = self._mixin_instance({"leg_self_test": {"enabled": True}})
         calls = {"n": 0}
 
-        def _once(**_kwargs):  # RV-O O6: the wrapper now passes report_out
+        def _once(**_kwargs):  # The wrapper now passes report_out
             calls["n"] += 1
             return frozenset({"ssti"})
 
@@ -215,7 +215,7 @@ class _NegativeOutcomeValidator:
     whose NEGATIVE-control outcome is whatever the test asks for --
     including outcomes that never reach a decisive executed verdict at all
     (skipped / errored / a custom non-"not_confirmed" status standing in for
-    "blocked" or "inconclusive"). Used to prove P0-7: none of those may be
+    "blocked" or "inconclusive"). Used to prove that none of those may be
     accepted as a refutation, however "not confirmed" they superficially
     look."""
 
@@ -241,7 +241,7 @@ def _noop_exchange(base_url):
 
 
 class ExecutedNegativeControlRequiredTest(_RunCase, unittest.TestCase):
-    """P0-7 core: a leg must NOT qualify unless the negative control
+    """The core rule: a leg must NOT qualify unless the negative control
     genuinely EXECUTED and was refuted (status == "not_confirmed" and not
     confirmed). A positive probe that confirms is not enough on its own --
     every flavor of a control that never reached that decisive outcome must
@@ -289,7 +289,7 @@ class ExecutedNegativeControlRequiredTest(_RunCase, unittest.TestCase):
     def test_healthy_executed_pair_still_qualifies(self):
         # POSITIVE control for this feature: both probes genuinely executed
         # -- positive confirmed-true, negative executed and decisively
-        # not_confirmed -- so the leg still qualifies. P0-7 must only make
+        # not_confirmed -- so the leg still qualifies. The rule must only make
         # qualification stricter, never break the healthy case.
         derived = run_self_test(cases=[self._case(neg_status="not_confirmed", neg_confirmed=False)])
         self.assertEqual(derived, frozenset({"ssti"}),
@@ -297,7 +297,7 @@ class ExecutedNegativeControlRequiredTest(_RunCase, unittest.TestCase):
 
 
 class ThrottleIsolationTest(_RunCase, unittest.TestCase):
-    """P0-7: the self-test's fixture-only rate policy must not clobber a
+    """The self-test's fixture-only rate policy must not clobber a
     concurrent production run's throttle -- neither during self-test
     execution nor after its cleanup."""
 
@@ -380,7 +380,7 @@ class ThrottleIsolationTest(_RunCase, unittest.TestCase):
                 after["per_origin"]["acquired"] - before["per_origin"]["acquired"])
 
     def test_self_test_run_is_pacing_exempt_through_the_real_leg(self):
-        # Refactor item 4: the exemption is the self-test run's own pacing_exempt
+        # The exemption is the self-test run's own pacing_exempt
         # flag, read by the leg's global_throttle.acquire(self.run_context) and by
         # TargetTransport's per-origin pace: neither is charged.
         self.assertEqual(self._paced_counts_after_open_redirect_self_test(), (0, 0))
@@ -413,8 +413,8 @@ class _GateRecordingValidator(Validator):
 
 
 class SelfTestScopedGateTest(_RunCase, unittest.TestCase):
-    """Item 4 (G part 8, slice B): the self-test's scoped gate reaches its legs by
-    argument (each case's own run carries it), not through an ambient gate var."""
+    """The self-test's scoped gate reaches its legs by argument (each case's own
+    run carries it)."""
 
     def _case(self, seen):
         return LegCase(marker="ssti", finding_class="ssti",

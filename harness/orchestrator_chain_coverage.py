@@ -1,8 +1,7 @@
 """orchestrator_chain_coverage.py -- Stage 5 of investigate_engagement: the coverage drive.
 
-ARC-9 split of the old 2,600-line `investigate_engagement`: the body moved verbatim, cut at
-top-level statements. The stage takes the outputs it reads as typed parameters and returns its own output
-(orchestrator_chain_stages.py, refactor item 3)."""
+One stage of `investigate_engagement`, cut at top-level statements. The stage takes the outputs it reads as typed parameters and returns its own output
+(orchestrator_chain_stages.py)."""
 from __future__ import annotations
 
 import time
@@ -30,7 +29,7 @@ class ChainCoverageMixin:
         # Coverage matrix (I1/I2/I5): reconcile the finished engagement into the
         # auditable identity x endpoint x check matrix -- every applicable check is
         # confirmed / detected (from real findings), not_detected (only from a REAL
-        # driven leg execution, R01), or skipped WITH A REASON, so "what was NOT
+        # driven leg execution), or skipped WITH A REASON, so "what was NOT
         # tested and why" is answerable. `investigated_keys` only phrases the skip
         # reason for legs that were never recorded as executed; it never infers a
         # not_detected. The coverage-driver path records live leg outcomes cell-by-cell.
@@ -40,7 +39,7 @@ class ChainCoverageMixin:
             if wl._overlap is not None:   # the reserve is the drive's: the review stops here
                 await wl._overlap.drain("coverage request reserve")
             disc._queue.release_requests("coverage")
-        # R11-4 engagement.coverage_drive_rollover (off by default): the drive also gets
+        # engagement.coverage_drive_rollover (off by default): the drive also gets
         # the time the last sliced phase left unused (RunQueue.rollover); the drive's end
         # is the queue's stop time for the coverage phase, clamped to the investigation
         # deadline when it took a rollover. r11's chain rounds used 0.4 s of a 3 h slice
@@ -60,7 +59,7 @@ class ChainCoverageMixin:
         # (coverage_tracker.refresh_after_retry_rounds).
         cov._coverage_trackers: list = []
         cov._prerequisite_blocks: dict = {}   # (endpoint, identity) -> grouped entry (E5b)
-        # R11-4: what the final pass needs to go on with the drive -- its leg callable,
+        # What the final pass needs to go on with the drive -- its leg callable,
         # its mode and the share ledger. The replays the per-endpoint share held are
         # "held_replay" items on the run queue (one per cell); `_held_pass` is the one
         # the final pass is replaying now.
@@ -130,7 +129,7 @@ class ChainCoverageMixin:
                                 if _vs.enabled
                                 and (name == "cross_identity"
                                      or getattr(getattr(_vs, name, None), "enabled", None) is not False)}
-                # Key headers by DURABLE PRINCIPAL id (R02), matching the coverage
+                # Key headers by DURABLE PRINCIPAL id, matching the coverage
                 # identity, so two same-role accounts don't collapse/overwrite.
                 def _pid(r):
                     p = getattr(r, "principal_id", None)
@@ -191,7 +190,7 @@ class ChainCoverageMixin:
                     if validator is None:
                         return None  # e.g. sqlmap/race_condition -- not driven here
                     node = node or {"method": method, "path": path}
-                    # R05: replay the captured template for this endpoint if we have
+                    # Replay the captured template for this endpoint if we have
                     # one, so the coverage-driven leg sends the real shape too.
                     _ep_obj = disc.state.endpoints.get(f"{method} {path}")
                     if "template" not in node and _ep_obj is not None and getattr(_ep_obj, "template", None):
@@ -216,7 +215,7 @@ class ChainCoverageMixin:
                     # Per-parameter dispatch: the driver hands a parameter case only
                     # to a leg that can test that input alone; bind the leg to it.
                     target = case_target(check.confirmation, case_key) if case_key is not None else None
-                    # The per-finding mutating ceiling (R16) counts per case: each
+                    # The per-finding mutating ceiling counts per case: each
                     # dispatch, per-parameter or request-level, is its own account,
                     # keyed on its case, so one leg may spend the per-check ceiling
                     # and never starves another input or captured variant. A leg the
@@ -234,7 +233,7 @@ class ChainCoverageMixin:
                         leg_finding = leg_finding.model_copy(update={
                             "parameter_location": REQUEST_LEVEL_INPUTS[check.confirmation],
                             "parameter_name": "", "parameter_only": True})
-                    # EFF-2: the catalog chose this leg for the check's class, so only
+                    # The catalog chose this leg for the check's class, so only
                     # the result itself (an observation) can say it proved another.
                     res = await legs._cached_validate(
                         validator, leg_finding, ex,
@@ -242,7 +241,7 @@ class ChainCoverageMixin:
                         routed_class=capability["finding_class"], catalog_bound=True)
                     source = (node.get("capture") or {}).get("substituted_from")
                     if source and res is not None:
-                        # R11-10: the cell, the proof and the finding all say whose
+                        # The cell, the proof and the finding all say whose
                         # capture this was; it is never this identity's own request.
                         import dataclasses as _dc
                         said = (f"substituted_from:{source}: replayed from {source}'s capture "
@@ -250,14 +249,14 @@ class ChainCoverageMixin:
                         res = _dc.replace(res, summary=f"{said}; {res.summary or ''}".rstrip("; "),
                                           limitation=(f"{said}; {res.limitation}"
                                                       if res.limitation else ""))
-                    # T05/R26: bind a case-bound structured proof to this driven leg
+                    # Bind a case-bound structured proof to this driven leg
                     # (concrete parameter case when the driver fanned out to one),
                     # so a coverage-driven confirmation carries a stable case id to
-                    # the T01 proof store -- not just a matrix cell.
+                    # the proof store -- not just a matrix cell.
                     proof_id, case_id = await self._coverage_proof(
                         identity=identity, check=check, exchange=ex, result=res,
                         case_key=case_key, run_context=args.run_context, case=leg_case)
-                    # R06: a coverage-driven CONFIRMATION enters the SAME finding
+                    # A coverage-driven CONFIRMATION enters the SAME finding
                     # pipeline as every other confirmed finding -- ingested into
                     # `state` (=> worklist, summary, report, persistence, chain
                     # linking), not merely recorded as a matrix cell.
@@ -296,7 +295,7 @@ class ChainCoverageMixin:
                 # observed as that identity count here. An identity with none is
                 # either credited to a peer (caller-independent check) or, for an
                 # identity-bound check, replays another identity's capture with its
-                # own credentials (R11-10 substitution, _substituted_variants below).
+                # own credentials (substitution, _substituted_variants below).
                 from harness.engagement import (capture_identity_key, identity_variants,
                                                 replayable_variants, substituted_variant)
                 _identity_role = {_pid(r): r.role for r in args.roles}
@@ -326,7 +325,7 @@ class ChainCoverageMixin:
                 _PER_IDENTITY_SHARE = frozenset({"cross_identity", "idor_read"})
 
                 def _capture_peer(ep_key, identity, check):
-                    """R11-10: for a check whose verdict does not depend on the caller,
+                    """For a check whose verdict does not depend on the caller,
                     another identity that holds a replayable capture of the endpoint
                     runs it for every identity; nothing is sent as this one. None for
                     an identity-bound check: that cell stays missing_principal."""
@@ -341,7 +340,7 @@ class ChainCoverageMixin:
                             "covered_by": peer, "finding_class": None,
                             "reason": f"{peer} holds the capture and runs this caller-independent check"}
 
-                # R11-10 (owner decision 2026-11-19): an identity-bound check whose
+                # An identity-bound check whose
                 # identity holds no capture of the endpoint replays ANOTHER
                 # identity's capture with only this identity's credentials (none for
                 # anonymous): a capture carries no headers, and _seed_exchange
@@ -435,7 +434,7 @@ class ChainCoverageMixin:
                     if not variants:
                         peer = _capture_peer(ep_key, identity, check)
                         if peer is not None:
-                            # R11-10: nothing is sent as this identity; the tracker
+                            # Nothing is sent as this identity; the tracker
                             # credits the cell to the peer's verdict.
                             return _VR(check.confirmation, "inconclusive", check.vulnerability_class,
                                        summary=f"covered_by_identity:{peer}: {peer} holds the "
@@ -460,7 +459,7 @@ class ChainCoverageMixin:
                     outcomes, held_back = [], []
                     share_key = (ep_key, check.id) + (
                         (identity,) if check.confirmation in _PER_IDENTITY_SHARE else ())
-                    # R11-4: a replay the share held is remembered, with the verdicts
+                    # A replay the share held is remembered, with the verdicts
                     # of the replays that ran, so the final pass sends only it.
                     cell_key = (identity, ep_key, check.id,
                                 case_key.coord_id() if case_key is not None else None)
@@ -516,7 +515,7 @@ class ChainCoverageMixin:
                                     remainder_only=remainder_only))
                             finally:
                                 disc._queue.charge_share(share_key, time.monotonic() - started)
-                    # R11-4: remember the held replays for the final pass (or forget
+                    # Remember the held replays for the final pass (or forget
                     # them once it ran them all, or a capture of the cell confirmed).
                     disc._queue.discard("held_replay", repr(cell_key))
                     if held_back and not any(r is not None and r.confirmed for r in outcomes):
@@ -556,7 +555,7 @@ class ChainCoverageMixin:
                     return await _run_leg_core(identity, method, path, check, None)
 
                 if self.engagement_coverage_case_drive:
-                    # T05/R26: finer, per-input driving -- fan each parameter leg over
+                    # Finer, per-input driving -- fan each parameter leg over
                     # the endpoint's concrete inputs so a confirmation binds to the
                     # exact parameter case and un-run inputs stay visibly pending.
                     cov.coverage = await coverage_tracker.build_coverage_cases_driven(

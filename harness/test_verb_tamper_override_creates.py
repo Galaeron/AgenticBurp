@@ -287,8 +287,8 @@ class ObservedCreateSkipTests(_RunCase, unittest.TestCase):
         self.assertTrue(result.summary.startswith("OBSERVATION"), result.summary)
 
 
-# NoContextCreateTests (the unbound, default-gate path) went with that path
-# (refactor item 4: a leg with no run sends nothing; test_validator_no_run_guard).
+# A leg with no run sends nothing, so there is no unbound, default-gate path to
+# test here (see test_validator_no_run_guard).
 
 
 class CreatedReadingTests(_RunCase, unittest.TestCase):

@@ -26,7 +26,7 @@ class ValidationResult:
     evidence: str = ""
     raw_output: str = ""
     command: list[str] = field(default_factory=list)
-    # EFF-1 (harness/control_outcome.py): what the leg's control said about a
+    # harness/control_outcome.py: what the leg's control said about a
     # not_confirmed. ONLY "control_held" (the attack reached the case and the
     # defence was observed working against a reference the leg also observed)
     # is a controlled negative the confirmation gate may count as a refutation.
@@ -34,7 +34,7 @@ class ValidationResult:
     # validator did not say) all leave the finding unverified. Trailing +
     # defaulted so existing positional/keyword construction stays valid.
     control_outcome: str = ""
-    # I04: operator guidance when a check cannot confirm automatically but the
+    # Operator guidance when a check cannot confirm automatically but the
     # shape stays worth a human look (e.g. CSRF). Never confirmation authority.
     manual_verification: str = ""
     # Ticket 6: the run-transport exchanges this verdict rests on. The
@@ -77,14 +77,14 @@ class ValidationResult:
     # expired mid-scan, the route was paused after 5xx answers). The execution
     # registry keeps a retry for it however many requests the attempt was answered.
     transient_stop: bool = False
-    # R11-1: the classes THIS result proves, for a leg routed by exchange shape or
+    # The classes THIS result proves, for a leg routed by exchange shape or
     # evidence rather than by the finding's class (the exposure oracle, the
     # .well-known probe). The dispatcher binds a confirmation to the finding only
     # when the validator claims the finding's class (Validator.claims_class) or the
     # finding's issue class is one of these; otherwise the proof is filed as a
     # finding of the first class named here. Empty: the validator's own classes.
     mechanism_classes: tuple[str, ...] = ()
-    # R11-1 (b): an observation ("not a vulnerability", severity info) never
+    # An observation ("not a vulnerability", severity info) never
     # confirms a vulnerability-class finding, whatever routed it.
     observation: bool = False
 
@@ -169,7 +169,7 @@ def proof_artifact_kwargs(result) -> dict:
         return {"evidence_source": source} if source else {}
     kwargs = {"executed": True, "baseline_artifact_id": baseline,
               "attack_artifact_id": attack, "control_artifact_ids": controls}
-    # AR-08a: the policy the verdict was decided under travels on the proof itself.
+    # The policy the verdict was decided under travels on the proof itself.
     policy = getattr(result, "header_fingerprint", "") or ""
     if policy:
         kwargs["policy_fingerprint"] = policy
@@ -240,7 +240,7 @@ class Validator(ABC):
     # result from another version is never reused.
     mechanism_version: str = "1"
     _bound_run = None
-    # Refactor item 5: what the registry reads from the class, never from its name.
+    # What the registry reads from the class, never from its name.
     # polling_excluded: the leg mutates a parameter or body (injection) or replays a
     # state-changing request (CSRF), so an Engine.IO long-poll (framing, not input)
     # is no target (volatile_params.is_polling_transport; planner's
@@ -283,7 +283,7 @@ class Validator(ABC):
         self._bound_run = value
 
     def __init_subclass__(cls, **kwargs):
-        """Refactor item 4: an active leg sends only through its run's transport.
+        """An active leg sends only through its run's transport.
         Each subclass's own validate() is wrapped so that an active validator with
         no run (none bound, none entered) returns NO_RUN_SKIP and sends nothing --
         there is no plain-client path to fall back to."""
@@ -338,7 +338,7 @@ class Validator(ABC):
         return False
 
     def claims_class(self, finding: Finding, exchange: HttpExchange | None = None) -> bool:
-        """R11-1: whether a confirmation from this validator can be the finding's
+        """Whether a confirmation from this validator can be the finding's
         own class's proof -- decided by the finding's class only, never by the
         exchange's shape or evidence. Defaults to applies(): a validator that
         routes by class alone claims exactly what it routes. A validator whose
@@ -352,7 +352,7 @@ class Validator(ABC):
         raise NotImplementedError
 
 
-# R11-1 (b): classes an observation may stand for -- reconnaissance, not a flaw.
+# Classes an observation may stand for -- reconnaissance, not a flaw.
 _OBSERVATION_CLASSES = frozenset({"recon"})
 
 
@@ -385,7 +385,7 @@ def mechanism_class_of(validator, result) -> str:
 
 
 def proves_finding_class(validator, result, finding, exchange=None) -> bool:
-    """R11-1: a confirmed result is the finding's proof only when the validator's
+    """A confirmed result is the finding's proof only when the validator's
     mechanism is the finding's class -- the validator claims that class
     (claims_class), or the result names it among the classes it proves. An
     observation never stands for a vulnerability class (b). A validator without
@@ -411,7 +411,7 @@ def proves_finding_class(validator, result, finding, exchange=None) -> bool:
 
 def binds_routed_class(validator, result, finding, exchange=None, *,
                        routed_class: str = "", catalog_bound: bool = False) -> bool:
-    """EFF-2: the R11-1 class gate for the dispatchers that pick a leg by check or
+    """The proof-class gate for the dispatchers that pick a leg by check or
     by label substring rather than by applies(): the engagement graph's _confirm,
     its shape-precondition legs and its coverage drive (all through
     orchestrator_chain._ConfirmationCache). A confirmed result counts for `finding`

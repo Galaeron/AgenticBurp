@@ -1,7 +1,7 @@
 """Probing and not-found calibration of SurfaceDiscovery: the scoped, budgeted request, the
 soft-404 / wildcard fingerprints and the existence check.
 
-Part of the ARC-9 split of harness.api_surface_discovery. Import these names from
+Part of harness.api_surface_discovery. Import these names from
 harness.api_surface_discovery, the facade, not from this module.
 
 `_host_in_scope` is read as `_asd.<name>` at call time (a test patches it on the facade).

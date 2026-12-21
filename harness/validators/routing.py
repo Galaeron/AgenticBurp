@@ -1,4 +1,4 @@
-"""Which engagement confirmation leg a finding label goes to (refactor item 5).
+"""Which engagement confirmation leg a finding label goes to.
 
 The engagement path (orchestrator_chain_legs._confirm) dispatches a finding by its
 free-text label. The first three routes are decided by rules that read the

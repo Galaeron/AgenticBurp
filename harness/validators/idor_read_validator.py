@@ -21,13 +21,13 @@ return the same page for every id (no real object behind the parameter), the mai
 false positive. The other object's contents are never dumped into the finding.
 
 A different object alone is not an IDOR: public records at sequential ids differ
-too (R14). So the foreign read is replayed once more with every credential header
+too. So the foreign read is replayed once more with every credential header
 removed (R_anon). The object counts as protected only when R_anon is a healthy,
 interpretable denial (`_denial`): 401/403, a redirect to a login page, or a login
 page. A 5xx, a transport failure or any other answer proves nothing about
-authorization (RV-D2 V1), and neither does an absent-id control that failed.
+authorization, and neither does an absent-id control that failed.
 
-On its own this validator never confirms (RV-D2 V2). One principal reading a
+On its own this validator never confirms. One principal reading a
 protected object at another id cannot show the object belongs to someone else:
 alice may own orders 1 and 2. Its best result is an "inconclusive" candidate that
 names the missing evidence -- a second identity's session, so cross_identity can
@@ -157,7 +157,7 @@ def _object_markers(b_foreign: str, b_own: str, b_missing: str) -> set[str]:
 
 def _exposes_object(markers: set[str], status, body: str) -> bool:
     """Whether a response shows the foreign object. With no markers to look for,
-    a 2xx is assumed to show it, so an unbound read can never confirm (R14)."""
+    a 2xx is assumed to show it, so an unbound read can never confirm."""
     if status is None or not (200 <= status < 300):
         return False
     if not markers:
@@ -492,7 +492,7 @@ class IdorReadValidator(Validator):
             # endpoint just returns the same page for everything (no real object).
             if missing is not None and not _distinct(s_miss, b_miss, s_f, b_f):
                 continue
-            # R14: a different object is only an IDOR when it is protected and this
+            # A different object is only an IDOR when it is protected and this
             # principal's session is what unlocks it. Replay the same foreign read
             # with every credential header removed (the unauthorized principal).
             if not has_session:

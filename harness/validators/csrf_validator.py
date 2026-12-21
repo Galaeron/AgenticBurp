@@ -59,7 +59,7 @@ def _session_cookie_samesite(exchange: HttpExchange) -> str | None:
                                     if name.lower() == "set-cookie"])
 
 
-# -- The Burp plane's forged-request probe, judged here (review item 12) ------
+# -- The Burp plane's forged-request probe, judged here ------
 # Ported from the extension's CsrfLogic. Burp sends what a cross-site page could
 # make the browser send (session cookie kept, token removed or invalidated, no
 # header such a page cannot set, a foreign Origin), a no-cookie control, and
@@ -226,7 +226,7 @@ _SENSITIVE_FIELD = re.compile(r"pass|secret|token|key|otp|pin|card|cvv|ssn", re.
 
 
 def _manual_verification(exchange: HttpExchange) -> str:
-    """Operator guidance for a CSRF candidate the harness does not confirm (I04).
+    """Operator guidance for a CSRF candidate the harness does not confirm.
 
     Plain steps plus a click-to-submit test form built from the captured write.
     Token fields are omitted and secret-looking values replaced, so the text is
@@ -292,7 +292,7 @@ def _readback_matches(body: str, submitted: list[tuple[str, str]]) -> bool:
 
 def _primary_cookie(cookie_header: str) -> tuple[str, str] | None:
     """The first name=value pair in a Cookie header, or None. Good enough for
-    a single ambient-session cookie -- LB-5's scope is proving ONE ambient
+    a single ambient-session cookie -- the cross-site PoC's scope is proving ONE ambient
     cookie rides along cross-site, not picking the "right" one out of
     several the original capture may have carried."""
     for part in (cookie_header or "").split(";"):
@@ -304,7 +304,7 @@ def _primary_cookie(cookie_header: str) -> tuple[str, str] | None:
 
 
 def _cross_site_form_fields(exchange: HttpExchange) -> tuple[dict, list[tuple[str, str]]] | None:
-    """Build the LB-5 auto-submit form's fields from the captured request
+    """Build the cross-site PoC's auto-submit form's fields from the captured request
     body. A real cross-site <form> can only carry
     application/x-www-form-urlencoded (or multipart) content, never raw
     JSON -- so this only ever applies to an urlencoded body; a JSON-bodied
@@ -349,7 +349,7 @@ class CsrfValidator(Validator):
         self.allowed_hosts = allowed_hosts or []
         self.timeout = timeout
         self.run_context = run_context
-        # LB-5 (default OFF, config: cross_site_poc.enabled): when True AND a
+        # Cross-site browser PoC (default OFF, config: cross_site_poc.enabled): when True AND a
         # real browser driver is available AND `cross_site_readback_url` can
         # map the captured victim URL to a GET-only state-readback URL,
         # `validate()` attempts a REAL cross-site browser PoC (ambient
@@ -381,7 +381,7 @@ class CsrfValidator(Validator):
 
     async def _attempt_cross_site_poc(self, exchange: HttpExchange, method: str,
                                       headers_lower: dict) -> "ValidationResult | None":
-        """LB-5: attempt the real cross-site browser PoC instead of settling
+        """Attempt the real cross-site browser PoC instead of settling
         for the RETIRED token-strip-replay observation below. Returns a
         ValidationResult ONLY on a decisive CONFIRM; returns None for every
         other outcome (disabled, no driver, no ambient cookie, no readback
@@ -474,7 +474,7 @@ class CsrfValidator(Validator):
         headers_lower = {str(k).lower(): str(v)
                          for k, v in (exchange.request_headers or {}).items()}
 
-        # RETIRED (I04 / LB-CSRF-REPLAY, 2026-10-17): a tokenless GET replay of the
+        # RETIRED: a tokenless GET replay of the
         # write, confirmed when that SAME response contained a submitted value. The
         # harness attached the session cookie itself, the "readback" was not
         # independent, and a server that merely echoes its query string confirmed
@@ -500,7 +500,7 @@ class CsrfValidator(Validator):
         stripped_body = _CSRF_TOKEN_NAMES.sub("REMOVED", body) if body else ""
 
         try:
-            # Refactor item 4: only through the run (Validator's no-run guard).
+            # Only through the run (Validator's no-run guard).
             from harness.run_context import TypedRequest
             from .transport import bind_session
             session_ref, request_headers = bind_session(self.run_context, strip_headers)
