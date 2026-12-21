@@ -697,7 +697,8 @@ class StoredXssValidator(Validator):
                 if driver is None:
                     return None, "No browser available to prove execution."
             rc = self.run_context
-            visit_kw = (dict(scope=rc.scope, gate=rc.gate, budget=rc.budget, cancel=rc.cancel)
+            visit_kw = (dict(scope=rc.scope, gate=rc.gate, budget=rc.budget, cancel=rc.cancel,
+                         run_context=rc)
                         if rc is not None else {})
             if headers:
                 visit_kw["headers"] = headers

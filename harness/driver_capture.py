@@ -54,7 +54,8 @@ async def capture_requests(url: str, *, wait_ms: int = 1500,
                             budget: Any = None,
                             cdp_endpoint: str | None = None,
                             launch_timeout_ms: int = 10000,
-                            max_captured: int = 50) -> CaptureObservation:
+                            max_captured: int = 50,
+                            run_context: Any = None) -> CaptureObservation:
     """Load `url` in headless Chromium and capture the JS-issued XHR/fetch
     requests it makes, as `HttpExchange.model_dump()` dicts on the returned
     `CaptureObservation.exchanges`.
@@ -77,7 +78,7 @@ async def capture_requests(url: str, *, wait_ms: int = 1500,
     driver.launch_timeout_ms = launch_timeout_ms
     return await driver.capture_requests(
         url, wait_ms=wait_ms, headers=headers, scope=scope, cancel=cancel,
-        gate=gate, budget=budget, max_captured=max_captured)
+        gate=gate, budget=budget, max_captured=max_captured, run_context=run_context)
 
 
 async def crawl_spa(url: str, *, cdp_endpoint: str | None = None,

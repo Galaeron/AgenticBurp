@@ -416,7 +416,7 @@ async def _js_issued_exchange(request, note: str) -> dict | None:
 @runtime_checkable
 class BrowserDriver(Protocol):
     async def visit(self, url: str, *, wait_ms: int = 1500,
-                    headers: dict | None = None) -> ExecutionObservation:
+                    headers: dict | None = None, run_context=None) -> ExecutionObservation:
         ...
 
 
@@ -533,6 +533,7 @@ class PlaywrightDriver:
                     gate: "SafetyGate | None" = None,
                     budget: "RequestBudget | None" = None,
                     observe_marker: str = "",
+                    run_context=None,
                     ) -> ExecutionObservation:
         """Navigate to `url` and report what executed.
 
@@ -556,6 +557,10 @@ class PlaywrightDriver:
         through to `evaluate_browser_request` for every intercepted request,
         unchanged otherwise. Omitting both (every caller today) keeps this
         method's behavior exactly as before they existed.
+
+        `run_context` is the run the visit drives for: the browser connects to
+        that run's pinned addresses under its TLS trust, and its route feed is
+        offered the page's own calls. None: pins of its own and no feed.
         """
         obs = ExecutionObservation(url=url)
         if is_cancelled(cancel):
@@ -580,7 +585,7 @@ class PlaywrightDriver:
         router = _IdentityRouter(url=url, headers=headers, scope=effective_scope,
                                  cancel=cancel, gate=gate, budget=budget,
                                  timeout_s=self.launch_timeout_ms / 1000,
-                                 label="browser_driver", obs=obs)
+                                 label="browser_driver", obs=obs, run_context=run_context)
         try:
             async with async_playwright() as p:
                 # Connect to a containerised browser over CDP, or launch locally.
@@ -655,7 +660,8 @@ class PlaywrightDriver:
                                cancel: "asyncio.Event | Callable[[], bool] | None" = None,
                                gate: "SafetyGate | None" = None,
                                budget: "RequestBudget | None" = None,
-                               max_captured: int = 50) -> "CaptureObservation":
+                               max_captured: int = 50,
+                               run_context=None) -> "CaptureObservation":
         """Load `url` and record every XHR/fetch request the page's own
         JS issues while it loads, as `HttpExchange(...).model_dump()` dicts
         (harness.models, imported lazily here to keep this module's only
@@ -695,7 +701,7 @@ class PlaywrightDriver:
         router = _IdentityRouter(url=url, headers=headers, scope=effective_scope,
                                  cancel=cancel, gate=gate, budget=budget,
                                  timeout_s=self.launch_timeout_ms / 1000,
-                                 label="browser_driver.capture_requests")
+                                 label="browser_driver.capture_requests", run_context=run_context)
         try:
             async with async_playwright() as p:
                 connected = bool(self.cdp_endpoint)
@@ -752,7 +758,7 @@ class PlaywrightDriver:
                         max_captured: int = 200, extra_views=(),
                         declared_views: int = 0, route_probes: int = 0,
                         file_uploads: bool = False, max_uploads: int = 4,
-                        deadline: float | None = None):
+                        deadline: float | None = None, run_context=None):
         """`capture_requests` across the app's client-side views: load `url`, then
         follow the in-app links and router targets the rendered DOM exposes
         (harness.spa_navigation.crawl_views decides which), recording the XHR/fetch
@@ -788,7 +794,7 @@ class PlaywrightDriver:
         router = _IdentityRouter(url=url, headers=headers, scope=effective_scope,
                                  cancel=cancel, gate=gate, budget=budget,
                                  timeout_s=self.launch_timeout_ms / 1000,
-                                 label="browser_driver.crawl_spa")
+                                 label="browser_driver.crawl_spa", run_context=run_context)
         if declared_views > 0 or route_probes > 0:
             router.script_bodies = []
         timeout_ms = self.launch_timeout_ms
@@ -1118,7 +1124,8 @@ async def execute_browser_step(step, url, run_context, case_ref, *, observe_mark
         def in_scope(self, candidate):
             return run_context.scope.in_scope(candidate) and ScopePolicy.origin_of(candidate) == ScopePolicy.origin_of(url)
     obs = await PlaywrightDriver().visit(url, wait_ms=150, headers=session.headers,
-        scope=IdentityScope(), cancel=run_context.cancel, gate=run_context.gate, budget=run_context.budget, observe_marker=observe_marker)
+        scope=IdentityScope(), cancel=run_context.cancel, gate=run_context.gate, budget=run_context.budget, observe_marker=observe_marker,
+        run_context=run_context)
     from urllib.parse import urldefrag
     expected_navigation = obs.final_url == url if '#' in url else urldefrag(obs.final_url)[0] == urldefrag(url)[0]
     complete = bool(expected_navigation and obs.requests_sent and obs.navigation_status is not None and

@@ -300,7 +300,8 @@ class BrowserXssValidator(Validator):
                 control_outcome=NAMED_PARAMETER_UNTESTED)
         errors: list[str] = []
         signal: tuple[str, str, str] | None = None  # (url, note, detail) of the first candidate
-        visit_kw = (dict(scope=rc.scope, gate=rc.gate, budget=rc.budget, cancel=rc.cancel)
+        visit_kw = (dict(scope=rc.scope, gate=rc.gate, budget=rc.budget, cancel=rc.cancel,
+                         run_context=rc)
                     if rc is not None else {})
         for c in candidates:
             url = c.url
