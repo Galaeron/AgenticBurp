@@ -48,6 +48,7 @@ harness.principals
 harness.prompt_validator
 harness.prompts
 harness.protected_routes
+harness.replay_dedupe
 harness.rate_limiter
 harness.retry_policy
 harness.risk_allocator
@@ -78,6 +79,7 @@ harness.run_inference
 # Durable and run-shared state: the store, the engagement spine, the evidence ledger.
 harness.access_matrix
 harness.application_semantic_model
+harness.confirmation_gate
 harness.data_maintenance
 harness.engagement
 harness.engagement_policy
@@ -85,12 +87,12 @@ harness.evidence_ledger
 harness.job_status
 harness.knowledge
 harness.run_journal
+harness.self_ownership
 harness.store*
 
 [run]
 # The run's policy executor and every way it reaches the target.
 harness.browser_driver*
-harness.collaborator
 harness.ffuf_runner
 harness.resource_governor
 harness.run_context*
@@ -117,11 +119,9 @@ harness.driver_capture
 harness.feature_workflow
 harness.form_capture
 harness.missing_auth_probe
-harness.replay_dedupe
 harness.role_crawl
 harness.route_feed
 harness.scope_discovery
-harness.self_ownership
 harness.spa_navigation
 harness.workflow_engine
 
@@ -137,8 +137,8 @@ harness.agents.*
 harness.allocation_prioritizer
 harness.analysis_pipeline
 harness.business_context_agent
+harness.collaborator
 harness.confidential_info_detector
-harness.confirmation_gate
 harness.coordinator
 harness.fast_path
 harness.feature_projection
