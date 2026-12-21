@@ -3161,6 +3161,11 @@
             "title": "Step Budget",
             "type": "integer"
           },
+          "unsafe_mode": {
+            "default": false,
+            "title": "Unsafe Mode",
+            "type": "boolean"
+          },
           "use_saved_declarations": {
             "default": false,
             "title": "Use Saved Declarations",
