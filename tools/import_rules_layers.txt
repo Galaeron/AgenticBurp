@@ -74,6 +74,7 @@ harness.upload_files
 harness.volatile_params
 harness.workflow_steps
 harness.wstg_ids
+harness.view_links
 
 [model_io]
 # The model clients: local and remote providers, their guards and prompt fitting.
@@ -91,6 +92,8 @@ harness.run_inference
 # Durable and run-shared state: the store, the engagement spine, the evidence ledger.
 harness.access_matrix
 harness.application_semantic_model
+# The persisted client-route map the engagement holds (it imports foundation and state only).
+harness.client_routes
 harness.confirmation_gate
 harness.data_maintenance
 harness.engagement
@@ -132,7 +135,6 @@ harness.wire_*
 # Finding the application's surface: crawls, probes, captures.
 harness.api_surface_*
 harness.burp_sitemap
-harness.client_routes
 harness.crawler
 harness.credential_endpoint_detector
 harness.driver_capture

@@ -40,7 +40,8 @@ from harness.route_feed import RecrawlConfig, RouteFeed
 from harness.run_context import RunContext, ScopePolicy, TypedRequest
 from harness.session_freshness import FreshnessConfig, SessionFreshness, login_refresher
 from harness.browser_driver import view_key
-from harness.spa_navigation import crawl_spa, crawl_views, resolve_view
+from harness.spa_navigation import crawl_spa, crawl_views
+from harness.view_links import resolve_view
 from harness.test_deterministic_first import BASE, _config
 from harness.test_stage_reservations import _build
 from harness.chain_stage_patch import chain_patch
