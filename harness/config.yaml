@@ -633,7 +633,7 @@ engagement:
   # of a 3 h slice), up to investigation_seconds. DEFAULT OFF: the drive keeps exactly
   # coverage_drive_seconds.
   coverage_drive_rollover: false
-  # Server errors the run's own sends drew (harness/server_errors.py). The transport
+  # Server errors the run's own sends drew (harness/target_errors.py). The transport
   # scans the first bodies of each route's 5xx answers (passive: nothing is sent, only
   # parameter names are kept). A stack trace becomes a confirmed verbose_error_disclosure;
   # a database error becomes an sql_injection / nosql_injection lead, reported under

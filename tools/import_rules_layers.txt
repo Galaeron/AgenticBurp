@@ -27,6 +27,7 @@ harness.coverage_model*
 harness.coverage_summary
 harness.effort
 harness.engagement_terms
+harness.error_disclosure
 harness.events*
 harness.evidence
 harness.evidence_audit
@@ -111,6 +112,7 @@ harness.runtime_provenance
 harness.safety_gate
 harness.safety_proxy_addon
 harness.session_freshness
+harness.target_errors
 harness.target_request_policy
 harness.tls_policy
 harness.tool_proxy

@@ -75,7 +75,7 @@ class InfoDisclosurePatternTests(unittest.TestCase):
     """InfoDisclosureLogic's patterns the Python scan lacked, ported."""
 
     def names(self, body):
-        from harness.validators.verbose_error_validator import scan_exchange
+        from harness.error_disclosure import scan_exchange
         return {name for name, _, _ in scan_exchange(SimpleNamespace(
             response_body=body, response_headers={}, response_status=500))}
 

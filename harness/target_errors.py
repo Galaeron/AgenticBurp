@@ -1,4 +1,4 @@
-"""Server errors the run provoked itself, and the follow-up they deserve.
+"""The target errors the run provoked itself, and the follow-up they deserve.
 
 The transport sees every response to the run's own sends. Until now a 5xx answer
 fed only the route circuit (run_context.TransportHealth) and was otherwise dropped:
@@ -11,7 +11,7 @@ logins -- and examined none of them.
 answered at least one 5xx it keeps the response and 5xx counts (clean routes hold
 only a response count, in a separate bounded table), the capabilities whose sends drew the errors,
 and, for the first `max_scans` 5xx bodies of the route, the verbose-error pattern
-names (validators.verbose_error_validator), the database-error signatures, the
+names (error_disclosure, the verbose-error validator's table), the database-error signatures, the
 names of the parameters that carried suspect input, and one short redacted snippet.
 It keeps no request value and no body: parameter names only.
 
@@ -38,6 +38,7 @@ from types import SimpleNamespace
 from urllib.parse import parse_qsl, urlsplit
 
 from harness import evidence
+from harness.error_disclosure import scan_exchange
 
 
 # A database engine's error text in a server error. An injection lead, never proof.
@@ -183,7 +184,6 @@ class ServerErrorLedger:
         body = (body or "")[: self.max_body_chars]
         if not body:
             return
-        from harness.validators.verbose_error_validator import scan_exchange
         matches = scan_exchange(SimpleNamespace(response_body=body, response_headers={},
                                                 response_status=status))
         found = {}

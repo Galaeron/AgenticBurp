@@ -359,7 +359,8 @@ def _judge_csp(obs: CspClickjackingObservation, plan: dict, can_confirm: bool) -
 
 def _judge_info_disclosure(obs: InfoDisclosureObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
     from harness.models import HttpExchange
-    from harness.validators.verbose_error_validator import claims_verbose_error_text, judge_scan, scan_exchange
+    from harness.error_disclosure import scan_exchange
+    from harness.validators.verbose_error_validator import claims_verbose_error_text, judge_scan
     finding_class = plan.get("finding_class") or ""
     matches = scan_exchange(HttpExchange(url=plan.get("url") or "", method="GET",
                                          response_status=obs.response_status,

@@ -52,7 +52,7 @@ import httpx
 from harness import evidence
 from harness import global_throttle
 from harness import scope_lock
-from harness.server_errors import ServerErrorLedger
+from harness.target_errors import ServerErrorLedger
 from harness.run_observations import RunObservations
 from harness.safety_gate import SafetyGate, SafetyGateConfig
 from harness.security import is_credential_header, is_identity_credential_header
@@ -940,7 +940,7 @@ class RunContext:
     # E5a: the run's route circuits and one-time health events (see health_report).
     health: TransportHealth = field(default_factory=TransportHealth, repr=False)
     # The server errors this run's own sends drew, scanned for the follow-up
-    # (harness.server_errors; investigate_engagement turns it into findings/leads).
+    # (harness.target_errors; investigate_engagement turns it into findings/leads).
     server_errors: ServerErrorLedger = field(default_factory=ServerErrorLedger, repr=False)
     # Passive facts learned from this run's own answers (harness.run_observations):
     # the external targets an endpoint redirected to, and public keys a body served.
