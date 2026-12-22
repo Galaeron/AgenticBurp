@@ -38,8 +38,8 @@ from harness.principals import (AuthzDecision, OwnershipLedger, Principal, decla
 from harness.run_context import RunContext
 from harness.test_confirmation_soundness_rve import _CallerBase
 from harness.test_workflow_engine import _Context, _out
-from harness.workflow_engine import (StepResult, StepStatus, Workflow, WorkflowResult,
-                                     WorkflowStep, execute_workflow)
+from harness.workflow_engine import Workflow, WorkflowResult, WorkflowStep, execute_workflow
+from harness.workflow_steps import StepResult, StepStatus
 from harness.config_model import refresh_settings
 
 _CONFIG = Path(__file__).resolve().parent / "config.yaml"

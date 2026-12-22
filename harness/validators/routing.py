@@ -60,16 +60,45 @@ def label_leg(label: str) -> str:
     return NO_LEG
 
 
+# A broken-authentication label is the auth-sequence leg's unless it also names an
+# authorization marker (the shape rules below).
+_AUTHN_ONLY_MARKERS = ("broken authentication", "broken_authentication")
+
+
+def authentication_only_class(vc: str) -> bool:
+    """A broken-AUTHENTICATION claim with no authorization marker: the auth-sequence
+    leg's, not the cross-identity replay's (the access-control gate lists the
+    phrase only to cap denied claims)."""
+    from harness import access_control_gate
+    low = (vc or "").lower()
+    if not any(m in low for m in _AUTHN_ONLY_MARKERS):
+        return False
+    return not any(m in low for m in access_control_gate._ACCESS_CONTROL_MARKERS
+                   if m not in _AUTHN_ONLY_MARKERS)
+
+
+def missing_auth_class(vc: str, method: str) -> bool:
+    """Classes the credential-stripped replay (missing_auth_probe) tests: the explicit
+    missing-auth labels, and an unauthenticated / exposed-admin read claim that is
+    not itself an access-control (second identity) claim."""
+    from harness import access_control_gate
+    low = (vc or "").strip().lower()
+    if low in ("auth_bypass", "missing_authentication", "missing authentication"):
+        return True
+    if (method or "GET").upper() != "GET" or access_control_gate._is_access_control_class(vc):
+        return False
+    return "unauthenticated" in low or (("expos" in low or "disclos" in low) and "admin" in low)
+
+
 def engagement_leg(label: str, method: str, exchange, *, write_integrity_enabled: bool) -> str:
     """The leg _confirm dispatches `label` on `exchange` to."""
     from harness import access_control_gate
-    from harness.orchestrator_chain_support import _authentication_only_class, _missing_auth_class
     from .write_integrity_validator import chain_routes
     vc = label or ""
-    if _missing_auth_class(vc, method):
+    if missing_auth_class(vc, method):
         return MISSING_AUTH
     if chain_routes(vc, exchange) and write_integrity_enabled:
         return WRITE_INTEGRITY
-    if access_control_gate._is_access_control_class(vc) and not _authentication_only_class(vc):
+    if access_control_gate._is_access_control_class(vc) and not authentication_only_class(vc):
         return ACCESS_CONTROL
     return label_leg(vc)

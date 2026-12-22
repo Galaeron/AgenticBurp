@@ -1,10 +1,9 @@
 """Tests for the verbose-error / stack-trace / debug-info detector."""
 import unittest
 
+from harness.error_disclosure import scan_exchange
 from harness.models import HttpExchange
-from harness.validators.verbose_error_validator import (
-    scan_exchange, findings_from_exchange, extract_disclosed_paths,
-)
+from harness.validators.verbose_error_validator import findings_from_exchange, extract_disclosed_paths
 
 
 def _ex(body="", status=200, headers=None):

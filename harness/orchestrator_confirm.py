@@ -277,7 +277,7 @@ class ConfirmMixin:
         """The run-derived confirmation-trust-tier override.
 
         Off unless `leg_self_test.enabled` is set in config -- the static
-        LIVE_VERIFIED_MARKERS table (confirmation_gate.py) stays the offline
+        LIVE_VERIFIED_MARKERS table (finding_triage.py) stays the offline
         default for every run that doesn't opt in, so this changes nothing
         for the harness's existing default configuration or test suite.
 
@@ -286,9 +286,9 @@ class ConfirmMixin:
         paired negative control -- see that module) AT MOST ONCE per
         Orchestrator instance, cached on `self`, and returns the resulting
         frozenset. That frozenset is meant to be passed straight through as
-        `live_verified_markers` to confirmation_gate.leg_tier() /
-        apply_confirmation_suppression(): a class not in it is never treated
-        as "live" this run, only "provisional" (capped at medium) --
+        `live_verified_markers` to finding_triage.leg_tier() /
+        confirmation_gate.apply_confirmation_suppression(): a class not in
+        it is never treated as "live" this run, only "provisional" (capped at medium) --
         DEMOTION only, never promotion beyond what confirmation_gate already
         allows for an explicit override.
 

@@ -9,7 +9,7 @@ stayed invisible to discovery. "It can't process what it doesn't see."
 This module is the engine-free half of the fix. `crawl_views` walks an app breadth-
 first through a small adapter (open a view, list the link targets the RENDERED DOM
 exposes, drain the XHR/fetch requests the view fired), so it is testable with a fake
-SPA. `harness.browser_driver.PlaywrightDriver.crawl_spa` supplies the real adapter;
+SPA. `crawl_spa` walks the real one, `harness.browser_driver.PlaywrightDriver.spa_views`;
 browser/context creation stays in browser_driver.py (one place creates browser contexts).
 
 What counts as a view: `<a href>`, Angular `routerLink` (and its dev-mode
@@ -32,15 +32,11 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
-from harness.browser_driver import is_cancelled
+from harness.browser_driver import (UPLOAD_CAPABILITY, ScopePolicy, ViewRefused, is_cancelled,
+                                    playwright_available, view_key)
 
-__all__ = ["LINK_TARGETS_JS", "SpaCrawlResult", "ViewAdapter", "ViewRefused", "crawl_views",
-           "describe_error", "resolve_view", "view_key"]
-
-
-class ViewRefused(Exception):
-    """A view the run refused to enter (e.g. its navigation redirected out of
-    scope): recorded as refused, not as a crawl error."""
+__all__ = ["SpaCrawlResult", "ViewAdapter", "crawl_spa", "crawl_views", "describe_error",
+           "resolve_view"]
 
 
 # A URL's query/fragment inside an error message (it may carry a token): dropped.
@@ -58,17 +54,6 @@ def describe_error(exc: BaseException) -> str:
         return f"{name}: {text}"
     cause = exc.__cause__ or exc.__context__
     return f"{name} ({describe_error(cause)})" if cause is not None else name
-
-# Read by page.evaluate(): every link target the rendered DOM exposes, raw.
-LINK_TARGETS_JS = """() => {
-  const out = new Set();
-  const add = v => { if (typeof v === 'string' && v.trim()) out.add(v.trim()); };
-  document.querySelectorAll('a[href]').forEach(a => add(a.getAttribute('href')));
-  document.querySelectorAll('[routerlink],[ng-reflect-router-link],[data-href],[data-route],[to]')
-    .forEach(e => ['routerlink', 'ng-reflect-router-link', 'data-href', 'data-route', 'to']
-      .forEach(n => add(e.getAttribute(n))));
-  return Array.from(out).slice(0, 500);
-}"""
 
 _SKIP_SCHEMES = ("javascript:", "mailto:", "tel:", "data:", "blob:", "about:", "file:")
 _DESTRUCTIVE = re.compile(
@@ -114,13 +99,6 @@ def resolve_view(current: str, raw: str) -> str | None:
         return None
     frag = parts.fragment if (parts.fragment.startswith("/") or parts.fragment.startswith("!/")) else ""
     return urlunsplit((parts.scheme, parts.netloc, parts.path or "/", parts.query, frag))
-
-
-def view_key(url: str) -> str:
-    """Dedup key: path + route fragment, query values ignored (one view per shape)."""
-    parts = urlsplit(url)
-    frag_path = parts.fragment.split("?", 1)[0]
-    return f"{parts.path or '/'}#{frag_path}" if frag_path else (parts.path or "/")
 
 
 class ViewAdapter(Protocol):
@@ -239,9 +217,6 @@ async def _open_probe(adapter, target: str) -> None:
     """A route probe's load: a new document when the adapter can (`open_fresh`)."""
     open_fresh = getattr(adapter, "open_fresh", None)
     await (open_fresh(target) if callable(open_fresh) else adapter.open(target))
-
-
-UPLOAD_CAPABILITY = "file_upload_capture"
 
 
 def upload_case_ref(scope_key: str, input_key: str) -> str:
@@ -569,3 +544,51 @@ async def crawl_views(adapter: ViewAdapter, start_url: str, *, in_scope, max_vie
     else:
         result.stopped_by = result.stopped_by or "exhausted"
     return result
+
+
+async def crawl_spa(driver, url: str, *, wait_ms: int = 1500,
+                    headers: dict | None = None,
+                    scope: ScopePolicy | None = None,
+                    cancel=None, gate=None, budget=None,
+                    max_views: int = 30, max_depth: int = 4,
+                    max_captured: int = 200, extra_views=(),
+                    declared_views: int = 0, route_probes: int = 0,
+                    file_uploads: bool = False, max_uploads: int = 4,
+                    deadline: float | None = None, run_context=None) -> SpaCrawlResult:
+    """`capture_requests` across the app's client-side views: load `url`, then
+    follow the in-app links and router targets the rendered DOM exposes
+    (`crawl_views` decides which), recording the XHR/fetch requests each view
+    fires, through `driver.spa_views` (browser_driver.PlaywrightDriver: one browser
+    context and the run's identity router). `declared_views` > 0 keeps the run
+    origin's script bodies so the crawl also visits, up to that many, the
+    parameter-less routes their router config declares (by GET navigation,
+    through the same router). `route_probes` > 0 also keeps them, to load up to
+    that many views once more with a marker in each parameter name the scripts
+    read (the rendered text and form values are read back). `file_uploads` also
+    tries, up to `max_uploads`, each view's file inputs (a benign file attached,
+    the upload request held and captured, never sent). Errors are recorded in
+    the result's `errors`."""
+    effective_scope = scope if scope is not None else ScopePolicy(
+        allowed_hosts=frozenset({ScopePolicy.host_of(url)}))
+    result = SpaCrawlResult(start_url=url)
+    if is_cancelled(cancel):
+        result.stopped_by = "cancelled"
+        return result
+    if not playwright_available():
+        result.errors.append("playwright import failed: playwright is not installed")
+        return result
+    try:
+        async with driver.spa_views(
+                url, scope=effective_scope, wait_ms=wait_ms, headers=headers, cancel=cancel,
+                gate=gate, budget=budget, keep_scripts=declared_views > 0 or route_probes > 0,
+                file_uploads=file_uploads, run_context=run_context) as adapter:
+            return await crawl_views(
+                adapter, url, in_scope=effective_scope.in_scope,
+                max_views=max_views, max_depth=max_depth, max_captured=max_captured,
+                extra_views=extra_views, declared_views=max(0, int(declared_views)),
+                route_probes=max(0, int(route_probes)),
+                uploads=max(0, int(max_uploads)) if file_uploads else 0,
+                cancel=cancel, budget=budget, deadline=deadline)
+    except Exception as e:  # boundary: error recorded in the result's errors
+        result.errors.append(describe_error(e))
+        return result

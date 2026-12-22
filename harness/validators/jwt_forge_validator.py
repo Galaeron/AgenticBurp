@@ -339,14 +339,14 @@ class JwtForgeValidator(Validator):
 
     def claims_class(self, finding: Finding, exchange: HttpExchange | None = None) -> bool:
         """The class half of applies(), without the JWT-present shape. A
-        finding whose issue class is another canonical class is never a JWT
-        forgery's to confirm -- a reset token or a CSRF token is not a JWT, even
+        finding whose class (categories.finding_class, the reading issues group
+        on) is another canonical class is never a JWT forgery's to confirm -- a
+        reset token or a CSRF token is not a JWT, even
         though finding_classes' "weak_token" canonicalises to reset_token and so
         still routes such a finding here (applies() is unchanged; the leg runs)."""
-        from harness.categories import CANONICAL_CATEGORIES
-        from harness.issues import issue_class
+        from harness.categories import CANONICAL_CATEGORIES, finding_class
         low = (finding.vulnerability_class or "").lower()
-        cls = issue_class(low)
+        cls = finding_class(low)
         if cls in CANONICAL_CATEGORIES and cls not in _JWT_CLAIM_CLASSES:
             return False
         return (Validator.applies(self, finding, exchange)

@@ -27,6 +27,7 @@ harness.coverage_model*
 harness.coverage_summary
 harness.effort
 harness.engagement_terms
+harness.error_disclosure
 harness.events*
 harness.evidence
 harness.evidence_audit
@@ -70,6 +71,7 @@ harness.trust_fields
 harness.unsafe_mode
 harness.upload_files
 harness.volatile_params
+harness.workflow_steps
 harness.wstg_ids
 
 [model_io]
@@ -105,6 +107,7 @@ harness.store*
 harness.browser_driver*
 harness.ffuf_runner
 harness.resource_governor
+harness.run_changes
 harness.run_context*
 harness.run_queue
 harness.run_tokens
@@ -112,6 +115,7 @@ harness.runtime_provenance
 harness.safety_gate
 harness.safety_proxy_addon
 harness.session_freshness
+harness.target_errors
 harness.target_request_policy
 harness.tls_policy
 harness.tool_proxy

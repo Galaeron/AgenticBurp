@@ -16,7 +16,7 @@ from unittest.mock import AsyncMock, patch
 
 from harness import principals
 from harness.models import Finding, HttpExchange
-from harness.run_handoff import RESTORED, RESTORE_FAILED, RESTORE_SEND
+from harness.run_changes import RESTORED, RESTORE_FAILED, RESTORE_SEND
 from harness.test_b1_write_authz import _Fixture, _Handler
 from harness.validators.cross_identity_validator import _choose_write_field, _protected_field
 from harness.read_bodies import _unwrap_envelope
@@ -257,7 +257,7 @@ class OwnerEnvelopeTests(_Base):
 
 
 class RestoreRecordingTests(_Base):
-    """Task 4: each write-leg restore is recorded via run_handoff.mark_restore."""
+    """Task 4: each write-leg restore is recorded via run_changes.mark_restore."""
 
     def leg_entries(self, run):
         return [e for e in run.change_log.entries() if e["capability"] == "cross_identity"]
@@ -273,7 +273,7 @@ class RestoreRecordingTests(_Base):
     async def test_failed_restore_is_recorded_restore_failed(self):
         # Control: the owner's restore is refused by the server.
         self.server.mode = "restore_failed"
-        with self.assertLogs("harness.run_handoff", level="ERROR"):
+        with self.assertLogs("harness.run_changes", level="ERROR"):
             result, run = await self.dispatch_body({"description": "captured"})
         self.assertEqual(result.status, "error")
         failed = run.change_log.failed_restores()

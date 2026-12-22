@@ -25,7 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-from harness import run_handoff
+from harness import run_changes, run_handoff
 from harness.run_context import RunContext
 
 _HARNESS = Path(__file__).resolve().parent
@@ -262,9 +262,9 @@ class ChangeLogTest(unittest.TestCase):
         post, delete = entries
         self.assertEqual(post["object_ref"], "created:101")
         self.assertEqual(post["capability"], "workflow_leg")
-        self.assertEqual(post["restore_status"], run_handoff.RESTORED)
+        self.assertEqual(post["restore_status"], run_changes.RESTORED)
         self.assertEqual(delete["object_ref"], "101")
-        self.assertEqual(delete["restore_status"], run_handoff.RESTORE_SEND)
+        self.assertEqual(delete["restore_status"], run_changes.RESTORE_SEND)
         self.assertEqual(handoff.snapshot()["changes"]["restore_failed"], 0)
 
     def test_negative_control_ordinary_delete_step_is_not_a_restore_send(self):
@@ -274,7 +274,7 @@ class ChangeLogTest(unittest.TestCase):
             rc, _handoff, _ = _run_workflow(base, self.out, _workflow(base, delete_as_cleanup=False))
         delete = [e for e in self._persisted(rc) if e["method"] == "DELETE"]
         self.assertEqual(len(delete), 1)
-        self.assertEqual(delete[0]["restore_status"], run_handoff.RESTORE_NONE)
+        self.assertEqual(delete[0]["restore_status"], run_changes.RESTORE_NONE)
         self.assertEqual(delete[0]["restore_detail"], "")
 
     def test_negative_control_get_only_run_records_no_change(self):
@@ -295,13 +295,13 @@ class ChangeLogTest(unittest.TestCase):
 
     def test_failed_restore_is_an_error_entry_shown_loudly(self):
         with _item_app(fail_delete=True) as (base, app):
-            with self.assertLogs("harness.run_handoff", level="ERROR") as logs:
+            with self.assertLogs("harness.run_changes", level="ERROR") as logs:
                 rc, handoff, _ = _run_workflow(base, self.out, _workflow(base))
             self.assertEqual(len(app.store), 1, "the fixture really kept the write")
         self.assertTrue(any("RESTORE FAILED" in line for line in logs.output))
         post = self._persisted(rc)[0]
         self.assertEqual((post["method"], post["restore_status"], post["level"]),
-                         ("POST", run_handoff.RESTORE_FAILED, "error"))
+                         ("POST", run_changes.RESTORE_FAILED, "error"))
         self.assertIn("HTTP 500", post["restore_detail"])
         snap = json.loads(handoff.path.read_text(encoding="utf-8"))
         self.assertEqual(snap["changes"]["restore_failed"], 1)

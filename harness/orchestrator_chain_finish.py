@@ -31,7 +31,7 @@ def _sweep_kwargs(args, disc, legs, budgets) -> dict:
 
 
 class _ServerErrorPass:
-    """engagement.server_errors (harness/server_errors.py): the 5xx answers this run's
+    """engagement.server_errors (harness/target_errors.py): the 5xx answers this run's
     own sends drew. A stack trace is a confirmed disclosure; a database error is an
     injection lead, and up to max_lead_confirmations leads go to the leg for their
     class with the route's captured template. Runs before and again after the retry

@@ -44,7 +44,8 @@ import yaml
 
 from harness import cache, engagement_builder, store, upload_files
 from harness.role_crawl import RoleSession
-from harness.spa_navigation import UPLOAD_CAPABILITY, crawl_views, view_key
+from harness.browser_driver import UPLOAD_CAPABILITY, view_key
+from harness.spa_navigation import crawl_views
 from harness.testing_fixtures.fake_run import enclosed_case
 
 # An active leg sends only through a run; each test runs in one.
