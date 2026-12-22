@@ -81,7 +81,7 @@ class FinalPassDriveCallerTests(_EngagementCallerBase, unittest.TestCase):
                    patch("harness.worklist_investigator.investigate_worklist", worklist),
                    patch("harness.run_queue.drain_job", final),
                    chain_patch("time", fake_time),
-                   patch("harness.coverage_tracker.time", fake_time),
+                   patch("harness.coverage_tracker_drive.time", fake_time),
                    patch("harness.validators.cross_identity_validator.CrossIdentityValidator.validate",
                          new=recorder("cross_identity")),
                    patch("harness.validators.command_injection_validator.CommandInjectionValidator.validate",

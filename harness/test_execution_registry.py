@@ -856,7 +856,7 @@ class DriveOrderTests(_RunCase, unittest.TestCase):
         self.assertGreater(first_anonymous, 0)
 
     def test_negative_control_the_previous_order_drains_the_first_identity(self):
-        with patch("harness.coverage_tracker._fair_cells", _previous_fair_cells):
+        with patch("harness.coverage_tracker_tables._fair_cells", _previous_fair_cells):
             calls = self.drive(budget=8)
         identities = {identity for identity, _, _ in calls}
         self.assertEqual(identities, {"alice", "anonymous"}, calls)   # bob never reached
