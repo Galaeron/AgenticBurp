@@ -29,6 +29,9 @@ public class AnalysisModels {
         public HttpExchange exchange;
         public List<String> force_agents;
         public boolean attempt_rediscovery;
+        // Null (absent on the wire) unless the operator turned unsafe mode on;
+        // HarnessClient.analyze sets it from the operator's choice.
+        public Boolean unsafe_mode;
     }
 
     public static class Finding {

@@ -1,6 +1,7 @@
 package com.harness.llm.ui;
 
 import com.harness.llm.HarnessClient;
+import com.harness.llm.UnsafeModeStatus;
 import com.harness.llm.model.AnalysisModels.AgentReport;
 import com.harness.llm.model.AnalysisModels.AnalysisResponse;
 import com.harness.llm.model.AnalysisModels.Finding;
@@ -34,6 +35,8 @@ public class HarnessPanel extends JPanel {
     private final JCheckBox rediscoveryCheckbox = new JCheckBox("Attempt rediscovery of known vulnerabilities");
     private Consumer<TestPlan> planExecutor = plan -> {};
     private Supplier<String> lastConnectionError = () -> null;
+    private final UnsafeModeControl unsafeModeControl = new UnsafeModeControl();
+    private Supplier<UnsafeModeStatus> unsafeModeStatus = () -> UnsafeModeStatus.UNKNOWN;
 
     private final AnalysisTracker analysisTracker;
     private JButton executePlan;
@@ -89,6 +92,7 @@ public class HarnessPanel extends JPanel {
             statusLabel.setText(!ok ? "Connection failed" : notReady ? "Authenticated (not ready)" : "Authenticated");
             statusLabel.setForeground(!ok ? Color.RED : notReady ? new Color(204, 102, 0) : new Color(0, 128, 0));
             statusLabel.setToolTipText(reason);
+            unsafeModeControl.update(ok ? unsafeModeStatus.get() : UnsafeModeStatus.UNKNOWN);
         });
         topBar.add(testBtn);
         topBar.add(statusLabel);
@@ -100,6 +104,7 @@ public class HarnessPanel extends JPanel {
                 + "it against this specific exchange. Off by default -- a confirmed match doesn't need "
                 + "re-deriving.");
         topBar.add(rediscoveryCheckbox);
+        topBar.add(unsafeModeControl);
 
         // BorderLayout only takes one component per region, so the connection
         // bar and the progress panel share NORTH inside their own container.
@@ -181,6 +186,13 @@ public class HarnessPanel extends JPanel {
         validationResultArea.append("[" + java.time.LocalTime.now().withNano(0) + "] ["
                 + capability + "] " + status + ": " + detail + "\n");
         validationResultArea.setCaretPosition(validationResultArea.getDocument().getLength());
+    }
+
+    /** Wires the "Unsafe mode" checkbox: `status` is read after each Test Connection,
+     * `setter` receives the operator's choice (HarnessClient.setUnsafeMode). */
+    public void setUnsafeModeHooks(Supplier<UnsafeModeStatus> status, Consumer<Boolean> setter) {
+        this.unsafeModeStatus = status == null ? () -> UnsafeModeStatus.UNKNOWN : status;
+        unsafeModeControl.setSetter(setter);
     }
 
     public void setPlanExecutor(Consumer<TestPlan> executor) {
