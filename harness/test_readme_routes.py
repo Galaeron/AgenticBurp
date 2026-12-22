@@ -23,17 +23,38 @@ def _normal(path: str) -> str:
     return re.sub(r"\{[^}]+\}", "{}", path)
 
 
+def _module_strings(tree: ast.Module) -> dict[str, str]:
+    """Module-level `NAME = "literal"` assignments, e.g. a router's `PREFIX`."""
+    return {t.id: node.value.value for node in tree.body if isinstance(node, ast.Assign)
+            and isinstance(node.value, ast.Constant) and isinstance(node.value.value, str)
+            for t in node.targets if isinstance(t, ast.Name)}
+
+
+def _path_of(expr: ast.expr, names: dict[str, str]) -> str | None:
+    """A route path literal, a module string constant, or `+` of those (`PREFIX + "/{run_id}"`)."""
+    if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+        return expr.value
+    if isinstance(expr, ast.Name):
+        return names.get(expr.id)
+    if isinstance(expr, ast.BinOp) and isinstance(expr.op, ast.Add):
+        left, right = _path_of(expr.left, names), _path_of(expr.right, names)
+        return None if left is None or right is None else left + right
+    return None
+
+
 def server_routes() -> set[tuple[str, str]]:
     found = set()
     for tree in (SERVER, *ROUTERS):
+        names = _module_strings(tree)
         for node in ast.walk(tree):
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 for dec in node.decorator_list:
                     if (isinstance(dec, ast.Call) and isinstance(dec.func, ast.Attribute)
                             and isinstance(dec.func.value, ast.Name)
-                            and dec.func.value.id in ("app", "router")
-                            and dec.args and isinstance(dec.args[0], ast.Constant)):
-                        found.add((dec.func.attr.upper(), _normal(dec.args[0].value)))
+                            and dec.func.value.id in ("app", "router") and dec.args):
+                        path = _path_of(dec.args[0], names)
+                        if path is not None:
+                            found.add((dec.func.attr.upper(), _normal(path)))
     return found
 
 
