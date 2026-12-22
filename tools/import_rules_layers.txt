@@ -162,6 +162,8 @@ harness.business_context_agent
 harness.collaborator
 harness.confidential_info_detector
 harness.coordinator
+# Shape predicates over an exchange; each reads its validator's own detector at call time.
+harness.exchange_shapes
 harness.fast_path
 harness.feature_projection
 harness.github_advisories

@@ -15,6 +15,9 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 from harness import evidence
+from harness.exchange_shapes import (
+    _accepts_xml, _has_file_shape, _has_injectable_param, _has_redirect_param, _has_url_param,
+)
 from harness.models import ComponentCandidate, Finding, HttpExchange
 
 if TYPE_CHECKING:
@@ -167,9 +170,6 @@ def _verify_component_observation(component: ComponentCandidate, exchange: HttpE
 # routing is unit-testable without a live model (the historical "green tests, dead
 # pipeline" failure mode lived exactly in code like this that no test exercised).
 _JWT_HDR_RE = re.compile(r"\beyJ[A-Za-z0-9_\-]+\.eyJ[A-Za-z0-9_\-]+\.[A-Za-z0-9_\-]*")
-
-
-_URL_PARAM_RE = re.compile(r"https?://|%2f%2f", re.IGNORECASE)
 
 
 def _carries_jwt(headers: dict | None) -> bool:
@@ -418,18 +418,6 @@ def coverage_confirmation_finding(res, check, url: str, identity: str) -> dict |
     return finding
 
 
-def _accepts_xml(exchange: HttpExchange) -> bool:
-    ctype = " ".join(v for k, v in (exchange.request_headers or {}).items()
-                     if k.lower() == "content-type").lower()
-    body = (exchange.request_body or "").lstrip()[:64].lower()
-    return "xml" in ctype or body.startswith("<?xml") or body.startswith("<!doctype")
-
-
-def _has_url_param(exchange: HttpExchange) -> bool:
-    blob = (urlsplit(exchange.url).query or "") + " " + (exchange.request_body or "")
-    return bool(_URL_PARAM_RE.search(blob))
-
-
 def _has_object_id_param(exchange: HttpExchange) -> bool:
     """A GET that references an object through an id-like QUERY parameter
     (?id=, ?user=, ?account=...). Path-segment ids are already `object_scoped`;
@@ -437,26 +425,6 @@ def _has_object_id_param(exchange: HttpExchange) -> bool:
     from harness.validators.idor_read_validator import _locate_id
     loc = _locate_id(exchange)
     return loc is not None and loc[0] == "query"
-
-
-def _has_injectable_param(exchange: HttpExchange) -> bool:
-    """Any query/body parameter to inject a shell/template payload into."""
-    from harness.validators.injection_targets import param_targets
-    return bool(param_targets(exchange))
-
-
-def _has_file_shape(exchange: HttpExchange) -> bool:
-    """A file/path-shaped parameter, or a file-ish path segment (e.g. /uploads/<id>).
-    Reuses the path-traversal validator's own detectors so the routing decision and
-    the leg's own targeting never drift."""
-    from harness.validators.path_traversal_validator import _file_shaped, _fileish_segment
-    return bool(_file_shaped(exchange)) or _fileish_segment(exchange.url)
-
-
-def _has_redirect_param(exchange: HttpExchange) -> bool:
-    """A redirect-shaped parameter to point off-origin."""
-    from harness.validators.open_redirect_validator import _redirect_params
-    return bool(_redirect_params(exchange))
 
 
 def _has_pickle_shape(exchange: HttpExchange) -> bool:

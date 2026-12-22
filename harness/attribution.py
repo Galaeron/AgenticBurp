@@ -23,6 +23,9 @@ from __future__ import annotations
 import re
 
 from harness import categories
+from harness.exchange_shapes import (
+    _accepts_xml, _has_file_shape, _has_injectable_param, _has_redirect_param, _has_url_param,
+)
 
 # "|| cross-identity CONFIRMED: ..." is how a leg stamps its own confirmation into
 # a finding's evidence (orchestrator._apply). Recover the leg name from that.
@@ -155,11 +158,8 @@ def shape_consistent(finding_class, exchange) -> bool:
     no strong shape requirement return True -- this flags contradictions, it does
     not require every class to justify its shape."""
     canon = _canon(finding_class)
-    # Reuse the orchestrator's own shape predicates so routing and this sanity
-    # check never drift. Lazy import: orchestrator is already loaded at call time
-    # and importing it at module top would be circular.
-    from harness.orchestrator import (_accepts_xml, _has_url_param, _has_injectable_param,
-                              _has_file_shape, _has_redirect_param)
+    # The confirmation routing's own shape predicates, so routing and this sanity
+    # check never drift.
     if canon in ("sqli", "command_injection", "ssti", "nosql", "xss"):
         return _has_injectable_param(exchange)
     if canon == "xxe":
