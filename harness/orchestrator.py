@@ -154,6 +154,18 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
                 back to resolve_operating_profile's documented no-provenance
                 heuristic -- see its docstring for the residual limitation.
         """
+        config = self._init_settings(config, explicit_keys)
+        self._init_model_client()
+        self._init_lookup_clients()
+        self._init_process_controls()
+        self._init_analysis(config)
+        self._init_engagement_policy()
+        self._init_engagement_toggles()
+        log.info(f"Orchestrator initialized with {len(self.agent_manager.get_enabled_agents())} agents")
+
+    def _init_settings(self, config: "config_model.LoadedConfig | dict",
+                       explicit_keys: set[str] | None) -> dict:
+        """Resolve the operating profile and parse the settings; returns the resolved config dict."""
         # Resolve the named operating profile (settings.operating_profile,
         # default "none") FIRST, before anything below reads `config`. This isn't
         # just about the attributes this method sets on self below -- AgentManager,
@@ -188,7 +200,10 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         if not self.external_lookups_enabled:
             log.info("privacy.external_lookups is false: no calls to api.github.com, "
                      "registry.npmjs.org, pypi.org, malware-list.aikido.dev or www.cisa.gov")
+        return config
 
+    def _init_model_client(self) -> None:
+        """The model client, the coordinator knobs and the concurrency caps."""
         # Initialize Ollama client
         ollama_cfg = self.settings.ollama
         self.ollama = OllamaClient(
@@ -224,6 +239,8 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         # byte-for-byte unchanged (see orchestrator_confirm._maybe_replay).
         self.confirm_replay = self.settings.validators.confirm_replay
 
+    def _init_lookup_clients(self) -> None:
+        """The advisory, package-registry and KEV clients, gated by privacy.external_lookups."""
         # Initialize GitHub Advisories client
         gha_cfg = self.settings.github_advisories
         self.gha_enabled = gha_cfg.enabled
@@ -289,6 +306,8 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
             # stays on (no egress).
             self.kev_enabled = False
 
+    def _init_process_controls(self) -> None:
+        """The process-wide throttle, engagement terms and tool sandbox."""
         # Configure the global outbound-request throttle (global_throttle.py)
         # from config. Default 0 = unlimited, so this is a no-op unless the
         # tester set a ceiling (via config or the Burp setting). Governs the
@@ -306,6 +325,8 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         tool_runner_sandbox.configure(enabled=self.settings.security.tool_egress_proxy,
                                       log_dir=run_handoff.output_dir_for(self.settings))
 
+    def _init_analysis(self, config: dict) -> None:
+        """Validators, effort budget, agents, coordinator, pipeline and fast path."""
         # Initialize validator registry
         self.validator_registry = ValidatorRegistry(config)
 
@@ -355,6 +376,8 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
             set(self.agent_manager.get_enabled_agents())
         )
 
+    def _init_engagement_policy(self) -> None:
+        """The engagement policy and its re-spin, iterative-agent and escalation aliases."""
         # One policy object for every active/engagement toggle below
         # (adaptive_respin.*, iterative_agent.*, engagement.*) -- see
         # engagement_policy.py for the field-by-field default/coercion this
@@ -411,6 +434,8 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         # on top of the per-identity dedup + credential verification below.
         self.engagement_max_escalations = self.engagement_policy.engagement_max_escalations
         self._escalation_counts: dict[str, int] = {}
+    def _init_engagement_toggles(self) -> None:
+        """The feature-crawl, coverage-drive, capture-review and business-context toggles."""
         # Stateful agent-role feature crawling (feature_workflow.py). When on,
         # investigate_engagement drives each distinct role through the app's real
         # workflows (GET a page -> submit its forms -> follow) and folds the
@@ -463,7 +488,6 @@ class Orchestrator(DetectMixin, ConfirmMixin, ChainMixin, ReportMixin):
         from harness import business_context_agent
         self.business_context_enabled = business_context_agent.enabled(self.settings)
 
-        log.info(f"Orchestrator initialized with {len(self.agent_manager.get_enabled_agents())} agents")
 
     def _configure_ownership(self, url: str, *, engagement_owners=None, run_context=None, install=True):
         from urllib.parse import urlsplit
