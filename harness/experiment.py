@@ -36,7 +36,6 @@ import hashlib
 import json
 import re
 import secrets
-import time
 from dataclasses import asdict, dataclass, field, replace
 
 from harness import task_graph
@@ -610,72 +609,9 @@ def judge(result: WorkflowResult, owner_marker: str | None = None, *,
       confirmed     attack 2xx carrying the owner's marker (the caller still has to
                     establish the ownership fact before it is a proof).
     """
-    steps = {s.step_id: s for s in result.steps}
-    statuses = {n: getattr(steps.get(n), "status_code", None) for n in (BASELINE, ATTACK, CONTROL)}
-    artifacts = {n: (steps[n].artifact_id or "") if n in steps and steps[n].status == StepStatus.PASSED
-                 else "" for n in (BASELINE, ATTACK, CONTROL)}
-
-    def inconclusive(reason: str, needs_tag: bool = False) -> Judgement:
-        return Judgement(INCONCLUSIVE, reason, statuses, artifacts, needs_tag)
-
-    def passed(name: str) -> bool:
-        step = steps.get(name)
-        return step is not None and step.status == StepStatus.PASSED
-
-    if not passed(BASELINE):
-        stopped = next((s for s in result.steps if s.status in (
-            StepStatus.BLOCKED, StepStatus.FAILED, StepStatus.CANCELLED)), None)
-        why = f"{stopped.step_id}: {stopped.reason}" if stopped else "no step ran"
-        return inconclusive(f"baseline did not complete ({why})")
-    if not _is_2xx(statuses[BASELINE]):
-        return inconclusive(f"baseline read as the owner returned HTTP {statuses[BASELINE]}, not 2xx")
-    seen = steps[BASELINE].extracted.get(_OWNER_MARKER, "")
-    expected = seen if owner_marker is None else owner_marker
-    if not expected:
-        return inconclusive("the owner's marker is unknown: the baseline response does not carry it")
-    if seen != expected:
-        return inconclusive("baseline response lacks the owner's object id/marker")
-    owner_object = (_parse_object(steps[BASELINE].extracted.get(_OWNER_OBJECT, ""))
-                    if match_object else None)
-    if match_object and owner_object is None:
-        return inconclusive("baseline response carries no object at the marker's parent")
-    if not passed(CONTROL) or not _is_2xx(statuses[CONTROL]):
-        return inconclusive(
-            f"control read of the other principal's own object returned HTTP {statuses[CONTROL]}, "
-            f"not 2xx: its session or the endpoint is not shown to work")
-    if steps[CONTROL].extracted.get(_CONTROL_MARKER, "") == expected:
-        return inconclusive("the marker does not distinguish the owner's object from the other "
-                            "principal's own object", needs_tag=True)
-    if not passed(ATTACK):
-        return inconclusive("the attack read did not complete")
-    if len({v for v in artifacts.values() if v}) < 3:
-        return inconclusive("baseline, attack and control exchanges are not three distinct artifacts")
-    attack = statuses[ATTACK]
-    if attack in _DENIED:
-        return Judgement(NEGATIVE, f"attack read denied with HTTP {attack}; baseline and control "
-                                   f"were 2xx", statuses, artifacts)
-    if _is_2xx(attack):
-        if steps[ATTACK].extracted.get(_ATTACK_MARKER, "") == expected:
-            if match_object:
-                distinctive = _distinctive(
-                    owner_object,
-                    _parse_object(steps[CONTROL].extracted.get(_CONTROL_OBJECT, "")),
-                    marker_key, owner_tag)
-                if not distinctive:
-                    return inconclusive(
-                        "the owner's object has no distinctive content to compare (only its id, "
-                        "volatile or trivial values, or nothing that differs from the other "
-                        "principal's own object)", needs_tag=True)
-                if not _object_matches(
-                        owner_object, _parse_object(steps[ATTACK].extracted.get(_ATTACK_OBJECT, "")),
-                        _required_leaves(owner_object, distinctive, owner_tag)):
-                    return inconclusive(
-                        "the attack response carries the id but not the owner's object")
-            return Judgement(CONFIRMED, f"attack read returned HTTP {attack} carrying the owner's "
-                                        f"marker", statuses, artifacts)
-        return inconclusive(f"attack returned HTTP {attack} without the owner's marker: not a "
-                            f"demonstrated crossing")
-    return inconclusive(f"attack returned HTTP {attack}: neither a denial nor an access")
+    from harness import experiment_loop
+    return experiment_loop.judge(result, owner_marker, match_object=match_object,
+                                 marker_key=marker_key, owner_tag=owner_tag)
 
 
 # --- one run -----------------------------------------------------------------------
@@ -718,92 +654,8 @@ async def run_experiment(experiment: Experiment, run_context, *, ledger,
                          values: dict | None = None) -> ExperimentOutcome:
     """Run one ready experiment through the run's transport, judge it and persist
     its proof. Baseline, attack and control are sent under the proof's case id."""
-    from harness import store
-    if experiment.kind in BROWSER_KINDS:
-        return await _run_browser_experiment(experiment, run_context)
-    owner_pid, other_pid = experiment.principals["owner"], experiment.principals["other"]
-    case = TestCaseRef.make(
-        run_id=run_context.run_id, request_template_id=experiment.read_template,
-        check_id=CHECK_ID, principal_id=other_pid, workflow_state_id=experiment.id,
-        finding_ref=experiment.hypothesis_id)
-    workflow = experiment.to_workflow(case.case_id)
-    bound = {n: (values or {})[n] for n in experiment.consumed_values if (values or {}).get(n)}
-    if experiment.tagged:
-        # One random token per identity and run, never reused: content only that
-        # identity's own create sent.
-        bound[_TAG_OWNER], bound[_TAG_OTHER] = secrets.token_hex(8), secrets.token_hex(8)
-    result = await execute_workflow(workflow, run_context, initial_values=bound, capability=VALIDATOR)
-    owner_id = result.values.get(experiment.owner_value, "")
-    judged = judge(result, None if experiment.marker_declared else owner_id,
-                   match_object=not experiment.marker_declared,
-                   marker_key=experiment.marker_pointer.rsplit("/", 1)[-1]
-                   .replace("~1", "/").replace("~0", "~"),
-                   owner_tag=bound.get(_TAG_OWNER, ""))
-    outcome, reason, fact = judged.outcome, judged.reason, None
-    declared = str(experiment.access_expectation.get("expectation", ""))
-    inferred = bool(experiment.access_expectation.get("inferred"))
-    if declared == "allowed" and outcome in (CONFIRMED, NEGATIVE):
-        # The operator said this read is permitted. The same traffic that would
-        # confirm under owner_only is the expected behaviour here, and an allowed
-        # read establishes no ownership boundary, so no fact is recorded.
-        outcome = NEGATIVE
-        reason = (f"declared allowed ({experiment.access_expectation.get('source', '')}): "
-                  f"the cross-account read is expected; observed: {judged.reason}")
-
-    if outcome in (CONFIRMED, NEGATIVE) and declared != "allowed":
-        ref = object_reference(_bind(experiment.read_url_template, result.values),
-                               run_id=run_context.run_id)
-        session = getattr(getattr(run_context, "sessions", None), "get", lambda _r: None)(
-            experiment.required_identities["other"])
-        other = getattr(session, "principal", None) or Principal(id=other_pid)
-        prior = ledger.lookup(ref)
-        # `lookup` is None both for an object nobody declared anything about and
-        # for one whose equally specific declarations contradict each other.
-        contradictory = prior is None and ledger.has_declaration(ref)
-        # What the ledger already says about the OTHER principal and this object,
-        # from operator declarations (shared, public, any authenticated account,
-        # declared permissions) or earlier observations. A declared entitlement
-        # means the read is not a crossing, whatever the experiment saw.
-        entitled = ledger.authorization(other, ref) == AuthzDecision.AUTHORIZED
-        conflicting = prior is not None and prior.known and (
-            prior.shared_with or prior.public or prior.authenticated
-            or prior.owner_principal_id != owner_pid)
-        if outcome == CONFIRMED and contradictory:
-            outcome, reason = INCONCLUSIVE, "contradictory operator declarations"
-        elif outcome == CONFIRMED and (entitled or conflicting):
-            outcome, reason = INCONCLUSIVE, (
-                "the ownership ledger already holds a conflicting declaration for this object")
-        elif not contradictory and (prior is None or not prior.known):
-            # Establish the declared ownership (created-as the owner) BEFORE the
-            # verdict is persisted. A read that merely worked never does this.
-            fact = ledger.record(OwnershipFact(
-                object_ref=ref, owner_principal_id=owner_pid,
-                provenance=f"{'inferred' if inferred else 'declared'} {declared}; "
-                           f"created-as:{owner_pid} via {experiment.create_key}"))
-        if outcome == CONFIRMED and ledger.authorization(other, ref) != AuthzDecision.UNAUTHORIZED:
-            outcome, reason, fact = INCONCLUSIVE, (
-                "the ownership ledger does not establish the read as an unauthorized crossing"), None
-
-    cleanup = _cleanup_note(experiment, result)
-    verdict = {CONFIRMED: Verdict.CONFIRMED, NEGATIVE: Verdict.CONTROLLED_NEGATIVE}.get(
-        outcome, Verdict.INCONCLUSIVE)
-    art = judged.artifacts
-    proof = ProofRecord(
-        proof_id="", case=case, validator=VALIDATOR, verdict=verdict,
-        validator_version=VALIDATOR_VERSION,
-        baseline_artifact_id=art.get(BASELINE, ""), attack_artifact_id=art.get(ATTACK, ""),
-        control_artifact_ids=(art[CONTROL],) if art.get(CONTROL) else (),
-        expected_invariant=experiment.assertions, observed_result=reason,
-        limitation=(f"{INFERRED_LIMITATION} ({experiment.access_expectation.get('basis', '')}); "
-                    if inferred else "") + f"cleanup: {cleanup}",
-        executed=any(art.values()))
-    ok, why = store.persist_proof_record(proof)
-    if not ok:
-        outcome, reason = INCONCLUSIVE, f"proof was not persisted: {why}"
-    produced = {n: result.values[n] for n in experiment.extracted_values if n in result.values}
-    return ExperimentOutcome(outcome, reason, proof, ok, result, case, produced, cleanup, fact,
-                             needs_tag=bool(judged.needs_tag and not experiment.tagged
-                                            and outcome == INCONCLUSIVE and ok))
+    from harness import experiment_loop
+    return await experiment_loop.run_one(experiment, run_context, ledger=ledger, values=values)
 
 
 def _bind(template: str, values: dict) -> str:
@@ -1044,111 +896,11 @@ async def run_experiment_loop(state, run_context, *, ledger, expectations, sessi
 
     Returns {"completed", "failed", "blocked", "deferred", "runs", "planner"}:
     `blocked` maps each blocked task id to its exact missing inputs."""
-    asm = asm if asm is not None else getattr(state, "semantic_model", None)
-    counts = {"accepted": 0, "rejected": 0, "calls": 0, "errors": 0}
-    completed, failed, runs = [], [], 0
-    if asm is None:
-        return {"completed": [], "failed": [], "blocked": {}, "deferred": [], "runs": 0,
-                "planner": counts, "skipped": "no application semantic model"}
-    ctx = {"expectations": expectations or [], "sessions": _carry(sessions),
-           "base_url": base_url, "id_pointers": {}, "run_context": run_context}
-    asked: set = set()
-    _replan(state, asm, ctx)
-    if run_context.cancel.cancelled:
-        planner = None
-    if await _consult_planner(state, planner, asm, ctx, counts, asked, hypothesis_ids):
-        _replan(state, asm, ctx)
-
-    def past_deadline():
-        return deadline is not None and time.monotonic() >= deadline
-
-    while runs < max_runs and not run_context.cancel.cancelled and not past_deadline():
-        selected = {t.id for t in selected_experiment_tasks(state, hypothesis_ids)}
-        task = next((t for t in state.graph.ready_by_value()
-                     if t.kind == "experiment" and t.id in selected), None)
-        if task is None:
-            break
-        if task.meta.get("kind") in BROWSER_KINDS:
-            plan = translate_browser(task.meta.get("hypothesis_id"), asm, run_context)
-        else:
-            plan = translate_cross_account(task, asm, ctx["expectations"], ctx["sessions"],
-                                           state.observed_values, base_url=base_url,
-                                           id_pointers=ctx["id_pointers"])
-        if not plan.ready:
-            # What made it ready is gone (a session left, a value was withdrawn): park it.
-            task.needs = "; ".join(plan.missing)
-            task.meta.update(missing=list(plan.missing), unblock=plan.unblock)
-            state.graph.mark(task.id, task_graph.BLOCKED)
-            continue
-        missing_authority = preflight_authority(plan.experiment, run_context)
-        if missing_authority:
-            task.needs = missing_authority
-            task.meta['missing'] = [missing_authority]
-            task.meta['readiness'] = {'status':'needs_prerequisite','reason':missing_authority}
-            state.graph.mark(task.id, task_graph.BLOCKED)
-            continue
-        applicability = experiment_applicability(plan.experiment, run_context, state.observed_values)
-        run_context.experiment_runs += 1  # reserve before I/O; failures/cancellation still consume the bound
-        try:
-            done = await run_experiment(plan.experiment, run_context, ledger=ledger,
-                                        values=state.observed_values)
-        except Exception as exc:
-            task.meta['applicability'] = applicability
-            task.meta['reason'] = 'experiment attempt failed: '+type(exc).__name__
-            task.meta['readiness'] = {'status':'inconclusive','reason':task.meta['reason']}
-            state.graph.mark(task.id,task_graph.FAILED)
-            raise
-        runs += 1
-        art = {"baseline": done.proof.baseline_artifact_id, "attack": done.proof.attack_artifact_id,
-               "control": (done.proof.control_artifact_ids or ("",))[0]}
-        attempt_ids = task.meta.setdefault("attempt_ids", [])
-        if task.evidence_ref and task.evidence_ref != task.source and task.evidence_ref not in attempt_ids:
-            attempt_ids.append(task.evidence_ref)
-        if done.proof.proof_id not in attempt_ids:
-            attempt_ids.append(done.proof.proof_id)
-        task.evidence_ref = done.proof.proof_id
-        task.meta["applicability"] = applicability
-        task.meta["readiness"] = {"status": "ready", "reason": "attempt executed"}
-        task.meta.update(outcome=done.outcome, artifacts=art, reason=done.reason,
-                         workflow=_mask_workflow(done.workflow), cleanup=done.cleanup,
-                         proof_verdict=done.proof.verdict.value)
-        succeeded = done.outcome in (NEGATIVE, CONFIRMED)
-        if done.needs_tag:
-            task.needs = MISSING_TAG
-            task.meta.update(missing=[MISSING_TAG], awaiting_tag=True,
-                             unblock={"object": plan.object_name, "extractions": [],
-                                      "values": [], "hard": True})
-            state.graph.mark(task.id, task_graph.BLOCKED)
-        else:
-            state.graph.mark(task.id, task_graph.DONE if succeeded else task_graph.FAILED)
-        entry = {"task_id": task.id, "experiment_id": plan.experiment_id,
-                 "hypothesis_id": plan.hypothesis_id, "outcome": done.outcome,
-                 "reason": done.reason, "proof_id": done.proof.proof_id,
-                 "verdict": done.proof.verdict.value, "case_id": done.case.case_id,
-                 "artifacts": art, "cleanup": done.cleanup}
-        if not done.needs_tag:      # a task blocked on the tag is reported under "blocked"
-            (completed if succeeded else failed).append(entry)
-        for dependent in state.graph.tasks.values():
-            if dependent.kind == "chain-hypothesis" and dependent.meta.get("experiment") == task.id:
-                dependent.meta["experiment_outcome"] = done.outcome
-        # New observations: values for later experiments (never logged), then the
-        # re-evaluation that turns a satisfied BLOCKED experiment into a READY one.
-        for name, value in done.values.items():
-            state.observed_values[name] = value
-            _resolve_value_needs(state, name)
-        _replan(state, asm, ctx)
-        if await _consult_planner(state, planner, asm, ctx, counts, asked, hypothesis_ids):
-            _replan(state, asm, ctx)
-
-    stopped_by = ('owning run cancelled' if run_context.cancel.cancelled else
-                  'experiment max_runs exhausted' if runs >= max_runs else
-                  STAGE_DEADLINE if past_deadline() else
-                  'no ready selected experiment; prerequisites or selection remain')
-    return {"stopped_by": stopped_by, "completed": completed, "failed": failed,
-            "blocked": {t.id: list(t.meta.get("missing") or [t.needs])
-                        for t in experiment_tasks(state) if t.status == task_graph.BLOCKED},
-            "deferred": [t.id for t in experiment_tasks(state) if t.status == task_graph.READY],
-            "runs": runs, "planner": counts}
+    from harness import experiment_loop
+    return await experiment_loop.run_loop(
+        state, run_context, ledger=ledger, expectations=expectations, sessions=sessions,
+        max_runs=max_runs, planner=planner, asm=asm, base_url=base_url,
+        hypothesis_ids=hypothesis_ids, deadline=deadline)
 
 
 def project_proofs(state, run_context):
@@ -1202,112 +954,11 @@ def project_proofs(state, run_context):
 # Browser mechanisms are compilers/judges in the same controller, not validators
 # that infer execution from reflected text or guessed consumer URLs.
 def translate_browser(hypothesis_id, asm, run_context, *, check_cost=True) -> "ExperimentPlan":
-    from urllib.parse import urlsplit, parse_qsl, urlencode, urlunsplit
-    from harness.run_context import ScopePolicy
-    bindings = [b for b in section_of(run_context.config, 'engagement').browser_bindings or [] if b.get('hypothesis_id') == hypothesis_id]
-    kind = bindings[0].get('mechanism', '') if len(bindings) == 1 else ''
-    eid = experiment_id(kind, hypothesis_id, 'browser')
-    def blocked(reason):
-        return ExperimentPlan('blocked', missing=[reason], experiment_id=eid,
-                              hypothesis_id=hypothesis_id, object_name='browser', unblock={'hard':True})
-    if hypothesis_id not in {h.id for h in getattr(asm, 'chaining_hypotheses', [])}:
-        return blocked('existing semantic hypothesis required')
-    if len(bindings) != 1 or kind not in BROWSER_KINDS:
-        return blocked('one explicit supported browser binding required')
-    allowed = {'mechanism','hypothesis_id','session_ref'} | ({'route','location','parameter'} if kind == BROWSER_HASH else {'write_capture','pointer','consumer_url'})
-    if set(bindings[0]) - allowed:
-        return blocked('unsupported browser binding fields')
-    binding = dict(bindings[0])
-    session_ref = binding.get('session_ref', '')
-    session = run_context.sessions.get(session_ref)
-    if session is None or session.health == 'expired':
-        return blocked('registered nonexpired browser session required')
-    gate = run_context.gate.config
-    if not gate.active_enabled:
-        return blocked('active browser testing disabled')
-    context = run_context.experiment_context or {}
-    route = binding.get('route', '') if kind == BROWSER_HASH else binding.get('consumer_url', '')
-    if not isinstance(route, str) or urlsplit(route).scheme not in ('http','https') or urlsplit(route).username is not None:
-        return blocked('explicit HTTP consumer route required')
-    urls = [route]
-    from harness import security
-    binding['route_sha256'] = hashlib.sha256(route.encode()).hexdigest()
-    binding['route' if kind == BROWSER_HASH else 'consumer_url'] = security.sanitize_text(route)
-    body_template, write = '', None
-    if kind == BROWSER_HASH:
-        parsed = urlsplit(route)
-        fragment_path, separator, query = parsed.fragment.partition('?')
-        pairs = parse_qsl(query, keep_blank_values=True)
-        parameter = binding.get('parameter')
-        if binding.get('location') != 'fragment_query' or not fragment_path or not separator or sum(k == parameter for k,v in pairs) != 1:
-            return blocked('existing unique fragment-query parameter required')
-        phases = []
-        public_base = _browser_url_base(route)
-        for phase in (BASELINE, ATTACK, CONTROL):
-            url = public_base + '{{browser_url_suffix_' + phase + '}}'
-            phases.append((WorkflowStep(phase,'GET',url,session_ref,action='browser_visit', observation_marker='{{browser_marker_'+phase+'}}'),))
-    else:
-        if not gate.allow_mutating_replay:
-            return blocked('stored writes require mutating permission')
-        ceiling = getattr(gate, 'mutating_ceiling_by_check', {}).get('browser_stored_experiment', 0)
-        if ceiling < 3:
-            return blocked('explicit browser_stored_experiment mutating ceiling of at least 3 required')
-        captures = context.get('captured', ())
-        index = binding.get('write_capture')
-        if isinstance(index,bool) or not isinstance(index,int) or not 0 <= index < len(captures):
-            return blocked('existing write capture index required')
-        try:
-            write = _browser_capture(run_context,index)
-        except (ValueError,TypeError,KeyError,IndexError):
-            return blocked("valid observed write capture required")
-        if write.method.upper() not in ('POST','PUT','PATCH'):
-            return blocked('stored mechanism supports JSON POST/PUT/PATCH only')
-        headers = {str(k).lower():v for k,v in (write.request_headers or {}).items()}
-        if 'application/json' not in str(headers.get('content-type','')).lower():
-            return blocked('observed JSON write content type required')
-        try:
-            data = json.loads(write.request_body or '')
-            pointer = binding.get('pointer','')
-            if not isinstance(pointer,str) or not pointer.startswith('/'):
-                raise ValueError('pointer')
-            tokens = [t.replace('~1','/').replace('~0','~') for t in pointer[1:].split('/')]
-            container = data
-            for token in tokens[:-1]:
-                container = container[_array_index(token)] if isinstance(container,list) else container[token]
-            key = _array_index(tokens[-1]) if isinstance(container,list) else tokens[-1]
-            if not isinstance(container[key],str):
-                raise ValueError('existing string')
-            body_template = json.dumps(data)
-        except (ValueError,TypeError,KeyError,IndexError):
-            return blocked('existing JSON string pointer required')
-        if urlsplit(write.url).username is not None:
-            return blocked('credential-bearing write URL unsupported')
-        urls.append(write.url)
-        # Pin the actual captured write binding for applicability; credentials omitted.
-        binding['write'] = {'method':write.method.upper(),'url_sha256':hashlib.sha256(write.url.encode()).hexdigest(),'url':security.sanitize_text(write.url),
-                            'body_sha256':hashlib.sha256((write.request_body or '').encode()).hexdigest()}
-        phases = []
-        previous = ()
-        for phase in (BASELINE, ATTACK, CONTROL):
-            plant = 'plant_' + phase
-            body = '{{browser_body_' + phase + '}}'
-            phases.append((WorkflowStep(plant,write.method.upper(),_browser_url_base(write.url)+'{{browser_write_suffix}}',session_ref,
-                body_template=body,prerequisites=previous,content_type='application/json',require_success=True),
-                WorkflowStep(phase,'GET',_browser_url_base(route)+'{{browser_consumer_suffix}}',session_ref,prerequisites=(plant,),action='browser_visit',observation_marker='{{browser_marker_'+phase+'}}')))
-            previous = (phase,)
-    if any(not run_context.scope.in_scope(url) or ScopePolicy.origin_of(url) not in session.allowed_origins for url in urls):
-        return blocked('browser binding outside scope or registered identity origins')
-    exp = Experiment(eid,kind,hypothesis_id,{'browser':session_ref},{},
-        baseline_steps=phases[0],attack_steps=phases[1],control_steps=phases[2],
-        principals={'browser':session.principal_id},read_template='GET '+security.sanitize_text(route),
-        read_url_template=security.sanitize_text(route),binding=binding,
-        assertions='computed nonce execution only in attack; baseline and escaped control silent')
-    minimum = 6 if kind == BROWSER_STORED else 3
-    if check_cost and run_context.budget.remaining is not None and run_context.budget.remaining < minimum:
-        return blocked('insufficient request budget for complete browser protocol')
-    if check_cost and kind == BROWSER_STORED and run_context.gate.mutating_headroom(_browser_case(exp,run_context).case_id,'browser_stored_experiment')[0] < 3:
-        return blocked('insufficient same-case mutating allowance for three plants')
-    return ExperimentPlan('ready',exp,experiment_id=eid,hypothesis_id=hypothesis_id,object_name='browser')
+    """Compile the hypothesis's one declared browser binding into a ready plan, or a
+    blocked one naming the missing input. `check_cost` also requires the request
+    budget and same-case mutating allowance for the whole protocol. Sends nothing."""
+    from harness import experiment_browser
+    return experiment_browser.translate(hypothesis_id, asm, run_context, check_cost=check_cost)
 
 
 def _evaluate_browser(state, asm, run_context) -> None:
@@ -1337,88 +988,8 @@ def _evaluate_browser(state, asm, run_context) -> None:
 
 
 async def _run_browser_experiment(plan, run_context):
-    import html
-    from urllib.parse import quote
-    from harness import store
-    a,b = secrets.randbelow(800)+100, secrets.randbelow(800)+100
-    markers = {phase:'av_'+secrets.token_hex(12)+':'+phase+':' for phase in (BASELINE,ATTACK,CONTROL)}
-    def payload(phase):
-        return '<img src=x onerror="alert(\'' + markers[phase] + "'+(" + str(a) + '*' + str(b) + '))">'
-    raw = {BASELINE:'baseline_'+markers[BASELINE], ATTACK:payload(ATTACK), CONTROL:html.escape(payload(CONTROL),quote=True)}
-    values = {'browser_'+phase: (quote(value,safe='') if plan.kind == BROWSER_HASH else json.dumps(value)[1:-1])
-              for phase,value in raw.items()}
-    private = _browser_private_binding(plan,run_context)
-    route = private['route' if plan.kind == BROWSER_HASH else 'consumer_url']
-    values.update({'browser_marker_'+phase:marker for phase,marker in markers.items()})
-    if plan.kind == BROWSER_HASH:
-        from urllib.parse import unquote_plus
-        prefix, query = route.split('#',1)[1].split('?',1)
-        for phase in (BASELINE,ATTACK,CONTROL):
-            pairs = query.split('&')
-            replaced = [pair.split('=',1)[0]+'='+quote(raw[phase],safe='') if unquote_plus(pair.split('=',1)[0]) == private['parameter'] else pair for pair in pairs]
-            values['browser_url_suffix_'+phase] = ('?'+route.split('#',1)[0].split('?',1)[1] if '?' in route.split('#',1)[0] else '')+'#'+prefix+'?'+'&'.join(replaced)
-    else:
-        values['browser_consumer_suffix'] = route[len(_browser_url_base(route)):]
-    case = _browser_case(plan,run_context)
-    wf = plan.to_workflow(case.case_id)
-    # The three plants share this exact case; policy cannot be reset by a phase label.
-    steps=[]
-    for step in wf.steps:
-        if step.action == 'http':
-            phase=step.id.removeprefix('plant_')
-            capture = _browser_capture(run_context,plan.binding['write_capture'])
-            pin = plan.binding['write']
-            if (capture.method.upper() != pin['method'] or hashlib.sha256(capture.url.encode()).hexdigest() != pin['url_sha256'] or
-                    hashlib.sha256((capture.request_body or '').encode()).hexdigest() != pin['body_sha256']):
-                raise ValueError('declared write capture changed after compilation')
-            values['browser_write_suffix'] = capture.url[len(_browser_url_base(capture.url)):]
-            data=json.loads(capture.request_body)
-            container=data
-            tokens=[t.replace('~1','/').replace('~0','~') for t in plan.binding['pointer'][1:].split('/')]
-            for token in tokens[:-1]:
-                container=container[_array_index(token)] if isinstance(container,list) else container[token]
-            key=_array_index(tokens[-1]) if isinstance(container,list) else tokens[-1]
-            container[key]=raw[phase]
-            name='browser_body_'+phase
-            values[name]=json.dumps(data)
-            step=replace(step,body_template='{{'+name+'}}')
-        steps.append(replace(step,case_ref=case.case_id))
-    wf=replace(wf,steps=tuple(steps))
-    result = await execute_workflow(wf,run_context,initial_values=values,
-        capability='browser_stored_experiment' if plan.kind == BROWSER_STORED else plan.kind)
-    observations = {s.step_id:s for s in result.steps if s.step_id in (BASELINE,ATTACK,CONTROL)}
-    arts = {phase:observations[phase].artifact_id for phase in observations}
-    verdict,reason = Verdict.INCONCLUSIVE,'required browser writes/visits incomplete'
-    if result.complete and len(arts) == 3 and len(set(arts.values())) == 3 and all(observations[p].observation.get('marker_present') for p in (BASELINE,ATTACK,CONTROL)):
-        dialogs = {phase:observations[phase].observation.get('dialogs',[]) for phase in observations}
-        console = {phase:[text for text in observations[phase].observation.get('console',[]) if markers[phase] in text] for phase in observations}
-        expected = markers[ATTACK]+str(a*b)
-        attack = dialogs[ATTACK] == ['alert:'+expected] or (not dialogs[ATTACK] and console[ATTACK] == [expected])
-        silent_controls = not dialogs[BASELINE] and not dialogs[CONTROL] and not console[BASELINE] and not console[CONTROL]
-        if silent_controls and attack:
-            verdict,reason = Verdict.CONFIRMED,'computed nonce executed only in attack visit'
-        elif not any(dialogs.values()) and not any(console.values()):
-            verdict,reason = Verdict.CONTROLLED_NEGATIVE,'all three observations completed without input execution'
-        else:
-            reason = 'unmatched or control browser signal; execution boundary inconclusive'
-    from harness.store import stored_proof_artifacts_resolve
-    if verdict in (Verdict.CONFIRMED,Verdict.CONTROLLED_NEGATIVE) and not stored_proof_artifacts_resolve({'case':case.to_dict(),'baseline_artifact_id':arts.get(BASELINE,''),'attack_artifact_id':arts.get(ATTACK,''),'control_artifact_ids':[arts.get(CONTROL,'')]}):
-        verdict,reason = Verdict.INCONCLUSIVE,'durable browser evidence unavailable'
-    control_verified = (any(s.step_id == 'plant_control' and s.status == StepStatus.PASSED for s in result.steps)
-                        and CONTROL in observations and observations[CONTROL].status == StepStatus.PASSED
-                        and observations[CONTROL].observation.get('marker_present',False))
-    cleanup = ('none declared; final stored state is escaped control' if control_verified else
-               'none declared; escaped control state unverified') if plan.kind == BROWSER_STORED else 'none declared'
-    proof = ProofRecord('',case,plan.kind,verdict,validator_version='1',
-        baseline_artifact_id=arts.get(BASELINE,''),attack_artifact_id=arts.get(ATTACK,''),
-        control_artifact_ids=(arts[CONTROL],) if arts.get(CONTROL) else (),
-        expected_invariant=plan.assertions,observed_result=reason,limitation='cleanup: '+cleanup,
-        executed=any(s.executed for s in result.steps))
-    ok,why = store.persist_proof_record(proof)
-    outcome = CONFIRMED if verdict == Verdict.CONFIRMED else NEGATIVE if verdict == Verdict.CONTROLLED_NEGATIVE else INCONCLUSIVE
-    if not ok:
-        outcome,reason = INCONCLUSIVE,'proof persistence failed: '+why
-    return ExperimentOutcome(outcome,reason,proof,ok,result,case,{},cleanup)
+    from harness import experiment_browser
+    return await experiment_browser.run(plan, run_context)
 
 
 
