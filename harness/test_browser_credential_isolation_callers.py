@@ -321,7 +321,7 @@ class RedirectHopTests(_BrowserFixture):
     def test_filing_another_hosts_cookies_is_detected(self):
         """Fault injection: the host check on a followed redirect's cookies is
         dropped, so the final answer from H is filed under A."""
-        with patch("harness.browser_driver._same_cookie_host", return_value=True):
+        with patch("harness.browser_driver_router._same_cookie_host", return_value=True):
             self._visit("/cross-cookies")
         _, a_cookie = self.a.received("/after-a")[0]
         self.assertIn("hc=H-ONLY", a_cookie,

@@ -2,10 +2,10 @@
 facade over sibling modules, and a patch on the facade must reach every caller exactly as
 when each was one module.
 
-ollama_client's siblings (alias None in FACADES) never import the facade: they import their
-owner modules, so a patch that must reach a sibling's own call goes on the owner. Its checks
-are that no sibling loads the facade and that every name tests patch on the facade is read
-by the facade's own code.
+ollama_client's and browser_driver's siblings (alias None in FACADES) never import the facade:
+they import their owner modules, so a patch that must reach a sibling's own call goes on the
+owner. Their checks are that no sibling loads the facade and that every name tests patch on the
+facade is read by the facade's own code.
 
 The contract: a sibling ends with `from harness import <facade> as <alias>` and reads, at call
 time, every name a test patches on the facade, and every facade name it does not bind itself,
@@ -33,11 +33,11 @@ import symtable
 import types
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import httpx
 
-from harness import browser_driver, ollama_client, run_context
+from harness import browser_driver, browser_driver_router, ollama_client, run_context
 
 HARNESS = Path(__file__).resolve().parent
 REPO = HARNESS.parent
@@ -45,7 +45,7 @@ FACADES = {
     "run_context": ("_rc", ("run_context_sessions", "run_context_requests", "run_context_destination")),
     "ollama_client": (None, ("ollama_client_errors", "ollama_client_context", "ollama_client_wire",
                                        "ollama_client_window_guard")),
-    "browser_driver": ("_bd", ("browser_driver_router", "browser_driver_uploads")),
+    "browser_driver": (None, ("browser_driver_policy", "browser_driver_router", "browser_driver_uploads")),
 }
 # What the test suite patched on each facade when the split landed; the live scan must
 # still find at least these (a check that the scan itself works).
@@ -57,8 +57,7 @@ KNOWN_PATCHED = {
     "ollama_client": {"MAX_TIMEOUT_RETRIES", "OllamaTransientError",
                       "_DROPPED_CONNECTION_ERRORS", "_MAX_TRANSIENT_RETRIES", "_backoff_sleep",
                       "_cancellation_requested", "_is_transient_status", "_strip_inline_thinking"},
-    "browser_driver": {"_MAX_SCRIPT_BODIES", "_ROUTE_DRAIN_SECONDS", "_SCRIPT_BYTES_TOTAL",
-                       "_same_cookie_host", "available", "default_driver", "playwright_available"},
+    "browser_driver": {"_ROUTE_DRAIN_SECONDS", "available", "default_driver", "playwright_available"},
 }
 BUILTINS = set(dir(builtins))
 
@@ -431,12 +430,13 @@ class ContractCheckerNegativeControls(unittest.TestCase):
         self.assertEqual(found, ["AddressPins.__init__: reads patched _default_resolver bare, "
                                  "not as _rc._default_resolver"])
 
-    def test_a_real_sibling_mutated_to_read_a_facade_only_name_bare_is_flagged(self):
+    def test_a_real_sibling_mutated_to_load_its_facade_is_flagged(self):
         source = _source("browser_driver_uploads")
-        self.assertIn("_bd._with_identity(", source)
-        found = self.check(source.replace("_bd._with_identity(", "_with_identity(", 1), "browser_driver")
+        self.assertEqual(self.check(source, "browser_driver"), [])
+        found = self.check(source + "\n\nfrom harness import browser_driver as _bd  # noqa: E402\n",
+                           "browser_driver")
         self.assertEqual(len(found), 1, found)
-        self.assertIn("reads _with_identity, which it does not bind", found[0])
+        self.assertIn("imports the facade", found[0])
 
     def test_the_read_through_form_passes(self):
         self.assertEqual(self.check(READ_THROUGH_FACADE), [])
@@ -545,6 +545,7 @@ class _FakeRequest:
 
 
 class BrowserRouterReachTests(unittest.TestCase):
+    """The router owns its script budgets and its cookie-host check: tests patch them there."""
     URL = "http://app.test/static/app.js"
 
     def _router(self):
@@ -573,22 +574,32 @@ class BrowserRouterReachTests(unittest.TestCase):
 
     def test_max_script_bodies_patch_reaches_the_router(self):
         router = self._router()
-        with patch.object(browser_driver, "_MAX_SCRIPT_BODIES", 0):
+        with patch.object(browser_driver_router, "_MAX_SCRIPT_BODIES", 0):
             self._fetch(router)
         self.assertEqual(router.script_bodies, [])
 
     def test_script_bytes_total_patch_reaches_the_router(self):
         router = self._router()
-        with patch.object(browser_driver, "_SCRIPT_BYTES_TOTAL", 3):
+        with patch.object(browser_driver_router, "_SCRIPT_BYTES_TOTAL", 3):
             self._fetch(router)
         self.assertEqual(router.script_bodies, [])
 
     def test_same_cookie_host_patch_reaches_the_router(self):
         router = self._router()
-        with patch("harness.browser_driver._same_cookie_host", return_value=False) as mock:
+        with patch("harness.browser_driver_router._same_cookie_host", return_value=False) as mock:
             fulfilled = self._fetch(router)
         self.assertTrue(mock.called)
         self.assertNotIn("set-cookie", fulfilled["headers"])
+
+    def test_control_a_facade_patch_does_not_reach_the_router(self):
+        router = self._router()
+        mock = MagicMock(return_value=False)
+        # patch.multiple, so the patched-name scan does not count this control as a facade patch.
+        with patch.multiple(browser_driver, _same_cookie_host=mock, _MAX_SCRIPT_BODIES=0):
+            fulfilled = self._fetch(router)
+        self.assertFalse(mock.called)
+        self.assertEqual(router.script_bodies, ["console.log(1)"])
+        self.assertEqual(fulfilled["headers"].get("set-cookie"), "app=1")
 
 
 class OllamaFacadeReachTests(unittest.TestCase):
