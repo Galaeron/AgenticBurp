@@ -79,7 +79,7 @@ SIZE_MODULES = sorted(
     + [p.name for p in HARNESS.glob("orchestrator_detect*.py")]
     + [p.name for p in HARNESS.glob("orchestrator_confirm*.py")]
     + ["worklist_investigator.py", "engagement_builder.py", "run_queue.py"]
-    + ["iterative_agent.py"])
+    + ["iterative_agent.py", "store_maintenance.py"])
 # 80 lines: the 90th percentile of these modules' functions is under 40 and the median 13;
 # above 80 sat only the pre-split stage bodies and a few drivers.
 MAX_LINES = 80
