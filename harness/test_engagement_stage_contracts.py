@@ -93,8 +93,6 @@ RATCHET: dict[str, int] = {
     "experiment.py:run_experiment_loop": 120,
     "experiment.py:translate_browser": 107,
     "experiment.py:_run_browser_experiment": 83,
-    # Split in the next commit.
-    "assessment_health.py:review_frontier": 89,
 }
 
 

@@ -137,6 +137,37 @@ def observation_key(ex) -> str:
     return hashlib.sha256(json.dumps(record, sort_keys=True).encode()).hexdigest()
 
 
+def _frontier_queues(captured, seen, group_identical: bool):
+    """review_frontier's queues: tier -> route family -> route group -> captures, and the
+    captures that follow each group representative (`group_identical` only)."""
+    tiers: dict[int, dict[tuple, dict[tuple, deque]]] = {}
+    queued: set[str] = set()
+    representatives: dict[tuple, str] = {}
+    followers: dict[str, list] = {}
+    for cap in captured or []:
+        try:
+            ex = cap if isinstance(cap, HttpExchange) else HttpExchange(**cap)
+        except (TypeError, ValueError):
+            continue
+        key = observation_key(ex)
+        if key in seen or key in queued:
+            continue
+        queued.add(key)
+        # Do not mark reviewed until actually selected by the consumer.
+        if group_identical:
+            content = _group_key(ex)
+            if content is not None:
+                rep = representatives.setdefault(content, key)
+                if rep != key:
+                    followers.setdefault(rep, []).append((key, ex))
+                    continue
+        parts = urlsplit(ex.url)
+        group = (ex.method, parts.netloc, parts.path, _identity(ex))
+        tiers.setdefault(capture_tier(ex), {}).setdefault(_route_family(ex), {}) \
+            .setdefault(group, deque()).append((key, ex))
+    return tiers, followers
+
+
 def review_frontier(captured, *, seen=None, group_identical: bool = False, on_grouped=None):
     """Deduplicate exact observations, then order what is left for review.
 
@@ -165,31 +196,7 @@ def review_frontier(captured, *, seen=None, group_identical: bool = False, on_gr
     representative is never taken leaves its members untouched.
     """
     seen = seen if seen is not None else set()
-    tiers: dict[int, dict[tuple, dict[tuple, deque]]] = {}
-    queued: set[str] = set()
-    representatives: dict[tuple, str] = {}
-    followers: dict[str, list] = {}
-    for cap in captured or []:
-        try:
-            ex = cap if isinstance(cap, HttpExchange) else HttpExchange(**cap)
-        except (TypeError, ValueError):
-            continue
-        key = observation_key(ex)
-        if key in seen or key in queued:
-            continue
-        queued.add(key)
-        # Do not mark reviewed until actually selected by the consumer.
-        if group_identical:
-            content = _group_key(ex)
-            if content is not None:
-                rep = representatives.setdefault(content, key)
-                if rep != key:
-                    followers.setdefault(rep, []).append((key, ex))
-                    continue
-        parts = urlsplit(ex.url)
-        group = (ex.method, parts.netloc, parts.path, _identity(ex))
-        tiers.setdefault(capture_tier(ex), {}).setdefault(_route_family(ex), {}) \
-            .setdefault(group, deque()).append((key, ex))
+    tiers, followers = _frontier_queues(captured, seen, group_identical)
     picks = 0
     last_lower = -1
     while tiers:
