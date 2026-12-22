@@ -16,7 +16,8 @@ from urllib.parse import urlsplit
 from harness import run_changes
 from harness.read_bodies import _masked_paths
 from .cross_identity_fields import _choose_write_field, _mutation_for, _stable
-from .write_integrity_support import UNAUTHORIZED_UPDATE, _object_of, _ok2xx, _pid, _refused, _same_value
+from .write_integrity_support import (UNAUTHORIZED_UPDATE, _field_of, _flat, _object_of, _ok2xx, _pid,
+                                     _refused, _same_value)
 
 # Moved code logs under the validator's logger, as the other siblings do.
 log = logging.getLogger("harness.validators.write_integrity_validator")
@@ -248,3 +249,193 @@ class _UnauthorizedUpdate:
             f"declares no owner it violates, so whether {who} may modify it is an owner decision. "
             f"Declare the route or its owner to confirm." + undone,
             evidence=evidence + "; boundary=undeclared", confidence=0.4).with_artifacts(**artifacts)
+
+
+class _AuthorshipUpdate:
+    """One forged-authorship update (WriteIntegrityValidator._update_authorship):
+    snapshot one object, re-write its author/owner field with the writer's own
+    value (control), then with another identity's, read it back, and write the
+    snapshot back (as the forged identity too if the writer can no longer). One
+    per call, never shared."""
+
+    TAG = "write_integrity forged_authorship"
+
+    def __init__(self, leg, case, method: str):
+        self.leg, self.case, self.run = leg, case, leg.run_context
+        self.fc, self.url, self.method = case.finding.vulnerability_class, case.exchange.url, method
+        self.key: Any = None
+        self.forged: Any = None
+        self.whose = ""
+        self.snapshot: Any = None
+        self.original: Any = None
+        self.before: Any = None
+        self.stored_key: Any = None
+        self.restore_body: Any = None
+        self.other: Any = None
+        self.control: Any = None
+        self.control_read: Any = None
+        self.attack: Any = None
+        self.attack_read: Any = None
+        self.undo: Any = None
+        self.check: Any = None
+        self.restorer = ""
+
+    async def probe(self):
+        refused = self.pick() or await self.plan()
+        if refused is not None:
+            return refused
+        failure, cancelled = await self.attempt()
+        fc, url, key, before = self.fc, self.url, self.key, self.before
+        control, attack = self.control, self.attack
+        restore_sent = self.undo is not None
+        restore_ok = (not restore_sent and not any(getattr(x, "executed", False) for x in (control, attack))) \
+            or self.restored()
+        detail = (f"write_integrity restore {'verified' if restore_ok else 'NOT verified'} "
+                  f"(restore HTTP {getattr(self.undo, 'status', None)} as {self.restorer or 'nobody'}) on {url}")
+        _mark(self.run, [getattr(x, "artifact_id", "") for x in (control, attack) if x is not None],
+              restore_ok, detail)
+        stored = _field_of(_object_of(self.attack_read), key)[1] if self.attack_read is not None else None
+        evidence = (f"kind={self.case.kind}; target={self.method} {url}; writer={_pid(self.case.actor)}; "
+                    f"change={key}: {before!r} -> {self.forged!r} ({self.whose}); "
+                    f"control_status={getattr(control, 'status', None)}; "
+                    f"attack_status={getattr(attack, 'status', None)}; stored={stored!r}; "
+                    f"restore={'sent' if restore_sent else 'not_needed'}; "
+                    f"restore_status={getattr(self.undo, 'status', None)}; restored_by={self.restorer or '-'}; "
+                    f"restore_succeeded={str(restore_ok).lower()}")
+        if not restore_ok:
+            return _restore_failed(self.leg, fc, f"write {key}={before!r} back", url, evidence, failure,
+                                   cancelled)
+        if cancelled:
+            raise asyncio.CancelledError
+        undone = " The snapshot was written back and verified." if restore_sent else ""
+        if failure:
+            return self.leg._result("error", fc, "write_integrity probe incomplete." + undone + " " + failure,
+                                    evidence=evidence)
+        return self.verdict(stored, evidence, undone)
+
+    def pick(self):
+        """The author/owner field to forge and whose value replaces it, and the
+        headroom for the three writes; a skip (nothing was written) otherwise."""
+        fc, tag, case = self.fc, self.TAG, self.case
+        if case.actor is None:
+            return self.leg._skip(fc, f"{tag}: needs the capture to be an authenticated, registered "
+                                      f"session; nothing was written")
+        for k, v in case.body.items():
+            f, w = self.leg._forge_author(case, k, v)
+            if f is not None:
+                self.key, self.forged, self.whose = k, f, w
+                break
+        if self.key is None:
+            return self.leg._skip(fc, f"{tag}: the update carries no author/owner/user field whose value "
+                                      f"can be replaced by another principal's known identifier; nothing "
+                                      f"was written")
+        headroom, _, ceiling = self.run.gate.mutating_headroom(case.case_ref, self.leg.name)
+        if headroom < 3 or (self.run.budget.remaining is not None and self.run.budget.remaining < 10):
+            return self.leg._skip(fc, f"{tag}: the control, the forged update and the write-back need 3 "
+                                      f"mutating sends (validators.mutating_ceiling_by_check.write_integrity "
+                                      f">= 3; ceiling is {ceiling}); nothing was written")
+        return None
+
+    async def plan(self):
+        """The snapshot and the bodies of the control, the forged write and the
+        write-back; a skip (nothing was written) when they cannot be sent."""
+        fc, tag, url, key, method = self.fc, self.TAG, self.url, self.key, self.method
+        self.snapshot = await self.leg._send(self.case, "GET", url)
+        original = self.original = _object_of(self.snapshot)
+        if original is None:
+            return self.leg._skip(fc, f"{tag}: a read of {urlsplit(url).path} returned no object (HTTP "
+                                      f"{getattr(self.snapshot, 'status', None)}) to snapshot, so nothing could be "
+                                      f"read back or written back; nothing was written")
+        found, before = _field_of(original, key)
+        self.before = before
+        if not found:
+            return self.leg._skip(fc, f"{tag}: the object's read does not return {key!r}, so a forged value "
+                                      f"could not be read back; nothing was written")
+        if _same_value(before, self.forged):
+            return self.leg._skip(fc, f"{tag}: the object's {key} already reads {before!r}; nothing was written")
+        if method == "PUT" and _masked_paths(original):
+            return self.leg._skip(fc, f"{tag}: the object's read is not safely round-trippable (masked "
+                                      f"value); nothing was written")
+        self.stored_key = next((k for k in original if _flat(k) == _flat(key)), key)
+        self.restore_body = original if method == "PUT" else {key: before}
+        refused = self.leg._preflight(fc, tag, method, url,
+                                      (self.payload(before), self.payload(self.forged), self.restore_body))
+        if refused is not None:
+            return refused
+        self.other = next((o for o in self.case.others if _pid(o) == self.whose), None)
+        return None
+
+    def payload(self, value):
+        return {**self.original, self.stored_key: value} if self.method == "PUT" else {self.key: value}
+
+    def restored(self) -> bool:
+        obj = _object_of(self.check)
+        return _ok2xx(self.undo) and obj is not None and _stable(obj) == _stable(self.original)
+
+    async def restore(self):
+        case, url, method, other = self.case, self.url, self.method, self.other
+        self.undo = await self.leg._send(case, method, url, self.restore_body, cleanup=True,
+                                         restore_ref=f"{case.case_ref}:write_integrity_restore")
+        self.check = await self.leg._send(case, "GET", url, cleanup=True)
+        self.restorer = _pid(case.actor)
+        if self.restored() or other is None or not _ok2xx(self.attack):
+            return
+        # The forged author may own the object now: write it back as that identity.
+        if self.run.gate.mutating_headroom(case.case_ref, self.leg.name)[0] < 1:
+            return
+        self.undo = await self.leg._send(case, method, url, self.restore_body, ident=other, cleanup=True,
+                                         restore_ref=f"{case.case_ref}:write_integrity_restore")
+        self.check = await self.leg._send(case, "GET", url, ident=other, cleanup=True)
+        self.restorer = _pid(other)
+
+    async def attempt(self) -> tuple[str, bool]:
+        """The control re-write and its read-back, the forged write and its
+        read-back, then the write-back: (failure, cancelled)."""
+        case, url, method, send = self.case, self.url, self.method, self.leg._send
+        failure, cancelled = "", False
+        try:
+            self.control = await send(case, method, url, self.payload(self.before))
+            self.control_read = await send(case, "GET", url)
+            if _ok2xx(self.control) and _object_of(self.control_read) is not None:
+                self.attack = await send(case, method, url, self.payload(self.forged))
+                self.attack_read = await send(case, "GET", url)
+                if _object_of(self.attack_read) is None and self.other is not None:
+                    self.attack_read = await send(case, "GET", url, ident=self.other)
+        except asyncio.CancelledError:
+            cancelled = True
+        except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
+            failure = f"probe raised {type(exc).__name__}: {exc}"
+        finally:
+            if any(getattr(x, "executed", False) for x in (self.control, self.attack)):
+                was_cancelled, raised = await _shielded(self.restore)
+                cancelled = cancelled or was_cancelled
+                failure += raised
+        return failure, cancelled
+
+    def verdict(self, stored, evidence: str, undone: str):
+        """The result of a forged update whose write-back was verified (or not needed)."""
+        fc, url, key, before, forged, whose = self.fc, self.url, self.key, self.before, self.forged, self.whose
+        control, attack = self.control, self.attack
+        artifacts = dict(baseline=control, attack=attack,
+                         controls=[c for c in (self.snapshot, self.control_read, self.attack_read, self.check)
+                                   if c is not None])
+        if attack is None:
+            return self.leg._result("inconclusive", fc,
+                                    f"Positive control failed: re-writing the object's own {key}={before!r} "
+                                    f"returned HTTP {getattr(control, 'status', None)} and did not read back; "
+                                    f"no forged value was sent." + undone, evidence=evidence)
+        if _refused(attack):
+            return self.leg._held("not_confirmed", fc,
+                                  f"The server refused an update setting {key} to {forged!r} ({whose}) "
+                                  f"(HTTP {attack.status}) after accepting the object's own value."
+                                  + undone, evidence=evidence).with_artifacts(**artifacts)
+        if _ok2xx(attack) and _same_value(stored, forged):
+            return self.leg._result("confirmed", fc,
+                                    f"Forged authorship on update: {_pid(self.case.actor)!r} rewrote {key} of "
+                                    f"{urlsplit(url).path} to {stored!r} ({whose}), not the writer; the "
+                                    f"read-back stores it (it was {before!r})." + undone,
+                                    evidence=evidence, confidence=0.9).with_artifacts(**artifacts)
+        return self.leg._held("not_confirmed", fc,
+                              f"The update returned HTTP {attack.status} but the server kept authorship "
+                              f"bound: the read-back stores {key}={stored!r}, not {forged!r}." + undone,
+                              held=_ok2xx(attack), evidence=evidence).with_artifacts(**artifacts)
