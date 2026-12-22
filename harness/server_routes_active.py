@@ -184,34 +184,31 @@ class AdvanceRequest(_BaseModel):
     max_endpoints: int = 100
 
 
-def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRouter:
-    """The active routes, bound to the HarnessServer `srv`, added to `router`
-    (a new APIRouter when none is given)."""
-    router = APIRouter() if router is None else router
+def _crawl_route_run(srv: HarnessServer) -> RunContext:
+    """The run a /crawl, /crawl-roles or /engagement/{host}/advance call owns,
+    as a standalone analyze() owns one.
 
-    def _crawl_route_run() -> RunContext:
-        """The run a /crawl, /crawl-roles or /engagement/{host}/advance call owns,
-        as a standalone analyze() owns one.
+    Their raw clients followed redirects internally, so only the starting URL
+    was scope-checked and the caller's headers went to every hop. Inside this
+    run each hop goes through TargetTransport: scope and endpoint exclusions are
+    checked before every redirect hop (an out-of-scope Location is never
+    contacted), the caller's headers are a session only its own origin
+    receives, and the clients use the configured connect-time pin and TLS policy.
 
-        Their raw clients followed redirects internally, so only the starting URL
-        was scope-checked and the caller's headers went to every hop. Inside this
-        run each hop goes through TargetTransport: scope and endpoint exclusions are
-        checked before every redirect hop (an out-of-scope Location is never
-        contacted), the caller's headers are a session only its own origin
-        receives, and the clients use the configured connect-time pin and TLS policy.
+    The routes stay read-only, as they were: mutating replay is forced off for
+    this run whatever the operator configured. The request ceiling is
+    runs.max_requests (unset = none beyond the route's own page/endpoint caps),
+    the knob the investigate job uses; a dedicated default is an owner decision."""
+    from harness.run_context import RunContext
+    runs_cfg = srv.orchestrator.settings.runs
+    gate_config = {**srv._live_validators_gate_config(), "allow_mutating_replay": False}
+    return RunContext.create(
+        allowed_hosts=srv.orchestrator.allowed_hosts, gate_config=gate_config,
+        config=srv.orchestrator.config, max_requests=runs_cfg.max_requests,
+        timeout=float(runs_cfg.request_timeout_seconds))
 
-        The routes stay read-only, as they were: mutating replay is forced off for
-        this run whatever the operator configured. The request ceiling is
-        runs.max_requests (unset = none beyond the route's own page/endpoint caps),
-        the knob the investigate job uses; a dedicated default is an owner decision."""
-        from harness.run_context import RunContext
-        runs_cfg = srv.orchestrator.settings.runs
-        gate_config = {**srv._live_validators_gate_config(), "allow_mutating_replay": False}
-        return RunContext.create(
-            allowed_hosts=srv.orchestrator.allowed_hosts, gate_config=gate_config,
-            config=srv.orchestrator.config, max_requests=runs_cfg.max_requests,
-            timeout=float(runs_cfg.request_timeout_seconds))
-
+def _add_crawl_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """The active-traffic routes: /crawl, /identities/session-headers."""
     @router.post("/crawl", dependencies=_ACTIVE_TRAFFIC)
     async def crawl_endpoint(req: CrawlRequest, authorization: str | None = Header(default=None)):
         """Discover the application's real endpoint surface by fetching its pages
@@ -224,7 +221,7 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
         srv._require_target_fetch(req.base_url, bulk=True)
         srv._require_active_scope(req.base_url, action="crawl")
         from harness import crawler
-        async with _crawl_route_run() as run_context:
+        async with _crawl_route_run(srv) as run_context:
             session_ref = (_route_session(run_context, "crawl:source", req.headers, req.base_url)
                            if req.headers else None)
             result = await crawler.crawl(
@@ -256,6 +253,9 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
         return {"ok": True, "host": req.host,
                 "identities": [i["name"] for i in identity_headers.identities_for_host(req.host)]}
 
+
+def _add_role_crawl_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """The active-traffic routes: /crawl-roles."""
     @router.post("/crawl-roles", dependencies=_ACTIVE_TRAFFIC)
     async def crawl_roles_endpoint(req: RoleCrawlRequest, authorization: str | None = Header(default=None)):
         """Role-aware crawl: discover the surface per role, probe every endpoint with
@@ -272,7 +272,7 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
         roles = _role_sessions(req.roles)
         if not roles:
             raise HTTPException(status_code=400, detail="roles must be non-empty")
-        async with _crawl_route_run() as run_context:
+        async with _crawl_route_run(srv) as run_context:
             result = await role_crawl.crawl_roles(
                 req.base_url, roles,
                 allowed_hosts=srv.orchestrator.allowed_hosts,
@@ -306,6 +306,9 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
         await __import__("asyncio").to_thread(srv._update_engagement, store.host_of(req.base_url), _ingest)
         return out
 
+
+def _add_missing_auth_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """The active-traffic routes: /probe-missing-auth."""
     @router.post("/probe-missing-auth", dependencies=_ACTIVE_TRAFFIC)
     async def probe_missing_auth_endpoint(req: MissingAuthRequest, authorization: str | None = Header(default=None)):
         """Fire discovered endpoints with authentication stripped and flag the ones
@@ -381,6 +384,9 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
             "findings": [f.model_dump() for f in findings],
         }
 
+
+def _add_active_probe_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """The active-traffic routes: /active-probe."""
     @router.post("/active-probe", dependencies=_ACTIVE_TRAFFIC)
     async def active_probe(req: ActiveProbeRequest, authorization: str | None = Header(default=None)):
         """Run the iterative (active) agent against one captured exchange, then
@@ -410,6 +416,9 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
             log.error("Unhandled error during active probe: %s", security.safe_error_summary(e))
             return JSONResponse(status_code=500, content={"error": security.safe_error_summary(e)})
 
+
+def _add_engagement_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """The active-traffic routes: /engagement/{host}/run, /engagement/{host}/advance."""
     @router.post("/engagement/{host}/run")
     async def engagement_run(host: str, req: RunEngagementRequest, authorization: str | None = Header(default=None)):
         """The engagement driver: read the fused worklist back out and produce a
@@ -452,7 +461,7 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
         roles = _role_sessions(req.roles)
         if not roles:
             raise HTTPException(status_code=400, detail="roles must be non-empty")
-        async with _crawl_route_run() as run_context:
+        async with _crawl_route_run(srv) as run_context:
             result = await role_crawl.crawl_roles(
                 req.base_url, roles, allowed_hosts=srv.orchestrator.allowed_hosts,
                 max_pages=max(1, min(req.max_pages, 200)), max_endpoints=max(1, min(req.max_endpoints, 500)),
@@ -468,4 +477,14 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
         return {"host": host, "crawl": out, "worklist": st.worklist(),
                 "ready_tasks": st.pending(), "blocked_tasks": st.blocked(), "summary": st.summary()}
 
+
+def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRouter:
+    """The active routes, bound to the HarnessServer `srv`, added to `router`
+    (a new APIRouter when none is given)."""
+    router = APIRouter() if router is None else router
+    _add_crawl_routes(srv, router)
+    _add_role_crawl_routes(srv, router)
+    _add_missing_auth_routes(srv, router)
+    _add_active_probe_routes(srv, router)
+    _add_engagement_routes(srv, router)
     return router
