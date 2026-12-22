@@ -184,6 +184,8 @@ _DEFAULTED_KEYS: dict[str, tuple[Any, Any]] = {
     "transport.excluded_path_prefixes": (list[StrictStr], []),
     # Pin each connection to the address checked at admission (run_context_destination).
     "security.pin_connect_address": (StrictBool, True),
+    # Tool containers reach out only through the egress-proxy allowlist (tool_runner_sandbox).
+    "security.tool_egress_proxy": (StrictBool, False),
     # Ownership the harness observes for a second principal (self_ownership.enabled).
     "authz.self_observed_ownership": (StrictBool, False),
     # The owner's opt-in to leave self-service throwaway accounts in place when no

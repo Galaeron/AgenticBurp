@@ -852,6 +852,8 @@ class ConfirmMixin:
                 case = call.case_for(finding, report, report_index, finding_index)
                 if attribution is not None:
                     run_context.case_attribution[case.case_id] = attribution
+                if self._confirm_step_fold(call, exchange, finding, case, only_validators):
+                    continue
                 validators = self.validator_registry.for_finding(
                     finding, exchange, agent=report.agent, run_context=run_context)
                 validators = self._confirm_step_bind(call, finding, case, validators, only_validators)
@@ -942,6 +944,27 @@ class ConfirmMixin:
                 (exchange.method or "").upper(), exchange.url or "", exchange.request_body or ""),
             capture_principal=(sessions.identity_principal(exchange.request_headers or {})
                                if hasattr(sessions, "identity_principal") else ""))
+
+    def _confirm_step_fold(self, call: _ConfirmCall, exchange, finding, case, only_validators) -> bool:
+        """True when `finding` exactly duplicates a candidate already queued this run
+        (arrival_dedupe.fold_key): it is folded into that one -- counted on the run,
+        linked by an OBSERVATION naming it -- and not validated again."""
+        from harness import arrival_dedupe, evidence_ledger
+        key = arrival_dedupe.fold_key(finding, exchange, principal=call.capture_principal,
+                                      only_validators=only_validators)
+        primary = arrival_dedupe.admit(call.run_context, key, finding.finding_id)
+        if not primary:
+            return False
+        try:
+            evidence_ledger.emit(
+                evidence_ledger.EventType.OBSERVATION, finding.finding_id,
+                f"folded into {primary}: an exact duplicate already queued for validation",
+                data={"folded_into": primary, "reason_code": arrival_dedupe.FOLD_REASON_CODE},
+                case_ref=case.case_id, run_id=getattr(call.run_context, "run_id", "") or "",
+                attribution=call.attribution)
+        except Exception:  # boundary: evidence-ledger bookkeeping; the fold stands
+            pass
+        return True
 
     def _confirm_step_bind(self, call: _ConfirmCall, finding, case, validators, only_validators) -> list:
         """The finding's validators, restricted to `only_validators` and bound to the run.

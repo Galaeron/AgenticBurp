@@ -1,0 +1,386 @@
+"""egress_proxy.py -- the only way out for a containerised tool's traffic.
+
+A tool container sits on an internal docker network (no gateway); the one other
+member of that network is this proxy, which is also attached to a normal network.
+A tool request leaves only through here, as an HTTP absolute-URI request or a
+CONNECT tunnel, and only to a destination on the run's allowlist:
+
+- The allowlist is fixed when the proxy starts: (host, port) pairs taken from the
+  run's in-scope destinations. Nothing a tool or an agent proposes later widens it;
+  `note_proposed` records such a host as a coverage note and leaves egress as it is.
+- Each allowed host is resolved ONCE at start and the answer pinned: every later
+  connection goes to that address, so a name that rebinds later cannot move a
+  connection. A name whose answer is a special-purpose address (address_ranges:
+  link-local and cloud metadata, carrier-grade NAT, NAT64, v4-mapped and the other
+  spellings that carry a refused IPv4 address, multicast, reserved) is refused, as
+  is an IP literal in one of those ranges.
+- Connections are paced: at most one upstream connect per `min_interval` seconds.
+- Every connection attempt writes one JSON line (time, run id, tool tag, method,
+  host, port, resolved address, decision, reason). Paths, query strings, headers
+  and bodies are never logged: they can carry credentials.
+
+Stdlib plus harness.address_ranges only, so the same file runs in the proxy
+container (`python -m harness.egress_proxy`, configured by the
+HARNESS_EGRESS_CONFIG environment variable, decisions on stdout).
+"""
+from __future__ import annotations
+
+import asyncio
+import ipaddress
+import json
+import os
+import socket
+import sys
+import time
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from typing import Callable, Iterable
+
+from harness.address_ranges import special_purpose_reason
+
+CONFIG_ENV = "HARNESS_EGRESS_CONFIG"
+DEFAULT_PORT = 3128
+_MAX_HEAD_BYTES = 64 * 1024
+_HEAD_TIMEOUT_SECONDS = 30.0
+_CONNECT_TIMEOUT_SECONDS = 10.0
+_HOP_BY_HOP = {"proxy-connection", "proxy-authorization", "proxy-authenticate",
+               "connection", "keep-alive"}
+
+Resolver = Callable[[str], str]
+
+
+def _default_resolver(host: str) -> str:
+    """One address for `host`, IPv4 first; raises OSError when it does not resolve."""
+    infos = socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)
+    for family in (socket.AF_INET, socket.AF_INET6):
+        for info in infos:
+            if info[0] == family:
+                return str(info[4][0])
+    return str(infos[0][4][0])
+
+
+def normalise_host(host: str) -> str:
+    """Lowercase, no trailing dot, no IPv6 brackets; an IP literal in canonical form."""
+    host = (host or "").strip().lower().rstrip(".")
+    if host.startswith("[") and host.endswith("]"):
+        host = host[1:-1]
+    try:
+        return str(ipaddress.ip_address(host))
+    except ValueError:
+        return host
+
+
+@dataclass(frozen=True)
+class Decision:
+    allowed: bool
+    reason: str
+    host: str
+    port: int
+    address: str = ""
+
+
+@dataclass
+class Allowlist:
+    """The run's in-scope (host, port) destinations, each pinned to one address.
+
+    `entries` maps a normalised host to the ports allowed on it. `pin()` resolves
+    every host once; afterwards `decide` never resolves again."""
+    entries: dict[str, frozenset[int]]
+    resolver: Resolver = _default_resolver
+    pins: dict[str, str] = field(default_factory=dict)
+    pin_refusals: dict[str, str] = field(default_factory=dict)
+    _pinned: bool = False
+
+    @classmethod
+    def from_destinations(cls, destinations: Iterable[tuple[str, int]], *,
+                          resolver: Resolver | None = None) -> "Allowlist":
+        entries: dict[str, set[int]] = {}
+        for host, port in destinations:
+            host = normalise_host(host)
+            port = int(port)
+            if not host or not 0 < port < 65536:
+                raise ValueError(f"not a destination: {host!r}:{port!r}")
+            entries.setdefault(host, set()).add(port)
+        return cls({h: frozenset(p) for h, p in entries.items()},
+                   resolver=resolver or _default_resolver)
+
+    def pin(self) -> None:
+        """Resolve each host once. A host that does not resolve, or resolves to a
+        special-purpose address, is never connected to (its reason is kept)."""
+        if self._pinned:
+            return
+        for host in sorted(self.entries):
+            try:
+                address = normalise_host(self.resolver(host))
+                ipaddress.ip_address(address)
+            except (OSError, ValueError) as exc:
+                self.pin_refusals[host] = f"unresolved ({type(exc).__name__})"
+                continue
+            reason = special_purpose_reason(address)
+            if reason:
+                self.pin_refusals[host] = reason
+                continue
+            self.pins[host] = address
+        self._pinned = True
+
+    def decide(self, host: str, port: int) -> Decision:
+        host = normalise_host(host)
+        if not self._pinned:
+            self.pin()
+        if host not in self.entries:
+            # An out-of-scope literal is still named for what it is, so the log
+            # shows a metadata probe as one.
+            try:
+                special = special_purpose_reason(host)
+            except ValueError:
+                special = ""
+            reason = f"out_of_scope: {special}" if special else "out_of_scope"
+            return Decision(False, reason, host, port)
+        if port not in self.entries[host]:
+            return Decision(False, "port_out_of_scope", host, port, self.pins.get(host, ""))
+        if host in self.pin_refusals:
+            return Decision(False, f"refused_address: {self.pin_refusals[host]}", host, port)
+        return Decision(True, "in_scope", host, port, self.pins[host])
+
+    def describe(self) -> dict:
+        return {"destinations": {h: sorted(p) for h, p in sorted(self.entries.items())},
+                "pins": dict(self.pins), "pin_refusals": dict(self.pin_refusals)}
+
+
+class DecisionLog:
+    """One JSON object per line; `sink` is a file-like object (stdout in the container)."""
+
+    def __init__(self, sink, *, run_id: str = "", tool_tag: str = "",
+                 clock: Callable[[], float] = time.time):
+        self.sink = sink
+        self.run_id = run_id
+        self.tool_tag = tool_tag
+        self.clock = clock
+        self.lines: list[dict] = []
+
+    def write(self, *, method: str, host: str, port: int | None, address: str,
+              decision: str, reason: str) -> dict:
+        line = {"time": datetime.fromtimestamp(self.clock(), timezone.utc).isoformat(),
+                "run_id": self.run_id, "tool_tag": self.tool_tag, "method": method,
+                "host": host, "port": port, "address": address,
+                "decision": decision, "reason": reason}
+        self.lines.append(line)
+        if self.sink is not None:
+            self.sink.write(json.dumps(line, sort_keys=True) + "\n")
+            self.sink.flush()
+        return line
+
+
+def _split_authority(authority: str, default_port: int) -> tuple[str, int]:
+    authority = authority.strip()
+    if "@" in authority:
+        raise ValueError("credentials in the authority")
+    if authority.startswith("["):
+        end = authority.find("]")
+        if end < 0:
+            raise ValueError("unterminated IPv6 literal")
+        host, rest = authority[1:end], authority[end + 1:]
+        port = int(rest[1:]) if rest.startswith(":") else default_port
+    elif authority.count(":") == 1:
+        host, port_text = authority.split(":")
+        port = int(port_text)
+    else:
+        host, port = authority, default_port
+    if not host or not 0 < port < 65536:
+        raise ValueError("bad authority")
+    return host, port
+
+
+def parse_request_head(head: bytes) -> tuple[str, str, int, bytes]:
+    """(method, host, port, request bytes to send upstream) for one proxy request.
+
+    CONNECT returns empty upstream bytes. An absolute-URI request is rewritten to
+    origin form with Connection: close, hop-by-hop and proxy headers dropped.
+    Raises ValueError for anything that is not a proxy request."""
+    text = head.decode("latin-1")
+    lines = text.split("\r\n")
+    parts = lines[0].split(" ")
+    if len(parts) != 3 or not parts[2].startswith("HTTP/"):
+        raise ValueError("malformed request line")
+    method, target, version = parts
+    if method.upper() == "CONNECT":
+        host, port = _split_authority(target, 443)
+        return "CONNECT", host, port, b""
+    if not target.lower().startswith("http://"):
+        raise ValueError("not an absolute http:// URI")
+    rest = target[len("http://"):]
+    slash = rest.find("/")
+    authority, path = (rest, "/") if slash < 0 else (rest[:slash], rest[slash:])
+    host, port = _split_authority(authority, 80)
+    headers = [line for line in lines[1:] if line
+               and line.split(":", 1)[0].strip().lower() not in _HOP_BY_HOP]
+    out = "\r\n".join([f"{method} {path} {version}", *headers, "Connection: close", "", ""])
+    return method.upper(), host, port, out.encode("latin-1")
+
+
+class EgressProxy:
+    """The asyncio forward proxy. `start()` binds; `close()` stops serving."""
+
+    def __init__(self, allowlist: Allowlist, log: DecisionLog, *,
+                 bind_host: str = "0.0.0.0", port: int = DEFAULT_PORT,
+                 min_interval: float = 0.0,
+                 connect: Callable | None = None):
+        self.allowlist = allowlist
+        self.log = log
+        self.bind_host = bind_host
+        self.port = port
+        self.min_interval = max(0.0, float(min_interval))
+        self._connect = connect or asyncio.open_connection
+        self._server: asyncio.base_events.Server | None = None
+        self._pace_lock = asyncio.Lock()
+        self._last_connect = float("-inf")
+        self.proposed: list[dict] = []
+
+    async def start(self) -> "EgressProxy":
+        self.allowlist.pin()
+        for host, reason in sorted(self.allowlist.pin_refusals.items()):
+            for port in sorted(self.allowlist.entries[host]):
+                self.log.write(method="PIN", host=host, port=port, address="",
+                               decision="refused", reason=f"refused_address: {reason}")
+        self._server = await asyncio.start_server(self._handle, self.bind_host, self.port)
+        sock = self._server.sockets[0]
+        self.port = int(sock.getsockname()[1])
+        return self
+
+    async def close(self) -> None:
+        if self._server is not None:
+            self._server.close()
+            await self._server.wait_closed()
+            self._server = None
+
+    def note_proposed(self, host: str, *, source: str) -> dict:
+        """A host an agent or tool proposes is a coverage note; egress is unchanged."""
+        name = normalise_host(host)
+        note = {"host": name, "source": source, "egress": "unchanged",
+                "in_allowlist": name in self.allowlist.entries}
+        self.proposed.append(note)
+        self.log.write(method="PROPOSE", host=name, port=None, address="",
+                       decision="not_added", reason=f"proposed by {source}: coverage note only")
+        return note
+
+    async def _pace(self) -> None:
+        if not self.min_interval:
+            return
+        async with self._pace_lock:
+            wait = self._last_connect + self.min_interval - time.monotonic()
+            if wait > 0:
+                await asyncio.sleep(wait)
+            self._last_connect = time.monotonic()
+
+    async def _read_head(self, reader: asyncio.StreamReader) -> bytes:
+        return await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), _HEAD_TIMEOUT_SECONDS)
+
+    async def _handle(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        try:
+            await self._serve_one(reader, writer)
+        except (OSError, asyncio.TimeoutError, asyncio.IncompleteReadError,
+                asyncio.LimitOverrunError):
+            pass
+        finally:
+            writer.close()
+
+    async def _serve_one(self, reader, writer) -> None:
+        try:
+            head = await self._read_head(reader)
+            if len(head) > _MAX_HEAD_BYTES:
+                raise ValueError("request head too large")
+            method, host, port, upstream_head = parse_request_head(head)
+        except (ValueError, asyncio.IncompleteReadError, asyncio.LimitOverrunError) as exc:
+            self.log.write(method="?", host="", port=None, address="",
+                           decision="refused", reason=f"bad_request: {exc}")
+            writer.write(b"HTTP/1.1 400 Bad Request\r\nConnection: close\r\n\r\n")
+            await writer.drain()
+            return
+        decision = self.allowlist.decide(host, port)
+        if not decision.allowed:
+            self.log.write(method=method, host=decision.host, port=port,
+                           address=decision.address, decision="refused", reason=decision.reason)
+            writer.write(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n"
+                         b"X-Harness-Egress: refused\r\n\r\n")
+            await writer.drain()
+            return
+        await self._pace()
+        try:
+            up_reader, up_writer = await asyncio.wait_for(
+                self._connect(decision.address, port), _CONNECT_TIMEOUT_SECONDS)
+        except (OSError, asyncio.TimeoutError) as exc:
+            self.log.write(method=method, host=decision.host, port=port, address=decision.address,
+                           decision="error", reason=f"upstream_unreachable ({type(exc).__name__})")
+            writer.write(b"HTTP/1.1 502 Bad Gateway\r\nConnection: close\r\n\r\n")
+            await writer.drain()
+            return
+        self.log.write(method=method, host=decision.host, port=port, address=decision.address,
+                       decision="allowed", reason=decision.reason)
+        if method == "CONNECT":
+            writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            await writer.drain()
+        else:
+            up_writer.write(upstream_head)
+            await up_writer.drain()
+        await _pipe_both(reader, writer, up_reader, up_writer)
+
+
+async def _pipe(src: asyncio.StreamReader, dst: asyncio.StreamWriter) -> None:
+    try:
+        while True:
+            chunk = await src.read(65536)
+            if not chunk:
+                break
+            dst.write(chunk)
+            await dst.drain()
+    except OSError:
+        pass
+    finally:
+        try:
+            if dst.can_write_eof():
+                dst.write_eof()
+        except OSError:
+            pass
+
+
+async def _pipe_both(c_reader, c_writer, u_reader, u_writer) -> None:
+    try:
+        await asyncio.gather(_pipe(c_reader, u_writer), _pipe(u_reader, c_writer))
+    finally:
+        u_writer.close()
+
+
+def config_from_env(raw: str) -> dict:
+    """The container's settings: {"destinations": [[host, port], ...], "run_id",
+    "tool_tag", "port", "min_interval"}."""
+    data = json.loads(raw)
+    if not isinstance(data, dict) or not isinstance(data.get("destinations"), list):
+        raise ValueError(f"{CONFIG_ENV} needs a destinations list")
+    return data
+
+
+async def _serve_forever(config: dict) -> None:
+    allowlist = Allowlist.from_destinations(
+        [(str(h), int(p)) for h, p in config["destinations"]])
+    log = DecisionLog(sys.stdout, run_id=str(config.get("run_id", "")),
+                      tool_tag=str(config.get("tool_tag", "")))
+    proxy = await EgressProxy(allowlist, log, port=int(config.get("port", DEFAULT_PORT)),
+                              min_interval=float(config.get("min_interval", 0.0))).start()
+    log.write(method="START", host="", port=proxy.port, address="", decision="ready",
+              reason=json.dumps(allowlist.describe(), sort_keys=True))
+    await asyncio.Event().wait()
+
+
+def main() -> int:
+    raw = os.environ.get(CONFIG_ENV, "")
+    try:
+        config = config_from_env(raw)
+    except ValueError as exc:
+        print(f"egress_proxy: {exc}", file=sys.stderr)
+        return 2
+    asyncio.run(_serve_forever(config))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
