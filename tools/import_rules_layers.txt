@@ -31,6 +31,7 @@ harness.events*
 harness.evidence
 harness.evidence_audit
 harness.evidence_redaction
+harness.proof_assessment
 harness.exchange_text
 harness.finding_triage
 harness.flow_kinds
@@ -92,6 +93,7 @@ harness.data_maintenance
 harness.engagement
 harness.engagement_policy
 harness.evidence_ledger
+harness.evidence_bundle
 harness.job_status
 harness.knowledge
 harness.run_journal
@@ -192,6 +194,7 @@ harness.pattern_memory
 harness.pivot_memory
 harness.plan_dispatch
 harness.report_generator
+harness.report_negatives
 harness.run_handoff
 harness.run_manifest
 harness.worklist_investigator

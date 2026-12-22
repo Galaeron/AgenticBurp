@@ -78,7 +78,7 @@ _UNREDACTED_BLOB_FLAGS = 0
 # ---------------------------------------------------------------------------
 from harness.store_schema import (  # noqa: E402
     _SCHEMA, _PLAN_SCHEMA, _CHAIN_SCHEMA, _COVERAGE_SCHEMA, _IDENTITY_SCHEMA, _EVIDENCE_SCHEMA,
-    _PROOF_IDENTITY_VERSION, _PROOF_IDENTITY_SCHEMA, _PROOF_EVIDENCE_SOURCE_SCHEMA,
+    _PROOF_IDENTITY_VERSION, _PROOF_IDENTITY_SCHEMA, _PROOF_EVIDENCE_SOURCE_SCHEMA, _PROOF_ASSESSMENT_SCHEMA,
     _DECLARATIONS_VERSION, _DECLARATIONS_SCHEMA, _FINDING_INPUTS_VERSION, _FINDING_INPUTS_SCHEMA,
     _PLAN_DISPATCH_VERSION, _PLAN_DISPATCH_SCHEMA, _PLANE_DISPATCH_VERSION, _PLANE_DISPATCH_SCHEMA,
     _LEDGER_SCHEMA, _LEDGER_CHAIN_VERSION, _LEDGER_CHAIN_SCHEMA, _EVIDENCE_BLOB_SCHEMA,
@@ -92,7 +92,7 @@ from harness.store_writer import (  # noqa: E402
 )
 from harness.store_migrations import (  # noqa: E402
     StoreSchemaTooNew, _VERSION_TABLE, _run_script, _m1_baseline, _ENGAGEMENT_PARTS_SCHEMA,
-    _m2_engagement_parts, _m3_drop_work_items, _MIGRATIONS, LATEST_SCHEMA_VERSION, _CREATE_TABLE, _INLINE_TABLES,
+    _m2_engagement_parts, _m3_drop_work_items, _m4_proof_assessment, _MIGRATIONS, LATEST_SCHEMA_VERSION, _CREATE_TABLE, _INLINE_TABLES,
     expected_tables, schema_version, _refuse_newer, _missing_tables, migrate,
 )
 from harness.store_layout import (  # noqa: E402
@@ -129,7 +129,7 @@ from harness.store_plans import (  # noqa: E402
     persist_plane_submission, record_plan_dispatch, mark_plan_not_dispatchable, plan_dispatch_notes,
 )
 from harness.store_proofs import (  # noqa: E402
-    persist_proof_record, _proof_row_to_dict, proofs_for_case, best_proof_for_case,
+    persist_proof_record, _proof_row_to_dict, _assessment_of, proofs_for_case, best_proof_for_case,
     EVIDENCE_BLOB_UNREDACTED_POLICY, UnredactedEvidenceError, evidence_blob_redaction_status, _insert_evidence_blob,
     put_evidence_blob, iter_evidence_blobs, get_evidence_blob, evidence_blob_resolves,
     proofs_for_run, stored_proof_artifacts_resolve,

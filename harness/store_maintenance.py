@@ -312,6 +312,8 @@ def wipe_engagement(host: str) -> dict:
         ).rowcount
         conn.execute("DELETE FROM proof_evidence_source "
                      "WHERE proof_id NOT IN (SELECT proof_id FROM proof_records)")
+        conn.execute("DELETE FROM proof_assessment "
+                     "WHERE proof_id NOT IN (SELECT proof_id FROM proof_records)")
 
         # (f) finding_observations -- fingerprint IN fingerprints.
         if target_fingerprints:

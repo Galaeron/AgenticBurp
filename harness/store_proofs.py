@@ -51,6 +51,12 @@ def persist_proof_record(proof) -> tuple[bool, str]:
             conn.execute(
                 "INSERT OR IGNORE INTO proof_evidence_source (proof_id, evidence_source, created_at) "
                 "VALUES (?,?,?)", (proof.proof_id, proof.evidence_source, proof.created_at))
+        assessment = proof.assessment()
+        if assessment:
+            conn.execute(
+                "INSERT OR IGNORE INTO proof_assessment (proof_id, assessment_json, created_at) "
+                "VALUES (?,?,?)", (proof.proof_id, json.dumps(assessment, sort_keys=True),
+                                   proof.created_at))
         conn.commit()
         return True, "accepted"
     finally:
@@ -63,7 +69,7 @@ def _proof_row_to_dict(row) -> dict:
      parameter_location, parameter_name, workflow_state_id, finding_ref, validator, validator_version,
      verdict, executed, legacy, baseline_artifact_id, attack_artifact_id,
      control_artifact_ids_json, expected_invariant, observed_result, limitation, created_at,
-     policy_fingerprint, evidence_source) = row
+     policy_fingerprint, evidence_source, assessment_json) = row
     return {
         "proof_id": proof_id,
         "case": {"run_id": run_id, "case_id": case_id, "principal_id": principal_id,
@@ -78,7 +84,20 @@ def _proof_row_to_dict(row) -> dict:
         "limitation": limitation, "created_at": created_at,
         "policy_fingerprint": policy_fingerprint or "",
         **({"evidence_source": evidence_source} if evidence_source else {}),
+        **_store._assessment_of(assessment_json),
     }
+
+
+def _assessment_of(assessment_json: str) -> dict:
+    """The stored assessment object; {} for a proof written before the table (or
+    an unreadable row, which then reads as an unassessed proof, never a stronger one)."""
+    if not assessment_json:
+        return {}
+    try:
+        value = json.loads(assessment_json)
+    except ValueError:
+        return {}
+    return value if isinstance(value, dict) else {}
 
 
 def proofs_for_case(case_id: str) -> list[dict]:

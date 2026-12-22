@@ -87,6 +87,12 @@ class ValidationResult:
     # An observation ("not a vulnerability", severity info) never
     # confirms a vulnerability-class finding, whatever routed it.
     observation: bool = False
+    # The measured impact with its denominator, counted by the leg from its own
+    # sends ("3 of 20 payloads returned rows": hits 3, trials 20, unit "payloads
+    # returned rows"). Trials 0 means not measured. Copied onto the ProofRecord.
+    impact_hits: int = 0
+    impact_trials: int = 0
+    impact_unit: str = ""
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "confirmed", status_confirms(self.status))
@@ -153,12 +159,37 @@ class SentAnswer(tuple):
         return answer
 
 
-def proof_artifact_kwargs(result) -> dict:
+def proof_artifact_kwargs(result, target_url: str = "") -> dict:
     """ProofRecord.from_validation_result keyword arguments for the exchanges a
     result names. Only a reached verdict (confirmed / not_confirmed) that names
-    at least one exchange declares executed=True; anything else stays legacy."""
+    at least one exchange declares executed=True; anything else stays legacy.
+
+    Also carries the structured inputs of the proof's assessment: the control
+    outcome, numeric confidence, measured impact counts and the URL the leg sent
+    to (`target_url`; a lab address makes the proof "proven lab")."""
     if (getattr(result, "status", "") or "").lower() not in ("confirmed", "not_confirmed"):
         return {}
+    return {**_artifact_kwargs(result), **_assessment_kwargs(result, target_url)}
+
+
+def _assessment_kwargs(result, target_url: str) -> dict:
+    out: dict = {}
+    control = getattr(result, "control_outcome", "") or ""
+    if control:
+        out["control_outcome"] = control
+    confidence = getattr(result, "confidence", None)
+    if isinstance(confidence, (int, float)) and not isinstance(confidence, bool) and confidence > 0:
+        out["confidence"] = float(confidence)
+    trials = getattr(result, "impact_trials", 0) or 0
+    if isinstance(trials, int) and trials > 0:
+        out.update(impact_hits=int(getattr(result, "impact_hits", 0) or 0), impact_trials=trials,
+                   impact_unit=getattr(result, "impact_unit", "") or "")
+    if target_url:
+        out["target_url"] = target_url
+    return out
+
+
+def _artifact_kwargs(result) -> dict:
     # A tool-reported verdict names no exchanges of its own; its marker still
     # travels so the proof is accounted as tool-reported, not as a bare legacy one.
     source = getattr(result, "evidence_source", "") or ""

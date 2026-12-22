@@ -196,6 +196,19 @@ CREATE TABLE IF NOT EXISTS proof_evidence_source (
 );
 """
 
+# ProofRecord's assessment (counterevidence, confidence_rationale, measured impact,
+# proven_by; harness.proof_assessment), as one JSON object per proof. Additive side
+# table keyed on proof_id (migration 4): proof_records is not altered, nothing is
+# backfilled, and a proof without a row reads back with the defaults, i.e. exactly
+# as it was written. Rollback: DROP TABLE proof_assessment.
+_PROOF_ASSESSMENT_SCHEMA = """
+CREATE TABLE IF NOT EXISTS proof_assessment (
+    proof_id TEXT PRIMARY KEY,
+    assessment_json TEXT NOT NULL,
+    created_at REAL NOT NULL
+);
+"""
+
 # Persistence of the operator's per-target declarations (protected_paths and
 # authz.owners-shaped entries), saved only by an explicit save and read only when a
 # request opts in (server: PUT /engagement/{host}/declarations, investigate's
@@ -551,10 +564,12 @@ _PROOF_COLUMNS = (
 # Every proof read joins its persisted policy fingerprint ("" when absent).
 _PROOF_SELECT = (
     ", ".join(f"p.{col.strip()}" for col in _PROOF_COLUMNS.split(","))
-    + ", COALESCE(i.policy_fingerprint, ''), COALESCE(es.evidence_source, '')"
+    + ", COALESCE(i.policy_fingerprint, ''), COALESCE(es.evidence_source, ''),"
+    " COALESCE(pa.assessment_json, '')"
     " FROM proof_records p LEFT JOIN proof_identity i"
     f" ON i.proof_id = p.proof_id AND i.identity_version = {_PROOF_IDENTITY_VERSION}"
     " LEFT JOIN proof_evidence_source es ON es.proof_id = p.proof_id"
+    " LEFT JOIN proof_assessment pa ON pa.proof_id = p.proof_id"
 )
 
 
