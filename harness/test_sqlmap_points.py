@@ -270,8 +270,8 @@ class SqlmapPointsCallerTests(_ProofCallerBase, unittest.TestCase):
     def test_control_without_the_restriction_probes_the_other_parameter(self):
         original = SqlmapValidator._boolean_probe_fallback
 
-        async def unrestricted(self, finding, exchange, only_params=None):
-            return await original(self, finding, exchange)
+        async def unrestricted(self, finding, exchange, only_params=None, count=None):
+            return await original(self, finding, exchange, count=count)
         app = _search_app(blind={"q", "r"})
         with patch.object(SqlmapValidator, "_boolean_probe_fallback", unrestricted):
             self._run(app, self._post, _JSON_R_BOOLEAN)

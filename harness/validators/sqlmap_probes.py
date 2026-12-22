@@ -15,7 +15,10 @@ import httpx
 
 from harness.models import Finding, HttpExchange
 from .base import ValidationResult
-from .sqlmap_policy import _ERROR_PROBE_SENDS, _TECHNIQUE_PROBE_CAPABILITY, _UNION_PROBE_MIN_SENDS
+from .impact_count import ImpactCount, counting_enabled
+from .sqlmap_policy import (
+    _ERROR_PROBE_SENDS, _TECHNIQUE_PROBE_CAPABILITY, _UNION_PROBE_MIN_SENDS, WRITE_METHODS,
+)
 from .sqlmap_params import (
     boolean_probe_payloads, _content_type_of, _csrf_field_name, _error_probe_values, _extract_token,
     _form_top_level_params, _inferred_content_type_for_body, _json_top_level_params, _looks_like_json,
@@ -24,6 +27,10 @@ from .sqlmap_params import (
 )
 from .sqlmap_signals import _looks_like_db_error, _looks_like_db_syntax_error, _text_has_db_error_markers
 from .sqlmap_report import _payload_boundary, _point_label, _union_column_count
+
+# The boolean probe's measured impact: of the parameters compared, those whose
+# truth-value flip changed the answer the same stable way the confirming one did.
+IMPACT_PARAMS = "parameters answered a stable truth-value differential"
 
 
 @dataclass(frozen=True)
@@ -47,6 +54,13 @@ class _BooleanProbeTally:
     errors: list[str] = field(default_factory=list)
     had_clean_comparison: bool = False
     cmd_desc: list[str] = field(default_factory=list)
+    count: ImpactCount = field(default_factory=lambda: ImpactCount(IMPACT_PARAMS))
+
+
+def _differential_holds(resp_a, resp_b, stable: bool) -> bool:
+    """The boolean probe's oracle: a repeated true/false difference that is not two DB errors."""
+    both_db_errors = _looks_like_db_error(resp_a) and _looks_like_db_error(resp_b)
+    return stable and _responses_differ(resp_a, resp_b) and not both_db_errors
 
 
 def _boolean_probe_setup(exchange: HttpExchange, body: str, body_kind: str | None,
@@ -139,7 +153,8 @@ class SqlmapProbes:
     run_context: Any
 
     async def _technique_probe(self, finding: Finding, exchange: HttpExchange,
-                               point: dict, technique: str) -> ValidationResult | None:
+                               point: dict, technique: str,
+                               count: ImpactCount | None = None) -> ValidationResult | None:
         """Harness-side reproduction of an error-based or UNION point on one parameter.
 
         The harness's own payloads only. sqlmap's reported payload is read for the
@@ -157,7 +172,11 @@ class SqlmapProbes:
           echo control (the marker sent as the plain value) does not return it.
 
         None when the point cannot be reproduced this way, the evidence is not there,
-        or a send failed at the transport (the tool-reported lead stays)."""
+        or a send failed at the transport (the tool-reported lead stays).
+
+        `count` (the reported points' measured impact) gains one trial per point
+        whose attack was sent, a hit when it reproduced; a ceiling refusal or a
+        failed send stops it."""
         original = _technique_probe_original(exchange, point)
         if original is None:
             return None
@@ -170,6 +189,8 @@ class SqlmapProbes:
             return None
         setup = self._technique_probe_setup(finding, exchange, point, technique)
         if setup is None:
+            if count is not None:
+                count.stop("the case's mutating ceiling")
             return None
         label = _point_label(point)
         try:
@@ -182,8 +203,12 @@ class SqlmapProbes:
             else:
                 found = await self._technique_union_probe(setup, label, point, original, boundary,
                                                           baseline)
-        except (httpx.HTTPError, ValueError, TypeError):
+        except (httpx.HTTPError, ValueError, TypeError) as exc:
+            if count is not None:
+                count.stop(f"a send was refused or failed ({exc})")
             return None
+        if count is not None:
+            count.add(found is not None)
         if found is None:
             return None
         evidence, attack, control = found
@@ -304,7 +329,7 @@ class SqlmapProbes:
 
     async def _boolean_probe_fallback(
         self, finding: Finding, exchange: HttpExchange,
-        only_params: list[tuple[str, str]] | None = None,
+        only_params: list[tuple[str, str]] | None = None, count: ImpactCount | None = None,
     ) -> ValidationResult | None:
         """Dependency-free confirmation for SQL injection when sqlmap isn't
         installed. NOT limited to credential/auth fields -- SQLi is not an
@@ -338,6 +363,12 @@ class SqlmapProbes:
         body_json) restricts the candidates to those parameters, so a tool's
         reported injection point is replayed without probing the others.
 
+        Measured impact: in active mode, once a parameter confirms (the verdict),
+        the remaining candidates are compared too and the result carries how many
+        of the parameters compared answered the same differential. A refused or
+        failed send ends that count, never the verdict. A caller's `count` (the
+        reported points) receives each comparison instead and stamps it itself.
+
         Returns None (not a ValidationResult) when there are no query or
         body parameters to mutate at all -- the caller falls back to a
         plain "sqlmap not found" error in that case, since this probe's
@@ -353,13 +384,43 @@ class SqlmapProbes:
         # shaped text for perfectly ordinary input doesn't get flagged
         # just for continuing to do so under a mutated value.
         baseline_already_errors = _text_has_db_error_markers(exchange.response_body or "")
-        tally = _BooleanProbeTally()
-        for location, param in candidates:
+        tally = _BooleanProbeTally() if count is None else _BooleanProbeTally(count=count)
+        for i, (location, param) in enumerate(candidates):
             confirmed = await self._boolean_probe_param(
                 finding, setup, location, param, baseline_already_errors, tally)
-            if confirmed is not None:
-                return confirmed
+            if confirmed is None:
+                continue
+            if count is None and await self._boolean_probe_count_rest(setup, candidates[i + 1:],
+                                                                      tally.count):
+                tally.count.stamp(confirmed)
+            return confirmed
         return self._boolean_probe_verdict(finding, tally)
+
+    async def _boolean_probe_count_rest(self, setup: _BooleanProbeSetup,
+                                        rest: list[tuple[str, str]], count: ImpactCount) -> bool:
+        """Compare the candidates after the confirming one, for the measured impact only.
+
+        Active mode only, and never on a write method; False (nothing sent, no count) otherwise.
+        The confirming parameter's own baseline replay is not repeated here."""
+        if (not counting_enabled(self.run_context)
+                or setup.exchange.method.upper() in WRITE_METHODS):
+            return False
+        for location, param in rest:
+            if count.stopped:
+                break
+            targets = _boolean_probe_targets(setup, location, param)
+            if targets is None:
+                continue
+            try:
+                resp_a, resp_b, stable = await self._boolean_probe_pairs(setup, location, targets)
+            except httpx.HTTPError as exc:
+                count.stop(f"a send was refused or failed ({exc})")
+                break
+            except Exception as exc:  # boundary: a counting send never changes the verdict
+                count.stop(f"a send failed ({type(exc).__name__})")
+                break
+            count.add(_differential_holds(resp_a, resp_b, stable))
+        return True
 
     def _boolean_probe_candidates(
         self, exchange: HttpExchange, content_type: str, body: str,
@@ -398,18 +459,19 @@ class SqlmapProbes:
             resp_a, resp_b, stable = await self._boolean_probe_pairs(setup, location, targets)
         except httpx.HTTPError as e:
             tally.errors.append(f"{label}: probe failed ({e})")
+            tally.count.stop(f"a send was refused or failed ({e})")
             return None
         tally.had_clean_comparison = True
+        tally.count.add(_differential_holds(resp_a, resp_b, stable))
 
         evidence = (
             f"{label}: tautology ({setup.true_payload}) -> HTTP {resp_a.status_code} "
             f"({len(resp_a.content)}b); contradiction ({setup.false_payload}) -> "
             f"HTTP {resp_b.status_code} ({len(resp_b.content)}b)"
         )
-        both_db_errors = _looks_like_db_error(resp_a) and _looks_like_db_error(resp_b)
         if not stable:
             evidence += "; the repeated pair did not reproduce it (unstable endpoint)"
-        elif _responses_differ(resp_a, resp_b) and not both_db_errors:
+        elif _differential_holds(resp_a, resp_b, stable):
             try:
                 # The original value, replayed: the reference answer the
                 # differential is audited against (Ticket 6 proof baseline).
