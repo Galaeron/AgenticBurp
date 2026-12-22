@@ -1,14 +1,18 @@
 """Typed request/outcome records and the per-dispatch case view (CaseRun, bind_case),
-split from run_context.py. Import these names from harness.run_context.
+split from run_context.py. Import these names from harness.run_context. This module
+never imports that facade at import time.
 """
 from __future__ import annotations
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import contextlib
 import re
 from dataclasses import dataclass, field
 
 import httpx
+
+if TYPE_CHECKING:
+    from harness.run_context import RunContext, TargetTransport
 
 
 # A ", " that starts another cookie ("name=") -- never the one inside an Expires
@@ -119,10 +123,11 @@ class CaseRun:
     def __setattr__(self, name, value) -> None:
         setattr(self._run, name, value)
 
-    def target_transport(self) -> "_rc.TargetTransport":
-        return _rc.TargetTransport(cast("_rc.RunContext", self))
+    def target_transport(self) -> "TargetTransport":
+        from harness.run_context import TargetTransport   # run_context imports this module
+        return TargetTransport(cast("RunContext", self))
 
-    def executor(self) -> "_rc.TargetTransport":
+    def executor(self) -> "TargetTransport":
         return self.target_transport()
 
 
@@ -164,6 +169,3 @@ def case_ref_of(run) -> str:
     """The case a run view sends under (CaseRun), or "" for a plain run."""
     return getattr(run, "case_ref", "") if isinstance(run, CaseRun) else ""
 
-
-# Bound last (run_context imports this module): read only at call time.
-from harness import run_context as _rc  # noqa: E402

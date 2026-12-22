@@ -30,7 +30,7 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import urlsplit
 
-from harness import browser_driver, cache, engagement_builder, store
+from harness import browser_driver, browser_driver_router, cache, engagement_builder, store
 from harness.role_crawl import RoleSession
 from harness.test_spa_declared_views import _APP_JS, _CHROMIUM, _config
 
@@ -119,13 +119,13 @@ class ScriptBudgetCrawlTest(unittest.TestCase):
         self.assertIn("/api/reports", _Handler.seen)
 
     def test_control_a_count_of_six_drops_the_router_bundle(self):
-        with mock.patch.object(browser_driver, "_MAX_SCRIPT_BODIES", 6):
+        with mock.patch.object(browser_driver_router, "_MAX_SCRIPT_BODIES", 6):
             _state, spa = self._build()
         self.assertEqual(spa["declared"], [], spa)
         self.assertNotIn("/api/reports", _Handler.seen)
 
     def test_control_a_byte_budget_too_small_for_the_bundle_keeps_it_out(self):
-        with mock.patch.object(browser_driver, "_SCRIPT_BYTES_TOTAL", len(_APP_JS) - 1):
+        with mock.patch.object(browser_driver_router, "_SCRIPT_BYTES_TOTAL", len(_APP_JS) - 1):
             _state, spa = self._build()
         self.assertEqual(spa["declared"], [], spa)
 

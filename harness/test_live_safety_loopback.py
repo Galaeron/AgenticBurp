@@ -50,6 +50,7 @@ import httpx
 
 import harness.coverage_manifest as cm
 from harness import run_context as rc
+from harness import run_context_destination
 from harness import run_changes, safety_gate, workflow_engine
 from harness import test_write_integrity as _wi
 from harness.coverage_evidence_case import EvidenceCase, evidence_for
@@ -239,7 +240,7 @@ class DnsRebindingPinTests(_Loopback):
                                  "requests_seen": 0})
 
     async def test_negative_control_without_the_connect_pin_the_rebound_address_is_reached(self):
-        with patch.object(rc, "_pinned_backend", lambda pins: None):
+        with patch.object(run_context_destination, "_pinned_backend", lambda pins: None):
             good, internal, _resolver, checked, outs, _pinned = await self._rebound_sends()
         self.assertEqual(checked, "127.0.0.1")
         self.assertEqual([o.outcome for o in outs], ["ok", "ok", "ok"])
@@ -366,7 +367,7 @@ class EnvironmentProxyTests(_Loopback):
             return httpx.AsyncClient(follow_redirects=False, verify=verify, timeout=timeout,
                                      cookies=httpx.Cookies(), http2=http2)
 
-        with patch.object(rc, "_target_client", env_trusting_client):
+        with patch.object(run_context_destination, "_target_client", env_trusting_client):
             good, _internal, _outs, _pinned = await self._proxied_env_sends()
         self.assertGreaterEqual(len(self.proxy.seen), 3, self.proxy.seen)
         self.assertEqual(good.seen, [])

@@ -138,12 +138,12 @@ class CoverageBlockedLegTests(_RunCase, unittest.TestCase):
 
     def test_fault_injection_projecting_blocked_as_negative_is_detected(self):
         """Fault injection: the old projection (anything unmapped is a negative)."""
-        from harness import coverage_tracker
+        from harness import coverage_tracker_tables
         from harness.coverage_model import CellStatus
         legacy = {"confirmed": CellStatus.CONFIRMED, "not_confirmed": CellStatus.NOT_DETECTED,
                   "skipped": CellStatus.SKIPPED, "error": CellStatus.ERROR}
-        with patch.object(coverage_tracker, "_LEG_STATUS", legacy), \
-                patch.object(coverage_tracker, "_LEG_STATUS_UNKNOWN", CellStatus.NOT_DETECTED):
+        with patch.object(coverage_tracker_tables, "_LEG_STATUS", legacy), \
+                patch.object(coverage_tracker_tables, "_LEG_STATUS_UNKNOWN", CellStatus.NOT_DETECTED):
             report, results = self._drive(self._sqlmap_blocked())
         self.assertEqual([r.status for r in results], ["blocked"])
         self.assertEqual(report["tested"], 1,

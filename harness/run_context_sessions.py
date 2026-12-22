@@ -2,7 +2,10 @@
 
 One persistent client and cookie jar per principal (SessionManager) and the
 per-route 5xx circuit (TransportHealth). Import these names from
-harness.run_context; this module reads run_context's names at call time.
+harness.run_context. This module never imports that facade: it owns `_clock` (a test
+patches it here, and run_context's own code reads it here), and it reads
+`_target_client` on run_context_destination and `is_identity_credential_header` on
+security at call time, so a patch on those owners reaches it.
 """
 from __future__ import annotations
 
@@ -13,7 +16,12 @@ from dataclasses import dataclass, field
 
 import httpx
 
+from harness import run_context_destination, security
+from harness.run_context_scope import ScopePolicy
 from harness.tls_policy import TLSPolicy
+
+# The monotonic clock the route circuit and the session recheck read (a test patches it).
+_clock = time.monotonic
 
 
 # ---------------------------------------------------------------------------
@@ -90,11 +98,11 @@ class ManagedSession:
         profile = policy.profile_for(destination)
         if profile.pool_key:
             if profile.pool_key not in self._fixture_clients:
-                self._fixture_clients[profile.pool_key] = _rc._target_client(
+                self._fixture_clients[profile.pool_key] = run_context_destination._target_client(
                     verify=profile.context, timeout=timeout, http2=http2, pins=address_pins)
             return self._fixture_clients[profile.pool_key]
         if self._client is None:
-            self._client = _rc._target_client(verify=profile.context, timeout=timeout,
+            self._client = run_context_destination._target_client(verify=profile.context, timeout=timeout,
                                           http2=http2, pins=address_pins)
         return self._client
 
@@ -114,7 +122,7 @@ class SessionManager:
     def register(self, session_id: str, principal_id: str, headers: dict | None = None, *,
                  allowed_origins=None, role: str = "user", name: str = "",
                  principal=None, ephemeral: bool = False) -> ManagedSession:
-        normalized = frozenset(_rc.ScopePolicy.origin_of(o) for o in (allowed_origins or []))
+        normalized = frozenset(ScopePolicy.origin_of(o) for o in (allowed_origins or []))
         if "" in normalized:
             raise ValueError("sessions require valid HTTP(S) allowed origins")
         if headers and not normalized:
@@ -212,16 +220,16 @@ class SessionManager:
         # does not say who is calling, so it neither blocks the match nor is
         # removed -- it stays in the returned headers and is sent as captured.
         wanted = {k.lower(): v for k, v in supplied.items()
-                  if _rc.is_identity_credential_header(k)}
+                  if security.is_identity_credential_header(k)}
         if not wanted:
             return None, supplied
         for session in self._by_id.values():
             actual = {k.lower(): v for k, v in session.headers.items()
-                      if _rc.is_identity_credential_header(k)}
+                      if security.is_identity_credential_header(k)}
             if actual == wanted:
                 return session.session_id, {
                     k: v for k, v in supplied.items()
-                    if not _rc.is_identity_credential_header(k)}
+                    if not security.is_identity_credential_header(k)}
         return None, supplied
 
     def identity_principal(self, headers: dict | None) -> str:
@@ -275,7 +283,7 @@ class TransportHealth:
     @staticmethod
     def route_key(method: str, url: str) -> tuple:
         from harness import engagement   # lazy: the one route-template normalizer
-        return ((method or "GET").upper(), _rc.ScopePolicy.origin_of(url),
+        return ((method or "GET").upper(), ScopePolicy.origin_of(url),
                 engagement.normalize_path(url))
 
     @staticmethod
@@ -284,7 +292,7 @@ class TransportHealth:
         anonymous can still answer an authenticated user (and an IDOR leg needs
         that answer), so each identity's circuit is its own."""
         principal = (session.principal_id if session is not None
-                     and _rc.ScopePolicy.origin_of(url) in session.allowed_origins else "")
+                     and ScopePolicy.origin_of(url) in session.allowed_origins else "")
         return TransportHealth.route_key(method, url) + (principal,)
 
     def record_event(self, kind: str, message: str, **detail) -> None:
@@ -302,7 +310,7 @@ class TransportHealth:
             state = self._routes.get(key)
             if state is None or not state.open:
                 return False
-            now = _rc._clock()
+            now = _clock()
             if now - state.opened_at >= cooldown:
                 state.opened_at = now
                 return False
@@ -315,7 +323,7 @@ class TransportHealth:
                 state.errors_5xx += 1
                 if (not state.saw_non_5xx and not state.open
                         and state.errors_5xx >= max(1, threshold)):
-                    state.open, state.opened_at = True, _rc._clock()
+                    state.open, state.opened_at = True, _clock()
                     if not state.reported:
                         state.reported = True
                         self._events.append({
@@ -332,6 +340,3 @@ class TransportHealth:
             return [{"route": f"{k[0]} {k[2]}", "origin": k[1], "errors_5xx": s.errors_5xx}
                     for k, s in self._routes.items() if s.open]
 
-
-# Bound last (run_context imports this module): read only at call time.
-from harness import run_context as _rc  # noqa: E402

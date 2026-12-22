@@ -24,7 +24,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from harness import coverage_tracker
+from harness import coverage_tracker_drive, coverage_tracker_tables
 from harness import test_coverage_replay_dedupe as dedupe
 from harness.coverage_model import CHECKS_BY_ID, CellStatus
 from harness.coverage_tracker import build_coverage_cases_driven, build_coverage_driven
@@ -42,7 +42,7 @@ CMDI = "WSTG-INJT-12"
 
 
 class _Clock:
-    """A fake `time` module for coverage_tracker: legs advance it by hand."""
+    """A fake `time` module for coverage_tracker_drive: legs advance it by hand."""
 
     def __init__(self):
         self.now = 1000.0
@@ -87,7 +87,7 @@ class TimeFairDriveTests(unittest.TestCase):
             return SimpleNamespace(status="not_confirmed", sent_count=1, summary="stub leg",
                                    tested_parameters=((case.parameter_location, case.parameter_name),))
         out = []
-        with patch.object(coverage_tracker, "time", clock):
+        with patch.object(coverage_tracker_drive, "time", clock):
             limit = None if deadline is None else clock.now + deadline
             if case_drive:
                 report = asyncio.run(build_coverage_cases_driven(
@@ -113,10 +113,10 @@ class TimeFairDriveTests(unittest.TestCase):
 
     def test_negative_control_the_count_fair_order_starves_the_quick_check(self):
         def count_fair(items, unauthenticated=frozenset(), spent=None):
-            return coverage_tracker._fair_cells(items, unauthenticated)
+            return coverage_tracker_tables._fair_cells(items, unauthenticated)
         for case_drive in (False, True):
             with self.subTest(case_drive=case_drive), \
-                    patch.object(coverage_tracker, "_time_fair_cells", count_fair):
+                    patch.object(coverage_tracker_tables, "_time_fair_cells", count_fair):
                 report, calls, left = self.drive(case_drive)
                 self.assertEqual(report["drive_stopped_by"], "time budget")
                 self.assertLessEqual(calls.count("cors"), 4, calls)

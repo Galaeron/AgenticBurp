@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from harness import categories, issues, store
+from harness import categories, issues, store, writeups
 from harness import report_generator as rg
 from harness.models import Finding, HttpExchange
 
@@ -129,7 +129,7 @@ class CanonicalizeTests(unittest.TestCase):
     def test_new_classes_are_canonical_and_enumerated(self):
         for cls in ("insecure_transport", "missing_headers", "bfla"):
             self.assertIn(cls, categories.CANONICAL_CATEGORIES)
-            self.assertIn(cls, rg._REMEDIATION_HINTS)
+            self.assertIn(cls, writeups._REMEDIATION_HINTS)
             self.assertIn(cls, {r["category"] for r in _coverage_rows()})
 
     def test_legacy_reading_is_frozen(self):

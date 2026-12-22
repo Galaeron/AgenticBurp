@@ -57,13 +57,8 @@ from harness.orchestrator_chain import ChainMixin
 from harness.orchestrator_confirm import ConfirmMixin
 from harness.orchestrator_detect import DetectMixin
 from harness.orchestrator_helpers import (
-    _accepts_xml,
     _carries_jwt,
     _exchange_text,
-    _has_file_shape,
-    _has_injectable_param,
-    _has_redirect_param,
-    _has_url_param,
     _jwt_identity,
     _verify_component_observation,
     bounded_gather,
@@ -85,13 +80,8 @@ from harness.validators import ValidatorRegistry
 # add a name here only for an importer that cannot take it from its defining module.
 __all__ = [
     "Orchestrator",
-    "_accepts_xml",
     "_carries_jwt",
     "_exchange_text",
-    "_has_file_shape",
-    "_has_injectable_param",
-    "_has_redirect_param",
-    "_has_url_param",
     "_jwt_identity",
     "_verify_component_observation",
     "bounded_gather",

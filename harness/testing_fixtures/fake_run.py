@@ -61,13 +61,13 @@ def _close(run: RunContext) -> None:
 
 def fake_transport(test, handler: Callable[[httpx.Request], httpx.Response]) -> None:
     """Route every client a run builds through `handler` for `test`'s lifetime."""
-    from harness import run_context
+    from harness import run_context_destination
 
     def _client(*, verify, timeout, http2, pins):
         return httpx.AsyncClient(follow_redirects=False, timeout=timeout,
                                  cookies=httpx.Cookies(), trust_env=False,
                                  transport=httpx.MockTransport(handler))
-    patcher = mock.patch.object(run_context, "_target_client", _client)
+    patcher = mock.patch.object(run_context_destination, "_target_client", _client)
     patcher.start()
     test.addCleanup(patcher.stop)
 
