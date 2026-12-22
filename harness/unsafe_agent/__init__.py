@@ -1,1 +1,2 @@
-"""The unsafe-mode agent loop (harness-pinned tools; see precondition, traffic, http_send)."""
+"""The unsafe-mode agent loop: tools (precondition, traffic, http_send), the one
+step gate (executor) with its phases, confirmations and budgets (gates)."""
