@@ -74,7 +74,9 @@ def object_ref(path: str, response_body: str | None = None) -> str:
         except Exception:  # boundary: handoff bookkeeping; never decides a result
             data = None
         if isinstance(data, dict):
-            inner = data.get("data") if isinstance(data.get("data"), dict) else data
+            inner = data.get("data")
+            if not isinstance(inner, dict):
+                inner = data
             value = inner.get("id")
             if isinstance(value, (int, str)) and not isinstance(value, bool) and str(value):
                 return f"created:{str(value)[:64]}"
