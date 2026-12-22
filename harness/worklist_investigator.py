@@ -605,7 +605,10 @@ class _WorklistSweep:
     `max_nodes` slot; it is skipped as `scanner_overlap` (its shape-driven legs
     still run). A node whose request carries query, form or JSON parameters keeps
     its injection probe either way. The engagement passes its run's
-    `reporting.scanner_overlap_appendix`; None or the shipped default is off."""
+    `reporting.scanner_overlap_appendix`; None or the shipped default is off.
+
+    `only_endpoints` (the coverage gap feed) limits the sweep to the worklist nodes
+    whose "METHOD path" key it names; None sweeps the whole worklist."""
     probe_fn: Any
     state: Any
     base_url: str
@@ -623,6 +626,7 @@ class _WorklistSweep:
     on_outcome: Any = None
     legs_done: set[str] | None = None
     scanner_overlap_appendix: bool | None = None
+    only_endpoints: set[str] | None = None
     outcomes: list[dict] = dataclasses.field(default_factory=list)
     investigated: int = 0
     precondition_run: int = 0
@@ -635,9 +639,16 @@ class _WorklistSweep:
     extra_probes_run: int = 0
 
     def nodes(self):
-        """The worklist's capture variants, duplicate captures left out (and listed)."""
+        """The worklist's capture variants, duplicate captures left out (and listed).
+        With `only_endpoints`, only the nodes whose "METHOD path" it names."""
+        only = self.only_endpoints
+        # A named node is swept wherever it ranks, so the limit does not cut it off.
+        limit = (max(self.worklist_limit, len(getattr(self.state, "endpoints", None) or ()))
+                 if only is not None else self.worklist_limit)
+        ranked = (node for node in self.state.worklist(limit)
+                  if only is None or f"{node.get('method', 'GET')} {node.get('path')}" in only)
         return _without_duplicate_captures(
-            (variant for node in self.state.worklist(self.worklist_limit)
+            (variant for node in ranked
              for variant in captured_nodes(node, self.base_url, self.roles)), self.duplicates)
 
     def _skip(self, node: dict, reason: str, **extra) -> None:
@@ -981,6 +992,7 @@ async def investigate_worklist(
     on_outcome=None,
     legs_done: set[str] | None = None,
     scanner_overlap_appendix: bool | None = None,
+    only_endpoints: set[str] | None = None,
 ) -> list[dict]:
     """Drive `probe_fn` over the top `max_nodes` actionable worklist nodes.
 
@@ -993,7 +1005,7 @@ async def investigate_worklist(
         max_precondition_legs=max_precondition_legs, step_budget=step_budget, id_fill=id_fill,
         worklist_limit=worklist_limit, deadline=deadline, completed=completed,
         on_outcome=on_outcome, legs_done=legs_done,
-        scanner_overlap_appendix=scanner_overlap_appendix)
+        scanner_overlap_appendix=scanner_overlap_appendix, only_endpoints=only_endpoints)
     stopped = False
     for node in sweep.nodes():
         plan = sweep.plan(node)
