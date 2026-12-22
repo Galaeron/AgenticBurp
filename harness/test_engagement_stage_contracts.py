@@ -84,7 +84,6 @@ SIZE_MODULES = sorted(
 MAX_LINES = 80
 # "module.py:qualname" -> current length. May only shrink; delete an entry once it fits.
 RATCHET = {
-    "worklist_investigator.py:investigate_worklist": 419,
     "orchestrator_chain_discovery.py:ChainDiscoveryMixin._engagement_stage_discovery": 282,
     "engagement_builder.py:build_engagement": 234,
     "orchestrator_chain_worklist.py:ChainWorklistMixin._engagement_stage_rounds": 214,
