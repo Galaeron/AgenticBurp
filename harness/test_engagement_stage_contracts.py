@@ -91,7 +91,7 @@ SIZE_MODULES = sorted(
        "server_routes_reports.py", "wire_raw.py", "leg_self_test.py"]
     # The validators whose validate() / probes are drivers over named steps.
     + [f"validators/{name}.py" for name in (
-        "sqlmap", "jwt_forge_validator", "ssti_validator", "verb_tamper_validator",
+        "sqlmap", "sqlmap_probes", "jwt_forge_validator", "ssti_validator", "verb_tamper_validator",
         "race_condition_validator", "command_injection_validator", "nosql_validator",
         "path_traversal_validator", "registry")])
 # 80 lines: the 90th percentile of these modules' functions is under 40 and the median 13;
