@@ -10,7 +10,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import harness.confirmation_gate as cg
+import harness.confirmation_gate as gate
+import harness.finding_lifecycle as cg
 from harness import store
 from harness.models import HttpExchange, Finding
 
@@ -86,7 +87,7 @@ class LifecycleStateAfterGateTests(unittest.TestCase):
             confirmed = False
             finding_class = "sqli"
 
-        cg.apply_confirmation_suppression([report], [_VR()])
+        gate.apply_confirmation_suppression([report], [_VR()])
         self.assertFalse(f.confirmed)
         self.assertEqual(cg.finding_lifecycle_state(f), "LEAD")
         self.assertIn(f.severity, ("info", "low"))  # demoted, not medium+

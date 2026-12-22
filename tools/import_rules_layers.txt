@@ -34,6 +34,7 @@ harness.evidence_audit
 harness.evidence_redaction
 harness.proof_assessment
 harness.exchange_text
+harness.finding_lifecycle
 harness.finding_triage
 harness.flow_kinds
 harness.global_throttle

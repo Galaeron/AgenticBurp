@@ -33,7 +33,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from unittest.mock import patch
 
-from harness import (cache, confirmation_gate, evidence_ledger, finding_triage, report_generator, safety_gate,
+from harness import (cache, evidence_ledger, finding_lifecycle, finding_triage, report_generator, safety_gate,
                      sarif_adapter, store)
 from harness.orchestrator import Orchestrator
 from harness.test_csrf_reflection_control import _Reflector, _RetiredDecisionDouble, _capture
@@ -155,7 +155,7 @@ class CsrfLabelStorageExportTests(unittest.TestCase):
         self.assertFalse(row["confirmed"])
         self.assertEqual(row["severity"], "low")
         self.assertLessEqual(row["confidence"], 0.3)
-        self.assertEqual(row["lifecycle_state"], confirmation_gate.STATE_SUSPECTED)
+        self.assertEqual(row["lifecycle_state"], finding_lifecycle.STATE_SUSPECTED)
         self.assertNotEqual(row["proof_status"], "resolved")
         self.assertIn("NEEDS MANUAL CHECK", row["summary"])
         self.assertIn("csrf-test.html", row["suggested_test"])
