@@ -80,6 +80,9 @@ class CoverageTracker(_MatrixMixin, _DriveMixin, _ReportMixin):
         self.stopped_by = None
         # Passive legs judged (no send, no budget); the drivers return only budgeted dispatches.
         self.passive_judged = 0
+        # Cell keys the coverage gap feed already sent to the worklist this run
+        # (coverage_tracker_gaps.select_gaps): a gap is fed once.
+        self.gap_fed: set[tuple] = set()
         # canonical vulnerability_class -> [check_id]; plus the raw class token so
         # a check class canonicalize() returns None for (e.g. "misconfig") still maps.
         self._class_to_checks: dict[str, list[str]] = {}
