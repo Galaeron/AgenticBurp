@@ -60,6 +60,7 @@ SurfaceDiscovery is composed of three mixins, which never import this module: th
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
 from harness.api_surface_data import (  # noqa: F401
@@ -91,6 +92,15 @@ from harness.api_surface_sensitive import (  # noqa: F401
 )
 from harness.api_surface_walk import _WalkMixin  # noqa: F401
 
+
+@dataclass(frozen=True)
+class _DiscoverBudget:
+    """One discover() call's probe-budget shares: the mining share held back to the
+    end, the query share of the late (adaptive + query) share, and the probe count the
+    calibration, spec and wordlist steps may reach."""
+    mining_reserve: int
+    query_reserve: int
+    wordlist_limit: int
 
 class SurfaceDiscovery(_ProbeMixin, _WalkMixin, _MiningMixin):
     def __init__(self, base_url: str, *, headers: dict | None = None,
@@ -267,8 +277,9 @@ class SurfaceDiscovery(_ProbeMixin, _WalkMixin, _MiningMixin):
         return None
 
     async def discover(self) -> SurfaceResult:
+        """Run the discovery steps in order (see the module docstring), each within its
+        share of the probe budget, and return the routes and their evidence."""
         result = SurfaceResult(base_url=self.base_url)
-
         # Keep part of the probe budget for response/subresource and query
         # mining. The nested wordlist can otherwise consume all 6,000 probes
         # before any input-bearing routes are examined.
@@ -279,9 +290,30 @@ class SurfaceDiscovery(_ProbeMixin, _WalkMixin, _MiningMixin):
         late_reserve = (min(int(self.max_probes * _LATE_DISCOVERY_FRACTION),
                             max(0, self.max_probes - mining_reserve))
                         if self.max_probes >= 24 else 0)
-        query_reserve = late_reserve // 2
-        self._phase_limit = max(0, self.max_probes - mining_reserve - late_reserve)
+        budget = _DiscoverBudget(mining_reserve=mining_reserve, query_reserve=late_reserve // 2,
+                                 wordlist_limit=max(0, self.max_probes - mining_reserve - late_reserve))
+        self._phase_limit = budget.wordlist_limit
+        await self._discover_calibrate(result)
+        await self._discover_spec(result)
+        await self._discover_wordlist()
+        # Wordlist quota ends here; let adaptive discovery spend its share.
+        self._phase_limit = max(0, self.max_probes - budget.mining_reserve - budget.query_reserve)
+        await self._discover_adaptive(result)
+        # Query mining has its own reserve, separate from response and deep
+        # route discovery. An endpoint with an undiscovered input must not be
+        # labelled inapplicable just because a path wordlist used the budget.
+        self._phase_limit = max(0, self.max_probes - budget.mining_reserve)
+        # 4e. Query-parameter discovery: probe common param names on discovered
+        #     GET endpoints. A distinct response means the endpoint accepts that
+        #     parameter -- surfaces hidden input vectors the path wordlist misses.
+        await self._probe_query_params()
+        self._phase_limit = self.max_probes
+        await self._discover_allow_methods()
+        self._discover_report(result)
+        return result
 
+    async def _discover_calibrate(self, result: SurfaceResult) -> None:
+        """Steps 0 and 0b: the soft-404 signature, then the ffuf fast path."""
         # 0. Calibrate the soft-404 signature FIRST (Phase 5): if the target has a
         #    catch-all that answers non-404 for unknown paths, learn its shape now
         #    so the whole sweep below keys off content, not just "not a 404".
@@ -289,17 +321,16 @@ class SurfaceDiscovery(_ProbeMixin, _WalkMixin, _MiningMixin):
         if self._soft404 is not None:
             result.errors.append(f"soft-404 calibrated: status {self._soft404[0]} treated as "
                                  f"not-found by body shape")
-
         # 0b. ffuf fast-path: when Docker + the ffuf image are available, run
         #     the container-based content discovery first. Its routes seed _seen
         #     so the Python sweep below skips paths ffuf already found (the
         #     _check dedup in _seen handles this). Falls back silently when
         #     Docker/image is absent.
-        ffuf_count = 0
         if self.use_ffuf:
-            ffuf_count = await self._ffuf_fast_path(result)
+            await self._ffuf_fast_path(result)
 
-        # 1. spec probe -- if the app hands us its contract, use it verbatim.
+    async def _discover_spec(self, result: SurfaceResult) -> None:
+        """Step 1: if the app hands us its contract at a well-known path, use it verbatim."""
         for sp in SPEC_PATHS:
             # Leave room for a candidate plus its two sibling controls, even
             # when the operator supplies a very small discovery budget.
@@ -314,22 +345,28 @@ class SurfaceDiscovery(_ProbeMixin, _WalkMixin, _MiningMixin):
                 spec = await self._spec_behind_ui(sp, r[0], r[1])
             if spec is not None:
                 result.spec_found = sp
-                # Keep the METHODS the spec documents for each path (a spec
-                # route used to be recorded with methods=(), throwing away the
-                # verbs a validator needs to know). The full operation surface
-                # (paths x methods x parameters) is available via
-                # openapi_ingest.operations_from_spec for callers that target
-                # parameters -- the reach win over a bare path list.
-                from harness import openapi_ingest
-                methods_by_path = openapi_ingest.methods_by_path(spec)
-                base = _spec_base_path(spec, self.base_url)
-                for path in _paths_from_spec(spec):
-                    self._seen.setdefault(_under_base(base, path), Route(
-                        path=_under_base(base, path), status=0,
-                        methods=methods_by_path.get(path, ()), source="spec"))
+                self._record_spec_routes(spec)
                 break
 
-        # 2. wordlist: single-segment, bare and id-scoped, across prefixes.
+    def _record_spec_routes(self, spec: str) -> None:
+        """Every path the spec documents, under its base, with the methods it documents."""
+        # Keep the METHODS the spec documents for each path (a spec
+        # route used to be recorded with methods=(), throwing away the
+        # verbs a validator needs to know). The full operation surface
+        # (paths x methods x parameters) is available via
+        # openapi_ingest.operations_from_spec for callers that target
+        # parameters -- the reach win over a bare path list.
+        from harness import openapi_ingest
+        methods_by_path = openapi_ingest.methods_by_path(spec)
+        base = _spec_base_path(spec, self.base_url)
+        for path in _paths_from_spec(spec):
+            self._seen.setdefault(_under_base(base, path), Route(
+                path=_under_base(base, path), status=0,
+                methods=methods_by_path.get(path, ()), source="spec"))
+
+    async def _discover_wordlist(self) -> None:
+        """Step 2: seed paths, then single-segment nouns (bare and id-scoped) across
+        prefixes, then nested two-segment paths."""
         # Spend on observed app references before speculative combinations.
         for path in self.seed_paths:
             await self._check(path.replace("{id}", "1"), "seed")
@@ -349,65 +386,48 @@ class SurfaceDiscovery(_ProbeMixin, _WalkMixin, _MiningMixin):
                 for n in self.nouns:
                     await self._check(f"{pre}{coll}/{n}", "nested")
 
-        # Wordlist quota ends here; let adaptive discovery spend its share.
-        self._phase_limit = max(0, self.max_probes - mining_reserve - query_reserve)
-
+    async def _discover_adaptive(self, result: SurfaceResult) -> None:
+        """Steps 2c to 4d: derived prefixes, response mining, sub-resources, actions,
+        sensitive files, recursion and deep nesting."""
         # 2c. Phase 0.2(a): don't assume the surface lives under the built-in
         #     prefixes. Sweep the noun list under the namespaces the app actually
         #     exposes -- derived from caller seed paths and from hits so far.
         await self._derive_prefixes()
-
         # 3. response-driven: mine 2xx bodies for object ids (enumerate siblings)
         #    AND for path-like strings / same-host URLs fed back as candidates
         #    (Phase 0.2(d)).
         await self._mine_responses()
-
         # 3b. re-derive prefixes now that body mining may have revealed a namespace
         #     the app references but the built-in guesses never named (0.2(a)+(d)).
         await self._derive_prefixes()
-
         # 4. SUB-RESOURCES: nest nouns under one representative object per
         #    collection (/api/tickets/1/comments, /assign, /attachments...). One id
         #    per collection is enough -- the sub-resource SHAPE repeats across ids,
         #    so this finds the pattern without re-probing it for every object.
         await self._mine_subresources()
-
         # 4b. Phase 0.2(b): object-scoped action suffixes (built-in workflow verbs
         #     + verbs generated from actions the app already exposes). Before Allow
         #     mining so a POST-only action route gets its real verbs learned.
         await self._mine_actions()
-
         # 4c. Phase 0.2(c): a sensitive-artifact wordlist (dotfiles/configs/backups/
         #     VCS/key-material) at fixed conventional paths, distinct from the REST
         #     nouns, plus generated backup-suffix (.bak/~/.old) variants. A hit here
         #     enters role_crawl's probe set and gets Phase-0.1 content review.
         await self._probe_sensitive_files()
-
         # 4c'. Bounded recursion (engagement.discovery_recursion_depth, default off):
         #     the wordlist (or, inside a run with ffuf on, ffuf) under each
         #     directory found so far, then under the directories that turns up, to
         #     the configured depth and within its own request cap.
         await self._recurse_directories(result)
-
         # 4d. Deep nesting: three-segment paths under live 2-segment prefixes
         #     (e.g. /api/admin/diagnostics/ping). Only fans out under namespaces
         #     that already proved live, so the cost is adaptive.
         await self._mine_deep_nested()
 
-        # Query mining has its own reserve, separate from response and deep
-        # route discovery. An endpoint with an undiscovered input must not be
-        # labelled inapplicable just because a path wordlist used the budget.
-        self._phase_limit = max(0, self.max_probes - mining_reserve)
-
-        # 4e. Query-parameter discovery: probe common param names on discovered
-        #     GET endpoints. A distinct response means the endpoint accepts that
-        #     parameter -- surfaces hidden input vectors the path wordlist misses.
-        await self._probe_query_params()
-
-        # 5. Learn accepted methods without executing a write. OPTIONS can
-        # reveal POST-only routes as well as a PUT operation on a readable GET
-        # route. Check ambiguous routes first while the reserve is available.
-        self._phase_limit = self.max_probes
+    async def _discover_allow_methods(self) -> None:
+        """Step 5: learn accepted methods without executing a write."""
+        # OPTIONS can reveal POST-only routes as well as a PUT operation on a
+        # readable GET route. Check ambiguous routes first while the reserve is available.
         method_candidates = sorted(
             list(self._seen.items()),
             key=lambda item: (item[1].methods not in ((), ("GET",)),
@@ -423,6 +443,8 @@ class SurfaceDiscovery(_ProbeMixin, _WalkMixin, _MiningMixin):
                                              methods=methods, length=route.length,
                                              source=route.source)
 
+    def _discover_report(self, result: SurfaceResult) -> None:
+        """Copy the routes, counters and evidence onto the result, with a note per gap."""
         result.routes = list(self._seen.values())
         result.probes_sent = self._probes
         result.sensitive_file_hits = list(self._sensitive_hits)
@@ -451,4 +473,3 @@ class SurfaceDiscovery(_ProbeMixin, _WalkMixin, _MiningMixin):
             result.errors.append(
                 f"backup suffixes capped at {_BACKUP_BASES_PER_DIR} discovered file(s) per directory: "
                 + ", ".join(f"{d} ({n} not expanded)" for d, n in sorted(self._backup_capped.items())))
-        return result
