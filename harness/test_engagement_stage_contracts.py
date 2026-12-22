@@ -87,7 +87,7 @@ SIZE_MODULES = sorted(
        "report_generator.py", "report_sections.py"]
     # The agent loop, maintenance, data/report routers, experiment, health, wire and self-test modules.
     + ["iterative_agent.py", "store_maintenance.py", "server_routes_data.py",
-       "experiment.py", "experiment_cross_account.py", "assessment_health.py",
+       "experiment.py", "experiment_cross_account.py", "experiment_loop.py", "assessment_health.py",
        "server_routes_reports.py", "wire_raw.py", "leg_self_test.py"]
     # The validators whose validate() / probes are drivers over named steps.
     + [f"validators/{name}.py" for name in (
@@ -103,7 +103,6 @@ RATCHET: dict[str, int] = {
     # (OVERSIZED_CEILING), so their steps go to a sibling module like experiment_cross_account.
     "experiment.py:judge": 99,
     "experiment.py:run_experiment": 90,
-    "experiment.py:run_experiment_loop": 120,
     "experiment.py:translate_browser": 107,
     "experiment.py:_run_browser_experiment": 83,
     # The leg roster is a data table: one LegCase row per fixture class (its builders are module-level).

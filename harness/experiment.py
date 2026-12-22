@@ -36,7 +36,6 @@ import hashlib
 import json
 import re
 import secrets
-import time
 from dataclasses import asdict, dataclass, field, replace
 
 from harness import task_graph
@@ -1044,111 +1043,11 @@ async def run_experiment_loop(state, run_context, *, ledger, expectations, sessi
 
     Returns {"completed", "failed", "blocked", "deferred", "runs", "planner"}:
     `blocked` maps each blocked task id to its exact missing inputs."""
-    asm = asm if asm is not None else getattr(state, "semantic_model", None)
-    counts = {"accepted": 0, "rejected": 0, "calls": 0, "errors": 0}
-    completed, failed, runs = [], [], 0
-    if asm is None:
-        return {"completed": [], "failed": [], "blocked": {}, "deferred": [], "runs": 0,
-                "planner": counts, "skipped": "no application semantic model"}
-    ctx = {"expectations": expectations or [], "sessions": _carry(sessions),
-           "base_url": base_url, "id_pointers": {}, "run_context": run_context}
-    asked: set = set()
-    _replan(state, asm, ctx)
-    if run_context.cancel.cancelled:
-        planner = None
-    if await _consult_planner(state, planner, asm, ctx, counts, asked, hypothesis_ids):
-        _replan(state, asm, ctx)
-
-    def past_deadline():
-        return deadline is not None and time.monotonic() >= deadline
-
-    while runs < max_runs and not run_context.cancel.cancelled and not past_deadline():
-        selected = {t.id for t in selected_experiment_tasks(state, hypothesis_ids)}
-        task = next((t for t in state.graph.ready_by_value()
-                     if t.kind == "experiment" and t.id in selected), None)
-        if task is None:
-            break
-        if task.meta.get("kind") in BROWSER_KINDS:
-            plan = translate_browser(task.meta.get("hypothesis_id"), asm, run_context)
-        else:
-            plan = translate_cross_account(task, asm, ctx["expectations"], ctx["sessions"],
-                                           state.observed_values, base_url=base_url,
-                                           id_pointers=ctx["id_pointers"])
-        if not plan.ready:
-            # What made it ready is gone (a session left, a value was withdrawn): park it.
-            task.needs = "; ".join(plan.missing)
-            task.meta.update(missing=list(plan.missing), unblock=plan.unblock)
-            state.graph.mark(task.id, task_graph.BLOCKED)
-            continue
-        missing_authority = preflight_authority(plan.experiment, run_context)
-        if missing_authority:
-            task.needs = missing_authority
-            task.meta['missing'] = [missing_authority]
-            task.meta['readiness'] = {'status':'needs_prerequisite','reason':missing_authority}
-            state.graph.mark(task.id, task_graph.BLOCKED)
-            continue
-        applicability = experiment_applicability(plan.experiment, run_context, state.observed_values)
-        run_context.experiment_runs += 1  # reserve before I/O; failures/cancellation still consume the bound
-        try:
-            done = await run_experiment(plan.experiment, run_context, ledger=ledger,
-                                        values=state.observed_values)
-        except Exception as exc:
-            task.meta['applicability'] = applicability
-            task.meta['reason'] = 'experiment attempt failed: '+type(exc).__name__
-            task.meta['readiness'] = {'status':'inconclusive','reason':task.meta['reason']}
-            state.graph.mark(task.id,task_graph.FAILED)
-            raise
-        runs += 1
-        art = {"baseline": done.proof.baseline_artifact_id, "attack": done.proof.attack_artifact_id,
-               "control": (done.proof.control_artifact_ids or ("",))[0]}
-        attempt_ids = task.meta.setdefault("attempt_ids", [])
-        if task.evidence_ref and task.evidence_ref != task.source and task.evidence_ref not in attempt_ids:
-            attempt_ids.append(task.evidence_ref)
-        if done.proof.proof_id not in attempt_ids:
-            attempt_ids.append(done.proof.proof_id)
-        task.evidence_ref = done.proof.proof_id
-        task.meta["applicability"] = applicability
-        task.meta["readiness"] = {"status": "ready", "reason": "attempt executed"}
-        task.meta.update(outcome=done.outcome, artifacts=art, reason=done.reason,
-                         workflow=_mask_workflow(done.workflow), cleanup=done.cleanup,
-                         proof_verdict=done.proof.verdict.value)
-        succeeded = done.outcome in (NEGATIVE, CONFIRMED)
-        if done.needs_tag:
-            task.needs = MISSING_TAG
-            task.meta.update(missing=[MISSING_TAG], awaiting_tag=True,
-                             unblock={"object": plan.object_name, "extractions": [],
-                                      "values": [], "hard": True})
-            state.graph.mark(task.id, task_graph.BLOCKED)
-        else:
-            state.graph.mark(task.id, task_graph.DONE if succeeded else task_graph.FAILED)
-        entry = {"task_id": task.id, "experiment_id": plan.experiment_id,
-                 "hypothesis_id": plan.hypothesis_id, "outcome": done.outcome,
-                 "reason": done.reason, "proof_id": done.proof.proof_id,
-                 "verdict": done.proof.verdict.value, "case_id": done.case.case_id,
-                 "artifacts": art, "cleanup": done.cleanup}
-        if not done.needs_tag:      # a task blocked on the tag is reported under "blocked"
-            (completed if succeeded else failed).append(entry)
-        for dependent in state.graph.tasks.values():
-            if dependent.kind == "chain-hypothesis" and dependent.meta.get("experiment") == task.id:
-                dependent.meta["experiment_outcome"] = done.outcome
-        # New observations: values for later experiments (never logged), then the
-        # re-evaluation that turns a satisfied BLOCKED experiment into a READY one.
-        for name, value in done.values.items():
-            state.observed_values[name] = value
-            _resolve_value_needs(state, name)
-        _replan(state, asm, ctx)
-        if await _consult_planner(state, planner, asm, ctx, counts, asked, hypothesis_ids):
-            _replan(state, asm, ctx)
-
-    stopped_by = ('owning run cancelled' if run_context.cancel.cancelled else
-                  'experiment max_runs exhausted' if runs >= max_runs else
-                  STAGE_DEADLINE if past_deadline() else
-                  'no ready selected experiment; prerequisites or selection remain')
-    return {"stopped_by": stopped_by, "completed": completed, "failed": failed,
-            "blocked": {t.id: list(t.meta.get("missing") or [t.needs])
-                        for t in experiment_tasks(state) if t.status == task_graph.BLOCKED},
-            "deferred": [t.id for t in experiment_tasks(state) if t.status == task_graph.READY],
-            "runs": runs, "planner": counts}
+    from harness import experiment_loop
+    return await experiment_loop.run_loop(
+        state, run_context, ledger=ledger, expectations=expectations, sessions=sessions,
+        max_runs=max_runs, planner=planner, asm=asm, base_url=base_url,
+        hypothesis_ids=hypothesis_ids, deadline=deadline)
 
 
 def project_proofs(state, run_context):
