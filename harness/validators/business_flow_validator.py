@@ -562,7 +562,9 @@ class BusinessFlowValidator(Validator):
                 f"Settlement race confirmed: {copies} concurrent settlements of one filled basket were "
                 f"accepted {len(accepted)} time(s) and the read-back shows more settled than one "
                 f"basket allows: {excess}." + self._residue_text(case),
-                confidence=0.85, evidence=evidence)
+                confidence=0.85, evidence=evidence,
+                impact_hits=len(accepted), impact_trials=copies,
+                impact_unit="concurrent settlements accepted")
             return res.with_artifacts(attack=accepted[0], baseline=first,
                                       controls=[o for o in (second, *outs[1:]) if o is not None][:3]), ""
         return None, (f"held: {copies} concurrent settlements of one filled basket ({statuses}) "

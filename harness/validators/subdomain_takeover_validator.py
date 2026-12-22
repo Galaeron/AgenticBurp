@@ -181,6 +181,8 @@ class SubdomainTakeoverValidator(Validator):
                     "CNAME-able services, so a negative result here is not a clean bill of health"
                 )
 
+            # Measured impact (confirmed only): hosts matched of hosts answered.
+            answered = [t for t in tests if t.checked and not t.failure]
             return ValidationResult(
                 validator=self.get_name(),
                 status="confirmed" if vulnerable else "not_confirmed",
@@ -189,6 +191,9 @@ class SubdomainTakeoverValidator(Validator):
                 summary=" ".join(summary_parts),
                 evidence=self._build_evidence(tests),
                 raw_output=self._build_raw_output(tests),
+                impact_hits=sum(t.vulnerable for t in answered) if vulnerable else 0,
+                impact_trials=len(answered) if vulnerable else 0,
+                impact_unit="candidate hosts matched an unclaimed-resource fingerprint" if vulnerable else "",
             )
         except Exception as e:  # boundary: error outcome recorded
             log.error(f"Subdomain takeover validation error: {e}")

@@ -12,6 +12,9 @@ from harness.evidence import status_confirms
 # detection that the harness did not reproduce with its own exchanges.
 TOOL_REPORTED = "tool_reported"
 
+# ValidationResult.impact_unit of a concurrent burst: clean successes of the copies fired.
+IMPACT_CONCURRENT_CLEAN = "concurrent copies returned a clean success"
+
 
 @dataclass
 class ValidationResult:
