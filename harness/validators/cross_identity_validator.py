@@ -65,21 +65,19 @@ from urllib.parse import urlparse, parse_qs
 
 log = logging.getLogger(__name__)
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from harness import access_control_gate, identity_compare, identity_headers, scope_lock
+from harness import access_control_gate, identity_compare, scope_lock
 from harness.models import Finding, HttpExchange
 from .base import Validator, ValidationResult
 from . import readiness_rules
 
 if TYPE_CHECKING:
     from harness import run_changes
-from harness.read_bodies import (
-    _CAMEL_ID_FIELD,
-    _ID_FIELD,
-    _VOLATILE_KEY,
-    _masked_paths,
-    _unwrap_envelope,
+from harness.read_bodies import _masked_paths
+from .cross_identity_fields import (
+    _choose_write_field, _mutation_for, _object_body, _principal_for,
+    _protected_field as _protected_field, _stable,
 )
 
 # A path segment that looks like an OBJECT IDENTIFIER (the thing an IDOR swaps):
@@ -254,24 +252,6 @@ def _distinct_other_principals(idents: list, source_sig: tuple) -> list:
 # captured-session id store.captured_principal_id() mints ("captured:<hmac>"). Such
 # an id names a credential, not an account, so it cannot be matched against a
 # declared owner: the owner's own second session would read as "not the owner".
-_CREDENTIAL_ALIAS = re.compile(r"(?:#[0-9a-fA-F]{8}$|^captured:)")
-
-
-def _principal_for(ident: dict):
-    """The durable principal an identity entry authenticates as. A Principal carried
-    by the run session is authoritative; otherwise one is built from the entry's
-    name/role, marked provisional when the name is only a credential alias."""
-    import harness.principals as _pr
-    principal = ident.get("principal")
-    if principal is not None:
-        return principal
-    pid = ident.get("principal_id") or ident.get("name") or ident.get("role") or "unknown"
-    return _pr.Principal(
-        id=pid, role=ident.get("role", "user"),
-        trust=_pr.TRUST_BY_ROLE.get((ident.get("role") or "").lower(), 1),
-        provisional=bool(_CREDENTIAL_ALIAS.search(pid)) or pid == "unknown")
-
-
 def _source_identity(idents: list, source_sig: tuple) -> dict | None:
     """The configured identity whose credentials made the captured request, if it
     is registered (the capture may itself be the crossing, so its principal
@@ -288,82 +268,6 @@ _WRITE_METHODS = frozenset({"PUT", "PATCH", "DELETE"})
 # The write leg's skips, before any write, that the unauthorized-update check can still run.
 _UPDATE_FALLBACK_SKIPS = ("No restorable field in the captured write",
                           "Owner baseline did not return a restorable JSON object")
-
-
-def _stable(obj):
-    """`obj` without volatile (server-rewritten) keys, recursively."""
-    if isinstance(obj, dict):
-        return {k: _stable(v) for k, v in obj.items()
-                if not _VOLATILE_KEY.match(re.sub(r"[^a-z0-9]", "", str(k).lower()))}
-    if isinstance(obj, list):
-        return [_stable(v) for v in obj]
-    return obj
-
-
-# Matched anywhere in the normalized (lower-case, alphanumeric) key.
-_PROTECTED_FIELD_WORDS = (
-    # owner / user / account references
-    "owner", "user", "author", "creator", "createdby", "account", "customer",
-    "tenant", "member", "principal", "email", "login",
-    # privilege / role
-    "role", "admin", "privilege", "permission", "superuser", "access",
-    # credentials / secrets
-    "password", "passwd", "passphrase", "secret", "token", "apikey", "credential",
-    "totp", "session", "cookie",
-)
-# Short words matched only as the whole normalized key, so "shipping" or
-# "keyword" is not mistaken for a PIN or a key.
-_PROTECTED_FIELD_EXACT = frozenset({
-    "pin", "otp", "mfa", "key", "hash", "salt", "acl", "scope", "scopes", "grant",
-    "grants", "group", "groups", "staff", "isstaff", "level", "tier", "plan",
-})
-
-
-def _protected_field(key) -> bool:
-    """True for a field on the fixed write-leg denylist (see _ID_FIELD)."""
-    raw = str(key or "")
-    if _ID_FIELD.search(raw) or _CAMEL_ID_FIELD.search(raw):
-        return True
-    norm = re.sub(r"[^a-z0-9]", "", raw.lower())
-    return (not norm or norm in _PROTECTED_FIELD_EXACT
-            or any(word in norm for word in _PROTECTED_FIELD_WORDS))
-
-
-def _is_number(value) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
-
-
-def _mutation_for(value):
-    """A distinct value of the same JSON type as `value`, or None when this type
-    is not a supported mutation target. A string gets a unique marker; a number is
-    moved by one (the smallest change a validating server is likely to accept);
-    a boolean is flipped."""
-    if isinstance(value, bool):
-        return not value
-    if isinstance(value, int):
-        return value + 1
-    if isinstance(value, float):
-        return value + 1.0
-    if isinstance(value, str):
-        return "harness_authz_" + secrets.token_hex(12)
-    return None
-
-
-def _choose_write_field(captured: dict, original: dict):
-    """The field the write leg mutates and restores: a key the captured write
-    itself sent, that the owner's read returns with a scalar value, and that is not
-    volatile or on the fixed denylist. A string is preferred (its unique marker
-    cannot collide); a number or boolean is used only when no string qualifies."""
-    eligible = [k for k in captured
-                if k in original and not _protected_field(k)
-                and not _VOLATILE_KEY.match(re.sub(r"[^a-z0-9]", "", str(k).lower()))]
-    for k in eligible:
-        if isinstance(original[k], str):
-            return k
-    for k in eligible:
-        if _is_number(original[k]) or isinstance(original[k], bool):
-            return k
-    return None
 
 
 def _object_lock_key(url: str) -> str:
@@ -392,6 +296,124 @@ _OBJECT_LOCKS: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
 def _object_lock(url: str) -> asyncio.Lock:
     locks = _OBJECT_LOCKS.setdefault(asyncio.get_running_loop(), {})
     return locks.setdefault(_object_lock_key(url), asyncio.Lock())
+
+
+@dataclass(frozen=True)
+class _ReadCase:
+    """A cross-identity GET that may be tested: its object or function, the run's
+    identities, the capture's credential signature and the distinct others."""
+    fc: str
+    exchange: HttpExchange
+    object_scoped: bool
+    idents: list
+    source_sig: tuple
+    distinct: list
+
+
+@dataclass
+class _ReadTally:
+    """The per-identity reads of one cross-identity check: how many were
+    evaluated, denied or declared entitled, the first match no ownership is
+    declared for, and the reads that errored or were not sent (unknowns, never
+    denials). One per call, never shared."""
+    considered: int = 0
+    rejects: int = 0
+    authorized: int = 0
+    undeclared: tuple | None = None   # first (identity, detail) match with no ownership declared
+    errored: int = 0
+    unsent: int = 0
+    unsent_why: str = ""
+    last_error: Exception | None = None
+    reached_unproven: dict | None = None   # BFLA: reached, but not proven a real bypass
+
+
+class _WriteCase:
+    """One write-authorization case of CrossIdentityValidator._write_locked: the
+    object, the owner who reads and restores it, the other principal who writes
+    it, the planned write and its undo (set by _write_plan), and the write's
+    outcomes. One per call, never shared."""
+
+    def __init__(self, leg, finding, exchange, case_ref, owner, other, TypedRequest,
+                 is_identity_credential_header):
+        self.leg, self.run = leg, leg.run_context
+        self.fc, self.method, self.url = finding.vulnerability_class, exchange.method.upper(), exchange.url
+        self.case_ref, self.owner, self.other, self.TypedRequest = case_ref, owner, other, TypedRequest
+        # One controlled attempt per dispatch; no repeated mutation of the object.
+        self.headers = {k: v for k, v in exchange.request_headers.items()
+                        if not is_identity_credential_header(k) and k.lower() not in
+                        {"host", "content-length", "if-match", "if-none-match"}}
+        self.headers["Content-Type"] = "application/json"
+        self.baseline: Any = None
+        self.original: Any = None
+        self.field: Any = None
+        self.marker: Any = None
+        self.string_marker = False
+        self.attack_body: Any = None
+        self.restore_body: Any = None
+        self.restore_method = ""
+        self.attack: Any = None
+        self.after: Any = None
+        self.attack_sent = False
+
+    async def send(self, verb, ident, body=None, cleanup=False, restore_ref=""):
+        return await self.run.executor().execute(
+            self.TypedRequest(verb, self.url, headers=self.headers,
+                              body=json.dumps(body) if body is not None else None,
+                              restore_ref=restore_ref),
+            capability=self.leg.name, session_ref=ident["session_ref"],
+            case_ref=self.case_ref, allow_cancelled_cleanup=cleanup)
+
+    def matches_original(self, obj) -> bool:
+        # The whole object minus volatile keys (timestamps, versions, etags the
+        # server rewrites on every save), and no trace of the marker.
+        # A numeric/boolean marker is not unique text, so only the whole-object
+        # equality (which includes the field) speaks for it.
+        return (obj is not None
+                and not (self.string_marker and self.marker in json.dumps(obj))
+                and _stable(obj) == _stable(self.original))
+
+    def changed(self, observed):
+        """True: the object differs from the baseline (marker present, other
+        values changed, or -- for DELETE -- gone). False: an owner read shows
+        it unchanged (still present, for DELETE). None: unknown."""
+        if observed is None or not observed.ok:
+            return None
+        if self.method == "DELETE" and observed.status in {404, 410}:
+            return True
+        obj = _object_body(observed)
+        if obj is None:
+            return None
+        if self.method == "DELETE":
+            return False   # still present: nothing to recreate
+        return not self.matches_original(obj)
+
+    def restore_needed(self, observed) -> bool | None:
+        state = self.changed(observed)
+        if state is not None:
+            return state
+        attack = self.attack
+        if not self.attack_sent or (attack is not None and not attack.executed):
+            return False   # no write ever left: nothing to undo
+        if attack is not None and attack.ok and 400 <= (attack.status or 0) < 500:
+            return False   # denied (401/403/4xx), and no read shows a change
+        return None        # a write may have committed and no read says otherwise
+
+    async def restore(self):
+        """Undo only what may have changed. Returns (undo, check, sent)."""
+        need = self.restore_needed(self.after)
+        check = self.after
+        if need is None:
+            # Look before writing: a fresh owner read decides.
+            check = await self.send("GET", self.owner, cleanup=True)
+            need = self.changed(check)
+            if need is None:
+                need = True   # the attack may have committed; undo it
+        if not need:
+            return None, check, False
+        undo = await self.send(self.restore_method, self.owner, self.restore_body, cleanup=True,
+                               restore_ref=f"{self.case_ref}:cross_identity_restore")
+        check = await self.send("GET", self.owner, cleanup=True)
+        return undo, check, True
 
 
 class CrossIdentityValidator(Validator):
@@ -481,6 +503,7 @@ class CrossIdentityValidator(Validator):
 
     def _run_identities(self, host: str) -> list[dict]:
         if self.run_context is None:
+            from harness import identity_headers   # the legacy no-run path only
             return identity_headers.identities_for_host(host)
         return [{"name": s.name or s.principal_id, "role": s.role,
                  "headers": dict(s.headers), "session_ref": s.session_id,
@@ -634,11 +657,32 @@ class CrossIdentityValidator(Validator):
         anonymous baseline is denied is a real bypass. An admin-role identity is
         excluded (an admin reaching an admin function is expected). Confirms only
         that unambiguous case; if every non-admin identity is denied, the control
-        held (not_confirmed)."""
+        held (not_confirmed). A driver over _admin_baseline, _bfla_match and
+        _bfla_verdict."""
         if self._reached(anon):
             return self._skip(fc, "the admin-namespaced endpoint is reachable ANONYMOUSLY -- that is a "
                                   "missing-authentication issue (auth_bypass), not a function-level "
                                   "authorization bypass; not this leg's confirmation")
+        admin_probe = await self._admin_baseline(exchange, idents)
+        have_admin_baseline = admin_probe is not None and self._reached(admin_probe)
+        tally = _ReadTally()
+        for ident in idents[:self.max_identities]:
+            if _PRIVILEGED_ROLE.search(ident.get("role", "") or ""):
+                continue  # an admin reaching an admin function is expected, not a bypass
+            attempt = await self._tally_read(exchange.url, ident, tally)
+            if attempt is None:
+                continue
+            if self._reached(attempt):
+                confirmed = self._bfla_match(fc, exchange, ident, attempt, anon,
+                                             admin_probe if have_admin_baseline else None, tally)
+                if confirmed is not None:
+                    return confirmed
+            else:
+                tally.rejects += 1
+        return self._bfla_verdict(fc, exchange, tally, have_admin_baseline)
+
+    async def _admin_baseline(self, exchange: HttpExchange, idents: list):
+        """The first privileged identity's reached read of the function, else None."""
         # An admin namespace is a LEAD, not an entitlement specification. A
         # non-admin getting a 2xx there may be a legitimate delegated/read-only view.
         # To CONFIRM we need a privileged-DATA oracle: the non-admin must see the
@@ -654,99 +698,84 @@ class CrossIdentityValidator(Validator):
                     admin_probe = None   # refused/unsent: no baseline, not a denial
                 if admin_probe is not None:
                     break
-        have_admin_baseline = admin_probe is not None and self._reached(admin_probe)
+        return admin_probe
 
+    def _bfla_match(self, fc: str, exchange: HttpExchange, ident: dict, attempt, anon,
+                    admin_probe, tally: "_ReadTally") -> ValidationResult | None:
+        """A non-admin read that reached the function: confirmed when it matches the
+        admin baseline (`admin_probe`, None without one) and a declaration says
+        `ident` is not entitled; else counted on `tally`."""
         import harness.principals as _pr
-        considered = 0
-        rejects = 0
-        authorized = 0
-        undeclared = None   # first (identity, detail) admin-data match with no declaration
-        errored = 0
-        unsent = 0
-        unsent_why = ""
-        last_error = None
-        reached_unproven = None
-        for ident in idents[:self.max_identities]:
-            if _PRIVILEGED_ROLE.search(ident.get("role", "") or ""):
-                continue  # an admin reaching an admin function is expected, not a bypass
-            try:
-                attempt = await self._probe_identity(exchange.url, ident)
-            except Exception as e:  # boundary: an errored probe is counted as UNKNOWN, not a denial
-                errored += 1       # an errored probe is an UNKNOWN, not a denial
-                last_error = e
-                continue
-            if _not_reached(attempt):
-                unsent += 1        # a refused/unsent probe is an UNKNOWN too
-                unsent_why = self._unsent_reason(attempt)
-                continue
-            considered += 1
-            if self._reached(attempt):
-                # Confirm ONLY when the non-admin's response materially MATCHES the
-                # admin's -- i.e. it returned the same privileged data, not merely a
-                # 2xx on an admin-looking path -- AND a declaration says this identity
-                # is not entitled to the function. The admin namespace is a
-                # path-name lead, not a declaration of who may reach the function
-                # (a label never declares a route protected); a management
-                # view shared with all staff matches the admin's response identically.
-                sim = identity_compare.similarity(attempt.body, admin_probe.body) \
-                    if have_admin_baseline else 0.0
-                if have_admin_baseline and sim >= identity_compare.MATCH_THRESHOLD:
-                    detail = (f"Anonymous -> HTTP {anon.status} (denied); {ident['name']!r} -> HTTP "
-                              f"{attempt.status} returning content materially matching the admin "
-                              f"baseline (similarity {sim:.3f} >= {identity_compare.MATCH_THRESHOLD}).")
-                    accessor = _principal_for(ident)
-                    decision = self._ownership_decision(accessor, exchange.url, exchange.method)
-                    if decision == _pr.AuthzDecision.UNAUTHORIZED:
-                        return ValidationResult(
-                            validator=self.name, status="confirmed", finding_class=fc,
-                            confidence=0.85,
-                            summary=f"Broken function-level authorization: non-privileged identity "
-                                    f"{ident['name']!r} (role {ident.get('role','?')!r}) obtained the same "
-                                    f"privileged response an admin sees at {exchange.url} while anonymous was denied.",
-                            evidence=f"{detail} The declared entitlement for "
-                                     f"{self._object_ref(exchange.url)!r} does not include "
-                                     f"{accessor.id!r}: a non-admin obtained the admin function's "
-                                     f"privileged data. {self._ownership_provenance(exchange)}"
-                        ).with_artifacts(baseline=admin_probe, attack=attempt, controls=[anon])
-                    if decision == _pr.AuthzDecision.AUTHORIZED:
-                        authorized += 1
-                        continue
-                    if undeclared is None:
-                        undeclared = (ident, detail)
-                    continue
-                reached_unproven = ident  # reached, but not proven to be a real bypass
-            else:
-                rejects += 1
-        if undeclared is not None:
-            return self._undeclared_lead(fc, exchange, *undeclared, function_level=True)
-        if authorized:
+        # Confirm ONLY when the non-admin's response materially MATCHES the
+        # admin's -- i.e. it returned the same privileged data, not merely a
+        # 2xx on an admin-looking path -- AND a declaration says this identity
+        # is not entitled to the function. The admin namespace is a
+        # path-name lead, not a declaration of who may reach the function
+        # (a label never declares a route protected); a management
+        # view shared with all staff matches the admin's response identically.
+        sim = identity_compare.similarity(attempt.body, admin_probe.body) \
+            if admin_probe is not None else 0.0
+        if admin_probe is None or sim < identity_compare.MATCH_THRESHOLD:
+            tally.reached_unproven = ident  # reached, but not proven to be a real bypass
+            return None
+        detail = (f"Anonymous -> HTTP {anon.status} (denied); {ident['name']!r} -> HTTP "
+                  f"{attempt.status} returning content materially matching the admin "
+                  f"baseline (similarity {sim:.3f} >= {identity_compare.MATCH_THRESHOLD}).")
+        accessor = _principal_for(ident)
+        decision = self._ownership_decision(accessor, exchange.url, exchange.method)
+        if decision == _pr.AuthzDecision.UNAUTHORIZED:
+            return ValidationResult(
+                validator=self.name, status="confirmed", finding_class=fc,
+                confidence=0.85,
+                summary=f"Broken function-level authorization: non-privileged identity "
+                        f"{ident['name']!r} (role {ident.get('role','?')!r}) obtained the same "
+                        f"privileged response an admin sees at {exchange.url} while anonymous was denied.",
+                evidence=f"{detail} The declared entitlement for "
+                         f"{self._object_ref(exchange.url)!r} does not include "
+                         f"{accessor.id!r}: a non-admin obtained the admin function's "
+                         f"privileged data. {self._ownership_provenance(exchange)}"
+            ).with_artifacts(baseline=admin_probe, attack=attempt, controls=[anon])
+        if decision == _pr.AuthzDecision.AUTHORIZED:
+            tally.authorized += 1
+        elif tally.undeclared is None:
+            tally.undeclared = (ident, detail)
+        return None
+
+    def _bfla_verdict(self, fc: str, exchange: HttpExchange, tally: "_ReadTally",
+                      have_admin_baseline: bool) -> ValidationResult:
+        """The BFLA result when no non-admin read confirmed a bypass."""
+        considered, rejects, errored, unsent = tally.considered, tally.rejects, tally.errored, tally.unsent
+        if tally.undeclared is not None:
+            ident, detail = tally.undeclared
+            return self._undeclared_lead(fc, exchange, ident, detail, function_level=True)
+        if tally.authorized:
             return ValidationResult(
                 validator=self.name, status="not_confirmed", finding_class=fc,
                 confidence=0.3,
-                summary=f"OBSERVATION (not confirmed): {authorized} principal(s) declared entitled "
+                summary=f"OBSERVATION (not confirmed): {tally.authorized} principal(s) declared entitled "
                         f"to {exchange.url} reached it; authorized access to the function, not a "
                         f"bypass. All {considered} configured non-privileged principals were evaluated.",
-                evidence=f"Declared entitlement authorized {authorized} of {considered} tested "
+                evidence=f"Declared entitlement authorized {tally.authorized} of {considered} tested "
                          f"principal(s) for {self._object_ref(exchange.url)!r}.",
                 control_outcome="inconclusive")
         if considered == 0:
             if unsent:
                 return self._blocked(
                     fc, f"function-level authorization NOT tested: {unsent} non-privileged identity "
-                        f"request(s) were not sent ({unsent_why}); a refused request is not evidence "
+                        f"request(s) were not sent ({tally.unsent_why}); a refused request is not evidence "
                         f"that the control held",
                     evidence=f"No response was obtained for {exchange.url}; this is not a negative result.")
             if errored:
                 return self._skip(fc, f"could not test a function-level bypass: every non-privileged probe "
-                                      f"errored ({errored}; last: {last_error}) -- an errored probe is an "
+                                      f"errored ({errored}; last: {tally.last_error}) -- an errored probe is an "
                                       f"unknown, never evidence that the control held")
             return self._skip(fc, "only privileged-role identities are configured -- cannot test a "
                                   "function-level bypass (an admin reaching an admin function is expected). "
                                   "Supply a lower-privilege identity's session to test BFLA")
-        if reached_unproven is not None:
+        if tally.reached_unproven is not None:
             return ValidationResult(
                 validator=self.name, status="not_confirmed", finding_class=fc, confidence=0.4,
-                summary=f"OBSERVATION (not confirmed): non-privileged identity {reached_unproven['name']!r} "
+                summary=f"OBSERVATION (not confirmed): non-privileged identity {tally.reached_unproven['name']!r} "
                         f"reached the admin-namespaced function {exchange.url}, but this leg could not "
                         f"establish it returned the same PRIVILEGED data an admin sees "
                         f"({'no admin baseline configured' if not have_admin_baseline else 'the responses differed'}). "
@@ -762,15 +791,16 @@ class CrossIdentityValidator(Validator):
             # downgrade block in orchestrator_confirm treats as a refutation,
             # turning a network/scope failure into a confident clean bill of
             # health against a real BFLA lead. Report inconclusive, never held.
+            incomplete = self._incomplete_detail(errored, unsent, tally.unsent_why)
             return ValidationResult(
                 validator=self.name, status="not_confirmed", finding_class=fc, confidence=0.0,
                 summary=f"Function-level authorization test INCONCLUSIVE: {rejects} non-privileged "
                         f"identity/identities were denied, but {errored + unsent} probe(s) "
-                        f"({self._incomplete_detail(errored, unsent, unsent_why)}) could not be "
+                        f"({incomplete}) could not be "
                         f"evaluated -- 'every non-privileged identity was denied' cannot be asserted.",
                 evidence=f"{considered} non-privileged identity/identities tested against {exchange.url} "
-                         f"({rejects} denied); {self._incomplete_detail(errored, unsent, unsent_why)}"
-                         f"{self._last_error_note(errored, last_error)}. An errored or unsent probe "
+                         f"({rejects} denied); {incomplete}"
+                         f"{self._last_error_note(errored, tally.last_error)}. An errored or unsent probe "
                          f"is an unknown, not a denial, so this is NOT reported as a held control.",
                 control_outcome="inconclusive")
         if rejects == considered:
@@ -864,32 +894,46 @@ class CrossIdentityValidator(Validator):
 
     async def _write_locked(self, finding, exchange, case_ref, owner, other,
                             AuthzDecision, TypedRequest, is_identity_credential_header):
-        fc, method, run = finding.vulnerability_class, exchange.method.upper(), self.run_context
-        # One controlled attempt per dispatch; no repeated mutation of the object.
-        headers = {k: v for k, v in exchange.request_headers.items()
-                   if not is_identity_credential_header(k) and k.lower() not in
-                   {"host", "content-length", "if-match", "if-none-match"}}
-        headers["Content-Type"] = "application/json"
+        """Owner baseline, one write as `other`, owner read-back, mandatory restore,
+        verdict: a driver over _write_plan, _write_attempt and _write_judgement."""
+        wc = _WriteCase(self, finding, exchange, case_ref, owner, other, TypedRequest,
+                        is_identity_credential_header)
+        refused = await self._write_plan(wc, exchange)
+        if refused is not None:
+            return refused
+        undo, restored, restore_sent, failure, cancelled = await self._write_attempt(wc)
+        if restore_sent:
+            restore_ok = (undo is not None and undo.ok and 200 <= (undo.status or 0) < 300
+                          and wc.matches_original(_object_body(restored)))
+        else:
+            restore_ok = True
+        self._record_restore(wc.attack, restore_sent, restore_ok, undo, exchange.url)
+        evidence = (f"object={exchange.url}; owner/baseline={_principal_for(owner).id}; "
+                    f"writer={_principal_for(other).id}; method={wc.method}; "
+                    f"field={wc.field or '[deleted object]'}; marker={wc.marker}; "
+                    f"attack_status={getattr(wc.attack, 'status', None)}; "
+                    f"restore={'sent' if restore_sent else 'not_needed'}; "
+                    f"restore_status={getattr(undo, 'status', None)}; "
+                    f"restore_succeeded={str(restore_ok).lower()}")
+        if not restore_ok:
+            # Loud: the target may still hold the marker (or lack the object).
+            message = ("RESTORE FAILED: the original state of " + exchange.url + " could not be "
+                       "restored and verified; the target may still hold " + repr(wc.marker)
+                       + " -- restore it manually. " + evidence + (" " + failure if failure else ""))
+            log.error(message)
+            if cancelled:
+                raise asyncio.CancelledError(message)
+            return ValidationResult(self.name, "error", wc.fc, summary=message, evidence=evidence)
+        if cancelled:
+            raise asyncio.CancelledError
+        return self._write_judgement(wc, exchange, evidence, restore_sent, restored, failure, AuthzDecision)
 
-        async def send(verb, ident, body=None, cleanup=False, restore_ref=""):
-            return await run.executor().execute(
-                TypedRequest(verb, exchange.url, headers=headers,
-                             body=json.dumps(body) if body is not None else None,
-                             restore_ref=restore_ref),
-                capability=self.name, session_ref=ident["session_ref"],
-                case_ref=case_ref, allow_cancelled_cleanup=cleanup)
-
-        def object_body(answer):
-            if answer is None or not answer.ok or not 200 <= (answer.status or 0) < 300:
-                return None
-            try:
-                obj = _unwrap_envelope(json.loads(answer.body))
-            except (ValueError, TypeError):
-                return None
-            return obj if isinstance(obj, dict) and obj else None
-
-        baseline = await send("GET", owner)
-        original = object_body(baseline)
+    async def _write_plan(self, wc: "_WriteCase", exchange) -> ValidationResult | None:
+        """Read the owner baseline and plan the write and its undo on `wc`; a
+        skipped result (nothing was written) when the case cannot run, else None."""
+        fc, method = wc.fc, wc.method
+        wc.baseline = await wc.send("GET", wc.owner)
+        original = wc.original = _object_body(wc.baseline)
         if original is None:
             return self._skip(fc, "Owner baseline did not return a restorable JSON object")
         try:
@@ -900,7 +944,7 @@ class CrossIdentityValidator(Validator):
             captured = {}
         # r7: a string field is preferred, else a number or boolean; never an
         # identifier, foreign key, owner/user reference, role or credential.
-        field = _choose_write_field(captured, original)
+        field = wc.field = _choose_write_field(captured, original)
         if method != "DELETE" and field is None:
             return self._skip(fc, "No restorable field in the captured write: it carries no "
                                   "existing string, number or boolean field outside the fixed "
@@ -917,86 +961,38 @@ class CrossIdentityValidator(Validator):
         if masked:
             return self._skip(fc, "Owner baseline is not safely round-trippable (masked/redacted "
                                   "value at " + ", ".join(masked[:5]) + "); nothing was written")
-        marker = (_mutation_for(original[field]) if field is not None
-                  else "harness_authz_" + secrets.token_hex(12))
+        marker = wc.marker = (_mutation_for(original[field]) if field is not None
+                              else "harness_authz_" + secrets.token_hex(12))
         if marker is None or (field is not None and marker == original[field]):
             return self._skip(fc, f"Field {field!r} has no distinct value of its type to write; "
                                   "nothing was written")
-        string_marker = isinstance(marker, str)
-        attack_body = ({**original, field: marker} if method == "PUT" else {field: marker})
+        wc.string_marker = isinstance(marker, str)
+        wc.attack_body = ({**original, field: marker} if method == "PUT" else {field: marker})
         # Minimal restore: PATCH sends back only the changed field; PUT (and the
         # DELETE recreation PUT) must carry the whole object.
-        restore_body = original if method in {"PUT", "DELETE"} else {field: original[field]}
+        wc.restore_body = original if method in {"PUT", "DELETE"} else {field: original[field]}
         # DELETE is undone by the operator-declared recreation verb (only PUT is admitted).
-        restore_method = self.delete_restore_method if method == "DELETE" else method
+        wc.restore_method = self.delete_restore_method if method == "DELETE" else method
         # Preflight both payloads through the same gate before attempting a write.
-        for verb, body in ((method, None if method == "DELETE" else attack_body),
-                           (restore_method, restore_body)):
-            decision = run.gate.authorize(validator_name=self.name, method=verb,
-                                          url=exchange.url, body=json.dumps(body))
+        for verb, body in ((method, None if method == "DELETE" else wc.attack_body),
+                           (wc.restore_method, wc.restore_body)):
+            decision = self.run_context.gate.authorize(validator_name=self.name, method=verb,
+                                                       url=exchange.url, body=json.dumps(body))
             if not decision.allowed:
                 return self._skip(fc, "Write/restore preflight refused: " + decision.reason)
+        return None
 
-        def matches_original(obj) -> bool:
-            # The whole object minus volatile keys (timestamps, versions, etags the
-            # server rewrites on every save), and no trace of the marker.
-            # A numeric/boolean marker is not unique text, so only the whole-object
-            # equality (which includes the field) speaks for it.
-            return (obj is not None
-                    and not (string_marker and marker in json.dumps(obj))
-                    and _stable(obj) == _stable(original))
-
-        def changed(observed):
-            """True: the object differs from the baseline (marker present, other
-            values changed, or -- for DELETE -- gone). False: an owner read shows
-            it unchanged (still present, for DELETE). None: unknown."""
-            if observed is None or not observed.ok:
-                return None
-            if method == "DELETE" and observed.status in {404, 410}:
-                return True
-            obj = object_body(observed)
-            if obj is None:
-                return None
-            if method == "DELETE":
-                return False   # still present: nothing to recreate
-            return not matches_original(obj)
-
-        attack_sent = False
-
-        def restore_needed(observed) -> bool | None:
-            state = changed(observed)
-            if state is not None:
-                return state
-            if not attack_sent or (attack is not None and not attack.executed):
-                return False   # no write ever left: nothing to undo
-            if attack is not None and attack.ok and 400 <= (attack.status or 0) < 500:
-                return False   # denied (401/403/4xx), and no read shows a change
-            return None        # a write may have committed and no read says otherwise
-
-        async def restore():
-            """Undo only what may have changed. Returns (undo, check, sent)."""
-            need = restore_needed(after)
-            check = after
-            if need is None:
-                # Look before writing: a fresh owner read decides.
-                check = await send("GET", owner, cleanup=True)
-                need = changed(check)
-                if need is None:
-                    need = True   # the attack may have committed; undo it
-            if not need:
-                return None, check, False
-            undo = await send(restore_method, owner, restore_body, cleanup=True,
-                              restore_ref=f"{case_ref}:cross_identity_restore")
-            check = await send("GET", owner, cleanup=True)
-            return undo, check, True
-
-        attack = after = undo = restored = None
+    async def _write_attempt(self, wc: "_WriteCase"):
+        """The write as the other principal and the owner read-back, then the
+        mandatory restore check. Returns (undo, restored, restore_sent, failure,
+        cancelled)."""
+        undo = restored = None
         restore_sent = False
         failure, cancelled = "", False
         try:
-            attack_sent = True
-            attack = await send(method, other, None if method == "DELETE" else attack_body)
-            after = await send("GET", owner)
+            wc.attack_sent = True
+            wc.attack = await wc.send(wc.method, wc.other, None if wc.method == "DELETE" else wc.attack_body)
+            wc.after = await wc.send("GET", wc.owner)
         except asyncio.CancelledError:
             cancelled = True
         except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
@@ -1006,7 +1002,7 @@ class CrossIdentityValidator(Validator):
             # cancellation (cleanup sends bypass the cancel token). A restore is
             # SENT only when a write went out and was not shown unchanged by an
             # owner read. Shielded so a second cancellation cannot abandon it.
-            task = asyncio.ensure_future(restore())
+            task = asyncio.ensure_future(wc.restore())
             try:
                 try:
                     undo, restored, restore_sent = await asyncio.shield(task)
@@ -1016,30 +1012,12 @@ class CrossIdentityValidator(Validator):
             except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
                 restore_sent = True   # unknown: report it as a failed restore
                 failure += f"; restore raised {type(exc).__name__}: {exc}"
-        if restore_sent:
-            restore_ok = (undo is not None and undo.ok and 200 <= (undo.status or 0) < 300
-                          and matches_original(object_body(restored)))
-        else:
-            restore_ok = True
-        self._record_restore(attack, restore_sent, restore_ok, undo, exchange.url)
-        evidence = (f"object={exchange.url}; owner/baseline={_principal_for(owner).id}; "
-                    f"writer={_principal_for(other).id}; method={method}; "
-                    f"field={field or '[deleted object]'}; marker={marker}; "
-                    f"attack_status={getattr(attack, 'status', None)}; "
-                    f"restore={'sent' if restore_sent else 'not_needed'}; "
-                    f"restore_status={getattr(undo, 'status', None)}; "
-                    f"restore_succeeded={str(restore_ok).lower()}")
-        if not restore_ok:
-            # Loud: the target may still hold the marker (or lack the object).
-            message = ("RESTORE FAILED: the original state of " + exchange.url + " could not be "
-                       "restored and verified; the target may still hold " + repr(marker)
-                       + " -- restore it manually. " + evidence + (" " + failure if failure else ""))
-            log.error(message)
-            if cancelled:
-                raise asyncio.CancelledError(message)
-            return ValidationResult(self.name, "error", fc, summary=message, evidence=evidence)
-        if cancelled:
-            raise asyncio.CancelledError
+        return undo, restored, restore_sent, failure, cancelled
+
+    def _write_judgement(self, wc: "_WriteCase", exchange, evidence: str, restore_sent: bool,
+                         restored, failure: str, AuthzDecision) -> ValidationResult:
+        """The verdict of a write whose restore was verified (or not needed)."""
+        fc, method, attack, after, other = wc.fc, wc.method, wc.attack, wc.after, wc.other
         undone = "original restored" if restore_sent else "object unchanged, no restore needed"
         controls = [after] + ([restored] if restore_sent else [])
         if failure or attack is None or after is None or not attack.ok or not after.ok:
@@ -1051,10 +1029,10 @@ class CrossIdentityValidator(Validator):
                                     summary=f"Other principal's {method} was denied "
                                             f"(HTTP {attack.status}); {undone}",
                                     evidence=evidence, control_outcome="control_held"
-                                    ).with_artifacts(baseline=baseline, attack=attack,
+                                    ).with_artifacts(baseline=wc.baseline, attack=attack,
                                                      controls=controls)
         persisted = ((after.status in {404, 410}) if method == "DELETE" else
-                     (object_body(after) or {}).get(field) == marker)
+                     (_object_body(after) or {}).get(wc.field) == wc.marker)
         if not 200 <= (attack.status or 0) < 300 or not persisted:
             note = ""
             if 200 <= (attack.status or 0) < 300 and method != "DELETE":
@@ -1063,15 +1041,15 @@ class CrossIdentityValidator(Validator):
                 # locate generically. Surface it so the operator can check.
                 note = (f" The server accepted the write without changing this object; if it "
                         f"scopes writes to the session user, {_principal_for(other).id!r}'s own "
-                        f"record may now hold {marker} in {field!r} -- check and restore it manually.")
+                        f"record may now hold {wc.marker} in {wc.field!r} -- check and restore it manually.")
                 log.warning("cross_identity write accepted but not applied to %s; the writer's "
-                            "own record may hold %s", exchange.url, marker)
+                            "own record may hold %s", exchange.url, wc.marker)
             return ValidationResult(self.name, "not_confirmed", fc,
                                     summary=f"{method} as another principal returned HTTP "
                                             f"{attack.status} but the owner read-back did not show "
                                             f"the change; {undone}.{note}",
                                     evidence=evidence).with_artifacts(
-                                        baseline=baseline, attack=attack, controls=controls)
+                                        baseline=wc.baseline, attack=attack, controls=controls)
         # Confirmed only against a DECLARED boundary: a known owner who is not the
         # writer, or an object declared to a privileged principal (admin-only).
         # Undeclared/shared (catalogue) objects stay a lead.
@@ -1086,7 +1064,7 @@ class CrossIdentityValidator(Validator):
                      f"owner or access expectation; original restored. Verify whether this "
                      f"principal may modify it."),
             evidence=evidence + "; " + self._ownership_provenance(exchange),
-        ).with_artifacts(baseline=baseline, attack=attack, controls=controls)
+        ).with_artifacts(baseline=wc.baseline, attack=attack, controls=controls)
 
     def _record_restore(self, attack, restore_sent: bool, restore_ok: bool, undo, url: str) -> None:
         """Record the write leg's restore outcome on the run's change log
@@ -1127,11 +1105,39 @@ class CrossIdentityValidator(Validator):
 
     async def _validate(self, finding: Finding, exchange: HttpExchange,
                         objects: "run_changes.FindingObjects") -> ValidationResult:
+        """A write goes to the write leg; a GET is checked for scope, shape and
+        identities, then the anonymous baseline, then BFLA (an admin-namespaced
+        function) or the BOLA reads: a driver over _read_case, _anon_baseline,
+        _confirm_bfla, _bola_reads and _bola_verdict."""
         fc = finding.vulnerability_class
         if (exchange.method or "GET").upper() in _WRITE_METHODS:
             return await self._validate_write(finding, exchange, objects)
         if (exchange.method or "GET").upper() != "GET":
             return self._skip(fc, "cross-identity replay is GET-only (safe); a mutating request is not replayed here")
+        read = self._read_case(fc, exchange)
+        if isinstance(read, ValidationResult):
+            return read
+        if read.object_scoped:
+            over = self._over_cap(fc, exchange, objects, "Cross-identity object read")
+            if over is not None:
+                return over
+        anon = await self._anon_baseline(fc, exchange)
+        if isinstance(anon, ValidationResult):
+            return anon
+        # Function-level authorization (BFLA): an admin-namespaced function reached
+        # by a NON-privileged identity while anonymous is denied. The namespace
+        # declares the intended admin-only boundary; a non-admin role crossing it
+        # is a real bypass. Distinct from the BOLA object-swap path below.
+        if not read.object_scoped:
+            return await self._confirm_bfla(fc, exchange, read.distinct, anon)
+        tally = _ReadTally()
+        crossing = await self._bola_reads(read, anon, tally)
+        if crossing is not None:
+            return crossing
+        return self._bola_verdict(fc, exchange, tally)
+
+    def _read_case(self, fc: str, exchange: HttpExchange) -> "ValidationResult | _ReadCase":
+        """The GET's scope, shape and identities; a skip when it cannot be tested."""
         host = urlparse(exchange.url).hostname or ""
         if self.run_context is not None and not self.run_context.scope.in_scope(exchange.url):
             return self._skip(fc, f"host {host!r} is outside the run scope")
@@ -1150,7 +1156,6 @@ class CrossIdentityValidator(Validator):
         if not idents:
             return self._skip(fc, "no identities configured for this host -- supply another identity's "
                                   "session headers via POST /identities/session-headers (Autorize-style)")
-
         # Reject SELF-COMPARISON. The captured request was made by some
         # principal (its Authorization/Cookie). Replaying it "as another identity"
         # that is really the SAME principal proves nothing -- a principal reaching
@@ -1163,12 +1168,11 @@ class CrossIdentityValidator(Validator):
                                   "cross-identity needs a DISTINCT principal (a different account, even "
                                   "with the same role) to replay as; a principal reaching its own resource "
                                   "is not evidence of IDOR/BFLA (R10 self-comparison guard)")
+        return _ReadCase(fc, exchange, object_scoped, idents, source_sig, idents_distinct)
 
-        candidate = identity_compare.Probe(exchange.response_status or 0, exchange.response_body or "")
-        if object_scoped:
-            over = self._over_cap(fc, exchange, objects, "Cross-identity object read")
-            if over is not None:
-                return over
+    async def _anon_baseline(self, fc: str, exchange: HttpExchange):
+        """The anonymous read of the object, or the result that ends the check
+        (no anonymous session, an error, or a baseline that was not sent)."""
         try:
             anon_ref = self._anonymous_session_ref()
             if self.run_context is not None and anon_ref is None:
@@ -1187,114 +1191,127 @@ class CrossIdentityValidator(Validator):
                     f"not sent ({self._unsent_reason(anon)}); a refused request is not evidence "
                     f"that the control held",
                 evidence=f"No response was obtained for {exchange.url}; this is not a negative result.")
+        return anon
 
-        # Function-level authorization (BFLA): an admin-namespaced function reached
-        # by a NON-privileged identity while anonymous is denied. The namespace
-        # declares the intended admin-only boundary; a non-admin role crossing it
-        # is a real bypass. Distinct from the BOLA object-swap path below.
-        if function_level:
-            return await self._confirm_bfla(fc, exchange, idents_distinct, anon)
+    async def _tally_read(self, url: str, ident: dict, tally: "_ReadTally"):
+        """`ident`'s read of `url`, counted as considered on `tally`; None, counted
+        as an unknown (never a denial), when it errored or was not sent."""
+        try:
+            attempt = await self._probe_identity(url, ident)
+        except Exception as e:  # boundary: an errored probe is counted as UNKNOWN, not a denial
+            tally.errored += 1       # an errored probe is an UNKNOWN, not a denial
+            tally.last_error = e
+            return None
+        if _not_reached(attempt):
+            tally.unsent += 1        # a refused/unsent probe is an UNKNOWN too
+            tally.unsent_why = self._unsent_reason(attempt)
+            return None
+        tally.considered += 1
+        return attempt
 
-        import harness.principals as _pr
-        considered = 0
-        rejects = 0
-        authorized = 0
-        undeclared = None   # first (identity, evidence) crossing with no ownership declared
-        errored = 0
-        unsent = 0
-        unsent_why = ""
-        last_error = None
-        for ident in idents_distinct[:self.max_identities]:
-            try:
-                attempt = await self._probe_identity(exchange.url, ident)
-            except Exception as e:  # boundary: an errored probe is counted as UNKNOWN, not a denial
-                errored += 1       # an errored probe is an UNKNOWN, not a denial
-                last_error = e
+    async def _bola_reads(self, read: "_ReadCase", anon, tally: "_ReadTally") -> ValidationResult | None:
+        """Each distinct identity's read compared with the capture and the
+        anonymous baseline; the first confirmed crossing, else None (`tally` holds
+        the counts)."""
+        candidate = identity_compare.Probe(read.exchange.response_status or 0, read.exchange.response_body or "")
+        for ident in read.distinct[:self.max_identities]:
+            attempt = await self._tally_read(read.exchange.url, ident, tally)
+            if attempt is None:
                 continue
-            if _not_reached(attempt):
-                unsent += 1        # a refused/unsent probe is an UNKNOWN too
-                unsent_why = self._unsent_reason(attempt)
-                continue
-            considered += 1
             ev = identity_compare.evaluate(
                 "authorization_boundary_compare", False, candidate, candidate, attempt, anon)
             if ev.verdict == identity_compare.Verdict.CONFIRMED:
-                # Ownership gate (strict): a response match with
-                # anonymous denied is a boundary crossing ONLY when declared ownership
-                # says the principal that received it was not entitled to it.
-                #   UNAUTHORIZED accessor -> confirmed (the other identity crossed).
-                #   AUTHORIZED accessor (owner / shared / public): the owner's own
-                #     replay matching the capture shows the content is the protected
-                #     object, so if the SOURCE principal is declared not entitled, the
-                #     capture itself is the crossing -> confirmed; otherwise this is
-                #     authorized sharing -> observation.
-                #   UNKNOWN (no ownership source, nothing declared for this object,
-                #     or a credential-alias id) -> a `supported` lead, never a
-                #     confirmation (a resource shared with every authenticated user
-                #     matches identically) and never a negative.
-                accessor = _principal_for(ident)
-                decision = self._ownership_decision(accessor, exchange.url, exchange.method)
-                if decision == _pr.AuthzDecision.UNAUTHORIZED:
-                    # Baseline: the source principal's own read, replayed live (the
-                    # comparison above used the captured response, not a run send).
-                    source_read = await self._matching_replay(
-                        exchange.url, _source_identity(idents, source_sig), attempt)
-                    return ValidationResult(
-                        validator=self.name, status="confirmed", finding_class=fc,
-                        confidence=ev.confidence,
-                        summary=f"Cross-identity ({ident['name']}): {ev.summary}",
-                        evidence=f"{self._ownership_kind(exchange)} ownership of {self._object_ref(exchange.url)!r} does not "
-                                 f"entitle {accessor.id!r} to it. {self._ownership_provenance(exchange)}. {ev.detail}"
-                    ).with_artifacts(baseline=source_read, attack=attempt, controls=[anon])
-                if decision == _pr.AuthzDecision.AUTHORIZED:
-                    source_ident = _source_identity(idents, source_sig)
-                    source = _principal_for(source_ident) if source_ident is not None else None
-                    if source is not None and self._ownership_decision(source, exchange.url, exchange.method) \
-                            == _pr.AuthzDecision.UNAUTHORIZED:
-                        # The crossing is the capture itself: the attack exchange is
-                        # the source principal's read replayed live, the entitled
-                        # principal's read its baseline.
-                        source_read = await self._matching_replay(exchange.url, source_ident, attempt)
-                        return ValidationResult(
-                            validator=self.name, status="confirmed", finding_class=fc,
-                            confidence=ev.confidence,
-                            summary=f"Cross-identity ({source.id}): the captured read by "
-                                    f"{source.id!r} returned the protected object that the entitled "
-                                    f"principal {accessor.id!r} sees, while anonymous was denied.",
-                            evidence=f"{self._ownership_kind(exchange)} ownership of {self._object_ref(exchange.url)!r} does "
-                                     f"not entitle the source principal {source.id!r}; the entitled "
-                                     f"principal's replay matched its captured response. {self._ownership_provenance(exchange)}. {ev.detail}"
-                        ).with_artifacts(baseline=attempt, attack=source_read, controls=[anon])
-                    authorized += 1
-                    continue
-                if undeclared is None:
-                    undeclared = (ident, ev.detail)
+                crossing = await self._bola_crossing(read, ident, ev, attempt, anon, tally)
+                if crossing is not None:
+                    return crossing
                 continue
             if ev.verdict == identity_compare.Verdict.REJECTED:
-                rejects += 1
+                tally.rejects += 1
+        return None
 
+    async def _bola_crossing(self, read: "_ReadCase", ident: dict, ev, attempt, anon,
+                             tally: "_ReadTally") -> ValidationResult | None:
+        """A response match with anonymous denied, judged by ownership."""
+        import harness.principals as _pr
+        fc, exchange, idents, source_sig = read.fc, read.exchange, read.idents, read.source_sig
+        # Ownership gate (strict): a response match with
+        # anonymous denied is a boundary crossing ONLY when declared ownership
+        # says the principal that received it was not entitled to it.
+        #   UNAUTHORIZED accessor -> confirmed (the other identity crossed).
+        #   AUTHORIZED accessor (owner / shared / public): the owner's own
+        #     replay matching the capture shows the content is the protected
+        #     object, so if the SOURCE principal is declared not entitled, the
+        #     capture itself is the crossing -> confirmed; otherwise this is
+        #     authorized sharing -> observation.
+        #   UNKNOWN (no ownership source, nothing declared for this object,
+        #     or a credential-alias id) -> a `supported` lead, never a
+        #     confirmation (a resource shared with every authenticated user
+        #     matches identically) and never a negative.
+        accessor = _principal_for(ident)
+        decision = self._ownership_decision(accessor, exchange.url, exchange.method)
+        if decision == _pr.AuthzDecision.UNAUTHORIZED:
+            # Baseline: the source principal's own read, replayed live (the
+            # comparison above used the captured response, not a run send).
+            source_read = await self._matching_replay(
+                exchange.url, _source_identity(idents, source_sig), attempt)
+            return ValidationResult(
+                validator=self.name, status="confirmed", finding_class=fc,
+                confidence=ev.confidence,
+                summary=f"Cross-identity ({ident['name']}): {ev.summary}",
+                evidence=f"{self._ownership_kind(exchange)} ownership of {self._object_ref(exchange.url)!r} does not "
+                         f"entitle {accessor.id!r} to it. {self._ownership_provenance(exchange)}. {ev.detail}"
+            ).with_artifacts(baseline=source_read, attack=attempt, controls=[anon])
+        if decision == _pr.AuthzDecision.AUTHORIZED:
+            source_ident = _source_identity(idents, source_sig)
+            source = _principal_for(source_ident) if source_ident is not None else None
+            if source is not None and self._ownership_decision(source, exchange.url, exchange.method) \
+                    == _pr.AuthzDecision.UNAUTHORIZED:
+                # The crossing is the capture itself: the attack exchange is
+                # the source principal's read replayed live, the entitled
+                # principal's read its baseline.
+                source_read = await self._matching_replay(exchange.url, source_ident, attempt)
+                return ValidationResult(
+                    validator=self.name, status="confirmed", finding_class=fc,
+                    confidence=ev.confidence,
+                    summary=f"Cross-identity ({source.id}): the captured read by "
+                            f"{source.id!r} returned the protected object that the entitled "
+                            f"principal {accessor.id!r} sees, while anonymous was denied.",
+                    evidence=f"{self._ownership_kind(exchange)} ownership of {self._object_ref(exchange.url)!r} does "
+                             f"not entitle the source principal {source.id!r}; the entitled "
+                             f"principal's replay matched its captured response. {self._ownership_provenance(exchange)}. {ev.detail}"
+                ).with_artifacts(baseline=attempt, attack=source_read, controls=[anon])
+            tally.authorized += 1
+            return None
+        if tally.undeclared is None:
+            tally.undeclared = (ident, ev.detail)
+        return None
+
+    def _bola_verdict(self, fc: str, exchange: HttpExchange, tally: "_ReadTally") -> ValidationResult:
+        """The BOLA result when no read confirmed a crossing."""
+        considered, rejects, errored, unsent = tally.considered, tally.rejects, tally.errored, tally.unsent
         if considered == 0:
             if unsent:
                 return self._blocked(
                     fc, f"cross-identity access control NOT tested: {unsent} identity request(s) were "
-                        f"not sent ({unsent_why}); a refused request is not evidence that the control held",
+                        f"not sent ({tally.unsent_why}); a refused request is not evidence that the control held",
                     evidence=f"No response was obtained for {exchange.url}; this is not a negative result.")
             if errored:
                 return self._skip(fc, f"no configured identity probe completed: every probe errored "
-                                      f"({errored}; last: {last_error}) -- cannot test access control")
+                                      f"({errored}; last: {tally.last_error}) -- cannot test access control")
             return self._skip(fc, "no configured identity probe could be sent")
-        if undeclared is not None:
+        if tally.undeclared is not None:
             # A crossing-shaped match with no ownership declared outranks the other
             # non-confirmations: it is the lead the analyst must resolve.
-            return self._undeclared_lead(fc, exchange, *undeclared)
-        if authorized:
+            ident, detail = tally.undeclared
+            return self._undeclared_lead(fc, exchange, ident, detail)
+        if tally.authorized:
             return ValidationResult(
                 validator=self.name, status="not_confirmed", finding_class=fc,
                 confidence=0.3,
-                summary=f"OBSERVATION (not confirmed): {authorized} authorized principal(s) reached "
+                summary=f"OBSERVATION (not confirmed): {tally.authorized} authorized principal(s) reached "
                         f"{exchange.url} with explicit ownership/share/public permission; "
                         f"all {considered} configured principals were still evaluated.",
-                evidence=f"OwnershipLedger authorized {authorized} of {considered} tested "
+                evidence=f"OwnershipLedger authorized {tally.authorized} of {considered} tested "
                          f"principal(s) for {self._object_ref(exchange.url)!r}.",
                 control_outcome="inconclusive")
         if errored or unsent:
@@ -1305,15 +1322,16 @@ class CrossIdentityValidator(Validator):
             # downgrade block in orchestrator_confirm treats as a refutation,
             # turning a network/scope failure into a confident clean bill of
             # health against a real IDOR/BOLA lead. Report inconclusive, never held.
+            incomplete = self._incomplete_detail(errored, unsent, tally.unsent_why)
             return ValidationResult(
                 validator=self.name, status="not_confirmed", finding_class=fc, confidence=0.0,
                 summary=f"Cross-identity access-control test INCONCLUSIVE: {rejects} identity/identities "
                         f"were denied, but {errored + unsent} probe(s) "
-                        f"({self._incomplete_detail(errored, unsent, unsent_why)}) could not be "
+                        f"({incomplete}) could not be "
                         f"evaluated -- 'every other identity was denied' cannot be asserted.",
                 evidence=f"{considered} identity/identities evaluated against {exchange.url} "
-                         f"({rejects} rejected); {self._incomplete_detail(errored, unsent, unsent_why)}"
-                         f"{self._last_error_note(errored, last_error)}. An errored or unsent "
+                         f"({rejects} rejected); {incomplete}"
+                         f"{self._last_error_note(errored, tally.last_error)}. An errored or unsent "
                          f"probe is an unknown, not a denial, so this is NOT reported as a "
                          f"restricted/held control.",
                 control_outcome="inconclusive")

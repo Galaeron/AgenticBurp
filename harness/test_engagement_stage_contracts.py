@@ -93,7 +93,10 @@ SIZE_MODULES = sorted(
     + [f"validators/{name}.py" for name in (
         "sqlmap", "sqlmap_probes", "jwt_forge_validator", "ssti_validator", "verb_tamper_validator",
         "race_condition_validator", "command_injection_validator", "nosql_validator",
-        "path_traversal_validator", "registry")])
+        "path_traversal_validator", "registry",
+        # The identity validators and the write-integrity update legs.
+        "cross_identity_validator", "cross_identity_fields", "idor_read_validator",
+        "write_integrity_validator", "write_integrity_updates")])
 # 80 lines: the 90th percentile of these modules' functions is under 40 and the median 13;
 # above 80 sat only the pre-split stage bodies and a few drivers.
 MAX_LINES = 80
@@ -110,6 +113,8 @@ RATCHET: dict[str, int] = {
     "leg_self_test.py:_default_cases": 93,
     # The read-back verdict of the race burst: not among the functions split so far.
     "validators/race_condition_validator.py:RaceConditionValidator._readback_verdict": 105,
+    # The create engine of the write-integrity leg: not among the functions split so far.
+    "validators/write_integrity_validator.py:WriteIntegrityValidator._run_creates": 114,
 }
 
 
