@@ -1,8 +1,5 @@
 # History-reference baseline (review item 20). Backlog/ticket/review ids in comments and
 # docstrings per file (tools/history_refs.py). A file may only go DOWN: rewrite the comment
 # to say what the code does now, then lower or delete its line. Never add a line for new code.
-harness/safety_gate.py 7
-harness/test_safety_gate.py 8
 harness/validators/factory.py 1
 harness/validators/registry.py 9
-tools/backlog_index.py 1
