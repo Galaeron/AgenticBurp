@@ -238,3 +238,4 @@ harness.verification_snapshot
 # Cycles kept on purpose (tools/import_rules.py leaves them out of the cycle numbers
 # while their members match exactly): members, " -- ", why a cut costs more than it gives.
 config_model config_schema engagement_terms ownership_declarations protected_routes unsafe_mode -- each sibling takes typed settings, a LoadedConfig or a config dict, and a dict is built by config_model.build_config, whose config_schema.validate_config runs these siblings' own config checks: a cut makes every caller resolve the dict first
+experiment experiment_browser experiment_cross_account experiment_loop -- the step modules read experiment's names through the module at call time (ex.X) so a test patch of harness.experiment.X reaches every step, and experiment dispatches to them; a cut moves every such patch to the step modules
