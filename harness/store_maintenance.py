@@ -3,11 +3,10 @@
 Evidence-blob retention, the host-scoped wipe, and listing, closing and
 expiring per-engagement stores.
 
-Split out of harness.store. Import these names from harness.store, the facade,
-not from this module. A function here reads every store-level name through the facade at
-call time (`_store.<name>`), so a patch or assignment on harness.store (`store._DB_PATH = ...`,
-`patch.object(store, "_connect")`) reaches it. The facade owns the mutable state; this
-module defines functions and constants only.
+Part of the split of harness.store. Callers outside the store import these names from
+harness.store, the facade. Other store modules import this module and read its names at
+call time (`store_maintenance.<name>`), so a patch reaches them on the owner; the mutable state lives in
+store_state.
 """
 from __future__ import annotations
 import sqlite3
@@ -17,6 +16,10 @@ import os
 import secrets
 from pathlib import Path
 from typing import Any
+from harness import store_layout
+from harness import store_schema
+from harness import store_state
+from harness import store_writer
 
 
 # ---------------------------------------------------------------------------
@@ -32,11 +35,11 @@ def purge_evidence_blobs_older_than(max_age_seconds: float, *, now: float | None
     """Delete evidence blobs whose created_at is older than `max_age_seconds`
     before `now` (defaults to time.time()). Returns the number of rows deleted.
     A max_age_seconds <= 0 is a no-op returning 0 (retention disabled)."""
-    _store.drain_deferred_writes()
+    store_writer.drain_deferred_writes()
     if max_age_seconds <= 0:
         return 0
     cutoff = (now if now is not None else time.time()) - max_age_seconds
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         cur = conn.execute("DELETE FROM evidence_blobs WHERE created_at < ?", (cutoff,))
         conn.commit()
@@ -52,7 +55,7 @@ def apply_retention_policy(retention_days: float, *, now: float | None = None) -
     it."""
     if retention_days <= 0:
         return 0
-    return _store.purge_evidence_blobs_older_than(retention_days * 86400.0, now=now)
+    return purge_evidence_blobs_older_than(retention_days * 86400.0, now=now)
 
 
 def apply_retention_from_config(cfg, *, now: float | None = None) -> int:
@@ -62,7 +65,7 @@ def apply_retention_from_config(cfg, *, now: float | None = None) -> int:
     ConfigError)."""
     from harness import config_model
     days = float(config_model.settings_from(cfg).store.evidence_retention_days)
-    return _store.apply_retention_policy(days, now=now)
+    return apply_retention_policy(days, now=now)
 
 
 # ---------------------------------------------------------------------------
@@ -207,8 +210,8 @@ def wipe_engagement(host: str) -> dict:
     the end), so a shared evidence blob can never be dropped mid-wipe while
     another host still references it -- see the blob-guard comment above.
     """
-    _store.drain_deferred_writes()
-    conn = _store._connect()
+    store_writer.drain_deferred_writes()
+    conn = store_schema._connect()
     try:
         # (a) The target host's identity sets, read from `findings` -- the
         # only table where `host` is a directly-owned column tying every
@@ -232,8 +235,8 @@ def wipe_engagement(host: str) -> dict:
         ).fetchall()
         other_refs = {r[0] for r in other_rows if r[0]} | {r[1] for r in other_rows if r[1]}
 
-        candidate = _store._ledger_blob_hashes(conn, target_refs)
-        other_referenced = _store._ledger_blob_hashes(conn, other_refs)
+        candidate = _ledger_blob_hashes(conn, target_refs)
+        other_referenced = _ledger_blob_hashes(conn, other_refs)
         # Observation evidence follows the same shared-blob rule -- the
         # target host's observation blobs are candidates, and any blob another
         # host's observation names is protected.
@@ -429,17 +432,17 @@ def wipe_engagement(host: str) -> dict:
 def list_engagement_stores() -> list[dict]:
     """Every engagement store under engagements_root() whose manifest names the
     engagement its directory is keyed by. Reads metadata only, never rows."""
-    root = _store.engagements_root()
+    root = store_layout.engagements_root()
     if not root.is_dir():
         return []
     stores = []
-    active = _store.active_engagement()
+    active = store_layout.active_engagement()
     for directory in sorted(root.iterdir()):
         if directory.name.startswith(".") or directory.is_symlink() or not directory.is_dir():
             continue
-        engagement_id = _store._manifest_engagement(directory)
+        engagement_id = store_layout._manifest_engagement(directory)
         try:
-            if engagement_id is None or _store.engagement_store_key(engagement_id) != directory.name:
+            if engagement_id is None or store_layout.engagement_store_key(engagement_id) != directory.name:
                 continue
         except ValueError:
             continue
@@ -467,43 +470,43 @@ def close_engagement(engagement_id: str, *, export_root: Path | str | None = Non
     new directory under `export_root` (default: engagement_exports/ beside the
     legacy store) and is complete before anything is removed. Removal deletes
     files and rows; it is not secure erasure (the disk must be encrypted)."""
-    _store.drain_deferred_writes()
+    store_writer.drain_deferred_writes()
     from harness import data_maintenance
-    engagement_id = _store._named_engagement_id(engagement_id)
-    if _store.active_engagement() == engagement_id:
-        raise _store.EngagementStoreActive("this process is storing into that engagement; select another "
+    engagement_id = store_layout._named_engagement_id(engagement_id)
+    if store_layout.active_engagement() == engagement_id:
+        raise store_layout.EngagementStoreActive("this process is storing into that engagement; select another "
                                     "engagement (or none) before closing it")
-    legacy = _store.legacy_store_path()
-    directory = _store.engagement_store_dir(engagement_id)
-    leftovers = _store.interrupted_closes(engagement_id)
+    legacy = store_layout.legacy_store_path()
+    directory = store_layout.engagement_store_dir(engagement_id)
+    leftovers = store_layout.interrupted_closes(engagement_id)
     if leftovers:
         # Recover an interrupted close: put the set-aside store back, then close it.
-        if len(leftovers) > 1 or directory.exists() or _store._manifest_engagement(leftovers[0]) != engagement_id:
+        if len(leftovers) > 1 or directory.exists() or store_layout._manifest_engagement(leftovers[0]) != engagement_id:
             raise ValueError("an interrupted close left data aside that needs manual review")
         os.rename(leftovers[0], directory)
     store_dir = None
     if directory.exists() or directory.is_symlink():
-        if directory.is_symlink() or not directory.is_dir() or _store._manifest_engagement(directory) != engagement_id:
+        if directory.is_symlink() or not directory.is_dir() or store_layout._manifest_engagement(directory) != engagement_id:
             raise ValueError("engagement store directory does not belong to this engagement")
         store_dir = directory
     legacy_db = legacy if data_maintenance.context_row_count(legacy, engagement_id) else None
     if store_dir is None and legacy_db is None:
         raise LookupError("nothing is stored for this engagement")
-    root = Path(export_root) if export_root is not None else legacy.parent / _store._EXPORTS_DIRNAME
-    if root.resolve().is_relative_to(_store.engagements_root().resolve()):
+    root = Path(export_root) if export_root is not None else legacy.parent / store_layout._EXPORTS_DIRNAME
+    if root.resolve().is_relative_to(store_layout.engagements_root().resolve()):
         raise ValueError("the export directory must not be inside the engagement stores")
     stamp = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime(now if now is not None else time.time()))
-    export_dir = root / f"{_store.engagement_store_key(engagement_id)}-{stamp}-{secrets.token_hex(3)}"
+    export_dir = root / f"{store_layout.engagement_store_key(engagement_id)}-{stamp}-{secrets.token_hex(3)}"
     try:
         receipt = data_maintenance.close_engagement_store(
             engagement_id, store_dir=store_dir, legacy_db=legacy_db, export_dir=export_dir)
     except data_maintenance.StoreInUse:
-        raise _store.EngagementStoreActive("another process is storing into that engagement; stop it "
+        raise store_layout.EngagementStoreActive("another process is storing into that engagement; stop it "
                                     "(or select another engagement there) before closing") from None
-    for path in list(_store._INITIALISED):
+    for path in list(store_state._INITIALISED):
         if store_dir is not None and Path(path).parent == Path(os.path.abspath(store_dir)):
-            with _store._INIT_LOCK:
-                _store._INITIALISED.pop(path, None)
+            with store_state._INIT_LOCK:
+                store_state._INITIALISED.pop(path, None)
     return receipt
 
 
@@ -523,7 +526,7 @@ def expired_engagement_stores(retention_days: float, *, now: float | None = None
     if retention_days <= 0:
         return []
     cutoff = (now if now is not None else time.time()) - retention_days * 86400.0
-    return [entry for entry in _store.list_engagement_stores()
+    return [entry for entry in list_engagement_stores()
             if not entry["active"] and entry["last_write"] < cutoff]
 
 
@@ -532,7 +535,7 @@ def apply_engagement_retention(retention_days: float, *, apply: bool = False,
                                now: float | None = None) -> dict:
     """The optional retention TTL. Lists expired engagement stores; only with
     apply=True does it close each one (export first, as close_engagement)."""
-    expired = _store.expired_engagement_stores(retention_days, now=now)
+    expired = expired_engagement_stores(retention_days, now=now)
     result: dict[str, Any] = {"retention_days": retention_days, "applied": bool(apply),
               "expired": [entry["engagement_id"] for entry in expired], "closed": []}
     if apply:
@@ -541,14 +544,9 @@ def apply_engagement_retention(retention_days: float, *, apply: bool = False,
             # One store that cannot close (in use, a locked file) must not hide
             # the receipts of the stores already closed.
             try:
-                result["closed"].append(_store.close_engagement(entry["engagement_id"], export_root=export_root,
+                result["closed"].append(close_engagement(entry["engagement_id"], export_root=export_root,
                                                          now=now))
             except (LookupError, ValueError, OSError, sqlite3.Error) as exc:
                 result["failed"].append({"engagement_id": entry["engagement_id"],
                                          "error_type": type(exc).__name__})
     return result
-
-
-# The facade, bound last: the functions above read harness.store names through it at call
-# time, and binding it here lets this module be imported before harness.store.
-from harness import store as _store  # noqa: E402

@@ -224,7 +224,7 @@ class StandalonePriorContextFaultInjectionTests(_IsolatedStateCase):
         original = store.persist_findings
 
         def persist_blank(*args, **kwargs):
-            with patch("harness.store.captured_principal_id", lambda exchange: ""):
+            with patch("harness.store_layout.captured_principal_id", lambda exchange: ""):
                 return original(*args, **kwargs)
 
         checker = StandalonePriorContextTests("test_standalone_same_principal_sees_prior_finding")

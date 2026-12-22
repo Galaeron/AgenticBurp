@@ -61,7 +61,7 @@ RULES: list[tuple[str, tuple[str, ...], tuple[str, ...], tuple[str, ...]]] = [
 # import_time_cycle only those that run when the module is imported. validators_base_loads
 # includes read_bodies (stdlib-only read-shape rules cross_identity_validator imports,
 # which validators/__init__ loads through registry).
-CEILINGS = {"largest_cycle": 20, "import_time_cycle": 12, "validators_base_loads": 17}
+CEILINGS = {"largest_cycle": 20, "import_time_cycle": 5, "validators_base_loads": 17}
 
 # Import modes: every import; every import but `if TYPE_CHECKING:` ones (what can run);
 # only those that run when the module is imported.

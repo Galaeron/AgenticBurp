@@ -70,13 +70,13 @@ class IssueAccountingTests(unittest.TestCase):
         events=[{'case_ref':'c','event_type':'execution','data':{'artifact_id':ref,
                  'outcome':'ok','request':'req','response':'resp','request_blob':'r','response_blob':'s'}}
                 for ref in ['b-p','a-p','control-p']]
-        with patch('harness.store.ledger_events_for',return_value=events), \
-             patch('harness.store.evidence_blob_resolves',return_value=True):
+        with patch('harness.store_ledger.ledger_events_for',return_value=events), \
+             patch('harness.store_proofs.evidence_blob_resolves',return_value=True):
             self.assertTrue(stored_proof_artifacts_resolve(p))
             events[-1]['case_ref']='other'
             self.assertFalse(stored_proof_artifacts_resolve(p))
             events[-1]['case_ref']='c'
-            with patch('harness.store.evidence_blob_resolves',return_value=False):
+            with patch('harness.store_proofs.evidence_blob_resolves',return_value=False):
                 self.assertFalse(stored_proof_artifacts_resolve(p))
 
     def test_reused_artifact_is_not_an_independent_control_and_negative_is_not_candidate(self):

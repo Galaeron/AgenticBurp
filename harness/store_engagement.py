@@ -3,11 +3,10 @@
 Engagement snapshots, knowledge notes, chain markers, the coverage ledger,
 identities, sessions, ownership facts and saved target declarations.
 
-Part of the split of harness.store. Import these names from harness.store, the facade,
-not from this module. A function here reads every store-level name through the facade at
-call time (`_store.<name>`), so a patch or assignment on harness.store (`store._DB_PATH = ...`,
-`patch.object(store, "_connect")`) reaches it. The facade owns the mutable state; this
-module defines functions and constants only.
+Part of the split of harness.store. Callers outside the store import these names from
+harness.store, the facade. Other store modules import this module and read its names at
+call time (`store_engagement.<name>`), so a patch reaches them on the owner; the mutable state lives in
+store_state.
 """
 from __future__ import annotations
 import time
@@ -15,6 +14,10 @@ import hashlib
 import json
 
 from harness.categories import CANONICAL_CATEGORIES
+from harness import store_findings
+from harness import store_layout
+from harness import store_schema
+from harness import store_state
 
 
 class EngagementRevisionConflict(ValueError):
@@ -32,7 +35,7 @@ def _engagement_rows(state: dict) -> dict:
     """{(part, item): (ord, split, value_json)} for one snapshot."""
     rows = {}
     for position, (key, value) in enumerate(state.items()):
-        if key in _store._SPLIT_KEYS and isinstance(value, dict):
+        if key in _SPLIT_KEYS and isinstance(value, dict):
             rows[(key, "")] = (position, 1, "{}")
             for index, (entry, entry_value) in enumerate(value.items()):
                 rows[(key, "/" + entry)] = (index, 0, json.dumps(entry_value))
@@ -62,7 +65,7 @@ def _write_engagement_parts(conn, host: str, engagement_id: str, state: dict) ->
     stored = {(part, item): (ord_, is_split, value_json) for part, item, ord_, is_split, value_json in conn.execute(
         "SELECT part, item, ord, split, value_json FROM engagement_parts WHERE engagement_id = ? AND host = ?",
         (engagement_id, host))}
-    wanted = _store._engagement_rows(state)
+    wanted = _engagement_rows(state)
     changed = [(engagement_id, host, part, item, *row) for (part, item), row in wanted.items()
                if stored.get((part, item)) != row]
     gone = [(engagement_id, host, part, item) for (part, item) in stored if (part, item) not in wanted]
@@ -83,7 +86,7 @@ def _read_engagement(conn, host: str, engagement_id: str) -> tuple[dict | None, 
         "SELECT state_json, revision FROM scoped_engagement_state WHERE engagement_id=? AND host=?",
         (engagement_id, host)).fetchone()
     if row is not None and row[0] == "":
-        return _store._read_engagement_parts(conn, host, engagement_id), row[1]
+        return _read_engagement_parts(conn, host, engagement_id), row[1]
     if row is None and not engagement_id:
         legacy = conn.execute("SELECT state_json FROM engagement_state WHERE host=?", (host,)).fetchone()
         row = (legacy[0], 0) if legacy else None
@@ -98,7 +101,7 @@ def _read_engagement(conn, host: str, engagement_id: str) -> tuple[dict | None, 
 def _write_engagement(conn, host, engagement_id, state, revision):
     snapshot = dict(state)
     snapshot.update(host=host, _engagement_id=engagement_id, _snapshot_revision=revision)
-    _store._ENGAGEMENT_WRITE.bytes = _store._write_engagement_parts(conn, host, engagement_id, snapshot)
+    store_state._ENGAGEMENT_WRITE.bytes = _write_engagement_parts(conn, host, engagement_id, snapshot)
     conn.execute(
         "INSERT INTO scoped_engagement_state (engagement_id,host,revision,state_json,updated_at) "
         "VALUES (?,?,?,'',?) ON CONFLICT(engagement_id,host) DO UPDATE SET "
@@ -114,41 +117,41 @@ def save_engagement(host: str, state: dict, *, engagement_id: str = "",
     New read/modify/write callers should use mutate_engagement. Legacy callers
     supplying an unversioned whole snapshot retain replacement semantics.
     """
-    engagement_id = _store._engagement_partition(engagement_id)
+    engagement_id = store_layout._engagement_partition(engagement_id)
     if "_engagement_id" in state and state["_engagement_id"] != engagement_id:
-        raise _store.EngagementRevisionConflict("engagement snapshot belongs to another partition")
+        raise EngagementRevisionConflict("engagement snapshot belongs to another partition")
     if expected_revision is None:
         expected_revision = state.get("_snapshot_revision")
     started = time.perf_counter()
-    _store._ENGAGEMENT_WRITE.bytes = 0
-    conn = _store._connect()
+    store_state._ENGAGEMENT_WRITE.bytes = 0
+    conn = store_schema._connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
-        _, revision = _store._read_engagement(conn, host, engagement_id)
+        _, revision = _read_engagement(conn, host, engagement_id)
         if expected_revision is not None and expected_revision != revision:
-            raise _store.EngagementRevisionConflict("stale engagement snapshot revision")
-        out = _store._write_engagement(conn, host, engagement_id, state, revision + 1)
+            raise EngagementRevisionConflict("stale engagement snapshot revision")
+        out = _write_engagement(conn, host, engagement_id, state, revision + 1)
         conn.commit()
         return out
     finally:
         if conn.in_transaction:
             conn.rollback()
         conn.close()
-        elapsed_ms, written = (time.perf_counter() - started) * 1000.0, _store._ENGAGEMENT_WRITE.bytes
-        with _store._STATS_LOCK:
-            _store._SAVE_ENGAGEMENT_STATS["calls"] += 1
-            _store._SAVE_ENGAGEMENT_STATS["bytes"] += written
-            _store._SAVE_ENGAGEMENT_STATS["ms"] += elapsed_ms
-            _store._SAVE_ENGAGEMENT_STATS["max_bytes"] = max(_store._SAVE_ENGAGEMENT_STATS["max_bytes"], written)
-            _store._SAVE_ENGAGEMENT_STATS["max_ms"] = max(_store._SAVE_ENGAGEMENT_STATS["max_ms"], elapsed_ms)
+        elapsed_ms, written = (time.perf_counter() - started) * 1000.0, store_state._ENGAGEMENT_WRITE.bytes
+        with store_state._STATS_LOCK:
+            store_state._SAVE_ENGAGEMENT_STATS["calls"] += 1
+            store_state._SAVE_ENGAGEMENT_STATS["bytes"] += written
+            store_state._SAVE_ENGAGEMENT_STATS["ms"] += elapsed_ms
+            store_state._SAVE_ENGAGEMENT_STATS["max_bytes"] = max(store_state._SAVE_ENGAGEMENT_STATS["max_bytes"], written)
+            store_state._SAVE_ENGAGEMENT_STATS["max_ms"] = max(store_state._SAVE_ENGAGEMENT_STATS["max_ms"], elapsed_ms)
 
 
 def load_engagement(host: str, *, engagement_id: str = "") -> dict | None:
     """Read only the requested (engagement_id, host) partition, with revision."""
-    engagement_id = _store._engagement_partition(engagement_id)
-    conn = _store._connect()
+    engagement_id = store_layout._engagement_partition(engagement_id)
+    conn = store_schema._connect()
     try:
-        state, revision = _store._read_engagement(conn, host, engagement_id)
+        state, revision = _read_engagement(conn, host, engagement_id)
         if state is not None:
             state.update(_engagement_id=engagement_id, _snapshot_revision=revision)
         return state
@@ -164,17 +167,17 @@ def mutate_engagement(host: str, mutator, *, engagement_id: str = "",
     BEGIN IMMEDIATE serializes writers across connections/processes. Errors
     roll back without publishing a partial snapshot; revisions are monotonic.
     """
-    engagement_id = _store._engagement_partition(engagement_id)
-    conn = _store._connect()
+    engagement_id = store_layout._engagement_partition(engagement_id)
+    conn = store_schema._connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
-        state, revision = _store._read_engagement(conn, host, engagement_id)
+        state, revision = _read_engagement(conn, host, engagement_id)
         if expected_revision is not None and expected_revision != revision:
-            raise _store.EngagementRevisionConflict("stale engagement snapshot revision")
+            raise EngagementRevisionConflict("stale engagement snapshot revision")
         updated = mutator(state or {"host": host})
         if not isinstance(updated, dict):
             raise ValueError("engagement mutator must return a snapshot dictionary")
-        out = _store._write_engagement(conn, host, engagement_id, updated, revision + 1)
+        out = _write_engagement(conn, host, engagement_id, updated, revision + 1)
         conn.commit()
         return out
     finally:
@@ -197,7 +200,7 @@ def save_knowledge_note(tags: list, note: str, source: str = "manual", engagemen
     fp = hashlib.sha256(
         ("|".join(sorted(tags)) + "\x1f" + note + "\x1f" + (engagement_id or "")).encode("utf-8")
     ).hexdigest()[:24]
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         cur = conn.execute(
             "INSERT OR IGNORE INTO knowledge_notes "
@@ -221,7 +224,7 @@ def list_knowledge_notes(limit: int = 500, engagement_id: str | None = None) -> 
         notes. A private note saved under one engagement_id is therefore
         structurally unreachable from any other engagement_id or from the
         global-only default."""
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         if engagement_id is None:
             rows = conn.execute(
@@ -247,9 +250,9 @@ def list_knowledge_notes(limit: int = 500, engagement_id: str | None = None) -> 
 
 def is_chain_already_detected(url: str, signature: str, *, engagement_id: str = "") -> bool:
     if engagement_id:
-        signature = json.dumps([_store._engagement_partition(engagement_id), signature])
-    host = _store.host_of(url)
-    conn = _store._connect()
+        signature = json.dumps([store_layout._engagement_partition(engagement_id), signature])
+    host = store_findings.host_of(url)
+    conn = store_schema._connect()
     try:
         row = conn.execute(
             "SELECT 1 FROM chains_detected WHERE host = ? AND chain_signature = ?",
@@ -262,9 +265,9 @@ def is_chain_already_detected(url: str, signature: str, *, engagement_id: str = 
 
 def mark_chain_detected(url: str, signature: str, *, engagement_id: str = "") -> None:
     if engagement_id:
-        signature = json.dumps([_store._engagement_partition(engagement_id), signature])
-    host = _store.host_of(url)
-    conn = _store._connect()
+        signature = json.dumps([store_layout._engagement_partition(engagement_id), signature])
+    host = store_findings.host_of(url)
+    conn = store_schema._connect()
     try:
         conn.execute(
             "INSERT OR IGNORE INTO chains_detected (host, chain_signature, detected_at) VALUES (?, ?, ?)",
@@ -308,7 +311,7 @@ def set_coverage_override(host: str, category: str, reason: str) -> None:
     see module docstring above for why that restriction is load-bearing."""
     if category not in CANONICAL_CATEGORIES:
         raise ValueError(f"unknown category: {category!r}")
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         conn.execute(
             """INSERT INTO coverage_overrides (host, category, status, reason, created_at)
@@ -323,7 +326,7 @@ def set_coverage_override(host: str, category: str, reason: str) -> None:
 
 
 def clear_coverage_override(host: str, category: str) -> None:
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         conn.execute(
             "DELETE FROM coverage_overrides WHERE host = ? AND category = ?",
@@ -340,7 +343,7 @@ def coverage_report(host: str) -> list[dict]:
     carrying a status and (where applicable) a pointer to the specific
     evidence row that produced it -- so the status is auditable, not just
     asserted."""
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         overrides = dict(
             conn.execute(
@@ -393,7 +396,7 @@ def coverage_report(host: str) -> list[dict]:
                             {"plan_id": clean_run[0], "validation_run_id": clean_run[4], "summary": clean_run[3]}})
         elif category in dispatched:
             note = ("no active validation capability exists for this category yet"
-                    if category in _store._NO_ACTIVE_VALIDATOR else
+                    if category in _NO_ACTIVE_VALIDATOR else
                     "flagged by a specialist agent but no validation was executed")
             report.append({"category": category, "status": "not_tested", "reason": note, "evidence": None})
         else:
@@ -406,7 +409,7 @@ def save_identity(identity) -> None:
     """`identity` is an identity.Identity -- imported lazily by callers to
     avoid a store<->identity circular import; store.py stays the only
     module that knows SQL."""
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         conn.execute(
             """INSERT INTO identities (id, name, role, notes, created_at)
@@ -438,7 +441,7 @@ def save_identity(identity) -> None:
 
 
 def list_identities() -> list[dict]:
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         rows = conn.execute("SELECT id, name, role, notes, created_at FROM identities ORDER BY created_at").fetchall()
         return [{"id": r[0], "name": r[1], "role": r[2], "notes": r[3], "created_at": r[4]} for r in rows]
@@ -447,7 +450,7 @@ def list_identities() -> list[dict]:
 
 
 def get_identity(identity_id: str) -> dict | None:
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         row = conn.execute("SELECT id, name, role, notes, created_at FROM identities WHERE id = ?", (identity_id,)).fetchone()
         if not row:
@@ -459,7 +462,7 @@ def get_identity(identity_id: str) -> dict | None:
 
 def save_session(session) -> None:
     """`session` is an identity.Session."""
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         conn.execute(
             "INSERT OR REPLACE INTO sessions (id, identity_id, host, exchange_hash, label, created_at) "
@@ -475,7 +478,7 @@ def sessions_for_host(host: str) -> list[dict]:
     """All sessions captured for a host, joined with the identity name --
     this is what replaces manually picking a captured exchange out of a
     JOptionPane list with no persistent identity label attached to it."""
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         rows = conn.execute(
             """SELECT s.id, s.identity_id, i.name, i.role, s.host, s.exchange_hash, s.label, s.created_at
@@ -494,7 +497,7 @@ def save_ownership_fact(fact) -> None:
     """Persist an observed OwnershipFact. `fact` is a principals.OwnershipFact.
     INSERT OR REPLACE by object_ref: the latest observation of an object's ownership
     supersedes an earlier one (ownership can change as the crawl learns more)."""
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         conn.execute(
             "INSERT OR REPLACE INTO ownership_facts "
@@ -514,23 +517,23 @@ def _ownership_row_to_dict(row) -> dict:
 
 
 def get_ownership_fact(object_ref: str) -> dict | None:
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         row = conn.execute(
             "SELECT object_ref, owner_principal_id, tenant, shared_with_json, public, provenance, "
             "observed_at FROM ownership_facts WHERE object_ref = ?", (object_ref,)).fetchone()
-        return _store._ownership_row_to_dict(row) if row else None
+        return _ownership_row_to_dict(row) if row else None
     finally:
         conn.close()
 
 
 def ownership_facts_all() -> list[dict]:
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         rows = conn.execute(
             "SELECT object_ref, owner_principal_id, tenant, shared_with_json, public, provenance, "
             "observed_at FROM ownership_facts").fetchall()
-        return [_store._ownership_row_to_dict(r) for r in rows]
+        return [_ownership_row_to_dict(r) for r in rows]
     finally:
         conn.close()
 
@@ -540,7 +543,7 @@ def set_identity_principal_meta(identity_id: str, *, tenant: str | None = None,
     """Attach principal metadata (tenant / declared permissions / trust) to an
     existing identity row -- additive, reusing the identities table. Permissions and
     tenant are operator-supplied facts, never inferred from role rank or URL."""
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         conn.execute("UPDATE identities SET tenant = ?, permissions_json = ?, trust = ? WHERE id = ?",
                      (tenant, json.dumps(sorted(permissions or [])), int(trust), identity_id))
@@ -550,7 +553,7 @@ def set_identity_principal_meta(identity_id: str, *, tenant: str | None = None,
 
 
 def get_identity_principal_meta(identity_id: str) -> dict | None:
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         row = conn.execute("SELECT tenant, permissions_json, trust FROM identities WHERE id = ?",
                            (identity_id,)).fetchone()
@@ -569,7 +572,7 @@ def save_engagement_declarations(host: str, port: int, *, protected_paths: list[
     host = (host or "").lower()
     if not host or not isinstance(port, int) or not 0 < port < 65536:
         raise ValueError("a declarations target needs a host and a port")
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         if not protected_paths and not owners:
             conn.execute("DELETE FROM engagement_declarations WHERE host = ? AND port = ?", (host, port))
@@ -578,7 +581,7 @@ def save_engagement_declarations(host: str, port: int, *, protected_paths: list[
                 "INSERT OR REPLACE INTO engagement_declarations (host, port, protected_paths_json, "
                 "owners_json, declarations_version, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
                 (host, port, json.dumps(list(protected_paths)), json.dumps(list(owners)),
-                 _store._DECLARATIONS_VERSION, time.time()))
+                 store_schema._DECLARATIONS_VERSION, time.time()))
         conn.commit()
     finally:
         conn.close()
@@ -587,19 +590,14 @@ def save_engagement_declarations(host: str, port: int, *, protected_paths: list[
 def load_engagement_declarations(host: str, port: int) -> dict | None:
     """The saved declarations for exactly this (host, port), or None when nothing
     of this version is saved. Never consulted unless a request opts in."""
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         row = conn.execute(
             "SELECT protected_paths_json, owners_json, updated_at FROM engagement_declarations "
             "WHERE host = ? AND port = ? AND declarations_version = ?",
-            ((host or "").lower(), port, _store._DECLARATIONS_VERSION)).fetchone()
+            ((host or "").lower(), port, store_schema._DECLARATIONS_VERSION)).fetchone()
     finally:
         conn.close()
     if row is None:
         return None
     return {"protected_paths": json.loads(row[0]), "owners": json.loads(row[1]), "updated_at": row[2]}
-
-
-# The facade, bound last: the functions above read harness.store names through it at call
-# time, and binding it here lets this module be imported before harness.store.
-from harness import store as _store  # noqa: E402

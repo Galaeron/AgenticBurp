@@ -26,7 +26,10 @@ end the transaction) -- use _run_script.
 PRAGMA user_version stays the finding-fingerprint algorithm version (re-keyed
 in migration 1).
 
-Part of the split of harness.store: import these names from harness.store.
+Part of the split of harness.store. Callers outside the store import these names from
+harness.store, the facade. Other store modules import this module and read its names at
+call time (`store_migrations.<name>`), so a patch reaches them on the owner; the mutable state lives in
+store_state.
 """
 from __future__ import annotations
 import json
@@ -34,6 +37,9 @@ import re
 import secrets
 import sqlite3
 import time
+from harness import store_engagement
+from harness import store_findings
+from harness import store_schema
 
 
 class StoreSchemaTooNew(RuntimeError):
@@ -67,41 +73,41 @@ def _m1_baseline(conn: sqlite3.Connection) -> None:
     _initialise_connection used to run on each setup), minus the
     work_items (migration 3). Each step is guarded, so it is safe on a database
     from any earlier build and on an empty one."""
-    _store._run_script(conn, _store._SCHEMA)
-    _store._run_script(conn, _store._PLAN_SCHEMA)
-    _store._run_script(conn, _store._CHAIN_SCHEMA)
-    _store._run_script(conn, _store._COVERAGE_SCHEMA)
-    _store._run_script(conn, _store._IDENTITY_SCHEMA)
-    _store._run_script(conn, _store._EVIDENCE_SCHEMA)
-    _store._run_script(conn, _store._PROOF_IDENTITY_SCHEMA)
-    _store._run_script(conn, _store._PROOF_EVIDENCE_SOURCE_SCHEMA)
-    _store._run_script(conn, _store._DECLARATIONS_SCHEMA)
-    _store._run_script(conn, _store._FINDING_INPUTS_SCHEMA)
-    _store._run_script(conn, _store._PLAN_DISPATCH_SCHEMA)
-    _store._run_script(conn, _store._PLANE_DISPATCH_SCHEMA)
-    _store._run_script(conn, _store._PRINCIPAL_SCHEMA)
-    _store._run_script(conn, _store._ISSUE_MERGE_SCHEMA)
-    _store._run_script(conn, _store._LEDGER_SCHEMA)
-    _store._run_script(conn, _store._LEDGER_CHAIN_SCHEMA)
-    _store._run_script(conn, _store._EVIDENCE_BLOB_SCHEMA)
-    _store._run_script(conn, _store._OBSERVATION_SCHEMA)
+    _run_script(conn, store_schema._SCHEMA)
+    _run_script(conn, store_schema._PLAN_SCHEMA)
+    _run_script(conn, store_schema._CHAIN_SCHEMA)
+    _run_script(conn, store_schema._COVERAGE_SCHEMA)
+    _run_script(conn, store_schema._IDENTITY_SCHEMA)
+    _run_script(conn, store_schema._EVIDENCE_SCHEMA)
+    _run_script(conn, store_schema._PROOF_IDENTITY_SCHEMA)
+    _run_script(conn, store_schema._PROOF_EVIDENCE_SOURCE_SCHEMA)
+    _run_script(conn, store_schema._DECLARATIONS_SCHEMA)
+    _run_script(conn, store_schema._FINDING_INPUTS_SCHEMA)
+    _run_script(conn, store_schema._PLAN_DISPATCH_SCHEMA)
+    _run_script(conn, store_schema._PLANE_DISPATCH_SCHEMA)
+    _run_script(conn, store_schema._PRINCIPAL_SCHEMA)
+    _run_script(conn, store_schema._ISSUE_MERGE_SCHEMA)
+    _run_script(conn, store_schema._LEDGER_SCHEMA)
+    _run_script(conn, store_schema._LEDGER_CHAIN_SCHEMA)
+    _run_script(conn, store_schema._EVIDENCE_BLOB_SCHEMA)
+    _run_script(conn, store_schema._OBSERVATION_SCHEMA)
     conn.execute("CREATE TABLE IF NOT EXISTS state_metadata (name TEXT PRIMARY KEY, value TEXT NOT NULL)")
     conn.execute("INSERT OR IGNORE INTO state_metadata VALUES ('principal-hmac-v1', ?)", (secrets.token_hex(32),))
     # Schema marker. PRAGMA user_version is reserved for the fingerprint
     # re-key below; bumping it here would make a future re-key skip.
     conn.execute("INSERT OR IGNORE INTO state_metadata VALUES ('observation-schema', '1')")
     conn.execute("INSERT OR IGNORE INTO state_metadata VALUES ('proof-identity-schema', ?)",
-                 (str(_store._PROOF_IDENTITY_VERSION),))
+                 (str(store_schema._PROOF_IDENTITY_VERSION),))
     conn.execute("INSERT OR IGNORE INTO state_metadata VALUES ('engagement-declarations-schema', ?)",
-                 (str(_store._DECLARATIONS_VERSION),))
+                 (str(store_schema._DECLARATIONS_VERSION),))
     conn.execute("INSERT OR IGNORE INTO state_metadata VALUES ('finding-inputs-schema', ?)",
-                 (str(_store._FINDING_INPUTS_VERSION),))
+                 (str(store_schema._FINDING_INPUTS_VERSION),))
     conn.execute("INSERT OR IGNORE INTO state_metadata VALUES ('plan-dispatch-schema', ?)",
-                 (str(_store._PLAN_DISPATCH_VERSION),))
+                 (str(store_schema._PLAN_DISPATCH_VERSION),))
     conn.execute("INSERT OR IGNORE INTO state_metadata VALUES ('plane-dispatch-schema', ?)",
-                 (str(_store._PLANE_DISPATCH_VERSION),))
+                 (str(store_schema._PLANE_DISPATCH_VERSION),))
     conn.execute("INSERT OR IGNORE INTO state_metadata VALUES ('ledger-chain-schema', ?)",
-                 (str(_store._LEDGER_CHAIN_VERSION),))
+                 (str(store_schema._LEDGER_CHAIN_VERSION),))
     ledger_cols ={row[1] for row in conn.execute("PRAGMA table_info(ledger_events)")}
     if "engagement_id" not in ledger_cols:
         try:
@@ -141,7 +147,7 @@ def _m1_baseline(conn: sqlite3.Connection) -> None:
         conn.execute("ALTER TABLE findings ADD COLUMN fingerprint TEXT NOT NULL DEFAULT ''")
         rows = conn.execute("SELECT id, host, method, url, vulnerability_class FROM findings WHERE fingerprint = ''").fetchall()
         for row in rows:
-            fid = _store.finding_fingerprint(row[1], row[2], row[3], row[4])
+            fid = store_findings.finding_fingerprint(row[1], row[2], row[3], row[4])
             conn.execute("UPDATE findings SET fingerprint = ? WHERE id = ?", (fid, row[0]))
     if "model" not in cols:
         conn.execute("ALTER TABLE findings ADD COLUMN model TEXT NOT NULL DEFAULT ''")
@@ -219,15 +225,15 @@ def _m1_baseline(conn: sqlite3.Connection) -> None:
     # and identity coordinates live in proof_records, not the findings table, so
     # migrated rows use the coordinate-free structure -- enough to drop the
     # summary volatility this migration exists to remove.
-    if conn.execute("PRAGMA user_version").fetchone()[0] < _store._FINGERPRINT_ALGO_VERSION:
+    if conn.execute("PRAGMA user_version").fetchone()[0] < store_findings._FINGERPRINT_ALGO_VERSION:
         for row in conn.execute(
             "SELECT id, host, method, url, vulnerability_class, engagement_id, captured_principal_id FROM findings"
         ).fetchall():
-            new_fp = _store.finding_fingerprint(row[1], row[2], row[3], row[4], engagement_id=row[5],
+            new_fp = store_findings.finding_fingerprint(row[1], row[2], row[3], row[4], engagement_id=row[5],
                                          principal_id=row[6] if row[5] else "")
             conn.execute("UPDATE OR IGNORE findings SET fingerprint = ? WHERE id = ?",
                          (new_fp, row[0]))
-        conn.execute(f"PRAGMA user_version = {_store._FINGERPRINT_ALGO_VERSION}")
+        conn.execute(f"PRAGMA user_version = {store_findings._FINGERPRINT_ALGO_VERSION}")
 
     # Additive principal metadata on the existing identities table (reuse the
     # store, don't fork a second identity registry). Old rows default to unknown
@@ -348,14 +354,14 @@ CREATE TABLE IF NOT EXISTS engagement_parts (
 
 def _m2_engagement_parts(conn: sqlite3.Connection) -> None:
     """Create engagement_parts and move every whole-JSON snapshot into it."""
-    _store._run_script(conn, _store._ENGAGEMENT_PARTS_SCHEMA)
+    _run_script(conn, _ENGAGEMENT_PARTS_SCHEMA)
     rows = conn.execute("SELECT engagement_id, host, state_json FROM scoped_engagement_state "
                         "WHERE state_json != ''").fetchall()
     for engagement_id, host, state_json in rows:
         state = json.loads(state_json)
         if not isinstance(state, dict):
             continue          # left as is: _read_engagement reports it as invalid, as before
-        _store._write_engagement_parts(conn, host, engagement_id, state)
+        store_engagement._write_engagement_parts(conn, host, engagement_id, state)
         conn.execute("UPDATE scoped_engagement_state SET state_json = '' "
                      "WHERE engagement_id = ? AND host = ?", (engagement_id, host))
 
@@ -370,7 +376,7 @@ def _m3_drop_work_items(conn: sqlite3.Connection) -> None:
 def _m4_proof_assessment(conn: sqlite3.Connection) -> None:
     """The proof_assessment side table (ProofRecord's harness-derived assessment).
     Additive: an earlier proof has no row and reads back unchanged."""
-    _store._run_script(conn, _store._PROOF_ASSESSMENT_SCHEMA)
+    _run_script(conn, store_schema._PROOF_ASSESSMENT_SCHEMA)
 
 
 # (number, name, function): the function is looked up on the facade by name when
@@ -392,10 +398,11 @@ _INLINE_TABLES = frozenset({"state_metadata", "finding_suppressions", "engagemen
 
 def expected_tables() -> set[str]:
     """Every table the current migrations create (the repair check)."""
-    names = set(_store._INLINE_TABLES)
-    for name in dir(_store):
-        if name.endswith("_SCHEMA") and isinstance(getattr(_store, name), str):
-            names |= set(_store._CREATE_TABLE.findall(getattr(_store, name)))
+    names = set(_INLINE_TABLES)
+    for module in (vars(store_schema), globals()):
+        for name, value in module.items():
+            if name.endswith("_SCHEMA") and isinstance(value, str):
+                names |= set(_CREATE_TABLE.findall(value))
     return names
 
 
@@ -409,34 +416,34 @@ def schema_version(conn: sqlite3.Connection) -> int:
 
 
 def _refuse_newer(version: int) -> None:
-    if version > _store.LATEST_SCHEMA_VERSION:
-        raise _store.StoreSchemaTooNew(
+    if version > LATEST_SCHEMA_VERSION:
+        raise StoreSchemaTooNew(
             f"store schema version {version} is newer than this build's "
-            f"{_store.LATEST_SCHEMA_VERSION}: upgrade the harness, do not open it with this build")
+            f"{LATEST_SCHEMA_VERSION}: upgrade the harness, do not open it with this build")
 
 
 def _missing_tables(conn: sqlite3.Connection) -> set[str]:
     present = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-    return _store.expected_tables() - present
+    return expected_tables() - present
 
 
 def migrate(conn: sqlite3.Connection) -> int:
     """Bring the database `conn` is open on to LATEST_SCHEMA_VERSION; returns it."""
-    version = _store.schema_version(conn)
-    _store._refuse_newer(version)
-    if version == _store.LATEST_SCHEMA_VERSION and not _store._missing_tables(conn):
+    version = schema_version(conn)
+    _refuse_newer(version)
+    if version == LATEST_SCHEMA_VERSION and not _missing_tables(conn):
         return version
-    repair = version == _store.LATEST_SCHEMA_VERSION
-    for number, name, function in _store._MIGRATIONS:
+    repair = version == LATEST_SCHEMA_VERSION
+    for number, name, function in _MIGRATIONS:
         conn.execute("BEGIN IMMEDIATE")
         try:
-            _store._run_script(conn, _store._VERSION_TABLE)
-            version = _store.schema_version(conn)        # another process may have moved it
-            _store._refuse_newer(version)
+            _run_script(conn, _VERSION_TABLE)
+            version = schema_version(conn)        # another process may have moved it
+            _refuse_newer(version)
             if number <= version and not repair:
                 conn.rollback()
                 continue
-            getattr(_store, function)(conn)
+            globals()[function](conn)
             if number > version:
                 conn.execute("INSERT INTO schema_version (version, name, applied_at) VALUES (?, ?, ?)",
                              (number, name, time.time()))
@@ -445,8 +452,4 @@ def migrate(conn: sqlite3.Connection) -> int:
             if conn.in_transaction:
                 conn.rollback()
             raise
-    return _store.schema_version(conn)
-
-
-# The facade, bound last (see store_schema).
-from harness import store as _store  # noqa: E402
+    return schema_version(conn)
