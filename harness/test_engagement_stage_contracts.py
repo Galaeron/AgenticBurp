@@ -10,8 +10,8 @@
    outputs (orchestrator_detect_stages.py), and `_analyze_inner` wires them in order.
 4. _validate_findings steps (static, AST): `ConfirmMixin._validate_findings` is a driver
    that calls its `_confirm_step_*` steps in order.
-5. Function size (static, AST): no function in the engagement, analyze() and confirmation
-   modules is longer than MAX_LINES. RATCHET lists the ones not split yet, each with its current length: an
+5. Function size (static, AST): no function in the engagement, analyze(), confirmation, crawl,
+   app-map and report modules is longer than MAX_LINES. RATCHET lists the ones not split yet, each with its current length: an
    entry may only shrink or go, and a function on it may not grow.
 """
 from __future__ import annotations
@@ -73,12 +73,15 @@ CONFIRM_DRIVER_CALLS = (
     "_downgrade_cross_identity_rejects(results, dispatch.metas)",
 )
 
-# The engagement, analyze() and confirmation modules under the size limit.
+# The engagement, analyze(), confirmation, crawl, app-map and report modules under the size limit.
 SIZE_MODULES = sorted(
     [p.name for p in HARNESS.glob("orchestrator_chain*.py")]
     + [p.name for p in HARNESS.glob("orchestrator_detect*.py")]
     + [p.name for p in HARNESS.glob("orchestrator_confirm*.py")]
-    + ["worklist_investigator.py", "engagement_builder.py", "run_queue.py"])
+    + ["worklist_investigator.py", "engagement_builder.py", "run_queue.py"]
+    # The crawl, app-map, report and orchestrator-constructor modules.
+    + ["orchestrator.py", "role_crawl.py", "crawler.py", "spa_navigation.py", "app_map.py",
+       "report_generator.py", "report_sections.py"])
 # 80 lines: the 90th percentile of these modules' functions is under 40 and the median 13;
 # above 80 sat only the pre-split stage bodies and a few drivers.
 MAX_LINES = 80
