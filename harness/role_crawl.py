@@ -652,6 +652,61 @@ async def _probe(method: str, url: str, headers: dict, timeout: float, *,
     return outcome.status, outcome.body or "", dict(outcome.headers or {})
 
 
+@dataclass(frozen=True)
+class _RoleCrawlArgs:
+    """crawl_roles' inputs, as the steps read them."""
+    base_url: str
+    roles: list
+    allowed_hosts: list | None
+    max_pages: int
+    max_endpoints: int
+    id_fill: str
+    timeout: float
+    active_discovery: bool
+    discovery_max_probes: int
+    max_captured: int
+    run_context: object
+    session_refs: list | None
+    owned_object_ids: dict | None
+    seed_paths: list | None
+    discovery_ffuf: bool
+    discovery_ffuf_wordlist: str
+    discovery_ffuf_image: str
+    discovery_recursion_depth: int
+    discovery_recursion_max_requests: int
+    per_principal: bool
+
+    def session_ref(self, role_index: int) -> str | None:
+        return self.session_refs[role_index] if self.session_refs is not None else None
+
+
+@dataclass
+class _SurfaceSeen:
+    """The surface the crawl and discovery steps found, which the probe steps read."""
+    discovered: set = field(default_factory=set)
+    observed_queries: dict = field(default_factory=dict)
+    # path -> real accepted HTTP verbs, from active discovery's Allow-header
+    # introspection. A path with no entry here came from the passive JS/HTML
+    # crawl only, which carries no method signal -- default GET for those.
+    path_methods: dict = field(default_factory=dict)
+    # Passive HTML forms supply both the accepted method and the real parameter
+    # schema. Tokens and hidden identifiers are commonly session-bound, so keep
+    # the concrete template per role rather than reusing the first role's form
+    # for every principal. GET fields become a query string at replay time;
+    # only write methods carry a request body.
+    # (path, method, role_index) -> (body, content type, query)
+    form_templates: dict = field(default_factory=dict)
+    # Templated path -> the opaque ids (UUID / long hex) it was discovered
+    # with, so templating such a path does not change the URL the matrix probes
+    # (see _observed_slot_values). First observation wins, deterministically.
+    observed_ids: dict = field(default_factory=dict)
+
+    def remember_observed_ids(self, raw_path: str, templated: str) -> None:
+        values = _observed_slot_values(raw_path)
+        if any(values):
+            self.observed_ids.setdefault(templated, values)
+
+
 async def crawl_roles(
     base_url: str,
     roles: list[RoleSession],
@@ -694,6 +749,16 @@ async def crawl_roles(
     other role's own credentials are replayed against that owner's real object
     id. Omitted/empty -> unchanged behaviour (matches the shared id_fill lens
     `_compare_identities` already runs)."""
+    args = _RoleCrawlArgs(
+        base_url=base_url, roles=roles, allowed_hosts=allowed_hosts, max_pages=max_pages,
+        max_endpoints=max_endpoints, id_fill=id_fill, timeout=timeout,
+        active_discovery=active_discovery, discovery_max_probes=discovery_max_probes,
+        max_captured=max_captured, run_context=run_context, session_refs=session_refs,
+        owned_object_ids=owned_object_ids, seed_paths=seed_paths, discovery_ffuf=discovery_ffuf,
+        discovery_ffuf_wordlist=discovery_ffuf_wordlist, discovery_ffuf_image=discovery_ffuf_image,
+        discovery_recursion_depth=discovery_recursion_depth,
+        discovery_recursion_max_requests=discovery_recursion_max_requests,
+        per_principal=per_principal)
     result = RoleCrawlResult(base_url=base_url, roles=[r.role for r in roles])
     if not roles:
         result.errors.append("no roles supplied")
@@ -701,144 +766,148 @@ async def crawl_roles(
     if run_context is not None and (session_refs is None or len(session_refs) != len(roles)):
         result.errors.append("run_context requires one explicit session reference per role")
         return result
+    seen = await _crawl_step_role_surfaces(args, result)
+    if active_discovery:
+        await _crawl_step_active_discovery(args, result, seen)
+    operations = _crawl_step_operations(args, result, seen)
+    await _crawl_step_probe_matrix(args, result, seen, operations)
+    await _crawl_step_derive(args, result)
+    return result
 
-    # 1. Discover the surface, per role (authenticated pages/JS may reveal more).
-    discovered: set[str] = set()
-    observed_queries: dict[str, str] = {}
-    # path -> real accepted HTTP verbs, from active discovery's Allow-header
-    # introspection. A path with no entry here came from the passive JS/HTML
-    # crawl only, which carries no method signal -- default GET for those.
-    path_methods: dict[str, set[str]] = {}
-    # Passive HTML forms supply both the accepted method and the real parameter
-    # schema. Tokens and hidden identifiers are commonly session-bound, so keep
-    # the concrete template per role rather than reusing the first role's form
-    # for every principal. GET fields become a query string at replay time;
-    # only write methods carry a request body.
-    form_templates: dict[tuple[str, str, int], tuple[str, str, str]] = {}
-    # Templated path -> the opaque ids (UUID / long hex) it was discovered
-    # with, so templating such a path does not change the URL the matrix probes
-    # (see _observed_slot_values). First observation wins, deterministically.
-    observed_ids: dict[str, list] = {}
 
-    def _remember_observed_ids(raw_path: str, templated: str) -> None:
-        values = _observed_slot_values(raw_path)
-        if any(values):
-            observed_ids.setdefault(templated, values)
-
-    for role_index, r in enumerate(roles):
+async def _crawl_step_role_surfaces(args: _RoleCrawlArgs, result: RoleCrawlResult) -> _SurfaceSeen:
+    """1. Discover the surface, per role (authenticated pages/JS may reveal more)."""
+    seen = _SurfaceSeen()
+    for role_index, r in enumerate(args.roles):
         try:
-            cr = await crawler.crawl(base_url, headers=r.norm_headers(),
-                                     allowed_hosts=allowed_hosts, max_pages=max_pages,
-                                     run_context=run_context,
-                                     session_ref=(session_refs[role_index]
-                                                  if session_refs is not None else None))
-            mined_routes = getattr(cr, "client_routes", None)
-            if mined_routes is not None:
-                if result.client_routes is None:
-                    from harness.client_routes import ClientRouteMap
-                    result.client_routes = ClientRouteMap()
-                result.client_routes.merge(mined_routes)
-            for endpoint in sorted(cr.endpoints):
-                discovered_path, observed_query = _split_discovered_endpoint(endpoint)
-                _remember_observed_ids(urlsplit(endpoint).path or "/", discovered_path)
-                discovered.add(discovered_path)
-                if observed_query:
-                    observed_queries.setdefault(discovered_path, observed_query)
-            for shape in getattr(cr, "call_shapes", []):
-                shape_path, _ = _split_discovered_endpoint(shape.path)
-                _remember_observed_ids(urlsplit(shape.path).path or "/", shape_path)
-                discovered.add(shape_path)
-                path_methods.setdefault(shape_path, set()).add(shape.method.upper())
-            for form in getattr(cr, "forms", []):
-                parts = urlsplit(form.action)
-                form_path = _template_ids(parts.path or "/")
-                _remember_observed_ids(parts.path or "/", form_path)
-                form_method = (form.method or "GET").upper()
-                discovered.add(form_path)
-                path_methods.setdefault(form_path, set()).add(form_method)
-                if parts.query:
-                    observed_queries.setdefault(form_path, parts.query)
-                form_templates.setdefault(
-                    (form_path, form_method, role_index),
-                    (form.body(), form.enctype or "application/x-www-form-urlencoded", parts.query),
-                )
+            cr = await crawler.crawl(args.base_url, headers=r.norm_headers(),
+                                     allowed_hosts=args.allowed_hosts, max_pages=args.max_pages,
+                                     run_context=args.run_context,
+                                     session_ref=args.session_ref(role_index))
+            _fold_role_crawl(result, seen, cr, role_index)
             result.suppressed_navigation |= getattr(cr, "suppressed_navigation", set()) or set()
             result.errors.extend(f"[{r.role}] {e}" for e in cr.errors)
         except Exception as e:  # boundary: a bad role's crawl must not sink the whole run
             result.errors.append(f"[{r.role}] crawl failed: {e.__class__.__name__}")
+    return seen
 
-    # 1b. Active black-box API discovery (opt-in). Runs ONCE as the most-trusted
-    # role -- route EXISTENCE is ~role-independent (a 401 still proves the route);
-    # per-role ACCESS is the probe step below. Concrete ids are templated to {id}.
-    if active_discovery:
-        try:
-            from harness.api_surface_discovery import SurfaceDiscovery
-            # Sweep discovery AS each distinct-feature authenticated role, not just
-            # the single highest-trust one: role feature-sets differ (an agent-only
-            # integrations/webhook endpoint is 404/403 for admin), so a one-identity
-            # sweep structurally misses them. Union the routes; split the probe
-            # budget across the sweeps so the total stays within discovery_max_probes.
-            sweep_roles = crawl_roles_for(roles, per_principal)
-            # Each sweep gets the FULL budget, not a split share: the wordlist needs
-            # the whole budget to complete, and discovery probes are cheap HTTP GETs
-            # (the iterative agent, not discovery, dominates wall time). Splitting it
-            # (budget // n) truncated the wordlist and REGRESSED coverage below the
-            # single-sweep baseline (session-13 re-run: 21 -> 17 endpoints). Full
-            # budget per sweep can only ADD role-gated routes, never subtract.
-            per_budget = discovery_max_probes
-            total_routes, total_probes = 0, 0
-            for sr in sweep_roles:
-                try:
-                    # Feed the crawler's HTML/JS-mined links (and routes found by an
-                    # earlier sweep) in as seed paths so active discovery derives the
-                    # namespaces they reveal (Phase 0.2(a)) and later sweeps benefit.
-                    disc = SurfaceDiscovery(base_url, headers=sr.norm_headers(),
-                                            allowed_hosts=allowed_hosts, max_probes=per_budget,
-                                            seed_paths=sorted(discovered | set(seed_paths or [])),
-                                            run_context=run_context,
-                                            ffuf_in_runs=discovery_ffuf,
-                                            ffuf_wordlist=discovery_ffuf_wordlist,
-                                            ffuf_image=discovery_ffuf_image,
-                                            **({"recursion_depth": discovery_recursion_depth,
-                                                "recursion_max_requests":
-                                                    discovery_recursion_max_requests}
-                                               if discovery_recursion_depth > 0 else {}),
-                                            session_ref=(session_refs[roles.index(sr)]
-                                                         if session_refs is not None else None))
-                    sres = await disc.discover()
-                    for rt in sres.routes:
-                        tp = _template_ids(rt.path)
-                        _remember_observed_ids(rt.path, tp)
-                        discovered.add(tp)
-                        if rt.methods:
-                            path_methods.setdefault(tp, set()).update(
-                                m.upper() for m in rt.methods if m.upper() != "OPTIONS")
-                    total_routes += len(sres.routes); total_probes += sres.probes_sent
-                    result.sensitive_file_hits.extend(sres.sensitive_file_hits)
-                    result.sensitive_file_evidence.extend(sres.sensitive_file_evidence)
-                    if sres.spec_found:
-                        result.errors.append(f"[discovery] used spec {sres.spec_found}")
-                    # Expansion bounds are reported with the run, never silent.
-                    result.discovery_bounds.extend(
-                        e for e in sres.errors
-                        if e.startswith(("backup suffixes", "recursive discovery"))
-                        and e not in result.discovery_bounds)
-                except Exception as e:  # boundary: error recorded in the result's errors
-                    result.errors.append(f"[discovery] sweep as {sr.role!r} failed: {e.__class__.__name__}")
-            log.info("role_crawl: active discovery swept %d role(s) -> %d routes (%d probes), "
-                     "%d unique paths", len(sweep_roles), total_routes, total_probes, len(discovered))
-        except Exception as e:  # boundary: error recorded in the result's errors
-            result.errors.append(f"[discovery] failed: {e.__class__.__name__}")
 
+def _fold_role_crawl(result: RoleCrawlResult, seen: _SurfaceSeen, cr, role_index: int) -> None:
+    """Fold one role's crawl (routes, endpoints, call shapes, forms) into the surface."""
+    mined_routes = getattr(cr, "client_routes", None)
+    if mined_routes is not None:
+        if result.client_routes is None:
+            from harness.client_routes import ClientRouteMap
+            result.client_routes = ClientRouteMap()
+        result.client_routes.merge(mined_routes)
+    for endpoint in sorted(cr.endpoints):
+        discovered_path, observed_query = _split_discovered_endpoint(endpoint)
+        seen.remember_observed_ids(urlsplit(endpoint).path or "/", discovered_path)
+        seen.discovered.add(discovered_path)
+        if observed_query:
+            seen.observed_queries.setdefault(discovered_path, observed_query)
+    for shape in getattr(cr, "call_shapes", []):
+        shape_path, _ = _split_discovered_endpoint(shape.path)
+        seen.remember_observed_ids(urlsplit(shape.path).path or "/", shape_path)
+        seen.discovered.add(shape_path)
+        seen.path_methods.setdefault(shape_path, set()).add(shape.method.upper())
+    for form in getattr(cr, "forms", []):
+        parts = urlsplit(form.action)
+        form_path = _template_ids(parts.path or "/")
+        seen.remember_observed_ids(parts.path or "/", form_path)
+        form_method = (form.method or "GET").upper()
+        seen.discovered.add(form_path)
+        seen.path_methods.setdefault(form_path, set()).add(form_method)
+        if parts.query:
+            seen.observed_queries.setdefault(form_path, parts.query)
+        seen.form_templates.setdefault(
+            (form_path, form_method, role_index),
+            (form.body(), form.enctype or "application/x-www-form-urlencoded", parts.query),
+        )
+
+
+async def _crawl_step_active_discovery(args: _RoleCrawlArgs, result: RoleCrawlResult,
+                                       seen: _SurfaceSeen) -> None:
+    """1b. Active black-box API discovery (opt-in). Runs ONCE as the most-trusted
+    role -- route EXISTENCE is ~role-independent (a 401 still proves the route);
+    per-role ACCESS is the probe step below. Concrete ids are templated to {id}."""
+    try:
+        # Sweep discovery AS each distinct-feature authenticated role, not just
+        # the single highest-trust one: role feature-sets differ (an agent-only
+        # integrations/webhook endpoint is 404/403 for admin), so a one-identity
+        # sweep structurally misses them. Union the routes; split the probe
+        # budget across the sweeps so the total stays within discovery_max_probes.
+        sweep_roles = crawl_roles_for(args.roles, args.per_principal)
+        totals = [0, 0]  # routes, probes
+        for sr in sweep_roles:
+            try:
+                await _discovery_sweep(args, result, seen, sr, totals)
+            except Exception as e:  # boundary: error recorded in the result's errors
+                result.errors.append(f"[discovery] sweep as {sr.role!r} failed: {e.__class__.__name__}")
+        log.info("role_crawl: active discovery swept %d role(s) -> %d routes (%d probes), "
+                 "%d unique paths", len(sweep_roles), totals[0], totals[1], len(seen.discovered))
+    except Exception as e:  # boundary: error recorded in the result's errors
+        result.errors.append(f"[discovery] failed: {e.__class__.__name__}")
+
+
+async def _discovery_sweep(args: _RoleCrawlArgs, result: RoleCrawlResult, seen: _SurfaceSeen,
+                           sr: RoleSession, totals: list) -> None:
+    """One discovery sweep as role `sr`; adds its route and probe counts to `totals`."""
+    from harness.api_surface_discovery import SurfaceDiscovery
+    # Each sweep gets the FULL budget, not a split share: the wordlist needs
+    # the whole budget to complete, and discovery probes are cheap HTTP GETs
+    # (the iterative agent, not discovery, dominates wall time). Splitting it
+    # (budget // n) truncated the wordlist and REGRESSED coverage below the
+    # single-sweep baseline (session-13 re-run: 21 -> 17 endpoints). Full
+    # budget per sweep can only ADD role-gated routes, never subtract.
+    per_budget = args.discovery_max_probes
+    # Feed the crawler's HTML/JS-mined links (and routes found by an
+    # earlier sweep) in as seed paths so active discovery derives the
+    # namespaces they reveal (Phase 0.2(a)) and later sweeps benefit.
+    disc = SurfaceDiscovery(args.base_url, headers=sr.norm_headers(),
+                            allowed_hosts=args.allowed_hosts, max_probes=per_budget,
+                            seed_paths=sorted(seen.discovered | set(args.seed_paths or [])),
+                            run_context=args.run_context,
+                            ffuf_in_runs=args.discovery_ffuf,
+                            ffuf_wordlist=args.discovery_ffuf_wordlist,
+                            ffuf_image=args.discovery_ffuf_image,
+                            **({"recursion_depth": args.discovery_recursion_depth,
+                                "recursion_max_requests":
+                                    args.discovery_recursion_max_requests}
+                               if args.discovery_recursion_depth > 0 else {}),
+                            session_ref=args.session_ref(args.roles.index(sr)))
+    sres = await disc.discover()
+    for rt in sres.routes:
+        tp = _template_ids(rt.path)
+        seen.remember_observed_ids(rt.path, tp)
+        seen.discovered.add(tp)
+        if rt.methods:
+            seen.path_methods.setdefault(tp, set()).update(
+                m.upper() for m in rt.methods if m.upper() != "OPTIONS")
+    totals[0] += len(sres.routes); totals[1] += sres.probes_sent
+    result.sensitive_file_hits.extend(sres.sensitive_file_hits)
+    result.sensitive_file_evidence.extend(sres.sensitive_file_evidence)
+    if sres.spec_found:
+        result.errors.append(f"[discovery] used spec {sres.spec_found}")
+    # Expansion bounds are reported with the run, never silent.
+    result.discovery_bounds.extend(
+        e for e in sres.errors
+        if e.startswith(("backup suffixes", "recursive discovery"))
+        and e not in result.discovery_bounds)
+
+
+def _crawl_step_operations(args: _RoleCrawlArgs, result: RoleCrawlResult,
+                           seen: _SurfaceSeen) -> list:
+    """The (path, method) operations to probe, with the withheld and suppressed ones recorded."""
     # Defense in depth (matches the crawler's link/form suppression): never send
     # a state-changing method to a destructive-looking path (delete/remove/reset/
     # ...), even if active discovery surfaced it. Detection reaches the vulnerable
     # surface via safe reads; it never needs to execute the destructive action.
     _MUTATING = {"POST", "PUT", "PATCH", "DELETE"}
-    write_policy = mutating_policy_reason(run_context)
+    write_policy = mutating_policy_reason(args.run_context)
     operations = []
-    for path in sorted(discovered):
-        for method in _resolve_probe_methods(path_methods.get(path)):
+    for path in sorted(seen.discovered):
+        for method in _resolve_probe_methods(seen.path_methods.get(path)):
             if method.upper() in _MUTATING and crawler._DESTRUCTIVE_NAVIGATION.search(path):
                 result.suppressed_navigation.add(f"{method} {path}")
                 continue
@@ -851,15 +920,20 @@ async def crawl_roles(
                     {"method": method.upper(), "path": path, "reason": write_policy})
             operations.append((path, method))
     result.withheld_operations.extend(_suppressed_as_withheld(result.suppressed_navigation))
-    if max_endpoints > 0 and len(operations) > max_endpoints:
-        result.errors.append(f"surface truncated to {max_endpoints} of {len(operations)} "
+    if args.max_endpoints > 0 and len(operations) > args.max_endpoints:
+        result.errors.append(f"surface truncated to {args.max_endpoints} of {len(operations)} "
                              "endpoint operations for probing")
+    return operations
 
-    # 2. Probe each endpoint with each principal -> access matrix. every
-    # cell is keyed by the PRINCIPAL (two same-role accounts are two cells) and
-    # records status, role, session ref and observation time; by_role /
-    # reachable_roles / fingerprints are the role view derived from the cells.
+
+async def _crawl_step_probe_matrix(args: _RoleCrawlArgs, result: RoleCrawlResult,
+                                   seen: _SurfaceSeen, operations: list) -> None:
+    """2. Probe each endpoint with each principal -> access matrix. every
+    cell is keyed by the PRINCIPAL (two same-role accounts are two cells) and
+    records status, role, session ref and observation time; by_role /
+    reachable_roles / fingerprints are the role view derived from the cells."""
     captured_keys: set[tuple] = set()   # (method, path, body-fp) -> dedup captures
+    max_endpoints = args.max_endpoints
     for path, probe_method in (operations[:max_endpoints] if max_endpoints > 0 else operations):
         # Use the endpoint's REAL accepted method (from discovery's Allow-header
         # introspection) rather than always GET -- a POST/PUT-only endpoint
@@ -867,100 +941,118 @@ async def crawl_roles(
         # and is misread as unreachable/dead, never exercising the endpoint's
         # actual logic. No method info (passive JS/HTML crawl only) -> GET.
         access = EndpointAccess(method=probe_method, path=path)
-        probe_path = _fill_observed_ids(path, observed_ids.get(path))
-        for role_index, r in enumerate(roles):
-            form_template = form_templates.get((path, probe_method, role_index))
-            if form_template:
-                form_body, form_ctype, form_query = form_template
-                if probe_method == "GET":
-                    # HTML GET form controls are URL query parameters. Sending
-                    # them as a body loses the replay shape downstream.
-                    req_body, req_ctype = "", ""
-                    query = "&".join(q for q in (form_query, form_body) if q)
-                else:
-                    req_body, req_ctype = form_body, form_ctype
-                    query = form_query
-            else:
-                req_body, req_ctype = _synthesize_body(probe_method, path)
-                query = ((observed_queries.get(path) or _synthesize_query(path))
-                         if probe_method == "GET" else "")
-            # A synthesized body is a guess: say so on the capture, so analysis
-            # does not take its keys for the endpoint's real parameters.
-            body_note = (f"; {PLACEHOLDER_BODY_NOTE}" if req_body and not form_template else "")
-            url = map_._build_url(base_url, probe_path, id_fill)
-            if query:
-                url = f"{url}?{query}"
-            if not map_._host_allowed(url, allowed_hosts):
-                continue
-            access.probed_path = urlsplit(url).path
-            session_ref = session_refs[role_index] if session_refs is not None else None
-            status, body, resp_headers = await _probe(
-                probe_method, url, r.norm_headers(), timeout, run_context=run_context,
-                session_ref=session_ref, body=req_body, content_type=req_ctype,
-                allowed_hosts=allowed_hosts)
-            substantive = map_._substantive(status, body)
-            if status is not None:
-                probe_headers = dict(r.norm_headers())
-                if req_ctype and not any((k or "").lower() == "content-type" for k in probe_headers):
-                    probe_headers["Content-Type"] = req_ctype
-                result.identity_probes.append({
-                    "url": url, "method": access.method,
-                    "request_headers": probe_headers, "request_body": req_body,
-                    "identity_key": _engagement.capture_identity_key(probe_headers),
-                    "response_status": status, "response_headers": resp_headers,
-                    "response_body_sha256": hashlib.sha256(
-                        (body or "").encode("utf-8", errors="replace")).hexdigest(),
-                    "response_body_len": len(body or ""),
-                    "principal_id": _matrix_principal_id(r), "role": r.role})
-            # For object-scoped endpoints also record a body fingerprint, so the
-            # SAME object's response can be compared across principals below.
-            access.record(
-                _matrix_principal_id(r), role=r.role, status=status, reachable=substantive,
-                fingerprint=({"len": len((body or "").strip()),
-                              "hash": _body_fp(body) if substantive else None}
-                             if access.object_scoped else None),
-                session_ref=session_ref, observed_at=time.time())
-            if substantive:
-                # Phase 0.1: retain the substantive 2xx as an analyzable exchange
-                # so full content-level review reaches it, AND so the
-                # request body/query the harness actually used to reach it
-                # survives as this endpoint's replay template -- not an empty
-                # fabrication -- via record_template downstream. Dedup by
-                # response content -- identical bodies returned to several
-                # roles are one exchange for content purposes (the
-                # cross-identity lens already owns the "same body to two
-                # identities" signal separately).
-                cap_key = (access.method, path, _body_fp(body))
-                if cap_key not in captured_keys and len(result.captured) < max_captured:
-                    captured_keys.add(cap_key)
-                    req_headers = dict(r.norm_headers())
-                    if req_ctype and not any((k or "").lower() == "content-type" for k in req_headers):
-                        req_headers["Content-Type"] = req_ctype
-                    result.captured.append(HttpExchange(
-                        url=url, method=access.method,
-                        request_headers=req_headers, request_body=req_body,
-                        response_status=status, response_headers=resp_headers,
-                        response_body=body,
-                        analyst_note=(f"role_crawl discovery capture as '{r.role}' (HTTP {status})"
-                                      f"{body_note}"),
-                    ).model_dump())
+        probe_path = _fill_observed_ids(path, seen.observed_ids.get(path))
+        for role_index, r in enumerate(args.roles):
+            await _probe_cell(args, result, seen, access, probe_path, role_index, r, captured_keys)
         result.endpoints.append(access)
 
+
+def _probe_request(seen: _SurfaceSeen, path: str, probe_method: str,
+                   role_index: int) -> tuple[str, str, str, str]:
+    """The (body, content type, query, capture note) one cell's probe sends."""
+    form_template = seen.form_templates.get((path, probe_method, role_index))
+    if form_template:
+        form_body, form_ctype, form_query = form_template
+        if probe_method == "GET":
+            # HTML GET form controls are URL query parameters. Sending
+            # them as a body loses the replay shape downstream.
+            req_body, req_ctype = "", ""
+            query = "&".join(q for q in (form_query, form_body) if q)
+        else:
+            req_body, req_ctype = form_body, form_ctype
+            query = form_query
+    else:
+        req_body, req_ctype = _synthesize_body(probe_method, path)
+        query = ((seen.observed_queries.get(path) or _synthesize_query(path))
+                 if probe_method == "GET" else "")
+    # A synthesized body is a guess: say so on the capture, so analysis
+    # does not take its keys for the endpoint's real parameters.
+    body_note = (f"; {PLACEHOLDER_BODY_NOTE}" if req_body and not form_template else "")
+    return req_body, req_ctype, query, body_note
+
+
+async def _probe_cell(args: _RoleCrawlArgs, result: RoleCrawlResult, seen: _SurfaceSeen,
+                      access: EndpointAccess, probe_path: str, role_index: int, r: RoleSession,
+                      captured_keys: set) -> None:
+    """Probe one endpoint as one principal and record the cell (and its capture)."""
+    path, probe_method = access.path, access.method
+    req_body, req_ctype, query, body_note = _probe_request(seen, path, probe_method, role_index)
+    url = map_._build_url(args.base_url, probe_path, args.id_fill)
+    if query:
+        url = f"{url}?{query}"
+    if not map_._host_allowed(url, args.allowed_hosts):
+        return
+    access.probed_path = urlsplit(url).path
+    session_ref = args.session_ref(role_index)
+    status, body, resp_headers = await _probe(
+        probe_method, url, r.norm_headers(), args.timeout, run_context=args.run_context,
+        session_ref=session_ref, body=req_body, content_type=req_ctype,
+        allowed_hosts=args.allowed_hosts)
+    substantive = map_._substantive(status, body)
+    if status is not None:
+        probe_headers = dict(r.norm_headers())
+        if req_ctype and not any((k or "").lower() == "content-type" for k in probe_headers):
+            probe_headers["Content-Type"] = req_ctype
+        result.identity_probes.append({
+            "url": url, "method": access.method,
+            "request_headers": probe_headers, "request_body": req_body,
+            "identity_key": _engagement.capture_identity_key(probe_headers),
+            "response_status": status, "response_headers": resp_headers,
+            "response_body_sha256": hashlib.sha256(
+                (body or "").encode("utf-8", errors="replace")).hexdigest(),
+            "response_body_len": len(body or ""),
+            "principal_id": _matrix_principal_id(r), "role": r.role})
+    # For object-scoped endpoints also record a body fingerprint, so the
+    # SAME object's response can be compared across principals below.
+    access.record(
+        _matrix_principal_id(r), role=r.role, status=status, reachable=substantive,
+        fingerprint=({"len": len((body or "").strip()),
+                      "hash": _body_fp(body) if substantive else None}
+                     if access.object_scoped else None),
+        session_ref=session_ref, observed_at=time.time())
+    if substantive:
+        # Phase 0.1: retain the substantive 2xx as an analyzable exchange
+        # so full content-level review reaches it, AND so the
+        # request body/query the harness actually used to reach it
+        # survives as this endpoint's replay template -- not an empty
+        # fabrication -- via record_template downstream. Dedup by
+        # response content -- identical bodies returned to several
+        # roles are one exchange for content purposes (the
+        # cross-identity lens already owns the "same body to two
+        # identities" signal separately).
+        cap_key = (access.method, path, _body_fp(body))
+        if cap_key not in captured_keys and len(result.captured) < args.max_captured:
+            captured_keys.add(cap_key)
+            req_headers = dict(r.norm_headers())
+            if req_ctype and not any((k or "").lower() == "content-type" for k in req_headers):
+                req_headers["Content-Type"] = req_ctype
+            result.captured.append(HttpExchange(
+                url=url, method=access.method,
+                request_headers=req_headers, request_body=req_body,
+                response_status=status, response_headers=resp_headers,
+                response_body=body,
+                analyst_note=(f"role_crawl discovery capture as '{r.role}' (HTTP {status})"
+                              f"{body_note}"),
+            ).model_dump())
+
+
+async def _crawl_step_derive(args: _RoleCrawlArgs, result: RoleCrawlResult) -> None:
+    """Candidates and identity comparison from the matrix, then the active cross-role probe."""
+    roles = args.roles
     _derive_candidates(result, roles)
-    _compare_identities(result, roles, id_fill)
-    if owned_object_ids:
+    _compare_identities(result, roles, args.id_fill)
+    if args.owned_object_ids:
         try:
             await probe_cross_role_matrix(
-                result, roles, owned_object_ids, allowed_hosts=allowed_hosts,
-                timeout=timeout, run_context=run_context, session_refs=session_refs)
+                result, roles, args.owned_object_ids, allowed_hosts=args.allowed_hosts,
+                timeout=args.timeout, run_context=args.run_context, session_refs=args.session_refs)
         except Exception as e:  # boundary: active cross-role probing must not sink the whole crawl
             result.errors.append(f"[cross_role] failed: {e.__class__.__name__}")
     log.info("role_crawl: %s -- %d endpoints, %d auth-bypass, %d idor candidates, "
              "%d idor findings, %d captured exchanges, %d cross-role outcomes",
-             base_url, len(result.endpoints), len(result.auth_bypass_candidates),
+             args.base_url, len(result.endpoints), len(result.auth_bypass_candidates),
              len(result.idor_candidates), len(result.idor_findings), len(result.captured),
              len(result.cross_role_outcomes))
-    return result
 
 
 def _compare_identities(result: RoleCrawlResult, roles: list[RoleSession], id_fill: str) -> None:
