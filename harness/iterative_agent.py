@@ -870,290 +870,13 @@ class IterativeAgent:
                         hypothesis: str, specialty: str, step_budget: int,
                         effort_budget: "EffortBudget | None", on_step) -> IterativeResult:
         budget = min(step_budget, self.max_steps)
-        consecutive_trouble = 0
-        consecutive_no_progress = 0
-        # Ticket D: structured prior attempts. `attempts` is the ordered list of
-        # distinct requests tried; `attempt_by_key` finds the earlier attempt a
-        # new proposal duplicates; `dup_streak` counts back-to-back duplicate
-        # proposals of the SAME earlier attempt.
-        attempts: list[AttemptRecord] = []
-        attempt_by_key: dict[str, AttemptRecord] = {}
-        dup_streak = _DuplicateStreak()
-
-        def emit(step_obj: IterativeStep) -> None:
-            result.transcript.append(step_obj)
-            log.info("iterative:%s step %d: %s -> %s%s", specialty, step_obj.n,
-                     step_obj.action.get("action", "?"),
-                     step_obj.response_status if step_obj.response_status is not None else (step_obj.blocked or "-"),
-                     "" if not step_obj.blocked else " [blocked]")
-            if on_step is not None:
-                try:
-                    on_step(step_obj)
-                except Exception as e:  # boundary: a broken UI callback must never kill the run
-                    log.debug("on_step callback raised: %s", e)
-        # The captured request's Host, hop-by-hop, Proxy-* and framing
-        # headers belong to the transport (which drops them anyway).
-        captured_headers = {k: v for k, v in (exchange.request_headers or {}).items()
-                            if not is_transport_controlled_header(k)}
-        captured_headers.setdefault("User-Agent", "harness-iterative-agent/1.0")
-        captured_request = (exchange.url, exchange.request_body or "")
-        # Every edit persists: each step applies to the request the earlier steps
-        # built (headers, URL and body alike) until a reset returns to the capture.
-        headers_state = dict(captured_headers)
-        request_state = captured_request
-
-        system = prompts.render(_SYSTEM_PROMPT, specialty=specialty)
-        diag = result.diagnostics
-        history: list[str | _StepEntry] = [
-            f"HYPOTHESIS: {hypothesis}",
-            f"ENDPOINT: {exchange.method} {exchange.url}",
-            f"RESPONSE STATUS (captured baseline): {exchange.response_status}",
-            f"RESPONSE BODY (captured baseline, start): "
-            f"{_excerpt(exchange.response_body or '', _RESP_HEAD_CHARS)}",
-            f"MUTABLE PARAMETERS: {json.dumps(self._mutable_params(exchange))}",
-        ]
-        if request_body_is_placeholder(exchange):
-            history.append(
-                "NOTE: the captured request body is a placeholder the harness guessed; its "
-                "body parameters are not known inputs of this endpoint, so a result on them "
-                "says nothing about the endpoint's real parameters.")
-
+        loop = _AgentLoop(self, result, exchange, hypothesis, specialty, effort_budget, on_step)
         for step in range(1, budget + 1):
-            if consecutive_no_progress >= 3:
-                result.stop_reason = "no_progress"
-                result.handoff_note = (
-                    "Stopped after three consecutive actions produced no response "
-                    "(duplicate, rejected, blocked, or failed requests). "
-                    "Assessment remains inconclusive; see transcript.")
-                break
-            if effort_budget is not None:
-                allowed, reason = effort_budget.allow()
-                if not allowed:
-                    result.stop_reason = "budget"
-                    result.handoff_note = f"Halted by effort budget at step {step}: {reason}"
-                    break
-
-            user = (_render_history(history, self.history_window) + self._mechanisms_block() +
-                    "\n\n" + _prior_attempts_block(attempts, result.duplicate_proposals) +
-                    "\n\nChoose your next action as a single JSON object.")
-            try:
-                action = await self._next_action(system, user, effort_budget, diag)
-            except OllamaInvalidJSONError:
-                # Unparseable model output is a counted, bounded step, not
-                # a run-ending error. Its text is never echoed (it may carry secrets).
-                action = None
-            except Exception as e:  # boundary: error outcome recorded
-                wait = self._breaker_wait(e, effort_budget) if step < budget else None
-                if wait is not None:
-                    diag["breaker_waits"] += 1
-                    log.warning("iterative:%s step %d: Ollama breaker open; waiting %.1fs for step %d",
-                                specialty, step, wait, step + 1)
-                    await _backoff_sleep(wait, self._cancel_token())
-                    continue
-                result.stop_reason = "error"
-                result.handoff_note = f"LLM call failed at step {step}: {e}"
-                if _is_quota(e):
-                    result.handoff_note += (
-                        f" -- a Retry-After over {_MAX_RETRY_AFTER_SECONDS:.0f}s is a quota or "
-                        "exhausted credits, so it was not waited out")
-                break
-
-            if not isinstance(action, dict) or "action" not in action:
-                diag["parse_errors"] += 1
-                history.append(_StepEntry(
-                    step, f"[step {step}] output was not a JSON action object; try again.",
-                    ("(unparsed)", "-", "parse error")))
-                consecutive_no_progress += 1
-                emit(IterativeStep(step, {}, "(rejected)", None, "parse error", blocked="parse error"))
-                continue
-
-            kind = action.get("action")
-            if kind == "experiment":
-                if self._experiment_handoff is None:
-                    outcome = {"status": "needs_prerequisite", "readiness": "owning controller unavailable"}
-                else:
-                    try:
-                        outcome = await self._experiment_handoff(action)
-                    except asyncio.CancelledError:
-                        raise
-                    except Exception as exc:  # boundary: error outcome recorded
-                        log.warning("experiment handoff failed: %s", type(exc).__name__)
-                        outcome = {"status": "inconclusive", "readiness": "controller failure"}
-                result.mechanism_results.append(outcome)
-                status = outcome['status']
-                consecutive_no_progress = 0 if status == 'completed' else consecutive_no_progress + 1
-                if status == 'reused':
-                    result.duplicate_proposals += 1
-                elif status == 'completed':
-                    diag["useful_unique_actions"] += 1
-                    diag["evidence_attempt_ids"] += outcome.get('fresh_attempt_ids', [])
-                elif status == 'rejected':
-                    diag["rejected_proposals"] += 1
-                else:
-                    diag["unavailable_selections"] += 1
-                ids = outcome.get('fresh_attempt_ids') or outcome.get('referenced_attempt_ids') or []
-                # The outcome JSON is capped; its id lists grow with the run.
-                history.append(_StepEntry(
-                    step, f"[step {step}] mechanism result: "
-                          f"{_excerpt(json.dumps(outcome), _MECHANISM_RENDER_CHARS)}",
-                    ("experiment", _excerpt(outcome.get("kind") or "-", 40), _excerpt(status, 40))))
-                emit(IterativeStep(step, {"action":"experiment", "kind":outcome.get('kind','<rejected>'),
-                     "hypothesis":outcome.get('hypothesis','<rejected>')}, "(controller selection)", None,
-                     json.dumps(outcome), attempt_id=ids[0] if ids else ""))
-                continue
-            if kind == "stop":
-                verdict = action.get("verdict")
-                result.stop_reason = {"found": "found", "refused": "refused"}.get(verdict, "gave_up")
-                if verdict == "refused":
-                    diag["refusals"] += 1
-                fd = action.get("finding")
-                if result.stop_reason == "found" and isinstance(fd, dict):
-                    try:
-                        result.findings.append(Finding(**sanitize_agent_finding(
-                            fd, principals=session_principal_ids(self._run_context))))
-                    except Exception as e:  # boundary: logged at debug
-                        log.debug("iterative_agent: malformed finding on stop: %s", e)
-                result.handoff_note = action.get("thought", "") or result.handoff_note
-                result.steps_used = step - 1
-                emit(IterativeStep(step, action, "(stop)", None, ""))
+            outcome = await loop.step(step, budget)
+            if outcome == "return":
                 return result
-
-            if kind == "reset":
-                # Back to the captured request. Sends nothing; a reset of an
-                # unchanged request is a rejected no-op (bounded by no_progress).
-                if request_state == captured_request and headers_state == captured_headers:
-                    err = "reset: the request is already the captured request"
-                    diag["rejected_proposals"] += 1
-                    consecutive_no_progress += 1
-                    history.append(_StepEntry(step, f"[step {step}] action rejected: {err}",
-                                              ("reset", "-", "rejected: " + _excerpt(err, 50))))
-                    emit(IterativeStep(step, action, "(rejected)", None, err, blocked=err))
-                    continue
-                headers_state, request_state = dict(captured_headers), captured_request
-                history.append(_StepEntry(
-                    step, f"[step {step}] reset: later edits apply to the captured request",
-                    ("reset", "-", "reset")))
-                emit(IterativeStep(step, action, "(reset)", None, "reset to the captured request"))
-                continue
-
-            from_capture = action.get("reset") is True
-            built, err = ((None, f"unsupported action {_excerpt(kind, 40)!r}")
-                          if kind not in ("mutate", "set_header")
-                          else self._build_request(
-                              exchange, action, captured_headers if from_capture else headers_state,
-                              captured_request if from_capture else request_state))
-            if err:
-                diag["rejected_proposals"] += 1
-                consecutive_no_progress += 1
-                history.append(_StepEntry(
-                    step, f"[step {step}] action rejected: {err}",
-                    (_excerpt(kind, 20), _step_knob(action), "rejected: " + _excerpt(err, 50))))
-                emit(IterativeStep(step, action, "(rejected)", None, err, blocked=err))
-                continue
-            method, url, headers, body = built
-            headers_state, request_state = headers, (url, body)  # persist
-            req_summary = f"{method} {url}" + (f" body={body[:80]}" if body else "")
-
-            # Ticket D: reject a duplicate BEFORE transport. The key is built from
-            # the request itself (method, URL with sorted query, body hash, full
-            # header set), so the model's phrasing of the action cannot hide a repeat.
-            key = _attempt_key(method, url, headers, body)
-            is_dup, prior = self._find_duplicate(
-                key, _request_signature(method, url, headers, body), attempt_by_key)
-            if is_dup:
-                result.duplicate_proposals += 1
-                dup_of = prior.step if prior is not None else 0  # 0: sent by an earlier run
-                consecutive_duplicates = dup_streak.duplicate(dup_of)
-                consecutive_no_progress += 1
-                ref = (f"step {prior.step} (outcome {_excerpt(prior.outcome, _OUTCOME_RENDER_CHARS)})"
-                       if prior is not None
-                       else "an earlier run's request on this agent (outcome unknown)")
-                note = (f"DUPLICATE of {ref}: choose a different supported action or stop "
-                        f"[attempt {_attempt_id(key)}]")
-                history.append(_StepEntry(step, f"[step {step}] {note}",
-                                          (kind, _step_knob(action), "duplicate"),
-                                          _step_value(action)))
-                log.info(
-                    "iterative_agent: skipping duplicate request already sent this "
-                    "active-probe session: %s %s", method, url)
-                blocked = f"{_DUP_BLOCK} ({note})"
-                emit(IterativeStep(step, action, req_summary, None, blocked, blocked=blocked,
-                                   attempt_id=_attempt_id(key)))
-                if consecutive_duplicates >= _MAX_CONSECUTIVE_DUPLICATES:
-                    result.stop_reason = "repeated_duplicates"
-                    result.handoff_note = (
-                        f"Stopped at step {step}: the model proposed {result.duplicate_proposals} "
-                        f"duplicate request(s) ({consecutive_duplicates} back-to-back repeating the "
-                        f"same earlier attempt) after {result.distinct_requests} distinct request(s) "
-                        f"on {exchange.method} {exchange.url}. Assessment is inconclusive; "
-                        f"see transcript.")
-                    break
-                continue
-            dup_streak.reset()  # a non-duplicate send resets consecutive_duplicates
-            result.distinct_requests += 1
-
-            self._last_response_headers = {}
-            status, text = await self._execute(method, url, headers, body)
-            hdr_name = str(action.get("name") or "").strip()
-            changed = {hdr_name: action["value"]} if kind == "set_header" else {}
-            rec = AttemptRecord(
-                step=step, kind="set_header" if kind == "set_header" else "mutate", method=method,
-                target=_normalized_target(url, body, changed),
-                location="header" if kind == "set_header" else str(action.get("location")),
-                name=hdr_name if kind == "set_header" else str(action.get("param")),
-                value=(_header_value_view(hdr_name, action.get("value"))
-                       if kind == "set_header" else _excerpt(_value_text(action.get("value")))),
-                outcome=(f"HTTP {status}, {len(text)} bytes" if status is not None else text),
-                key=key)
-            attempts.append(rec)
-            attempt_by_key[key] = rec
-            if status is None:
-                diag["blocked_attempts"] += 1
-                consecutive_no_progress += 1
-                history.append(_StepEntry(
-                    step, f"[step {step}] {req_summary} -> {text} [attempt {rec.attempt_id}]",
-                    (kind, _step_knob(action), _excerpt(text, 50)), _step_value(action)))
-                emit(IterativeStep(step, action, req_summary, None, text, blocked=text,
-                                   attempt_id=rec.attempt_id))
-                # A transport failure (or safety/scope block that returned None)
-                # counts toward target-distress only when it is an actual send
-                # failure, not a pre-send policy block.
-                if text.startswith("request failed"):
-                    consecutive_trouble += 1
-                else:
-                    consecutive_trouble = 0
-            else:
-                consecutive_no_progress = 0
-                diag["useful_unique_actions"] += 1
-                diag["evidence_attempt_ids"].append(rec.attempt_id)
-                view, signals = _response_view(
-                    text, headers=self._last_response_headers,
-                    baseline=exchange.response_body or None,
-                    probe=None if kind == "set_header" else _value_text(action.get("value")))
-                line = f"[step {step}] {req_summary} -> HTTP {status}, {len(text)} bytes"
-                # Shown in full while among the latest _DETAILED_STEPS, then as the short
-                # line, then as a summary row once it leaves the window.
-                tag = f" [attempt {rec.attempt_id}]"
-                marks = f" [{', '.join(signals)}]" if signals else ""
-                history.append(_StepEntry(
-                    step, line + marks + tag,
-                    (kind, _step_knob(action), f"HTTP {status}{marks}"), _step_value(action),
-                    detail=f"{line}{tag}:\n{view}"))
-                emit(IterativeStep(step, action, req_summary, status, view, attempt_id=rec.attempt_id))
-                consecutive_trouble = consecutive_trouble + 1 if status in _DISTRESS_STATUSES else 0
-
-            # Abort if the target is clearly in trouble -- stop piling on a
-            # service that is shedding load or failing, rather than exhausting
-            # the whole step budget against it.
-            if consecutive_trouble >= _MAX_CONSECUTIVE_TROUBLE:
-                result.stop_reason = "target_distress"
-                result.steps_used = step
-                result.handoff_note = (
-                    f"Aborted after {consecutive_trouble} consecutive distress responses "
-                    f"(429/5xx or transport failures) at step {step}: the target appears "
-                    f"unavailable or rate-limiting. Not a clean result -- retry later.")
-                return result
-
+            if outcome == "break":
+                break
         result.steps_used = min(budget, len(result.transcript))
         if not result.stop_reason:
             result.stop_reason = "exhausted_steps"
@@ -1161,3 +884,317 @@ class IterativeAgent:
                 result.handoff_note = (f"Ran {result.steps_used} steps on {exchange.method} "
                                        f"{exchange.url} without confirming {specialty}; last responses in transcript.")
         return result
+
+
+class _AgentLoop:
+    """One _run_loop call: the edited request, the attempts and the streaks that stop the probe.
+    step() returns None to go on, "break" to end the loop, or "return" when the result is final."""
+
+    def __init__(self, agent: IterativeAgent, result: IterativeResult, exchange: HttpExchange,
+                 hypothesis: str, specialty: str, effort_budget: "EffortBudget | None", on_step) -> None:
+        self.agent, self.result, self.exchange, self.specialty = agent, result, exchange, specialty
+        self.effort_budget, self.on_step, self.diag = effort_budget, on_step, result.diagnostics
+        self.consecutive_trouble = self.consecutive_no_progress = 0
+        # `attempts`: the distinct requests tried, in order; `attempt_by_key` finds the earlier attempt
+        # a new proposal duplicates; `dup_streak` counts back-to-back repeats of the SAME attempt.
+        self.attempts: list[AttemptRecord] = []
+        self.attempt_by_key: dict[str, AttemptRecord] = {}
+        self.dup_streak = _DuplicateStreak()
+        # The captured request's Host, hop-by-hop, Proxy-* and framing
+        # headers belong to the transport (which drops them anyway).
+        self.captured_headers = {k: v for k, v in (exchange.request_headers or {}).items()
+                                 if not is_transport_controlled_header(k)}
+        self.captured_headers.setdefault("User-Agent", "harness-iterative-agent/1.0")
+        self.captured_request = (exchange.url, exchange.request_body or "")
+        # Every edit persists: each step applies to the request the earlier steps
+        # built (headers, URL and body alike) until a reset returns to the capture.
+        self.headers_state, self.request_state = dict(self.captured_headers), self.captured_request
+        self.system = prompts.render(_SYSTEM_PROMPT, specialty=specialty)
+        self.history: list[str | _StepEntry] = [
+            f"HYPOTHESIS: {hypothesis}",
+            f"ENDPOINT: {exchange.method} {exchange.url}",
+            f"RESPONSE STATUS (captured baseline): {exchange.response_status}",
+            f"RESPONSE BODY (captured baseline, start): "
+            f"{_excerpt(exchange.response_body or '', _RESP_HEAD_CHARS)}",
+            f"MUTABLE PARAMETERS: {json.dumps(agent._mutable_params(exchange))}",
+        ]
+        if request_body_is_placeholder(exchange):
+            self.history.append(
+                "NOTE: the captured request body is a placeholder the harness guessed; its "
+                "body parameters are not known inputs of this endpoint, so a result on them "
+                "says nothing about the endpoint's real parameters.")
+
+    def emit(self, step_obj: IterativeStep) -> None:
+        self.result.transcript.append(step_obj)
+        log.info("iterative:%s step %d: %s -> %s%s", self.specialty, step_obj.n,
+                 step_obj.action.get("action", "?"),
+                 step_obj.response_status if step_obj.response_status is not None else (step_obj.blocked or "-"),
+                 "" if not step_obj.blocked else " [blocked]")
+        if self.on_step is not None:
+            try:
+                self.on_step(step_obj)
+            except Exception as e:  # boundary: a broken UI callback must never kill the run
+                log.debug("on_step callback raised: %s", e)
+
+    async def step(self, step: int, budget: int) -> str | None:
+        """One step: the stop checks, the model's next action, then that action."""
+        result = self.result
+        if self.consecutive_no_progress >= 3:
+            result.stop_reason = "no_progress"
+            result.handoff_note = (
+                "Stopped after three consecutive actions produced no response "
+                "(duplicate, rejected, blocked, or failed requests). "
+                "Assessment remains inconclusive; see transcript.")
+            return "break"
+        if self.effort_budget is not None:
+            allowed, reason = self.effort_budget.allow()
+            if not allowed:
+                result.stop_reason = "budget"
+                result.handoff_note = f"Halted by effort budget at step {step}: {reason}"
+                return "break"
+        action, signal = await self._ask(step, budget)
+        if signal is not None:
+            return None if signal == "continue" else signal
+        if not isinstance(action, dict) or "action" not in action:
+            self.diag["parse_errors"] += 1
+            self.history.append(_StepEntry(
+                step, f"[step {step}] output was not a JSON action object; try again.",
+                ("(unparsed)", "-", "parse error")))
+            self.consecutive_no_progress += 1
+            self.emit(IterativeStep(step, {}, "(rejected)", None, "parse error", blocked="parse error"))
+            return None
+        kind = action.get("action")
+        if kind == "experiment":
+            await self._experiment(step, action)
+            return None
+        if kind == "stop":
+            self._stop(step, action)
+            return "return"
+        if kind == "reset":
+            self._reset(step, action)
+            return None
+        return await self._send(step, action, kind)
+
+    async def _ask(self, step: int, budget: int) -> tuple[Any, str | None]:
+        """The next action, or "continue" after waiting out an open breaker, "break" on failure."""
+        agent, result = self.agent, self.result
+        user = (_render_history(self.history, agent.history_window) + agent._mechanisms_block() +
+                "\n\n" + _prior_attempts_block(self.attempts, result.duplicate_proposals) +
+                "\n\nChoose your next action as a single JSON object.")
+        try:
+            return await agent._next_action(self.system, user, self.effort_budget, self.diag), None
+        except OllamaInvalidJSONError:
+            # Unparseable model output is a counted, bounded step, not
+            # a run-ending error. Its text is never echoed (it may carry secrets).
+            return None, None
+        except Exception as e:  # boundary: error outcome recorded
+            wait = agent._breaker_wait(e, self.effort_budget) if step < budget else None
+            if wait is not None:
+                self.diag["breaker_waits"] += 1
+                log.warning("iterative:%s step %d: Ollama breaker open; waiting %.1fs for step %d",
+                            self.specialty, step, wait, step + 1)
+                await _backoff_sleep(wait, agent._cancel_token())
+                return None, "continue"
+            result.stop_reason = "error"
+            result.handoff_note = f"LLM call failed at step {step}: {e}"
+            if _is_quota(e):
+                result.handoff_note += (
+                    f" -- a Retry-After over {_MAX_RETRY_AFTER_SECONDS:.0f}s is a quota or "
+                    "exhausted credits, so it was not waited out")
+            return None, "break"
+
+    async def _experiment(self, step: int, action: dict) -> None:
+        """Hand an `experiment` action to the owning controller and record its outcome."""
+        result, diag = self.result, self.diag
+        handoff = self.agent._experiment_handoff
+        if handoff is None:
+            outcome = {"status": "needs_prerequisite", "readiness": "owning controller unavailable"}
+        else:
+            try:
+                outcome = await handoff(action)
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:  # boundary: error outcome recorded
+                log.warning("experiment handoff failed: %s", type(exc).__name__)
+                outcome = {"status": "inconclusive", "readiness": "controller failure"}
+        result.mechanism_results.append(outcome)
+        status = outcome['status']
+        self.consecutive_no_progress = 0 if status == 'completed' else self.consecutive_no_progress + 1
+        if status == 'reused':
+            result.duplicate_proposals += 1
+        elif status == 'completed':
+            diag["useful_unique_actions"] += 1
+            diag["evidence_attempt_ids"] += outcome.get('fresh_attempt_ids', [])
+        elif status == 'rejected':
+            diag["rejected_proposals"] += 1
+        else:
+            diag["unavailable_selections"] += 1
+        ids = outcome.get('fresh_attempt_ids') or outcome.get('referenced_attempt_ids') or []
+        # The outcome JSON is capped; its id lists grow with the run.
+        self.history.append(_StepEntry(
+            step, f"[step {step}] mechanism result: "
+                  f"{_excerpt(json.dumps(outcome), _MECHANISM_RENDER_CHARS)}",
+            ("experiment", _excerpt(outcome.get("kind") or "-", 40), _excerpt(status, 40))))
+        self.emit(IterativeStep(step, {"action":"experiment", "kind":outcome.get('kind','<rejected>'),
+                  "hypothesis":outcome.get('hypothesis','<rejected>')}, "(controller selection)", None,
+                  json.dumps(outcome), attempt_id=ids[0] if ids else ""))
+
+    def _stop(self, step: int, action: dict) -> None:
+        """The model's `stop`: its verdict, and the finding it reports when it found one."""
+        result = self.result
+        verdict = action.get("verdict")
+        result.stop_reason = {"found": "found", "refused": "refused"}.get(verdict, "gave_up")
+        if verdict == "refused":
+            self.diag["refusals"] += 1
+        fd = action.get("finding")
+        if result.stop_reason == "found" and isinstance(fd, dict):
+            try:
+                result.findings.append(Finding(**sanitize_agent_finding(
+                    fd, principals=session_principal_ids(self.agent._run_context))))
+            except Exception as e:  # boundary: logged at debug
+                log.debug("iterative_agent: malformed finding on stop: %s", e)
+        result.handoff_note = action.get("thought", "") or result.handoff_note
+        result.steps_used = step - 1
+        self.emit(IterativeStep(step, action, "(stop)", None, ""))
+
+    def _reject(self, step: int, action: dict, row: tuple[str, str, str], err: str) -> None:
+        """Record a proposal that sends nothing: a rejected action."""
+        self.diag["rejected_proposals"] += 1
+        self.consecutive_no_progress += 1
+        self.history.append(_StepEntry(step, f"[step {step}] action rejected: {err}", row))
+        self.emit(IterativeStep(step, action, "(rejected)", None, err, blocked=err))
+
+    def _reset(self, step: int, action: dict) -> None:
+        """Back to the captured request. Sends nothing; resetting an unchanged request is rejected."""
+        if self.request_state == self.captured_request and self.headers_state == self.captured_headers:
+            err = "reset: the request is already the captured request"
+            self._reject(step, action, ("reset", "-", "rejected: " + _excerpt(err, 50)), err)
+            return
+        self.headers_state, self.request_state = dict(self.captured_headers), self.captured_request
+        self.history.append(_StepEntry(
+            step, f"[step {step}] reset: later edits apply to the captured request",
+            ("reset", "-", "reset")))
+        self.emit(IterativeStep(step, action, "(reset)", None, "reset to the captured request"))
+
+    async def _send(self, step: int, action: dict, kind: Any) -> str | None:
+        """Build the edited request; reject it, skip it as a duplicate, or send it."""
+        from_capture = action.get("reset") is True
+        built, err = ((None, f"unsupported action {_excerpt(kind, 40)!r}")
+                      if kind not in ("mutate", "set_header")
+                      else self.agent._build_request(
+                          self.exchange, action, self.captured_headers if from_capture else self.headers_state,
+                          self.captured_request if from_capture else self.request_state))
+        if err:
+            self._reject(step, action, (_excerpt(kind, 20), _step_knob(action), "rejected: " + _excerpt(err, 50)), err)
+            return None
+        method, url, headers, body = built
+        self.headers_state, self.request_state = headers, (url, body)  # persist
+        req_summary = f"{method} {url}" + (f" body={body[:80]}" if body else "")
+        # Reject a duplicate BEFORE transport. The key is built from
+        # the request itself (method, URL with sorted query, body hash, full
+        # header set), so the model's phrasing of the action cannot hide a repeat.
+        key = _attempt_key(method, url, headers, body)
+        is_dup, prior = self.agent._find_duplicate(
+            key, _request_signature(method, url, headers, body), self.attempt_by_key)
+        if is_dup:
+            return self._duplicate(step, action, kind, key, prior, method, url, req_summary)
+        self.dup_streak.reset()  # a non-duplicate send resets consecutive_duplicates
+        self.result.distinct_requests += 1
+        return await self._transmit(step, action, kind, key, built, req_summary)
+
+    def _duplicate(self, step: int, action: dict, kind: Any, key: str, prior: "AttemptRecord | None",
+                   method: str, url: str, req_summary: str) -> str | None:
+        """Skip a request already sent; stop after too many back-to-back repeats."""
+        result = self.result
+        result.duplicate_proposals += 1
+        dup_of = prior.step if prior is not None else 0  # 0: sent by an earlier run
+        consecutive_duplicates = self.dup_streak.duplicate(dup_of)
+        self.consecutive_no_progress += 1
+        ref = (f"step {prior.step} (outcome {_excerpt(prior.outcome, _OUTCOME_RENDER_CHARS)})"
+               if prior is not None
+               else "an earlier run's request on this agent (outcome unknown)")
+        note = (f"DUPLICATE of {ref}: choose a different supported action or stop "
+                f"[attempt {_attempt_id(key)}]")
+        self.history.append(_StepEntry(step, f"[step {step}] {note}",
+                                       (kind, _step_knob(action), "duplicate"),
+                                       _step_value(action)))
+        log.info(
+            "iterative_agent: skipping duplicate request already sent this "
+            "active-probe session: %s %s", method, url)
+        blocked = f"{_DUP_BLOCK} ({note})"
+        self.emit(IterativeStep(step, action, req_summary, None, blocked, blocked=blocked,
+                                attempt_id=_attempt_id(key)))
+        if consecutive_duplicates >= _MAX_CONSECUTIVE_DUPLICATES:
+            result.stop_reason = "repeated_duplicates"
+            result.handoff_note = (
+                f"Stopped at step {step}: the model proposed {result.duplicate_proposals} "
+                f"duplicate request(s) ({consecutive_duplicates} back-to-back repeating the "
+                f"same earlier attempt) after {result.distinct_requests} distinct request(s) "
+                f"on {self.exchange.method} {self.exchange.url}. Assessment is inconclusive; "
+                f"see transcript.")
+            return "break"
+        return None
+
+    async def _transmit(self, step: int, action: dict, kind: Any, key: str, built: tuple,
+                        req_summary: str) -> str | None:
+        """Send the request, record the attempt and its response, and abort on target distress."""
+        agent, diag, result = self.agent, self.diag, self.result
+        method, url, headers, body = built
+        agent._last_response_headers = {}
+        status, text = await agent._execute(method, url, headers, body)
+        hdr_name = str(action.get("name") or "").strip()
+        changed = {hdr_name: action["value"]} if kind == "set_header" else {}
+        rec = AttemptRecord(
+            step=step, kind="set_header" if kind == "set_header" else "mutate", method=method,
+            target=_normalized_target(url, body, changed),
+            location="header" if kind == "set_header" else str(action.get("location")),
+            name=hdr_name if kind == "set_header" else str(action.get("param")),
+            value=(_header_value_view(hdr_name, action.get("value"))
+                   if kind == "set_header" else _excerpt(_value_text(action.get("value")))),
+            outcome=(f"HTTP {status}, {len(text)} bytes" if status is not None else text),
+            key=key)
+        self.attempts.append(rec)
+        self.attempt_by_key[key] = rec
+        if status is None:
+            diag["blocked_attempts"] += 1
+            self.consecutive_no_progress += 1
+            self.history.append(_StepEntry(
+                step, f"[step {step}] {req_summary} -> {text} [attempt {rec.attempt_id}]",
+                (kind, _step_knob(action), _excerpt(text, 50)), _step_value(action)))
+            self.emit(IterativeStep(step, action, req_summary, None, text, blocked=text,
+                                    attempt_id=rec.attempt_id))
+            # A transport failure (or safety/scope block that returned None)
+            # counts toward target-distress only when it is an actual send
+            # failure, not a pre-send policy block.
+            self.consecutive_trouble = self.consecutive_trouble + 1 if text.startswith("request failed") else 0
+        else:
+            self.consecutive_no_progress = 0
+            diag["useful_unique_actions"] += 1
+            diag["evidence_attempt_ids"].append(rec.attempt_id)
+            view, signals = _response_view(
+                text, headers=agent._last_response_headers,
+                baseline=self.exchange.response_body or None,
+                probe=None if kind == "set_header" else _value_text(action.get("value")))
+            line = f"[step {step}] {req_summary} -> HTTP {status}, {len(text)} bytes"
+            # Shown in full while among the latest _DETAILED_STEPS, then as the short
+            # line, then as a summary row once it leaves the window.
+            tag = f" [attempt {rec.attempt_id}]"
+            marks = f" [{', '.join(signals)}]" if signals else ""
+            self.history.append(_StepEntry(
+                step, line + marks + tag,
+                (kind, _step_knob(action), f"HTTP {status}{marks}"), _step_value(action),
+                detail=f"{line}{tag}:\n{view}"))
+            self.emit(IterativeStep(step, action, req_summary, status, view, attempt_id=rec.attempt_id))
+            self.consecutive_trouble = self.consecutive_trouble + 1 if status in _DISTRESS_STATUSES else 0
+        # Abort if the target is clearly in trouble -- stop piling on a
+        # service that is shedding load or failing, rather than exhausting
+        # the whole step budget against it.
+        if self.consecutive_trouble >= _MAX_CONSECUTIVE_TROUBLE:
+            result.stop_reason = "target_distress"
+            result.steps_used = step
+            result.handoff_note = (
+                f"Aborted after {self.consecutive_trouble} consecutive distress responses "
+                f"(429/5xx or transport failures) at step {step}: the target appears "
+                f"unavailable or rate-limiting. Not a clean result -- retry later.")
+            return "return"
+        return None
