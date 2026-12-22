@@ -40,8 +40,8 @@ sweep for Allow mining); it never sends a mutating body.
 The module is split by seam. This module stays the import path and holds
 SurfaceDiscovery's state, `__init__`, `discover` and the spec-behind-UI probe (they read the
 wordlists and thresholds that tests patch here); it re-exports every name below, and
-SurfaceDiscovery is composed of three mixins whose code reads the patched names it needs
-(`_host_in_scope`, `sensitive_file_verdict`) back through this module at call time:
+SurfaceDiscovery is composed of three mixins, which never import this module: they read
+`_host_in_scope` and `sensitive_file_verdict` on their owners at call time (patch them there):
 
     api_surface_data       wordlists, thresholds, Route, SurfaceResult, spec / HTML helpers
     api_surface_sensitive  sensitive-file signatures, verdict, finding

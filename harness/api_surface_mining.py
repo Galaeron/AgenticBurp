@@ -4,8 +4,8 @@ responses, subresources, nested ids, query parameters and actions.
 Split out of harness.api_surface_discovery. Import these names from
 harness.api_surface_discovery, the facade, not from this module.
 
-`_host_in_scope` and `sensitive_file_verdict` are read as `_asd.<name>` at call time (tests
-patch them on the facade).
+`_host_in_scope` and `sensitive_file_verdict` are read on their owners (api_surface_data,
+api_surface_sensitive) at call time: a test patches them there.
 """
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ import json
 import re
 from urllib.parse import urlparse
 
+from harness import api_surface_data, api_surface_sensitive
 from harness.api_surface_data import (
     Route, _BACKUP_BASES_PER_DIR, _BACKUP_SUFFIXES, _COMMON_BACKUP_BASES, _COMMON_PARAMS,
     _extract_html_links, _has_backup_suffix, _is_not_found, _looks_html_body,
@@ -113,7 +114,7 @@ class _MiningMixin:
                     "reason": (f"a redirect was followed to {redirected_to}, which answered "
                                f"HTTP {status}; not the file itself")}
         body = self._bodies.get(path, "") if 200 <= status < 300 else ""
-        verdict = _asd.sensitive_file_verdict(path, status, body)
+        verdict = api_surface_sensitive.sensitive_file_verdict(path, status, body)
         return {
             "path": path, "status": status,
             "content_type": (self._content_types.get(path) or "")[:100],
@@ -161,7 +162,7 @@ class _MiningMixin:
                     if not self._budget_left():
                         return
                     parsed = urlparse(href)
-                    if _asd._host_in_scope(href, self.allowed_hosts) or not parsed.netloc:
+                    if api_surface_data._host_in_scope(href, self.allowed_hosts) or not parsed.netloc:
                         path_only = parsed.path or "/"
                         if path_only.startswith("/"):
                             await self._check(path_only, "html")
@@ -276,6 +277,3 @@ class _MiningMixin:
                 if not self._budget_left():
                     return
                 await self._check(f"{coll}/{idv}/{act}", "action")
-
-
-from harness import api_surface_discovery as _asd  # noqa: E402
