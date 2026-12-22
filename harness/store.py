@@ -98,7 +98,7 @@ from harness.store_proofs import (
     proofs_for_run, stored_proof_artifacts_resolve,
 )
 from harness.store_ledger import (
-    persist_ledger_event, _LEDGER_CHAIN_COLUMNS, _LEDGER_CHAIN_LINK, iter_ledger_chain_rows,
+    persist_ledger_event, ledger_row_hash, LEDGER_CHAIN_VERSION, _LEDGER_CHAIN_COLUMNS, _LEDGER_CHAIN_LINK, iter_ledger_chain_rows,
     ledger_events_for, ledger_events_for_many,
 )
 from harness.store_engagement import (

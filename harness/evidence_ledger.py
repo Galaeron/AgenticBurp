@@ -728,7 +728,7 @@ def reconstruct_persisted(finding_ref: str, *, engagement_id: str | None = None,
 
 
 def reconstruct_persisted_many(finding_refs: "list[str]", *, engagement_id: str | None = None,
-                               captured_principal: str | None = None) -> "dict[str, dict]":
+                               captured_principal: str | None = None, conn=None) -> "dict[str, dict]":
     """Batched form of reconstruct_persisted (one query for many refs).
 
     The report generator used to call reconstruct_persisted(ref) once PER
@@ -750,7 +750,10 @@ def reconstruct_persisted_many(finding_refs: "list[str]", *, engagement_id: str 
     for field, to what reconstruct_persisted(ref) returns today. This
     function only changes HOW MANY TIMES the store is read, never what is
     computed; reconstruct_persisted itself is untouched and still what
-    server.py's per-finding endpoint calls."""
+    server.py's per-finding endpoint calls.
+
+    `conn`, when given, is the store connection the blob lookups share; the
+    caller owns it (it is not closed here). Otherwise one is opened and closed."""
     refs = [r for r in dict.fromkeys(finding_refs) if r]
     if not refs:
         return {}
@@ -777,8 +780,9 @@ def reconstruct_persisted_many(finding_refs: "list[str]", *, engagement_id: str 
     # a new connection for each DIFFERENT hash. Best-effort: if opening it
     # fails, fall back to evidence_blob_resolves' own per-call connection
     # (correct, just not batched) rather than losing resolvability entirely.
+    owns_conn = conn is None
     try:
-        shared_conn = store._connect()
+        shared_conn = store._connect() if owns_conn else conn
     except Exception:  # boundary: falls back to a connection per lookup
         shared_conn = None
 
@@ -799,7 +803,7 @@ def reconstruct_persisted_many(finding_refs: "list[str]", *, engagement_id: str 
             out[ref] = led.reconstruct(ref, resolver=_memoized_resolver)
         return out
     finally:
-        if shared_conn is not None:
+        if owns_conn and shared_conn is not None:
             shared_conn.close()
 
 
@@ -823,27 +827,7 @@ def reproduction_recipe_persisted(finding_ref: str, *, engagement_id: str | None
 #     over and pass it back as expect_digest to detect any later change.
 # ---------------------------------------------------------------------------
 
-LEDGER_CHAIN_VERSION = "ledger-chain-v1"
 _MAX_REPORTED_PROBLEMS = 50
-
-
-def ledger_row_hash(*, prev_hash: str, seq: int, event_id: str, event_type: str,
-                    finding_ref: str, case_ref: str, summary: str, data_json: str,
-                    provenance_json: str, engagement_id: str, captured_principal_id: str,
-                    created_at: float) -> str:
-    """sha256 over one ledger row's canonical content and its predecessor's hash.
-
-    The content is a JSON array of the stored column values, not a re-serialisation
-    of the event: the exact `data_json` / `provenance_json` text is hashed, so the
-    verifier needs no knowledge of how they were produced. A JSON array of strings
-    has no delimiter ambiguity. `created_at` is hashed as its float repr, which
-    SQLite's REAL round-trips exactly."""
-    payload = json.dumps(
-        [LEDGER_CHAIN_VERSION, prev_hash, int(seq), event_id, event_type, finding_ref, case_ref,
-         summary, data_json, provenance_json, engagement_id, captured_principal_id,
-         repr(float(created_at))],
-        ensure_ascii=True, separators=(",", ":"))
-    return hashlib.sha256(payload.encode("ascii")).hexdigest()
 
 
 def _chain_digest(heads: "dict[str, tuple]") -> str:
@@ -873,6 +857,7 @@ def verify_ledger_rows(rows) -> dict:
     `findings`, `problem_count`, `problems` (first 50, in append order),
     `first_bad` (the first problem or None) and `digest` (see the section note).
     The digest covers chained rows only: an edit to a legacy row changes no digest."""
+    from harness import store
     heads: "dict[str, list]" = {}      # finding_ref -> [head row_hash, chained count, last seq]
     chain_start: "dict[str, float]" = {}    # finding_ref -> created_at of its first chained row
     latest_legacy: "dict[str, dict]" = {}   # finding_ref -> its newest unchained row
@@ -913,7 +898,7 @@ def verify_ledger_rows(rows) -> dict:
             seq = int(row["seq"])
             if seq <= last_seq:
                 reasons.append("seq-not-increasing")
-            recomputed = ledger_row_hash(
+            recomputed = store.ledger_row_hash(
                 prev_hash=row["prev_hash"], seq=seq, event_id=row["event_id"],
                 event_type=row["event_type"], finding_ref=ref, case_ref=row["case_ref"],
                 summary=row["summary"], data_json=row["data_json"],
