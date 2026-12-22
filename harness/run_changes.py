@@ -8,6 +8,12 @@ on, in memory); the workflow engine and the write legs mark a write `restored` o
 error-level entry: it is logged at ERROR, published on the activity feed at level
 error, and listed first in the handoff and the report section (run_handoff).
 
+The log also holds the run's foreign-object cap (`ForeignObjects`): per finding, the
+distinct objects another identity owns that the validators' checks touched, reads and
+writes alike. A finding's checks touch at most FOREIGN_OBJECT_CAP of them; a send to
+one more is refused before it goes out (`FindingObjects.admit`), and the result names
+the refusal (FOREIGN_OBJECT_CAP_REASON) and the ids it touched.
+
 Pure bookkeeping: nothing here sends a request. When run_handoff.attach gives the
 run an output directory the log is rewritten atomically to <run_id>.changes.json.
 """
@@ -23,7 +29,8 @@ from urllib.parse import urlsplit
 
 log = logging.getLogger("harness.run_changes")
 
-__all__ = ["ChangeLog", "READ_METHODS", "RESTORED", "RESTORE_FAILED", "RESTORE_NONE",
+__all__ = ["ChangeLog", "FOREIGN_OBJECT_CAP", "FOREIGN_OBJECT_CAP_REASON", "FindingObjects",
+           "ForeignObjects", "READ_METHODS", "finding_objects", "foreign_object_id", "RESTORED", "RESTORE_FAILED", "RESTORE_NONE",
            "RESTORE_SEND", "mark_restore", "note_object", "object_ref", "observe_execution"]
 
 SCHEMA_VERSION = 1
@@ -34,6 +41,10 @@ RESTORE_NONE = "none_declared"      # the write has no registered cleanup
 RESTORED = "restored"
 RESTORE_FAILED = "restore_failed"   # error level
 RESTORE_SEND = "restore_send"       # this send IS a cleanup step
+
+# Per finding, at most this many distinct objects owned by another identity are touched.
+FOREIGN_OBJECT_CAP = 3
+FOREIGN_OBJECT_CAP_REASON = "foreign_object_cap"
 
 def redacted_path(url: str) -> str:
     try:
@@ -102,6 +113,7 @@ class ChangeLog:
         self._entries: list[dict] = []
         self._lock = threading.Lock()
         self.path: Path | None = None   # set by attach(); None keeps it in memory
+        self.foreign_objects = ForeignObjects()
 
     def record_send(self, *, method: str, url: str, status: int | None, capability: str = "",
                     case_ref: str = "", artifact_id: str = "", principal: str = "",
@@ -262,3 +274,122 @@ def note_object(run_context, artifact_ids, *, object_ref: str = "", detail: str 
     if handoff is not None and total:
         handoff.persist()
     return total
+
+
+# ---------------------------------------------------------------------------
+# Foreign-object cap
+# ---------------------------------------------------------------------------
+
+class ForeignObjects:
+    """The distinct objects another identity owns that each finding's checks touched
+    in one run, keyed by the finding's issue key (`issue_key_of`). Reads and writes
+    share one cap; a re-touch of an object already counted is free. Thread-safe."""
+
+    def __init__(self, cap: int = FOREIGN_OBJECT_CAP):
+        self.cap = cap
+        self._by_key: dict[str, list[str]] = {}
+        self._lock = threading.Lock()
+
+    def claim(self, key: str, object_id: str) -> bool:
+        """True when `object_id` may be touched for finding `key` (already counted,
+        or under the cap, and then counted); False when the cap is spent."""
+        with self._lock:
+            ids = self._by_key.setdefault(key, [])
+            if object_id in ids:
+                return True
+            if len(ids) >= self.cap:
+                return False
+            ids.append(object_id)
+            return True
+
+    def touched(self, key: str) -> tuple[str, ...]:
+        with self._lock:
+            return tuple(self._by_key.get(key, ()))
+
+
+def foreign_object_id(url: str) -> str:
+    """The object a send to `url` names: its path and query, secrets redacted."""
+    try:
+        from harness import security
+        url = security.redact_secrets_in_url(url or "")
+    except Exception:  # boundary: bookkeeping; the raw URL still names the object
+        pass
+    try:
+        parts = urlsplit(url or "")
+    except Exception:  # boundary: bookkeeping; the raw URL still names the object
+        return url or ""
+    return (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+
+
+def issue_key_of(finding, url: str, method: str = "") -> str:
+    """The issue a finding names, for the cap: its class, method, origin and endpoint
+    family (object ids collapsed), the coordinates issues.issue_key groups on, so the
+    findings of one issue share one cap."""
+    import hashlib
+    try:
+        from harness.categories import finding_class
+        from harness.path_keys import template_object_ids
+        cls = finding_class(getattr(finding, "vulnerability_class", "") or "")
+        parts = urlsplit(url or "")
+        family = template_object_ids(parts.path or "/")
+        origin = f"{parts.scheme}://{(parts.netloc or '').lower()}"
+    except Exception:  # boundary: an unparsable finding keys on its own id
+        cls, family, origin = getattr(finding, "vulnerability_class", "") or "", url or "", ""
+    parts_ = (cls, (method or "").upper(), origin, family)
+    return hashlib.sha256("\x1f".join(parts_).encode("utf-8")).hexdigest()[:16]
+
+
+class FindingObjects:
+    """One validator's view of one finding's cap: `admit` before each send that
+    touches a foreign object; `stamp` the result with the ids touched and, when a
+    send was refused, the named reason."""
+
+    def __init__(self, tracker: ForeignObjects, key: str):
+        self.tracker = tracker
+        self.key = key
+        self.ids: list[str] = []
+        self.refused: list[str] = []
+
+    def admit(self, object_id: str) -> bool:
+        if not object_id:
+            return True
+        if self.tracker.claim(self.key, object_id):
+            if object_id not in self.ids:
+                self.ids.append(object_id)
+            return True
+        if object_id not in self.refused:
+            self.refused.append(object_id)
+            log.info("foreign-object cap: %s not sent for finding %s (%d objects owned by "
+                     "another identity already touched)", object_id, self.key, self.tracker.cap)
+        return False
+
+    def refusal_text(self) -> str:
+        if not self.refused:
+            return ""
+        return (f"Not sent ({FOREIGN_OBJECT_CAP_REASON}): {', '.join(self.refused)}; this finding's "
+                f"checks already touched {self.tracker.cap} objects owned by another identity "
+                f"({', '.join(self.tracker.touched(self.key))}), the per-finding cap.")
+
+    def stamp(self, result):
+        """Put the ids touched on `result` and name any refusal in its evidence and
+        limitation. Returns `result`."""
+        if result is None:
+            return result
+        earlier = tuple(getattr(result, "foreign_object_ids", ()) or ())
+        result.foreign_object_ids = tuple(dict.fromkeys(earlier + tuple(self.ids)))
+        text = self.refusal_text()
+        if text:
+            result.evidence = f"{result.evidence} {text}".strip() if result.evidence else text
+            if not result.limitation:
+                result.limitation = text
+        return result
+
+
+def finding_objects(run_context, finding, url: str, method: str = "") -> FindingObjects:
+    """The cap view for `finding` (exchange `url`, `method`): the run's tracker on its
+    change log, else a tracker of this one call (a context with no change log)."""
+    log_ = getattr(run_context, "change_log", None)
+    tracker = getattr(log_, "foreign_objects", None)
+    if not isinstance(tracker, ForeignObjects):
+        tracker = ForeignObjects()
+    return FindingObjects(tracker, issue_key_of(finding, url, method))

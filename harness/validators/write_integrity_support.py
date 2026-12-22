@@ -173,6 +173,17 @@ def route_set(routes) -> set[tuple[str, str]]:
     return known
 
 
+def foreign_ref(case: "_Case", plan: "_Plan") -> str:
+    """The other principal's object a cross_identity_write plan references (the
+    finding's foreign-object cap counts it): the swapped container path, else the
+    forged body reference."""
+    from harness.run_changes import foreign_object_id
+    attack_url = plan.attacks[0].url if plan.attacks else case.exchange.url
+    if attack_url != case.exchange.url:
+        return foreign_object_id(attack_url)
+    return f"{plan.field}={plan.forged}"
+
+
 def _item_url(collection_url: str, oid: str) -> str:
     parts = urlsplit(collection_url)
     return urlunsplit((parts.scheme, parts.netloc,

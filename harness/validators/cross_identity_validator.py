@@ -65,10 +65,15 @@ from urllib.parse import urlparse, parse_qs
 
 log = logging.getLogger(__name__)
 
+from typing import TYPE_CHECKING
+
 from harness import access_control_gate, identity_compare, identity_headers, scope_lock
 from harness.models import Finding, HttpExchange
 from .base import Validator, ValidationResult
 from . import readiness_rules
+
+if TYPE_CHECKING:
+    from harness import run_changes
 from harness.read_bodies import (
     _CAMEL_ID_FIELD,
     _ID_FIELD,
@@ -778,7 +783,7 @@ class CrossIdentityValidator(Validator):
                 control_outcome="control_held")
         return self._skip(fc, "function-level comparison inconclusive")
 
-    async def _validate_write(self, finding, exchange):
+    async def _validate_write(self, finding, exchange, objects: "run_changes.FindingObjects"):
         from harness.principals import AuthzDecision
         from harness.run_context import TypedRequest
         from harness.security import is_identity_credential_header
@@ -819,6 +824,9 @@ class CrossIdentityValidator(Validator):
         if not others:
             return await self._unauthorized_update(
                 finding, exchange, "No distinct non-privileged principal available to test the write")
+        over = self._over_cap(fc, exchange, objects, "Write authorization")
+        if over is not None:
+            return over
         # Held from the baseline read through restore verification, so a second
         # write case on the same object never reads this case's marker as its
         # original (and restores the target to it).
@@ -1100,9 +1108,28 @@ class CrossIdentityValidator(Validator):
             log.debug("cross_identity: mark_restore failed", exc_info=True)
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
+        # The captured object, read or written by identities other than its owner's,
+        # counts against the finding's cap (run_changes.FOREIGN_OBJECT_CAP).
+        from harness import run_changes
+        objects = run_changes.finding_objects(self.run_context, finding, exchange.url, exchange.method)
+        return objects.stamp(await self._validate(finding, exchange, objects))
+
+    def _over_cap(self, fc: str, exchange: HttpExchange, objects: "run_changes.FindingObjects",
+                  what: str) -> ValidationResult | None:
+        """A skipped result naming the cap when the captured object may not be
+        touched for this finding (FOREIGN_OBJECT_CAP_REASON), else None."""
+        from harness import run_changes
+        if objects.admit(run_changes.foreign_object_id(exchange.url)):
+            return None
+        return self._skip(fc, f"{what} NOT tested ({run_changes.FOREIGN_OBJECT_CAP_REASON}): this "
+                              f"finding's checks already touched {run_changes.FOREIGN_OBJECT_CAP} objects "
+                              f"owned by another identity; nothing was sent")
+
+    async def _validate(self, finding: Finding, exchange: HttpExchange,
+                        objects: "run_changes.FindingObjects") -> ValidationResult:
         fc = finding.vulnerability_class
         if (exchange.method or "GET").upper() in _WRITE_METHODS:
-            return await self._validate_write(finding, exchange)
+            return await self._validate_write(finding, exchange, objects)
         if (exchange.method or "GET").upper() != "GET":
             return self._skip(fc, "cross-identity replay is GET-only (safe); a mutating request is not replayed here")
         host = urlparse(exchange.url).hostname or ""
@@ -1138,6 +1165,10 @@ class CrossIdentityValidator(Validator):
                                   "is not evidence of IDOR/BFLA (R10 self-comparison guard)")
 
         candidate = identity_compare.Probe(exchange.response_status or 0, exchange.response_body or "")
+        if object_scoped:
+            over = self._over_cap(fc, exchange, objects, "Cross-identity object read")
+            if over is not None:
+                return over
         try:
             anon_ref = self._anonymous_session_ref()
             if self.run_context is not None and anon_ref is None:

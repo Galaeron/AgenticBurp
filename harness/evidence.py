@@ -304,11 +304,15 @@ class ProofRecord:
     impact_trials: int = 0
     impact_unit: str = ""
     proven_by: str = ""
+    # The objects owned by another identity the leg read or wrote (at most
+    # run_changes.FOREIGN_OBJECT_CAP per finding); () when it touched none.
+    foreign_object_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         if isinstance(self.verdict, str) and not isinstance(self.verdict, Verdict):
             object.__setattr__(self, "verdict", Verdict(self.verdict))
         object.__setattr__(self, "counterevidence", tuple(self.counterevidence))
+        object.__setattr__(self, "foreign_object_ids", tuple(self.foreign_object_ids))
         if self.proven_by or self.impact_hits or self.impact_trials:
             self._check_assessment()
         if self.verdict in _EXECUTED_VERDICTS and not self.executed:
@@ -355,6 +359,8 @@ class ProofRecord:
                        impact_unit=self.impact_unit, measured_impact=self.measured_impact)
         if self.proven_by:
             out["proven_by"] = self.proven_by
+        if self.foreign_object_ids:
+            out["foreign_object_ids"] = list(self.foreign_object_ids)
         return out
 
     @classmethod
@@ -369,7 +375,8 @@ class ProofRecord:
                                evidence_source: str = "", control_outcome: str = "",
                                confidence: float | None = None, impact_hits: int = 0,
                                impact_trials: int = 0, impact_unit: str = "",
-                               target_url: str = "") -> "ProofRecord":
+                               target_url: str = "",
+                               foreign_object_ids: tuple[str, ...] = ()) -> "ProofRecord":
         """Build a proof from a validator compatibility result.
 
         Legacy validators did not report whether the comparison and its controls
@@ -423,7 +430,8 @@ class ProofRecord:
                    legacy=legacy, policy_fingerprint=policy_fingerprint,
                    evidence_source=evidence_source, counterevidence=counterevidence,
                    confidence_rationale=rationale, impact_hits=impact_hits,
-                   impact_trials=impact_trials, impact_unit=impact_unit, proven_by=proven_by)
+                   impact_trials=impact_trials, impact_unit=impact_unit, proven_by=proven_by,
+                   foreign_object_ids=tuple(foreign_object_ids))
 
     @classmethod
     def legacy_confirmed(cls, *, case: TestCaseRef, validator: str, observed_result: str = "",
@@ -468,7 +476,8 @@ class ProofRecord:
                    impact_hits=int(d.get("impact_hits", 0) or 0),
                    impact_trials=int(d.get("impact_trials", 0) or 0),
                    impact_unit=d.get("impact_unit", "") or "",
-                   proven_by=d.get("proven_by", "") or "")
+                   proven_by=d.get("proven_by", "") or "",
+                   foreign_object_ids=tuple(d.get("foreign_object_ids", ()) or ()))
 
 
 def proven_by_of_dict(proof: dict | None) -> str:
