@@ -81,7 +81,7 @@ SIZE_MODULES = sorted(
     + ["worklist_investigator.py", "engagement_builder.py", "run_queue.py"]
     + ["iterative_agent.py", "store_maintenance.py", "server_routes_data.py",
        "experiment.py", "experiment_cross_account.py", "assessment_health.py",
-       "server_routes_reports.py"])
+       "server_routes_reports.py", "wire_raw.py"])
 # 80 lines: the 90th percentile of these modules' functions is under 40 and the median 13;
 # above 80 sat only the pre-split stage bodies and a few drivers.
 MAX_LINES = 80
