@@ -21,6 +21,7 @@ from .client_trust_validator import (
     _flatten,
     _money,
 )
+from .base import class_key
 from harness.trust_fields import _flat, _json
 from harness.models import Finding, HttpExchange
 from harness.flow_kinds import (
@@ -49,6 +50,11 @@ _CLASS_TOKENS = {
 # client_trust leg (single-request tamper) does not already own.
 _GENERIC_CLASSES = ("business_logic", "business logic", "logic_flaw", "logic flaw")
 FINDING_CLASSES = {t for toks in _CLASS_TOKENS.values() for t in toks} | set(_GENERIC_CLASSES)
+# The same classes under class_key, the form a label is matched in ("Payment
+# Tampering", "payment-tampering" and "payment_tampering" are one class).
+_KIND_KEYS = {kind: frozenset(class_key(t) for t in toks) for kind, toks in _CLASS_TOKENS.items()}
+_GENERIC_KEYS = frozenset(class_key(t) for t in _GENERIC_CLASSES)
+_CLASS_KEYS = frozenset().union(*_KIND_KEYS.values()) | _GENERIC_KEYS
 
 _CART_PATH = re.compile(r"(?:^|/)(?:carts?|baskets?|bags?|basket[-_]?items?|cart[-_]?items?|"
                         r"line[-_]?items?|items?)(?:/|$)", re.I)
@@ -143,9 +149,9 @@ def _top(doc):
 
 
 def _claimed_kind(vulnerability_class: str) -> str | None:
-    cls = (vulnerability_class or "").strip().lower()
-    for kind, tokens in _CLASS_TOKENS.items():
-        if cls in tokens:
+    cls = class_key(vulnerability_class)
+    for kind, keys in _KIND_KEYS.items():
+        if cls in keys:
             return kind
     return None
 

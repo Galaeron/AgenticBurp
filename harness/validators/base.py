@@ -370,6 +370,11 @@ class Validator(ABC):
         fcs = self.finding_classes
         if raw in fcs or (category is not None and category in fcs):
             return True
+        # Declared classes are keyed the same way, so a validator declaring a
+        # spaced or hyphenated phrase ("client-side cross-site scripting") matches
+        # the underscore, spaced and hyphenated label forms alike.
+        if class_key(raw) in {class_key(fc) for fc in fcs}:
+            return True
         # Synonym/canonical spelling mismatch: a validator may declare a SYNONYM
         # in finding_classes (e.g. verbose_error lists "information_disclosure")
         # while the agent writes the CANONICAL class ("info_disclosure"), or
