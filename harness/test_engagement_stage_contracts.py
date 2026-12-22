@@ -107,8 +107,6 @@ RATCHET: dict[str, int] = {
     "leg_self_test.py:_default_cases": 93,
     # The read-back verdict of the race burst: not among the functions split so far.
     "validators/race_condition_validator.py:RaceConditionValidator._readback_verdict": 105,
-    # The create engine of the write-integrity leg: not among the functions split so far.
-    "validators/write_integrity_validator.py:WriteIntegrityValidator._run_creates": 114,
 }
 
 

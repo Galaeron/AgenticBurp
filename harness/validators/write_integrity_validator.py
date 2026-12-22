@@ -52,6 +52,7 @@ username) and other principals' objects come from the run's ownership facts
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import logging
 import re
@@ -76,9 +77,20 @@ from .write_integrity_support import (
 )
 from .write_integrity_plans import _PlanningMixin
 from .write_integrity_judges import _JudgingMixin
-from .write_integrity_updates import _AuthorshipUpdate, _TamperUpdate, _UnauthorizedUpdate
+from .write_integrity_updates import _AuthorshipUpdate, _shielded, _TamperUpdate, _UnauthorizedUpdate
 
 log = logging.getLogger(__name__)
+
+
+@dataclasses.dataclass
+class _CreateRun:
+    """Per-call state of one create case: what was created, in order, and how the
+    attempt ended."""
+    case: _Case
+    plan: _Plan
+    made: list[_Made] = dataclasses.field(default_factory=list)
+    failure: str = ""
+    cancelled: bool = False
 
 
 def _kind_of(finding: Finding, exchange: HttpExchange) -> str | None:
@@ -512,89 +524,112 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
 
 
     async def _run_creates(self, case: _Case, plan: _Plan) -> ValidationResult:
-        made: list[_Made] = []
-        failure, cancelled = "", False
-
-        async def attempt():
-            made.append(plan.control)
-            await self._create(case, plan.control)
-            if not _ok2xx(plan.control.sent):
-                return
-            if not case.unrestorable:
-                # Prove the restore path on the control before any attack is sent.
-                await self._undo(case, plan.control)
-                if plan.control.restored is not True:
-                    return
-            for leg in plan.attacks:
-                made.append(leg)
-                await self._login_before(case, plan, leg)
-                await self._create(case, leg)
-                await self._login_after(case, plan, leg)
-            if plan.variants and not any(self._landed(plan, m) for m in plan.attacks):
-                await self._send_variants(case, plan, made)
-
-        async def cleanup():
-            for m in made:
-                await self._undo(case, m, first=self._deleter(case, plan, m))
-
+        """One create case: a driver over the attempt, cleanup, evidence, restore
+        check and verdict steps, sharing one per-call _CreateRun."""
+        run = _CreateRun(case, plan)
         try:
-            await attempt()
+            await self._create_attempt(run)
         except asyncio.CancelledError:
-            cancelled = True
+            run.cancelled = True
         except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
-            failure = f"probe raised {type(exc).__name__}: {exc}"
+            run.failure = f"probe raised {type(exc).__name__}: {exc}"
         finally:
-            task = asyncio.ensure_future(cleanup())
-            try:
-                try:
-                    await asyncio.shield(task)
-                except asyncio.CancelledError:
-                    cancelled = True
-                    await task
-            except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
-                failure += f"; restore raised {type(exc).__name__}: {exc}"
-                for m in made:
-                    if m.restored is None and _ok2xx(m.sent):
-                        m.restored = False
-        for m in made:
+            await self._create_cleanup(run)
+        for m in run.made:
             self._record(case, m)
-        restore_ok = all(m.restored is not False for m in made)
-        sent_restores = [m for m in made if m.restored is not None]
-        left = [m for m in made if m.left]
-        evidence = (f"kind={case.kind}; target=POST {case.exchange.url}; writer={_pid(case.actor)}; "
-                    + (f"other={_pid(plan.other)}; " if plan.other else "")
-                    + f"change={plan.detail}; legs="
-                    + ",".join(f"{m.label}:{m.status}" for m in made)
-                    + (f"; variants_unsent={' | '.join(plan.unsent)}" if plan.unsent else "")
-                    + (f"; login={plan.login_source}" if plan.login_url else "")
-                    + "".join(f"; login_{m.label}=" + ",".join(f"{k}:{getattr(v, 'status', None)}"
-                                                              for k, v in m.logins.items())
-                              + f"->{m.login_result or 'unread'}" for m in made if m.logins)
-                    + f"; restore={'sent' if sent_restores else 'left_in_place' if left else 'not_needed'}; restored="
-                    + ",".join(f"{m.label}:{'ok' if m.restored else 'FAILED'}" for m in sent_restores)
-                    + (f"; left_in_place={' | '.join(m.item or m.account or m.label for m in left)}"
-                       if left else "")
-                    + f"; restore_succeeded={str(restore_ok).lower()}")
+        evidence = self._create_evidence(run)
+        left = [m for m in run.made if m.left]
         if left:
             log.warning("write_integrity: %d self-service create(s) left in place by the owner's opt-in "
                         "(validators.write_integrity.allow_unrestorable_self_service_creates): %s",
                         len(left), ", ".join(m.item or m.account or m.url for m in left))
-        fc = case.finding.vulnerability_class
-        if not restore_ok:
-            left = [m.item or f"an object created at {m.url} (not located)" for m in made if m.restored is False]
-            message = ("RESTORE FAILED: write_integrity could not delete and verify the removal of "
-                       + "; ".join(left) + " -- remove it manually. " + evidence
-                       + (" " + failure if failure else ""))
-            log.error(message)
-            if cancelled:
-                raise asyncio.CancelledError(message)
-            return self._result("error", fc, message, evidence=evidence)
-        if cancelled:
+        failed = self._create_restore_failed(run, evidence)
+        if failed is not None:
+            return failed
+        if run.cancelled:
             raise asyncio.CancelledError
-        control = plan.control
+        return self._create_verdict(run, evidence, left)
+
+    async def _create_attempt(self, run: _CreateRun) -> None:
+        """The control create (and, unless creates may stay, its proven delete),
+        then each attack create, then the pollution variants when none landed."""
+        case, plan, made = run.case, run.plan, run.made
+        made.append(plan.control)
+        await self._create(case, plan.control)
+        if not _ok2xx(plan.control.sent):
+            return
+        if not case.unrestorable:
+            # Prove the restore path on the control before any attack is sent.
+            await self._undo(case, plan.control)
+            if plan.control.restored is not True:
+                return
+        for leg in plan.attacks:
+            made.append(leg)
+            await self._login_before(case, plan, leg)
+            await self._create(case, leg)
+            await self._login_after(case, plan, leg)
+        if plan.variants and not any(self._landed(plan, m) for m in plan.attacks):
+            await self._send_variants(case, plan, made)
+
+    async def _create_cleanup(self, run: _CreateRun) -> None:
+        """Delete every created object, shielded from cancellation; a restore that
+        raised marks each 2xx create with no verified removal as not restored."""
+        async def cleanup():
+            for m in run.made:
+                await self._undo(run.case, m, first=self._deleter(run.case, run.plan, m))
+
+        cancelled, failure = await _shielded(cleanup)
+        run.cancelled = run.cancelled or cancelled
         if failure:
+            run.failure += failure
+            for m in run.made:
+                if m.restored is None and _ok2xx(m.sent):
+                    m.restored = False
+
+    def _create_evidence(self, run: _CreateRun) -> str:
+        """The evidence line of a create case: target, legs, logins and restores."""
+        case, plan, made = run.case, run.plan, run.made
+        restore_ok = all(m.restored is not False for m in made)
+        sent_restores = [m for m in made if m.restored is not None]
+        left = [m for m in made if m.left]
+        return (f"kind={case.kind}; target=POST {case.exchange.url}; writer={_pid(case.actor)}; "
+                + (f"other={_pid(plan.other)}; " if plan.other else "")
+                + f"change={plan.detail}; legs="
+                + ",".join(f"{m.label}:{m.status}" for m in made)
+                + (f"; variants_unsent={' | '.join(plan.unsent)}" if plan.unsent else "")
+                + (f"; login={plan.login_source}" if plan.login_url else "")
+                + "".join(f"; login_{m.label}=" + ",".join(f"{k}:{getattr(v, 'status', None)}"
+                                                          for k, v in m.logins.items())
+                          + f"->{m.login_result or 'unread'}" for m in made if m.logins)
+                + f"; restore={'sent' if sent_restores else 'left_in_place' if left else 'not_needed'}; restored="
+                + ",".join(f"{m.label}:{'ok' if m.restored else 'FAILED'}" for m in sent_restores)
+                + (f"; left_in_place={' | '.join(m.item or m.account or m.label for m in left)}"
+                   if left else "")
+                + f"; restore_succeeded={str(restore_ok).lower()}")
+
+    def _create_restore_failed(self, run: _CreateRun, evidence: str) -> ValidationResult | None:
+        """The loud error result when a created object's removal was not verified
+        (re-raising a cancellation with the same message), else None."""
+        if all(m.restored is not False for m in run.made):
+            return None
+        left = [m.item or f"an object created at {m.url} (not located)" for m in run.made if m.restored is False]
+        message = ("RESTORE FAILED: write_integrity could not delete and verify the removal of "
+                   + "; ".join(left) + " -- remove it manually. " + evidence
+                   + (" " + run.failure if run.failure else ""))
+        log.error(message)
+        if run.cancelled:
+            raise asyncio.CancelledError(message)
+        return self._result("error", run.case.finding.vulnerability_class, message, evidence=evidence)
+
+    def _create_verdict(self, run: _CreateRun, evidence: str, left: list) -> ValidationResult:
+        """The result once every create was restored: an incomplete probe or a failed
+        control is reported as such, otherwise the case's judge decides."""
+        case, plan = run.case, run.plan
+        fc = case.finding.vulnerability_class
+        control = plan.control
+        if run.failure:
             return self._result("error", fc, "write_integrity probe incomplete; every created object "
-                                             "was deleted. " + failure, evidence=evidence)
+                                             "was deleted. " + run.failure, evidence=evidence)
         if not _ok2xx(control.sent):
             return self._result("inconclusive", fc,
                                 f"Positive control failed: the legitimate create returned HTTP "
@@ -610,6 +645,12 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
             return self._result("inconclusive", fc,
                                 "Positive control created an object that could not be read back; no "
                                 "attack was sent." + undone, evidence=evidence)
+        return self._create_judged(run, evidence, undone)
+
+    def _create_judged(self, run: _CreateRun, evidence: str, undone: str) -> ValidationResult:
+        """The judge's verdict on a create case, with the baseline, attack and
+        read-back exchanges attached."""
+        case, plan, control = run.case, run.plan, run.plan.control
         judge = {CROSS_IDENTITY_WRITE: self._judge_cross_identity, FORGED_AUTHORSHIP: self._judge_reference,
                  BUSINESS_RULE_TAMPER: self._judge_reference,
                  MASS_ASSIGNMENT_CREATE: self._judge_mass_assignment,
@@ -620,7 +661,7 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
         landed = next((m for m in tried if case.kind == CROSS_IDENTITY_WRITE and self._landed(plan, m)), None)
         attack = landed.sent if landed is not None else next(
             (m.sent for m in tried if _ok2xx(m.sent)), plan.attacks[0].sent)
-        return self._result(status, fc, summary + undone, evidence=evidence,
+        return self._result(status, case.finding.vulnerability_class, summary + undone, evidence=evidence,
                             confidence=0.9 if status == "confirmed" else 0.4 if status == "supported" else 0.0,
                             control_outcome=control_outcome
                             ).with_artifacts(baseline=control.sent, attack=attack,
