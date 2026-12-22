@@ -83,9 +83,7 @@ SIZE_MODULES = sorted(
 # above 80 sat only the pre-split stage bodies and a few drivers.
 MAX_LINES = 80
 # "module.py:qualname" -> current length. May only shrink; delete an entry once it fits.
-RATCHET = {
-    "engagement_builder.py:feature_crawl_captures": 84,
-}
+RATCHET: dict[str, int] = {}
 
 
 def _functions(tree, prefix=""):

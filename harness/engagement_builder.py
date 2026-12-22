@@ -23,6 +23,7 @@ the fusion. Deterministic given the same live responses.
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import re
 from urllib.parse import urlsplit
@@ -517,6 +518,32 @@ async def recrawl_state(base_url: str, roles: list[RoleSession], observations, *
     return state, captured
 
 
+def _short_hash(*parts: str) -> str:
+    return hashlib.sha1("\x00".join(parts).encode("utf-8", "ignore")).hexdigest()[:12]
+
+
+def _feature_capture_key(ex) -> tuple:
+    """A feature-crawl capture's dedupe key: method, path, query, and hashes of the
+    request body, the credential-bearing headers and the response body's start."""
+    sp = urlsplit(ex.url)
+    hdrs = ex.request_headers or {}
+    cred = " ".join(v for k, v in hdrs.items() if k.lower() in ("cookie", "authorization"))
+    return (ex.method, sp.path, sp.query, _short_hash(ex.request_body or ""), _short_hash(cred),
+            _short_hash((ex.response_body or "")[:4000]))
+
+
+def _feature_fetch_fn(role, fetch_fn, run_context):
+    """The fetch a role's feature crawl uses: the injected one, else the run's, bound
+    to the role's session."""
+    from harness import feature_workflow
+    if fetch_fn is not None:
+        return fetch_fn
+    if run_context is not None:
+        session_ref, _ = run_context.sessions.bind_headers(role.norm_headers())
+        return feature_workflow.run_context_fetch_fn(run_context, session_ref)
+    raise AssertionError("no fetch path")  # unreachable: refused before the loop
+
+
 async def feature_crawl_captures(
     base_url: str,
     roles: list[RoleSession],
@@ -551,12 +578,7 @@ async def feature_crawl_captures(
 
     Returns a list of `HttpExchange` (model objects, ready for
     review_captured_exchanges)."""
-    import hashlib
     from harness import feature_workflow
-    from urllib.parse import urlsplit
-
-    def _h(*parts: str) -> str:
-        return hashlib.sha1("\x00".join(parts).encode("utf-8", "ignore")).hexdigest()[:12]
 
     if fetch_fn is None and run_context is None:
         # There is no raw-client fallback. A caller with no run of its own builds
@@ -568,15 +590,8 @@ async def feature_crawl_captures(
     out: list = []
     for r in sweep_roles:
         try:
-            if fetch_fn is not None:
-                fx = fetch_fn
-            elif run_context is not None:
-                session_ref, _ = run_context.sessions.bind_headers(r.norm_headers())
-                fx = feature_workflow.run_context_fetch_fn(run_context, session_ref)
-            else:  # unreachable: refused before the loop
-                raise AssertionError("no fetch path")
             res = await feature_workflow.crawl_features(
-                base_url, r.role, r.norm_headers(), fetch_fn=fx,
+                base_url, r.role, r.norm_headers(), fetch_fn=_feature_fetch_fn(r, fetch_fn, run_context),
                 allowed_hosts=allowed_hosts, submit_forms=submit_forms,
                 seed_paths=seed_paths,
                 max_steps=max_steps, max_depth=max_depth, max_captured=max_captured)
@@ -588,11 +603,7 @@ async def feature_crawl_captures(
         if errors is not None:
             errors.extend({"phase": "feature_crawl", "error": e} for e in res.errors)
         for ex in res.captured:
-            sp = urlsplit(ex.url)
-            hdrs = ex.request_headers or {}
-            cred = " ".join(v for k, v in hdrs.items() if k.lower() in ("cookie", "authorization"))
-            key = (ex.method, sp.path, sp.query,
-                   _h(ex.request_body or ""), _h(cred), _h((ex.response_body or "")[:4000]))
+            key = _feature_capture_key(ex)
             if key in seen or len(out) >= max_captured:
                 continue
             seen.add(key)
