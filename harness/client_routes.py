@@ -755,7 +755,7 @@ class ClientRouteMap:
         then drop the pending calls (they carry values). A link needs evidence: the
         call carries the value one of the view's route parameters had, or names a
         parameter the bundles read from the router."""
-        from harness.engagement import normalize_path
+        from harness.path_keys import normalize_path
         pending, self._pending = self._pending, []
         for view_url, method, api_url, body in pending:
             parts = urlsplit(view_url)
@@ -802,7 +802,7 @@ class ClientRouteMap:
     def routes_for_api(self, method: str, url: str) -> list[tuple[ClientRoute, str, str]]:
         """`(route, route parameter, API parameter)` for each route a crawled view
         showed issuing this API call."""
-        from harness.engagement import normalize_path
+        from harness.path_keys import normalize_path
         links = self.api_links.get(f"{(method or 'GET').upper()} {normalize_path(url)}") or []
         if not links:
             return []
@@ -824,7 +824,7 @@ class ClientRouteMap:
     def views_for_api(self, method: str, url: str) -> list[str]:
         """The page URLs, on `url`'s origin with no parameter set, of the views a
         crawl saw read this API path (object ids collapsed), in the order seen."""
-        from harness.engagement import normalize_path
+        from harness.path_keys import normalize_path
         out: list[str] = []
         for kind, document, route in self.api_views.get(
                 f"{(method or 'GET').upper()} {normalize_path(url)}") or []:
