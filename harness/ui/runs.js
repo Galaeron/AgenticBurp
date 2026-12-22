@@ -2,8 +2,8 @@
 "use strict";
 (() => {
   const UI = window.HarnessUI;
-  const { S, RENDER, h, $, kids, fmtTime, fmtClock, fmtDur, json, pre, badge, statusBadge, kv, ask, isRunning, api,
-    fetchRaw, act, unsafeBadge, unsafeBanner, ackTable } = UI;
+  const { S, RENDER, h, $, kids, fmtTime, fmtDur, json, pre, badge, statusBadge, kv, ask, isRunning, api,
+    fetchRaw, act, unsafeBadge, unsafeBanner, ackTable, tierKey, tierBadge, proofBasis } = UI;
 
   // --- runs ----------------------------------------------------------------
   RENDER.runs = () => {
@@ -122,7 +122,7 @@
     const id = S.runId;
     const run = await api("GET", "/ui/api/runs/" + encodeURIComponent(id));
     S.run = run;
-    await pollRunEvents(id);
+    await UI.pollRunEvents(id);
     const box = $("run-detail");
     if (!box || S.runId !== id) return;
     // Never rebuild under the operator's cursor (a filter being typed, a select open).
@@ -150,7 +150,7 @@
     if (S.runTab === "summary") body.replaceChildren(runSummary(run));
     else if (S.runTab === "findings") await renderFindings(body, run, full);
     else if (S.runTab === "coverage") body.replaceChildren(runCoverage(run));
-    else if (S.runTab === "events") body.replaceChildren(runEventsView(id));
+    else if (S.runTab === "events") body.replaceChildren(UI.runEventsView(id));
     else if (S.runTab === "agents") body.replaceChildren(UI.agentPanel(UI.activityOf(S.runEvents[id]), null));
     else if (S.runTab === "reports") await renderReports(body, run);
     else if (run.source === "record") body.replaceChildren(h("p", { class: "note", text: "A past run has no job record in this server: its manifest, handoff and change log are on the Reports tab." }));
@@ -191,11 +191,32 @@
         h("h3", { text: "Events by family" }), kv(Object.entries(p.events || {}))));
   }
 
-  // Each lifecycle state (tier) the findings API names: its badge label and colour.
-  // A state with no entry is shown as the API names it, muted.
-  const TIER = { CONFIRMED: { label: "CONFIRMED", kind: "ok" }, SUSPECTED: { label: "SUSPECTED", kind: "warn" },
-    LEAD: { label: "LEAD", kind: "muted" } };
-  const tierBadge = (state, suffix) => badge(((TIER[state] || {}).label || state) + (suffix || ""), (TIER[state] || {}).kind || "muted");
+  // The run's explored leads, grouped by proof tier in report order (an unknown tier last, verbatim).
+  const LEAD_GROUPS = { CONFIRMED: "Confirmed by a coded validator", "UNSAFE-REPRODUCED":
+    "Unsafe-reproduced (below confirmed: replayed in unsafe mode; not a confirmation)", LEAD: "Still leads" };
+  function exploredLeads(leads) {
+    if (!leads || !leads.length) return null;
+    const groups = {};
+    for (const l of leads) (groups[tierKey(l.state || "lead")] ||= []).push(l);
+    const order = Object.keys(LEAD_GROUPS).filter((k) => groups[k]).concat(Object.keys(groups).filter((k) => !LEAD_GROUPS[k]));
+    return h("div", {}, h("h3", { text: "Explored leads (" + leads.length + ")" }),
+      h("p", { class: "note", text: "Only a harness proof changes a lead's tier. Unsafe-reproduced is never counted as confirmed." }),
+      order.map((k) => h("div", {}, h("h4", {}, tierBadge(groups[k][0].state || "lead"), " ", LEAD_GROUPS[k] || "", " (" + groups[k].length + ")"),
+        h("table", {}, h("thead", {}, h("tr", {}, ["Class", "Target", "Parameter", "Proof basis"].map((t) => h("th", { text: t })))),
+          h("tbody", {}, groups[k].map((l) => h("tr", {}, h("td", { text: l.vulnerability_class || "?" }),
+            h("td", { class: "mono", text: (l.method || "GET") + " " + (l.url || "") }),
+            h("td", { text: (l.parameter && l.parameter.name) || "" }),
+            h("td", {}, proofBasis({ ...(l.proof || {}), counterevidence: [...new Set((l.counterevidence || []).concat((l.proof || {}).counterevidence || []))] })))))))));
+  }
+  function testedClean(entries) {
+    if (!entries || !entries.length) return null;
+    return h("div", {}, h("h3", { text: "Tested clean (" + entries.length + ")" }),
+      h("p", { class: "note", text: "Precise negatives, as the host's report lists them: a controlled-negative proof, or a coverage cell (host-wide)." }),
+      h("table", {}, h("thead", {}, h("tr", {}, ["Class", "Target", "Tested with", "Basis", "Detail"].map((t) => h("th", { text: t })))),
+        h("tbody", {}, entries.map((e) => h("tr", {}, h("td", { text: e.vulnerability_class || "unclassified" }),
+          h("td", { class: "mono", text: e.target }), h("td", { text: e.tested_with }),
+          h("td", { text: e.basis + (e.proven_by ? "; proven " + e.proven_by : "") }), h("td", { text: e.detail || "" }))))));
+  }
   const stateOf = (f) => f.lifecycle_state || "unstated";
   async function renderFindings(body, run, full) {
     if (full || !S.findings || S.findings.job_id !== run.job_id || isRunning(run.status)) {
@@ -217,7 +238,8 @@
         && (!q || JSON.stringify(f).toLowerCase().includes(q)));
       table.replaceChildren(h("table", {},
         h("thead", {}, h("tr", {}, ["State", "Severity", "Class", "Summary", "URL", "Proof", "Source"].map((t) => h("th", { text: t })))),
-        h("tbody", {}, shown.map((f) => h("tr", { class: "click", onclick: () => detail.replaceChildren(h("h3", { text: "Finding" }), pre(f)) },
+        h("tbody", {}, shown.map((f) => h("tr", { class: "click", onclick: () => detail.replaceChildren(h("h3", { text: "Finding" }),
+          h("h4", { text: "Proof basis" }), proofBasis(f.proof), h("h4", { text: "Record" }), pre(f)) },
           h("td", {}, tierBadge(stateOf(f)),
             f.lead_reason ? h("div", { class: "note", text: f.lead_reason }) : null),
           h("td", {}, badge(f.severity || "?", { critical: "bad", high: "bad", medium: "warn", low: "", info: "muted" }[f.severity] ?? "muted")),
@@ -237,9 +259,10 @@
         ? Object.entries(byState).map(([k, n]) => tierBadge(k, " " + n))
         : h("span", { class: "note", text: "No stored finding records yet." })),
       h("p", { class: "note", text: rows.length + " stored finding record(s) for attempts " + (S.findings.attempt_run_ids || []).join(", ")
-        + ". State and proof status are the findings API's own (CONFIRMED / SUSPECTED / LEAD), never re-derived here."
+        + ". State, proof status and proof basis are the findings API's own, never re-derived here; open a record for its proof basis."
         + (leads ? " LEAD reasons: " + leads + "." : "") + (proofs ? " Proof status: " + proofs + "." : "") }),
-      h("div", { class: "filters" }, filter, state), table, detail);
+      h("div", { class: "filters" }, filter, state), table, detail,
+      ...kids(exploredLeads(S.findings.explored_leads), testedClean(S.findings.tested_clean)));
   }
 
   // --- reports -------------------------------------------------------------
@@ -311,38 +334,5 @@
     return out;
   }
 
-  async function pollRunEvents(id) {
-    const log = S.runEvents[id] || (S.runEvents[id] = { seq: 0, events: [] });
-    const data = await api("GET", "/ui/api/runs/" + encodeURIComponent(id) + "/events?since=" + log.seq);
-    if (data.events && data.events.length) {
-      log.events.push(...data.events);
-      if (log.events.length > 3000) log.events.splice(0, log.events.length - 3000);
-      log.seq = data.events[data.events.length - 1].seq;
-    }
-    return log;
-  }
-
-  function runEventsView(id) {
-    const log = S.runEvents[id] || { events: [] };
-    const families = [...new Set(log.events.map((e) => String(e.kind).split(".")[0]))].sort();
-    const fam = h("select", {}, h("option", { value: "", text: "All kinds" }), families.map((f) => h("option", { value: f, text: f })));
-    const q = h("input", { type: "text", value: S.evQ, placeholder: "Filter text" });
-    fam.value = families.includes(S.evFam) ? S.evFam : "";
-    const table = h("div");
-    const detail = h("div");
-    const draw = () => {
-      S.evFam = fam.value; S.evQ = q.value;
-      const rows = log.events.filter((e) => (!fam.value || String(e.kind).startsWith(fam.value + "."))
-        && (!q.value || JSON.stringify(e).toLowerCase().includes(q.value.toLowerCase()))).slice(-500).reverse();
-      table.replaceChildren(h("table", {},
-        h("thead", {}, h("tr", {}, ["Time", "Kind", "Source", "Message"].map((t) => h("th", { text: t })))),
-        h("tbody", {}, rows.map((e) => h("tr", { class: "click", onclick: () => detail.replaceChildren(pre(e)) },
-          h("td", { text: fmtClock(e.time) }), h("td", { class: "mono", text: e.kind }), h("td", { text: e.source }),
-          h("td", { text: (e.payload && (e.payload.message || e.payload.summary)) || "" }))))));
-    };
-    fam.addEventListener("change", draw); q.addEventListener("input", draw); draw();
-    return h("div", {}, h("p", { class: "note", text: log.events.length + " event(s) recorded by this server process for the run (audit, activity, telemetry and every other harness event; redacted)." }),
-      h("div", { class: "row" }, fam, q), table, detail);
-  }
-  Object.assign(UI, { refreshRuns, pollRunEvents });
+  Object.assign(UI, { refreshRuns });
 })();

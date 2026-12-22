@@ -124,7 +124,26 @@ class WebUiRouteTests(unittest.TestCase):
         for name in server_routes_ui.UI_SCRIPTS:
             with self.subTest(script=name):
                 lines = (server_routes_ui.UI_DIR / name).read_text(encoding="utf-8").count("\n")
-                self.assertLess(lines, 800)
+                self.assertLess(lines, 350)
+
+    def test_tier_badges_keep_unsafe_reproduced_below_confirmed_and_unknown_verbatim(self):
+        app = (server_routes_ui.UI_DIR / "app.js").read_text(encoding="utf-8")
+        tiers = re.search(r"const TIER = \{(.*?)\};", app, re.S).group(1)
+        keys = re.findall(r'"?([A-Z-]+)"?: \{ label: "([^"]+)", kind: "(\w+)" \}', tiers)
+        # Report order: confirmed, then unsafe-reproduced in the unsafe red with its own label.
+        self.assertEqual([k for k, _, _ in keys], ["CONFIRMED", "UNSAFE-REPRODUCED", "SUSPECTED", "LEAD"])
+        self.assertEqual(keys[1][1:], ("UNSAFE-REPRODUCED (below confirmed)", "unsafe"))
+        self.assertNotEqual(keys[1][2], keys[0][2])   # never drawn as confirmed
+        # snake_case and lowercase states map to the same entry; an unknown tier is its own text, muted.
+        self.assertIn('toUpperCase().replace(/_/g, "-")', app)
+        self.assertIn('badge((t ? t.label : String(state)) + (suffix || ""), t ? t.kind : "muted")', app)
+        # Measured impact shows only with a denominator.
+        self.assertIn("trials <= 0", app)
+        runs = (server_routes_ui.UI_DIR / "runs.js").read_text(encoding="utf-8")
+        self.assertNotIn("const TIER", runs)   # one tier map for the whole page
+        for used in ("proofBasis(f.proof)", "exploredLeads(S.findings.explored_leads)",
+                     "testedClean(S.findings.tested_clean)"):
+            self.assertIn(used, runs)
 
     def test_public_reads_are_exactly_the_static_files(self):
         self.assertEqual(set(server_routes_ui.UI_FILES), {p for p in server_app._PUBLIC_READS if p.startswith("/ui")})
@@ -344,6 +363,80 @@ class WebUiRouteTests(unittest.TestCase):
         self.assertEqual(self.client.get("/ui/api/runs/norun99", headers=self.auth).status_code, 404)
         self.assertEqual(self.client.post(f"{START}/{job['job_id']}/cancel", headers=self.auth).status_code, 200)
         self.poll(job["job_id"], "cancelled")
+
+    def _lead_line(self, run_id, lead_id, state, **lead):
+        out = Path(self.server.config["runs"]["output_dir"])
+        line = {"run_id": run_id, "host": HOST, "at": "2026-12-22T00:00:00+00:00",
+                "lead": {"lead_id": lead_id, "state": state, "vulnerability_class": "sqli", "method": "GET",
+                         "url": f"https://{HOST}/{lead_id}", "parameter": {"location": "query", "name": "q"},
+                         "impact": {"hits": 0, "trials": 0, "unit": ""}, "counterevidence": [], "proof": {}, **lead}}
+        with (out / "lead_outcomes.jsonl").open("a", encoding="utf-8") as index:
+            index.write(json.dumps(line) + "\n")
+
+    def test_findings_carry_proof_basis_explored_leads_and_tested_clean(self):
+        self._past_run("pastrun05")
+        rows = [{"summary": "UI_PROVEN", "lifecycle_state": "CONFIRMED", "case_id": "case-a", "proof_id": "p2",
+                 "vulnerability_class": "header_injection", "method": "GET", "url": f"https://{HOST}/h"},
+                {"summary": "UI_OLD", "lifecycle_state": "SUSPECTED", "case_id": "case-b", "proof_id": "p3"},
+                {"summary": "UI_UNBOUND", "lifecycle_state": "LEAD"}]
+        proofs = {"case-a": [{"proof_id": "p1", "verdict": "inconclusive", "validator": "header_injection"},
+                             {"proof_id": "p2", "verdict": "confirmed", "validator": "header_injection",
+                              "executed": True, "proven_by": "lab", "impact_hits": 1, "impact_trials": 3,
+                              "impact_unit": "query parameters injected a response header",
+                              "measured_impact": "1 of 3 query parameters injected a response header",
+                              "counterevidence": ["one parameter was reflected encoded"],
+                              "confidence_rationale": "control held; 1 of 3 probes"}],
+                  # A record written before the assessment fields: proven_by from what it did record.
+                  "case-b": [{"proof_id": "p3", "verdict": "controlled_negative", "validator": "csrf",
+                              "executed": True, "observed_result": "token enforced"}]}
+        rows[1].update(vulnerability_class="csrf", method="POST", url=f"https://{HOST}/form")
+        self._lead_line("pastrun05", "l-lead", "lead", counterevidence=["baseline missing"])
+        self._lead_line("pastrun05", "l-unsafe", "unsafe-reproduced",
+                        proof={"verdict": "inconclusive", "validator": "replay", "proven_by": "live"})
+        self._lead_line("pastrun05", "l-conf", "confirmed", proof={"verdict": "confirmed", "validator": "sqlmap"})
+        self._lead_line("otherrun", "l-other", "confirmed")   # control: another run's lead
+        self._lead_line("pastrun05", "l-lead", "lead", counterevidence=["baseline missing", "quote not found"])
+        coverage = [{"category": "xss", "status": "tested_clean", "evidence": {"validation_run_id": "v9"}},
+                    {"category": "ssrf", "status": "untested"}]
+        with patch.object(self.server, "_attempt_findings", return_value=copy.deepcopy(rows)), \
+                patch.object(store, "proofs_for_case", side_effect=lambda case: proofs.get(case, [])), \
+                patch.object(store, "coverage_report", return_value=coverage):
+            found = self.client.get("/ui/api/runs/pastrun05/findings", headers=self.auth).json()
+        by_summary = {f["summary"]: f for f in found["findings"]}
+        self.assertEqual(by_summary["UI_PROVEN"]["proof"], {
+            "proof_id": "p2", "verdict": "confirmed", "validator": "header_injection", "proven_by": "lab",
+            "impact_hits": 1, "impact_trials": 3, "impact_unit": "query parameters injected a response header",
+            "measured_impact": "1 of 3 query parameters injected a response header",
+            "counterevidence": ["one parameter was reflected encoded"],
+            "confidence_rationale": "control held; 1 of 3 probes"})
+        self.assertEqual(by_summary["UI_OLD"]["proof"],
+                         {"proof_id": "p3", "verdict": "controlled_negative", "validator": "csrf", "proven_by": "live"})
+        self.assertIsNone(by_summary["UI_UNBOUND"]["proof"])
+        self.assertEqual(found["counts"]["by_state"], {"CONFIRMED": 1, "SUSPECTED": 1, "LEAD": 1})
+        # Leads: this run's only, newest record per lead, in tier order; unsafe-reproduced is its own count.
+        leads = found["explored_leads"]
+        self.assertEqual([(l["lead_id"], l["state"]) for l in leads],
+                         [("l-conf", "confirmed"), ("l-unsafe", "unsafe-reproduced"), ("l-lead", "lead")])
+        self.assertEqual(leads[2]["counterevidence"], ["baseline missing", "quote not found"])
+        self.assertEqual(found["counts"]["by_lead_tier"], {"confirmed": 1, "unsafe-reproduced": 1, "lead": 1})
+        # Tested clean: the controlled negative and the tested_clean coverage cell, never the untested one.
+        self.assertEqual([(e["vulnerability_class"], e["target"], e["basis"]) for e in found["tested_clean"]],
+                         [("csrf", f"POST https://{HOST}/form", "controlled negative"),
+                          ("xss", "the host", "coverage cell")])
+
+    def test_findings_of_a_run_with_no_leads_or_proofs_have_empty_sections(self):
+        self._past_run("pastrun06")
+        self._persist_for_run("pastrun06", "UI_PLAIN")
+        self._lead_line("otherrun", "l-other", "unsafe-reproduced")   # another run's lead only
+        found = self.client.get("/ui/api/runs/pastrun06/findings", headers=self.auth).json()
+        self.assertEqual([f["summary"] for f in found["findings"]], ["UI_PLAIN"])
+        self.assertIsNone(found["findings"][0]["proof"])
+        self.assertEqual((found["explored_leads"], found["counts"]["by_lead_tier"]), ([], {}))
+        self.assertEqual(found["tested_clean"], [])
+        # No index file at all reads as no leads too.
+        (Path(self.server.config["runs"]["output_dir"]) / "lead_outcomes.jsonl").unlink()
+        found = self.client.get("/ui/api/runs/pastrun06/findings", headers=self.auth).json()
+        self.assertEqual(found["explored_leads"], [])
 
     def test_reports_link_to_the_existing_report_routes(self):
         job = self.start()

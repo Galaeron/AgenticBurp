@@ -12,7 +12,9 @@ read routes the page needs beside the existing API:
                                           only by their run manifest in runs.output_dir
     GET  /ui/api/runs/{job_id}            one run, its progress and (once terminal) result
     GET  /ui/api/runs/{job_id}/findings   the findings stored for the run's attempts, each with
-                                          the lifecycle state the store gives it
+                                          the lifecycle state the store gives it and its bound
+                                          proof's assessment; the run's explored leads (proof
+                                          tiers) and what was tested clean
     GET  /ui/api/runs/{job_id}/reports    the report outputs for the run: links to the existing
                                           /report, /report/sarif, leads and write-up routes, the
                                           run result, and the run's own artifact files
@@ -528,6 +530,55 @@ def _attempts(run: dict) -> list[str]:
     return [a for a in (run.get("attempt_run_ids") or [run["job_id"]]) if isinstance(a, str) and a]
 
 
+# A bound proof's assessment fields, copied as the store recorded them (never re-derived
+# here; proven_by of a record written before the field reads as evidence.proven_by_of_dict says).
+_ASSESSMENT_KEYS = ("counterevidence", "confidence_rationale", "impact_hits", "impact_trials",
+                    "impact_unit", "measured_impact")
+
+
+def _proofs_by_case(rows: list[dict]) -> dict[str, list[dict]]:
+    from harness import store
+    cases = sorted({str(r["case_id"]) for r in rows if r.get("case_id")})
+    return {case: store.proofs_for_case(case) for case in cases}
+
+
+def _proof_view(row: dict, proofs_by_case: dict[str, list[dict]]) -> dict | None:
+    """The proof a finding is bound to (same proof_id in its case): verdict, validator,
+    proven_by and the assessment fields it has; None when the finding has no stored proof."""
+    from harness.evidence import proven_by_of_dict
+    wanted = row.get("proof_id")
+    proof = next((p for p in reversed(proofs_by_case.get(str(row.get("case_id") or ""), []))
+                  if wanted and p.get("proof_id") == wanted), None)
+    if proof is None:
+        return None
+    view = {"proof_id": wanted, "verdict": proof.get("verdict") or "",
+            "validator": proof.get("validator") or "", "proven_by": proven_by_of_dict(proof)}
+    view.update({k: proof[k] for k in _ASSESSMENT_KEYS if proof.get(k) not in (None, "", [])})
+    return view
+
+
+def _run_leads(srv: Any, attempts: list[str]) -> list[dict]:
+    """The leads the harness proof recorded for this run's attempts (lead_tiers' index
+    beside the run manifests), newest record per lead, ordered by tier."""
+    from harness import lead_tiers
+    from harness.confirmation_gate import tier_rank
+    try:
+        text = (_output_dir(srv) / lead_tiers.INDEX_NAME).read_text(encoding="utf-8")
+    except OSError:
+        return []
+    wanted = set(attempts)
+    latest: dict[str, dict] = {}
+    for raw in text.splitlines():
+        try:
+            entry = json.loads(raw)
+        except ValueError:
+            continue
+        lead = entry.get("lead") if isinstance(entry, dict) else None
+        if isinstance(lead, dict) and entry.get("run_id") in wanted:
+            latest[str(lead.get("lead_id") or len(latest))] = lead
+    return sorted(latest.values(), key=lambda d: (tier_rank(str(d.get("state") or "lead")), str(d.get("url") or "")))
+
+
 def _reports(srv: Any, run: dict, is_job: bool) -> list[dict]:
     """The report outputs for a run, each with the existing route that serves it."""
     job_id, host, base_url = run["job_id"], str(run.get("host") or ""), run.get("base_url") or ""
@@ -666,17 +717,27 @@ def build_router(srv: Any, router: APIRouter | None = None) -> APIRouter:
     @router.get("/ui/api/runs/{job_id}/findings")
     async def ui_run_findings(job_id: str, authorization: str | None = Header(default=None)):
         """The findings stored for this run's attempts so far (also while it runs), each
-        with the lifecycle_state and proof_status the store gives it, and their counts."""
+        with the lifecycle_state and proof_status the store gives it and its bound proof's
+        assessment (`proof`), their counts, the run's explored leads (by proof tier) and the
+        precise negatives tested clean (report_negatives, as the host's report lists them)."""
         srv._require_read_auth(authorization)
-        from harness import security
+        from harness import report_negatives, security, store
         run, _ = _find_run(srv, job_id)
         attempts = _attempts(run)
         rows = await asyncio.to_thread(srv._attempt_findings, run["base_url"], attempts)
+        proofs = await asyncio.to_thread(_proofs_by_case, rows)
+        rows = [{**r, "proof": _proof_view(r, proofs)} for r in rows]
+        host = str(run.get("host") or "")
+        coverage = await asyncio.to_thread(store.coverage_report, host) if host else []
+        clean = report_negatives.tested_clean_entries(rows, proofs, coverage)
+        leads = await asyncio.to_thread(_run_leads, srv, attempts)
         counts = {"by_state": dict(Counter(str(r.get("lifecycle_state") or "unstated") for r in rows)),
                   "by_proof_status": dict(Counter(str(r.get("proof_status") or "unstated") for r in rows)),
-                  "lead_reasons": dict(Counter(str(r.get("lead_reason")) for r in rows if r.get("lead_reason")))}
+                  "lead_reasons": dict(Counter(str(r.get("lead_reason")) for r in rows if r.get("lead_reason"))),
+                  "by_lead_tier": dict(Counter(str(d.get("state") or "lead") for d in leads))}
         return {"job_id": job_id, "attempt_run_ids": attempts, "counts": counts,
-                "findings": security.sanitize_data(rows)}
+                "findings": security.sanitize_data(rows), "explored_leads": security.sanitize_data(leads),
+                "tested_clean": security.sanitize_data(clean)}
 
     @router.get("/ui/api/runs/{job_id}/reports")
     async def ui_run_reports(job_id: str, authorization: str | None = Header(default=None)):

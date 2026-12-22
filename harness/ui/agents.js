@@ -1,8 +1,8 @@
-// AgenticVibe harness web UI: the Agents tab. Every server value is set as text.
+// AgenticVibe harness web UI: the Agents tab and a run's event log. Every server value is set as text.
 "use strict";
 (() => {
   const UI = window.HarnessUI;
-  const { S, RENDER, h, $, fmtClock, badge, api } = UI;
+  const { S, RENDER, h, $, fmtClock, pre, badge, api } = UI;
 
   // --- agents --------------------------------------------------------------
   // One shape for /activity events and for activity.* events of a run's event log.
@@ -100,5 +100,39 @@
     const body = $("agents-body");
     if (body) body.replaceChildren(agentPanel(events, S.agents));
   }
-  Object.assign(UI, { agentPanel, activityOf, refreshAgents });
+  // --- a run's event log (the run detail's Events tab) -------------------------
+  async function pollRunEvents(id) {
+    const log = S.runEvents[id] || (S.runEvents[id] = { seq: 0, events: [] });
+    const data = await api("GET", "/ui/api/runs/" + encodeURIComponent(id) + "/events?since=" + log.seq);
+    if (data.events && data.events.length) {
+      log.events.push(...data.events);
+      if (log.events.length > 3000) log.events.splice(0, log.events.length - 3000);
+      log.seq = data.events[data.events.length - 1].seq;
+    }
+    return log;
+  }
+
+  function runEventsView(id) {
+    const log = S.runEvents[id] || { events: [] };
+    const families = [...new Set(log.events.map((e) => String(e.kind).split(".")[0]))].sort();
+    const fam = h("select", {}, h("option", { value: "", text: "All kinds" }), families.map((f) => h("option", { value: f, text: f })));
+    const q = h("input", { type: "text", value: S.evQ, placeholder: "Filter text" });
+    fam.value = families.includes(S.evFam) ? S.evFam : "";
+    const table = h("div");
+    const detail = h("div");
+    const draw = () => {
+      S.evFam = fam.value; S.evQ = q.value;
+      const rows = log.events.filter((e) => (!fam.value || String(e.kind).startsWith(fam.value + "."))
+        && (!q.value || JSON.stringify(e).toLowerCase().includes(q.value.toLowerCase()))).slice(-500).reverse();
+      table.replaceChildren(h("table", {},
+        h("thead", {}, h("tr", {}, ["Time", "Kind", "Source", "Message"].map((t) => h("th", { text: t })))),
+        h("tbody", {}, rows.map((e) => h("tr", { class: "click", onclick: () => detail.replaceChildren(pre(e)) },
+          h("td", { text: fmtClock(e.time) }), h("td", { class: "mono", text: e.kind }), h("td", { text: e.source }),
+          h("td", { text: (e.payload && (e.payload.message || e.payload.summary)) || "" }))))));
+    };
+    fam.addEventListener("change", draw); q.addEventListener("input", draw); draw();
+    return h("div", {}, h("p", { class: "note", text: log.events.length + " event(s) recorded by this server process for the run (audit, activity, telemetry and every other harness event; redacted)." }),
+      h("div", { class: "row" }, fam, q), table, detail);
+  }
+  Object.assign(UI, { agentPanel, activityOf, refreshAgents, pollRunEvents, runEventsView });
 })();

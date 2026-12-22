@@ -217,10 +217,45 @@
         + "set, only in config.local.yaml. The run start checks it again." }), detail);
     return { el, isOn: () => box.checked && confirmed };
   }
+  // --- proof tiers and proof basis (as the server gives them, never re-derived) ---
+  // Each tier a finding's lifecycle_state or a lead's state names, in report order: its
+  // badge label and colour. UNSAFE-REPRODUCED sits below CONFIRMED in the unsafe red and is
+  // never counted as confirmed. A tier with no entry is shown verbatim, muted.
+  const TIER = { CONFIRMED: { label: "CONFIRMED", kind: "ok" },
+    "UNSAFE-REPRODUCED": { label: "UNSAFE-REPRODUCED (below confirmed)", kind: "unsafe" },
+    SUSPECTED: { label: "SUSPECTED", kind: "warn" }, LEAD: { label: "LEAD", kind: "muted" } };
+  const tierKey = (state) => String(state ?? "").trim().toUpperCase().replace(/_/g, "-");
+  const tierOf = (state) => (Object.hasOwn(TIER, tierKey(state)) ? TIER[tierKey(state)] : null);
+  function tierBadge(state, suffix) {
+    const t = tierOf(state);
+    return badge((t ? t.label : String(state)) + (suffix || ""), t ? t.kind : "muted");
+  }
+  // "3 of 20 payloads returned rows" when trials > 0; null when nothing was measured.
+  function measuredImpact(hits, trials, unit) {
+    if (!Number.isInteger(trials) || trials <= 0 || !Number.isInteger(hits) || hits < 0) return null;
+    const u = String(unit || "").trim();
+    return hits + " of " + trials + (u ? " " + u : "");
+  }
+  const PROVEN_BY = { live: "live: executed against the target", lab: "lab: executed against a lab target",
+    static: "static: nothing executed by the harness" };
+  // A proof's basis: validator and verdict, proven_by, the measured impact the proof
+  // recorded, and the counterevidence and confidence rationale when it has them.
+  function proofBasis(p) {
+    if (!p || !Object.keys(p).length) return h("p", { class: "note", text: "No stored proof is bound to this record." });
+    const measured = measuredImpact(p.impact_hits, p.impact_trials, p.impact_unit);
+    const counter = Array.isArray(p.counterevidence) ? p.counterevidence : [];
+    return kv([["Proof", p.validator || p.verdict ? (p.validator || "validator not recorded") + " · "
+      + (p.verdict || "verdict not recorded") : "no harness proof recorded"],
+      ["Proven by", p.proven_by ? PROVEN_BY[p.proven_by] || String(p.proven_by) : "not recorded"],
+      measured ? ["Measured impact", measured] : null,
+      counter.length ? ["Counterevidence", h("ul", {}, counter.map((c) => h("li", { text: String(c) })))] : null,
+      p.confidence_rationale ? ["Confidence rationale", p.confidence_rationale] : null]);
+  }
+
   // A refused request's message: a 403 names the server's reason.
   const refusal = (e) => (e && e.status === 403 ? "Refused (403): " + e.detail : (e && e.message) || String(e));
 
   const UI = window.HarnessUI = { S, RENDER, h, $, kids, fmtTime, fmtClock, fmtDur, json, pre, badge, statusBadge, kv,
     setStatus, ask, field, isRunning, ApiError, api, fetchRaw, act, show, schedule, overview,
-    unsafeBadge, ackTable, unsafeBanner, unsafeToggle, refusal };
+    unsafeBadge, ackTable, unsafeBanner, unsafeToggle, refusal, TIER, tierKey, tierBadge, measuredImpact, proofBasis };
 })();
