@@ -510,6 +510,25 @@ class ProcessResult:
                 "elapsed_seconds": round(self.elapsed, 3)}
 
 
+def _is_docker_cli(program: str) -> bool:
+    name = os.path.basename(program).lower()
+    return program == DOCKER or name in ("docker", "docker.exe")
+
+
+def _uncontained_launch(argv: list[str]) -> str:
+    """Why `argv` would run a tool outside an egress-proxied (or network-less)
+    container, or "" when it would not. Only `docker run` starts a tool container."""
+    if not _is_docker_cli(argv[0]):
+        return "in unsafe mode no tool runs as a host process, only in a container"
+    if len(argv) < 2 or argv[1] != "run":
+        return ""
+    networks = [argv[i + 1] for i, t in enumerate(argv[:-1]) if t == "--network"]
+    networks += [t.split("=", 1)[1] for t in argv if t.startswith("--network=")]
+    if networks and all(n == "none" or n.startswith("harness_egress_") for n in networks):
+        return ""
+    return "the container is not on an egress-proxy network"
+
+
 def run_process(argv, *, timeout: float, cancel=None, env=None,
                 max_output: int = DEFAULT_MAX_OUTPUT, category: str = "",
                 phase: str = "scanning", target_url: str = "") -> ProcessResult:
@@ -525,10 +544,20 @@ def run_process(argv, *, timeout: float, cancel=None, env=None,
 
     `category`, `phase` and `target_url` are checked against the engagement terms first
     (ToolRefusedByTerms, nothing launched). The process carries the run tag and a fresh
-    launch tag (tool_runner_tags.child_env); kill_run of its run tag stops it like a cancel."""
+    launch tag (tool_runner_tags.child_env); kill_run of its run tag stops it like a cancel.
+
+    When unsafe mode forces the egress proxy (tool_runner_sandbox.unsafe_mode_forced), a
+    host program or a `docker run` not on an egress-proxy network is refused before
+    anything starts (HostToolRefused)."""
     argv = [str(a) for a in argv]
     if _is_cancelled(cancel):
         raise ToolRunCancelled(f"tool run cancelled before launch: {argv[0]!r}")
+    if tool_runner_sandbox.unsafe_mode_forced():
+        why = _uncontained_launch(argv)
+        if why:
+            raise tool_runner_sandbox.refusal(
+                f"{tool_runner_sandbox.FORCED_PREFIX}{argv[0]!r} not launched: {why}",
+                tool_runner_sandbox.HostToolRefused)
     refusal = engagement_terms.current().tool_denial(category=category, phase=phase,
                                                      target_url=target_url)
     if refusal:
@@ -719,7 +748,10 @@ def run(image: str, args: list[str], *, timeout: float = 120.0,
     With `security.tool_egress_proxy` on (tool_runner_sandbox.configure), a run with
     an egress policy goes through an egress-proxy network: set up before launch
     (EgressProxyUnavailable, nothing launched, when it cannot be), removed after,
-    its decision lines written beside the run's logs and summarised in the receipt."""
+    its decision lines written beside the run's logs and summarised in the receipt.
+    Unsafe mode forces that path whatever the setting says
+    (tool_runner_sandbox.unsafe_mode_forced): a run with no egress policy is then
+    refused, and the receipt's egress_proxy summary says `forced_by_unsafe_mode`."""
     refusal = engagement_terms.current().tool_denial(category=category, phase=phase,
                                                      target_url=target_url)
     if refusal:
@@ -735,7 +767,16 @@ def run(image: str, args: list[str], *, timeout: float = 120.0,
     import uuid
     name = f"harness_{uuid.uuid4().hex[:12]}"
     sandbox = tool_runner_sandbox.settings()
-    if not (sandbox.enabled and egress is not None and egress.network != "none"
+    forced = tool_runner_sandbox.unsafe_mode_forced()
+    if forced and egress is None:
+        exc = tool_runner_sandbox.refusal(
+            f"{tool_runner_sandbox.FORCED_PREFIX}{image!r} not launched: the run has no "
+            "egress policy naming its destinations")
+        if receipt is not None:
+            receipt.update({"tool_image": image, "outcome": "egress_proxy_unavailable",
+                            "refusal": str(exc), "egress_proxy_forced_by_unsafe_mode": True})
+        raise exc
+    if not ((sandbox.enabled or forced) and egress is not None and egress.network != "none"
             and not egress.enforced):
         return _launch(image, image_ref, args, name, timeout=timeout, add_host=add_host,
                        extra=extra, egress=egress, cancel=cancel, receipt=receipt,
@@ -749,10 +790,15 @@ def run(image: str, args: list[str], *, timeout: float = 120.0,
     try:
         net.up()
     except tool_runner_sandbox.EgressProxyUnavailable as exc:
+        failure = (tool_runner_sandbox.refusal(f"{tool_runner_sandbox.FORCED_PREFIX}{exc}")
+                   if forced else exc)
         if receipt is not None:
             receipt.update({"tool_image": image, "outcome": "egress_proxy_unavailable",
-                            "refusal": str(exc)})
-        raise
+                            "refusal": str(failure),
+                            "egress_proxy_forced_by_unsafe_mode": forced})
+        if failure is exc:
+            raise
+        raise failure from exc
     # The tool's own proxy option, unless another program replaces its entrypoint.
     replaced = any(str(t).startswith("--entrypoint") for t in extra or ())
     profile = None if replaced else tool_runner_sandbox.profile_for(image, category)
@@ -768,7 +814,8 @@ def run(image: str, args: list[str], *, timeout: float = 120.0,
         log_path = net.write_log(sandbox.log_dir)
         if receipt is not None:
             receipt["egress_proxy"] = {**net.summary(),
-                                       "decision_log": str(log_path) if log_path else None}
+                                       "decision_log": str(log_path) if log_path else None,
+                                       "forced_by_unsafe_mode": forced}
 
 
 def _launch(image: str, image_ref: "ImageRef", args: list[str], name: str, *, timeout: float,

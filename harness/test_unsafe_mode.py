@@ -19,7 +19,8 @@ from unittest.mock import patch
 import yaml
 from fastapi.testclient import TestClient
 
-from harness import config_model, config_schema, run_manifest, store, unsafe_mode
+from harness import (config_model, config_schema, run_manifest, store, tool_runner_sandbox,
+                     unsafe_mode)
 from harness.test_pairing_contract import FakePassiveOrchestrator
 from harness.testing_fixtures.server_app import set_section
 
@@ -204,10 +205,15 @@ class GateSwitchOffTests(_ServerCase):
         self.assertEqual(list(self.out.glob("*.json")), [], "no run manifest for a refused run")
 
     def test_status_says_off(self):
-        with patch.object(self.srv, "_cached_backend_probe", new=_probe):
+        absent = Path(self.tmp.name) / "absent.yaml"
+        with patch.object(self.srv, "_cached_backend_probe", new=_probe), \
+                patch.object(tool_runner_sandbox, "_local_config_path", return_value=absent):
             details = self.client.get("/health/details")
         self.assertEqual(details.status_code, 200, details.text)
-        self.assertEqual(details.json()["unsafe_mode"], {"enabled": False})
+        self.assertEqual(details.json()["unsafe_mode"],
+                         {"enabled": False,
+                          "tool_egress_proxy": {"configured": False, "forced_by_unsafe_mode": False,
+                                                "effective": False}})
 
 
 async def _probe():
@@ -294,8 +300,14 @@ class GateSwitchOnTests(_ServerCase):
         self.assertNotIn("UNSAFE MODE", other.text)
 
     def test_status_says_on_with_the_acknowledgement(self):
-        with patch.object(self.srv, "_cached_backend_probe", new=_probe):
+        local = Path(self.tmp.name) / "config.local.yaml"
+        local.write_text(yaml.safe_dump(unsafe_overlay()), encoding="utf-8")
+        with patch.object(self.srv, "_cached_backend_probe", new=_probe), \
+                patch.object(tool_runner_sandbox, "_local_config_path", return_value=local):
             details = self.client.get("/health/details").json()["unsafe_mode"]
+        # config.local.yaml's switch forces the tool egress proxy; the setting stays off.
+        self.assertEqual(details["tool_egress_proxy"],
+                         {"configured": False, "forced_by_unsafe_mode": True, "effective": True})
         self.assertTrue(details["enabled"])
         self.assertTrue(details["acknowledgement_valid"])
         self.assertEqual(details["acknowledgement"]["operator"], "Synthetic Operator")
