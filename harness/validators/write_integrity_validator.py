@@ -64,20 +64,19 @@ from .base import ValidationResult, Validator
 from .readiness import Refusal, needs_writes
 from .cross_identity_validator import (_PRIVILEGED_ROLE, _auth_signature,
                                        _distinct_other_principals, _object_lock, _principal_for,
-                                       _source_identity, _stable)
-from harness.read_bodies import _masked_paths
+                                       _source_identity)
 # These helpers live in sibling modules. The names below are what this
 # module's own code reads, or what callers import from it.
 from .write_integrity_support import (
     _absent, BUSINESS_RULE_TAMPER, _Case, CREATE_VALIDATION, _created_id, CROSS_IDENTITY_WRITE,
-    _ends_with_id, _field_of, FINDING_CLASSES, foreign_ref, _flat, FORGED_AUTHORSHIP, _item_url, _json_object,
+    _ends_with_id, FINDING_CLASSES, foreign_ref, _flat, FORGED_AUTHORSHIP, _item_url, _json_object,
     _KIND_ALIASES, _login_refused, _LOGIN_SENDS, _login_session, _Made, MASS_ASSIGNMENT_CREATE,
-    _number, _object_of, _ok2xx, _PASSWORD_KEY, _pid, _Plan, _polluted, _RATING, _refused,
-    route_set, _run_identities, _same_value, _TAMPER_VALUE, UNAUTHORIZED_UPDATE, _unique_keys,
+    _object_of, _ok2xx, _PASSWORD_KEY, _pid, _Plan, _polluted, _refused,
+    route_set, _run_identities, UNAUTHORIZED_UPDATE, _unique_keys,
 )
 from .write_integrity_plans import _PlanningMixin
 from .write_integrity_judges import _JudgingMixin
-from .write_integrity_updates import _AuthorshipUpdate, _UnauthorizedUpdate
+from .write_integrity_updates import _AuthorshipUpdate, _TamperUpdate, _UnauthorizedUpdate
 
 log = logging.getLogger(__name__)
 
@@ -679,128 +678,11 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
     # -- update tamper (business_rule_tamper on PUT/PATCH) --------------------------------
 
     async def _update_tamper(self, case: _Case) -> ValidationResult:
-        fc, run, url = case.finding.vulnerability_class, self.run_context, case.exchange.url
+        """Business-rule tamper on one object's update: a driver over _TamperUpdate's
+        plan, attempt and verdict steps (write_integrity_updates)."""
         method = (case.exchange.method or "").upper()
-        key, label = self._tamper_field(case.body)
-        if not key:
-            return self._skip(fc, "write_integrity business_rule_tamper: no positive quantity, rating, "
-                                  "price or total field in the update; nothing was written")
-        headroom, _, ceiling = run.gate.mutating_headroom(case.case_ref, self.name)
-        if headroom < 3 or (run.budget.remaining is not None and run.budget.remaining < 8):
-            return self._skip(fc, "write_integrity business_rule_tamper: an in-range control, the "
-                                  "tamper and the restore need 3 mutating sends "
-                                  f"(validators.mutating_ceiling_by_check.write_integrity >= 3; "
-                                  f"ceiling is {ceiling}); nothing was written")
-        snapshot = await self._send(case, "GET", url)
-        original = _object_of(snapshot)
-        found, before = _field_of(original, key)
-        if original is None or not found or _number(before) is None:
-            return self._skip(fc, f"write_integrity business_rule_tamper: the object's read does not "
-                                  f"return a numeric {key!r} to restore; nothing was written")
-        if method == "PUT" and _masked_paths(original):
-            return self._skip(fc, "write_integrity business_rule_tamper: the object's read is not "
-                                  "safely round-trippable (masked value); nothing was written")
-        # A different, still-valid value: one more, or one less for a rating already at 5.
-        in_range = before - 1 if _RATING.match(_flat(key)) and before >= 5 else before + 1
-        stored_key = next((k for k in original if _flat(k) == _flat(key)), key)
+        return await _TamperUpdate(self, case, method).probe()
 
-        def payload(value):
-            return {**original, stored_key: value} if method == "PUT" else {key: value}
-
-        restore_body = original if method == "PUT" else {key: before}
-        for value, body in ((in_range, payload(in_range)), (_TAMPER_VALUE, payload(_TAMPER_VALUE)),
-                            (before, restore_body)):
-            decision = run.gate.authorize(validator_name=self.name, method=method, url=url,
-                                          body=json.dumps(body))
-            if not decision.allowed:
-                return self._skip(fc, "write_integrity business_rule_tamper: write/restore preflight "
-                                      "refused: " + decision.reason)
-        control = control_read = attack = attack_read = undo = check = None
-        failure, cancelled = "", False
-
-        async def restore():
-            nonlocal undo, check
-            undo = await self._send(case, method, url, restore_body, cleanup=True,
-                                    restore_ref=f"{case.case_ref}:write_integrity_restore")
-            check = await self._send(case, "GET", url, cleanup=True)
-
-        try:
-            control = await self._send(case, method, url, payload(in_range))
-            control_read = await self._send(case, "GET", url)
-            if _ok2xx(control) and _same_value(_field_of(_object_of(control_read), key)[1], in_range):
-                attack = await self._send(case, method, url, payload(_TAMPER_VALUE))
-                attack_read = await self._send(case, "GET", url)
-        except asyncio.CancelledError:
-            cancelled = True
-        except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
-            failure = f"probe raised {type(exc).__name__}: {exc}"
-        finally:
-            sent_any = any(getattr(x, "executed", False) for x in (control, attack))
-            if sent_any:
-                task = asyncio.ensure_future(restore())
-                try:
-                    try:
-                        await asyncio.shield(task)
-                    except asyncio.CancelledError:
-                        cancelled = True
-                        await task
-                except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
-                    failure += f"; restore raised {type(exc).__name__}: {exc}"
-        restore_sent = undo is not None
-        restore_ok = (not restore_sent and not any(getattr(x, "executed", False) for x in (control, attack))) or (
-            _ok2xx(undo) and _object_of(check) is not None
-            and _stable(_object_of(check)) == _stable(original))
-        detail = (f"write_integrity restore {'verified' if restore_ok else 'NOT verified'} "
-                  f"(restore HTTP {getattr(undo, 'status', None)}) on {url}")
-        try:
-            ids = [getattr(x, "artifact_id", "") for x in (control, attack) if x is not None]
-            run_changes.mark_restore(run, [i for i in ids if i], ok=restore_ok, detail=detail)
-        except Exception:  # boundary: logged at debug
-            log.debug("write_integrity: mark_restore failed", exc_info=True)
-        stored = _field_of(_object_of(attack_read), key)[1] if attack_read is not None else None
-        evidence = (f"kind={case.kind}; target={method} {url}; writer={_pid(case.actor)}; "
-                    f"change={label} {key}: {before!r} -> control {in_range!r}, attack {_TAMPER_VALUE}; "
-                    f"control_status={getattr(control, 'status', None)}; "
-                    f"attack_status={getattr(attack, 'status', None)}; stored={stored!r}; "
-                    f"restore={'sent' if restore_sent else 'not_needed'}; "
-                    f"restore_status={getattr(undo, 'status', None)}; "
-                    f"restore_succeeded={str(restore_ok).lower()}")
-        if not restore_ok:
-            message = (f"RESTORE FAILED: write_integrity could not restore {key}={before!r} on {url} "
-                       f"and verify it -- restore it manually. " + evidence
-                       + (" " + failure if failure else ""))
-            log.error(message)
-            if cancelled:
-                raise asyncio.CancelledError(message)
-            return self._result("error", fc, message, evidence=evidence)
-        if cancelled:
-            raise asyncio.CancelledError
-        undone = " Original value restored and verified." if restore_sent else ""
-        if failure:
-            return self._result("error", fc, "write_integrity probe incomplete." + undone + " " + failure,
-                                evidence=evidence)
-        artifacts = dict(baseline=control, attack=attack,
-                         controls=[c for c in (snapshot, control_read, attack_read, check) if c is not None])
-        if attack is None:
-            return self._result("inconclusive", fc,
-                                f"Positive control failed: an in-range {method} of {key} returned HTTP "
-                                f"{getattr(control, 'status', None)} and did not read back; no tamper "
-                                f"was sent." + undone, evidence=evidence)
-        if _refused(attack):
-            return self._result("not_confirmed", fc,
-                                f"The server refused {key}={_TAMPER_VALUE} (HTTP {attack.status}) after "
-                                f"accepting an in-range value." + undone, evidence=evidence,
-                                control_outcome="control_held").with_artifacts(**artifacts)
-        if _ok2xx(attack) and _same_value(stored, _TAMPER_VALUE):
-            return self._result("confirmed", fc,
-                                f"Business-rule tampering: an update stored {key}={stored!r} "
-                                f"({label}; an in-range value {in_range!r} was the control)." + undone,
-                                evidence=evidence, confidence=0.9).with_artifacts(**artifacts)
-        return self._result("not_confirmed", fc,
-                            f"The tamper returned HTTP {attack.status} but the read-back stores "
-                            f"{key}={stored!r}, not {_TAMPER_VALUE}." + undone, evidence=evidence,
-                            control_outcome="control_held" if _ok2xx(attack) else ""
-                            ).with_artifacts(**artifacts)
 
     # -- forged authorship on an update (PUT/PATCH of one object) --------------------
 

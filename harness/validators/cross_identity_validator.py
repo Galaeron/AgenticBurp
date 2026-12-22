@@ -76,7 +76,7 @@ if TYPE_CHECKING:
     from harness import run_changes
 from harness.read_bodies import _masked_paths
 from .cross_identity_fields import (
-    _choose_write_field, _is_number as _is_number, _mutation_for, _object_body,
+    _choose_write_field, _mutation_for, _object_body,
     _protected_field as _protected_field, _stable,
 )
 
