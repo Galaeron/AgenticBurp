@@ -884,7 +884,7 @@ class ApiSecurityValidator(Validator):
     def _captured_create(exchange: HttpExchange) -> bool:
         """A POST to a collection that the capture shows created an object (201
         Created, or a Location header): replaying it creates another one."""
-        from .write_integrity_validator import _is_create
+        from .write_integrity_support import _is_create
         if not _is_create(exchange):
             return False
         headers = {str(k).lower() for k in (exchange.response_headers or {})}

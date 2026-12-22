@@ -333,3 +333,50 @@ def _run_identities(run) -> list[dict]:
 
 def _pid(ident: dict | None) -> str:
     return _principal_for(ident).id if ident else "anonymous"
+
+
+def _tamper_field(obj: dict) -> tuple[str, str]:
+    """(field, kind) of the business number to tamper with, or ("", "")."""
+    for regex, label in ((_QUANTITY, "quantity"), (_RATING, "rating"), (_MONEY, "price/total")):
+        for key, value in obj.items():
+            if regex.match(_flat(key)) and (_number(value) or 0) > 0:
+                return key, label
+    return "", ""
+
+
+def _is_create(exchange: HttpExchange) -> bool:
+    return (exchange.method or "").upper() == "POST" and not _ends_with_id(exchange.url)
+
+
+def kind_for(vulnerability_class: str, exchange: HttpExchange) -> str | None:
+    """The sub-check a vulnerability class names for this capture, or None."""
+    from harness.categories import canonicalize
+    raw = re.sub(r"[\s-]+", "_", (vulnerability_class or "").strip().lower())
+    for kind, aliases in _KIND_ALIASES.items():
+        if raw in aliases:
+            return kind
+    if "mass_assign" in raw and _is_create(exchange):
+        return MASS_ASSIGNMENT_CREATE   # a create is this leg's; updates stay sequence's
+    if canonicalize(vulnerability_class or "") == "business_logic" or raw == "write_integrity":
+        return BUSINESS_RULE_TAMPER
+    return None
+
+
+def chain_routes(vulnerability_class: str, exchange: HttpExchange) -> bool:
+    """The chain's routing rule: does a finding of this class on this capture go to
+    this leg rather than its keyword-matched neighbour? An explicit write-integrity
+    class always does; a mass-assignment finding on a create does (sequence could
+    not undo it); a business-logic finding does only when the capture carries a
+    quantity/rating/price/total this leg tampers with and no integer value field
+    client_trust owns."""
+    kind = kind_for(vulnerability_class, exchange)
+    if kind is None or (exchange.method or "").upper() not in ("POST", "PUT", "PATCH"):
+        return False
+    body = _json_object(exchange.request_body)
+    if body is None:
+        return False
+    raw = re.sub(r"[\s-]+", "_", (vulnerability_class or "").strip().lower())
+    if any(raw in aliases for aliases in _KIND_ALIASES.values()) or kind == MASS_ASSIGNMENT_CREATE:
+        return True
+    from harness.trust_fields import _value_field
+    return _value_field(body) is None and bool(_tamper_field(body)[0])

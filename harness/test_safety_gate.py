@@ -559,6 +559,11 @@ class TestNoValidatorBypassesTheGate(unittest.TestCase):
             # (capability_for_check performs no I/O). The module holds no client,
             # gate call or transport, so the method is never sent from there.
             "readiness.py",
+            # write_integrity_support.py: _is_create and chain_routes read the
+            # captured method to classify a capture (a create, a write the chain
+            # routes to this leg). The module holds no client, gate call or
+            # transport, so the method is never sent from there.
+            "write_integrity_support.py",
         }
 
         violations = []
