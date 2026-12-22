@@ -1,6 +1,8 @@
 """The cross-identity write leg's pure field helpers: which captured field the
 leg may change and restore, the distinct value it writes, and how an owner read
-is compared with the baseline. No sends; CrossIdentityValidator reads these."""
+is compared with the baseline, and the principal an identity entry
+authenticates as. No sends; CrossIdentityValidator and the write-integrity
+helpers read these."""
 from __future__ import annotations
 
 import json
@@ -8,6 +10,24 @@ import re
 import secrets
 
 from harness.read_bodies import _CAMEL_ID_FIELD, _ID_FIELD, _VOLATILE_KEY, _unwrap_envelope
+
+
+_CREDENTIAL_ALIAS = re.compile(r"(?:#[0-9a-fA-F]{8}$|^captured:)")
+
+
+def _principal_for(ident: dict):
+    """The durable principal an identity entry authenticates as. A Principal carried
+    by the run session is authoritative; otherwise one is built from the entry's
+    name/role, marked provisional when the name is only a credential alias."""
+    import harness.principals as _pr
+    principal = ident.get("principal")
+    if principal is not None:
+        return principal
+    pid = ident.get("principal_id") or ident.get("name") or ident.get("role") or "unknown"
+    return _pr.Principal(
+        id=pid, role=ident.get("role", "user"),
+        trust=_pr.TRUST_BY_ROLE.get((ident.get("role") or "").lower(), 1),
+        provisional=bool(_CREDENTIAL_ALIAS.search(pid)) or pid == "unknown")
 
 
 def _stable(obj):

@@ -70,7 +70,7 @@ from .cross_identity_validator import (_PRIVILEGED_ROLE, _auth_signature,
 from .write_integrity_support import (
     _absent, BUSINESS_RULE_TAMPER, _Case, CREATE_VALIDATION, _created_id, CROSS_IDENTITY_WRITE,
     _ends_with_id, FINDING_CLASSES, foreign_ref, _flat, FORGED_AUTHORSHIP, _item_url, _json_object,
-    _KIND_ALIASES, _login_refused, _LOGIN_SENDS, _login_session, _Made, MASS_ASSIGNMENT_CREATE,
+    _KIND_ALIASES, _LOGIN_SENDS, _Made, MASS_ASSIGNMENT_CREATE,
     _object_of, _ok2xx, _PASSWORD_KEY, _pid, _Plan, _polluted, _refused,
     route_set, _run_identities, UNAUTHORIZED_UPDATE, _unique_keys,
 )
@@ -118,6 +118,29 @@ def chain_routes(vulnerability_class: str, exchange: HttpExchange) -> bool:
         return True
     from .client_trust_validator import _value_field
     return _value_field(body) is None and bool(WriteIntegrityValidator._tamper_field(body)[0])
+
+
+def _login_session(outcome) -> str:
+    """What a 2xx login issued -- "a token in the JSON field 'token'", "a session
+    cookie (sid)" -- or "" when it issued neither. Never the value."""
+    if not _ok2xx(outcome):
+        return ""
+    from types import SimpleNamespace
+    from .auth_sequence_validator import _SESSION_COOKIE_RE, _login_token
+    headers = {str(k).lower(): v for k, v in (getattr(outcome, "headers", None) or {}).items()}
+    minted = _login_token(SimpleNamespace(text=outcome.body or "", headers=headers))
+    if minted is not None:
+        return "a token in " + minted[0].removeprefix("the ")
+    names = re.findall(r"(?:^|,\s*|\n)([^=;,\s]+)=", str(headers.get("set-cookie") or ""))
+    session = [n for n in names if _SESSION_COOKIE_RE.search(n)]
+    return f"a session cookie ({', '.join(session)})" if session else ""
+
+
+def _login_refused(outcome) -> bool:
+    """An answered login that issued no session or token (a 5xx or no answer is
+    not a refusal: it says nothing about the credentials)."""
+    return (outcome is not None and outcome.ok and outcome.status is not None
+            and outcome.status < 500 and not _login_session(outcome))
 
 
 def _is_create(exchange: HttpExchange) -> bool:

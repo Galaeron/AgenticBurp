@@ -67,7 +67,7 @@ log = logging.getLogger(__name__)
 
 from typing import TYPE_CHECKING, Any
 
-from harness import access_control_gate, identity_compare, identity_headers, scope_lock
+from harness import access_control_gate, identity_compare, scope_lock
 from harness.models import Finding, HttpExchange
 from .base import Validator, ValidationResult
 from . import readiness_rules
@@ -76,7 +76,7 @@ if TYPE_CHECKING:
     from harness import run_changes
 from harness.read_bodies import _masked_paths
 from .cross_identity_fields import (
-    _choose_write_field, _mutation_for, _object_body,
+    _choose_write_field, _mutation_for, _object_body, _principal_for,
     _protected_field as _protected_field, _stable,
 )
 
@@ -252,24 +252,6 @@ def _distinct_other_principals(idents: list, source_sig: tuple) -> list:
 # captured-session id store.captured_principal_id() mints ("captured:<hmac>"). Such
 # an id names a credential, not an account, so it cannot be matched against a
 # declared owner: the owner's own second session would read as "not the owner".
-_CREDENTIAL_ALIAS = re.compile(r"(?:#[0-9a-fA-F]{8}$|^captured:)")
-
-
-def _principal_for(ident: dict):
-    """The durable principal an identity entry authenticates as. A Principal carried
-    by the run session is authoritative; otherwise one is built from the entry's
-    name/role, marked provisional when the name is only a credential alias."""
-    import harness.principals as _pr
-    principal = ident.get("principal")
-    if principal is not None:
-        return principal
-    pid = ident.get("principal_id") or ident.get("name") or ident.get("role") or "unknown"
-    return _pr.Principal(
-        id=pid, role=ident.get("role", "user"),
-        trust=_pr.TRUST_BY_ROLE.get((ident.get("role") or "").lower(), 1),
-        provisional=bool(_CREDENTIAL_ALIAS.search(pid)) or pid == "unknown")
-
-
 def _source_identity(idents: list, source_sig: tuple) -> dict | None:
     """The configured identity whose credentials made the captured request, if it
     is registered (the capture may itself be the crossing, so its principal
@@ -521,6 +503,7 @@ class CrossIdentityValidator(Validator):
 
     def _run_identities(self, host: str) -> list[dict]:
         if self.run_context is None:
+            from harness import identity_headers   # the legacy no-run path only
             return identity_headers.identities_for_host(host)
         return [{"name": s.name or s.principal_id, "role": s.role,
                  "headers": dict(s.headers), "session_ref": s.session_id,
@@ -763,7 +746,8 @@ class CrossIdentityValidator(Validator):
         """The BFLA result when no non-admin read confirmed a bypass."""
         considered, rejects, errored, unsent = tally.considered, tally.rejects, tally.errored, tally.unsent
         if tally.undeclared is not None:
-            return self._undeclared_lead(fc, exchange, *tally.undeclared, function_level=True)
+            ident, detail = tally.undeclared
+            return self._undeclared_lead(fc, exchange, ident, detail, function_level=True)
         if tally.authorized:
             return ValidationResult(
                 validator=self.name, status="not_confirmed", finding_class=fc,
@@ -1318,7 +1302,8 @@ class CrossIdentityValidator(Validator):
         if tally.undeclared is not None:
             # A crossing-shaped match with no ownership declared outranks the other
             # non-confirmations: it is the lead the analyst must resolve.
-            return self._undeclared_lead(fc, exchange, *tally.undeclared)
+            ident, detail = tally.undeclared
+            return self._undeclared_lead(fc, exchange, ident, detail)
         if tally.authorized:
             return ValidationResult(
                 validator=self.name, status="not_confirmed", finding_class=fc,

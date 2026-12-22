@@ -484,10 +484,11 @@ class IdorReadValidator(Validator):
             foreign = await self._idor_foreign_object(probe, cand)
             if foreign is None:
                 continue
-            denied = await self._idor_protected(probe, *foreign)
+            foreign_url, s_f, b_f = foreign
+            denied = await self._idor_protected(probe, foreign_url, s_f, b_f)
             if denied is None:
                 continue
-            owned = await self._idor_owned(probe, *foreign, denied)
+            owned = await self._idor_owned(probe, foreign_url, s_f, b_f, denied)
             if isinstance(owned, ValidationResult):
                 return owned
             if owned and probe.unready:
