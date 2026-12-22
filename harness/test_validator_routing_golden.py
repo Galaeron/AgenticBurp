@@ -9,6 +9,11 @@ Labels are every class the agents, detectors and validators name, plus their
 spaced Title Case forms and the model's typical free-text titles.
 
 Regenerate only on an intended routing change, and say so in the commit.
+
+Coverage: every canonical category and synonym target must be declared by a validator,
+reach a validator or engagement leg on some capture (live routing, not the fixture), or
+have a catalog tool; NO_ROUTE_BY_DESIGN lists the exceptions. A class added without a
+route fails.
 """
 from __future__ import annotations
 
@@ -150,6 +155,54 @@ def engagement_routes() -> dict[str, str]:
     return out
 
 
+# Canonical classes no validator, engagement leg or catalog tool confirms, by design.
+# An entry may only go (the test fails on a stale one); a new class needs a route.
+NO_ROUTE_BY_DESIGN = {
+    "ai_llm": "an agent family with no confirming leg; its findings stay leads",
+    "anomaly": "the catch-all for unclassified behaviour; nothing can confirm it",
+    "insecure_transport": "a host-wide header observation recorded from the capture",
+    "missing_headers": "a host-wide header observation recorded from the capture",
+}
+
+
+def required_classes() -> set[str]:
+    """The classes that must route somewhere: canonical categories and synonym targets."""
+    from harness import categories
+    return set(categories.CANONICAL_CATEGORIES) | set(categories._SYNONYMS.values())
+
+
+def unrouted(classes) -> list[str]:
+    """The classes nothing takes: no validator declares the class, no validator (every leg
+    enabled) or engagement leg takes it or its spaced Title Case on any capture, and the
+    tool catalog recommends no tool for it. A validator that attaches by request shape
+    alone (it also takes an unrelated label on that capture, e.g. open_redirect on a
+    URL-valued parameter) does not count as a route."""
+    from harness import tool_catalog
+    from harness.validators.factory import SPECS, validator_class
+    from harness.validators.registry import ValidatorRegistry
+    from harness.validators.routing import engagement_leg
+    registry = ValidatorRegistry(configs()["active_writes_xid"])
+    declared = {str(c) for name in SPECS
+                for c in (getattr(validator_class(name), "finding_classes", ()) or ())}
+
+    def names(label: str, exchange: HttpExchange) -> set[str]:
+        finding = Finding(vulnerability_class=label, confidence=0.5, severity="medium",
+                          summary=label or "x", evidence="", suggested_test="", basis="derived")
+        return {getattr(v, "name", "?") for v in registry.for_finding(finding, exchange.model_copy())}
+
+    shape_only = {x: names("Totally Unrelated Thing", exchange) for x, exchange in captures().items()}
+
+    def live(label: str) -> bool:
+        return any(names(label, exchange) - shape_only[x]
+                   or engagement_leg(label, (exchange.method or "GET").upper(), exchange,
+                                     write_integrity_enabled=True)
+                   for x, exchange in captures().items())
+
+    return [c for c in sorted(classes)
+            if c not in declared and not tool_catalog.recommend_for(c)
+            and not live(c) and not live(_title(c))]
+
+
 class ValidatorRoutingGoldenTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -192,6 +245,26 @@ class ValidatorRoutingGoldenTest(unittest.TestCase):
                 SsrfValidator.engagement_labels = saved
         self.assertTrue(any("Server-Side Request Forgery" in d for d in diff))
 
+
+    def test_every_class_routes_to_a_validator_leg_or_tool(self):
+        classes = required_classes()
+        self.assertIn("sqli", classes)
+        missing = set(unrouted(classes))
+        self.assertEqual(sorted(missing - set(NO_ROUTE_BY_DESIGN)), [],
+                         "a finding class no validator, leg or tool takes: route it")
+        self.assertEqual(sorted(set(NO_ROUTE_BY_DESIGN) - missing), [],
+                         "now routed: delete its NO_ROUTE_BY_DESIGN entry")
+
+    def test_negative_control_an_unrouted_class_fails(self):
+        """A category added to the class table without a route is reported, and a label
+        only a shape-triggered validator takes is not mistaken for a route."""
+        from unittest.mock import patch
+        from harness import categories
+        added = categories.CANONICAL_CATEGORIES + ("quantum_entanglement_flaw",)
+        with patch.object(categories, "CANONICAL_CATEGORIES", added):
+            classes = required_classes()
+        self.assertIn("quantum_entanglement_flaw", unrouted(classes))
+        self.assertNotIn("sqli", unrouted(classes))
 
 if __name__ == "__main__":
     unittest.main()
