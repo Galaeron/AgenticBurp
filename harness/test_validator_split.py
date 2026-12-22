@@ -34,7 +34,7 @@ from harness.models import Finding, HttpExchange
 from harness.validators import (auth_sequence_support, auth_sequence_validator as asv, business_flow_support,
                                 business_flow_validator as bf, registry, sqlmap, sqlmap_params, sqlmap_policy,
                                 sqlmap_report, sqlmap_signals, write_integrity_judges, write_integrity_plans,
-                                write_integrity_support, write_integrity_validator as wi)
+                                write_integrity_support, write_integrity_updates, write_integrity_validator as wi)
 from harness.validators.base import Validator
 import httpx
 
@@ -51,7 +51,7 @@ VALIDATORS = HARNESS / "validators"
 # original module -> (validator class, the siblings its moved code lives in)
 SPLITS = {
     "write_integrity_validator": ("WriteIntegrityValidator", ("write_integrity_support", "write_integrity_plans",
-                                                              "write_integrity_judges")),
+                                                              "write_integrity_judges", "write_integrity_updates")),
     "sqlmap": ("SqlmapValidator", ("sqlmap_policy", "sqlmap_params", "sqlmap_signals", "sqlmap_report")),
     "business_flow_validator": ("BusinessFlowValidator", ("business_flow_support",)),
     "auth_sequence_validator": ("AuthSequenceValidator", ("auth_sequence_support",)),
@@ -300,7 +300,7 @@ class SafetyMachineryStaysTests(_RunCase, unittest.TestCase):
         # test_safety_gate pins this for write_integrity_validator.py and business_flow_validator.py; the
         # moved code must not reintroduce a client through a sibling.
         for stem in ("write_integrity_support", "write_integrity_plans", "write_integrity_judges",
-                     "business_flow_support"):
+                     "write_integrity_updates", "business_flow_support"):
             self.assertNotIn("httpx", _source(stem), f"{stem} must not hold a raw client")
         self.assertNotIn("httpx", _source("write_integrity_validator"))
         self.assertNotIn("httpx", _source("business_flow_validator"))
@@ -327,6 +327,7 @@ class MovedCodeLogsUnderTheOriginalLoggerTests(_RunCase, unittest.TestCase):
         self.assertEqual(write_integrity_support.log.name, self.NAME)
         self.assertIs(write_integrity_support.log, wi.log)
         self.assertIs(write_integrity_judges.log, wi.log)
+        self.assertIs(write_integrity_updates.log, wi.log)
 
     def test_a_record_from_a_moved_method_is_seen_by_a_listener_on_the_original_logger(self):
         with self.assertLogs(self.NAME, "DEBUG") as logs:

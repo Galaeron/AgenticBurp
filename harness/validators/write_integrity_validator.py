@@ -77,6 +77,7 @@ from .write_integrity_support import (
 )
 from .write_integrity_plans import _PlanningMixin
 from .write_integrity_judges import _JudgingMixin
+from .write_integrity_updates import _UnauthorizedUpdate
 
 log = logging.getLogger(__name__)
 
@@ -175,6 +176,11 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
 
     def _skip(self, fc: str, why: str) -> ValidationResult:
         return self._result("skipped", fc, why)
+
+    def _held(self, status: str, fc: str, summary: str, held: bool = True, **kw) -> ValidationResult:
+        """A result whose negative control held (control_outcome control_held) when
+        `held`; the update legs (write_integrity_updates) build theirs here."""
+        return self._result(status, fc, summary, control_outcome="control_held" if held else "", **kw)
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
         # Another principal's object a create references, or the object an
@@ -1029,171 +1035,17 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
 
     async def _unauthorized_update_locked(self, case: _Case, reader: dict, reader_kind: str,
                                           writers: list, captured: dict) -> ValidationResult:
-        from .cross_identity_validator import _choose_write_field, _mutation_for
-        fc, run, url = case.finding.vulnerability_class, self.run_context, case.exchange.url
+        """The probe under the object's lock: a driver over _UnauthorizedUpdate's
+        plan, attempt and verdict steps (write_integrity_updates)."""
         method = (case.exchange.method or "").upper()
-        tag = "write_integrity unauthorized_update"
-        path = urlsplit(url).path
-        snapshot = await self._send(case, "GET", url, ident=reader)
-        original = _object_of(snapshot)
-        if original is None:
-            return self._skip(fc, f"{tag}: the {reader_kind}'s read of {path} returned no object (HTTP "
-                                  f"{getattr(snapshot, 'status', None)}) to snapshot; nothing was written")
-        # A captured key the object really has, else any field of the snapshot.
-        field, source = _choose_write_field(captured, original), "captured"
-        if field is None:
-            field, source = _choose_write_field(original, original), "snapshot"
-        if field is None:
-            return self._skip(fc, f"{tag}: the object has no string, number or boolean field outside the "
-                                  f"fixed denylist (identifiers, owner/user references, roles, "
-                                  f"credentials) to change and restore; nothing was written")
-        if _masked_paths(original if method == "PUT" else {field: original[field]}):
-            return self._skip(fc, f"{tag}: the object's read is not safely round-trippable (masked "
-                                  f"value); nothing was written")
-        before = original[field]
-        marker = _mutation_for(before)
-        if marker is None or _same_value(marker, before):
-            return self._skip(fc, f"{tag}: {field!r} has no distinct value of its type to write; "
-                                  f"nothing was written")
-        attack_body = {**original, field: marker} if method == "PUT" else {field: marker}
-        restore_body = original if method == "PUT" else {field: before}
-        for body in (attack_body, restore_body):
-            decision = run.gate.authorize(validator_name=self.name, method=method, url=url,
-                                          body=json.dumps(body))
+        return await _UnauthorizedUpdate(self, case, reader, reader_kind, writers, method).probe(captured)
+
+    def _preflight(self, fc: str, tag: str, method: str, url: str, bodies) -> ValidationResult | None:
+        """A skip naming the gate's refusal when the run's gate refuses any of the
+        write/write-back `bodies` for `method` `url`, else None (nothing sent)."""
+        for body in bodies:
+            decision = self.run_context.gate.authorize(validator_name=self.name, method=method, url=url,
+                                                       body=json.dumps(body))
             if not decision.allowed:
                 return self._skip(fc, f"{tag}: write/restore preflight refused: " + decision.reason)
-
-        def changed(outcome):
-            """True: the object differs from the snapshot; False: it reads back
-            unchanged; None: the read says nothing."""
-            obj = _object_of(outcome)
-            if obj is None:
-                return None
-            return not (_stable(obj) == _stable(original)
-                        and not (isinstance(marker, str) and marker in json.dumps(obj)))
-
-        def may_have_changed() -> bool:
-            return any(changed(r) is not False for _, a, r in attempts
-                       if getattr(a, "executed", False) and not _refused(a))
-
-        attempts = []          # (writer, write outcome, read-back outcome)
-        undo = check = None
-        restorer = ""
-        failure, cancelled = "", False
-
-        async def restore():
-            nonlocal undo, check, restorer
-            if not may_have_changed():
-                return
-            for who in [reader] + [w for w, a, _ in attempts if _ok2xx(a)]:
-                if run.gate.mutating_headroom(case.case_ref, self.name)[0] < 1:
-                    return
-                undo = await self._send(case, method, url, restore_body, ident=who, cleanup=True,
-                                        restore_ref=f"{case.case_ref}:write_integrity_restore")
-                check = await self._send(case, "GET", url, ident=reader, cleanup=True)
-                restorer = "anonymous" if who is None else _pid(who)
-                if changed(check) is False:
-                    return
-
-        try:
-            for writer in writers:
-                attack = await self._send(case, method, url, attack_body, ident=writer)
-                read = await self._send(case, "GET", url, ident=reader)
-                attempts.append((writer, attack, read))
-                if not _refused(attack) or changed(read):
-                    break   # only a refused write earns the next writer a try
-        except asyncio.CancelledError:
-            cancelled = True
-        except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
-            failure = f"probe raised {type(exc).__name__}: {exc}"
-        finally:
-            if any(getattr(a, "executed", False) for _, a, _ in attempts):
-                task = asyncio.ensure_future(restore())
-                try:
-                    try:
-                        await asyncio.shield(task)
-                    except asyncio.CancelledError:
-                        cancelled = True
-                        await task
-                except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
-                    failure += f"; restore raised {type(exc).__name__}: {exc}"
-        restore_sent = undo is not None
-        restore_ok = changed(check) is False if restore_sent else not may_have_changed()
-        detail = (f"write_integrity restore {'verified' if restore_ok else 'NOT verified'} "
-                  f"(restore HTTP {getattr(undo, 'status', None)} as {restorer or 'nobody'}) on {url}")
-        try:
-            ids = [getattr(a, "artifact_id", "") for _, a, _ in attempts]
-            run_changes.mark_restore(run, [i for i in ids if i], ok=restore_ok, detail=detail)
-        except Exception:  # boundary: logged at debug
-            log.debug("write_integrity: mark_restore failed", exc_info=True)
-
-        def state(read) -> str:
-            return {True: "changed", False: "unchanged"}.get(changed(read), "unread")
-
-        tried = "; ".join(f"{'anonymous' if w is None else _pid(w)} -> HTTP {getattr(a, 'status', None)}, "
-                          f"{state(r)}" for w, a, r in attempts)
-        evidence = (f"kind={UNAUTHORIZED_UPDATE}; target={method} {url}; reader={_pid(reader)} "
-                    f"({reader_kind}); field={field} (from the {source} body); writes=[{tried}]; "
-                    f"restore={'sent' if restore_sent else 'not_needed'}; "
-                    f"restore_status={getattr(undo, 'status', None)}; restored_by={restorer or '-'}; "
-                    f"restore_succeeded={str(restore_ok).lower()}")
-        if not restore_ok:
-            message = (f"RESTORE FAILED: write_integrity could not write {field}={before!r} back on {url} "
-                       f"and verify it -- restore it manually. " + evidence
-                       + (" " + failure if failure else ""))
-            log.error(message)
-            if cancelled:
-                raise asyncio.CancelledError(message)
-            return self._result("error", fc, message, evidence=evidence)
-        if cancelled:
-            raise asyncio.CancelledError
-        undone = " The snapshot was written back and verified." if restore_sent else ""
-        if failure or not attempts:
-            return self._result("error", fc, f"{tag} probe incomplete." + undone + " " + failure,
-                                evidence=evidence)
-        hit = next(((w, a, r) for w, a, r in attempts if changed(r)), None)
-        last = attempts[-1][1]
-        artifacts = dict(baseline=snapshot, attack=hit[1] if hit else last,
-                         controls=[r for _, _, r in attempts if r is not None] + ([check] if check else []))
-        if hit is None:
-            unsent = [a for _, a, _ in attempts if not getattr(a, "executed", False)]
-            if unsent:
-                return self._result("blocked", fc,
-                                    f"{tag}: a write was not sent ({getattr(unsent[0], 'outcome', '') or 'not sent'}); "
-                                    f"a refused send is not evidence the control held." + undone,
-                                    evidence=evidence)
-            if all(_refused(a) for _, a, _ in attempts):
-                statuses = ", ".join(str(getattr(a, "status", None)) for _, a, _ in attempts)
-                return self._result("not_confirmed", fc,
-                                    f"Every writer was refused (HTTP {statuses}) and the {reader_kind}'s "
-                                    f"read-back of {path} is unchanged." + undone, evidence=evidence,
-                                    control_outcome="control_held").with_artifacts(**artifacts)
-            if any(changed(r) is None for _, _, r in attempts):
-                return self._result("inconclusive", fc,
-                                    f"The {reader_kind}'s read-back of {path} returned no object, so the "
-                                    f"write's effect is unknown." + undone,
-                                    evidence=evidence).with_artifacts(**artifacts)
-            return self._result("not_confirmed", fc,
-                                f"The write returned HTTP {getattr(last, 'status', None)} but the "
-                                f"{reader_kind}'s read-back of {path} is unchanged ({field} still "
-                                f"{before!r})." + undone, evidence=evidence).with_artifacts(**artifacts)
-        writer, attack, _ = hit
-        who = "anonymous" if writer is None else repr(_pid(writer))
-        boundary = self._declared_boundary(writer, url, method)
-        if boundary:
-            result = self._result(
-                "confirmed", fc,
-                f"Unauthorized update: {who} changed {field} of {path} (HTTP {attack.status}) and the "
-                f"{reader_kind}'s read-back shows it; {boundary}." + undone,
-                evidence=evidence + f"; boundary={boundary}", confidence=0.9)
-            # Name what this proves; an anonymous write is also missing authentication.
-            result.mechanism_classes = (("broken_access_control", "missing_authentication")
-                                        if writer is None else ("broken_access_control",))
-            return result.with_artifacts(**artifacts)
-        return self._result(
-            "supported", fc,
-            f"LEAD: {who} changed {field} of {path} (HTTP {attack.status}) and the {reader_kind}'s "
-            f"read-back shows it, but the route is not on authz.protected_paths and authz.owners "
-            f"declares no owner it violates, so whether {who} may modify it is an owner decision. "
-            f"Declare the route or its owner to confirm." + undone,
-            evidence=evidence + "; boundary=undeclared", confidence=0.4).with_artifacts(**artifacts)
+        return None
