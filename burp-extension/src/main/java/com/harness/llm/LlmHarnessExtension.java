@@ -41,6 +41,7 @@ public class LlmHarnessExtension implements BurpExtension {
             return error != null ? error : client.getLastReadinessNote();
         }, analysisTracker);
         panel.setTokenClearHandler(() -> client.setBearerToken(null));
+        panel.setUnsafeModeHooks(client::getUnsafeModeStatus, client::setUnsafeMode);
 
         ValidationExecutor validationExecutor = new ValidationExecutor(api, client);
 

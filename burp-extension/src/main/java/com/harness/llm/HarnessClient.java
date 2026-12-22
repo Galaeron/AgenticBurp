@@ -129,7 +129,11 @@ public class HarnessClient {
 
     public synchronized void setBaseUrl(String baseUrl) {
         String normalized = validatedBaseUrl(baseUrl);
-        if (!normalized.equals(this.baseUrl)) bearerToken = null;
+        if (!normalized.equals(this.baseUrl)) {
+            bearerToken = null;
+            unsafeModeStatus = UnsafeModeStatus.UNKNOWN;
+            unsafeModeOn = false;
+        }
         this.baseUrl = normalized;
     }
 
@@ -147,6 +151,44 @@ public class HarnessClient {
 
     private volatile String lastHealthCheckError = null;
     private volatile String lastReadinessNote = null;
+    private volatile UnsafeModeStatus unsafeModeStatus = UnsafeModeStatus.UNKNOWN;
+    // Off on every start; only the operator turns it on (setUnsafeMode), and only
+    // while the harness reports the switch on with a valid acknowledgement.
+    private volatile boolean unsafeModeOn = false;
+
+    /** The unsafe-mode status GET /health/details reported at the last connection check. */
+    public UnsafeModeStatus getUnsafeModeStatus() {
+        return unsafeModeStatus;
+    }
+
+    /** Whether /analyze and /engagement/{host}/run requests carry unsafe_mode: true. */
+    public boolean isUnsafeModeOn() {
+        return unsafeModeOn;
+    }
+
+    /** The operator's unsafe-mode choice. Turning it on is refused (IllegalStateException
+     * with the reason) unless the harness reports the switch on and the acknowledgement valid. */
+    public synchronized void setUnsafeMode(boolean on) {
+        if (on && !unsafeModeStatus.available()) {
+            unsafeModeOn = false;
+            throw new IllegalStateException("Unsafe mode unavailable: " + unsafeModeStatus.reason());
+        }
+        unsafeModeOn = on;
+    }
+
+    /** A 403 to a request that asked for unsafe mode: the server's reason, cleaned for display. */
+    static HarnessException unsafeRefusal(String body) {
+        String reason = null;
+        try {
+            var detail = responseObject(body).get("detail");
+            if (detail != null && detail.isJsonPrimitive() && detail.getAsJsonPrimitive().isString()) {
+                reason = UnsafeModeStatus.clean(detail.getAsString());
+            }
+        } catch (HarnessException unreadable) {
+            reason = null;
+        }
+        return failed("refused", "Refused (403): " + (reason == null ? "the harness refused unsafe mode" : reason));
+    }
 
     private static HarnessException failed(String kind, String message) {
         return new HarnessException(kind, message);
@@ -278,6 +320,15 @@ public class HarnessClient {
      * readiness is read from GET /health/details into getLastReadinessNote(). */
     public boolean connectionCheck() {
         lastReadinessNote = null;
+        unsafeModeStatus = UnsafeModeStatus.UNKNOWN;
+        try {
+            return connectionCheckInner();
+        } finally {
+            if (!unsafeModeStatus.available()) unsafeModeOn = false;
+        }
+    }
+
+    private boolean connectionCheckInner() {
         if (!healthCheck()) return false;
         try {
             com.google.gson.JsonObject pairing = getJson("/pairing/check", Duration.ofSeconds(5));
@@ -303,6 +354,7 @@ public class HarnessClient {
     private String readinessNote() {
         try {
             com.google.gson.JsonObject details = getJson("/health/details", Duration.ofSeconds(5));
+            unsafeModeStatus = UnsafeModeStatus.fromDetails(details);
             List<String> notes = new java.util.ArrayList<>();
             if (!stringField(details, "status") || !"ok".equals(details.get("status").getAsString())) {
                 com.google.gson.JsonObject backend = details.has("ollama") && details.get("ollama").isJsonObject()
@@ -553,6 +605,9 @@ public class HarnessClient {
     }
 
     public AnalysisResponse analyze(AnalysisRequest request) throws HarnessException {
+        // Absent unless the operator turned unsafe mode on: a safe request is unchanged.
+        boolean unsafe = unsafeModeOn;
+        request.unsafe_mode = unsafe ? Boolean.TRUE : null;
         String body = gson.toJson(request);
         HttpRequest req = newRequestBuilder("/analyze", Duration.ofSeconds(analysisTimeoutSeconds))
                 .header("Content-Type", "application/json")
@@ -562,6 +617,7 @@ public class HarnessClient {
         HttpResponse<String> resp = sendBounded(req);
 
         requireAuthenticatedResponse(resp);
+        if (unsafe && resp.statusCode() == 403) throw unsafeRefusal(resp.body());
         if (resp.statusCode() != 200) {
             throw httpFailure(resp.statusCode());
         }
@@ -953,6 +1009,37 @@ public class HarnessClient {
         body.put("base_url", baseUrl);
         body.put("roles", roles);
         return postJson("/engagement/" + h + "/advance", body, longTimeout());
+    }
+
+    /** The POST /engagement/{host}/run body; unsafe_mode is present only when `unsafe`. */
+    static java.util.Map<String, Object> engagementRunBody(String baseUrl, int maxTargets, int maxRounds,
+                                                           boolean execute, boolean unsafe) {
+        java.util.Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("base_url", baseUrl == null ? "" : baseUrl);
+        body.put("max_targets", maxTargets);
+        body.put("max_rounds", maxRounds);
+        body.put("execute", execute);
+        if (unsafe) body.put("unsafe_mode", true);
+        return body;
+    }
+
+    /** POST /engagement/{host}/run -- the engagement driver (plan only unless execute and
+     * engagement.driver_execute). Carries unsafe_mode: true only while the operator has it on;
+     * a 403 then names the server's reason. */
+    public com.google.gson.JsonObject engagementRun(String host, String baseUrl, int maxTargets, int maxRounds,
+                                                    boolean execute) throws HarnessException {
+        boolean unsafe = unsafeModeOn;
+        String path = "/engagement/" + URLEncoder.encode(host, StandardCharsets.UTF_8) + "/run";
+        HttpRequest req = newRequestBuilder(path, longTimeout())
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(gson.toJson(
+                        engagementRunBody(baseUrl, maxTargets, maxRounds, execute, unsafe))))
+                .build();
+        HttpResponse<String> resp = sendBounded(req);
+        requireAuthenticatedResponse(resp);
+        if (unsafe && resp.statusCode() == 403) throw unsafeRefusal(resp.body());
+        if (resp.statusCode() != 200) throw httpFailure(resp.statusCode());
+        return responseObject(resp.body());
     }
 
     /** GET /activity?since=N -- the live agent-activity feed (V1). since=0 primes a snapshot. */
