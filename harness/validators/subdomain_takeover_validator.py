@@ -62,6 +62,64 @@ _FINGERPRINTS: list[tuple[str, str, re.Pattern]] = [
 _WATCHED_SUFFIXES = tuple(sorted({p[1] for p in _FINGERPRINTS}))
 
 
+# Body-only leads (no provider suffix to bind them to a CNAME): an
+# application's own not-found page can carry the same words.
+_BODY_LEADS: list[tuple[str, re.Pattern]] = [
+    ("Fastly", re.compile(r"do not know how to serve", re.IGNORECASE)),
+    ("CloudFront/S3", re.compile(r"the request could not be satisfied", re.IGNORECASE)),
+    ("Netlify/Vercel", re.compile(r"this domain is not configured", re.IGNORECASE)),
+    ("Shopify", re.compile(r"backend not found", re.IGNORECASE)),
+    ("Help Scout", re.compile(r"we could not find what you're looking for", re.IGNORECASE)),
+    ("Zendesk/Tumblr", re.compile(r"unrecognized domain", re.IGNORECASE)),
+    ("GitHub/Bitbucket", re.compile(r"repository not found", re.IGNORECASE)),
+]
+
+
+def judge_takeover(host: str, cname_chain: list[str] | None, status: int | None,
+                   body: str) -> tuple[str, float, str, str]:
+    """(status, confidence, summary, evidence) for one host from passive data:
+    its CNAME chain (None = not resolved) and the captured answer. A provider
+    fingerprint on a host that is, or CNAMEs to, that provider's suffix is the
+    validator's confirmation rule; a fingerprint without that DNS binding, or a
+    404 on a CNAME, is a lead; nothing else is evidence. Nothing is claimed."""
+    host = (host or "").lower().rstrip(".")
+    chain = [c.lower().rstrip(".") for c in (cname_chain or [])]
+    names = [host, *chain]
+    dns = "not resolved" if cname_chain is None else (" -> ".join(chain) or "no CNAME")
+    evidence = f"host={host} cname={dns} status={status}"
+    if status is None:
+        return "inconclusive", 0.0, "No captured response to match against takeover fingerprints.", evidence
+    text = body or ""
+    for provider, suffix, pattern in _FINGERPRINTS:
+        if pattern.search(text):
+            bound = next((n for n in names if n.endswith(suffix)), None)
+            if bound:
+                return ("confirmed", 0.9,
+                        f"{host} serves {provider}'s unclaimed-resource page and {bound} is at {provider} "
+                        f"({suffix}): if the resource is unclaimed, whoever registers it controls the subdomain.",
+                        f"{evidence} provider={provider}")
+            return ("supported", 0.4,
+                    f"The captured answer carries the {provider} unclaimed-resource fingerprint, but DNS does not "
+                    f"place {host} at {provider} ({dns}): a lead to check by hand, not proof.",
+                    f"{evidence} provider={provider}")
+    for provider, pattern in _BODY_LEADS:
+        if pattern.search(text):
+            return ("supported", 0.4,
+                    f"The captured answer carries a {provider} unclaimed-resource wording -- a takeover lead, not "
+                    "proof: an application's own not-found page can use the same words.",
+                    f"{evidence} provider={provider}")
+    at_provider = next((n for n in chain if n.endswith(_WATCHED_SUFFIXES)), None)
+    if status == 404 and at_provider:
+        return ("supported", 0.5, f"{host} CNAMEs to {at_provider} and answers 404 with no known fingerprint: "
+                                  "check whether that provider resource is unclaimed.", evidence)
+    if not text.strip():
+        return "rejected", 0.6, "No response body to match against subdomain-takeover fingerprints.", evidence
+    if status == 404:
+        return ("supported", 0.35, "The endpoint returns 404 with no known takeover fingerprint -- check whether "
+                                   "this host's CNAME points at an unclaimed provider resource.", evidence)
+    return "rejected", 0.7, "No dangling-service fingerprint matched in the captured response.", evidence
+
+
 @dataclass
 class TakeoverTestResult:
     test_name: str

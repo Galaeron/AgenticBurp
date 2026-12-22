@@ -15,9 +15,9 @@ for the plan's capability (OBSERVATION_FIELD). Anything else is refused as
 Evidence-only capabilities (store.capability_can_confirm is False) never return
 "confirmed": a positive judgement is recorded as "supported".
 
-POST /validation-results takes a verdict only from VERDICT_POSTERS, the arms
-whose move waits on an owner decision; any other capability may post there only
-a plumbing status (accepts_verdict), and is refused "observations_required".
+Every Burp arm posts observations. POST /validation-results takes only a
+plumbing status (accepts_verdict: no typed executor, a refused send, a failed
+arm); a verdict there is refused "observations_required".
 """
 from __future__ import annotations
 
@@ -26,10 +26,13 @@ from typing import Callable, Optional
 from pydantic import BaseModel, Field
 
 from harness.models import PlaneValidationSubmission
-from harness.plane_arms import (DeserializationObservation, FileUploadObservation, OAuthObservation,
-                                SmugglingObservation, SqlInjectionObservation, WorkflowReplayObservation,
-                                judge_deserialization, judge_file_upload, judge_oauth, judge_smuggling,
-                                judge_sql_injection, judge_workflow_replay)
+from harness.plane_arms import (CollaboratorObservation, DeserializationObservation, FileUploadObservation,
+                                IdentityCompareObservation, LogoutInvalidationObservation, OAuthObservation,
+                                SessionFixationObservation, SmugglingObservation, SqlInjectionObservation,
+                                SubdomainTakeoverObservation, WorkflowReplayObservation, judge_collaborator,
+                                judge_deserialization, judge_file_upload, judge_identity_compare,
+                                judge_logout_invalidation, judge_oauth, judge_session_fixation, judge_smuggling,
+                                judge_sql_injection, judge_subdomain_takeover, judge_workflow_replay)
 from harness.plane_verdict import PlaneVerdict as PlaneVerdict
 from harness.plane_verdict import from_result as _from_result
 
@@ -339,6 +342,11 @@ class PlaneObservationSubmission(BaseModel):
     smuggling: Optional[SmugglingObservation] = None
     sql_injection: Optional[SqlInjectionObservation] = None
     workflow_replay: Optional[WorkflowReplayObservation] = None
+    identity_compare: Optional[IdentityCompareObservation] = None
+    session_fixation: Optional[SessionFixationObservation] = None
+    logout_invalidation: Optional[LogoutInvalidationObservation] = None
+    collaborator: Optional[CollaboratorObservation] = None
+    subdomain_takeover: Optional[SubdomainTakeoverObservation] = None
 
 
 def _judge_csp(obs: CspClickjackingObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
@@ -911,27 +919,25 @@ _JUDGES: dict[str, tuple[str, Callable[..., PlaneVerdict]]] = {
     "http_request_smuggling_detection": ("smuggling", judge_smuggling),
     "sql_injection_validation": ("sql_injection", judge_sql_injection),
     "workflow_replay_compare": ("workflow_replay", judge_workflow_replay),
+    "cross_identity_compare": ("identity_compare", judge_identity_compare),
+    "authorization_boundary_compare": ("identity_compare", judge_identity_compare),
+    "session_fixation_compare": ("session_fixation", judge_session_fixation),
+    "logout_invalidation_compare": ("logout_invalidation", judge_logout_invalidation),
+    "controlled_callback_probe": ("collaborator", judge_collaborator),
+    "xxe_validation": ("collaborator", judge_collaborator),
+    "subdomain_takeover_detection": ("subdomain_takeover", judge_subdomain_takeover),
 }
 
-# The capabilities whose Burp arm still posts its own verdict to
-# /validation-results, each waiting on an owner decision: the identity pool and
-# POST /sessions (identityCompare*, sessionFixationCompare*, logoutInvalidationCompare*),
-# Burp Collaborator (controlledCallbackProbe, xxeValidation) and where subdomain
-# takeover runs. Every other capability is judged here from its observations.
-VERDICT_POSTERS = frozenset({
-    "cross_identity_compare", "authorization_boundary_compare",
-    "session_fixation_compare", "logout_invalidation_compare",
-    "controlled_callback_probe", "xxe_validation", "subdomain_takeover_detection",
-})
-# What any capability may still post to /validation-results: plumbing, never a
+# What any capability may post to /validation-results: plumbing, never a
 # judgement. "inconclusive" is the extension's "no typed executor" answer and
 # "error" a send the live policy refused (or an arm that failed).
 PLUMBING_STATUSES = frozenset({"inconclusive", "error"})
 
 
-def accepts_verdict(capability: str, status: str, confirmed: bool) -> bool:
-    """Whether /validation-results takes this status for the plan's capability."""
-    return capability in VERDICT_POSTERS or (status in PLUMBING_STATUSES and not confirmed)
+def accepts_verdict(status: str, confirmed: bool) -> bool:
+    """Whether /validation-results takes this status: plumbing only (every
+    capability posts its judgement as observations)."""
+    return status in PLUMBING_STATUSES and not confirmed
 
 
 # The body field each migrated capability posts (and the Java arm fills).

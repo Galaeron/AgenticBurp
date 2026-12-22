@@ -310,3 +310,289 @@ def judge_workflow_replay(obs: WorkflowReplayObservation, plan: dict, can_confir
                                              f"{key}={obs.tampered_value!r} (HTTP {obs.tamper_status}) but no "
                                              "independent read could show what it stored; not a negative result.",
                         evidence)
+
+
+# --- Identity pool and session lifecycle (the Burp plane picks the exchanges
+# from its pool and replays them; the rules below decide). ---
+
+_POOL_UNAVAILABLE = {
+    "no_candidates": "No second captured exchange fits this comparison in the Burp pool: capture the same "
+                     "operation for the other identity (or the other side of the login/logout) and retry.",
+    "cancelled": "The analyst cancelled the comparison-exchange picker; nothing was compared.",
+    "unknown_fingerprint": "No captured exchange in the Burp pool matches the supplied candidate fingerprint.",
+}
+_BODY_CAP = 65536
+
+
+class PoolProbeObservation(BaseModel):
+    """One response: status_code -1 = no response; body capped at 65536."""
+    status_code: int = -1
+    body: str = Field(default="", max_length=_BODY_CAP)
+
+
+class IdentityCompareObservation(BaseModel):
+    """cross_identity_compare / authorization_boundary_compare: identity A's
+    replayed request (source), identity B's (candidate), A's credentials
+    against B's resource (attempt: B's object id swapped in for IDOR, A's own
+    request for a same-URL boundary) and that attempt with Cookie and
+    Authorization removed (anon, null when not sent). `unavailable` names why
+    no comparison ran (no_candidates, cancelled, unknown_fingerprint)."""
+    unavailable: str = Field(default="", max_length=40)
+    identifier_changed: bool = False
+    source: Optional[PoolProbeObservation] = None
+    candidate: Optional[PoolProbeObservation] = None
+    attempt: Optional[PoolProbeObservation] = None
+    anon: Optional[PoolProbeObservation] = None
+
+
+def _matches(x: PoolProbeObservation, y: PoolProbeObservation) -> tuple[bool, float]:
+    from harness.identity_compare import MATCH_THRESHOLD, similarity
+    score = similarity(x.body, y.body)
+    return x.status_code == y.status_code and score >= MATCH_THRESHOLD, score
+
+
+def _unavailable(reason: str) -> PlaneVerdict | None:
+    if not reason:
+        return None
+    return PlaneVerdict("inconclusive", 0.0, _POOL_UNAVAILABLE.get(reason, "No comparison was made."),
+                        f"unavailable={reason}")
+
+
+def judge_identity_compare(obs: IdentityCompareObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    """identity_compare.evaluate (the cross-identity validator's rule): A's
+    attempt must match B's protected response and an unauthenticated probe must
+    be denied relative to B; without that probe a match is supported only."""
+    from harness.identity_compare import Probe, evaluate
+    early = _unavailable(obs.unavailable)
+    if early is not None:
+        return early
+    capability = plan.get("capability") or ""
+    if capability == "cross_identity_compare" and not obs.identifier_changed:
+        return PlaneVerdict("invalid", 0.0, "IDOR test requires the candidate to reference a different object "
+                                            "identifier than the source request; none was found.", "")
+    source, candidate, attempt, anon = obs.source, obs.candidate, obs.attempt, obs.anon
+    if source is None or candidate is None or source.status_code < 0 or candidate.status_code < 0:
+        return PlaneVerdict("inconclusive", 0.0, "One baseline request returned no response.", "")
+    if attempt is None or attempt.status_code < 0:
+        return PlaneVerdict("inconclusive", 0.0, "The cross-identity attempt request returned no response.", "")
+
+    def probe(p: PoolProbeObservation) -> Probe:
+        return Probe(p.status_code, p.body)
+    ev = evaluate(capability, obs.identifier_changed, probe(source), probe(candidate), probe(attempt),
+                  probe(anon) if anon is not None and anon.status_code >= 0 else None)
+    status = ev.verdict.value.lower()
+    if status == "confirmed" and not can_confirm:
+        status = "supported"
+    return PlaneVerdict(status, ev.confidence, ev.summary, ev.detail)
+
+
+_SESSION_COOKIE_HINTS = ("session", "sess", "sid", "token", "auth", "phpsessid", "jsessionid", "connect.sid",
+                         "asp.net_sessionid")
+
+
+class SessionFixationObservation(BaseModel):
+    """session_fixation_compare (nothing sent): the Set-Cookie name -> value
+    pairs (first per name) of the captured exchange and of the other exchange
+    picked from the pool (one is pre-login, the other post-login)."""
+    unavailable: str = Field(default="", max_length=40)
+    source_cookies: dict[str, str] = Field(default_factory=dict, max_length=100)
+    other_cookies: dict[str, str] = Field(default_factory=dict, max_length=100)
+
+
+def session_cookie_name(names_a, names_b) -> str | None:
+    """A cookie name both sides set, preferring session-shaped names."""
+    shared = sorted(set(names_a) & set(names_b))
+    for hint in _SESSION_COOKIE_HINTS:
+        for name in shared:
+            if hint in name.lower():
+                return name
+    return shared[0] if shared else None
+
+
+def judge_session_fixation(obs: SessionFixationObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    """The same session id before and after login is the finding; a rotated id
+    is the mitigation."""
+    early = _unavailable(obs.unavailable)
+    if early is not None:
+        return early
+    name = session_cookie_name(obs.source_cookies, obs.other_cookies)
+    if name is None:
+        return PlaneVerdict("inconclusive", 0.0, "Neither exchange's Set-Cookie headers share a common cookie name "
+                                                 "to compare.", "")
+    before, after = obs.source_cookies[name].strip(), obs.other_cookies[name].strip()
+    detail = f"cookieCompared={name} preLoginSession={before} postLoginSession={after}"
+    if not before or not after:
+        return PlaneVerdict("invalid", 0.0, "Session fixation check requires a captured session cookie value from "
+                                            "both before and after authentication; one or both is missing.", detail)
+    if before == after:
+        return PlaneVerdict("confirmed" if can_confirm else "supported", 0.9,
+                            "The session identifier is IDENTICAL before and after login -- the server does not rotate "
+                            "the session ID on authentication, so a pre-set session value becomes the victim's "
+                            "authenticated session once they log in.", detail)
+    return PlaneVerdict("rejected", 0.85, "The session identifier changed after login -- the server rotates the "
+                                          "session ID on authentication, the expected mitigation for session "
+                                          "fixation.", detail)
+
+
+class LogoutInvalidationObservation(BaseModel):
+    """logout_invalidation_compare: the pre-logout protected exchange picked from
+    the pool (as captured), the same request replayed after the logout, and
+    that replay with Cookie and Authorization removed (anon, null when not
+    sent)."""
+    unavailable: str = Field(default="", max_length=40)
+    pre_logout: Optional[PoolProbeObservation] = None
+    post_logout: Optional[PoolProbeObservation] = None
+    anon: Optional[PoolProbeObservation] = None
+
+
+def judge_logout_invalidation(obs: LogoutInvalidationObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    """The old session still matching the pre-logout response, and differing
+    from the anonymous one, is the finding."""
+    early = _unavailable(obs.unavailable)
+    if early is not None:
+        return early
+    pre, post, anon = obs.pre_logout, obs.post_logout, obs.anon
+    if pre is None or post is None:
+        return PlaneVerdict("invalid", 0.0, "Logout invalidation check requires both a pre-logout authenticated "
+                                            "baseline and a post-logout reuse attempt against the same resource.", "")
+    if post.status_code < 0:
+        return PlaneVerdict("inconclusive", 0.0, "Replaying the old session against the protected resource returned "
+                                                 "no response.", "")
+    still, r_vs_a = _matches(post, pre)
+    detail = f"statusPreLogout={pre.status_code} statusPostLogout={post.status_code} bodySimilarity={r_vs_a:.3f}"
+    if not still:
+        return PlaneVerdict("rejected", 0.8, "The old session was rejected when reused after logout -- the server "
+                                             "appears to invalidate the session server-side.", detail)
+    if anon is None or anon.status_code < 0:
+        return PlaneVerdict("inconclusive", 0.5, "The old session still produced a response matching the pre-logout "
+                                                 "one, but no unauthenticated baseline was captured, so a public "
+                                                 "resource can't be ruled out. Treat as supporting evidence only.",
+                            detail)
+    public, r_vs_n = _matches(post, anon)
+    if public:
+        return PlaneVerdict("inconclusive", 0.3, "The old session's post-logout response matches what an "
+                                                 "unauthenticated request sees -- the resource may simply be public.",
+                            f"statusPostLogout={post.status_code} statusAnon={anon.status_code}")
+    return PlaneVerdict("confirmed" if can_confirm else "supported", 0.88,
+                        "The old session, reused after logout, still produced the pre-logout authenticated response, "
+                        "which differs from what an unauthenticated request sees: the session was not invalidated "
+                        "server-side.", f"{detail} statusAnon={anon.status_code} reuseVsAnon={r_vs_n:.3f}")
+
+
+# --- Burp Collaborator (active mode only). ---
+
+# An interaction counts only for its own payload id, from the send to this
+# long after it (the plane polls about ten seconds); CLOCK_SKEW_MS allows the
+# Collaborator server's clock to run slightly behind Burp's.
+OOB_WINDOW_MS = 120_000
+CLOCK_SKEW_MS = 5_000
+
+
+class OobPayloadObservation(BaseModel):
+    """One Collaborator payload placed in the request: its interaction id and
+    host name, the parameter it went into ("" = the XML body), whether the send went out and
+    when (epoch ms)."""
+    payload_id: str = Field(default="", max_length=200)
+    payload_host: str = Field(default="", max_length=300)
+    parameter: str = Field(default="", max_length=200)
+    sent: bool = False
+    sent_at_ms: int = -1
+
+
+class OobInteractionObservation(BaseModel):
+    """One interaction the Collaborator client returned: its id (the payload
+    it belongs to), type (DNS, HTTP, SMTP) and time (epoch ms)."""
+    payload_id: str = Field(default="", max_length=200)
+    type: str = Field(default="", max_length=20)
+    time_ms: int = -1
+
+
+class CollaboratorObservation(BaseModel):
+    """controlled_callback_probe and xxe_validation. active_mode: the dispatch
+    policy's active_enabled (passive runs send no payload). applicable: a
+    callback-shaped parameter (SSRF) or an XML body (XXE) was found.
+    collaborator_available: Burp could generate a payload."""
+    active_mode: bool = False
+    applicable: bool = False
+    collaborator_available: bool = False
+    payloads: list[OobPayloadObservation] = Field(default_factory=list, max_length=10)
+    interactions: list[OobInteractionObservation] = Field(default_factory=list, max_length=200)
+
+
+def matched_interactions(obs: CollaboratorObservation) -> list[tuple[OobPayloadObservation, list[str]]]:
+    """Each sent payload with the interaction types that belong to it: same id,
+    inside its send window. An interaction matching no payload is no evidence."""
+    out = []
+    for p in obs.payloads:
+        if not (p.sent and p.payload_id and p.sent_at_ms >= 0):
+            continue
+        types = sorted({i.type for i in obs.interactions
+                        if i.payload_id == p.payload_id
+                        and p.sent_at_ms - CLOCK_SKEW_MS <= i.time_ms <= p.sent_at_ms + OOB_WINDOW_MS})
+        out.append((p, types))
+    return out
+
+
+def judge_collaborator(obs: CollaboratorObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    """An out-of-band interaction bound to a payload this run sent is the
+    finding; none in the window is inconclusive (delayed, filtered egress or
+    another payload shape), never a negative. A passive run (by the arm's
+    report or the live policy) proves nothing by interaction."""
+    xxe = plan.get("capability") == "xxe_validation"
+    if not obs.applicable:
+        return PlaneVerdict("invalid", 0.0,
+                            "This request's body is not XML (by Content-Type or content shape) -- xxe_validation does "
+                            "not apply." if xxe else
+                            "No URL/callback/image-like parameter was available on this request for "
+                            "controlled_callback_probe to target.", "")
+    if not obs.active_mode or plan.get("active_enabled") is not True:
+        return PlaneVerdict("invalid", 0.0, "Not applicable (passive): Burp Collaborator payloads are sent in active "
+                                            "mode only; no interaction from a passive run is evidence.",
+                            f"interactions posted={len(obs.interactions)}")
+    if not obs.collaborator_available:
+        return PlaneVerdict("inconclusive", 0.0, "Burp Collaborator is unavailable (requires Burp Suite Professional "
+                                                 "with a Collaborator server configured); nothing was sent.", "")
+    matched = matched_interactions(obs)
+    if not matched:
+        return PlaneVerdict("inconclusive", 0.0, "No Collaborator payload was sent.", "")
+    unbound = sum(1 for i in obs.interactions if not any(
+        i.payload_id == p.payload_id and p.sent_at_ms - CLOCK_SKEW_MS <= i.time_ms <= p.sent_at_ms + OOB_WINDOW_MS
+        for p, _ in matched))
+    for p, types in matched:
+        if types:
+            where = "an external entity declaration in the request body" if xxe else f"parameter {p.parameter!r}"
+            return PlaneVerdict("confirmed" if can_confirm else "supported", 0.93,
+                                f"A Collaborator interaction ({','.join(types)}) bound to the unique payload placed in "
+                                f"{where} arrived after the send: the server made an outbound request to "
+                                "infrastructure this harness controls.",
+                                f"param={p.parameter} payload={p.payload_id} interactionTypes={types} "
+                                f"attempted={len(matched)}")
+    note = f" {unbound} interaction(s) matched no payload or fell outside the send window." if unbound else ""
+    return PlaneVerdict("inconclusive", 0.35 if not xxe else 0.4,
+                        f"No Collaborator interaction was observed within the polling window across {len(matched)} "
+                        "payload(s). Absence in a bounded window is not proof the server never made the request "
+                        f"(delayed, filtered on egress, or another payload shape).{note}",
+                        f"attempted={len(matched)} unbound={unbound}")
+
+
+# --- Subdomain takeover (passive: DNS and the captured answer only). ---
+
+class SubdomainTakeoverObservation(BaseModel):
+    """subdomain_takeover_detection (no request to the target): the captured
+    exchange's host, its CNAME chain as resolved by DNS (dns_resolved false =
+    the lookup failed or was not made), and the captured response."""
+    host: str = Field(default="", max_length=253)
+    dns_resolved: bool = False
+    cname_chain: list[str] = Field(default_factory=list, max_length=10)
+    response_status: Optional[int] = None
+    response_body: str = Field(default="", max_length=_BODY_CAP)
+
+
+def judge_subdomain_takeover(obs: SubdomainTakeoverObservation, plan: dict, can_confirm: bool) -> PlaneVerdict:
+    """subdomain_takeover_validator.judge_takeover over the captured answer."""
+    from harness.validators.subdomain_takeover_validator import judge_takeover
+    status, confidence, summary, evidence = judge_takeover(
+        obs.host, obs.cname_chain if obs.dns_resolved else None, obs.response_status, obs.response_body)
+    if status == "confirmed" and not can_confirm:
+        status = "supported"
+    return PlaneVerdict(status, confidence, summary, evidence)

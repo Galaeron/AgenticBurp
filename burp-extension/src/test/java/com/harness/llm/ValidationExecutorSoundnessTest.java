@@ -352,21 +352,16 @@ final class ValidationExecutorSoundnessTest {
 
     // --------------------------------------------------------------
     @Test
-    @DisplayName("R29: an application 'project not found' 404 is a lead, not a confirmed takeover")
-    void takeoverApplication404IsNotConfirmed() throws Exception {
+    @DisplayName("R29: takeover is passive: the captured answer is posted, nothing is sent")
+    void takeoverPostsTheCapturedAnswerAndSendsNothing() throws Exception {
         Run run = execute("subdomain_takeover_detection", request("GET", "/projects/missing", "", Map.of()),
                 Reply.of(404, "Project not found"), always(404, "Project not found"));
-        assertFalse(run.confirmed(), "app 404: " + run.status() + " " + run.submission().summary);
+        // Verdict (a lead, never confirmed) is the harness's: judge_takeover, pinned in test_plane_arms.
+        var o = run.observation().subdomain_takeover;
+        assertEquals(404, o.response_status);
+        assertEquals("Project not found", o.response_body);
+        assertFalse(o.host.isEmpty());
         assertEquals(0, run.sent().size(), "passive check sends nothing");
-    }
-
-    @Test
-    @DisplayName("R29 control: an ordinary response without a takeover phrase stays unconfirmed")
-    void takeoverOrdinaryResponseControl() throws Exception {
-        Run run = execute("subdomain_takeover_detection", request("GET", "/projects/existing", "", Map.of()),
-                Reply.of(200, SAME), always(200, SAME));
-        assertFalse(run.confirmed());
-        assertEquals("rejected", run.status());
     }
 
     // --------------------------------------------------------------

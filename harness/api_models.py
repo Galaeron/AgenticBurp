@@ -76,9 +76,10 @@ class SessionInfo(_Reply):
 
 
 class SessionCreated(_Reply):
-    """POST /sessions reply. The new session's id is `id` here, `session_id`
-    in GET /hosts/{host}/sessions."""
+    """POST /sessions reply. The new session's id is in both `id` and
+    `session_id` (the name GET /hosts/{host}/sessions uses)."""
     id: str
+    session_id: str
     identity_id: str
     host: str
     exchange_hash: str

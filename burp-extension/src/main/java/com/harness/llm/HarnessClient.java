@@ -715,7 +715,7 @@ public class HarnessClient {
      * All named identities registered via POST /identities -- see
      * identity.Identity. Used to populate the "which identity is this
      * session" picker when registering a new session, and to resolve
-     * IdentityCompareLogic's picker labels alongside sessionsForHost().
+     * identityCompare()'s picker labels alongside sessionsForHost().
      */
     public List<IdentityInfo> listIdentities() throws HarnessException {
         HttpRequest req = newRequestBuilder("/identities", Duration.ofSeconds(timeoutSeconds))
@@ -755,7 +755,7 @@ public class HarnessClient {
     /**
      * Registers a session linking `exchangeHash` (the same SHA-256
      * fingerprint ValidationExecutor.exchangeFingerprint() computes --
-     * see IdentityCompareLogic's docstring for the verified match
+     * see ExchangeFingerprint for the verified match
      * between this and harness/planner.py::exchange_fingerprint()) to
      * an existing identity. This is the write side that makes
      * sessionsForHost() return anything at all -- without a caller of

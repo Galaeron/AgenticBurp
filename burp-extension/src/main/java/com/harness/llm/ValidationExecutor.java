@@ -4,7 +4,6 @@ import burp.api.montoya.MontoyaApi;
 import burp.api.montoya.collaborator.CollaboratorClient;
 import burp.api.montoya.collaborator.CollaboratorPayload;
 import burp.api.montoya.collaborator.Interaction;
-import burp.api.montoya.collaborator.InteractionFilter;
 import burp.api.montoya.http.message.HttpRequestResponse;
 import burp.api.montoya.http.message.HttpHeader;
 import burp.api.montoya.http.message.params.HttpParameter;
@@ -13,16 +12,22 @@ import burp.api.montoya.http.message.requests.HttpRequest;
 import com.harness.llm.logic.CommandInjectionSleeps;
 import com.harness.llm.logic.CsrfForgery;
 import com.harness.llm.logic.SubdomainTakeoverLogic;
+import com.harness.llm.model.AnalysisModels.CollaboratorObservation;
+import com.harness.llm.model.AnalysisModels.IdentityCompareObservation;
+import com.harness.llm.model.AnalysisModels.LogoutInvalidationObservation;
+import com.harness.llm.model.AnalysisModels.OobInteractionObservation;
+import com.harness.llm.model.AnalysisModels.OobPayloadObservation;
+import com.harness.llm.model.AnalysisModels.PoolProbeObservation;
+import com.harness.llm.model.AnalysisModels.SessionFixationObservation;
+import com.harness.llm.model.AnalysisModels.SubdomainTakeoverObservation;
 import com.harness.llm.logic.ExchangeFingerprint;
 import com.harness.llm.logic.FileUploadProbe;
 import com.harness.llm.logic.IdentityCandidateResolver;
-import com.harness.llm.logic.IdentityCompareLogic;
 import com.harness.llm.logic.IdentityLabelResolver;
 import com.harness.llm.logic.JwtProbes;
 import com.harness.llm.logic.MassAssignmentProbe;
 import com.harness.llm.logic.PlanePolicy;
 import com.harness.llm.logic.PoolCandidateResolver;
-import com.harness.llm.logic.SessionLifecycleLogic;
 import com.harness.llm.logic.SsrfCallbackLogic;
 import com.harness.llm.logic.UrlIdentifierDiff;
 import com.harness.llm.logic.XssPayloads;
@@ -166,17 +171,17 @@ public final class ValidationExecutor {
                         case "subdomain_takeover_detection" -> subdomainTakeover(plan, source);
                         case "web_cache_poisoning_detection" -> webCachePoisoning(plan, source);
                         case "websocket_cswsh_validation" -> websocketCswsh(plan, source);
-                        default -> submit(plan, source, "inconclusive", 0, false, "No typed executor exists for capability '"+plan.capability+"'.", "");
+                        default -> submit(plan, source, "inconclusive", "No typed executor exists for capability '"+plan.capability+"'.");
                     }
                     // An arm that swallowed a refused send and returned without
                     // a result: the refusal is still reported (submit() words it).
                     if (dispatch.policy.refusal() != null && !submitted.contains(plan.id)) {
-                        submit(plan, source, "error", 0, false, "", "");
+                        submit(plan, source, "error", "");
                     }
                 } catch (Exception e) {
                     Outcome o=new Outcome(); o.status="error"; o.detail="Validation failed: "+e.getMessage();
                     outcomes.put(plan.id, o);
-                    submit(plan, source, o.status, 0, false, o.detail, "");
+                    submit(plan, source, o.status, o.detail);
                 } finally {
                     dispatches.remove(plan.id);
                     submitted.remove(plan.id);
@@ -290,7 +295,7 @@ public final class ValidationExecutor {
      * findings whenever two different captured identities received a
      * similar response for the *same URL* -- which cannot distinguish a
      * real authorization failure from a resource that is simply public
-     * (a homepage, a public listing). See IdentityCompareLogic's class
+     * (a homepage, a public listing). See harness/identity_compare.py's
      * doc for the full rationale; this method's job is only to gather
      * the four HTTP observations that logic needs and hand off the
      * decision to it, rather than deciding here.
@@ -319,8 +324,7 @@ public final class ValidationExecutor {
         if (candidateFingerprint == null) { identityCompareInternal(plan, source, null); return; }
         HttpRequestResponse explicit = exchangePool.get(candidateFingerprint);
         if (explicit == null) {
-            statusFor(plan, source, "inconclusive", 0, false,
-                    "No captured exchange in the pool matches the supplied candidate fingerprint '" + candidateFingerprint + "'.", "");
+            poolUnavailable(plan, source, "unknown_fingerprint");
             return;
         }
         identityCompareInternal(plan, source, explicit);
@@ -341,10 +345,7 @@ public final class ValidationExecutor {
         UrlIdentifierDiff.Diff diff;
         switch (r.outcome) {
             case NO_CANDIDATES -> {
-                String need = isIdor
-                        ? "No second captured request referencing a different object identifier for the same endpoint shape is available. Capture the same operation for a second identity with a different object id and retry."
-                        : "No second captured request for the same URL from a different identity is available. Capture the same operation as a second identity and retry.";
-                statusFor(plan, source, "inconclusive", 0, false, need, "");
+                poolUnavailable(plan, source, "no_candidates");
                 return;
             }
             case NEEDS_PICKER -> {
@@ -369,10 +370,10 @@ public final class ValidationExecutor {
                                     "This assertion is analyst-controlled; the harness will not invent credentials or session state.",
                             "Select comparison identity", JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, labels, labels[0]);
                 } catch (Exception e) {
-                    statusFor(plan, source, "inconclusive", 0, false, "No comparison identity was selected.", "");
+                    poolUnavailable(plan, source, "cancelled");
                     return;
                 }
-                if (selected[0] < 0) { statusFor(plan, source, "inconclusive", 0, false, "Comparison cancelled.", ""); return; }
+                if (selected[0] < 0) { poolUnavailable(plan, source, "cancelled"); return; }
 
                 candidate = candidates.get(selected[0]);
                 diff = diffs.get(selected[0]);
@@ -383,37 +384,27 @@ public final class ValidationExecutor {
             }
         }
 
-        var sourceReplay = send(plan, source.request());
-        var candidateReplay = send(plan, candidate.request());
-        if (sourceReplay.response() == null || candidateReplay.response() == null) {
-            statusFor(plan, source, "inconclusive", 0, false, "One baseline request returned no response.", "");
-            return;
+        // The harness judges (an IDOR candidate with no differing identifier is
+        // invalid there, so nothing is sent for it).
+        IdentityCompareObservation o = new IdentityCompareObservation();
+        o.identifier_changed = !isIdor || diff != null;
+        if (o.identifier_changed) {
+            var sourceReplay = send(plan, source.request());
+            var candidateReplay = send(plan, candidate.request());
+            o.source = poolProbe(sourceReplay);
+            o.candidate = poolProbe(candidateReplay);
+            if (sourceReplay.response() != null && candidateReplay.response() != null) {
+                HttpRequest attemptReq = isIdor ? applyIdentifierSwap(source.request(), diff) : source.request();
+                var attemptResp = send(plan, attemptReq);
+                o.attempt = poolProbe(attemptResp);
+                if (attemptResp.response() != null) {
+                    try { o.anon = poolProbe(send(plan, stripIdentityHeaders(attemptReq))); } catch (Exception ignored) {}
+                }
+            }
         }
-
-        HttpRequest attemptReq = (isIdor && diff != null) ? applyIdentifierSwap(source.request(), diff) : source.request();
-        var attemptResp = send(plan, attemptReq);
-        if (attemptResp.response() == null) {
-            statusFor(plan, source, "inconclusive", 0, false, "The cross-identity attempt request returned no response.", "");
-            return;
-        }
-
-        HttpRequestResponse anonResp = null;
-        try {
-            HttpRequest anonReq = stripIdentityHeaders(attemptReq);
-            anonResp = send(plan, anonReq);
-        } catch (Exception ignored) {}
-
-        IdentityCompareLogic.Probe sourceProbe = toProbe(sourceReplay);
-        IdentityCompareLogic.Probe candidateProbe = toProbe(candidateReplay);
-        IdentityCompareLogic.Probe attemptProbe = toProbe(attemptResp);
-        IdentityCompareLogic.Probe anonProbe = (anonResp == null || anonResp.response() == null) ? null : toProbe(anonResp);
-
-        boolean identifierChanged = !isIdor || diff != null;
-        IdentityCompareLogic.Evidence ev = IdentityCompareLogic.evaluate(
-                plan.capability, identifierChanged, sourceProbe, candidateProbe, attemptProbe, anonProbe);
-
-        String status = ev.confirmed ? "confirmed" : ev.verdict.name().toLowerCase(Locale.ROOT);
-        statusFor(plan, source, status, ev.confidence, ev.confirmed, ev.summary, ev.detail);
+        ObservationSubmission s = new ObservationSubmission();
+        s.identity_compare = o;
+        observe(plan, source, s);
     }
 
     /**
@@ -443,8 +434,7 @@ public final class ValidationExecutor {
         if (candidateFingerprint == null) { sessionFixationCompareInternal(plan, source, null); return; }
         HttpRequestResponse explicit = exchangePool.get(candidateFingerprint);
         if (explicit == null) {
-            statusFor(plan, source, "inconclusive", 0, false,
-                    "No captured exchange in the pool matches the supplied candidate fingerprint '" + candidateFingerprint + "'.", "");
+            poolUnavailable(plan, source, "unknown_fingerprint");
             return;
         }
         sessionFixationCompareInternal(plan, source, explicit);
@@ -459,9 +449,7 @@ public final class ValidationExecutor {
         HttpRequestResponse candidate;
         switch (r.outcome) {
             case NO_CANDIDATES -> {
-                statusFor(plan, source, "inconclusive", 0, false,
-                        "No other captured exchange with a Set-Cookie header is available to compare against. "
-                                + "Capture the pre-login response (the one that first sets the session cookie) and retry.", "");
+                poolUnavailable(plan, source, "no_candidates");
                 return;
             }
             case NEEDS_PICKER -> {
@@ -479,29 +467,22 @@ public final class ValidationExecutor {
                                     + "This assertion is analyst-controlled; the harness will not guess which is which.",
                             "Select comparison exchange", JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, labels, labels[0]);
                 } catch (Exception e) {
-                    statusFor(plan, source, "inconclusive", 0, false, "No comparison exchange was selected.", "");
+                    poolUnavailable(plan, source, "cancelled");
                     return;
                 }
-                if (selected < 0) { statusFor(plan, source, "inconclusive", 0, false, "Comparison cancelled.", ""); return; }
+                if (selected < 0) { poolUnavailable(plan, source, "cancelled"); return; }
                 candidate = candidates.get(selected);
             }
             default -> candidate = r.candidate; // RESOLVED
         }
 
-        Map<String, String> sourceCookies = extractSetCookiePairs(source);
-        Map<String, String> otherCookies = extractSetCookiePairs(candidate);
-        String cookieName = pickSessionCookieName(sourceCookies.keySet(), otherCookies.keySet());
-        if (cookieName == null) {
-            statusFor(plan, source, "inconclusive", 0, false,
-                    "Neither exchange's Set-Cookie headers share a common cookie name to compare.", "");
-            return;
-        }
-
-        SessionLifecycleLogic.Evidence ev = SessionLifecycleLogic.evaluateSessionFixation(
-                sourceCookies.get(cookieName), otherCookies.get(cookieName));
-        String fixationStatus = ev.confirmed ? "confirmed" : ev.verdict.name().toLowerCase(Locale.ROOT);
-        statusFor(plan, source, fixationStatus, ev.confidence, ev.confirmed, ev.summary,
-                "cookieCompared=" + cookieName + " " + ev.detail);
+        // The harness picks the session cookie both set and compares (nothing sent).
+        SessionFixationObservation o = new SessionFixationObservation();
+        o.source_cookies = extractSetCookiePairs(source);
+        o.other_cookies = extractSetCookiePairs(candidate);
+        ObservationSubmission s = new ObservationSubmission();
+        s.session_fixation = o;
+        observe(plan, source, s);
     }
 
     /**
@@ -522,8 +503,7 @@ public final class ValidationExecutor {
         if (candidateFingerprint == null) { logoutInvalidationCompareInternal(plan, source, null); return; }
         HttpRequestResponse explicit = exchangePool.get(candidateFingerprint);
         if (explicit == null) {
-            statusFor(plan, source, "inconclusive", 0, false,
-                    "No captured exchange in the pool matches the supplied candidate fingerprint '" + candidateFingerprint + "'.", "");
+            poolUnavailable(plan, source, "unknown_fingerprint");
             return;
         }
         logoutInvalidationCompareInternal(plan, source, explicit);
@@ -536,9 +516,7 @@ public final class ValidationExecutor {
         HttpRequestResponse protectedResource;
         switch (r.outcome) {
             case NO_CANDIDATES -> {
-                statusFor(plan, source, "inconclusive", 0, false,
-                        "No other captured exchange is available. Capture a request to a protected resource "
-                                + "made BEFORE this logout, using the same session, and retry.", "");
+                poolUnavailable(plan, source, "no_candidates");
                 return;
             }
             case NEEDS_PICKER -> {
@@ -556,60 +534,47 @@ public final class ValidationExecutor {
                                     + "This assertion is analyst-controlled; the harness will not guess which request that is.",
                             "Select pre-logout protected request", JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null, labels, labels[0]);
                 } catch (Exception e) {
-                    statusFor(plan, source, "inconclusive", 0, false, "No comparison exchange was selected.", "");
+                    poolUnavailable(plan, source, "cancelled");
                     return;
                 }
-                if (selected < 0) { statusFor(plan, source, "inconclusive", 0, false, "Comparison cancelled.", ""); return; }
+                if (selected < 0) { poolUnavailable(plan, source, "cancelled"); return; }
                 protectedResource = candidates.get(selected);
             }
             default -> protectedResource = r.candidate; // RESOLVED
         }
 
+        LogoutInvalidationObservation o = new LogoutInvalidationObservation();
+        o.pre_logout = poolProbe(protectedResource);
         var reuseReplay = send(plan, protectedResource.request());
-        if (reuseReplay.response() == null) {
-            statusFor(plan, source, "inconclusive", 0, false,
-                    "Replaying the old session against the protected resource returned no response.", "");
-            return;
+        o.post_logout = poolProbe(reuseReplay);
+        if (reuseReplay.response() != null) {
+            try { o.anon = poolProbe(send(plan, stripIdentityHeaders(protectedResource.request()))); } catch (Exception ignored) {}
         }
-
-        HttpRequestResponse anonResp = null;
-        try {
-            HttpRequest anonReq = stripIdentityHeaders(protectedResource.request());
-            anonResp = send(plan, anonReq);
-        } catch (Exception ignored) {}
-
-        SessionLifecycleLogic.Probe preLogoutProbe =
-                new SessionLifecycleLogic.Probe(protectedResource.response().statusCode(), protectedResource.response().bodyToString());
-        SessionLifecycleLogic.Probe postLogoutProbe = toSessionProbe(reuseReplay);
-        SessionLifecycleLogic.Probe anonProbe = (anonResp == null || anonResp.response() == null) ? null : toSessionProbe(anonResp);
-
-        SessionLifecycleLogic.Evidence ev = SessionLifecycleLogic.evaluateLogoutInvalidation(preLogoutProbe, postLogoutProbe, anonProbe);
-        String logoutStatus = ev.confirmed ? "confirmed" : ev.verdict.name().toLowerCase(Locale.ROOT);
-        statusFor(plan, source, logoutStatus, ev.confidence, ev.confirmed, ev.summary, ev.detail);
+        ObservationSubmission s = new ObservationSubmission();
+        s.logout_invalidation = o;
+        observe(plan, source, s);
     }
 
-    private static SessionLifecycleLogic.Probe toSessionProbe(HttpRequestResponse rr) {
-        int status = rr.response() == null ? 0 : rr.response().statusCode();
-        String body = rr.response() == null ? "" : rr.response().bodyToString();
-        return new SessionLifecycleLogic.Probe(status, body);
+    /** An identity-pool arm that compared nothing posts why (no_candidates, cancelled, unknown_fingerprint). */
+    private void poolUnavailable(TestPlan plan, HttpRequestResponse source, String reason) {
+        ObservationSubmission s = new ObservationSubmission();
+        switch (plan.capability) {
+            case "session_fixation_compare" -> { s.session_fixation = new SessionFixationObservation(); s.session_fixation.unavailable = reason; }
+            case "logout_invalidation_compare" -> { s.logout_invalidation = new LogoutInvalidationObservation(); s.logout_invalidation.unavailable = reason; }
+            default -> { s.identity_compare = new IdentityCompareObservation(); s.identity_compare.unavailable = reason; }
+        }
+        observe(plan, source, s);
     }
 
-    private static final String[] SESSION_COOKIE_NAME_HINTS = {
-            "session", "sess", "sid", "token", "auth",
-            "phpsessid", "jsessionid", "connect.sid", "asp.net_sessionid",
-    };
+    private static final int POOL_BODY_LIMIT = 65536;
 
-    /** Prefer a cookie name matching common session-cookie conventions; fall back to any shared name. */
-    private static String pickSessionCookieName(Set<String> namesA, Set<String> namesB) {
-        Set<String> shared = new HashSet<>(namesA);
-        shared.retainAll(namesB);
-        if (shared.isEmpty()) return null;
-        for (String hint : SESSION_COOKIE_NAME_HINTS) {
-            for (String name : shared) {
-                if (name.toLowerCase(Locale.ROOT).contains(hint)) return name;
-            }
+    private static PoolProbeObservation poolProbe(HttpRequestResponse rr) {
+        PoolProbeObservation p = new PoolProbeObservation();
+        if (rr != null && rr.response() != null) {
+            p.status_code = rr.response().statusCode();
+            p.body = capText(rr.response().bodyToString(), POOL_BODY_LIMIT);
         }
-        return shared.iterator().next();
+        return p;
     }
 
     /** Parses Set-Cookie response headers into {@code name -> value}, first occurrence wins per name. */
@@ -626,14 +591,9 @@ public final class ValidationExecutor {
             String name = nameValue.substring(0, eq).trim();
             String val = nameValue.substring(eq + 1).trim();
             pairs.putIfAbsent(name, val);
+            if (pairs.size() >= 100) break;
         }
         return pairs;
-    }
-
-    private static IdentityCompareLogic.Probe toProbe(HttpRequestResponse rr) {
-        int status = rr.response() == null ? 0 : rr.response().statusCode();
-        String body = rr.response() == null ? "" : rr.response().bodyToString();
-        return new IdentityCompareLogic.Probe(status, body);
     }
 
     /**
@@ -728,14 +688,13 @@ public final class ValidationExecutor {
     }
 
     /**
-     * v4.9. New capability -- the v4.6 handover explicitly flagged this as
-     * having zero case in the switch statement despite planner.py already
-     * generating plans for it. See SsrfCallbackLogic's class doc for the
-     * full design rationale (why Collaborator, why no weaker fallback).
-     *
-     * Requires Burp Suite Professional with a Collaborator server
-     * configured; degrades to an honest "inconclusive, here's why" status
-     * rather than a crash or a fabricated result when it isn't available.
+     * controlled_callback_probe -- active mode only. Places a unique Burp
+     * Collaborator payload (as an http:// URL) in each callback-shaped
+     * parameter (at most 3), polls Collaborator up to ~10s and posts the
+     * payloads (id, parameter, send time) and every interaction the client
+     * returned; the harness binds interactions to payloads and judges. A
+     * passive run sends nothing and posts active_mode=false. Needs Burp
+     * Suite Professional with a Collaborator server.
      */
     private void controlledCallbackProbe(TestPlan plan, HttpRequestResponse source) {
         HttpRequest req = source.request();
@@ -744,96 +703,101 @@ public final class ValidationExecutor {
             if (p.type() == HttpParameterType.COOKIE) continue;
             if (SsrfCallbackLogic.isCallbackCandidateParam(p.name())) {
                 candidates.add(p);
-                if (candidates.size() >= 3) break; // bounded, same spirit as MAX_BURST elsewhere in this file
+                if (candidates.size() >= 3) break;
             }
         }
-        if (candidates.isEmpty()) {
-            SsrfCallbackLogic.Evidence ev = SsrfCallbackLogic.evaluate(List.of());
-            statusFor(plan, source, ev.verdict.name().toLowerCase(Locale.ROOT), ev.confidence, ev.confirmed, ev.summary, ev.detail);
-            return;
+        CollaboratorObservation o = new CollaboratorObservation();
+        o.applicable = !candidates.isEmpty();
+        o.active_mode = activeMode(plan);
+        CollaboratorClient client = o.applicable && o.active_mode ? collaboratorClient(plan, source) : null;
+        if (client != null) {
+            try {
+                for (HttpParameter p : candidates) o.payloads.add(oobPayload(client.generatePayload(), p.name()));
+                o.collaborator_available = true;
+            } catch (IllegalStateException e) {
+                // generatePayload() throws when Collaborator is disabled.
+                o.payloads.clear();
+            }
         }
-
-        CollaboratorClient client;
-        List<CollaboratorPayload> payloads = new ArrayList<>();
-        try {
-            client = api.collaborator().createClient();
-            // generatePayload() is documented to throw IllegalStateException
-            // if Collaborator is disabled -- this is the real availability
-            // check, not createClient() itself.
-            for (int i = 0; i < candidates.size(); i++) payloads.add(client.generatePayload());
-        } catch (IllegalStateException e) {
-            statusFor(plan, source, "inconclusive", 0, false,
-                    "Burp Collaborator is unavailable (requires Burp Suite Professional with a Collaborator server "
-                            + "configured) -- controlled_callback_probe cannot run. " + e.getMessage(), "");
-            return;
-        } catch (Exception e) {
-            statusFor(plan, source, "error", 0, false, "Could not initialize Burp Collaborator: " + e.getMessage(), "");
-            return;
-        }
-
-        for (int i = 0; i < candidates.size(); i++) {
+        for (int i = 0; i < o.payloads.size(); i++) {
             HttpParameter p = candidates.get(i);
-            String calloutUrl = "http://" + payloads.get(i) + "/";
+            OobPayloadObservation payload = o.payloads.get(i);
+            String calloutUrl = "http://" + payload.payload_host + "/";
+            payload.sent_at_ms = System.currentTimeMillis();
             try {
                 send(plan, req.withParameter(HttpParameter.parameter(p.name(), calloutUrl, p.type())));
+                payload.sent = true;
             } catch (Exception ignored) {}
         }
+        if (client != null && o.collaborator_available) collectInteractions(client, o);
+        if (client != null || !o.applicable || !o.active_mode) postCollaborator(plan, source, o);
+    }
 
-        // Bounded poll -- interactions can take a few seconds to register
-        // server-side, so a single immediate check (the pattern used
-        // elsewhere in this file, e.g. rateLimit()) would produce false
-        // negatives here specifically. Polls up to ~10s total, exits as
-        // soon as any candidate has a hit.
-        List<SsrfCallbackLogic.CallbackAttempt> attempts = buildAttempts(candidates, payloads, client);
-        for (int round = 0; round < 5 && attempts.stream().noneMatch(a -> !a.interactionTypes.isEmpty()); round++) {
+    /** Whether the plan's dispatch policy has active mode on (Collaborator payloads need it). */
+    private boolean activeMode(TestPlan plan) {
+        HarnessClient.PlaneDispatch dispatch = dispatches.get(plan.id);
+        return dispatch != null && dispatch.policy.activeEnabled();
+    }
+
+    /** A Collaborator client, or null after posting why there is none
+     *  (unavailable -> observation; any other failure -> plumbing error). */
+    private CollaboratorClient collaboratorClient(TestPlan plan, HttpRequestResponse source) {
+        try {
+            return api.collaborator().createClient();
+        } catch (IllegalStateException e) {
+            CollaboratorObservation o = new CollaboratorObservation();
+            o.applicable = true;
+            o.active_mode = true;
+            postCollaborator(plan, source, o);
+        } catch (Exception e) {
+            statusFor(plan, source, "error", "Could not initialize Burp Collaborator: " + e.getMessage());
+        }
+        return null;
+    }
+
+    private static OobPayloadObservation oobPayload(CollaboratorPayload payload, String parameter) {
+        OobPayloadObservation o = new OobPayloadObservation();
+        o.payload_id = payload.id().toString();
+        o.payload_host = payload.toString();
+        o.parameter = parameter;
+        return o;
+    }
+
+    /** Polls up to 5x2s (interactions take a few seconds to register) until an
+     *  interaction carries one of our payload ids, then posts every interaction
+     *  the client holds (at most 200): the harness decides which are bound. */
+    private static void collectInteractions(CollaboratorClient client, CollaboratorObservation o) {
+        Set<String> ids = new HashSet<>();
+        for (OobPayloadObservation p : o.payloads) if (p.sent) ids.add(p.payload_id);
+        if (ids.isEmpty()) return;
+        List<Interaction> all = client.getAllInteractions();
+        for (int round = 0; round < 5 && all.stream().noneMatch(i -> ids.contains(i.id().toString())); round++) {
             try { Thread.sleep(2000); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); break; }
-            attempts = buildAttempts(candidates, payloads, client);
+            all = client.getAllInteractions();
         }
-
-        SsrfCallbackLogic.Evidence ev = SsrfCallbackLogic.evaluate(attempts);
-        String status = ev.confirmed ? "confirmed" : ev.verdict.name().toLowerCase(Locale.ROOT);
-        statusFor(plan, source, status, ev.confidence, ev.confirmed, ev.summary, ev.detail);
+        for (Interaction i : all) {
+            if (o.interactions.size() >= 200) break;
+            OobInteractionObservation x = new OobInteractionObservation();
+            x.payload_id = i.id().toString();
+            x.type = i.type().name();
+            x.time_ms = i.timeStamp().toInstant().toEpochMilli();
+            o.interactions.add(x);
+        }
     }
 
-    private static List<SsrfCallbackLogic.CallbackAttempt> buildAttempts(
-            List<HttpParameter> candidates, List<CollaboratorPayload> payloads, CollaboratorClient client) {
-        List<SsrfCallbackLogic.CallbackAttempt> out = new ArrayList<>();
-        for (int i = 0; i < candidates.size(); i++) {
-            String token = payloads.get(i).toString();
-            out.add(new SsrfCallbackLogic.CallbackAttempt(candidates.get(i).name(), token, interactionTypesFor(client, token)));
-        }
-        return out;
-    }
-
-    /** The one-line "get interaction types for this token" computation shared
-     * by every Collaborator-based capability -- extracted so it's stated once,
-     * not copy-pasted, even though each caller's own retry/poll SHAPE differs
-     * (SSRF polls across several candidate tokens per round; XXE below polls
-     * a single token). */
-    private static List<String> interactionTypesFor(CollaboratorClient client, String token) {
-        return client.getInteractions(InteractionFilter.interactionPayloadFilter(token))
-                .stream().map(h -> h.type().name()).distinct().toList();
-    }
-
-    /** Bounded poll for a single Collaborator payload token -- same reasoning
-     * and same 5x2s bound as controlledCallbackProbe's own poll above
-     * (interactions can take a few seconds to register server-side, so a
-     * single immediate check produces false negatives). Found live: xxeValidation
-     * originally checked exactly once with zero wait, unlike this identical
-     * underlying mechanism used for SSRF -- a likely source of false
-     * INCONCLUSIVE verdicts for XXE specifically. */
-    private static List<String> pollInteractionTypes(CollaboratorClient client, String token) {
-        List<String> types = interactionTypesFor(client, token);
-        for (int round = 0; round < 5 && types.isEmpty(); round++) {
-            try { Thread.sleep(2000); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); break; }
-            types = interactionTypesFor(client, token);
-        }
-        return types;
+    private void postCollaborator(TestPlan plan, HttpRequestResponse source, CollaboratorObservation o) {
+        ObservationSubmission s = new ObservationSubmission();
+        s.collaborator = o;
+        observe(plan, source, s);
     }
 
     private static final class Outcome { String status="inconclusive"; String detail=""; }
     private final Map<String, Outcome> outcomes = new ConcurrentHashMap<>();
-    private void statusFor(TestPlan p,HttpRequestResponse s,String st,double conf,boolean confirmed,String summary,String evidence){ Outcome o=new Outcome(); o.status=st; o.detail=summary; outcomes.put(p.id,o); submit(p,s,st,conf,confirmed,summary,evidence); }
+    /** A plumbing status (inconclusive or error), shown and posted to /validation-results. */
+    private void statusFor(TestPlan p, HttpRequestResponse s, String status, String summary) {
+        Outcome o = new Outcome(); o.status = status; o.detail = summary; outcomes.put(p.id, o);
+        submit(p, s, status, summary);
+    }
 
     // ---------------------------------------------------------------
     // csp_clickjacking_validation -- passive, no new request. Posts the
@@ -1308,13 +1272,22 @@ public final class ValidationExecutor {
         observe(plan, source, obs);
     }
 
-    // subdomain_takeover_detection -- passive; matches the captured response body
-    // against unclaimed-third-party-resource fingerprints. See SubdomainTakeoverLogic.
+    // subdomain_takeover_detection -- passive: no request to the target. Posts
+    // the captured answer and the host's CNAME chain (DNS only); the harness
+    // matches provider fingerprints. See SubdomainTakeoverLogic.
     private void subdomainTakeover(TestPlan plan, HttpRequestResponse source) {
+        SubdomainTakeoverObservation o = new SubdomainTakeoverObservation();
         var resp = source.response();
-        String body = resp == null ? null : resp.bodyToString();
-        SubdomainTakeoverLogic.Evidence ev = SubdomainTakeoverLogic.evaluate(status(source), body);
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        try { o.host = URI.create(source.request().url()).getHost(); } catch (Exception e) { o.host = null; }
+        if (o.host == null) o.host = "";
+        o.response_status = resp == null ? null : (int) resp.statusCode();
+        o.response_body = resp == null ? "" : capText(resp.bodyToString(), POOL_BODY_LIMIT);
+        List<String> chain = SubdomainTakeoverLogic.cnameChain(o.host);
+        o.dns_resolved = chain != null;
+        if (chain != null) o.cname_chain = chain;
+        ObservationSubmission s = new ObservationSubmission();
+        s.subdomain_takeover = o;
+        observe(plan, source, s);
     }
 
     // web_cache_poisoning_detection -- send an unkeyed-header (X-Forwarded-Host)
@@ -1510,10 +1483,9 @@ public final class ValidationExecutor {
     }
 
     // ---------------------------------------------------------------
-    // xxe_validation -- reuses the Collaborator infrastructure already
-    // built for controlled_callback_probe; the mechanism (an out-of-
-    // band interaction) is identical, only the injection point differs
-    // (an XML external entity in the body, not a URL-shaped parameter).
+    // xxe_validation -- active mode only: replaces the XML body with an
+    // external-entity document pointing at a unique Collaborator host and
+    // posts the payload and the interactions (as controlled_callback_probe).
     // See XxeCollaboratorLogic.
     // ---------------------------------------------------------------
     private void xxeValidation(TestPlan plan, HttpRequestResponse source) {
@@ -1522,30 +1494,28 @@ public final class ValidationExecutor {
         for (HttpHeader h : req.headers()) {
             if (h.name().equalsIgnoreCase("Content-Type")) { contentType = h.value(); break; }
         }
-        boolean isXml = XxeCollaboratorLogic.isXmlLike(contentType, req.bodyToString());
-        if (!isXml) {
-            XxeCollaboratorLogic.Evidence ev = XxeCollaboratorLogic.evaluate(false, List.of());
-            statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
-            return;
+        CollaboratorObservation o = new CollaboratorObservation();
+        o.applicable = XxeCollaboratorLogic.isXmlLike(contentType, req.bodyToString());
+        o.active_mode = activeMode(plan);
+        CollaboratorClient client = o.applicable && o.active_mode ? collaboratorClient(plan, source) : null;
+        if (client != null) {
+            try {
+                o.payloads.add(oobPayload(client.generatePayload(), ""));
+                o.collaborator_available = true;
+            } catch (IllegalStateException e) {
+                o.payloads.clear();
+            }
         }
-
-        CollaboratorClient client;
-        CollaboratorPayload payload;
-        try {
-            client = api.collaborator().createClient();
-            payload = client.generatePayload();
-        } catch (IllegalStateException e) {
-            statusFor(plan, source, "inconclusive", 0, false,
-                    "Burp Collaborator is unavailable (requires Burp Suite Professional with a Collaborator "
-                            + "server configured) -- xxe_validation cannot run. " + e.getMessage(), "");
-            return;
+        if (o.collaborator_available) {
+            OobPayloadObservation payload = o.payloads.get(0);
+            payload.sent_at_ms = System.currentTimeMillis();
+            try {
+                send(plan, req.withBody(XxeCollaboratorLogic.buildPayload(payload.payload_host)));
+                payload.sent = true;
+            } catch (Exception ignored) {}
+            collectInteractions(client, o);
         }
-
-        String payloadBody = XxeCollaboratorLogic.buildPayload(payload.toString());
-        send(plan, req.withBody(payloadBody));
-        List<String> types = pollInteractionTypes(client, payload.toString());
-        XxeCollaboratorLogic.Evidence ev = XxeCollaboratorLogic.evaluate(true, types);
-        statusFor(plan, source, ev.verdict().name().toLowerCase(Locale.ROOT), ev.confidence(), ev.confirmed(), ev.summary(), ev.detail());
+        if (client != null || !o.applicable || !o.active_mode) postCollaborator(plan, source, o);
     }
 
     // ---------------------------------------------------------------
@@ -1965,7 +1935,7 @@ public final class ValidationExecutor {
      */
     private void observe(TestPlan p, HttpRequestResponse source, ObservationSubmission obs) {
         HarnessClient.PlaneDispatch dispatch = dispatches.get(p.id);
-        if (dispatch != null && dispatch.policy.refusal() != null) { submit(p, source, "error", 0, false, "", ""); return; }
+        if (dispatch != null && dispatch.policy.refusal() != null) { submit(p, source, "error", ""); return; }
         submitted.add(p.id);
         obs.executor = "burp:" + p.capability;
         obs.source_exchange_hash = exchangeFingerprint(source);
@@ -1983,7 +1953,9 @@ public final class ValidationExecutor {
         outcomes.put(p.id, o);
     }
 
-    private void submit(TestPlan p,HttpRequestResponse source,String status,double confidence,boolean confirmed,String summary,String evidence){
+    /** Posts a plumbing status to /validation-results (the harness takes no verdict there). */
+    private void submit(TestPlan p, HttpRequestResponse source, String status, String summary) {
+        String evidence = "";
         HarnessClient.PlaneDispatch dispatch = dispatches.get(p.id);
         submitted.add(p.id);
         String refusal = dispatch == null ? null : dispatch.policy.refusal();
@@ -1992,32 +1964,20 @@ public final class ValidationExecutor {
             // whatever the arm concluded from a partial run (several swallow a
             // failed send). The refusal is reported instead, as "error", which
             // the coverage report shows as blocked, never as tested clean.
-            status = "error"; confidence = 0; confirmed = false;
+            status = "error";
             summary = "Refused by the live plane policy: " + refusal;
             evidence = dispatch.policy.sent() + " request(s) sent before the refusal";
             Outcome o = new Outcome(); o.status = "refused"; o.detail = summary;
             outcomes.put(p.id, o);
         }
-        ValidationSubmission v=new ValidationSubmission(); v.plan_id=p.id; v.status=status; v.confidence=confidence; v.confirmed=confirmed;
+        ValidationSubmission v=new ValidationSubmission(); v.plan_id=p.id; v.status=status; v.confidence=0; v.confirmed=false;
         v.summary=summary; v.evidence=evidence; v.executor="burp:"+p.capability; v.source_exchange_hash=exchangeFingerprint(source);
         v.dispatch_nonce = dispatch == null ? null : dispatch.nonce;
         try{
             client.submitValidationResult(v);
         }catch(HarnessClient.HarnessException e){
             api.logging().logToError("Validation submission failed: "+e.getMessage());
-            // Found live: statusFor() already stored this plan's Outcome (with a
-            // "CONFIRMED"-shaped detail string) in `outcomes` BEFORE calling this
-            // method -- so if the server-side POST above is rejected (most
-            // commonly: this capability isn't yet on store.py's
-            // confirmation_capabilities allowlist, so a locally-computed
-            // confirmed=true verdict is never durably recorded in
-            // validation_runs), the analyst would otherwise see "CONFIRMED" in
-            // the panel with zero indication that nothing was actually
-            // persisted -- the rejection only ever reached Burp's separate
-            // Output/error log above, which the analyst watching the harness
-            // panel has no reason to be looking at. Mutating the same Outcome
-            // object here works because submit() always runs to completion
-            // before SwingWorker.done() reads it back out of the map.
+            // The panel shows the status statusFor() stored; say it was not recorded.
             Outcome o = outcomes.get(p.id);
             if (o != null) { o.detail = o.detail + " (NOT PERSISTED: " + e.getMessage() + ")"; }
         }
