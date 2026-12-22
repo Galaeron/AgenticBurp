@@ -97,12 +97,11 @@ class Executor:
         args = args if isinstance(args, dict) else {}
         refusal = await self._refusal(tool, args, ctx)
         if refusal:
-            self._decide(ctx, tool, refusal)
             outcome = StepOutcome(tool, {"refused": refusal})
             self._account(outcome, None, ctx)
-            return outcome
-        self._decide(ctx, tool, "")
-        outcome = await self._run(tool, args, ctx)
+        else:
+            outcome = await self._run(tool, args, ctx)
+        self._decide(ctx, tool, str(outcome.result.get("refused") or ""))
         return outcome
 
     async def _refusal(self, tool: str, args: dict, ctx: StepContext) -> str:
@@ -214,13 +213,11 @@ class Executor:
         return outcome
 
     def _account(self, outcome: StepOutcome, tool: str | None, ctx: StepContext) -> None:
-        """The no-progress streak counts sends (a refused one makes no progress)
-        and is reset by a new lead; reads, plans and phase changes leave it."""
-        if outcome.tool == "propose_lead":
-            new = 1 if outcome.result.get("lead_id") and not outcome.result.get("duplicate") else 0
-            outcome.growth = self.progress.observe(new_leads=new)
-        elif outcome.tool == "http_send":
-            outcome.growth = self.progress.observe()
+        """The no-progress streak counts the sends that went out (`_send`) and
+        is reset by a new lead; refusals, reads, plans and phase changes leave it."""
+        if outcome.tool == "propose_lead" and outcome.result.get("lead_id") \
+                and not outcome.result.get("duplicate"):
+            outcome.growth = self.progress.observe(new_leads=1)
 
     # -- leads ---------------------------------------------------------------
 
