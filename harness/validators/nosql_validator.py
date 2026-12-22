@@ -38,6 +38,8 @@ from __future__ import annotations
 import re
 import json
 import uuid
+from dataclasses import dataclass
+from typing import Any
 from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlsplit, urlunsplit
 
 from harness import global_throttle
@@ -281,6 +283,19 @@ def boolean_families(value: str) -> list[tuple[str, tuple[str, str, str, str]]]:
     return quoted
 
 
+@dataclass
+class _NosqlProbe:
+    """One operator differential's shared request parts and its send counts."""
+    finding: Finding
+    exchange: HttpExchange
+    method: str
+    session_ref: Any
+    headers: dict
+    token: str
+    sent: int = 0
+    answered: int = 0
+
+
 class NosqlValidator(Validator):
     name = "nosql"
     polling_excluded = True
@@ -382,8 +397,32 @@ class NosqlValidator(Validator):
             return self._result("skipped", "the captured request has no query or body "
                                            "parameter, nor an id-like path segment of a "
                                            "GET, to carry a NoSQL operator" + note)
+        op = self._nosql_setup(finding, exchange, note)
+        if isinstance(op, ValidationResult):
+            return op
+        baseline_count = match_count(exchange.response_body)
+        decided: list[tuple[str, str]] = []  # targets whose probes all answered: a real negative for them
+        for loc, param in targets:
+            confirmed = await self._nosql_param(op, loc, param, baseline_count, decided)
+            if confirmed is not None:
+                return confirmed
+        decided_segments, tried_segments = [], 0
+        for index in segments:
+            tried_segments += 1
+            verdict = await self._path_differential(
+                exchange, index, lambda url, body: self._nosql_send_raw(op, url, body))
+            if isinstance(verdict, ValidationResult):
+                verdict.tested_parameters = tested_inputs(finding, [])
+                return verdict
+            if verdict:
+                decided_segments.append(index)
+        return self._nosql_unconfirmed(op, note, coverage, targets, decided, decided_segments,
+                                       tried_segments)
+
+    def _nosql_setup(self, finding: Finding, exchange: HttpExchange,
+                     note: str) -> _NosqlProbe | ValidationResult:
+        """The session and token the probes share; a skip when a write's ceiling cannot pay for a verdict."""
         ctx = self.run_context
-        from harness.run_context import TypedRequest
         from .transport import bind_session
         session_ref, headers = bind_session(ctx, replay_headers(exchange))
         method = (exchange.method or "GET").upper()
@@ -403,118 +442,138 @@ class NosqlValidator(Validator):
                     f"({used}/{ceiling} used; raise validators.mutating_ceiling_by_check."
                     f"{self.name})" + note)
         token = f"harness-nosql-{uuid.uuid4().hex[:12]}"
-        counts = {"sent": 0, "answered": 0}
+        return _NosqlProbe(finding, exchange, method, session_ref, headers, token)
 
-        async def send(loc, param, op, value):
-            built = operator_request(exchange, loc, param, op, value)
-            if built is None:
-                return None
-            return await send_raw(*built)
+    async def _nosql_send(self, op: _NosqlProbe, loc, param, operator, value):
+        """`param` carrying `operator` (or the plain value); None when it cannot be built or got no answer."""
+        built = operator_request(op.exchange, loc, param, operator, value)
+        if built is None:
+            return None
+        return await self._nosql_send_raw(op, *built)
 
-        async def send_raw(url, body):
-            await global_throttle.acquire(self.run_context)
-            out = await ctx.target_transport().execute(
-                TypedRequest(method, url, headers=headers, body=body or None),
-                capability=self.name, session_ref=session_ref,
-                case_ref=getattr(finding, "finding_id", "") or "", max_redirects=0)
-            counts["sent"] += 1 if out.executed else 0
-            if not out.ok or out.status is None:
-                return None
-            counts["answered"] += 1
-            return out
+    async def _nosql_send_raw(self, op: _NosqlProbe, url, body):
+        """One counted send through the run; None when refused or unanswered."""
+        from harness.run_context import TypedRequest
+        await global_throttle.acquire(self.run_context)
+        out = await self.run_context.target_transport().execute(
+            TypedRequest(op.method, url, headers=op.headers, body=body or None),
+            capability=self.name, session_ref=op.session_ref,
+            case_ref=getattr(op.finding, "finding_id", "") or "", max_redirects=0)
+        op.sent += 1 if out.executed else 0
+        if not out.ok or out.status is None:
+            return None
+        op.answered += 1
+        return out
 
-        baseline_count = match_count(exchange.response_body)
-        decided = []  # targets whose probes all answered: a real negative for them
-        for loc, param in targets:
-            ne = await send(loc, param, "$ne", token)
-            literal = await send(loc, param, None, token)
-            eq = await send(loc, param, "$eq", token)
-            if ne is None or eq is None or literal is None:
-                continue  # unanswered or refused: no verdict for this input
-            control_op, control_value = "$eq", token
-            if _shape(eq) != _shape(literal):
-                # The backend may reject $eq itself; a one-element $in is the same
-                # non-matching equality written with another operator.
-                alt = await send(loc, param, "$in", [token])
-                if alt is not None and _shape(alt) == _shape(literal):
-                    eq, control_op, control_value = alt, "$in", [token]
-            where = "query" if loc == QUERY else "body"
-            if _shape(eq) == _shape(literal) and _shape(ne) != _shape(eq):
-                ne2 = await send(loc, param, "$ne", token)
-                eq2 = await send(loc, param, control_op, control_value)
-                if ne2 is None or eq2 is None:
-                    continue
-                if _shape(ne2) != _shape(ne) or _shape(eq2) != _shape(eq):
-                    decided.append((loc, param))  # unstable: not an operator effect
-                    continue
-                shown = "{'$eq': t}" if control_op == "$eq" else "{'$in': [t]}"
-                widened = self._widening_note(match_count(ne.body), match_count(literal.body),
-                                              baseline_count)
-                result = self._result(
-                    "confirmed",
-                    f"the {where} parameter {param!r} of {method} {exchange.url} evaluates "
-                    f"NoSQL operators: {{'$ne': t}} answered HTTP {ne.status} "
-                    f"({len(ne.body or '')} bytes) twice, while {shown} and the plain string "
-                    f"t both answered HTTP {eq.status} ({len(eq.body or '')} bytes)."
-                    + widened,
-                    confidence=0.9,
-                    evidence=f"Operator differential on the captured request: a non-matching "
-                             f"{control_op} and the literal value agree, $ne differs, and both "
-                             f"repeat." + widened)
-                result.baseline_artifact_id = literal.artifact_id
-                result.attack_artifact_id = ne.artifact_id
-                result.control_artifact_ids = tuple(
-                    a for a in (eq.artifact_id, eq2.artifact_id) if a)
-                result.tested_parameters = tested_inputs(finding, [(loc, param)])
-                return result
-            # No equality control behaves like the plain value: the operator still
-            # confirms when it matched more objects than the captured value did,
-            # while the plain miss matched fewer, and it repeats.
-            ne_count, miss_count = match_count(ne.body), match_count(literal.body)
-            if (_shape(ne) != _shape(literal) and ne.status is not None
-                    and 200 <= ne.status < 300 and None not in (ne_count, miss_count,
-                                                               baseline_count)
-                    and ne_count > baseline_count > miss_count and ne_count >= 2):
-                ne2 = await send(loc, param, "$ne", token)
-                if ne2 is None:
-                    continue
-                if _shape(ne2) != _shape(ne):
-                    decided.append((loc, param))
-                    continue
-                result = self._result(
-                    "confirmed",
-                    f"the {where} parameter {param!r} of {method} {exchange.url} evaluates "
-                    f"NoSQL operators: {{'$ne': t}} matched {ne_count} objects, twice, where "
-                    f"the captured value matched {baseline_count} and the plain string t "
-                    f"{miss_count} (the backend rejected the equality operators, HTTP "
-                    f"{eq.status}).",
-                    confidence=0.85,
-                    evidence="Widened match set on the captured request: an operator value "
-                             "matched more objects than the captured value, a plain miss "
-                             "matched fewer, and the operator answer repeats.")
-                result.baseline_artifact_id = literal.artifact_id
-                result.attack_artifact_id = ne.artifact_id
-                result.control_artifact_ids = tuple(
-                    a for a in (eq.artifact_id, ne2.artifact_id) if a)
-                result.tested_parameters = tested_inputs(finding, [(loc, param)])
-                return result
+    async def _nosql_param(self, op: _NosqlProbe, loc: str, param: str, baseline_count,
+                           decided: list[tuple[str, str]]) -> ValidationResult | None:
+        """$ne, the plain value and $eq (or $in) on one input: confirmed, or None (appended to
+        `decided` when every probe answered)."""
+        token = op.token
+        ne = await self._nosql_send(op, loc, param, "$ne", token)
+        literal = await self._nosql_send(op, loc, param, None, token)
+        eq = await self._nosql_send(op, loc, param, "$eq", token)
+        if ne is None or eq is None or literal is None:
+            return None  # unanswered or refused: no verdict for this input
+        control_op, control_value = "$eq", token
+        if _shape(eq) != _shape(literal):
+            # The backend may reject $eq itself; a one-element $in is the same
+            # non-matching equality written with another operator.
+            alt = await self._nosql_send(op, loc, param, "$in", [token])
+            if alt is not None and _shape(alt) == _shape(literal):
+                eq, control_op, control_value = alt, "$in", [token]
+        if _shape(eq) == _shape(literal) and _shape(ne) != _shape(eq):
+            return await self._nosql_equality_split(op, loc, param, ne, eq, literal, control_op,
+                                                    control_value, baseline_count, decided)
+        # No equality control behaves like the plain value: the operator still
+        # confirms when it matched more objects than the captured value did,
+        # while the plain miss matched fewer, and it repeats.
+        ne_count, miss_count = match_count(ne.body), match_count(literal.body)
+        if (_shape(ne) != _shape(literal) and ne.status is not None
+                and 200 <= ne.status < 300 and None not in (ne_count, miss_count,
+                                                           baseline_count)
+                and ne_count > baseline_count > miss_count and ne_count >= 2):
+            return await self._nosql_widened(op, loc, param, ne, eq, literal, baseline_count,
+                                             decided)
+        decided.append((loc, param))
+        return None
+
+    async def _nosql_equality_split(self, op: _NosqlProbe, loc: str, param: str, ne, eq, literal,
+                                    control_op: str, control_value, baseline_count,
+                                    decided: list[tuple[str, str]]) -> ValidationResult | None:
+        """$ne differed from an equality that matched the plain value: confirmed when both repeat."""
+        exchange, method = op.exchange, op.method
+        ne2 = await self._nosql_send(op, loc, param, "$ne", op.token)
+        eq2 = await self._nosql_send(op, loc, param, control_op, control_value)
+        if ne2 is None or eq2 is None:
+            return None
+        if _shape(ne2) != _shape(ne) or _shape(eq2) != _shape(eq):
+            decided.append((loc, param))  # unstable: not an operator effect
+            return None
+        where = "query" if loc == QUERY else "body"
+        shown = "{'$eq': t}" if control_op == "$eq" else "{'$in': [t]}"
+        widened = self._widening_note(match_count(ne.body), match_count(literal.body),
+                                      baseline_count)
+        result = self._result(
+            "confirmed",
+            f"the {where} parameter {param!r} of {method} {exchange.url} evaluates "
+            f"NoSQL operators: {{'$ne': t}} answered HTTP {ne.status} "
+            f"({len(ne.body or '')} bytes) twice, while {shown} and the plain string "
+            f"t both answered HTTP {eq.status} ({len(eq.body or '')} bytes)."
+            + widened,
+            confidence=0.9,
+            evidence=f"Operator differential on the captured request: a non-matching "
+                     f"{control_op} and the literal value agree, $ne differs, and both "
+                     f"repeat." + widened)
+        result.baseline_artifact_id = literal.artifact_id
+        result.attack_artifact_id = ne.artifact_id
+        result.control_artifact_ids = tuple(
+            a for a in (eq.artifact_id, eq2.artifact_id) if a)
+        result.tested_parameters = tested_inputs(op.finding, [(loc, param)])
+        return result
+
+    async def _nosql_widened(self, op: _NosqlProbe, loc: str, param: str, ne, eq, literal,
+                             baseline_count, decided: list[tuple[str, str]]) -> ValidationResult | None:
+        """$ne matched more objects than the captured value and the miss fewer: confirmed when it repeats."""
+        exchange, method = op.exchange, op.method
+        ne_count, miss_count = match_count(ne.body), match_count(literal.body)
+        ne2 = await self._nosql_send(op, loc, param, "$ne", op.token)
+        if ne2 is None:
+            return None
+        if _shape(ne2) != _shape(ne):
             decided.append((loc, param))
-        decided_segments, tried_segments = [], 0
-        for index in segments:
-            tried_segments += 1
-            verdict = await self._path_differential(exchange, index, send_raw)
-            if isinstance(verdict, ValidationResult):
-                verdict.tested_parameters = tested_inputs(finding, [])
-                return verdict
-            if verdict:
-                decided_segments.append(index)
+            return None
+        where = "query" if loc == QUERY else "body"
+        result = self._result(
+            "confirmed",
+            f"the {where} parameter {param!r} of {method} {exchange.url} evaluates "
+            f"NoSQL operators: {{'$ne': t}} matched {ne_count} objects, twice, where "
+            f"the captured value matched {baseline_count} and the plain string t "
+            f"{miss_count} (the backend rejected the equality operators, HTTP "
+            f"{eq.status}).",
+            confidence=0.85,
+            evidence="Widened match set on the captured request: an operator value "
+                     "matched more objects than the captured value, a plain miss "
+                     "matched fewer, and the operator answer repeats.")
+        result.baseline_artifact_id = literal.artifact_id
+        result.attack_artifact_id = ne.artifact_id
+        result.control_artifact_ids = tuple(
+            a for a in (eq.artifact_id, ne2.artifact_id) if a)
+        result.tested_parameters = tested_inputs(op.finding, [(loc, param)])
+        return result
+
+    def _nosql_unconfirmed(self, op: _NosqlProbe, note: str, coverage, targets: list,
+                           decided: list[tuple[str, str]], decided_segments: list[int],
+                           tried_segments: int) -> ValidationResult:
+        """No input confirmed: not_confirmed for the decided ones, else error or skipped."""
+        exchange, method, finding = op.exchange, op.method, op.finding
         if not decided and not decided_segments:
             # Nothing reached a verdict (refused by the gate, or unanswered): this is
             # not a negative for the finding.
             return self._result(
-                "error" if counts["sent"] else "skipped",
+                "error" if op.sent else "skipped",
                 f"no input of {method} {exchange.url} got a complete operator "
-                f"differential ({counts['sent']} sent, {counts['answered']} answered)" + note)
+                f"differential ({op.sent} sent, {op.answered} answered)" + note)
         if (len(decided) < len(targets) or len(decided_segments) < tried_segments) \
                 and not coverage:
             coverage = PARTIAL_COVERAGE

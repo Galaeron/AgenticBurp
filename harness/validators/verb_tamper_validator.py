@@ -30,6 +30,7 @@ from __future__ import annotations
 from harness import scope_lock
 
 import logging
+from dataclasses import dataclass, field
 from types import SimpleNamespace
 from urllib.parse import urljoin, urlsplit, urlunsplit
 
@@ -83,6 +84,28 @@ def _created(url: str, status, headers, body: str) -> dict | None:
         return {"strong": False, "item": item, "id": body_id,
                 "why": f"HTTP {status}, the body names id {body_id!r} (no 201 or Location)"}
     return None
+
+
+@dataclass
+class _VerbRun:
+    """One validation's denied request, and what its alternates and overrides have seen so far."""
+    finding: Finding
+    url: str
+    orig_method: str
+    headers: dict[str, str]
+    orig_status: int
+    # Sends that got no response: an alternate or override that was
+    # never answered is not part of a negative. A refusal that ends the run
+    # (budget, cancellation) stops the remaining sends.
+    refused: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+    # Override POSTs deliberately not sent (each would create an object that
+    # cannot be undone), and answers that cannot tell a create from a read:
+    # neither is part of a negative.
+    withheld: list[str] = field(default_factory=list)
+    creates: list[dict] = field(default_factory=list)
+    planned: int = 0
+    stopped: bool = False
 
 
 class VerbTamperValidator(Validator):
@@ -251,9 +274,6 @@ class VerbTamperValidator(Validator):
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
             return self._skip(f"host {host!r} out of scope")
-        url = exchange.url
-        orig_method = (exchange.method or "GET").upper()
-        headers = replay_headers(exchange)
         orig_status = exchange.response_status or 0
 
         if 200 <= orig_status < 300:
@@ -262,48 +282,49 @@ class VerbTamperValidator(Validator):
         if orig_status not in (401, 403, 405):
             return self._skip(f"original status {orig_status} is not a denial (401/403/405)")
 
-        # Sends that got no response: an alternate or override that was
-        # never answered is not part of a negative. A refusal that ends the run
-        # (budget, cancellation) stops the remaining sends.
-        refused: list[str] = []
-        errors: list[str] = []
-        # Override POSTs deliberately not sent (each would create an object that
-        # cannot be undone), and answers that cannot tell a create from a read:
-        # neither is part of a negative.
-        withheld: list[str] = []
-        creates: list[dict] = []
-        planned = 0
-        stopped = False
+        run = _VerbRun(finding, exchange.url, (exchange.method or "GET").upper(),
+                       replay_headers(exchange), orig_status)
+        observation = await self._verb_step_safe_methods(run)
+        if observation is None:
+            observation = await self._verb_step_overrides(run)
+        if observation is None and self.try_mutating_methods:
+            observation = await self._verb_step_mutating_methods(run)
+        if observation is not None:
+            return observation
+        return self._verb_step_verdict(run)
 
-        async def probe(label: str, method: str, h: dict):
-            nonlocal planned, stopped
-            planned += 1
-            if stopped:
-                refused.append(f"{label}: not sent after the run stopped")
-                return None, "", None
-            try:
-                resp = await self._request(method, url, h)
-            except SafetyGateBlocked as e:
-                refused.append(f"{label}: refused ({e.decision.reason})")
-                return None, "", None
-            except Exception as e:  # boundary: error recorded in the result's errors
-                errors.append(f"{label}: {e.__class__.__name__}")
-                return None, "", None
-            if not resp.ok:
-                if not resp.executed:
-                    refused.append(f"{label}: refused by the run ({resp.outcome})")
-                    stopped = resp.outcome in ("budget_exhausted", "cancelled")
-                else:
-                    art = getattr(resp, "artifact", None)
-                    errors.append(f"{label}: {getattr(art, 'transport_outcome', '') or resp.error}")
-                return None, "", None
-            status, text = self._response_parts(resp)
-            return status, text, resp
+    async def _verb_probe(self, run: _VerbRun, label: str, method: str, h: dict):
+        """(status, text, answer) for one send; (None, "", None) when it was refused or unanswered."""
+        run.planned += 1
+        if run.stopped:
+            run.refused.append(f"{label}: not sent after the run stopped")
+            return None, "", None
+        try:
+            resp = await self._request(method, run.url, h)
+        except SafetyGateBlocked as e:
+            run.refused.append(f"{label}: refused ({e.decision.reason})")
+            return None, "", None
+        except Exception as e:  # boundary: error recorded in the result's errors
+            run.errors.append(f"{label}: {e.__class__.__name__}")
+            return None, "", None
+        if not resp.ok:
+            if not resp.executed:
+                run.refused.append(f"{label}: refused by the run ({resp.outcome})")
+                run.stopped = resp.outcome in ("budget_exhausted", "cancelled")
+            else:
+                art = getattr(resp, "artifact", None)
+                run.errors.append(f"{label}: {getattr(art, 'transport_outcome', '') or resp.error}")
+            return None, "", None
+        status, text = self._response_parts(resp)
+        return status, text, resp
 
+    async def _verb_step_safe_methods(self, run: _VerbRun) -> ValidationResult | None:
+        """Each safe alternate method; an observation when one answers a substantive 2xx."""
+        orig_method, orig_status, url = run.orig_method, run.orig_status, run.url
         for method in _SAFE_METHODS:
             if method == orig_method:
                 continue
-            status, text, _ = await probe(method, method, headers)
+            status, text, _ = await self._verb_probe(run, method, method, run.headers)
             if status is not None and 200 <= status < 300 and len(text) > 10:
                 # RETIRED (review 2026-09-09): an alternate method returning 2xx where
                 # the original was denied is NOT proof of an authz bypass -- it can be
@@ -318,10 +339,14 @@ class VerbTamperValidator(Validator):
                             f"ordinary routing, not an authz bypass; needs a same-principal same-data control.",
                     evidence=f"Original: {orig_method} {url} -> {orig_status}. "
                              f"Alternate: {method} -> {status} ({len(text)} bytes).")
+        return None
 
+    def _verb_override_headers(self, run: _VerbRun) -> tuple[str, ...]:
+        """The override headers to send; none (each withheld) when an earlier create here cannot be undone."""
         # A POST here already created objects in this run and nothing can undo one:
         # an override the server ignores would create another, so none is sent.
         from .write_integrity_validator import _item_url
+        url = run.url
         observed = self._observed_create(url)
         if observed is not None and not self._delete_route_known(_item_url(url, "1")):
             from harness.engagement import normalize_path
@@ -330,95 +355,118 @@ class VerbTamperValidator(Validator):
                       f"and no DELETE route is known for {normalize_path(_item_url(url, '1'))} to undo "
                       f"another (route inventory or validators.write_integrity.restore_routes)")
             for override_header in _OVERRIDE_HEADERS:
-                planned += 1
-                withheld.append(f"POST + {override_header}: {reason}")
-            override_headers = ()
-        else:
-            override_headers = _OVERRIDE_HEADERS
+                run.planned += 1
+                run.withheld.append(f"POST + {override_header}: {reason}")
+            return ()
+        return _OVERRIDE_HEADERS
 
-        undoable = bool(override_headers) and self._delete_route_known(_item_url(url, "1"))
+    async def _verb_step_overrides(self, run: _VerbRun) -> ValidationResult | None:
+        """POST with each method-override header; an observation or a restore failure ends the check."""
+        from .write_integrity_validator import _item_url
+        override_headers = self._verb_override_headers(run)
+        undoable = bool(override_headers) and self._delete_route_known(_item_url(run.url, "1"))
         for idx, override_header in enumerate(override_headers):
             remaining = self.run_context.budget.remaining if undoable else None
             if remaining is not None and remaining < 3:
                 # A create here would be deleted and read back: never send a POST
                 # whose cleanup the run could not pay for.
                 rest = override_headers[idx:]
-                planned += len(rest)
-                withheld.extend(f"POST + {r}: not sent: the run's request budget ({remaining} left) "
-                                f"cannot pay for the POST plus the delete and read-back a create needs"
-                                for r in rest)
+                run.planned += len(rest)
+                run.withheld.extend(f"POST + {r}: not sent: the run's request budget ({remaining} left) "
+                                    f"cannot pay for the POST plus the delete and read-back a create needs"
+                                    for r in rest)
                 break
-            h = dict(headers or {})
-            h[override_header] = orig_method
-            status, text, resp = await probe(f"POST + {override_header}", "POST", h)
-            made = _created(url, status, self._headers_of(resp), text)
+            h = dict(run.headers or {})
+            h[override_header] = run.orig_method
+            status, text, resp = await self._verb_probe(run, f"POST + {override_header}", "POST", h)
+            made = _created(run.url, status, self._headers_of(resp), text)
             if made is not None:
-                # The override was ignored: the server executed a POST and created an
-                # object. A negative for the bypass -- never an observation.
-                made["url"] = url
-                await self._handle_create(finding, made, override_header, resp, headers)
-                creates.append(made)
-                if made["restore"] == "restore_failed":
-                    message = (f"RESTORE FAILED: verb_tamper's POST + {override_header}: {orig_method} "
-                               f"was executed as a POST and created {made['item']}; the DELETE did "
-                               f"not verify it gone -- remove it manually.")
-                    return ValidationResult(
-                        self.name, "error", "misconfig", confidence=0.0,
-                        summary=message,
-                        evidence=f"Original: {orig_method} {url} -> {orig_status}."
-                                 + self._creates_note(creates),
-                        limitation="An override POST the server ignored created an object that "
-                                   "could not be removed and verified gone.")
-                if not made["strong"]:
-                    withheld.append(f"POST + {override_header}: {made['why']} -- read as a create "
-                                    f"(left in place), but it could be the override honoured")
-                if made["restore"] != "deleted_verified":
-                    rest = override_headers[idx + 1:]
-                    planned += len(rest)
-                    withheld.extend(
-                        f"POST + {r}: not sent: the POST + {override_header} override created "
-                        f"{made['object']}, left in place; another would create another" for r in rest)
+                ended, stop = await self._verb_override_created(
+                    run, made, override_header, override_headers[idx + 1:], resp)
+                if ended is not None:
+                    return ended
+                if stop:
                     break
                 continue
             if status is not None and 200 <= status < 300 and len(text) > 10:
                 # RETIRED (review 2026-09-09) -- see the note above; observation only.
                 return ValidationResult(
                     self.name, "not_confirmed", "misconfig", confidence=0.4,
-                    summary=f"OBSERVATION (not confirmed): POST with {override_header}: {orig_method} "
-                            f"returns {status} (original {orig_method} returns {orig_status}) "
+                    summary=f"OBSERVATION (not confirmed): POST with {override_header}: {run.orig_method} "
+                            f"returns {status} (original {run.orig_method} returns {run.orig_status}) "
                             f"-- needs a same-principal same-data control to distinguish a real bypass.",
+                    evidence=f"Original: {run.orig_method} {run.url} -> {run.orig_status}. "
+                             f"Override: POST + {override_header}: {run.orig_method} -> {status}."
+                             + self._creates_note(run.creates))
+        return None
+
+    async def _verb_override_created(self, run: _VerbRun, made: dict, override_header: str,
+                                     rest: tuple[str, ...], resp) -> tuple[ValidationResult | None, bool]:
+        """An ignored override created an object: (the error result if it could not be removed,
+        whether to stop sending overrides)."""
+        orig_method, url = run.orig_method, run.url
+        # The override was ignored: the server executed a POST and created an
+        # object. A negative for the bypass -- never an observation.
+        made["url"] = url
+        await self._handle_create(run.finding, made, override_header, resp, run.headers)
+        run.creates.append(made)
+        if made["restore"] == "restore_failed":
+            message = (f"RESTORE FAILED: verb_tamper's POST + {override_header}: {orig_method} "
+                       f"was executed as a POST and created {made['item']}; the DELETE did "
+                       f"not verify it gone -- remove it manually.")
+            return ValidationResult(
+                self.name, "error", "misconfig", confidence=0.0,
+                summary=message,
+                evidence=f"Original: {orig_method} {url} -> {run.orig_status}."
+                         + self._creates_note(run.creates),
+                limitation="An override POST the server ignored created an object that "
+                           "could not be removed and verified gone."), True
+        if not made["strong"]:
+            run.withheld.append(f"POST + {override_header}: {made['why']} -- read as a create "
+                                f"(left in place), but it could be the override honoured")
+        if made["restore"] != "deleted_verified":
+            run.planned += len(rest)
+            run.withheld.extend(
+                f"POST + {r}: not sent: the POST + {override_header} override created "
+                f"{made['object']}, left in place; another would create another" for r in rest)
+            return None, True
+        return None, False
+
+    async def _verb_step_mutating_methods(self, run: _VerbRun) -> ValidationResult | None:
+        """Opt-in mutating-method variant: the common exploitable shape is a
+        GET/POST-denied endpoint that serves a mutating method. Triple-gated
+        (this flag + active_enabled + allow_mutating_replay via GatedAsyncClient)."""
+        orig_method, orig_status, url = run.orig_method, run.orig_status, run.url
+        for method in _MUTATING_METHODS:
+            if method == orig_method:
+                continue
+            n_refused = len(run.refused)
+            status, text, _ = await self._verb_probe(run, method, method, run.headers)
+            if len(run.refused) > n_refused:
+                # mutating replay not authorized -- stop trying mutating methods.
+                rest = [m for m in _MUTATING_METHODS[_MUTATING_METHODS.index(method) + 1:]
+                        if m != orig_method]
+                run.refused.extend(f"{m}: not sent after {method} was refused" for m in rest)
+                run.planned += len(rest)
+                break
+            if status is not None and 200 <= status < 300 and len(text) > 10:
+                # RETIRED (review 2026-09-09) -- see the note above; observation only.
+                return ValidationResult(
+                    self.name, "not_confirmed", "misconfig", confidence=0.4,
+                    summary=f"OBSERVATION (not confirmed, mutating): {orig_method} returns {orig_status} "
+                            f"but {method} returns {status} with a substantive body -- "
+                            f"needs a same-principal same-data control to distinguish a real bypass.",
                     evidence=f"Original: {orig_method} {url} -> {orig_status}. "
-                             f"Override: POST + {override_header}: {orig_method} -> {status}."
-                             + self._creates_note(creates))
+                             f"Mutating alternate: {method} -> {status} "
+                             f"({len(text)} bytes). Sent under the try_mutating_methods opt-in "
+                             f"+ allow_mutating_replay." + self._creates_note(run.creates))
+        return None
 
-        # Opt-in mutating-method variant: the common exploitable shape is a
-        # GET/POST-denied endpoint that serves a mutating method. Triple-gated
-        # (this flag + active_enabled + allow_mutating_replay via GatedAsyncClient).
-        if self.try_mutating_methods:
-            for method in _MUTATING_METHODS:
-                if method == orig_method:
-                    continue
-                n_refused = len(refused)
-                status, text, _ = await probe(method, method, headers)
-                if len(refused) > n_refused:
-                    # mutating replay not authorized -- stop trying mutating methods.
-                    rest = [m for m in _MUTATING_METHODS[_MUTATING_METHODS.index(method) + 1:]
-                            if m != orig_method]
-                    refused.extend(f"{m}: not sent after {method} was refused" for m in rest)
-                    planned += len(rest)
-                    break
-                if status is not None and 200 <= status < 300 and len(text) > 10:
-                    # RETIRED (review 2026-09-09) -- see the note above; observation only.
-                    return ValidationResult(
-                        self.name, "not_confirmed", "misconfig", confidence=0.4,
-                        summary=f"OBSERVATION (not confirmed, mutating): {orig_method} returns {orig_status} "
-                                f"but {method} returns {status} with a substantive body -- "
-                                f"needs a same-principal same-data control to distinguish a real bypass.",
-                        evidence=f"Original: {orig_method} {url} -> {orig_status}. "
-                                 f"Mutating alternate: {method} -> {status} "
-                                 f"({len(text)} bytes). Sent under the try_mutating_methods opt-in "
-                                 f"+ allow_mutating_replay." + self._creates_note(creates))
-
+    def _verb_step_verdict(self, run: _VerbRun) -> ValidationResult:
+        """No substantive 2xx: inconclusive or blocked when sends went unanswered or withheld, else not_confirmed."""
+        orig_method, orig_status, url = run.orig_method, run.orig_status, run.url
+        refused, errors, withheld, creates, planned = (run.refused, run.errors, run.withheld,
+                                                       run.creates, run.planned)
         tried_mut = f" + {len(_MUTATING_METHODS)} mutating methods" if self.try_mutating_methods else ""
         left = [m["object"] for m in creates if m["restore"] == "left_in_place"]
         deleted = sum(1 for m in creates if m["restore"] == "deleted_verified")

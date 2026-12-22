@@ -88,7 +88,12 @@ SIZE_MODULES = sorted(
     # The agent loop, maintenance, data/report routers, experiment, health, wire and self-test modules.
     + ["iterative_agent.py", "store_maintenance.py", "server_routes_data.py",
        "experiment.py", "experiment_cross_account.py", "assessment_health.py",
-       "server_routes_reports.py", "wire_raw.py", "leg_self_test.py"])
+       "server_routes_reports.py", "wire_raw.py", "leg_self_test.py"]
+    # The validators whose validate() / probes are drivers over named steps.
+    + [f"validators/{name}.py" for name in (
+        "sqlmap", "jwt_forge_validator", "ssti_validator", "verb_tamper_validator",
+        "race_condition_validator", "command_injection_validator", "nosql_validator",
+        "path_traversal_validator", "registry")])
 # 80 lines: the 90th percentile of these modules' functions is under 40 and the median 13;
 # above 80 sat only the pre-split stage bodies and a few drivers.
 MAX_LINES = 80
@@ -103,6 +108,8 @@ RATCHET: dict[str, int] = {
     "experiment.py:_run_browser_experiment": 83,
     # The leg roster is a data table: one LegCase row per fixture class (its builders are module-level).
     "leg_self_test.py:_default_cases": 93,
+    # The read-back verdict of the race burst: not among the functions split so far.
+    "validators/race_condition_validator.py:RaceConditionValidator._readback_verdict": 105,
 }
 
 
