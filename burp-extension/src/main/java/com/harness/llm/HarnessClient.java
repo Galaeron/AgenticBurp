@@ -1055,4 +1055,131 @@ public class HarnessClient {
         com.google.gson.JsonObject o = getJson("/activity?since=" + sinceSeq, Duration.ofSeconds(5));
         return gson.fromJson(o, com.harness.llm.model.AnalysisModels.ActivitySnapshot.class);
     }
+
+    // ==================================================================
+    // The unsafe-mode agent: /unsafe-agent/runs and its run routes. The
+    // server admits every call (auth, then unsafe mode on with a valid
+    // acknowledgement for the run's target) and answers a refusal with its
+    // reason, which these methods carry to the caller as text. No body names
+    // an actor: the server takes it from the credential.
+    // ==================================================================
+
+    static final String UA_START = "post /unsafe-agent/runs";
+    static final String UA_STATUS = "get /unsafe-agent/runs/{run_id}";
+    static final String UA_APPROVALS = "get /unsafe-agent/runs/{run_id}/approvals";
+    static final String UA_ANSWER = "post /unsafe-agent/runs/{run_id}/approvals/{request_id}";
+    static final String UA_STEER = "post /unsafe-agent/runs/{run_id}/steer";
+    static final String UA_PAUSE = "post /unsafe-agent/runs/{run_id}/pause";
+    static final String UA_RESUME = "post /unsafe-agent/runs/{run_id}/resume";
+    static final String UA_CANCEL = "post /unsafe-agent/runs/{run_id}/cancel";
+
+    /** "method path" of each unsafe-agent route this client calls: the only source of their
+     * paths (ApiContractDriftTest checks each against api/openapi.json). */
+    public static final java.util.List<String> UNSAFE_AGENT_ROUTES = java.util.List.of(
+            UA_START, UA_STATUS, UA_APPROVALS, UA_ANSWER, UA_STEER, UA_PAUSE, UA_RESUME, UA_CANCEL);
+
+    /** The path of `route` for run `runId` (and approval `requestId`), each id path-encoded. */
+    static String unsafeAgentPath(String route, String runId, int requestId) {
+        String path = route.substring(route.indexOf(' ') + 1);
+        if (path.contains("{run_id}")) {
+            if (runId == null || runId.isBlank()) throw new IllegalArgumentException("no unsafe agent run id");
+            path = path.replace("{run_id}",
+                    URLEncoder.encode(runId.trim(), StandardCharsets.UTF_8).replace("+", "%20"));
+        }
+        return path.replace("{request_id}", Integer.toString(requestId));
+    }
+
+    /** POST /unsafe-agent/runs: start a run against the acknowledged target. */
+    public com.harness.llm.model.UnsafeAgentModels.RunView unsafeAgentStart(
+            com.harness.llm.model.AnalysisModels.UnsafeAgentStartRequest request) throws HarnessException {
+        return unsafeAgentCall(UA_START, null, 0, request, com.harness.llm.model.UnsafeAgentModels.RunView.class);
+    }
+
+    /** GET /unsafe-agent/runs/{id}: phase, budgets, pause cause, leads by tier. */
+    public com.harness.llm.model.UnsafeAgentModels.RunView unsafeAgentStatus(String runId) throws HarnessException {
+        return unsafeAgentCall(UA_STATUS, runId, 0, null, com.harness.llm.model.UnsafeAgentModels.RunView.class);
+    }
+
+    /** GET /unsafe-agent/runs/{id}/approvals: the confirmations the run waits on. */
+    public com.harness.llm.model.UnsafeAgentModels.ApprovalsReply unsafeAgentApprovals(String runId)
+            throws HarnessException {
+        return unsafeAgentCall(UA_APPROVALS, runId, 0, null,
+                com.harness.llm.model.UnsafeAgentModels.ApprovalsReply.class);
+    }
+
+    /** POST /unsafe-agent/runs/{id}/approvals/{request_id}: one answer, {"approved": bool} only. */
+    public com.harness.llm.model.UnsafeAgentModels.AnswerReply unsafeAgentAnswer(String runId, int requestId,
+                                                                                boolean approved)
+            throws HarnessException {
+        var body = new com.harness.llm.model.AnalysisModels.UnsafeAgentAnswer();
+        body.approved = approved;
+        return unsafeAgentCall(UA_ANSWER, runId, requestId, body,
+                com.harness.llm.model.UnsafeAgentModels.AnswerReply.class);
+    }
+
+    /** POST /unsafe-agent/runs/{id}/steer: an operator note for the next turn. */
+    public com.harness.llm.model.UnsafeAgentModels.SteerReply unsafeAgentSteer(String runId, String note)
+            throws HarnessException {
+        var body = new com.harness.llm.model.AnalysisModels.UnsafeAgentSteer();
+        body.note = note;
+        return unsafeAgentCall(UA_STEER, runId, 0, body, com.harness.llm.model.UnsafeAgentModels.SteerReply.class);
+    }
+
+    /** POST /unsafe-agent/runs/{id}/pause. */
+    public com.harness.llm.model.UnsafeAgentModels.RunView unsafeAgentPause(String runId) throws HarnessException {
+        return unsafeAgentCall(UA_PAUSE, runId, 0, null, com.harness.llm.model.UnsafeAgentModels.RunView.class);
+    }
+
+    /** POST /unsafe-agent/runs/{id}/resume: continue a paused run from its saved state. */
+    public com.harness.llm.model.UnsafeAgentModels.RunView unsafeAgentResume(String runId) throws HarnessException {
+        return unsafeAgentCall(UA_RESUME, runId, 0, null, com.harness.llm.model.UnsafeAgentModels.RunView.class);
+    }
+
+    /** POST /unsafe-agent/runs/{id}/cancel. */
+    public com.harness.llm.model.UnsafeAgentModels.RunView unsafeAgentCancel(String runId) throws HarnessException {
+        return unsafeAgentCall(UA_CANCEL, runId, 0, null, com.harness.llm.model.UnsafeAgentModels.RunView.class);
+    }
+
+    private <T> T unsafeAgentCall(String route, String runId, int requestId, Object body, Class<T> type)
+            throws HarnessException {
+        HttpRequest.Builder b = newRequestBuilder(unsafeAgentPath(route, runId, requestId), shortTimeout());
+        HttpRequest req = route.startsWith("get ") ? b.GET().build()
+                : b.header("Content-Type", "application/json")
+                   .POST(HttpRequest.BodyPublishers.ofString(body == null ? "{}" : gson.toJson(body))).build();
+        HttpResponse<String> resp = sendBounded(req);
+        requireAuthenticatedResponse(resp);
+        int status = resp.statusCode();
+        if (status == 403) throw refusal(resp.body(), "the harness refused the unsafe agent call");
+        if (status == 404 || status == 409 || status == 422) throw unsafeAgentRejection(status, resp.body());
+        if (status != 200) throw httpFailure(status);
+        T parsed = parseTypedResponse(resp.body(), type);
+        if (parsed == null) throw failed("malformed", "Harness returned no unsafe agent reply; details withheld.");
+        return parsed;
+    }
+
+    /** A 404/409/422 answer: the server's detail (a string, or FastAPI's list of field errors). */
+    static HarnessException unsafeAgentRejection(int status, String body) {
+        String label = status == 404 ? "Not found (404): " : status == 409 ? "Conflict (409): " : "Rejected (422): ";
+        String reason = null;
+        try {
+            var detail = responseObject(body).get("detail");
+            if (detail != null && detail.isJsonPrimitive() && detail.getAsJsonPrimitive().isString()) {
+                reason = UnsafeModeStatus.clean(detail.getAsString());
+            } else if (detail != null && detail.isJsonArray()) {
+                java.util.List<String> parts = new java.util.ArrayList<>();
+                for (var item : detail.getAsJsonArray()) {
+                    if (!item.isJsonObject()) continue;
+                    var o = item.getAsJsonObject();
+                    String msg = stringField(o, "msg") ? o.get("msg").getAsString() : null;
+                    String loc = o.has("loc") && o.get("loc").isJsonArray() ? o.get("loc").toString() : "";
+                    if (msg != null) parts.add((loc.isEmpty() ? "" : loc + " ") + msg);
+                }
+                reason = parts.isEmpty() ? null : UnsafeModeStatus.clean(String.join("; ", parts));
+            }
+        } catch (HarnessException unreadable) {
+            reason = null;
+        }
+        return failed(status == 409 ? "conflict" : "rejected",
+                label + (reason == null ? "the harness rejected the unsafe agent call" : reason));
+    }
 }

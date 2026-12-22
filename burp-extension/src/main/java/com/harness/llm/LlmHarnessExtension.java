@@ -84,8 +84,10 @@ public class LlmHarnessExtension implements BurpExtension {
         toolsPanel.setTargetSource(() -> api.siteMap().requestResponses().stream()
                 .map(rr -> rr.request().url()).toList());
         api.userInterface().registerSuiteTab("Harness Tools", toolsPanel);
-        api.userInterface().registerContextMenuItemsProvider(
-                new HarnessContextMenu(api, runner));
+        HarnessContextMenu contextMenu = new HarnessContextMenu(api, runner);
+        contextMenu.setUnsafeAgentSink(items -> SwingUtilities.invokeLater(
+                () -> toolsPanel.unsafeAgentPanel().addCaptured(items)));
+        api.userInterface().registerContextMenuItemsProvider(contextMenu);
 
         api.logging().logToOutput(
                 "LLM Harness extension loaded. Configure the harness URL in the " +
