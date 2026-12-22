@@ -8,6 +8,17 @@ from harness.safety_gate import (SafetyGateConfig, get_default_gate, record_acti
 log = logging.getLogger(__name__)
 
 
+def lead_finding(lead):
+    """The finding a validator judges for an explored lead: its class and
+    parameter only, unconfirmed, with none of the lead's model text."""
+    from harness.models import Finding
+    return Finding(vulnerability_class=getattr(lead, "vulnerability_class", "") or "",
+                   confidence=0.0, summary="explored lead", evidence="", suggested_test="",
+                   basis="derived",
+                   parameter_location=getattr(lead, "parameter_location", "") or "",
+                   parameter_name=getattr(lead, "parameter_name", "") or "")
+
+
 class ValidatorRegistry:
     def __init__(self, config):
         """`config`: typed settings, a LoadedConfig or a config dict; of a dict only
@@ -25,18 +36,18 @@ class ValidatorRegistry:
             if section.enabled is False and name != "cross_identity"}
         self.enabled = validators.enabled
         self.active_enabled = validators.active_enabled
-        record_active_enabled(self.active_enabled, source="config")   # ARC-11
+        record_active_enabled(self.active_enabled, source="config")
         # Seed the process-wide safety gate from the real config now,
         # before any validator's validate() call can lazily initialize
         # it with defaults. reset_default_gate() first so re-creating a
         # ValidatorRegistry (e.g. in tests, or a config reload) doesn't
         # keep stale gate settings from a previous instantiation.
         reset_default_gate()
-        # Safety item #12: seed the gate with the engagement scope so every gated
+        # Seed the gate with the engagement scope so every gated
         # send is centrally scope-locked, not only method-gated.
         _sqlmap_allowed = list(config_model.section_of(config, "server").allowed_hosts)
         get_default_gate(SafetyGateConfig.from_settings(validators, allowed_hosts=_sqlmap_allowed))
-        # Refactor item 1: every validator is built by the one factory, from this
+        # Every validator is built by the one factory, from this
         # config, sharing this registry's collaborator. Registration order is the
         # factory's SPECS order (for_finding returns matches in that order);
         # cross_identity (default off) is registered below.
@@ -57,13 +68,13 @@ class ValidatorRegistry:
         # config-file edit -- in-memory only, gone on restart, matching how the
         # identities it needs are supplied (identity_headers.py).
         self._xid_cfg = validators.cross_identity
-        # B1-T2: a captured write arms cross_identity only with mutating replay on.
+        # A captured write arms cross_identity only with mutating replay on.
         self._allow_mutating_replay = validators.allow_mutating_replay
         self._allowed_hosts = _sqlmap_allowed
-        # WL-04 / owner decision D1: the ownership source every cross-identity
-        # validator this registry builds consults before confirming (a
-        # principals.OwnershipLedger). None -- the production default until D1
-        # settles where declarations come from (operator API, engagement config,
+        # The ownership source every cross-identity validator this registry
+        # builds consults before confirming (a
+        # principals.OwnershipLedger). None -- the production default while no
+        # declaration source is configured (operator API, engagement config,
         # fixture) -- means no cross-identity confirmation: a response match with
         # anonymous denied is then a `supported` lead. set_ownership() injects one.
         self.ownership = None
@@ -74,7 +85,7 @@ class ValidatorRegistry:
         return self.factory.build("cross_identity", ownership=self.ownership)
 
     def set_ownership(self, ledger) -> None:
-        """Inject the declared-ownership source (WL-04 / D1 seam). Applies to the
+        """Inject the declared-ownership source (the ownership seam). Applies to the
         registered and the auto-armed cross-identity validator alike; the cached
         auto-armed instance is rebuilt so a declaration made after arming counts."""
         self.ownership = ledger
@@ -87,9 +98,9 @@ class ValidatorRegistry:
                            run_context=None) -> None:
         """Runtime toggle for the active-validator gate (validators.active_enabled).
         In-memory only; never written back to config. Does NOT persist across a
-        server restart -- deliberately, like the identities it authorizes. ARC-11:
-        the change is logged (safety_gate.record_active_enabled) so the manifest of
-        a run that was live at the time records it. The mutating-replay warning
+        server restart -- deliberately, like the identities it authorizes. The change
+        is logged (safety_gate.record_active_enabled) so the manifest of a run that
+        was live at the time records it. The mutating-replay warning
         reads `run_context`'s gate when a run is armed through this call, else
         the gate seeded from this registry's config (the /settings toggle has no
         run: the next run's gate is built from that same config)."""
@@ -140,7 +151,7 @@ class ValidatorRegistry:
         }
 
     def _auto_cross_identity(self):
-        # W-12: lazily build the auto-armed cross-identity validator once and
+        # Lazily build the auto-armed cross-identity validator once and
         # reuse it (bind_run_context copies it per-dispatch like the others).
         if getattr(self, "_auto_xid", None) is None:
             self._auto_xid = self._build_cross_identity()
@@ -165,7 +176,7 @@ class ValidatorRegistry:
         from .readiness import MANUAL, ReadinessQuery, Ready
         family = check.confirmation
         leg = validator_class(family) if family in SPECS else None
-        # WG-2 (3): a shared-class row names the sub-check its leg runs (e.g.
+        # A shared-class row names the sub-check its leg runs (e.g.
         # username_enumeration for WSTG-IDNT-04), so the leg is handed that class.
         q = ReadinessQuery(check=check, exchange=exchange, run_context=run_context,
                            settings=self._leg_settings(family),
@@ -211,7 +222,7 @@ class ValidatorRegistry:
     def for_finding(self, finding, exchange, agent=None, *, run_context=None):
         if not self.enabled:
             return []
-        # Phase 2.2 route-by-agent: the producing agent (AgentReport.agent) is set
+        # Route by agent: the producing agent (AgentReport.agent) is set
         # programmatically by each specialist agent and matches
         # categories.CANONICAL_CATEGORIES, so it is reliable where the model's
         # free-text vulnerability_class is not. Route on BOTH signals -- a
@@ -236,7 +247,7 @@ class ValidatorRegistry:
         from harness.volatile_params import is_polling_transport
         if is_polling_transport(getattr(exchange, "url", "") or ""):
             matched = [v for v in matched if not getattr(v, "polling_excluded", False)]
-        # W-12: within an active, scoped engagement, auto-arm cross-identity for
+        # Within an active, scoped engagement, auto-arm cross-identity for
         # applicable object-scoped requests when registered identities exist for
         # the host -- no separate cross_identity.enabled opt-in required.
         # Applicability is automatic; authorization to SEND stays explicit: BOTH
@@ -263,6 +274,15 @@ class ValidatorRegistry:
                 # separately in set_active_enabled / config_schema).
                 self._warn_no_accounts(host)
         return matched
+
+    def for_lead(self, lead, exchange, *, run_context=None) -> list[Validator]:
+        """The coded validators for an explored lead (harness.leads.Lead), bound to
+        `run_context`: the same routing as for_finding, on a finding built from
+        the lead's class and parameter only. The lead's own verdict, oracle and
+        model text never reach the validator; [] means the lead has no coded
+        validator here (disabled, active-off, or none for the class)."""
+        return self.bind_run_context(
+            self.for_finding(lead_finding(lead), exchange, run_context=run_context), run_context)
 
     def _warn_no_accounts(self, host: str) -> None:
         seen = self.__dict__.setdefault("_no_account_hosts_warned", set())

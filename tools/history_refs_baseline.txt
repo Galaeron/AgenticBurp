@@ -16,6 +16,5 @@ harness/test_run_context.py 1
 harness/test_safety_gate.py 8
 harness/validators/cross_identity_validator.py 32
 harness/validators/factory.py 1
-harness/validators/registry.py 9
 harness/validators/write_integrity_validator.py 4
 tools/backlog_index.py 1
