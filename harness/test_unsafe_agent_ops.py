@@ -18,10 +18,12 @@ from unittest import mock
 
 from harness.ollama_client_errors import OllamaTransientError
 from harness.test_unsafe_agent import HOST, FakeTransport, _executor, _Outcome, run, unsafe_config
-from harness.unsafe_agent import AgentResult, approvals, operations, run_unsafe_agent
+from harness.unsafe_agent import approvals, operations
+from harness.unsafe_agent.run import AgentResult, run_unsafe_agent
 from harness.unsafe_agent import __main__ as cli
 from harness.unsafe_agent.executor import TOOLS, StepContext
-from harness.unsafe_agent.gates import ToolDecision, ToolGate
+from harness.unsafe_agent.approvals import ToolDecision
+from harness.unsafe_agent.gates import ToolGate
 from harness.unsafe_agent.loop import AgentLoop, ModelReply
 
 BASE = f"https://{HOST}"
@@ -473,7 +475,7 @@ class SharedTraceTests(unittest.TestCase):
 
 class EvidenceCopyTests(unittest.TestCase):
     def test_only_proven_leads_are_copied_and_failures_are_notes(self):
-        from harness.unsafe_agent import _copy_evidence
+        from harness.unsafe_agent.run import _copy_evidence
         log, ref = _executor()[0].traffic, None
         ref = log.refs()[0]
         proven = SimpleNamespace(proven=True, lead_id="L1", state="unsafe_reproduced",

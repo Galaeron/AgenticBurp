@@ -1,0 +1,266 @@
+"""The unsafe agent's run: `run_unsafe_agent`, its AgentResult and the modes.
+
+The package docstring (harness.unsafe_agent) describes the loop; this module wires
+the precondition, the gates, the executor and the loop for one run.
+"""
+from __future__ import annotations
+
+import dataclasses
+import datetime as _dt
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from harness.unsafe_agent.precondition import UnsafeAgentRefused
+
+__all__ = ["AgentResult", "UnsafeAgentRefused", "run_unsafe_agent"]
+
+MODES = ("single", "wave", "parallel")
+
+
+@dataclass
+class AgentResult:
+    run_id: str
+    target: str
+    mode: str
+    stop_reason: str
+    leads: list = field(default_factory=list)
+    notes: list[str] = field(default_factory=list)
+    decisions: list[dict] = field(default_factory=list)
+    tool_gate_log: list[dict] = field(default_factory=list)
+    productivity: dict = field(default_factory=dict)
+    budgets: dict = field(default_factory=dict)
+    agents: list[dict] = field(default_factory=list)
+    paused: dict | None = None
+    steer: list[dict] = field(default_factory=list)
+    evidence: list[dict] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return {"run_id": self.run_id, "target": self.target, "mode": self.mode,
+                "stop_reason": self.stop_reason,
+                "leads": [lead.to_dict() for lead in self.leads], "notes": list(self.notes),
+                "decisions": list(self.decisions), "tool_gate": list(self.tool_gate_log),
+                "productivity": dict(self.productivity), "budgets": dict(self.budgets),
+                "agents": list(self.agents), "paused": self.paused,
+                "steer": list(self.steer), "evidence": list(self.evidence)}
+
+
+def _captured_traffic(target, captured: Sequence[dict], notes: list[str]):
+    from harness.unsafe_agent.traffic import TrafficLog, stored_doc
+    traffic = TrafficLog()
+    for raw in captured or ():
+        if not isinstance(raw, dict) or not target.owns(str(raw.get("url") or "")):
+            notes.append("a captured exchange not on the pinned target was left out")
+            continue
+        traffic.add(stored_doc(
+            method=str(raw.get("method") or "GET"), url=str(raw["url"]),
+            request_headers=raw.get("request_headers"), request_body=raw.get("request_body"),
+            response_status=raw.get("response_status"),
+            response_headers=raw.get("response_headers"),
+            response_body=raw.get("response_body"), source="captured"))
+    if not len(traffic):
+        raise UnsafeAgentRefused("refused: no captured exchange for the pinned target: the "
+                                 "agent replays captured traffic and needs at least one")
+    return traffic
+
+
+async def run_unsafe_agent(config: Any, *, target_url: str, captured: Sequence[dict],
+                           model: Any, run_context: Any = None, mode: str = "single",
+                           approver: Any = None,
+                           limits: Any = None, registry: Any = None,
+                           output_dir: Path | str | None = None,
+                           session_ref: str | None = None, now: _dt.datetime | None = None,
+                           clock: Callable[[], float] | None = None,
+                           wave_size: int = 3, max_waves: int = 2,
+                           turns_per_agent: int = 8, rules: Any = None,
+                           decision_sink: Callable[[str, dict], None] | None = None,
+                           steer: Any = None, pause_dir: Path | str | None = None,
+                           resume: Any = None,
+                           put_blob: Callable[[bytes], str] | None = None,
+                           handle: Any = None) -> AgentResult:
+    """Run the unsafe agent against `target_url` and prove its leads.
+
+    `config` is a LoadedConfig or a config dict (merged over config.yaml); `captured` the operator's exchanges
+    (stored-exchange keys) the agent may replay; `model` a local model
+    (loop.LocalModel or any object with `name` and `complete`). Without
+    `run_context` a run is built for the pinned host alone and closed after.
+    `mode`: single (one loop), wave (the top agent may start bounded waves,
+    their agents one at a time), parallel (the same, agents concurrent). `approver(tool, args)` answers the
+    dangerous-tool confirmations (or `approver.ask(request)`); without one they are refused. With
+    `output_dir` the run is listed in the unsafe-run index and each lead's
+    outcome recorded for the report.
+
+    The operator's controls: `rules` (approvals.RuleSet) narrow the tool gate;
+    `approver` may be an approvals.CliApprover / QueueApprover; `decision_sink(run_id,
+    entry)` receives every gate decision (approvals.ledger_sink writes the run's
+    ledger); `steer` (operations.SteerBox) feeds operator notes into the next turn.
+    On an environment failure the run pauses: nothing is proved and its state is
+    saved under `pause_dir` (default `output_dir`); `resume` (operations.PauseState)
+    continues such a run with its saved target, mode and limits (passing other
+    limits is refused). `put_blob(bytes) -> sha256` copies the exchanges of each
+    proven lead to the evidence store (default with `output_dir`:
+    store.put_evidence_blob). `handle` (operations.RunHandle) is attached to the
+    run's executor and run context before the first turn: its holder reads the
+    run's progress, pauses it (operator_paused) or cancels its run context."""
+    from harness import lead_tiers, unsafe_mode
+    from harness.engagement_terms import EngagementTerms
+    from harness.run_context import RunContext
+    from harness.unsafe_agent import operations, precondition
+    from harness.unsafe_agent.approvals import DecisionSink
+    from harness.unsafe_agent.executor import TOOLS, Executor
+    from harness.unsafe_agent.gates import ACTIVE, Budgets, Limits, PhaseGate, ToolGate
+    from harness.unsafe_agent.loop import AgentLoop, WaveRunner
+
+    from harness import config_model
+    if resume is not None:
+        if target_url and precondition.host_of(target_url) != precondition.host_of(
+                resume.target_url):
+            raise UnsafeAgentRefused("refused: --resume continues the paused run's own "
+                                     f"target ({resume.target_url}), not {target_url}")
+        if limits is not None:
+            raise UnsafeAgentRefused("refused: a resumed run keeps the limits it was "
+                                     "started with")
+        target_url, mode, limits = resume.target_url, resume.mode, resume.limits
+    if mode not in MODES:
+        raise ValueError(f"mode {mode!r} is not one of {list(MODES)}")
+    loaded = config_model.build_config(config)
+    config = loaded.data
+    target = precondition.admit(loaded, target_url, getattr(model, "name", ""), now=now)
+    limits = limits if isinstance(limits, Limits) else Limits.from_mapping(limits)
+    notes: list[str] = []
+    if resume is not None:
+        traffic = operations.restore_traffic(target, resume.exchanges)
+        notes += list(resume.notes) + [f"resumed from run {resume.run_id} "
+                                       f"(paused: {resume.cause})"]
+    else:
+        traffic = _captured_traffic(target, captured, notes)
+    owned = None
+    if run_context is None:
+        owned = run_context = RunContext.create(
+            allowed_hosts=[target.host], gate_config=(config or {}).get("validators"),
+            config=config, max_requests=limits.max_sends)
+    try:
+        budgets = Budgets(limits=limits) if clock is None else Budgets(limits=limits, clock=clock)
+        sink = DecisionSink(decision_sink, run_context.run_id) if decision_sink else None
+        executor = Executor(
+            target=target, transport=run_context.target_transport(), traffic=traffic,
+            budgets=budgets, session_ref=session_ref,
+            phase_gate=PhaseGate(active_enabled=bool(run_context.gate.config.active_enabled)),
+            tool_gate=ToolGate(known=TOOLS, approver=approver, rules=rules, sink=sink))
+        executor.notes += notes
+        if steer is not None:
+            executor.steer = steer
+        if handle is not None:
+            handle.attach(executor, run_context)
+        runner = None
+        if mode != "single":
+            runner = WaveRunner(executor, model, wave_size=wave_size, max_waves=max_waves,
+                                parallel=mode == "parallel", turns_per_agent=turns_per_agent)
+            executor.wave_runner = runner
+        if resume is not None:
+            _restore(executor, runner, resume, target, ACTIVE)
+        loop = AgentLoop(executor, model)
+        stop = await loop.run()
+        agents = [{"agent": "agent", "turns": loop.turns, "stop_reason": stop}]
+        agents += runner.rows if runner is not None else []
+        paused = executor.paused
+        if paused is None:
+            proven = await executor.prove_all(registry=registry, run_context=run_context,
+                                              run_id=run_context.run_id,
+                                              unsafe_on=unsafe_mode.switch_on(loaded))
+            paused = executor.paused   # a sandbox refusal during the proofs
+        else:
+            proven = list(executor.leads)   # nothing is proved against a failed environment
+    finally:
+        if owned is not None:
+            await owned.aclose()
+    if sink is not None and sink.failures:
+        executor.notes.append(f"{len(sink.failures)} gate decisions could not be written to "
+                              "the ledger")
+    pause_row = None
+    if paused is not None:
+        state = operations.PauseState(
+            cause=paused.cause, detail=paused.detail, run_id=run_context.run_id,
+            target_url=target_url, mode=mode, model=str(getattr(model, "name", "")),
+            limits=dataclasses.asdict(limits),
+            spent={"turns": budgets.turns, "tokens": budgets.tokens, "sends": budgets.sends,
+                   "seconds": round(budgets.elapsed, 1)},
+            phase=executor.phase.phase, plan=executor.plan, recon_used=executor.recon.used,
+            exchanges=operations.exchanges_of(executor.traffic),
+            leads=[operations.lead_claim(lead) for lead in executor.leads],
+            notes=list(executor.notes), steer=executor.steer.pending(),
+            waves_run=runner.waves_run if runner is not None else 0,
+            resumed_from=resume.run_id if resume is not None else "")
+        where = pause_dir if pause_dir is not None else output_dir
+        path = operations.save_pause(where, state) if where is not None else None
+        pause_row = {"cause": paused.cause, "detail": paused.detail,
+                     "state_file": str(path) if path else ""}
+    evidence: list[dict] = []
+    if put_blob is None and output_dir is not None:
+        from harness import store
+        put_blob = store.put_evidence_blob
+    if put_blob is not None and paused is None:
+        evidence = _copy_evidence(proven, executor.traffic, put_blob, executor.notes)
+    if output_dir is not None:
+        ack = unsafe_mode.acknowledgement(EngagementTerms.from_config(loaded))
+        unsafe_mode.record_run(output_dir, run_id=run_context.run_id, target=target_url,
+                               ack=ack, kind="unsafe_agent")
+        for lead in proven:
+            lead_tiers.record(output_dir, lead, run_id=run_context.run_id)
+    return AgentResult(
+        run_id=run_context.run_id, target=target.origin, mode=mode, stop_reason=stop,
+        leads=proven, notes=list(executor.notes), decisions=list(executor.decisions),
+        tool_gate_log=list(executor.tool_gate.log),
+        productivity={"total": executor.productivity.total,
+                      "overclaims": executor.productivity.overclaims,
+                      "steps": list(executor.productivity.steps)},
+        budgets=budgets.snapshot(), agents=agents, paused=pause_row,
+        steer=list(executor.steer.delivered), evidence=evidence)
+
+
+def _restore(executor: Any, runner: Any, state: Any, target: Any, active: str) -> None:
+    """A paused run's progress onto a new executor: spent budget, recon steps,
+    plan, unproven leads, waves run, waiting notes; the active phase only
+    through the phase gate."""
+    from harness.unsafe_agent import operations
+    spent = state.spent or {}
+    b = executor.budgets
+    b.turns, b.tokens, b.sends = (int(spent.get("turns") or 0), int(spent.get("tokens") or 0),
+                                  int(spent.get("sends") or 0))
+    b.started = b.clock() - float(spent.get("seconds") or 0.0)
+    executor.recon.used = int(state.recon_used or 0)
+    executor.plan = state.plan if isinstance(state.plan, dict) else None
+    executor.leads = operations.restore_leads(target, state.leads)
+    if runner is not None:
+        runner.waves_run = int(state.waves_run or 0)
+    for row in state.steer or ():
+        if isinstance(row, dict):
+            executor.steer.put(str(row.get("note") or ""), agent=str(row.get("agent") or ""))
+    if state.phase == active:
+        reason = executor.phase.advance()
+        if reason:
+            executor.notes.append("the paused run was in the active phase; " + reason)
+
+
+def _copy_evidence(proven: Sequence[Any], traffic: Any, put_blob: Callable[[bytes], str],
+                   notes: list[str]) -> list[dict]:
+    """Copy the cited exchanges of each proven lead to the evidence store
+    (content-addressed: the stored digest is the exchange's reference)."""
+    rows = []
+    for lead in proven:
+        if not lead.proven:
+            continue
+        stored = []
+        for ref in dict.fromkeys(r for r in (lead.baseline_ref, lead.proof_ref,
+                                             lead.control_ref) if r):
+            data = traffic.fetch_blob(ref)
+            if data is None:
+                continue
+            try:
+                stored.append(put_blob(data))
+            except Exception as e:  # boundary: an evidence copy failure is a note, not a failed run
+                notes.append(f"exchange {ref[:12]} of lead {lead.lead_id} was not copied to "
+                             f"the evidence store ({type(e).__name__})")
+        rows.append({"lead_id": lead.lead_id, "state": lead.state, "blobs": stored})
+    return rows

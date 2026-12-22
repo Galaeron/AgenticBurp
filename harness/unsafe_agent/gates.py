@@ -24,19 +24,15 @@ from __future__ import annotations
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from enum import Enum
 from typing import Any
+
+from harness.unsafe_agent import approvals
+from harness.unsafe_agent.approvals import ToolDecision
 
 RECON, ACTIVE = "recon", "active"
 PHASES = (RECON, ACTIVE)
 
 DEFAULT_MAX_SENDS = 500
-
-
-class ToolDecision(str, Enum):
-    ALLOW = "allow"
-    CONFIRM = "confirm"
-    DENY = "deny"
 
 
 # An approver: an object with `ask(request)` (approvals.CliApprover,
@@ -97,7 +93,6 @@ class ToolGate:
     async def decide(self, tool: str, args: dict, *, agent: str, base_method: str = "",
                      base_url: str = "") -> str:
         """"" when the call may run, else the refusal."""
-        from harness.unsafe_agent import approvals
         state = self.classify(tool, args, base_method=base_method)
         request = approvals.request_of(tool, args, agent=agent, base_method=base_method,
                                        base_url=base_url)

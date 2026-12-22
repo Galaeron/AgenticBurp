@@ -12,8 +12,8 @@ import unittest
 from harness import config_model
 from harness.unsafe_agent import http_send, precondition
 from harness.unsafe_agent.executor import TOOLS, Executor, StepContext
-from harness.unsafe_agent.gates import (ACTIVE, Budgets, Limits, PhaseGate, ToolDecision,
-                                        ToolGate)
+from harness.unsafe_agent.approvals import ToolDecision
+from harness.unsafe_agent.gates import ACTIVE, Budgets, Limits, PhaseGate, ToolGate
 from harness.unsafe_agent.loop import fenced
 from harness.unsafe_agent.loop_control import (AxisLedger, Progress, ReconBudget, axes_of,
                                                check_replan, fingerprint)

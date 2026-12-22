@@ -21,7 +21,8 @@ from urllib.parse import parse_qs, urlsplit
 
 from harness import config_model
 from harness.run_context import RunContext
-from harness.unsafe_agent import UnsafeAgentRefused, run_unsafe_agent
+from harness.unsafe_agent.precondition import UnsafeAgentRefused
+from harness.unsafe_agent.run import run_unsafe_agent
 from harness.unsafe_agent.loop import ModelReply
 
 _LETTERS = "abcdefghijklmnopqrstuvwxyz"

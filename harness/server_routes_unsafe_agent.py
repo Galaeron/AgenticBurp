@@ -1,7 +1,7 @@
 """The unsafe-mode agent over the server API: start a run, read its status and
 pending approvals, answer an approval, queue a steer note, pause, resume and
 cancel it. The routes hold the operator's objects (a QueueApprover, a SteerBox,
-a RunHandle) around `harness.unsafe_agent.run_unsafe_agent`; every gate of the
+a RunHandle) around `harness.unsafe_agent.run.run_unsafe_agent`; every gate of the
 run is the agent's own (the same Executor as the command line).
 
 Admission. Every route authenticates first (the bearer token, also on
@@ -210,7 +210,9 @@ def _output_dir(srv: HarnessServer) -> Path:
 # -- the background run ------------------------------------------------------
 
 async def _drive(srv: HarnessServer, run: AgentRun, *, captured: list[dict], resume: Any) -> None:
-    from harness.unsafe_agent import UnsafeAgentRefused, approvals, run_unsafe_agent
+    from harness.unsafe_agent import approvals
+    from harness.unsafe_agent.precondition import UnsafeAgentRefused
+    from harness.unsafe_agent.run import run_unsafe_agent
     out = _output_dir(srv)
     try:
         result = await run_unsafe_agent(
