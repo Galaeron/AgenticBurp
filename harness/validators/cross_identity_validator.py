@@ -65,7 +65,7 @@ from urllib.parse import urlparse, parse_qs
 
 log = logging.getLogger(__name__)
 
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from harness import access_control_gate, identity_compare, identity_headers, scope_lock
 from harness.models import Finding, HttpExchange
@@ -74,12 +74,10 @@ from . import readiness_rules
 
 if TYPE_CHECKING:
     from harness import run_changes
-from harness.read_bodies import (
-    _CAMEL_ID_FIELD,
-    _ID_FIELD,
-    _VOLATILE_KEY,
-    _masked_paths,
-    _unwrap_envelope,
+from harness.read_bodies import _masked_paths
+from .cross_identity_fields import (
+    _choose_write_field, _is_number as _is_number, _mutation_for, _object_body,
+    _protected_field as _protected_field, _stable,
 )
 
 # A path segment that looks like an OBJECT IDENTIFIER (the thing an IDOR swaps):
@@ -290,82 +288,6 @@ _UPDATE_FALLBACK_SKIPS = ("No restorable field in the captured write",
                           "Owner baseline did not return a restorable JSON object")
 
 
-def _stable(obj):
-    """`obj` without volatile (server-rewritten) keys, recursively."""
-    if isinstance(obj, dict):
-        return {k: _stable(v) for k, v in obj.items()
-                if not _VOLATILE_KEY.match(re.sub(r"[^a-z0-9]", "", str(k).lower()))}
-    if isinstance(obj, list):
-        return [_stable(v) for v in obj]
-    return obj
-
-
-# Matched anywhere in the normalized (lower-case, alphanumeric) key.
-_PROTECTED_FIELD_WORDS = (
-    # owner / user / account references
-    "owner", "user", "author", "creator", "createdby", "account", "customer",
-    "tenant", "member", "principal", "email", "login",
-    # privilege / role
-    "role", "admin", "privilege", "permission", "superuser", "access",
-    # credentials / secrets
-    "password", "passwd", "passphrase", "secret", "token", "apikey", "credential",
-    "totp", "session", "cookie",
-)
-# Short words matched only as the whole normalized key, so "shipping" or
-# "keyword" is not mistaken for a PIN or a key.
-_PROTECTED_FIELD_EXACT = frozenset({
-    "pin", "otp", "mfa", "key", "hash", "salt", "acl", "scope", "scopes", "grant",
-    "grants", "group", "groups", "staff", "isstaff", "level", "tier", "plan",
-})
-
-
-def _protected_field(key) -> bool:
-    """True for a field on the fixed write-leg denylist (see _ID_FIELD)."""
-    raw = str(key or "")
-    if _ID_FIELD.search(raw) or _CAMEL_ID_FIELD.search(raw):
-        return True
-    norm = re.sub(r"[^a-z0-9]", "", raw.lower())
-    return (not norm or norm in _PROTECTED_FIELD_EXACT
-            or any(word in norm for word in _PROTECTED_FIELD_WORDS))
-
-
-def _is_number(value) -> bool:
-    return isinstance(value, (int, float)) and not isinstance(value, bool)
-
-
-def _mutation_for(value):
-    """A distinct value of the same JSON type as `value`, or None when this type
-    is not a supported mutation target. A string gets a unique marker; a number is
-    moved by one (the smallest change a validating server is likely to accept);
-    a boolean is flipped."""
-    if isinstance(value, bool):
-        return not value
-    if isinstance(value, int):
-        return value + 1
-    if isinstance(value, float):
-        return value + 1.0
-    if isinstance(value, str):
-        return "harness_authz_" + secrets.token_hex(12)
-    return None
-
-
-def _choose_write_field(captured: dict, original: dict):
-    """The field the write leg mutates and restores: a key the captured write
-    itself sent, that the owner's read returns with a scalar value, and that is not
-    volatile or on the fixed denylist. A string is preferred (its unique marker
-    cannot collide); a number or boolean is used only when no string qualifies."""
-    eligible = [k for k in captured
-                if k in original and not _protected_field(k)
-                and not _VOLATILE_KEY.match(re.sub(r"[^a-z0-9]", "", str(k).lower()))]
-    for k in eligible:
-        if isinstance(original[k], str):
-            return k
-    for k in eligible:
-        if _is_number(original[k]) or isinstance(original[k], bool):
-            return k
-    return None
-
-
 def _object_lock_key(url: str) -> str:
     """One key per target object: scheme, host, effective port, the path with
     duplicate/trailing slashes collapsed, and the query in sorted order."""
@@ -392,6 +314,95 @@ _OBJECT_LOCKS: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
 def _object_lock(url: str) -> asyncio.Lock:
     locks = _OBJECT_LOCKS.setdefault(asyncio.get_running_loop(), {})
     return locks.setdefault(_object_lock_key(url), asyncio.Lock())
+
+
+class _WriteCase:
+    """One write-authorization case of CrossIdentityValidator._write_locked: the
+    object, the owner who reads and restores it, the other principal who writes
+    it, the planned write and its undo (set by _write_plan), and the write's
+    outcomes. One per call, never shared."""
+
+    def __init__(self, leg, finding, exchange, case_ref, owner, other, TypedRequest,
+                 is_identity_credential_header):
+        self.leg, self.run = leg, leg.run_context
+        self.fc, self.method, self.url = finding.vulnerability_class, exchange.method.upper(), exchange.url
+        self.case_ref, self.owner, self.other, self.TypedRequest = case_ref, owner, other, TypedRequest
+        # One controlled attempt per dispatch; no repeated mutation of the object.
+        self.headers = {k: v for k, v in exchange.request_headers.items()
+                        if not is_identity_credential_header(k) and k.lower() not in
+                        {"host", "content-length", "if-match", "if-none-match"}}
+        self.headers["Content-Type"] = "application/json"
+        self.baseline: Any = None
+        self.original: Any = None
+        self.field: Any = None
+        self.marker: Any = None
+        self.string_marker = False
+        self.attack_body: Any = None
+        self.restore_body: Any = None
+        self.restore_method = ""
+        self.attack: Any = None
+        self.after: Any = None
+        self.attack_sent = False
+
+    async def send(self, verb, ident, body=None, cleanup=False, restore_ref=""):
+        return await self.run.executor().execute(
+            self.TypedRequest(verb, self.url, headers=self.headers,
+                              body=json.dumps(body) if body is not None else None,
+                              restore_ref=restore_ref),
+            capability=self.leg.name, session_ref=ident["session_ref"],
+            case_ref=self.case_ref, allow_cancelled_cleanup=cleanup)
+
+    def matches_original(self, obj) -> bool:
+        # The whole object minus volatile keys (timestamps, versions, etags the
+        # server rewrites on every save), and no trace of the marker.
+        # A numeric/boolean marker is not unique text, so only the whole-object
+        # equality (which includes the field) speaks for it.
+        return (obj is not None
+                and not (self.string_marker and self.marker in json.dumps(obj))
+                and _stable(obj) == _stable(self.original))
+
+    def changed(self, observed):
+        """True: the object differs from the baseline (marker present, other
+        values changed, or -- for DELETE -- gone). False: an owner read shows
+        it unchanged (still present, for DELETE). None: unknown."""
+        if observed is None or not observed.ok:
+            return None
+        if self.method == "DELETE" and observed.status in {404, 410}:
+            return True
+        obj = _object_body(observed)
+        if obj is None:
+            return None
+        if self.method == "DELETE":
+            return False   # still present: nothing to recreate
+        return not self.matches_original(obj)
+
+    def restore_needed(self, observed) -> bool | None:
+        state = self.changed(observed)
+        if state is not None:
+            return state
+        attack = self.attack
+        if not self.attack_sent or (attack is not None and not attack.executed):
+            return False   # no write ever left: nothing to undo
+        if attack is not None and attack.ok and 400 <= (attack.status or 0) < 500:
+            return False   # denied (401/403/4xx), and no read shows a change
+        return None        # a write may have committed and no read says otherwise
+
+    async def restore(self):
+        """Undo only what may have changed. Returns (undo, check, sent)."""
+        need = self.restore_needed(self.after)
+        check = self.after
+        if need is None:
+            # Look before writing: a fresh owner read decides.
+            check = await self.send("GET", self.owner, cleanup=True)
+            need = self.changed(check)
+            if need is None:
+                need = True   # the attack may have committed; undo it
+        if not need:
+            return None, check, False
+        undo = await self.send(self.restore_method, self.owner, self.restore_body, cleanup=True,
+                               restore_ref=f"{self.case_ref}:cross_identity_restore")
+        check = await self.send("GET", self.owner, cleanup=True)
+        return undo, check, True
 
 
 class CrossIdentityValidator(Validator):
@@ -864,32 +875,46 @@ class CrossIdentityValidator(Validator):
 
     async def _write_locked(self, finding, exchange, case_ref, owner, other,
                             AuthzDecision, TypedRequest, is_identity_credential_header):
-        fc, method, run = finding.vulnerability_class, exchange.method.upper(), self.run_context
-        # One controlled attempt per dispatch; no repeated mutation of the object.
-        headers = {k: v for k, v in exchange.request_headers.items()
-                   if not is_identity_credential_header(k) and k.lower() not in
-                   {"host", "content-length", "if-match", "if-none-match"}}
-        headers["Content-Type"] = "application/json"
+        """Owner baseline, one write as `other`, owner read-back, mandatory restore,
+        verdict: a driver over _write_plan, _write_attempt and _write_judgement."""
+        wc = _WriteCase(self, finding, exchange, case_ref, owner, other, TypedRequest,
+                        is_identity_credential_header)
+        refused = await self._write_plan(wc, exchange)
+        if refused is not None:
+            return refused
+        undo, restored, restore_sent, failure, cancelled = await self._write_attempt(wc)
+        if restore_sent:
+            restore_ok = (undo is not None and undo.ok and 200 <= (undo.status or 0) < 300
+                          and wc.matches_original(_object_body(restored)))
+        else:
+            restore_ok = True
+        self._record_restore(wc.attack, restore_sent, restore_ok, undo, exchange.url)
+        evidence = (f"object={exchange.url}; owner/baseline={_principal_for(owner).id}; "
+                    f"writer={_principal_for(other).id}; method={wc.method}; "
+                    f"field={wc.field or '[deleted object]'}; marker={wc.marker}; "
+                    f"attack_status={getattr(wc.attack, 'status', None)}; "
+                    f"restore={'sent' if restore_sent else 'not_needed'}; "
+                    f"restore_status={getattr(undo, 'status', None)}; "
+                    f"restore_succeeded={str(restore_ok).lower()}")
+        if not restore_ok:
+            # Loud: the target may still hold the marker (or lack the object).
+            message = ("RESTORE FAILED: the original state of " + exchange.url + " could not be "
+                       "restored and verified; the target may still hold " + repr(wc.marker)
+                       + " -- restore it manually. " + evidence + (" " + failure if failure else ""))
+            log.error(message)
+            if cancelled:
+                raise asyncio.CancelledError(message)
+            return ValidationResult(self.name, "error", wc.fc, summary=message, evidence=evidence)
+        if cancelled:
+            raise asyncio.CancelledError
+        return self._write_judgement(wc, exchange, evidence, restore_sent, restored, failure, AuthzDecision)
 
-        async def send(verb, ident, body=None, cleanup=False, restore_ref=""):
-            return await run.executor().execute(
-                TypedRequest(verb, exchange.url, headers=headers,
-                             body=json.dumps(body) if body is not None else None,
-                             restore_ref=restore_ref),
-                capability=self.name, session_ref=ident["session_ref"],
-                case_ref=case_ref, allow_cancelled_cleanup=cleanup)
-
-        def object_body(answer):
-            if answer is None or not answer.ok or not 200 <= (answer.status or 0) < 300:
-                return None
-            try:
-                obj = _unwrap_envelope(json.loads(answer.body))
-            except (ValueError, TypeError):
-                return None
-            return obj if isinstance(obj, dict) and obj else None
-
-        baseline = await send("GET", owner)
-        original = object_body(baseline)
+    async def _write_plan(self, wc: "_WriteCase", exchange) -> ValidationResult | None:
+        """Read the owner baseline and plan the write and its undo on `wc`; a
+        skipped result (nothing was written) when the case cannot run, else None."""
+        fc, method = wc.fc, wc.method
+        wc.baseline = await wc.send("GET", wc.owner)
+        original = wc.original = _object_body(wc.baseline)
         if original is None:
             return self._skip(fc, "Owner baseline did not return a restorable JSON object")
         try:
@@ -900,7 +925,7 @@ class CrossIdentityValidator(Validator):
             captured = {}
         # r7: a string field is preferred, else a number or boolean; never an
         # identifier, foreign key, owner/user reference, role or credential.
-        field = _choose_write_field(captured, original)
+        field = wc.field = _choose_write_field(captured, original)
         if method != "DELETE" and field is None:
             return self._skip(fc, "No restorable field in the captured write: it carries no "
                                   "existing string, number or boolean field outside the fixed "
@@ -917,86 +942,38 @@ class CrossIdentityValidator(Validator):
         if masked:
             return self._skip(fc, "Owner baseline is not safely round-trippable (masked/redacted "
                                   "value at " + ", ".join(masked[:5]) + "); nothing was written")
-        marker = (_mutation_for(original[field]) if field is not None
-                  else "harness_authz_" + secrets.token_hex(12))
+        marker = wc.marker = (_mutation_for(original[field]) if field is not None
+                              else "harness_authz_" + secrets.token_hex(12))
         if marker is None or (field is not None and marker == original[field]):
             return self._skip(fc, f"Field {field!r} has no distinct value of its type to write; "
                                   "nothing was written")
-        string_marker = isinstance(marker, str)
-        attack_body = ({**original, field: marker} if method == "PUT" else {field: marker})
+        wc.string_marker = isinstance(marker, str)
+        wc.attack_body = ({**original, field: marker} if method == "PUT" else {field: marker})
         # Minimal restore: PATCH sends back only the changed field; PUT (and the
         # DELETE recreation PUT) must carry the whole object.
-        restore_body = original if method in {"PUT", "DELETE"} else {field: original[field]}
+        wc.restore_body = original if method in {"PUT", "DELETE"} else {field: original[field]}
         # DELETE is undone by the operator-declared recreation verb (only PUT is admitted).
-        restore_method = self.delete_restore_method if method == "DELETE" else method
+        wc.restore_method = self.delete_restore_method if method == "DELETE" else method
         # Preflight both payloads through the same gate before attempting a write.
-        for verb, body in ((method, None if method == "DELETE" else attack_body),
-                           (restore_method, restore_body)):
-            decision = run.gate.authorize(validator_name=self.name, method=verb,
-                                          url=exchange.url, body=json.dumps(body))
+        for verb, body in ((method, None if method == "DELETE" else wc.attack_body),
+                           (wc.restore_method, wc.restore_body)):
+            decision = self.run_context.gate.authorize(validator_name=self.name, method=verb,
+                                                       url=exchange.url, body=json.dumps(body))
             if not decision.allowed:
                 return self._skip(fc, "Write/restore preflight refused: " + decision.reason)
+        return None
 
-        def matches_original(obj) -> bool:
-            # The whole object minus volatile keys (timestamps, versions, etags the
-            # server rewrites on every save), and no trace of the marker.
-            # A numeric/boolean marker is not unique text, so only the whole-object
-            # equality (which includes the field) speaks for it.
-            return (obj is not None
-                    and not (string_marker and marker in json.dumps(obj))
-                    and _stable(obj) == _stable(original))
-
-        def changed(observed):
-            """True: the object differs from the baseline (marker present, other
-            values changed, or -- for DELETE -- gone). False: an owner read shows
-            it unchanged (still present, for DELETE). None: unknown."""
-            if observed is None or not observed.ok:
-                return None
-            if method == "DELETE" and observed.status in {404, 410}:
-                return True
-            obj = object_body(observed)
-            if obj is None:
-                return None
-            if method == "DELETE":
-                return False   # still present: nothing to recreate
-            return not matches_original(obj)
-
-        attack_sent = False
-
-        def restore_needed(observed) -> bool | None:
-            state = changed(observed)
-            if state is not None:
-                return state
-            if not attack_sent or (attack is not None and not attack.executed):
-                return False   # no write ever left: nothing to undo
-            if attack is not None and attack.ok and 400 <= (attack.status or 0) < 500:
-                return False   # denied (401/403/4xx), and no read shows a change
-            return None        # a write may have committed and no read says otherwise
-
-        async def restore():
-            """Undo only what may have changed. Returns (undo, check, sent)."""
-            need = restore_needed(after)
-            check = after
-            if need is None:
-                # Look before writing: a fresh owner read decides.
-                check = await send("GET", owner, cleanup=True)
-                need = changed(check)
-                if need is None:
-                    need = True   # the attack may have committed; undo it
-            if not need:
-                return None, check, False
-            undo = await send(restore_method, owner, restore_body, cleanup=True,
-                              restore_ref=f"{case_ref}:cross_identity_restore")
-            check = await send("GET", owner, cleanup=True)
-            return undo, check, True
-
-        attack = after = undo = restored = None
+    async def _write_attempt(self, wc: "_WriteCase"):
+        """The write as the other principal and the owner read-back, then the
+        mandatory restore check. Returns (undo, restored, restore_sent, failure,
+        cancelled)."""
+        undo = restored = None
         restore_sent = False
         failure, cancelled = "", False
         try:
-            attack_sent = True
-            attack = await send(method, other, None if method == "DELETE" else attack_body)
-            after = await send("GET", owner)
+            wc.attack_sent = True
+            wc.attack = await wc.send(wc.method, wc.other, None if wc.method == "DELETE" else wc.attack_body)
+            wc.after = await wc.send("GET", wc.owner)
         except asyncio.CancelledError:
             cancelled = True
         except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
@@ -1006,7 +983,7 @@ class CrossIdentityValidator(Validator):
             # cancellation (cleanup sends bypass the cancel token). A restore is
             # SENT only when a write went out and was not shown unchanged by an
             # owner read. Shielded so a second cancellation cannot abandon it.
-            task = asyncio.ensure_future(restore())
+            task = asyncio.ensure_future(wc.restore())
             try:
                 try:
                     undo, restored, restore_sent = await asyncio.shield(task)
@@ -1016,30 +993,12 @@ class CrossIdentityValidator(Validator):
             except Exception as exc:  # boundary: the probe error is recorded in `failure` and reported as a failed/incomplete write
                 restore_sent = True   # unknown: report it as a failed restore
                 failure += f"; restore raised {type(exc).__name__}: {exc}"
-        if restore_sent:
-            restore_ok = (undo is not None and undo.ok and 200 <= (undo.status or 0) < 300
-                          and matches_original(object_body(restored)))
-        else:
-            restore_ok = True
-        self._record_restore(attack, restore_sent, restore_ok, undo, exchange.url)
-        evidence = (f"object={exchange.url}; owner/baseline={_principal_for(owner).id}; "
-                    f"writer={_principal_for(other).id}; method={method}; "
-                    f"field={field or '[deleted object]'}; marker={marker}; "
-                    f"attack_status={getattr(attack, 'status', None)}; "
-                    f"restore={'sent' if restore_sent else 'not_needed'}; "
-                    f"restore_status={getattr(undo, 'status', None)}; "
-                    f"restore_succeeded={str(restore_ok).lower()}")
-        if not restore_ok:
-            # Loud: the target may still hold the marker (or lack the object).
-            message = ("RESTORE FAILED: the original state of " + exchange.url + " could not be "
-                       "restored and verified; the target may still hold " + repr(marker)
-                       + " -- restore it manually. " + evidence + (" " + failure if failure else ""))
-            log.error(message)
-            if cancelled:
-                raise asyncio.CancelledError(message)
-            return ValidationResult(self.name, "error", fc, summary=message, evidence=evidence)
-        if cancelled:
-            raise asyncio.CancelledError
+        return undo, restored, restore_sent, failure, cancelled
+
+    def _write_judgement(self, wc: "_WriteCase", exchange, evidence: str, restore_sent: bool,
+                         restored, failure: str, AuthzDecision) -> ValidationResult:
+        """The verdict of a write whose restore was verified (or not needed)."""
+        fc, method, attack, after, other = wc.fc, wc.method, wc.attack, wc.after, wc.other
         undone = "original restored" if restore_sent else "object unchanged, no restore needed"
         controls = [after] + ([restored] if restore_sent else [])
         if failure or attack is None or after is None or not attack.ok or not after.ok:
@@ -1051,10 +1010,10 @@ class CrossIdentityValidator(Validator):
                                     summary=f"Other principal's {method} was denied "
                                             f"(HTTP {attack.status}); {undone}",
                                     evidence=evidence, control_outcome="control_held"
-                                    ).with_artifacts(baseline=baseline, attack=attack,
+                                    ).with_artifacts(baseline=wc.baseline, attack=attack,
                                                      controls=controls)
         persisted = ((after.status in {404, 410}) if method == "DELETE" else
-                     (object_body(after) or {}).get(field) == marker)
+                     (_object_body(after) or {}).get(wc.field) == wc.marker)
         if not 200 <= (attack.status or 0) < 300 or not persisted:
             note = ""
             if 200 <= (attack.status or 0) < 300 and method != "DELETE":
@@ -1063,15 +1022,15 @@ class CrossIdentityValidator(Validator):
                 # locate generically. Surface it so the operator can check.
                 note = (f" The server accepted the write without changing this object; if it "
                         f"scopes writes to the session user, {_principal_for(other).id!r}'s own "
-                        f"record may now hold {marker} in {field!r} -- check and restore it manually.")
+                        f"record may now hold {wc.marker} in {wc.field!r} -- check and restore it manually.")
                 log.warning("cross_identity write accepted but not applied to %s; the writer's "
-                            "own record may hold %s", exchange.url, marker)
+                            "own record may hold %s", exchange.url, wc.marker)
             return ValidationResult(self.name, "not_confirmed", fc,
                                     summary=f"{method} as another principal returned HTTP "
                                             f"{attack.status} but the owner read-back did not show "
                                             f"the change; {undone}.{note}",
                                     evidence=evidence).with_artifacts(
-                                        baseline=baseline, attack=attack, controls=controls)
+                                        baseline=wc.baseline, attack=attack, controls=controls)
         # Confirmed only against a DECLARED boundary: a known owner who is not the
         # writer, or an object declared to a privileged principal (admin-only).
         # Undeclared/shared (catalogue) objects stay a lead.
@@ -1086,7 +1045,7 @@ class CrossIdentityValidator(Validator):
                      f"owner or access expectation; original restored. Verify whether this "
                      f"principal may modify it."),
             evidence=evidence + "; " + self._ownership_provenance(exchange),
-        ).with_artifacts(baseline=baseline, attack=attack, controls=controls)
+        ).with_artifacts(baseline=wc.baseline, attack=attack, controls=controls)
 
     def _record_restore(self, attack, restore_sent: bool, restore_ok: bool, undo, url: str) -> None:
         """Record the write leg's restore outcome on the run's change log
