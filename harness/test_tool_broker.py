@@ -270,7 +270,7 @@ class BrokerFaultInjectionTests(_BrokerFixture, unittest.TestCase):
     """With each cleanup removed, the lifecycle checks above must fail."""
 
     def test_no_tree_cleanup_on_cancel_is_detected(self):
-        with patch.object(tool_runner, "_OwnedTree", _root_only_tree()):
+        with patch.object(tool_runner, "OwnedTree", _root_only_tree()):
             box = self.cancel_mid_run(tool_runner.ToolBroker(image=_IMAGE, timeout=60))
         with self.assertRaises(AssertionError):
             self.assert_cancel_cleaned(box)
@@ -283,15 +283,15 @@ class BrokerFaultInjectionTests(_BrokerFixture, unittest.TestCase):
             self.assert_cancel_cleaned(box)
 
     def test_no_tree_cleanup_on_timeout_is_detected(self):
-        with patch.object(tool_runner, "_OwnedTree", _root_only_tree()):
+        with patch.object(tool_runner, "OwnedTree", _root_only_tree()):
             box = self.timeout_run(tool_runner.ToolBroker(image=_IMAGE, timeout=2))
         with self.assertRaises(AssertionError):
             self.assert_timeout_cleaned(box)
 
     def test_no_output_cap_is_detected(self):
         cap = 64 * 1024
-        real_sink = tool_runner._BoundedSink
-        with patch.object(tool_runner, "_BoundedSink", lambda limit: real_sink(1 << 40)):
+        real_sink = tool_runner.BoundedSink
+        with patch.object(tool_runner, "BoundedSink", lambda limit: real_sink(1 << 40)):
             out, receipt = self.capped_run(cap)
         with self.assertRaises(AssertionError):
             self.assert_capped(out, receipt, cap)

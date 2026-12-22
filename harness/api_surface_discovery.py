@@ -23,9 +23,15 @@ Four techniques, cheapest-signal first:
                      siblings (a list of tickets reveals ids 4,5,6...).
 
 The existence oracle is deliberately app-agnostic: a route is REAL unless the
-response is a not-found (a plain 404, or a framework "NotFound" marker some apps
-wrap as a 500). Everything else -- 200/401/403/405/400/3xx -- means the route
-is there, only the auth/method/shape differs.
+response is a not-found. A not-found is a plain 404, a framework "NotFound" marker
+some apps wrap as a 500, or a soft-404: before probing, discovery requests two random
+paths, and when both return the same non-404 answer (status, content type and normalized
+body, or normalized length when only a per-request nonce differs) that catch-all
+signature marks later matches as not-found. A candidate under a sub-prefix is also
+compared with two random siblings in its own namespace (a mounted catch-all such as
+/health/*), and a prefix under which `soft404_prune_after` guesses matched the soft-404
+and none answered live is pruned. Everything else -- 200/401/403/405/400/3xx -- means
+the route is there, only the auth/method/shape differs.
 
 Scope-gated to allowed_hosts and paced by the global throttle, exactly like the
 validators. Discovery is READ-ONLY: every probe is a GET (plus a bounded method

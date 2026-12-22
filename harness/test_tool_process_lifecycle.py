@@ -29,7 +29,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from harness import store, tool_runner
+from harness import store, tool_runner, tool_runner_tree
 from harness.models import Finding, HttpExchange
 from harness.run_context import CancelToken, RunContext
 from harness.validators.sqlmap import SqlmapValidator
@@ -280,7 +280,7 @@ class _EarlyEmptyJob:
                                         wintypes.BOOL, wintypes.DWORD]
         k32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
         k32.CloseHandle.argtypes = [wintypes.HANDLE]
-        real_resume, real_active = tool_runner._Win.resume, tool_runner._Win.active_processes
+        real_resume, real_active = tool_runner_tree.Win.resume, tool_runner_tree.Win.active_processes
         launched, stopping = [], set()
 
         def resume(proc):
@@ -307,9 +307,9 @@ class _EarlyEmptyJob:
         def active_processes(job):
             return 0 if job in stopping else real_active(job)
 
-        self._patches = [patch.object(tool_runner._Win, "resume", resume),
-                         patch.object(tool_runner._Win, "terminate_job", terminate_job),
-                         patch.object(tool_runner._Win, "active_processes", active_processes)]
+        self._patches = [patch.object(tool_runner_tree.Win, "resume", resume),
+                         patch.object(tool_runner_tree.Win, "terminate_job", terminate_job),
+                         patch.object(tool_runner_tree.Win, "active_processes", active_processes)]
         for p in self._patches:
             p.start()
         return self
@@ -476,17 +476,17 @@ class JobCancelLifecycleTests(_ToolFixture, unittest.TestCase):
 
 # --- No Job Object, no tool --------------------------------------------------------------
 def _job_creation_fails():
-    return patch.object(tool_runner._Win, "create_kill_on_close_job",
+    return patch.object(tool_runner_tree.Win, "create_kill_on_close_job",
                         side_effect=OSError("synthetic job creation failure"))
 
 
 def _pid_fallback_tree():
-    class _PidFallbackTree(tool_runner._OwnedTree):
+    class _PidFallbackTree(tool_runner_tree.OwnedTree):
         """Fault: the pre-R36 fallback -- no job, so the tree is tracked by its root PID."""
 
         def attach(self, proc) -> None:
             self._proc, self.kind = proc, "pid"
-            tool_runner._Win.resume(proc)
+            tool_runner_tree.Win.resume(proc)
 
         def terminate(self) -> None:
             subprocess.run(["taskkill", "/PID", str(self._proc.pid), "/T", "/F"],
@@ -523,7 +523,7 @@ class JobObjectFailureLifecycleTests(_ToolFixture, unittest.TestCase):
         from harness import ffuf_runner
         receipt: dict = {}
         with _job_creation_fails():
-            with self.assertRaises(tool_runner.ToolContainmentUnavailable):
+            with self.assertRaises(tool_runner_tree.ToolContainmentUnavailable):
                 tool_runner.run("harness/sqlmap:test", ["-u", "http://x/"], timeout=10,
                                 receipt=receipt)
             ffuf = ffuf_runner.run_sync("http://shop.test/", timeout=10)
@@ -546,7 +546,7 @@ class JobObjectFailureLifecycleTests(_ToolFixture, unittest.TestCase):
 
     def test_pid_only_fallback_is_detected(self):
         """Fault injection: the old PID fallback reports not_needed while the child runs on."""
-        with _job_creation_fails(), patch.object(tool_runner, "_OwnedTree", _pid_fallback_tree()):
+        with _job_creation_fails(), patch.object(tool_runner, "OwnedTree", _pid_fallback_tree()):
             result = tool_runner.run_process([_FAKE_SQLMAP], timeout=10)
         self.assertEqual(result.cleanup, "not_needed")
         self.assertTrue(self.pids("child") and self.survivors(),
@@ -555,7 +555,7 @@ class JobObjectFailureLifecycleTests(_ToolFixture, unittest.TestCase):
 
 # --- fault injection --------------------------------------------------------------------
 def _root_only_tree():
-    class _RootOnlyTree(tool_runner._OwnedTree):
+    class _RootOnlyTree(tool_runner_tree.OwnedTree):
         """Fault: contain and stop only the launched process, never its descendants."""
 
         @staticmethod
@@ -577,7 +577,7 @@ def _root_only_tree():
 class LifecycleFaultInjectionTests(_ToolFixture, unittest.TestCase):
     def test_root_only_containment_is_detected(self):
         """Without tree containment, a timeout kills only the root: the child survives."""
-        with patch.object(tool_runner, "_OwnedTree", _root_only_tree()):
+        with patch.object(tool_runner, "OwnedTree", _root_only_tree()):
             with self.assertRaises(subprocess.TimeoutExpired):
                 tool_runner.run("harness/sqlmap:test", ["-u", "http://x/"], timeout=2)
         self.assertTrue(self.pids("child") and self.survivors(),
@@ -617,7 +617,7 @@ class LifecycleFaultInjectionTests(_ToolFixture, unittest.TestCase):
             box["survivors"] = self.survivors()
 
         with _EarlyEmptyJob(delay=3.0), \
-                patch.object(tool_runner._Win, "member_pids", return_value=[]):
+                patch.object(tool_runner_tree.Win, "member_pids", return_value=[]):
             t = threading.Thread(target=target, daemon=True)
             t.start()
             self.wait_started()

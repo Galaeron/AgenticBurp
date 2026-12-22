@@ -115,6 +115,7 @@ harness.tls_policy
 harness.tool_proxy
 harness.tool_runner
 harness.tool_runner_tags
+harness.tool_runner_tree
 harness.transport_inventory
 harness.wire_*
 
