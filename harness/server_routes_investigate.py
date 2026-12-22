@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 from fastapi import APIRouter, Header, HTTPException, Query
 from pydantic import BaseModel as _BaseModel, Field, StrictBool
 
+import harness.arrival_dedupe as _arrival_dedupe
 import harness.run_manifest as _run_manifest
 from harness import security, store, tool_runner_tags
 from harness.models import HttpExchange
@@ -342,6 +343,7 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
                     job["result"].setdefault("declarations_source", declarations_source)
                 job["result"].setdefault("cache_namespace", run_context.cache_namespace)
                 job["result"].setdefault("request_count", run_context.budget.used)
+                job["result"]["arrival_dedupe"] = _arrival_dedupe.state(run_context)
                 # Use the persisted, proof-resolved projection of this run and the
                 # attempts it resumed. Raw model flags and repeated validator records
                 # are not issue counts.

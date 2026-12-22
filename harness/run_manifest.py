@@ -204,6 +204,9 @@ class RunManifest:
                           # The per-case groups and their root causes, each beside its unit.
                           **headline_counts(result.get("issue_accounting")),
                           "worklist_summary": redact(result.get("worklist_summary")),
+                          # Candidates folded into an exact duplicate before validation
+                          # (arrival_dedupe.state; None when the run reported none).
+                          "arrival_dedupe": _counters(result.get("arrival_dedupe")),
                           # The auditable executed-vs-inferred coverage
                           # breakdown (coverage_summary.summarize_coverage's
                           # output, already additive on CoverageTracker.report()),
