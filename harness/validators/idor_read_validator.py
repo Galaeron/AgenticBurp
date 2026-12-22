@@ -51,7 +51,7 @@ from urllib.parse import urlsplit, urlunsplit, parse_qsl, urlencode
 
 import httpx
 
-from harness import access_control_gate, global_throttle
+from harness import access_control_gate, global_throttle, run_changes
 from harness.missing_auth_probe import _AUTH_HEADERS
 from harness.models import Finding, HttpExchange
 from harness.safety_gate import GatedAsyncClient, SafetyGateBlocked
@@ -429,6 +429,13 @@ class IdorReadValidator(Validator):
         return None, why
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
+        # Each foreign id is one object another identity may own: the finding's
+        # checks touch at most run_changes.FOREIGN_OBJECT_CAP of them.
+        objects = run_changes.finding_objects(self.run_context, finding, exchange.url, exchange.method)
+        return objects.stamp(await self._validate(finding, exchange, objects))
+
+    async def _validate(self, finding: Finding, exchange: HttpExchange,
+                        objects: "run_changes.FindingObjects") -> ValidationResult:
         host = urlsplit(exchange.url).hostname or ""
         if self.allowed_hosts and not scope_lock.host_in_scope(exchange.url, self.allowed_hosts):
             return self._skip(f"host {host!r} out of scope")
@@ -480,6 +487,8 @@ class IdorReadValidator(Validator):
         failures = SendFailures()
         for cand in foreigns:
             foreign_url = _with_id(exchange, kind, key, cand)
+            if not objects.admit(run_changes.foreign_object_id(foreign_url)):
+                continue
             fr = await self._get(foreign_url, headers, failures)
             if fr is None:
                 continue
@@ -617,7 +626,15 @@ class IdorReadValidator(Validator):
                           f"broken object-level authorization."))
         if failures.failures:
             return failures.result(self.name, "idor", "IDOR foreign reads")
+        if objects.refused and not objects.ids:
+            return ValidationResult(
+                self.name, "inconclusive", "idor", confidence=0.0,
+                summary=("IDOR read NOT tested: this finding's checks already touched the cap of "
+                         f"{run_changes.FOREIGN_OBJECT_CAP} objects owned by another identity "
+                         f"({run_changes.FOREIGN_OBJECT_CAP_REASON})"),
+                evidence=f"No foreign id on the {kind} id {key!r} was read; this is not a negative result.")
+        tried = len(foreigns) - len(objects.refused)
         return ValidationResult(
             self.name, "not_confirmed", "idor", confidence=0.0,
             summary="No cross-object read: foreign ids were denied or returned no distinct object",
-            evidence=f"Tried {len(foreigns)} foreign id(s) on the {kind} id {key!r}; access control held.")
+            evidence=f"Tried {tried} foreign id(s) on the {kind} id {key!r}; access control held.")

@@ -58,6 +58,7 @@ import re
 import secrets
 from urllib.parse import urlsplit
 
+from harness import run_changes
 from harness.models import Finding, HttpExchange
 from .base import ValidationResult, Validator
 from .readiness import Refusal, needs_writes
@@ -69,7 +70,7 @@ from harness.read_bodies import _masked_paths
 # module's own code reads, or what callers import from it.
 from .write_integrity_support import (
     _absent, BUSINESS_RULE_TAMPER, _Case, CREATE_VALIDATION, _created_id, CROSS_IDENTITY_WRITE,
-    _ends_with_id, _field_of, FINDING_CLASSES, _flat, FORGED_AUTHORSHIP, _item_url, _json_object,
+    _ends_with_id, _field_of, FINDING_CLASSES, foreign_ref, _flat, FORGED_AUTHORSHIP, _item_url, _json_object,
     _KIND_ALIASES, _login_refused, _LOGIN_SENDS, _login_session, _Made, MASS_ASSIGNMENT_CREATE,
     _number, _object_of, _ok2xx, _PASSWORD_KEY, _pid, _Plan, _polluted, _RATING, _refused,
     route_set, _run_identities, _same_value, _TAMPER_VALUE, UNAUTHORIZED_UPDATE, _unique_keys,
@@ -176,6 +177,24 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
         return self._result("skipped", fc, why)
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
+        # Another principal's object a create references, or the object an
+        # unauthorized update writes, counts against the finding's cap
+        # (run_changes.FOREIGN_OBJECT_CAP).
+        objects = run_changes.finding_objects(self.run_context, finding, exchange.url, exchange.method)
+        return objects.stamp(await self._validate(finding, exchange, objects))
+
+    def _over_cap(self, fc: str, tag: str, object_id: str,
+                  objects: "run_changes.FindingObjects") -> ValidationResult | None:
+        """A skipped result naming the cap when `object_id` (owned by another
+        identity) may not be touched for this finding, else None."""
+        if objects.admit(object_id):
+            return None
+        return self._skip(fc, f"{tag} NOT tested ({run_changes.FOREIGN_OBJECT_CAP_REASON}): this "
+                              f"finding's checks already touched {run_changes.FOREIGN_OBJECT_CAP} objects "
+                              f"owned by another identity; nothing was written")
+
+    async def _validate(self, finding: Finding, exchange: HttpExchange,
+                        objects: "run_changes.FindingObjects") -> ValidationResult:
         fc = finding.vulnerability_class
         kind = _kind_of(finding, exchange)
         run = self.run_context
@@ -240,6 +259,10 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
             return self._skip(fc, f"write_integrity {kind}: {refusal}; nothing was written")
         if case.unrestorable and kind == CREATE_VALIDATION:
             self._plan_logins(case, plan)
+        if kind == CROSS_IDENTITY_WRITE and plan.other is not None:
+            over = self._over_cap(fc, f"write_integrity {kind}", foreign_ref(case, plan), objects)
+            if over is not None:
+                return over
         return await self._run_creates(case, plan)
 
     # -- what may be written -----------------------------------------------------
@@ -724,7 +747,6 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
         detail = (f"write_integrity restore {'verified' if restore_ok else 'NOT verified'} "
                   f"(restore HTTP {getattr(undo, 'status', None)}) on {url}")
         try:
-            from harness import run_changes
             ids = [getattr(x, "artifact_id", "") for x in (control, attack) if x is not None]
             run_changes.mark_restore(run, [i for i in ids if i], ok=restore_ok, detail=detail)
         except Exception:  # boundary: logged at debug
@@ -883,7 +905,6 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
         detail = (f"write_integrity restore {'verified' if restore_ok else 'NOT verified'} "
                   f"(restore HTTP {getattr(undo, 'status', None)} as {restorer or 'nobody'}) on {url}")
         try:
-            from harness import run_changes
             ids = [getattr(x, "artifact_id", "") for x in (control, attack) if x is not None]
             run_changes.mark_restore(run, [i for i in ids if i], ok=restore_ok, detail=detail)
         except Exception:  # boundary: logged at debug
@@ -998,8 +1019,13 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
                                   f"is {ceiling}); nothing was written")
         if headroom < 3:
             writers = writers[:1]
+        objects = run_changes.finding_objects(run, finding, url, method)
+        over = self._over_cap(fc, tag, run_changes.foreign_object_id(url), objects)
+        if over is not None:
+            return objects.stamp(over)
         async with _object_lock(url):
-            return await self._unauthorized_update_locked(case, reader, reader_kind, writers, captured)
+            return objects.stamp(
+                await self._unauthorized_update_locked(case, reader, reader_kind, writers, captured))
 
     async def _unauthorized_update_locked(self, case: _Case, reader: dict, reader_kind: str,
                                           writers: list, captured: dict) -> ValidationResult:
@@ -1096,7 +1122,6 @@ class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):
         detail = (f"write_integrity restore {'verified' if restore_ok else 'NOT verified'} "
                   f"(restore HTTP {getattr(undo, 'status', None)} as {restorer or 'nobody'}) on {url}")
         try:
-            from harness import run_changes
             ids = [getattr(a, "artifact_id", "") for _, a, _ in attempts]
             run_changes.mark_restore(run, [i for i in ids if i], ok=restore_ok, detail=detail)
         except Exception:  # boundary: logged at debug

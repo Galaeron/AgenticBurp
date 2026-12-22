@@ -96,6 +96,10 @@ class ValidationResult:
     impact_hits: int = 0
     impact_trials: int = 0
     impact_unit: str = ""
+    # The objects owned by another identity this leg read or wrote for the finding
+    # (run_changes.FindingObjects; at most FOREIGN_OBJECT_CAP per finding). Copied
+    # onto the ProofRecord.
+    foreign_object_ids: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "confirmed", status_confirms(self.status))
@@ -168,8 +172,9 @@ def proof_artifact_kwargs(result, target_url: str = "") -> dict:
     at least one exchange declares executed=True; anything else stays legacy.
 
     Also carries the structured inputs of the proof's assessment: the control
-    outcome, numeric confidence, measured impact counts and the URL the leg sent
-    to (`target_url`; a lab address makes the proof "proven lab")."""
+    outcome, numeric confidence, measured impact counts, the ids of the objects
+    owned by another identity it touched, and the URL the leg sent to
+    (`target_url`; a lab address makes the proof "proven lab")."""
     if (getattr(result, "status", "") or "").lower() not in ("confirmed", "not_confirmed"):
         return {}
     return {**_artifact_kwargs(result), **_assessment_kwargs(result, target_url)}
@@ -187,6 +192,9 @@ def _assessment_kwargs(result, target_url: str) -> dict:
     if isinstance(trials, int) and trials > 0:
         out.update(impact_hits=int(getattr(result, "impact_hits", 0) or 0), impact_trials=trials,
                    impact_unit=getattr(result, "impact_unit", "") or "")
+    foreign = tuple(getattr(result, "foreign_object_ids", ()) or ())
+    if foreign:
+        out["foreign_object_ids"] = foreign
     if target_url:
         out["target_url"] = target_url
     return out
