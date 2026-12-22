@@ -399,6 +399,39 @@ def _report(report_out: dict | None, marker: str, status: str, reason: str) -> N
         report_out[marker] = {"status": status, "reason": reason}
 
 
+def _fixture_up(base_url: str, health_timeout: float) -> bool:
+    """True once the fixture answers /health, False when `health_timeout` runs out first."""
+    deadline = time.time() + health_timeout
+    while time.time() < deadline:
+        try:
+            urllib.request.urlopen(f"{base_url}/health", timeout=0.5).read()
+            return True
+        except OSError:
+            time.sleep(0.05)
+    return False
+
+
+def _run_case(case: LegCase, base_url: str, scoped_gate, live: set[str], report_out: dict | None) -> None:
+    """Run one case; add its marker to `live` when it passed. Never raises."""
+    try:
+        if not case.available():
+            # fail-safe: unavailable tool -- never counted as live
+            reason = case.unavailable_reason or "a required tool is unavailable"
+            log.info("leg self-test: case %r unavailable (%s) -- leaving it "
+                     "provisional this run", case.marker, reason)
+            _report(report_out, case.marker, "unavailable", reason)
+            return
+        passed, reason = _case_outcome(case, base_url, scoped_gate)
+        if passed:
+            live.add(case.marker)
+        _report(report_out, case.marker, "live" if passed else "failed", reason)
+    except Exception as exc:  # boundary: error outcome recorded
+        log.debug("leg self-test: case %r errored -- leaving it "
+                  "provisional this run", case.marker, exc_info=True)
+        _report(report_out, case.marker, "error",
+                f"the case raised {type(exc).__name__}")
+
+
 def run_self_test(*, cases: list[LegCase] | None = None, health_timeout: float = 5.0,
                   report_out: dict | None = None) -> frozenset:
     """Fire every self-test case against a fresh, in-process fixture
@@ -437,16 +470,7 @@ def run_self_test(*, cases: list[LegCase] | None = None, health_timeout: float =
 
     live: set[str] = set()
     try:
-        deadline = time.time() + health_timeout
-        up = False
-        while time.time() < deadline:
-            try:
-                urllib.request.urlopen(f"{base_url}/health", timeout=0.5).read()
-                up = True
-                break
-            except OSError:
-                time.sleep(0.05)
-        if not up:
+        if not _fixture_up(base_url, health_timeout):
             log.warning("leg self-test: fixture did not come up -- all confirmable "
                         "classes fall back to provisional this run")
             return frozenset()
@@ -465,24 +489,7 @@ def run_self_test(*, cases: list[LegCase] | None = None, health_timeout: float =
                                               "allow_mutating_replay": True}),
             allowed_hosts=["127.0.0.1"]))
         for case in cases:
-            try:
-                if not case.available():
-                    # fail-safe: unavailable tool -- never counted as live
-                    reason = case.unavailable_reason or "a required tool is unavailable"
-                    log.info("leg self-test: case %r unavailable (%s) -- leaving it "
-                             "provisional this run", case.marker, reason)
-                    _report(report_out, case.marker, "unavailable", reason)
-                    continue
-                passed, reason = _case_outcome(case, base_url, scoped_gate)
-                if passed:
-                    live.add(case.marker)
-                _report(report_out, case.marker, "live" if passed else "failed", reason)
-            except Exception as exc:  # boundary: error outcome recorded
-                log.debug("leg self-test: case %r errored -- leaving it "
-                          "provisional this run", case.marker, exc_info=True)
-                _report(report_out, case.marker, "error",
-                        f"the case raised {type(exc).__name__}")
-                continue
+            _run_case(case, base_url, scoped_gate, live, report_out)
     except Exception:  # boundary: logged
         log.warning("leg self-test crashed -- all confirmable classes fall back "
                     "to provisional this run", exc_info=True)

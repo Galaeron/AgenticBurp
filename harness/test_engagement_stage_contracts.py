@@ -96,8 +96,6 @@ RATCHET: dict[str, int] = {
     "experiment.py:_run_browser_experiment": 83,
     # The leg roster is a data table: one LegCase row per fixture class (its builders are module-level).
     "leg_self_test.py:_default_cases": 93,
-    # Split in the next commit.
-    "leg_self_test.py:run_self_test": 96,
 }
 
 
