@@ -72,6 +72,18 @@ SPLITS = {
 }
 
 
+# Moved modules the layer map (tools/import_rules_layers.txt) puts in [foundation], below their
+# facade: a caller in a layer under the facade's may import one directly, since it cannot import
+# the facade. Such an import must not name a name patched through the facade (`through`).
+LOWER_LAYER_MOVED = frozenset({"api_surface_data"})
+
+
+def bypasses_facade(module: str, names) -> bool:
+    """True when `from harness.<module> import <names>` reads a moved module around its facade."""
+    split = next((s for s in SPLITS.values() if module in s.moved), None)
+    if split is None:
+        return False
+    return module not in LOWER_LAYER_MOVED or any(n in split.through for n in names)
 def _source(name: str) -> str:
     return (HARNESS / f"{name}.py").read_text(encoding="utf-8-sig")
 
@@ -184,7 +196,7 @@ def _scan_callers() -> dict:
                         if mod[8:] in facades:
                             for a in n.names:
                                 used[mod[8:]].setdefault(a.name, where)
-                        elif mod[8:] in moved:
+                        elif mod[8:] in moved and bypasses_facade(mod[8:], [a.name for a in n.names]):
                             direct.append(where)
                 elif isinstance(n, ast.Import):
                     for a in n.names:
@@ -254,6 +266,13 @@ class FacadeShapeTests(unittest.TestCase):
                                and Path(p).stem not in {m for s in SPLITS.values() for m in s.moved}
                                and Path(p).stem not in SPLITS))
         self.assertEqual(offenders, [])
+
+    def test_a_lower_layer_caller_may_read_unpatched_data_only(self):
+        self.assertFalse(bypasses_facade("api_surface_data", ["Route"]))
+        # Negative controls: a patched name, and a moved module that is not foundation data.
+        self.assertTrue(bypasses_facade("api_surface_data", ["_host_in_scope"]))
+        self.assertTrue(bypasses_facade("api_surface_probe", ["anything"]))
+        self.assertFalse(bypasses_facade("not_a_moved_module", ["Route"]))
 
     def test_every_name_a_caller_uses_is_still_on_the_facade(self):
         for facade_name, used in _scan_callers()["used"].items():

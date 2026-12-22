@@ -27,10 +27,12 @@ harness.coverage_model*
 harness.coverage_summary
 harness.effort
 harness.engagement_terms
+harness.error_disclosure
 harness.events*
 harness.evidence
 harness.evidence_audit
 harness.evidence_redaction
+harness.proof_assessment
 harness.exchange_text
 harness.finding_triage
 harness.flow_kinds
@@ -69,6 +71,7 @@ harness.trust_fields
 harness.unsafe_mode
 harness.upload_files
 harness.volatile_params
+harness.workflow_steps
 harness.wstg_ids
 
 [model_io]
@@ -92,6 +95,7 @@ harness.data_maintenance
 harness.engagement
 harness.engagement_policy
 harness.evidence_ledger
+harness.evidence_bundle
 harness.job_status
 harness.knowledge
 harness.run_journal
@@ -103,6 +107,7 @@ harness.store*
 harness.browser_driver*
 harness.ffuf_runner
 harness.resource_governor
+harness.run_changes
 harness.run_context*
 harness.run_queue
 harness.run_tokens
@@ -110,11 +115,13 @@ harness.runtime_provenance
 harness.safety_gate
 harness.safety_proxy_addon
 harness.session_freshness
+harness.target_errors
 harness.target_request_policy
 harness.tls_policy
 harness.tool_proxy
 harness.tool_runner
 harness.tool_runner_tags
+harness.tool_runner_tree
 harness.transport_inventory
 harness.wire_*
 
@@ -192,6 +199,7 @@ harness.pattern_memory
 harness.pivot_memory
 harness.plan_dispatch
 harness.report_generator
+harness.report_negatives
 harness.run_handoff
 harness.run_manifest
 harness.worklist_investigator

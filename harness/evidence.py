@@ -294,10 +294,23 @@ class ProofRecord:
     # record (store's proof_evidence_source table); such a proof is never counted as
     # confirmed or proof-bound (assessment_health). "" = the validator's own exchanges.
     evidence_source: str = ""
+    # The harness's own assessment (harness.proof_assessment), derived from the
+    # structured facts above and never from model text. Persisted beside the record
+    # (store's proof_assessment table); a record written before these fields reads
+    # back with the defaults, which to_dict leaves out, so it reads unchanged.
+    counterevidence: tuple[str, ...] = ()
+    confidence_rationale: str = ""
+    impact_hits: int = 0
+    impact_trials: int = 0
+    impact_unit: str = ""
+    proven_by: str = ""
 
     def __post_init__(self) -> None:
         if isinstance(self.verdict, str) and not isinstance(self.verdict, Verdict):
             object.__setattr__(self, "verdict", Verdict(self.verdict))
+        object.__setattr__(self, "counterevidence", tuple(self.counterevidence))
+        if self.proven_by or self.impact_hits or self.impact_trials:
+            self._check_assessment()
         if self.verdict in _EXECUTED_VERDICTS and not self.executed:
             raise ValueError(
                 f"verdict {self.verdict.value!r} asserts an executed comparison but "
@@ -311,9 +324,38 @@ class ProofRecord:
         if not self.created_at:
             object.__setattr__(self, "created_at", time.time())
 
+    def _check_assessment(self) -> None:
+        from harness.proof_assessment import PROVEN_BY_VALUES, PROVEN_LAB, PROVEN_LIVE, check_impact
+        if self.proven_by and self.proven_by not in PROVEN_BY_VALUES:
+            raise ValueError(f"proven_by must be one of {sorted(PROVEN_BY_VALUES)}, "
+                             f"got {self.proven_by!r}")
+        if self.proven_by in (PROVEN_LIVE, PROVEN_LAB) and not self.executed:
+            raise ValueError(f"proven_by {self.proven_by!r} asserts an execution but executed=False")
+        check_impact(self.impact_hits, self.impact_trials)
+
     @property
     def confirmed(self) -> bool:
         return self.verdict.confirms
+
+    @property
+    def measured_impact(self) -> str:
+        """'3 of 20 payloads returned rows', or '' when nothing was measured."""
+        from harness.proof_assessment import measured_impact_text
+        return measured_impact_text(self.impact_hits, self.impact_trials, self.impact_unit)
+
+    def assessment(self) -> dict:
+        """The assessment fields that are set (to_dict and the store's side table)."""
+        out: dict = {}
+        if self.counterevidence:
+            out["counterevidence"] = list(self.counterevidence)
+        if self.confidence_rationale:
+            out["confidence_rationale"] = self.confidence_rationale
+        if self.impact_trials:
+            out.update(impact_hits=self.impact_hits, impact_trials=self.impact_trials,
+                       impact_unit=self.impact_unit, measured_impact=self.measured_impact)
+        if self.proven_by:
+            out["proven_by"] = self.proven_by
+        return out
 
     @classmethod
     def from_validation_result(cls, *, case: TestCaseRef, validator: str, status: str,
@@ -324,7 +366,10 @@ class ProofRecord:
                                baseline_artifact_id: str = "", attack_artifact_id: str = "",
                                control_artifact_ids: tuple[str, ...] = (),
                                policy_fingerprint: str = "",
-                               evidence_source: str = "") -> "ProofRecord":
+                               evidence_source: str = "", control_outcome: str = "",
+                               confidence: float | None = None, impact_hits: int = 0,
+                               impact_trials: int = 0, impact_unit: str = "",
+                               target_url: str = "") -> "ProofRecord":
         """Build a proof from a validator compatibility result.
 
         Legacy validators did not report whether the comparison and its controls
@@ -333,6 +378,11 @@ class ProofRecord:
         contract *and* at least one control artifact.  Artifact-free results remain
         readable, but are labelled legacy/unstructured instead of being presented as
         migrated structured proof.
+
+        The assessment fields (counterevidence, confidence_rationale, proven_by)
+        are derived here from the same structured inputs plus the validator's
+        `control_outcome` / numeric `confidence`, the measured `impact_*` counts
+        and the `target_url` the leg sent to (a lab address proves "lab").
         """
         control_artifact_ids = tuple(control_artifact_ids)
         has_artifacts = bool(baseline_artifact_id or attack_artifact_id or control_artifact_ids)
@@ -351,13 +401,29 @@ class ProofRecord:
         if legacy:
             legacy_note = "legacy/unstructured result: no resolvable exchange artifacts were captured"
             limitation = f"{limitation}; {legacy_note}" if limitation else legacy_note
+        from harness.proof_assessment import (
+            confidence_rationale_of, counterevidence_of, proven_by_of)
+        proven_by = proven_by_of(executed=record_executed, evidence_source=evidence_source,
+                                 legacy=legacy, target_url=target_url)
+        counterevidence = counterevidence_of(
+            confirms=verdict.confirms, executed=record_executed, controls=len(control_artifact_ids),
+            control_outcome=control_outcome, evidence_source=evidence_source,
+            impact_hits=impact_hits, impact_trials=impact_trials)
+        rationale = confidence_rationale_of(
+            verdict=verdict.value, executed=record_executed, legacy=legacy,
+            baseline=bool(baseline_artifact_id), attack=bool(attack_artifact_id),
+            controls=len(control_artifact_ids), control_outcome=control_outcome,
+            evidence_source=evidence_source, confidence=confidence,
+            impact_hits=impact_hits, impact_trials=impact_trials, proven_by=proven_by)
         return cls(proof_id="", case=case, validator=validator, verdict=verdict,
                    validator_version=validator_version, observed_result=observed_result,
                    expected_invariant=expected_invariant, limitation=limitation,
                    baseline_artifact_id=baseline_artifact_id, attack_artifact_id=attack_artifact_id,
                    control_artifact_ids=control_artifact_ids, executed=record_executed,
                    legacy=legacy, policy_fingerprint=policy_fingerprint,
-                   evidence_source=evidence_source)
+                   evidence_source=evidence_source, counterevidence=counterevidence,
+                   confidence_rationale=rationale, impact_hits=impact_hits,
+                   impact_trials=impact_trials, impact_unit=impact_unit, proven_by=proven_by)
 
     @classmethod
     def legacy_confirmed(cls, *, case: TestCaseRef, validator: str, observed_result: str = "",
@@ -380,7 +446,8 @@ class ProofRecord:
                 "expected_invariant": self.expected_invariant, "observed_result": self.observed_result,
                 "limitation": self.limitation, "executed": self.executed, "legacy": self.legacy,
                 "created_at": self.created_at, "policy_fingerprint": self.policy_fingerprint,
-                **({"evidence_source": self.evidence_source} if self.evidence_source else {})}
+                **({"evidence_source": self.evidence_source} if self.evidence_source else {}),
+                **self.assessment()}
 
     @classmethod
     def from_dict(cls, d: dict) -> "ProofRecord":
@@ -395,7 +462,25 @@ class ProofRecord:
                    executed=bool(d.get("executed", False)), legacy=bool(d.get("legacy", False)),
                    created_at=d.get("created_at", 0.0),
                    policy_fingerprint=d.get("policy_fingerprint", "") or "",
-                   evidence_source=d.get("evidence_source", "") or "")
+                   evidence_source=d.get("evidence_source", "") or "",
+                   counterevidence=tuple(d.get("counterevidence", ()) or ()),
+                   confidence_rationale=d.get("confidence_rationale", "") or "",
+                   impact_hits=int(d.get("impact_hits", 0) or 0),
+                   impact_trials=int(d.get("impact_trials", 0) or 0),
+                   impact_unit=d.get("impact_unit", "") or "",
+                   proven_by=d.get("proven_by", "") or "")
+
+
+def proven_by_of_dict(proof: dict | None) -> str:
+    """How a proof (to_dict/store shape) was proven: its recorded `proven_by`, or,
+    for a record written before the field, the same rule applied to what it did
+    record (a lab target cannot be told apart then, so an executed one reads "live")."""
+    if not proof:
+        return ""
+    from harness.proof_assessment import proven_by_of
+    return proof.get("proven_by") or proven_by_of(
+        executed=bool(proof.get("executed")), evidence_source=proof.get("evidence_source", "") or "",
+        legacy=bool(proof.get("legacy")))
 
 
 class ProofLedger:

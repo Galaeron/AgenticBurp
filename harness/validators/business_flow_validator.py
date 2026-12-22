@@ -261,18 +261,18 @@ class BusinessFlowValidator(Validator):
         """Name every write the leg could not undo in the run's change log."""
         if not case.left:
             return
-        from harness import run_handoff
+        from harness import run_changes
         ids = [getattr(o, "artifact_id", "") for o in case.sent]
         try:
-            run_handoff.mark_restore(self.run_context, ids, ok=False,
+            run_changes.mark_restore(self.run_context, ids, ok=False,
                                      detail="business_flow LEFT IN PLACE: " + " | ".join(case.left))
         except Exception:  # boundary: logged at debug
             log.debug("business_flow: mark_restore failed", exc_info=True)
 
     def _restored(self, outcomes, detail: str) -> None:
-        from harness import run_handoff
+        from harness import run_changes
         try:
-            run_handoff.mark_restore(self.run_context, [getattr(o, "artifact_id", "") for o in outcomes],
+            run_changes.mark_restore(self.run_context, [getattr(o, "artifact_id", "") for o in outcomes],
                                      ok=True, detail=detail)
         except Exception:  # boundary: logged at debug
             log.debug("business_flow: mark_restore failed", exc_info=True)

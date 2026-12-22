@@ -246,7 +246,7 @@ async def submit_baselines(capture: FormCapture, run_context, *, max_baselines: 
     """Submit each POST template once, unchanged, through the run's executor (see the
     module doc). A submitted form's template is replaced by the answered capture.
     Every outcome, skip or restore lands in `capture.baselines`; never a value."""
-    from harness import run_handoff
+    from harness import run_changes
     from harness.role_crawl import mutating_policy_reason
     from harness.run_context import TypedRequest
     from harness.security import is_identity_credential_header
@@ -319,7 +319,7 @@ async def submit_baselines(capture: FormCapture, run_context, *, max_baselines: 
             detail = ("re-read: the form shows the values it was submitted with" if ok
                       else "re-read: field(s) " + ", ".join(changed[:8])
                       + " changed after an unchanged submit")
-        run_handoff.mark_restore(run_context, [outcome.artifact_id], ok=ok, detail=detail)
+        run_changes.mark_restore(run_context, [outcome.artifact_id], ok=ok, detail=detail)
         capture.baselines.append({"form": label, "outcome": "submitted", "status": outcome.status,
                                   "restore": "restored" if ok else "restore_failed",
                                   "detail": detail})

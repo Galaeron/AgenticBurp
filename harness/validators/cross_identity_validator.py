@@ -41,7 +41,7 @@ MANDATORY restore check (in `finally`): a restore is sent only when a write went
 out and no owner read shows the object unchanged (a denied write sends none),
 PATCH restores only the changed field, and the restore is verified against the
 whole object minus volatile keys (timestamps, versions), and its outcome is
-recorded on the run's change log (run_handoff.mark_restore). A baseline with masked
+recorded on the run's change log (run_changes.mark_restore). A baseline with masked
 values is refused before any full-object write. One per-object lock spans
 baseline to verification. A failed restore is a logged `error`. Confirmed only
 when the marker persisted on an object declared to another principal; an
@@ -1082,7 +1082,7 @@ class CrossIdentityValidator(Validator):
 
     def _record_restore(self, attack, restore_sent: bool, restore_ok: bool, undo, url: str) -> None:
         """Record the write leg's restore outcome on the run's change log (HU-5
-        run_handoff.mark_restore): `restored`, or a loud `restore_failed`. Only a
+        run_changes.mark_restore): `restored`, or a loud `restore_failed`. Only a
         write that went out and was recorded (it ended 2xx) has an entry to mark.
         Bookkeeping only: never raises, never sends."""
         artifact = getattr(attack, "artifact_id", "") if attack is not None else ""
@@ -1094,8 +1094,8 @@ class CrossIdentityValidator(Validator):
         else:
             detail = f"cross_identity: owner read showed {url} unchanged; no restore needed"
         try:
-            from harness import run_handoff
-            run_handoff.mark_restore(self.run_context, [artifact], ok=restore_ok, detail=detail)
+            from harness import run_changes
+            run_changes.mark_restore(self.run_context, [artifact], ok=restore_ok, detail=detail)
         except Exception:  # boundary: logged at debug
             log.debug("cross_identity: mark_restore failed", exc_info=True)
 

@@ -386,7 +386,7 @@ class _EngagementLegs:
                 case=case, validator_name=validator_name,
                 status=res.status, confirmed=res.confirmed,
                 observed_result=observed_result_of(res),
-                proof_artifacts=proof_artifact_kwargs(res),
+                proof_artifacts=proof_artifact_kwargs(res, getattr(exchange, "url", "") or ""),
                 finding_ref=case.case_id,
                 ledger_summary=(f"{validator_name}: {res.status} (confirmed)"
                                 + (f" -- {res.summary}" if res.summary else "")),

@@ -84,17 +84,17 @@ async def capture_requests(url: str, *, wait_ms: int = 1500,
 async def crawl_spa(url: str, *, cdp_endpoint: str | None = None,
                     launch_timeout_ms: int = 10000, **kwargs):
     """`capture_requests` across the app's client-side views (spa_navigation):
-    a thin wrapper around `browser_driver.PlaywrightDriver.crawl_spa`. Returns a
+    a thin wrapper around `spa_navigation.crawl_spa` with the default driver. Returns a
     `spa_navigation.SpaCrawlResult`; without a browser engine, one with an error
     and no views."""
+    from harness import spa_navigation
     driver = default_driver(cdp_endpoint=cdp_endpoint)
     if driver is None:
-        from harness.spa_navigation import SpaCrawlResult
-        result = SpaCrawlResult(start_url=url)
+        result = spa_navigation.SpaCrawlResult(start_url=url)
         result.errors.append("no headless browser engine available (playwright not installed)")
         return result
     driver.launch_timeout_ms = launch_timeout_ms
-    return await driver.crawl_spa(url, **kwargs)
+    return await spa_navigation.crawl_spa(driver, url, **kwargs)
 
 
 def _dedup_key(exchange: dict) -> tuple:

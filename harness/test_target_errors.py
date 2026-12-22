@@ -1,8 +1,8 @@
 """The server-error ledger: 5xx answers to the run's own sends are scanned and
-turned into findings and injection leads (harness.server_errors)."""
+turned into findings and injection leads (harness.target_errors)."""
 import unittest
 
-from harness.server_errors import ServerErrorLedger, suspect_parameters
+from harness.target_errors import ServerErrorLedger, suspect_parameters
 from harness.chain_stage_patch import chain_patch
 
 ORIGIN = "http://127.0.0.1:3000"

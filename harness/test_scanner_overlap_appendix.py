@@ -30,6 +30,9 @@ _OFF = {"reporting": {"scanner_overlap_appendix": False}}
 
 
 def _undated(report: str) -> str:
+    """The report without its date line and its evidence-digest footer."""
+    from harness.evidence_bundle import DIGEST_MARKER
+    report = report.split(DIGEST_MARKER, 1)[0].rstrip()
     return "\n".join(line for line in report.splitlines() if not line.startswith("Generated:"))
 
 

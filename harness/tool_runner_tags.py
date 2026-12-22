@@ -11,13 +11,13 @@ import sys
 import threading
 import time
 
-_POLL_SECONDS = 0.05   # as tool_runner's process-tree poll
+_POLL_SECONDS = 0.05   # as tool_runner_tree's process-tree poll
 
 RUN_TAG_ENV = "HARNESS_RUN"
 TOOL_TAG_ENV = "HARNESS_TOOL"
 _PROCESS_TAG = f"harness-{os.getpid()}"
 _RUN_TAG: contextvars.ContextVar[str] = contextvars.ContextVar("harness_run_tag", default="")
-_LIVE: dict[str, set] = {}        # run tag -> the _OwnedTree objects running under it
+_LIVE: dict[str, set] = {}        # run tag -> the OwnedTree objects running under it
 _LIVE_LOCK = threading.Lock()
 
 

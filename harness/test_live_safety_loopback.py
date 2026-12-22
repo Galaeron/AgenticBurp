@@ -26,7 +26,7 @@ The properties, and the control each negative-control test removes:
    cancelled, or its undo fails, the cleanup is sent and the write is marked
    `restored`, or it is marked `restore_failed` (owed). Controls: cleanup
    registration and the `finally` in `workflow_engine.execute_workflow`, the
-   restore record (`run_handoff.mark_restore`), the cancelled-cleanup allowance
+   restore record (`run_changes.mark_restore`), the cancelled-cleanup allowance
    (`allow_cancelled_cleanup`), and `WriteIntegrityValidator._run_creates`'s
    `finally` cleanup.
 
@@ -50,7 +50,7 @@ import httpx
 
 import harness.coverage_manifest as cm
 from harness import run_context as rc
-from harness import run_handoff, safety_gate, workflow_engine
+from harness import run_changes, safety_gate, workflow_engine
 from harness import test_write_integrity as _wi
 from harness.coverage_evidence_case import EvidenceCase, evidence_for
 from harness.iterative_agent import IterativeAgent
@@ -529,7 +529,7 @@ class MutatingCleanupTests(_Loopback):
         self.assertEqual([e["restore_status"] for e in posts], ["none_declared"])
 
     async def test_negative_control_without_the_restore_record_the_write_is_unmarked(self):
-        with patch.object(run_handoff, "mark_restore", lambda *a, **k: 0):
+        with patch.object(run_changes, "mark_restore", lambda *a, **k: 0):
             store, _run, posts, _raised, _ = await self._leg(self._crash)
         self.assertEqual(store.methods(), ["POST", "GET", "DELETE"])
         self.assertEqual([e["restore_status"] for e in posts], ["none_declared"])

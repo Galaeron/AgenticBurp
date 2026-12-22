@@ -42,7 +42,8 @@ import yaml
 from harness import cache, engagement_builder, store
 from harness.client_routes import (ClientRouteMap, fragment_route, probe_url, read_names_of)
 from harness.role_crawl import RoleSession
-from harness.spa_navigation import crawl_views, view_key
+from harness.browser_driver import view_key
+from harness.spa_navigation import crawl_views
 from harness.chain_stage_patch import chain_patch
 
 _HARNESS = Path(__file__).resolve().parent

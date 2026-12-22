@@ -59,8 +59,8 @@ class _JudgingMixin:
                   f"write_integrity {made.label} create NOT removed: {made.item or made.url} "
                   f"(delete HTTP {getattr(made.undo, 'status', None)})")
         try:
-            from harness import run_handoff
-            run_handoff.mark_restore(self.run_context, [artifact], ok=bool(made.restored), detail=detail)
+            from harness import run_changes
+            run_changes.mark_restore(self.run_context, [artifact], ok=bool(made.restored), detail=detail)
         except Exception:  # boundary: logged at debug
             log.debug("write_integrity: mark_restore failed", exc_info=True)
 

@@ -45,9 +45,9 @@ from harness.config_model import section_of
 from harness.evidence import ProofRecord, TestCaseRef, Verdict, confirm_finding
 from harness.principals import ANON, AuthzDecision, OwnershipFact, Principal, object_reference
 from harness.workflow_engine import (
-    Extractor, ExtractorKind, StepStatus, Workflow, WorkflowResult, WorkflowStep,
-    execute_workflow,
+    Extractor, ExtractorKind, Workflow, WorkflowResult, WorkflowStep, execute_workflow,
 )
+from harness.workflow_steps import StepStatus
 
 KIND = "cross_account_private_object"
 CHECK_ID = "ATHZ-cross-account"
@@ -999,27 +999,6 @@ def _bind(template: str, values: dict) -> str:
 def supports(hypothesis) -> bool:
     return bool({str(c).lower() for c in (getattr(hypothesis, "classes", []) or [])}
                 & SUPPORTED_CLASSES)
-
-
-@dataclass
-class SemanticExperiments:
-    """The inputs that turn an Application Semantic Model's IDOR/BOLA hypotheses
-    into cross-account experiments (EngagementState.apply_semantic_model): the
-    declared access expectations, the (principal_id, session) pairs, optional
-    known values and the target's base URL."""
-    expectations: list = field(default_factory=list)
-    sessions: list = field(default_factory=list)
-    values: dict | None = None
-    base_url: str = ""
-
-    def supports(self, hypothesis) -> bool:
-        """True when `hypothesis` is one an experiment is built for."""
-        return supports(hypothesis)
-
-    def evaluate(self, state, asm) -> dict:
-        """evaluate_experiments for `asm`'s hypotheses on `state` with these inputs."""
-        return evaluate_experiments(state, asm, self.expectations, self.sessions, self.values,
-                                    base_url=self.base_url)
 
 
 def experiment_tasks(state) -> list:

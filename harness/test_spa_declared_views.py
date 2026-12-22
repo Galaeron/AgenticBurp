@@ -39,7 +39,8 @@ import yaml
 from harness import cache, engagement_builder, store
 from harness.client_routes import declared_views
 from harness.role_crawl import RoleSession
-from harness.spa_navigation import crawl_views, view_key
+from harness.browser_driver import view_key
+from harness.spa_navigation import crawl_views
 
 _HARNESS = Path(__file__).resolve().parent
 LOW = RoleSession("user", {"Authorization": "Bearer low-token"}, name="low-user")

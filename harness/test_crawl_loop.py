@@ -39,7 +39,8 @@ from harness import route_feed
 from harness.route_feed import RecrawlConfig, RouteFeed
 from harness.run_context import RunContext, ScopePolicy, TypedRequest
 from harness.session_freshness import FreshnessConfig, SessionFreshness, login_refresher
-from harness.spa_navigation import crawl_views, resolve_view, view_key
+from harness.browser_driver import view_key
+from harness.spa_navigation import crawl_spa, crawl_views, resolve_view
 from harness.test_deterministic_first import BASE, _config
 from harness.test_stage_reservations import _build
 from harness.chain_stage_patch import chain_patch
@@ -230,8 +231,8 @@ class PlaywrightSpaCrawlTests(unittest.TestCase):
 
     def _crawl(self, **kw):
         scope = ScopePolicy(allowed_hosts=frozenset({"127.0.0.1"}))
-        return asyncio.run(PlaywrightDriver().crawl_spa(
-            f"{self.srv.base}/#/home", wait_ms=400, headers=IDENTITY, scope=scope, **kw))
+        return asyncio.run(crawl_spa(
+            PlaywrightDriver(), f"{self.srv.base}/#/home", wait_ms=400, headers=IDENTITY, scope=scope, **kw))
 
     def test_every_view_fires_its_calls_with_the_identity(self):
         res = self._crawl()
@@ -296,7 +297,7 @@ class CrawlErrorDetailTests(unittest.TestCase):
         self.assertEqual(res.errors, ["view /#/search: RuntimeError (TimeoutError: waiting for load)"])
 
     def test_a_refused_view_is_not_an_error(self):
-        from harness.spa_navigation import ViewRefused
+        from harness.browser_driver import ViewRefused
         res = self._crawl({"/#/away": ViewRefused("redirect to https://x.test refused (scope)")})
         self.assertEqual(res.errors, [])
         self.assertEqual(res.refused, ["view /#/away: redirect to https://x.test refused (scope)"])
@@ -360,8 +361,8 @@ class PlaywrightRefusedRedirectTests(unittest.TestCase):
         self.addCleanup(httpd.shutdown)
         base = f"http://127.0.0.1:{httpd.server_address[1]}"
         scope = ScopePolicy(allowed_hosts=frozenset({"127.0.0.1"}))
-        res = asyncio.run(PlaywrightDriver().crawl_spa(f"{base}/", wait_ms=300, headers={},
-                                                       scope=scope))
+        res = asyncio.run(crawl_spa(PlaywrightDriver(), f"{base}/", wait_ms=300, headers={},
+                                    scope=scope))
         return res, base, httpd.received
 
     def test_an_out_of_scope_redirect_is_refused_and_the_crawl_goes_on(self):

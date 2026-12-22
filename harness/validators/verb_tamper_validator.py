@@ -149,7 +149,7 @@ class VerbTamperValidator(Validator):
         if change_log is None:
             return None
         from harness.engagement import normalize_path
-        from harness.run_handoff import RESTORE_SEND
+        from harness.run_changes import RESTORE_SEND
         key, host = normalize_path(url), urlsplit(url).netloc.lower()
         try:
             entries = change_log.entries()
@@ -182,7 +182,7 @@ class VerbTamperValidator(Validator):
                              headers: dict) -> dict:
         """Record (and, when it can be undone, undo) the object an override POST
         created. Sets made["restore"]: deleted_verified | restore_failed | left_in_place."""
-        from harness import run_handoff
+        from harness import run_changes
         from harness.engagement import normalize_path
         made["header"], made["artifact"] = header, artifact_id_of(resp)
         made["object"] = made["item"] or f"an object created at {urlsplit(made['url']).path}"
@@ -203,12 +203,12 @@ class VerbTamperValidator(Validator):
             made["restore"] = "deleted_verified" if gone else "restore_failed"
         if made["artifact"]:
             if made["restore"] == "left_in_place":
-                run_handoff.note_object(self.run_context, [made["artifact"]], object_ref=oref,
+                run_changes.note_object(self.run_context, [made["artifact"]], object_ref=oref,
                                         detail=f"verb_tamper override POST create LEFT IN PLACE: "
                                                f"{made['object']} ({made['left_why']})")
             else:
-                run_handoff.note_object(self.run_context, [made["artifact"]], object_ref=oref)
-                run_handoff.mark_restore(
+                run_changes.note_object(self.run_context, [made["artifact"]], object_ref=oref)
+                run_changes.mark_restore(
                     self.run_context, [made["artifact"]], ok=made["restore"] == "deleted_verified",
                     detail=(f"verb_tamper override POST create deleted and verified gone ({made['item']})"
                             if made["restore"] == "deleted_verified" else

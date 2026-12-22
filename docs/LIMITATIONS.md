@@ -4,7 +4,8 @@ An honest accounting of what this prototype does **not** yet do well. It exists
 so the project stops over-claiming: the software runs and its parts are tested,
 but its real-world effectiveness is unproven and several rough edges matter on a
 real engagement. Status tags: **[fixed]**, **[partial]**, **[open]**,
-**[by-design]**.
+**[by-design]**. What the harness does not protect against is listed under
+[Residual risks](../SECURITY.md#residual-risks) in SECURITY.md.
 
 ## Effectiveness is unproven
 
