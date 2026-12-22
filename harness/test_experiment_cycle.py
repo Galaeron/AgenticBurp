@@ -27,7 +27,7 @@ from unittest.mock import AsyncMock, patch
 
 import yaml
 
-from harness import experiment, experiment_planner, store, task_graph
+from harness import experiment, experiment_planner, experiment_semantic, store, task_graph
 from harness.application_semantic_model import (ApplicationSemanticModel, BusinessObject,
                                                 ChainingHypothesis)
 from harness.store import stored_proof_artifacts_resolve
@@ -1346,7 +1346,7 @@ class ApplySemanticModelTests(unittest.TestCase):
 
     def test_experiments_replace_the_blanket_disposition_for_idor_only(self):
         state = EngagementState(host="h")
-        state.apply_semantic_model(_asm(other_class=True), experiments=experiment.SemanticExperiments(
+        state.apply_semantic_model(_asm(other_class=True), experiments=experiment_semantic.SemanticExperiments(
             expectations=[_note_expectation()], sessions=self.SESSIONS,
             base_url="http://127.0.0.1:9"))
         graph = state.graph
@@ -1368,7 +1368,7 @@ class ApplySemanticModelTests(unittest.TestCase):
 
     def test_blocked_experiment_task_carries_the_missing_list_as_needs(self):
         state = EngagementState(host="h")
-        state.apply_semantic_model(_asm(), experiments=experiment.SemanticExperiments(expectations=[], sessions=self.SESSIONS))
+        state.apply_semantic_model(_asm(), experiments=experiment_semantic.SemanticExperiments(expectations=[], sessions=self.SESSIONS))
         task = next(t for t in state.graph.tasks.values() if t.kind == "experiment")
         self.assertEqual(task.status, task_graph.BLOCKED)
         self.assertEqual(task.meta["missing"], [
@@ -1382,7 +1382,7 @@ class ApplySemanticModelTests(unittest.TestCase):
             rationale="x", rank=0.7, classes=["idor", "admin_config"],
             endpoints=["GET /api/notes/{id}"]))
         state = EngagementState(host="h")
-        state.apply_semantic_model(asm, experiments=experiment.SemanticExperiments(
+        state.apply_semantic_model(asm, experiments=experiment_semantic.SemanticExperiments(
             expectations=[_note_expectation()], sessions=self.SESSIONS,
             base_url="http://127.0.0.1:9"))
         self.assertEqual(len([t for t in state.graph.tasks.values() if t.kind == "experiment"]), 1)

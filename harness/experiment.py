@@ -1001,27 +1001,6 @@ def supports(hypothesis) -> bool:
                 & SUPPORTED_CLASSES)
 
 
-@dataclass
-class SemanticExperiments:
-    """The inputs that turn an Application Semantic Model's IDOR/BOLA hypotheses
-    into cross-account experiments (EngagementState.apply_semantic_model): the
-    declared access expectations, the (principal_id, session) pairs, optional
-    known values and the target's base URL."""
-    expectations: list = field(default_factory=list)
-    sessions: list = field(default_factory=list)
-    values: dict | None = None
-    base_url: str = ""
-
-    def supports(self, hypothesis) -> bool:
-        """True when `hypothesis` is one an experiment is built for."""
-        return supports(hypothesis)
-
-    def evaluate(self, state, asm) -> dict:
-        """evaluate_experiments for `asm`'s hypotheses on `state` with these inputs."""
-        return evaluate_experiments(state, asm, self.expectations, self.sessions, self.values,
-                                    base_url=self.base_url)
-
-
 def experiment_tasks(state) -> list:
     return [t for t in state.graph.tasks.values() if t.kind == "experiment"]
 

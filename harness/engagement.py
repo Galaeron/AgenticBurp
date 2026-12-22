@@ -1293,7 +1293,7 @@ class EngagementState:
         Returns the number of endpoints that received a positive business score.
         Sends nothing. A recorded error counts in run `run_id`'s telemetry.
 
-        `experiments` (default None = off) is an experiment.SemanticExperiments
+        `experiments` (default None = off) is an experiment_semantic.SemanticExperiments
         (expectations, sessions, optional values/base_url). When given, each IDOR/BOLA
         hypothesis is translated into a cross-account experiment (experiment.py)
         instead of the blanket operator-review disposition: a READY or BLOCKED
