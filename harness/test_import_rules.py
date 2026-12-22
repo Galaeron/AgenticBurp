@@ -43,6 +43,15 @@ class LayerMapTests(unittest.TestCase):
         self.assertEqual(real.layer_of("harness.validators.new_validator"), "detection")
         self.assertEqual(real.layer_of("harness.store_new_repo"), "state")
 
+    def test_named_cycles_section(self):
+        parsed = import_rules.LayerMap.parse("[a]\nharness.x*\n[named cycles]\nx y -- kept: why\n[b]\nharness.z\n")
+        self.assertEqual(parsed.layers, ["a", "b"])
+        self.assertEqual(parsed.named_cycles, [(frozenset({"harness.x", "harness.y"}), "kept: why")])
+        self.assertEqual(parsed.layer_of("harness.z"), "b")
+        for bad in ("x y\n", "x -- one member\n", "x y -- \n"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                import_rules.LayerMap.parse("[a]\nharness.x\n[named cycles]\n" + bad)
+
     def test_map_errors_are_refused(self):
         with self.assertRaises(ValueError):
             import_rules.LayerMap.parse("harness.models\n[low]\n")          # before any layer
@@ -130,6 +139,25 @@ class TreeTests(unittest.TestCase):
             path.write_text("import harness.c\n\nif __name__ == \"x\":\n    import harness.b\n",
                             encoding="utf-8")
             self.assertEqual(import_rules.imports_of("harness.a", path, modules), {"harness.b", "harness.c"})
+
+    def test_a_named_cycle_is_left_out_only_while_its_members_match(self):
+        g = {"harness.a": {"harness.b"}, "harness.b": {"harness.a"},
+             "harness.c": {"harness.d"}, "harness.d": {"harness.e"}, "harness.e": {"harness.c"}}
+        abc = frozenset({"harness.c", "harness.d", "harness.e"})
+        self.assertEqual(import_rules.largest_cycle(g), 3)
+        self.assertEqual(import_rules.largest_cycle(g, [abc]), 2)
+        # Negative control: the named cycle gains a member and counts again.
+        g["harness.e"].add("harness.f")
+        g["harness.f"] = {"harness.c"}
+        self.assertEqual(import_rules.largest_cycle(g, [abc]), 4)
+        _failures, notes = import_rules.check(set(), set(), {}, [abc])
+        self.assertEqual(notes, ["stale named cycle (no cycle has exactly these members, update or delete it): c d e"])
+
+    def test_every_named_cycle_of_the_tree_occurs(self):
+        present = {frozenset(c) for c in import_rules.components(import_rules.graph())}
+        for names, reason in import_rules.LayerMap.load().named_cycles:
+            with self.subTest(names=sorted(names)):
+                self.assertIn(names, present, reason)
 
     def test_cycle_kinds_and_cuts(self):
         g = {"a": {"b"}, "b": {"c"}, "c": {"a", "d"}, "d": {"c"}}

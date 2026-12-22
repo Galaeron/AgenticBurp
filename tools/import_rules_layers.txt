@@ -232,3 +232,7 @@ harness.coverage_evidence_case
 harness.suite
 harness.supply_chain
 harness.verification_snapshot
+
+[named cycles]
+# Cycles kept on purpose (tools/import_rules.py leaves them out of the cycle numbers
+# while their members match exactly): members, " -- ", why a cut costs more than it gives.
