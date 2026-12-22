@@ -81,7 +81,7 @@ SIZE_MODULES = sorted(
     + ["worklist_investigator.py", "engagement_builder.py", "run_queue.py"]
     # The server routers whose handlers are module-level steps or handler-class methods.
     + ["server_routes_investigate.py", "server_routes_ingest.py", "server_routes_admin.py",
-       "server_routes_active.py"]
+       "server_routes_active.py", "server_routes_unsafe_agent.py"]
     # The crawl, app-map, report and orchestrator-constructor modules.
     + ["orchestrator.py", "role_crawl.py", "crawler.py", "spa_navigation.py", "app_map.py",
        "report_generator.py", "report_sections.py"]

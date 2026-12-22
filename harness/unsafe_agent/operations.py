@@ -18,6 +18,13 @@ lead is proved, and the run's state is saved to `<dir>/<run id>.unsafe_pause.jso
 from it: the same target and limits, the spent budget carried over, the
 exchanges, leads (unproven), plan and phase restored. The start condition is
 checked again, and the active phase is re-entered only through the phase gate.
+The operator may pause a run the same way (`RunHandle.request_pause`, cause
+operator_paused): the run stops at its next step, saved and resumable alike.
+
+Run handle. A program that drives a run (the server route) passes a
+`RunHandle`; the run attaches its executor and run context to it, so the
+program reads the phase, spend, pause and leads while the run goes on, and
+cancels it through its run context. The handle reads and pauses only.
 """
 from __future__ import annotations
 
@@ -33,7 +40,8 @@ from typing import Any
 TARGET_UNREACHABLE = "target_unreachable"
 MODEL_UNREACHABLE = "model_unreachable"
 SANDBOX_UNAVAILABLE = "sandbox_unavailable"
-CAUSES = (TARGET_UNREACHABLE, MODEL_UNREACHABLE, SANDBOX_UNAVAILABLE)
+OPERATOR_PAUSED = "operator_paused"
+CAUSES = (TARGET_UNREACHABLE, MODEL_UNREACHABLE, SANDBOX_UNAVAILABLE, OPERATOR_PAUSED)
 
 # Consecutive transport errors (nothing answered) before the target counts as down.
 TARGET_FAILURES = 3
@@ -159,6 +167,45 @@ def model_unreachable(exc: BaseException) -> bool:
 def sandbox_unavailable(exc: BaseException) -> bool:
     from harness.tool_runner_sandbox import EgressProxyUnavailable
     return isinstance(exc, EgressProxyUnavailable)
+
+
+@dataclass
+class RunHandle:
+    """A live view of one run for the program that drives it. `run_unsafe_agent`
+    attaches its executor and run context (`attach`); `request_pause` pauses the
+    run at its next step (cause operator_paused); `snapshot` reads phase, spend,
+    pause and leads by tier. Host, scope, phase and budgets stay with the harness."""
+    executor: Any = None
+    run_context: Any = None
+    pause_detail: str | None = None
+
+    def attach(self, executor: Any, run_context: Any) -> None:
+        self.executor, self.run_context = executor, run_context
+        if self.pause_detail is not None:
+            executor.pause(OPERATOR_PAUSED, self.pause_detail)
+
+    def request_pause(self, detail: str = "the operator paused the run") -> None:
+        self.pause_detail = detail
+        if self.executor is not None:
+            self.executor.pause(OPERATOR_PAUSED, detail)
+
+    @property
+    def run_id(self) -> str:
+        return str(getattr(self.run_context, "run_id", "") or "")
+
+    def snapshot(self) -> dict:
+        """{} before the run attached; else its phase, budgets, pause and leads."""
+        ex = self.executor
+        if ex is None:
+            return {}
+        paused = ex.paused
+        tiers: dict[str, int] = {}
+        for lead in ex.leads:
+            tiers[lead.state] = tiers.get(lead.state, 0) + 1
+        return {"agent_run_id": self.run_id, "phase": ex.phase.phase,
+                "budgets": ex.budgets.snapshot(),
+                "pause": {"cause": paused.cause, "detail": paused.detail} if paused else None,
+                "leads_by_tier": tiers}
 
 
 @dataclass

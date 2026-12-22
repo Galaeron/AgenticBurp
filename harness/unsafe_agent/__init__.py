@@ -7,7 +7,8 @@ gate (executor.Executor); a finding exists only when `lead_proof.prove`
 promoted a lead. The operator's controls (approvals.py, operations.py) only
 tighten or inform: approval rules, an approver, a steer box, a pause on an
 environment failure with a resumable state. `python -m harness.unsafe_agent`
-is the command-line form. There is no server route.
+is the command-line form; harness.server_routes_unsafe_agent the server routes
+(they drive a run through an operations.RunHandle).
 """
 from __future__ import annotations
 
@@ -83,7 +84,8 @@ async def run_unsafe_agent(config: Any, *, target_url: str, captured: Sequence[d
                            decision_sink: Callable[[str, dict], None] | None = None,
                            steer: Any = None, pause_dir: Path | str | None = None,
                            resume: Any = None,
-                           put_blob: Callable[[bytes], str] | None = None) -> AgentResult:
+                           put_blob: Callable[[bytes], str] | None = None,
+                           handle: Any = None) -> AgentResult:
     """Run the unsafe agent against `target_url` and prove its leads.
 
     `config` is a LoadedConfig or a config dict (merged over config.yaml); `captured` the operator's exchanges
@@ -105,7 +107,9 @@ async def run_unsafe_agent(config: Any, *, target_url: str, captured: Sequence[d
     continues such a run with its saved target, mode and limits (passing other
     limits is refused). `put_blob(bytes) -> sha256` copies the exchanges of each
     proven lead to the evidence store (default with `output_dir`:
-    store.put_evidence_blob)."""
+    store.put_evidence_blob). `handle` (operations.RunHandle) is attached to the
+    run's executor and run context before the first turn: its holder reads the
+    run's progress, pauses it (operator_paused) or cancels its run context."""
     from harness import lead_tiers, unsafe_mode
     from harness.engagement_terms import EngagementTerms
     from harness.run_context import RunContext
@@ -154,6 +158,8 @@ async def run_unsafe_agent(config: Any, *, target_url: str, captured: Sequence[d
         executor.notes += notes
         if steer is not None:
             executor.steer = steer
+        if handle is not None:
+            handle.attach(executor, run_context)
         runner = None
         if mode != "single":
             runner = WaveRunner(executor, model, wave_size=wave_size, max_waves=max_waves,
