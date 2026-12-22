@@ -41,7 +41,7 @@ This is a planning pointer, not an automation dispatch or a completion claim;
 it preserves existing queue rules and completed B2/AR work.
 
 **Evaluation correction (2026-09-20):** Read
-[the reassessment](docs/EVALUATION_REASSESSMENT_2026-09-20.md) when interpreting
+the reassessment (`docs/EVALUATION_REASSESSMENT_2026-09-20.md`) when interpreting
 the original review. Completed items' original Evidence/Problem paragraphs are
 historical motivation, not current defects. Real-model benchmarks already exist;
 P0-3 concerns reproducibility and measuring subsequent changes. Ledger wiring is
@@ -54,7 +54,7 @@ item first. Then select INV-1, INV-2, INV-3, INV-4 below, in that order, before
 resuming the ordinary priority queue. These are bounded OFFLINE investigations;
 do not skip them merely because their eventual efficacy checks need a live run.
 Opus reviews/selects; Sonnet investigates one item per iteration. Read
-[docs/INVESTIGATION_DISPATCH_2026-09-20.md](docs/INVESTIGATION_DISPATCH_2026-09-20.md)
+`docs/INVESTIGATION_DISPATCH_2026-09-20.md`
 for exact scope, deliverables, evidence rules, and review criteria. This dispatch
 does not start an automation or authorize live execution. Preserve existing work.
 
@@ -609,8 +609,8 @@ Status legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked (s
   0.182) shows the quality lives in the *routed multi-specialist* behavior, which
   G preserves and B destroys → the right collapse is agents→families, not
   agents→one. Acceptance met (results table + decision + numbers):
-  [reviews/2026-09-23/ABLATION_P2-2_RERUN.md](reviews/2026-09-23/ABLATION_P2-2_RERUN.md)
-  + [ablation_results_A-B-C-G.json](reviews/2026-09-23/ablation_results_A-B-C-G.json).
+  `reviews/2026-09-23/ABLATION_P2-2_RERUN.md`
+  + ablation_results_A-B-C-G.json (`reviews/2026-09-23/ablation_results_A-B-C-G.json`).
   Cost win is MODEST (fixed coordinator+critique floor + larger family prompts
   offset the fan-out collapse — do not oversell families as a big efficiency
   gain; the win is quality-parity + fewer serial round-trips + smaller
@@ -1756,7 +1756,7 @@ per-run breaker isolation + loud-fail on a starvation cascade is already **B2-2*
 REUSE those, not build a parallel mechanism.
 
 **Freeze compliance (updated 2026-09-23):** P2-2 landed = **COLLAPSE**
-([reviews/2026-09-23/ABLATION_P2-2_RERUN.md](reviews/2026-09-23/ABLATION_P2-2_RERUN.md)).
+(`reviews/2026-09-23/ABLATION_P2-2_RERUN.md`).
 The freeze that gated ER-3/ER-5 has therefore *resolved against adding surface*: both widen the
 detection surface the collapse just trimmed, so they stay **DEPRIORITIZED**, not auto-unblocked
 into pickable work. Do NOT pick ER-3/ER-5 on the strength of "P2-2 is now `[x]`"; reopen them only
@@ -2566,7 +2566,7 @@ caller test + negative control, `full` green before close).
 ## Founder-review batch — 2026-09-25 (FR-*)
 
 Derived from the founder decision review
-([reviews/2026-09-25/founder-review/REVIEW.md](reviews/2026-09-25/founder-review/REVIEW.md)) and an
+(`reviews/2026-09-25/founder-review/REVIEW.md`) and an
 offline re-score of the 2026-09-25 captured benchmark findings. The review's verdict: a promising
 local-first Burp copilot whose main weakness is the *distance between its safety/evidence vocabulary
 and what its boundaries actually guarantee* — a declaration used as evidence of enforcement, sparse
@@ -2994,7 +2994,7 @@ RA-3 → RA-4 (all offline/loop-consumable). Standing non-negotiables apply.
   (flag ON → 401 / valid token → 200 for all three; flag OFF default → not 401 negative control). Full suite
   green (harness 2767 OK/2 skip, exit 0).
 - **Domain:** Security / Privacy · **Effort:** S · **Depends on:** RA-2 `[x]` · **Mode:** LOOP (offline)
-- **Source:** [founder-refresh REVIEW.md](reviews/2026-09-26/founder-refresh/REVIEW.md) R06.
+- **Source:** founder-refresh REVIEW.md (`reviews/2026-09-26/founder-refresh/REVIEW.md`) R06.
 
 ### [x] R07 — Route `/report/sarif` through the canonical enriched + gated export
 - **Result (VERIFIED offline):** `41bec3c` — from the 2026-09-26 founder-refresh (R07). RA-3's SARIF endpoint
@@ -3007,7 +3007,7 @@ RA-3 → RA-4 (all offline/loop-consumable). Standing non-negotiables apply.
   history match the canonical export; gate ON omits catch-all / gate OFF byte-identical). Full suite green
   (harness 2769 OK/2 skip, exit 0).
 - **Domain:** Evidence / Export / UX · **Effort:** S-M · **Depends on:** RA-3 `[x]`, RA-5 `[x]` · **Mode:** LOOP (offline)
-- **Source:** [founder-refresh REVIEW.md](reviews/2026-09-26/founder-refresh/REVIEW.md) R07.
+- **Source:** founder-refresh REVIEW.md (`reviews/2026-09-26/founder-refresh/REVIEW.md`) R07.
 
 ### [x] R01 — Stop reproduction_recipe/completeness overstating reproducibility
 - **Result (VERIFIED offline):** `455cfe3` — from the 2026-09-26 founder-refresh (R01). New
@@ -3021,12 +3021,12 @@ RA-3 → RA-4 (all offline/loop-consumable). Standing non-negotiables apply.
   method round-trip via the REAL producer). No existing test weakened. Full suite green (harness 2773 OK/2 skip,
   exit 0). Honesty-tightening only — no verdict/confirm logic changed.
 - **Domain:** Evidence / Trust · **Effort:** M · **Depends on:** RA-1 `[x]`, FR-2 `[x]` · **Mode:** LOOP (offline)
-- **Source:** [founder-refresh REVIEW.md](reviews/2026-09-26/founder-refresh/REVIEW.md) R01.
+- **Source:** founder-refresh REVIEW.md (`reviews/2026-09-26/founder-refresh/REVIEW.md`) R01.
 
 ## Swarm-comparison batch — 2026-09-27 (SC-*)
 
-Source: [reviews/2026-09-27/swarm-comparison/REVIEW.md](reviews/2026-09-27/swarm-comparison/REVIEW.md)
-+ [VERIFICATION.md](reviews/2026-09-27/swarm-comparison/VERIFICATION.md). A source-inspected
+Source: `reviews/2026-09-27/swarm-comparison/REVIEW.md`
++ VERIFICATION.md (`reviews/2026-09-27/swarm-comparison/VERIFICATION.md`). A source-inspected
 comparison against `Armur-Ai/Pentest-Swarm-AI` (upstream HEAD `661c2182`) reviewed at local HEAD
 `678dcce`. Two groups: **SC-1..SC-9** are local verification/shipping defects (the review's A1–A9),
 each re-verified against current source this session; **SC-10..SC-15** are the six borrowable
@@ -3229,7 +3229,7 @@ report polish.
   `test_sarif_endpoint` 26 OK).
 - **Domain:** Reporting / Trust · **Effort:** S-M · **Depends on:** none · **Mode:** LOOP (offline)
 - **Evidence (VERIFIED, re-read this session):** `ReadOnlyMcpAdapter.read_resource`
-  ([harness/mcp_adapter.py:130](harness/mcp_adapter.py)) calls
+  (`harness/mcp_adapter.py:130`, since deleted) calls
   `report_generator.export_issues_for_host(host)` with **no `config`**, so the `reporting.*` surfacing
   gates that **RA-6 / R07 / RA-5** added to `export_issues_for_host(url, config=...)`
   ([harness/report_generator.py:773](../harness/report_generator.py)) are bypassed on the MCP path — the
@@ -3695,8 +3695,8 @@ The pass found NO other offline item above the bar; the remaining backlog is own
 
 ## Swarm-refresh batch — 2026-09-28 (R-*)
 
-Source: [`reviews/2026-09-28/swarm-refresh/REVIEW.md`](reviews/2026-09-28/swarm-refresh/REVIEW.md) +
-[`VERIFICATION.md`](reviews/2026-09-28/swarm-refresh/VERIFICATION.md) (delta refresh of the SC-*/FR-7/RA-7/
+Source: `reviews/2026-09-28/swarm-refresh/REVIEW.md` +
+`reviews/2026-09-28/swarm-refresh/VERIFICATION.md` (delta refresh of the SC-*/FR-7/RA-7/
 RA-8 batches against `ce387cf3`). At review time no production file was modified. By the time this batch
 was filed (same day), R1/R3/R4/R5/R6 already had **uncommitted** production fixes on disk; this session
 re-verified each by re-running the review's `probes.py` against the current working tree (it needed one
