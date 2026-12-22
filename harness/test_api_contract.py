@@ -102,7 +102,7 @@ class DocumentedReplyShapeTests(unittest.TestCase):
                                              json={"source_exchange_hash": "hash-contract"}),
                             api_models.PlaneDispatch)
         ack = self._ok(self.client.post("/validation-results", json={
-            "plan_id": "contract-plan-1", "status": "rejected", "confirmed": False,
+            "plan_id": "contract-plan-1", "status": "error", "confirmed": False,
             "confidence": 0.0, "executor": "burp:cross_identity_compare",
             "source_exchange_hash": "hash-contract",
             "dispatch_nonce": dispatch["dispatch_nonce"]}), api_models.ValidationResultAck)
@@ -112,12 +112,15 @@ class DocumentedReplyShapeTests(unittest.TestCase):
         created = self._ok(self.client.post("/identities", json={"name": "alice", "role": "user"}),
                            api_models.IdentityInfo)
         self._ok(self.client.get("/identities"), list[api_models.IdentityInfo])
-        self._ok(self.client.post("/sessions", json={
+        session = self._ok(self.client.post("/sessions", json={
             "identity_id": created["id"], "host": "contract.invalid", "exchange_hash": "h1",
             "label": "first"}), api_models.SessionCreated)
+        # The new id under both names: `id`, and `session_id` as GET returns it.
+        self.assertEqual(session["session_id"], session["id"])
         rows = self._ok(self.client.get("/hosts/contract.invalid/sessions"),
                         list[api_models.SessionInfo])
         self.assertEqual([r["identity_name"] for r in rows], ["alice"])
+        self.assertEqual([r["session_id"] for r in rows], [session["id"]])
 
     def test_activity_estimate_and_tool_replies(self):
         from harness import activity_feed

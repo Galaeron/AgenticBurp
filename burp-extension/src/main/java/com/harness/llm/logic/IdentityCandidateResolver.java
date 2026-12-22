@@ -18,7 +18,7 @@ import java.util.Optional;
  * This class only touches Montoya *interface types* (HttpRequestResponse),
  * never Montoya I/O (no api.http().sendRequest, no JOptionPane) -- it
  * decides WHICH candidate to compare against, not how to compare it. The
- * actual comparison stays in IdentityCompareLogic, unchanged.
+ * comparison itself is the harness's (plane_arms.judge_identity_compare).
  *
  * Two ways a candidate is resolved: an explicit fingerprint/object supplied
  * by a headless caller (RESOLVED, skipping the human picker entirely), or
@@ -82,7 +82,7 @@ public final class IdentityCandidateResolver {
                     : null;
             // Deliberately unconditional: a candidate that shares the
             // source's identifier (or a different-shape URL) still
-            // resolves here, with diff == null -- IdentityCompareLogic.evaluate()'s
+            // resolves here, with diff == null -- the harness's identity-compare judge's
             // existing INVALID verdict is the correct place for that
             // outcome (identifierChanged = !isIdor || diff != null), not a
             // pre-filter here.

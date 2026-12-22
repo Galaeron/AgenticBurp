@@ -5,7 +5,7 @@ Java code, built up across sessions rather than reconstructed each time.
 This exists because this sandbox has never had Maven Central access
 (`repo.maven.apache.org` is not in the egress allowlist -- confirmed
 repeatedly, not assumed), so `gradle build` cannot run here. `RunTests.java`
-plus `stubs/` is how `IdentityCompareLogic`, `UrlIdentifierDiff`,
+plus `stubs/` is how `IdentityCandidateResolver`, `UrlIdentifierDiff`,
 `PathScorer`, `WorkflowReplayLogic`, and `SsrfCallbackLogic` were compiled
 and their JUnit5 tests actually executed this session -- not narrated.
 
@@ -45,7 +45,7 @@ javac -d /tmp/out \
   $(find ../dev-tools/stubs -name '*.java')
 javac -cp /tmp/out -d /tmp/out ../dev-tools/RunTests.java
 java -cp /tmp/out RunTests \
-  com.harness.llm.logic.IdentityCompareLogicTest \
+  com.harness.llm.logic.IdentityCandidateResolverTest \
   com.harness.llm.surface.PathScorerTest \
   com.harness.llm.logic.WorkflowReplayLogicTest \
   com.harness.llm.logic.SsrfCallbackLogicTest

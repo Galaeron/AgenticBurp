@@ -161,9 +161,12 @@ result only under the plan's current, unconsumed nonce, for a plan that holds no
 `POST /test-plans/{id}/observations` takes the same nonce, executor and binding with one typed
 observation for the plan's capability (e.g. `csp_clickjacking`); the harness judges it with its own
 validator's judge and returns the recorded `{status, confidence, confirmed, summary, evidence}`. Burp makes
-no verdict for those capabilities (review item 12): `/validation-results` takes a verdict only from the arms
-waiting on an owner decision (`plane_observations.VERDICT_POSTERS`), and from any other capability only
-`inconclusive` or `error` (else `observations_required`). A refusal consumes nothing and answers `{"detail": {"reason": <code>, "message": ...}}`:
+no verdict for any capability: every arm posts observations, and `/validation-results` takes only the
+plumbing statuses `inconclusive` and `error` (else `observations_required`; a Burp jar older than the
+harness, which still posts its own verdicts, gets that 422 and must be upgraded with it). Burp Collaborator
+(`controlled_callback_probe`, `xxe_validation`) runs in active mode only, and an interaction counts only for
+its own payload id inside its send window; `subdomain_takeover_detection` is passive (DNS CNAME chain plus
+the captured answer). `POST /sessions` returns the new id as both `id` and `session_id`. A refusal consumes nothing and answers `{"detail": {"reason": <code>, "message": ...}}`:
 
 | Status | Reason codes |
 |---|---|
@@ -233,7 +236,7 @@ Java plugin using Burp's Montoya API. Connects to `http://localhost:8787`. Regis
 - **"Harness Tools" tab** -- `HarnessToolsPanel` with model selection, discovery controls, active testing toggles, budget/effort display, tool catalog, confidential scan, activity feed.
 - **Context menu** -- `HarnessContextMenu` for right-click "Send to LLM Harness" from Proxy/Repeater/Target.
 - **`ValidationExecutor`** -- executes test plans returned by the server using Burp's HTTP stack.
-- **`logic/` package** -- the client-side modules: most are per-vulnerability-class deterministic checks (SQLi, XSS, SSRF, XXE, JWT forgery, CSRF, mass assignment, etc.), plus shared identity/URL/pool-comparison helpers (`IdentityCompareLogic`, `UrlIdentifierDiff`, `PoolCandidateResolver`, `WorkflowReplayLogic`) they build on.
+- **`logic/` package** -- the client-side modules: most are per-vulnerability-class deterministic checks (SQLi, XSS, SSRF, XXE, JWT forgery, CSRF, mass assignment, etc.), plus shared identity/URL/pool helpers (`IdentityCandidateResolver`, `UrlIdentifierDiff`, `PoolCandidateResolver`) they build on.
 
 ### Configuration
 

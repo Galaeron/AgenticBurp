@@ -96,6 +96,14 @@ class ApiContractDriftTest {
         SCHEMA_OF.put(AnalysisModels.SqlInjectionObservation.class, "SqlInjectionObservation");
         SCHEMA_OF.put(AnalysisModels.SqlProbeObservation.class, "SqlProbeObservation");
         SCHEMA_OF.put(AnalysisModels.WorkflowReplayObservation.class, "WorkflowReplayObservation");
+        SCHEMA_OF.put(AnalysisModels.IdentityCompareObservation.class, "IdentityCompareObservation");
+        SCHEMA_OF.put(AnalysisModels.PoolProbeObservation.class, "PoolProbeObservation");
+        SCHEMA_OF.put(AnalysisModels.SessionFixationObservation.class, "SessionFixationObservation");
+        SCHEMA_OF.put(AnalysisModels.LogoutInvalidationObservation.class, "LogoutInvalidationObservation");
+        SCHEMA_OF.put(AnalysisModels.CollaboratorObservation.class, "CollaboratorObservation");
+        SCHEMA_OF.put(AnalysisModels.OobPayloadObservation.class, "OobPayloadObservation");
+        SCHEMA_OF.put(AnalysisModels.OobInteractionObservation.class, "OobInteractionObservation");
+        SCHEMA_OF.put(AnalysisModels.SubdomainTakeoverObservation.class, "SubdomainTakeoverObservation");
         SCHEMA_OF.put(AnalysisModels.ObservationVerdict.class, "ObservationVerdict");
         SCHEMA_OF.put(AnalysisModels.UnsafeAgentStartRequest.class, "UnsafeAgentStartRequest");
         SCHEMA_OF.put(AnalysisModels.UnsafeAgentAnswer.class, "UnsafeAgentAnswer");
@@ -125,6 +133,7 @@ class ApiContractDriftTest {
             AnalysisModels.SmugglingObservation.class,
             AnalysisModels.SqlInjectionObservation.class, AnalysisModels.SqlProbeObservation.class,
             AnalysisModels.WorkflowReplayObservation.class,
+            AnalysisModels.IdentityCompareObservation.class, AnalysisModels.PoolProbeObservation.class, AnalysisModels.SessionFixationObservation.class, AnalysisModels.LogoutInvalidationObservation.class, AnalysisModels.CollaboratorObservation.class, AnalysisModels.OobPayloadObservation.class, AnalysisModels.OobInteractionObservation.class, AnalysisModels.SubdomainTakeoverObservation.class,
             AnalysisModels.UnsafeAgentStartRequest.class, AnalysisModels.UnsafeAgentAnswer.class,
             AnalysisModels.UnsafeAgentSteer.class);
 

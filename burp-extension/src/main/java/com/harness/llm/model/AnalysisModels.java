@@ -1,6 +1,7 @@
 package com.harness.llm.model;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -129,6 +130,78 @@ public class AnalysisModels {
         public SmugglingObservation smuggling;
         public SqlInjectionObservation sql_injection;
         public WorkflowReplayObservation workflow_replay;
+        public IdentityCompareObservation identity_compare;
+        public SessionFixationObservation session_fixation;
+        public LogoutInvalidationObservation logout_invalidation;
+        public CollaboratorObservation collaborator;
+        public SubdomainTakeoverObservation subdomain_takeover;
+    }
+
+    /** One response from the identity pool: status_code -1 = no response; body capped. */
+    public static class PoolProbeObservation {
+        public int status_code = -1;
+        public String body = "";
+    }
+
+    /** cross_identity_compare / authorization_boundary_compare. unavailable: no_candidates, cancelled,
+     *  unknown_fingerprint ("" = compared). anon null = not sent. */
+    public static class IdentityCompareObservation {
+        public String unavailable = "";
+        public boolean identifier_changed;
+        public PoolProbeObservation source;
+        public PoolProbeObservation candidate;
+        public PoolProbeObservation attempt;
+        public PoolProbeObservation anon;
+    }
+
+    /** session_fixation_compare: Set-Cookie name -> value pairs of both exchanges (nothing sent). */
+    public static class SessionFixationObservation {
+        public String unavailable = "";
+        public Map<String, String> source_cookies = new LinkedHashMap<>();
+        public Map<String, String> other_cookies = new LinkedHashMap<>();
+    }
+
+    /** logout_invalidation_compare: the pre-logout exchange as captured, its replay after logout, and the
+     *  replay without Cookie/Authorization (null = not sent). */
+    public static class LogoutInvalidationObservation {
+        public String unavailable = "";
+        public PoolProbeObservation pre_logout;
+        public PoolProbeObservation post_logout;
+        public PoolProbeObservation anon;
+    }
+
+    /** One Collaborator payload placed in the request (parameter "" = the XML body). */
+    public static class OobPayloadObservation {
+        public String payload_id = "";
+        public String payload_host = "";
+        public String parameter = "";
+        public boolean sent;
+        public long sent_at_ms = -1;
+    }
+
+    /** One interaction the Collaborator client returned (payload_id = its interaction id). */
+    public static class OobInteractionObservation {
+        public String payload_id = "";
+        public String type = "";
+        public long time_ms = -1;
+    }
+
+    /** controlled_callback_probe and xxe_validation; passive runs send no payload. */
+    public static class CollaboratorObservation {
+        public boolean active_mode;
+        public boolean applicable;
+        public boolean collaborator_available;
+        public List<OobPayloadObservation> payloads = new ArrayList<>();
+        public List<OobInteractionObservation> interactions = new ArrayList<>();
+    }
+
+    /** subdomain_takeover_detection (passive): DNS CNAME chain and the captured answer. */
+    public static class SubdomainTakeoverObservation {
+        public String host = "";
+        public boolean dns_resolved;
+        public List<String> cname_chain = new ArrayList<>();
+        public Integer response_status;
+        public String response_body = "";
     }
 
     /** sql_injection_validation: one parameter, the boolean pair and its reversed repeat [A, B, B, A]. */
@@ -543,6 +616,8 @@ public class AnalysisModels {
      * identity_name/identity_role -- only identity_id).
      */
     public static class SessionInfo {
+        /** POST /sessions carries the id as both `id` and `session_id`; either is read. */
+        @com.google.gson.annotations.SerializedName(value = "session_id", alternate = {"id"})
         public String session_id;
         public String identity_id;
         public String identity_name;

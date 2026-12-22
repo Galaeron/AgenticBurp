@@ -141,7 +141,7 @@ def _add_identity_routes(srv: HarnessServer, router: APIRouter) -> None:
         sess = identity_mod.Session(identity_id=req.identity_id, host=req.host,
                                      exchange_hash=req.exchange_hash, label=req.label)
         await __import__("asyncio").to_thread(store.save_session, sess)
-        return {"id": sess.id, "identity_id": sess.identity_id, "host": sess.host,
+        return {"id": sess.id, "session_id": sess.id, "identity_id": sess.identity_id, "host": sess.host,
                 "exchange_hash": sess.exchange_hash, "label": sess.label}
 
     @router.get("/hosts/{host}/sessions", responses=documented(list[SessionInfo]))

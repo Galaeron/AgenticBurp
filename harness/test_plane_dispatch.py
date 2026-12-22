@@ -19,7 +19,9 @@ from harness.testing_fixtures.server_app import set_section
 
 def _plan(plan_id="plane-plan-1", *, plane="burp", capability="cross_identity_compare"):
     # category "cors" is not retryable, so no follow-up plan muddies the checks.
-    # cross_identity_compare still posts its own verdict (an owner-pending arm).
+    # The nonce protocol is the same for /validation-results and /observations
+    # (persist_plane_submission); PlaneDispatchRouteTests drives it with verdicts
+    # through /validation-results, with the plumbing-only rule lifted there.
     return TestPlan(id=plan_id, capability=capability, finding_class="cors", category="cors",
                     source_exchange_url="https://plane-dispatch.invalid/account",
                     execution_plane=plane, source_exchange_hash="hash-plane")
@@ -89,6 +91,18 @@ class _PlaneRouteFixture(unittest.TestCase):
 
 
 class PlaneDispatchRouteTests(_PlaneRouteFixture):
+    """The dispatch nonce protocol. /validation-results takes plumbing statuses
+    only (VerdictAllowlistTests); here that rule is lifted so the protocol can
+    be checked with terminal verdicts as well."""
+
+    def setUp(self):
+        super().setUp()
+        from harness import plane_observations as po
+        self._plumbing_only = po.accepts_verdict
+        lifted = patch.object(po, "accepts_verdict", lambda *a: True)
+        lifted.start()
+        self.addCleanup(lifted.stop)
+
     # -- the protocol -------------------------------------------------------
     def test_dispatch_hands_the_plane_the_live_policy_and_budget(self):
         reply = self._dispatch()
@@ -256,11 +270,13 @@ class PlaneDispatchRouteTests(_PlaneRouteFixture):
         seen["capability_cannot_confirm"] = (self._submit(
             plan_id="fixation-plan", nonce=self._nonce("fixation-plan"), status="confirmed",
             executor="burp:session_fixation_compare"),)
-        # A moved capability's verdict on /validation-results.
+        # A verdict on /validation-results (the real plumbing-only rule).
+        from harness import plane_observations as po
         store.persist_retry_plan(_plan("csp-plan", capability="csp_clickjacking_validation"))
-        seen["observations_required"] = (self._submit(
-            plan_id="csp-plan", nonce=self._nonce("csp-plan"), status="supported",
-            executor="burp:csp_clickjacking_validation"),)
+        with patch.object(po, "accepts_verdict", self._plumbing_only):
+            seen["observations_required"] = (self._submit(
+                plan_id="csp-plan", nonce=self._nonce("csp-plan"), status="supported",
+                executor="burp:csp_clickjacking_validation"),)
         self.assertEqual(self._submit(nonce=nonce).status_code, 200)  # nothing above consumed it
         seen["duplicate_submission"] = (self._submit(nonce=nonce),)
         seen["plan_terminal"] = (self._dispatch(),)
@@ -350,21 +366,20 @@ class PlaneDispatchRouteTests(_PlaneRouteFixture):
 
 
 class VerdictAllowlistTests(_PlaneRouteFixture):
-    """/validation-results takes a verdict only from the arms waiting
-    on an owner decision; a capability Python judges from observations may post there
-    only the plumbing statuses (no typed executor -> inconclusive; refused -> error)."""
+    """/validation-results takes only the plumbing statuses (no typed executor ->
+    inconclusive; refused or failed -> error): every Burp arm posts its
+    observations and Python judges them."""
 
-    OWNER_PENDING = {"cross_identity_compare", "authorization_boundary_compare", "session_fixation_compare",
-                     "logout_invalidation_compare", "controlled_callback_probe", "xxe_validation",
-                     "subdomain_takeover_detection"}
-
-    def test_the_allowlist_is_the_owner_pending_posters_only(self):
+    def test_only_plumbing_statuses_are_accepted(self):
         from harness import plane_observations as po
-        self.assertEqual(set(po.VERDICT_POSTERS), self.OWNER_PENDING)
+        self.assertFalse(hasattr(po, "VERDICT_POSTERS"))
         self.assertEqual(set(po.PLUMBING_STATUSES), {"inconclusive", "error"})
-        self.assertEqual(self.OWNER_PENDING & set(po.OBSERVATION_FIELD), set())
+        self.assertTrue(po.accepts_verdict("inconclusive", False))
+        self.assertFalse(po.accepts_verdict("inconclusive", True))
+        for status in ("confirmed", "supported", "rejected", "invalid"):
+            self.assertFalse(po.accepts_verdict(status, status == "confirmed"), status)
 
-    def test_every_burp_arm_either_posts_observations_or_is_owner_pending(self):
+    def test_every_burp_arm_posts_observations(self):
         import re
         from pathlib import Path
         from harness import plane_observations as po
@@ -372,8 +387,13 @@ class VerdictAllowlistTests(_PlaneRouteFixture):
                 / "com" / "harness" / "llm" / "ValidationExecutor.java").read_text(encoding="utf-8")
         block = java.split("switch (plan.capability) {", 1)[1].split("default ->", 1)[0]
         arms = set(re.findall(r'"([a-z_]+)"', block))
-        self.assertIn("sql_injection_validation", arms)
-        self.assertEqual(arms - set(po.OBSERVATION_FIELD) - self.OWNER_PENDING, set())
+        self.assertIn("subdomain_takeover_detection", arms)
+        self.assertEqual(arms - set(po.OBSERVATION_FIELD), set())
+
+    def test_an_identity_pool_verdict_is_refused(self):
+        # The fixture plan is cross_identity_compare, which posted verdicts before.
+        self._check_refused(self._submit(nonce=self._nonce(), status="rejected"), 422, "observations_required")
+        self.assertEqual(self._runs(), [])
 
     def _moved(self, plan_id, status, confirmed=False):
         store.persist_retry_plan(_plan(plan_id, capability="sql_injection_validation"))
@@ -393,11 +413,11 @@ class VerdictAllowlistTests(_PlaneRouteFixture):
             "source_exchange_hash": "hash-plane", "sql_injection": {"parameter": None}})
         self.assertEqual(reply.status_code, 200, reply.text)
 
-    def test_plumbing_statuses_and_owner_pending_verdicts_are_accepted(self):
+    def test_plumbing_statuses_are_accepted(self):
         for i, status in enumerate(("inconclusive", "error")):
             self.assertEqual(self._moved(f"plumb-{i}", status).status_code, 200, status)
-        self.assertEqual(self._submit(nonce=self._nonce(), status="rejected").status_code, 200)
-        self.assertEqual(self._runs(), [("rejected",)])
+        self.assertEqual(self._submit(nonce=self._nonce(), status="error").status_code, 200)
+        self.assertEqual(self._runs(), [("error",)])
 
     def test_control_without_the_allowlist_a_moved_verdict_is_recorded(self):
         from harness import plane_observations as po
