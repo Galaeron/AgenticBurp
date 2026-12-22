@@ -78,7 +78,11 @@ SIZE_MODULES = sorted(
     [p.name for p in HARNESS.glob("orchestrator_chain*.py")]
     + [p.name for p in HARNESS.glob("orchestrator_detect*.py")]
     + [p.name for p in HARNESS.glob("orchestrator_confirm*.py")]
-    + ["worklist_investigator.py", "engagement_builder.py", "run_queue.py"])
+    + ["worklist_investigator.py", "engagement_builder.py", "run_queue.py"]
+    + [f"validators/{name}.py" for name in (
+        "sqlmap", "jwt_forge_validator", "ssti_validator", "verb_tamper_validator",
+        "race_condition_validator", "command_injection_validator", "nosql_validator",
+        "path_traversal_validator", "registry")])
 # 80 lines: the 90th percentile of these modules' functions is under 40 and the median 13;
 # above 80 sat only the pre-split stage bodies and a few drivers.
 MAX_LINES = 80
@@ -90,6 +94,8 @@ RATCHET = {
     "orchestrator_chain_worklist.py:ChainWorklistMixin._engagement_stage_rounds": 214,
     "orchestrator_chain.py:ChainMixin._auto_escalate": 94,
     "engagement_builder.py:feature_crawl_captures": 84,
+    # The read-back verdict of the race burst: not among the functions split so far.
+    "validators/race_condition_validator.py:RaceConditionValidator._readback_verdict": 105,
 }
 
 
