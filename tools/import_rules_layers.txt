@@ -206,6 +206,7 @@ harness.pivot_memory
 harness.plan_dispatch
 harness.report_generator
 harness.report_negatives
+harness.report_sections
 harness.run_handoff
 harness.run_manifest
 harness.worklist_investigator
