@@ -326,7 +326,7 @@ class TestAuditLogger(unittest.TestCase):
             self.assertIn("[REDACTED]", content)
 
     def test_nested_dict_secret_redacted_R09(self):
-        """_sanitize_data only sanitized TOP-LEVEL keys, so a
+        """The audit redaction only sanitized TOP-LEVEL keys, so a
         credential nested inside another dict (e.g. {"creds": {"password":
         "x"}}) survived into the persisted audit event. It must now be
         redacted at any depth."""

@@ -27,6 +27,7 @@ import httpx
 
 from harness import security, issues, store
 from harness.audit_logger import AuditLogger
+from harness.events_redaction import sanitize
 from harness.report_generator import generate_markdown_report
 from harness.run_context import RunContext, TypedRequest
 
@@ -81,7 +82,7 @@ class AuditSinkTests(unittest.TestCase):
     def test_recursive_sanitize_removes_nested_secret_keeps_note(self):
         data = {"level1": {"password": CANARY, "note": PAYLOAD,
                            "level2": {"api_key": CANARY}}}
-        out = self.logger._sanitize_data(data)
+        out = sanitize(data)
         blob = json.dumps(out)
         self.assertNotIn(CANARY, blob)
         self.assertIn(PAYLOAD, blob)

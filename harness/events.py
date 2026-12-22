@@ -31,6 +31,8 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from harness.events_redaction import sanitize
+
 log = logging.getLogger("harness.events")
 
 @dataclass(frozen=True)
@@ -83,7 +85,6 @@ def tap(fn: Callable[[Event], None]) -> Callable[[], None]:
 
 
 def _redacted(event: Event) -> Event:
-    from harness.audit_logger import sanitize
     try:
         payload = sanitize(event.payload)
     except Exception:  # boundary: fails closed: the payload is replaced by a redaction_failed marker
