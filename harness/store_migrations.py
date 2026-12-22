@@ -367,12 +367,19 @@ def _m3_drop_work_items(conn: sqlite3.Connection) -> None:
     conn.execute("DROP TABLE IF EXISTS work_items")
 
 
+def _m4_proof_assessment(conn: sqlite3.Connection) -> None:
+    """The proof_assessment side table (ProofRecord's harness-derived assessment).
+    Additive: an earlier proof has no row and reads back unchanged."""
+    _store._run_script(conn, _store._PROOF_ASSESSMENT_SCHEMA)
+
+
 # (number, name, function): the function is looked up on the facade by name when
 # it runs, so a patch on harness.store reaches it.
 _MIGRATIONS = (
     (1, "baseline: the pre-versioning schema", "_m1_baseline"),
     (2, "engagement snapshots stored as parts", "_m2_engagement_parts"),
     (3, "drop the unused work_items queue", "_m3_drop_work_items"),
+    (4, "proof assessment side table", "_m4_proof_assessment"),
 )
 LATEST_SCHEMA_VERSION = _MIGRATIONS[-1][0]
 _CREATE_TABLE = re.compile(r"CREATE TABLE IF NOT EXISTS\s+(\w+)", re.I)

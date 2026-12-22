@@ -411,7 +411,8 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
                               gate_uncorroborated_catchall: bool = False,
                               engagement_id: str | None = None,
                               captured_principal: str | None = None,
-                              scanner_overlap_appendix: bool = False) -> str:
+                              scanner_overlap_appendix: bool = False,
+                              tested_clean: list[dict] | None = None) -> str:
     """
     Build a submission-ready Markdown report from store.all_host_findings()
     -shaped dicts (or anything with the same keys). Chain hypotheses
@@ -459,6 +460,10 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
     a counted appendix at the end, unless a recorded proof shows impact
     (scanner_overlap.is_proven_exception, e.g. a credentialed CORS read). Nothing
     is dropped. SHIPPED OFF (False): the report is byte-for-byte unchanged.
+
+    `tested_clean`: the precise negatives (report_negatives.tested_clean_entries).
+    When given, a "Tested Clean" section lists them, and a report with zero
+    findings states that as its result. None (the default) renders neither.
     """
     from harness.confirmation_gate import (
         should_quarantine_as_lead, is_low_confidence_generic_guess,
@@ -672,6 +677,10 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
     if not individual and not chains and not leads_bucket and not appendix:
         lines.append("_No findings recorded for this host._")
         lines.append("")
+    if tested_clean is not None:
+        from harness.report_negatives import render_tested_clean
+        lines.extend(render_tested_clean(tested_clean, findings_count=len(individual) + len(chains)
+                                         + len(leads_bucket) + len(appendix)))
 
     if appendix:
         lines.extend(_render_scanner_appendix(appendix))
@@ -950,7 +959,8 @@ def _reporting(config: Any) -> "ReportingSettings":
 
 def generate_report_for_host(url: str, effort_ledger: EffortLedger | None = None,
                              *, config: dict | None = None, engagement_id: str = "",
-                             captured_principal: str | None = None, preface: str = "") -> str:
+                             captured_principal: str | None = None, preface: str = "",
+                             expect_evidence_digest: str | None = None) -> str:
     """
     Convenience entry point: pulls findings from store.py for the given
     host's URL. `effort_ledger`: optional, forwarded to
@@ -971,8 +981,15 @@ def generate_report_for_host(url: str, effort_ledger: EffortLedger | None = None
 
     The report opens with the UNSAFE MODE banner when an unsafe-mode run targeted
     the host (unsafe_mode_banner), then `preface`, then the findings.
+
+    The report ends with the evidence digest it was written against
+    (evidence_bundle.digest_footer). `expect_evidence_digest` (e.g. read back with
+    evidence_bundle.recorded_digest from an earlier report) makes it refuse to
+    render, raising EvidenceChangedError, when the evidence has changed since.
     """
-    from harness import store
+    from harness import evidence_bundle, store
+    if expect_evidence_digest is not None:
+        evidence_bundle.check_evidence_unchanged(expect_evidence_digest)
     findings = store.all_host_findings(url, engagement_id=engagement_id, captured_principal=captured_principal,
                                        include_chains=True)
     all_including_suppressed = store.all_host_findings(url, include_suppressed=True, engagement_id=engagement_id,
@@ -989,6 +1006,7 @@ def generate_report_for_host(url: str, effort_ledger: EffortLedger | None = None
         engagement_id=engagement_id,
         captured_principal=captured_principal,
         scanner_overlap_appendix=reporting.scanner_overlap_appendix,
+        tested_clean=_tested_clean_for(host, findings),
     )
     from harness import access_matrix, app_map, run_handoff
     # Each section is "" unless its report option is on. The UNSAFE MODE banner
@@ -997,7 +1015,16 @@ def generate_report_for_host(url: str, effort_ledger: EffortLedger | None = None
             + report
             + access_matrix.report_section(host, config=config, engagement_id=engagement_id)
             + run_handoff.report_section(host, config)
-            + app_map.report_section(host, config=config, engagement_id=engagement_id))
+            + app_map.report_section(host, config=config, engagement_id=engagement_id)
+            + evidence_bundle.digest_footer(evidence_bundle.current_evidence_digest()))
+
+
+def _tested_clean_for(host: str, findings: list[dict]) -> list[dict]:
+    """The host's precise negatives from its stored proofs and coverage cells."""
+    from harness import report_negatives, store
+    cases = {f.get("case_id") for f in findings if f.get("case_id")}
+    return report_negatives.tested_clean_entries(
+        findings, {case: store.proofs_for_case(case) for case in cases}, store.coverage_report(host))
 
 
 def unsafe_mode_banner(host: str, config: Any = None) -> str:

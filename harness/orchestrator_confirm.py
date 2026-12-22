@@ -632,7 +632,7 @@ class ConfirmMixin:
                 status=result.status, confirmed=result.confirmed,
                 observed_result=observed_result_of(result),
                 limitation=proof_limitation_of(result),
-                **proof_artifact_kwargs(result))
+                **proof_artifact_kwargs(result, getattr(exchange, "url", "") or ""))
             ok, reason = await asyncio.to_thread(store.persist_proof_record, pr)
             if ok:
                 return pr.proof_id, case.case_id
@@ -796,7 +796,7 @@ class ConfirmMixin:
                 status=proved.status, confirmed=True,
                 observed_result=observed_result_of(proved),
                 expected_invariant=getattr(validator, "expected_invariant", ""),
-                proof_artifacts=proof_artifact_kwargs(proved),
+                proof_artifacts=proof_artifact_kwargs(proved, getattr(exchange, "url", "") or ""),
                 limitation=proof_limitation_of(proved),
                 finding_ref=new.finding_id,
                 ledger_summary=(f"{proved.validator}: confirmed {proved_class} (filed apart "
@@ -1071,7 +1071,7 @@ class ConfirmMixin:
                 status=result.status, confirmed=result.confirmed,
                 observed_result=observed_result_of(result),
                 expected_invariant=getattr(validator, "expected_invariant", ""),
-                proof_artifacts=proof_artifact_kwargs(result),
+                proof_artifacts=proof_artifact_kwargs(result, getattr(exchange, "url", "") or ""),
                 limitation=proof_limitation_of(result),
                 finding_ref=finding.finding_id,
                 ledger_summary=(
