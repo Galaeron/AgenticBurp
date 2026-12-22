@@ -79,12 +79,21 @@ SIZE_MODULES = sorted(
     + [p.name for p in HARNESS.glob("orchestrator_detect*.py")]
     + [p.name for p in HARNESS.glob("orchestrator_confirm*.py")]
     + ["worklist_investigator.py", "engagement_builder.py", "run_queue.py"]
-    + ["iterative_agent.py", "store_maintenance.py", "server_routes_data.py"])
+    + ["iterative_agent.py", "store_maintenance.py", "server_routes_data.py",
+       "experiment.py", "experiment_cross_account.py"])
 # 80 lines: the 90th percentile of these modules' functions is under 40 and the median 13;
 # above 80 sat only the pre-split stage bodies and a few drivers.
 MAX_LINES = 80
 # "module.py:qualname" -> current length. May only shrink; delete an entry once it fits.
-RATCHET: dict[str, int] = {}
+RATCHET: dict[str, int] = {
+    # experiment.py: outside the long functions split so far; the module may not grow
+    # (OVERSIZED_CEILING), so their steps go to a sibling module like experiment_cross_account.
+    "experiment.py:judge": 99,
+    "experiment.py:run_experiment": 90,
+    "experiment.py:run_experiment_loop": 120,
+    "experiment.py:translate_browser": 107,
+    "experiment.py:_run_browser_experiment": 83,
+}
 
 
 def _functions(tree, prefix=""):
