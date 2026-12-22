@@ -121,6 +121,51 @@ def _boolean_probe_targets(setup: _BooleanProbeSetup, location: str,
     return exchange.url, exchange.url, body_a, body_b
 
 
+@dataclass(frozen=True)
+class _TechniqueProbeSetup:
+    """What every technique-probe send shares: the capture, the probed parameter, headers and case."""
+    exchange: HttpExchange
+    method: str
+    location: str
+    param: str
+    body: str
+    headers: dict[str, str]
+    case_key: str | None
+
+
+def _technique_probe_original(exchange: HttpExchange, point: dict) -> str | None:
+    """The probed parameter's captured value as text; None when it is absent or not a scalar."""
+    location, param = point["place"], point["parameter"]
+    body = exchange.request_body or ""
+    if location == "query":
+        values = dict(parse_qsl(urlsplit(exchange.url).query, keep_blank_values=True))
+    elif location == "body_json":
+        try:
+            values = _json.loads(body)
+        except ValueError:
+            return None
+    else:
+        values = dict(parse_qsl(body, keep_blank_values=True))
+    if (not isinstance(values, dict) or param not in values
+            or isinstance(values[param], (dict, list, bool))):
+        return None
+    return "" if values[param] is None else str(values[param])
+
+
+def _returns_marker(response, marker: str) -> bool:
+    """Whether a non-error JSON answer carries `marker` as a whole string value."""
+    def walk(value):
+        if isinstance(value, dict):
+            return any(walk(v) for v in value.values())
+        if isinstance(value, list):
+            return any(walk(v) for v in value)
+        return isinstance(value, str) and value == marker
+    try:
+        return response.status_code < 400 and walk(response.json())
+    except ValueError:
+        return False
+
+
 class SqlmapValidator(Validator):
     """Optional active SQLi validator.
 
@@ -849,22 +894,9 @@ class SqlmapValidator(Validator):
 
         None when the point cannot be reproduced this way, the evidence is not there,
         or a send failed at the transport (the tool-reported lead stays)."""
-        location, param = point["place"], point["parameter"]
-        method = exchange.method.upper()
-        body = exchange.request_body or ""
-        if location == "query":
-            values = dict(parse_qsl(urlsplit(exchange.url).query, keep_blank_values=True))
-        elif location == "body_json":
-            try:
-                values = _json.loads(body)
-            except ValueError:
-                return None
-        else:
-            values = dict(parse_qsl(body, keep_blank_values=True))
-        if (not isinstance(values, dict) or param not in values
-                or isinstance(values[param], (dict, list, bool))):
+        original = _technique_probe_original(exchange, point)
+        if original is None:
             return None
-        original = "" if values[param] is None else str(values[param])
         boundary = _payload_boundary(point.get("payload", ""))
         if boundary is None:
             return None
@@ -872,7 +904,35 @@ class SqlmapValidator(Validator):
         values_for_error = _error_probe_values(original, quote) if technique == "error" else None
         if technique == "error" and values_for_error is None:
             return None
+        setup = self._technique_probe_setup(finding, exchange, point, technique)
+        if setup is None:
+            return None
+        label = _point_label(point)
+        try:
+            baseline = await self._technique_probe_send(setup)
+            if (baseline.status_code >= 500 or _looks_like_db_error(baseline)
+                    or _looks_like_db_syntax_error(baseline)):
+                return None
+            if values_for_error is not None:  # the error technique
+                found = await self._technique_error_probe(setup, label, values_for_error)
+            else:
+                found = await self._technique_union_probe(setup, label, point, original, boundary,
+                                                          baseline)
+        except (httpx.HTTPError, ValueError, TypeError):
+            return None
+        if found is None:
+            return None
+        evidence, attack, control = found
+        return ValidationResult(
+            self.name, "confirmed", finding.vulnerability_class, confidence=0.9,
+            summary=evidence, evidence=evidence,
+            command=[f"{technique}-probe {setup.method} {exchange.url} param={label}"],
+        ).with_artifacts(baseline=baseline, attack=attack, controls=[control])
 
+    def _technique_probe_setup(self, finding: Finding, exchange: HttpExchange, point: dict,
+                               technique: str) -> _TechniqueProbeSetup | None:
+        """The sends' shared request parts; None when a mutating probe lacks the case's headroom."""
+        method = exchange.method.upper()
         # A mutating reproduction (a POST; writes never get here) counts against the
         # case's mutating ceiling (SafetyGate._reserve_mutating, keyed by the case).
         # Without the whole minimum sequence's headroom nothing is sent; a refusal
@@ -887,99 +947,83 @@ class SqlmapValidator(Validator):
             needed = _ERROR_PROBE_SENDS if technique == "error" else _UNION_PROBE_MIN_SENDS
             if gate.mutating_headroom(case_key, _TECHNIQUE_PROBE_CAPABILITY)[0] < needed:
                 return None
-
+        body = exchange.request_body or ""
         headers = {k: v for k, v in exchange.request_headers.items()
                    if k.lower() not in {"host", "content-length"}}
         inferred_ct = _inferred_content_type_for_body(body, _content_type_of(exchange))
         if inferred_ct is not None:
             headers["Content-Type"] = inferred_ct
+        return _TechniqueProbeSetup(exchange, method, point["place"], point["parameter"], body,
+                                    headers, case_key)
 
-        async def send(value=None):
-            url, probe_body = exchange.url, body
-            if value is not None:
-                if location == "query":
-                    url = _mutate_query_param(url, param, value)
-                else:
-                    mutate = _mutate_json_param if location == "body_json" else _mutate_form_param
-                    probe_body = mutate(body, param, value)
-                if url is None or probe_body is None:
-                    raise ValueError("the parameter could not be mutated")
-            # Only through the run (Validator's no-run guard).
-            from harness.run_context import TypedRequest
-            from .transport import bind_session
-            session, request_headers = bind_session(self.run_context, headers)
-            answer = await self.run_context.executor().execute(
-                TypedRequest(method, url, headers=request_headers, body=probe_body or None),
-                capability=_TECHNIQUE_PROBE_CAPABILITY, session_ref=session,
-                case_ref=case_key)
-            if not answer.ok:
-                raise httpx.TransportError(answer.error or answer.outcome)
-            return answer.to_httpx_response(method, url)
-
-        label = _point_label(point)
-        try:
-            baseline = await send()
-            if (baseline.status_code >= 500 or _looks_like_db_error(baseline)
-                    or _looks_like_db_syntax_error(baseline)):
-                return None
-            if technique == "error":
-                breaking, balanced = values_for_error
-                attack = await send(breaking)
-                control = await send(balanced)
-                repeat_control = await send(balanced)
-                repeat_attack = await send(breaking)
-                if not (_looks_like_db_syntax_error(attack)
-                        and _looks_like_db_syntax_error(repeat_attack)
-                        and not any(_looks_like_db_error(r) or _looks_like_db_syntax_error(r)
-                                    for r in (control, repeat_control))
-                        and control.status_code < 500 and repeat_control.status_code < 500):
-                    return None
-                evidence = (f"{label}: breaking value {breaking!r} answered a DB syntax error "
-                            f"signature (HTTP {attack.status_code}) on both sends; the control "
-                            f"{balanced!r} (HTTP {control.status_code}) and the baseline did not")
+    async def _technique_probe_send(self, setup: _TechniqueProbeSetup, value=None):
+        """One send through the run: the captured request, or `value` in the probed parameter."""
+        url, probe_body = setup.exchange.url, setup.body
+        if value is not None:
+            if setup.location == "query":
+                url = _mutate_query_param(url, setup.param, value)
             else:
-                columns = _union_column_count(point.get("payload", ""))
-                if not columns:
-                    return None
-                marker = "hx" + secrets.token_hex(10)
+                mutate = _mutate_json_param if setup.location == "body_json" else _mutate_form_param
+                probe_body = mutate(setup.body, setup.param, value)
+            if url is None or probe_body is None:
+                raise ValueError("the parameter could not be mutated")
+        # Only through the run (Validator's no-run guard).
+        from harness.run_context import TypedRequest
+        from .transport import bind_session
+        session, request_headers = bind_session(self.run_context, setup.headers)
+        answer = await self.run_context.executor().execute(
+            TypedRequest(setup.method, url, headers=request_headers, body=probe_body or None),
+            capability=_TECHNIQUE_PROBE_CAPABILITY, session_ref=session,
+            case_ref=setup.case_key)
+        if not answer.ok:
+            raise httpx.TransportError(answer.error or answer.outcome)
+        return answer.to_httpx_response(setup.method, url)
 
-                def returns_marker(response) -> bool:
-                    def walk(value):
-                        if isinstance(value, dict):
-                            return any(walk(v) for v in value.values())
-                        if isinstance(value, list):
-                            return any(walk(v) for v in value)
-                        return isinstance(value, str) and value == marker
-                    try:
-                        return response.status_code < 400 and walk(response.json())
-                    except ValueError:
-                        return False
-
-                control = await send(marker)          # an endpoint that echoes its input
-                if returns_marker(baseline) or returns_marker(control):
-                    return None
-                attack, hit = None, 0
-                for column in range(columns):
-                    exprs = ["NULL"] * columns
-                    exprs[column] = f"'{marker}'"
-                    value = f"{original}{boundary} UNION ALL SELECT {','.join(exprs)}-- "
-                    trial = await send(value)
-                    if returns_marker(trial):
-                        if returns_marker(await send(value)):
-                            attack, hit = trial, column + 1
-                        break
-                if attack is None:
-                    return None
-                evidence = (f"{label}: a fresh marker in UNION column {hit} of {columns} came back "
-                            "as a column value on two sends; the echo control and the baseline "
-                            "did not return it")
-        except (httpx.HTTPError, ValueError, TypeError):
+    async def _technique_error_probe(self, setup: _TechniqueProbeSetup, label: str,
+                                     values_for_error: tuple[str, str]):
+        """Breaking and control values, each sent twice; (evidence, attack, control) or None."""
+        breaking, balanced = values_for_error
+        attack = await self._technique_probe_send(setup, breaking)
+        control = await self._technique_probe_send(setup, balanced)
+        repeat_control = await self._technique_probe_send(setup, balanced)
+        repeat_attack = await self._technique_probe_send(setup, breaking)
+        if not (_looks_like_db_syntax_error(attack)
+                and _looks_like_db_syntax_error(repeat_attack)
+                and not any(_looks_like_db_error(r) or _looks_like_db_syntax_error(r)
+                            for r in (control, repeat_control))
+                and control.status_code < 500 and repeat_control.status_code < 500):
             return None
-        return ValidationResult(
-            self.name, "confirmed", finding.vulnerability_class, confidence=0.9,
-            summary=evidence, evidence=evidence,
-            command=[f"{technique}-probe {method} {exchange.url} param={label}"],
-        ).with_artifacts(baseline=baseline, attack=attack, controls=[control])
+        evidence = (f"{label}: breaking value {breaking!r} answered a DB syntax error "
+                    f"signature (HTTP {attack.status_code}) on both sends; the control "
+                    f"{balanced!r} (HTTP {control.status_code}) and the baseline did not")
+        return evidence, attack, control
+
+    async def _technique_union_probe(self, setup: _TechniqueProbeSetup, label: str, point: dict,
+                                     original: str, boundary: str, baseline):
+        """An echo control, then one UNION SELECT per column; (evidence, attack, control) or None."""
+        columns = _union_column_count(point.get("payload", ""))
+        if not columns:
+            return None
+        marker = "hx" + secrets.token_hex(10)
+        control = await self._technique_probe_send(setup, marker)  # an endpoint that echoes its input
+        if _returns_marker(baseline, marker) or _returns_marker(control, marker):
+            return None
+        attack, hit = None, 0
+        for column in range(columns):
+            exprs = ["NULL"] * columns
+            exprs[column] = f"'{marker}'"
+            value = f"{original}{boundary} UNION ALL SELECT {','.join(exprs)}-- "
+            trial = await self._technique_probe_send(setup, value)
+            if _returns_marker(trial, marker):
+                if _returns_marker(await self._technique_probe_send(setup, value), marker):
+                    attack, hit = trial, column + 1
+                break
+        if attack is None:
+            return None
+        evidence = (f"{label}: a fresh marker in UNION column {hit} of {columns} came back "
+                    "as a column value on two sends; the echo control and the baseline "
+                    "did not return it")
+        return evidence, attack, control
 
     # Cap on how many parameters this fallback probes per exchange -- this
     # is a bounded, opt-in active check (same philosophy as
