@@ -60,6 +60,14 @@ def section(relpath: str, name: str) -> str:
     return sections[name]
 
 
+def common_rules() -> str:
+    """The shared rules every specialist agent's system prompt starts with, on top
+    of its own vulnerability-specific text: each narrow agent still has to tell
+    observed evidence from inference, and may not assert confidence it cannot back
+    up from the request/response text it was given (system_prompt.md)."""
+    return section("system_prompt.md", "common_rules")
+
+
 def agent_prompt(agent_name: str, name: str) -> str:
     """Section `name` ("specialty" or "tactical_guide") of `agents/<agent_name>.md`."""
     return section(f"agents/{agent_name}.md", name)

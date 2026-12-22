@@ -183,10 +183,9 @@ class ReportFinding:
 
 def _from_store_dict(d: dict) -> ReportFinding:
     from harness import issues
-    from harness.confirmation_gate import leg_tier
+    from harness.finding_triage import finding_triage, leg_tier
     vc = d.get("vulnerability_class", "")
-    from harness.confirmation_gate import (
-        STATE_LEAD, finding_lead_reason, finding_lifecycle_state, finding_triage)
+    from harness.confirmation_gate import STATE_LEAD, finding_lead_reason, finding_lifecycle_state
     state = d.get("lifecycle_state") or finding_lifecycle_state(d)
     return ReportFinding(
         url=d.get("url", ""),

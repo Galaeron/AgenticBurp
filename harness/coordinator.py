@@ -12,7 +12,7 @@ import logging
 import secrets
 from typing import TYPE_CHECKING
 
-from harness import prompts
+from harness import prompts, telemetry
 
 if TYPE_CHECKING:
     from harness.models import HttpExchange
@@ -21,58 +21,9 @@ if TYPE_CHECKING:
 log = logging.getLogger("harness.coordinator")
 
 
-# --- Fail-open telemetry (SESSION_4_PLAN.md T4.1) ----------------------------
-# The coordinator "fails open to all agents" when routing returns nothing or
-# errors -- safe for recall, but the most expensive path and, historically,
-# SILENT: a routing layer quietly firing every agent on every exchange looked
-# identical to healthy operation. Count it loudly (process-wide) and publish it
-# to the activity feed so that state is observable, never silent.
-#
-# `calls` counts every routing decision (fail-open or not), so a run can
-# report the fail-open RATE (count / calls), not just a bare count. A run's own dict
-# (RunContext.fail_open_counters) may lack "calls"; every reader and writer tolerates that.
-_FAIL_OPEN = {"count": 0, "calls": 0, "by_reason": {}}
-
-# Per-run fail-open counters. A RunContext entered with
-# `async with` owns its own {"count": 0, "by_reason": {}} dict
-# (RunContext.fail_open_counters); routing for that run names the run -- the run
-# its effort budget meters (RunEffortBudget.run) -- and records there, so
-# concurrent/sequential runs get independent counters. No run, or a run without
-# counters: the module-global _FAIL_OPEN.
-def counters_for(run=None) -> dict:
-    """The counters dict that records/reports `run`'s fail-opens: the run's own
-    dict when it has one, else the process-wide module global."""
-    own = getattr(run, "fail_open_counters", None) if run is not None else None
-    return own if isinstance(own, dict) else _FAIL_OPEN
-
-
-def stats_of(counters: dict) -> dict:
-    """The reported shape of one fail-open counters dict: `count` fail-opens out of
-    `calls` routing decisions, `rate` = count / calls (None before any call)."""
-    count = counters.get("count", 0)
-    calls = counters.get("calls", 0)
-    return {"count": count, "calls": calls,
-            "rate": round(count / calls, 4) if calls else None,
-            "by_reason": dict(counters.get("by_reason") or {})}
-
-
-def fail_open_stats(run=None) -> dict:
-    """Snapshot of `run`'s coordinator fail-open telemetry (its own counters when
-    it has them, else the process-wide ones)."""
-    return stats_of(counters_for(run))
-
-
-def reset_fail_open_stats() -> None:
-    """Zero the counters -- for tests, and for a per-run baseline."""
-    _FAIL_OPEN["count"] = 0
-    _FAIL_OPEN["calls"] = 0
-    _FAIL_OPEN["by_reason"].clear()
-
-
-def _record_routing_call(run=None) -> None:
-    """Count one routing decision for `run`: the denominator of the fail-open rate."""
-    counters = counters_for(run)
-    counters["calls"] = counters.get("calls", 0) + 1
+# --- Fail-open telemetry -----------------------------------------------------
+# The counters live in harness.telemetry (fail_open_stats, counters_for); routing
+# here records into them and publishes each fail-open to the activity feed.
 
 
 def is_fallback_reason(reason: str) -> bool:
@@ -86,10 +37,7 @@ def is_fallback_reason(reason: str) -> bool:
 
 
 def _record_fail_open(mode: str, reason: str, n_agents: int, run=None) -> None:
-    counters = counters_for(run)
-    counters["count"] += 1
-    key = f"{mode}:{reason}"
-    counters["by_reason"][key] = counters["by_reason"].get(key, 0) + 1
+    counters = telemetry.record_fail_open(mode, reason, run)
     log.warning(
         "Coordinator FAIL-OPEN (%s: %s) -- dispatching all %d agents "
         "[process fail_open_count=%d]", mode, reason, n_agents, counters["count"],
@@ -253,7 +201,7 @@ class Coordinator:
             Tuple of (dispatch_list, reason)
         """
         run = getattr(effort_budget, "run", None)
-        _record_routing_call(run)
+        telemetry.record_routing_call(run)
         try:
             # The sanitised view every routed agent shares (headers redacted, bodies
             # and URL secret-scrubbed). Sanitise first, THEN cut to 1000 characters: a
@@ -325,7 +273,7 @@ class Coordinator:
         from harness.feature_projection import project_exchange
 
         run = getattr(effort_budget, "run", None)
-        _record_routing_call(run)
+        telemetry.record_routing_call(run)
         projection = project_exchange(exchange)
 
         user_prompt = prompts.render_section(

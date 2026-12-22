@@ -32,6 +32,8 @@ harness.evidence
 harness.evidence_audit
 harness.evidence_redaction
 harness.exchange_text
+harness.finding_triage
+harness.flow_kinds
 harness.global_throttle
 harness.host_dep_dedup
 harness.identity*
@@ -52,8 +54,10 @@ harness.prompts
 harness.protected_routes
 harness.replay_dedupe
 harness.rate_limiter
+harness.read_bodies
 harness.retry_policy
 harness.risk_allocator
+harness.route_templates
 harness.run_observations
 harness.sarif_adapter
 harness.scope_lock
@@ -61,6 +65,7 @@ harness.security
 harness.source_identity
 harness.task_graph
 harness.telemetry
+harness.trust_fields
 harness.unsafe_mode
 harness.upload_files
 harness.volatile_params

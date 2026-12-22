@@ -896,7 +896,7 @@ def needs_human_review(finding_class: str, url: str) -> dict | None:
     if business_logic_review(finding_class, url) is not None:
         return None
     try:
-        from harness.confirmation_gate import leg_tier
+        from harness.finding_triage import leg_tier
         tier = leg_tier(finding_class)
     except Exception:  # boundary: fails closed: unknown tier = no leg  # pragma: no cover
         tier = "none"
@@ -1123,9 +1123,9 @@ class EngagementState:
     def _read_built_writes(self, path: str) -> None:
         """Give each PUT/PATCH of one object at `path` whose only body is the
         crawler's guess a template body built from the object's observed
-        GET: its settable fields only (`read_body.body_from_read`), marked
+        GET: its settable fields only (`read_bodies.body_from_read`), marked
         `body_source="read"` (not captured). A captured body is never replaced."""
-        from harness.validators.read_body import body_from_read
+        from harness.read_bodies import body_from_read
         read_ep = self.endpoints.get(f"GET {path}")
         if read_ep is None:
             return
@@ -1293,8 +1293,8 @@ class EngagementState:
         Returns the number of endpoints that received a positive business score.
         Sends nothing. A recorded error counts in run `run_id`'s telemetry.
 
-        `experiments` (Ticket G, default None = off) is a dict {"expectations",
-        "sessions", optional "values"/"base_url"}. When given, each IDOR/BOLA
+        `experiments` (default None = off) is an experiment.SemanticExperiments
+        (expectations, sessions, optional values/base_url). When given, each IDOR/BOLA
         hypothesis is translated into a cross-account experiment (experiment.py)
         instead of the blanket operator-review disposition: a READY or BLOCKED
         `experiment` task, with the proposal's chain-hypothesis task gated on it.
@@ -1313,11 +1313,9 @@ class EngagementState:
             ep.business_reasons = list(reasons)
             if score > 0:
                 scored += 1
-        if experiments is not None:
-            from harness import experiment as _experiment
         for hyp in getattr(asm, "chaining_hypotheses", []) or []:
             try:
-                if experiments is not None and _experiment.supports(hyp):
+                if experiments is not None and experiments.supports(hyp):
                     continue   # evaluate_experiments below records it, gated on its experiment
                 add_chain_hypothesis_task(self.graph, hyp)
             except Exception as e:  # boundary: a proposal that cannot be filed is recorded, never dropped silently
@@ -1326,14 +1324,11 @@ class EngagementState:
                 continue
         if experiments is not None:
             try:
-                _experiment.evaluate_experiments(
-                    self, asm, experiments.get("expectations") or [],
-                    experiments.get("sessions") or [], experiments.get("values"),
-                    base_url=experiments.get("base_url", ""))
+                experiments.evaluate(self, asm)
             except Exception as e:  # boundary: falls back to the blanket disposition, recorded
                 record_error("apply_semantic_model.experiments", e, run_id=run_id)
                 for hyp in getattr(asm, "chaining_hypotheses", []) or []:
-                    if _experiment.supports(hyp):
+                    if experiments.supports(hyp):
                         add_chain_hypothesis_task(self.graph, hyp)
         return scored
 

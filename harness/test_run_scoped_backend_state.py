@@ -6,7 +6,7 @@ other's model-backend state. There is no ambient
 ContextVar: a model call belongs to a run because its caller names the run --
 `staged(client, label, run=run)`, or the run its effort budget meters
 (RunEffortBudget.run) -- and `ollama_breaker_for(run)` /
-`coordinator.counters_for(run)` resolve to that run's own state.
+`telemetry.counters_for(run)` resolve to that run's own state.
 
 With no run (or a run never `async with`-entered) every resolver returns the
 process-wide singleton/module-global -- identical object identity.
@@ -21,13 +21,14 @@ import asyncio
 import unittest
 
 from harness.config_model import typed_section
-from harness import coordinator
+from harness import coordinator, telemetry
 from harness.circuit_breaker import (
     CircuitState,
     get_ollama_circuit_breaker,
     ollama_breaker_for,
 )
-from harness.coordinator import Coordinator, fail_open_stats
+from harness.coordinator import Coordinator
+from harness.telemetry import fail_open_stats
 from harness.effort import BudgetMode, EffortBudget
 from harness.models import HttpExchange
 from harness.ollama_client import OllamaClient, OllamaResult
@@ -64,10 +65,10 @@ class RunScopedBackendStateTests(unittest.IsolatedAsyncioTestCase):
         # below would otherwise leave a singleton without the product's
         # excluded errors for every later module in the process.
         fresh_ollama_breaker(self)
-        coordinator.reset_fail_open_stats()
+        telemetry.reset_fail_open_stats()
 
     def tearDown(self):
-        coordinator.reset_fail_open_stats()
+        telemetry.reset_fail_open_stats()
 
     # -- CALLER: a model call names its run ----------------------------------
 
@@ -191,12 +192,12 @@ class RunScopedBackendStateTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(ollama_breaker_for(None), singleton)
         coordinator._record_fail_open("local", "unit-test-reason", 3)
         self.assertEqual(fail_open_stats()["count"], 1)
-        self.assertEqual(coordinator._FAIL_OPEN["count"], 1)
+        self.assertEqual(telemetry._FAIL_OPEN["count"], 1)
 
     async def test_run_context_never_entered_keeps_the_shared_state(self):
         run = RunContext.create(allowed_hosts=["example.test"])  # never entered
         self.assertIs(ollama_breaker_for(run), get_ollama_circuit_breaker("ollama"))
-        self.assertIs(coordinator.counters_for(run), coordinator._FAIL_OPEN)
+        self.assertIs(telemetry.counters_for(run), telemetry._FAIL_OPEN)
 
 
 if __name__ == "__main__":

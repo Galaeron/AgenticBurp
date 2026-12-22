@@ -95,7 +95,6 @@ ignore = ["B007", "B009", "B010", "B023", "B904", "B905"]
 "harness/validators/api_security_validator.py" = ["F401"]  # F401 x2
 "harness/validators/auth_sequence_validator.py" = ["F401", "F541"]  # F401 x2, F541 x2
 "harness/validators/browser_xss_validator.py" = ["F841"]  # F841 x1
-"harness/validators/business_flow_validator.py" = ["F401"]  # F401 x2
 "harness/validators/client_trust_validator.py" = ["F401"]  # F401 x1
 "harness/validators/command_injection_validator.py" = ["F401"]  # F401 x6
 "harness/validators/cors_validator.py" = ["F401", "F841"]  # F401 x4, F841 x1

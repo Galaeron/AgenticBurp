@@ -1,7 +1,7 @@
 """
 Run-derived confirmation trust tiers.
 
-`harness/confirmation_gate.py`'s LIVE_VERIFIED_MARKERS is a hand-maintained
+`harness/finding_triage.py`'s LIVE_VERIFIED_MARKERS is a hand-maintained
 frozenset asserting which confirmation legs are known to actually confirm
 real instances live -- an assertion, not a measurement. If a leg silently
 regresses (a validator refactor breaks its oracle, a dependency changes
@@ -15,7 +15,7 @@ and returns the frozenset of vulnerability-class markers whose leg BOTH
 confirmed the vulnerable case and stayed silent (did not confirm) on the
 safe one. That is the run-derived live set.
 
-Feed the result into confirmation_gate.leg_tier() / apply_confirmation_
+Feed the result into finding_triage.leg_tier() / apply_confirmation_
 suppression() through their existing `live_verified_markers` override seam
 (designed for exactly this in the Phase-2 live-verification work): a class
 that did NOT pass its self-test this run is never treated as "live" this
@@ -61,7 +61,7 @@ purely so a single run doesn't re-fire the fixture more than once; it is
 scoped to that Orchestrator instance's lifetime (i.e. one engagement run)
 and is never persisted or shared across runs/processes. The resulting
 frozenset is threaded straight through as the `live_verified_markers`
-override into `confirmation_gate.leg_tier()` /
+override into `finding_triage.leg_tier()` /
 `apply_confirmation_suppression()` for that run only -- it is run-derived,
 not a standing fact recorded anywhere.
 """

@@ -591,7 +591,7 @@ class ChainMixin(
     async def _handoff_experiment(self, action, run_context):
         """A closed selection of an existing hypothesis, never model-authored I/O."""
         from harness import experiment, task_graph, store
-        from harness.assessment_health import stored_proof_artifacts_resolve
+        from harness.store import stored_proof_artifacts_resolve
         def disposition(status, reason, **extra):
             return dict(status=status, readiness=reason, fresh_attempt_ids=[],
                         referenced_attempt_ids=[], budget_spent=0, **extra)

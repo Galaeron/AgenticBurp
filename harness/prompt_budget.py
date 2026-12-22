@@ -43,14 +43,31 @@ import hashlib
 import logging
 import re
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
+
+from harness import prompts
 
 if TYPE_CHECKING:
-    from harness.agents.base_agent import BaseAgent
     from harness.models import HttpExchange
     from harness.config_model import Settings
 
 log = logging.getLogger("harness.prompt_budget")
+
+
+class PromptAgent(Protocol):
+    """What fit_agent_prompts reads from an agent: a specialist agent
+    (agents.base_agent.BaseAgent) or one family call (agent_families)."""
+
+    @property
+    def name(self) -> str: ...
+    @property
+    def specialty_prompt(self) -> str: ...
+    @property
+    def input_body_chars(self) -> int | None: ...
+    def _prompt_view(self, exchange: Any) -> Any: ...
+    def _system_prompt(self) -> str: ...
+    def _compose_system_prompt(self, rules: str, specialty: str) -> str: ...
+    _user_prompt: Any
 
 _TOKEN_RE = re.compile(r"[A-Z]?[a-z]{2,6}|[A-Za-z]|\d|[^\sA-Za-z\d]")
 # Chat-template tokens around the two messages (measured: 16 for gemma4).
@@ -232,7 +249,7 @@ _COMPONENT_AGENTS = frozenset({"recon", "info_disclosure"})
 _RELEVANCE_BODY_CHARS = 20000
 
 # Shared-rule bullets that only apply to some agents/exchanges, by their opening
-# words in base_agent._COMMON_RULES. A bullet not listed here is always kept, so
+# words in prompts.common_rules(). A bullet not listed here is always kept, so
 # a rule added later is never dropped by this module.
 _RULE_COMPONENTS = "- Do NOT claim that a specific software version"
 _RULE_PARAMETER = "- parameter_name is the exact name"
@@ -267,7 +284,7 @@ def _shows_version(exchange: "HttpExchange") -> bool:
     return bool(_VERSION_RE.search(text))
 
 
-def relevant_rules(rules: str, agent: "BaseAgent", exchange: "HttpExchange") -> tuple[str, list[str]]:
+def relevant_rules(rules: str, agent: PromptAgent, exchange: "HttpExchange") -> tuple[str, list[str]]:
     """`rules` without the bullets that do not apply here, and the dropped bullets' keys.
 
     - the CVE/components rule needs a version banner in the response, unless the
@@ -366,15 +383,13 @@ def _prompt_body_lengths(view) -> dict[str, int]:
             "response_body": len(view.response_body or "")}
 
 
-def fit_agent_prompts(agent: "BaseAgent", exchange: "HttpExchange", body_chars: int,
+def fit_agent_prompts(agent: PromptAgent, exchange: "HttpExchange", body_chars: int,
                       prior_context: str, budget: PromptBudget, *,
                       retrieved: str | None = None) -> tuple[str, str, dict | None]:
     """(system_prompt, user_prompt, record) for `agent` on `exchange`, within
     `budget`. `record` is None when the full prompts already fit. `retrieved` is the
     methodology-notes text an async caller fetched once (BaseAgent.fetch_knowledge);
     every rebuild below reuses it instead of reading the store again."""
-    from harness.agents.base_agent import _COMMON_RULES
-
     # One sanitized view for every rebuild below: sanitizing a large body is
     # most of the cost of building a user prompt.
     view = agent._prompt_view(exchange)
@@ -385,7 +400,7 @@ def fit_agent_prompts(agent: "BaseAgent", exchange: "HttpExchange", body_chars: 
         return system, user, None
 
     elided: list[dict] = []
-    state = {"rules": _COMMON_RULES, "specialty": agent.specialty_prompt,
+    state = {"rules": prompts.common_rules(), "specialty": agent.specialty_prompt,
              "sections": [], "knowledge": True, "prior": prior_context, "body": body_chars,
              "omitted": []}
 
@@ -424,7 +439,7 @@ def fit_agent_prompts(agent: "BaseAgent", exchange: "HttpExchange", body_chars: 
             return done()
 
     # 2. shared rules that do not apply
-    rules, dropped = relevant_rules(_COMMON_RULES, agent, exchange)
+    rules, dropped = relevant_rules(prompts.common_rules(), agent, exchange)
     if dropped:
         state["rules"] = rules
         elided.append({"part": "shared_rules", "omitted": dropped})

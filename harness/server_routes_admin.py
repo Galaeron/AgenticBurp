@@ -124,7 +124,8 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
         the cloud-egress record: which slots hold cloud models and whether
         ollama.allow_cloud_models opted in."""
         srv._require_read_auth(authorization)
-        from harness import coordinator, model_egress, unsafe_mode
+        from harness import model_egress, unsafe_mode
+        import harness.telemetry as _telemetry
         from harness.ollama_client import is_cloud_model
         probe, probe_age = await srv._cached_backend_probe()
         present = set(probe.get("models") or [])
@@ -167,7 +168,7 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
                              for name, a in sorted(srv.orchestrator.agent_manager.agents.items())},
             "ollama": ollama_detail,
             "probe_age_seconds": probe_age,
-            "coordinator_fail_opens": coordinator.fail_open_stats(),
+            "coordinator_fail_opens": _telemetry.fail_open_stats(),
             "model_egress": model_egress.egress_state(
                 srv.settings, model_egress.agent_models_of(srv.orchestrator.agent_manager)),
             # installed-versus-lock mismatches found at startup (advisory).
@@ -193,7 +194,6 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
     @router.get("/telemetry")
     async def telemetry(run_id: str | None = None, authorization: str | None = Header(default=None)):
         srv._require_read_auth(authorization)
-        from harness import coordinator
         import harness.telemetry as _telemetry
         # The diagnostics snapshot answers "why did this target produce
         # zero/few findings?" -- swallowed-exception counts (a validator crashing on
@@ -204,7 +204,7 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
         # across every bound invocation (see telemetry.snapshot's docstring) --
         # never presented as one run's explanation.
         return {
-            "coordinator_fail_open": coordinator.fail_open_stats(),
+            "coordinator_fail_open": _telemetry.fail_open_stats(),
             "effort_budget": srv.orchestrator.effort_status().model_dump() if hasattr(srv.orchestrator, "effort_status") else {},
             "diagnostics": _telemetry.snapshot(run_id),
         }

@@ -8,7 +8,7 @@ from harness.models import HttpExchange
 from harness.run_context import RunContext
 from harness.test_experiment_cycle import _CycleCase
 from harness.testing_fixtures.browser_experiment_app import App
-from harness.assessment_health import stored_proof_artifacts_resolve
+from harness.store import stored_proof_artifacts_resolve
 from harness.workflow_engine import Workflow, WorkflowStep, workflow_from_dict, ENGINE_VERSION
 from harness.config_model import refresh_settings
 

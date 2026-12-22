@@ -54,7 +54,7 @@ def _observation_type(issue_export: dict) -> str:
     return "candidate"
 
 
-# The evidence-maturity vocabulary confirmation_gate.finding_triage can emit,
+# The evidence-maturity vocabulary finding_triage.finding_triage can emit,
 # and the visible (message-text, not property-bag) marker an UNCONFIRMED result
 # carries so a SARIF viewer that shows only `level` + `message` cannot read an
 # unverified or negatively-reviewed HIGH-impact result as a confirmation. The

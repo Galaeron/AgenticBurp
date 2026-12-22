@@ -276,7 +276,7 @@ def _same_endpoint(a: tuple[str, list[str]], b: tuple[str, list[str]]) -> bool:
 
 
 def _finding_facts(finding: dict, events: list[dict], investigation: dict) -> list[dict]:
-    from harness.confirmation_gate import leg_tier
+    from harness.finding_triage import leg_tier
     facts: list[dict] = []
     if finding.get("_tool_reported"):
         facts.append({"category": TOOL_REPORTED,
@@ -358,7 +358,7 @@ def _rank_key(lead: dict) -> tuple:
 
 
 def _is_candidate(finding: dict) -> bool:
-    from harness.confirmation_gate import finding_triage
+    from harness.finding_triage import finding_triage
     from harness.evidence import is_tool_reported
     if (finding.get("vulnerability_class") or "").startswith("potential-attack-chain:"):
         return False
@@ -371,7 +371,7 @@ def _is_candidate(finding: dict) -> bool:
 def _finding_lead(conn, finding: dict, events: list[dict], investigation: dict,
                   engagement_id: str) -> dict:
     from harness import issues
-    from harness.confirmation_gate import finding_triage
+    from harness.finding_triage import finding_triage
     request = _observation_request(conn, finding, engagement_id) or _ledger_request(conn, events)
     location = finding.get("parameter_location") or ""
     name = finding.get("parameter_name") or ""

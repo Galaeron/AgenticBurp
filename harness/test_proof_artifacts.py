@@ -27,7 +27,8 @@ from urllib.parse import parse_qsl, unquote, urlsplit
 import httpx
 
 from harness import store
-from harness.assessment_health import confirmed_issue_accounting, stored_proof_artifacts_resolve
+from harness.assessment_health import confirmed_issue_accounting
+from harness.store import stored_proof_artifacts_resolve
 from harness.models import AgentReport
 from harness.orchestrator import Orchestrator
 from harness.orchestrator_chain_support import _ConfirmationCache

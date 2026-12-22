@@ -290,10 +290,10 @@ class RunInstrumentation:
         """The coordinator's fail-open counters: this run's own dict when its run
         context has one, else the process-wide counters."""
         try:
-            from harness import coordinator
+            from harness import telemetry
             counters = getattr(self._run_context, "fail_open_counters", None)
-            return (coordinator.stats_of(counters) if isinstance(counters, dict)
-                    else coordinator.fail_open_stats())
+            return (telemetry.stats_of(counters) if isinstance(counters, dict)
+                    else telemetry.fail_open_stats())
         except Exception:  # boundary: optional telemetry; never decides a result
             return None
 

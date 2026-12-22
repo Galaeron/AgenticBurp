@@ -509,7 +509,7 @@ class ChainRoutingTests(_RunCase, unittest.TestCase):
         self.assertFalse(chain_routes("xss", self.ex("POST", "/api/notes", _NOTE)))
 
     def test_new_classes_are_provisional_until_confirmed(self):
-        from harness.confirmation_gate import PROVISIONAL_MARKERS
+        from harness.finding_triage import PROVISIONAL_MARKERS
         for kind in ("cross_identity_write", "forged_authorship", "business_rule_tamper",
                      "mass_assignment_create", "create_validation"):
             self.assertTrue(any(m in kind for m in PROVISIONAL_MARKERS), kind)

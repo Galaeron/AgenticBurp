@@ -40,23 +40,14 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
-__all__ = ["CLIENT_ROUTE_LEGS", "CLIENT_ROUTE_LOCATIONS", "ClientRoute", "ClientRouteMap",
-           "HASH", "HISTORY", "PAGE", "QUERY", "ROUTE", "SEGMENT", "declared_views",
-           "fragment_route", "payload_url", "probe_url", "read_names_of",
-           "route_params_of_template", "route_segments", "route_segments_of_template"]
+from harness.route_templates import (
+    PAGE, QUERY, ROUTE, SEGMENT, ok_param_name,
+)
+
+__all__ = ["ClientRoute", "ClientRouteMap", "HASH", "HISTORY", "declared_views",
+           "fragment_route", "payload_url", "probe_url", "read_names_of", "route_segments"]
 
 HASH, HISTORY = "hash", "history"
-# Coverage case locations: a parameter of the fragment route, a parameter of the page query.
-ROUTE, PAGE = "route", "page"
-# A parameter of a captured URL's own query, which a page script may also read
-# from location.search (dom_xss). It is the coverage model's own "query" input.
-QUERY = "query"
-# A `:name` segment of a route path the router config declares (`/item/:id`). The
-# route's URL keeps the `:name` placeholder, and a payload replaces that segment.
-SEGMENT = "segment"
-CLIENT_ROUTE_LOCATIONS = frozenset({ROUTE, PAGE})
-# The legs that load the page in a browser and so can test a client-side route input.
-CLIENT_ROUTE_LEGS = frozenset({"browser_xss", "dom_xss"})
 
 MAX_ROUTES = 200
 MAX_PARAMS = 8
@@ -65,14 +56,9 @@ MAX_API_VIEWS = 200
 MAX_READ_NAMES = 64
 MAX_PENDING_CALLS = 2000
 
-_PARAM_NAME = re.compile(r"^[A-Za-z_$][\w$.\-\[\]]{0,63}$")
 _ID_SEGMENT = re.compile(r"^(?:\d+|[0-9a-f]{16,}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$",
                          re.IGNORECASE)
 _ROUTE_PATH = re.compile(r"^/[\w\-./~%]*$")
-
-
-def _ok_name(name: str) -> bool:
-    return bool(_PARAM_NAME.match(name or ""))
 
 
 def _volatile(name: str, value: str) -> bool:
@@ -347,26 +333,6 @@ def payload_url(url: str, location: str, name: str, payload: str) -> str | None:
     return None
 
 
-def route_params_of_template(template: dict | None) -> tuple[str, list[str]]:
-    """`(location, parameter names)` of the client route a coverage template carries,
-    or ("", [])."""
-    cr = (template or {}).get("client_route") if isinstance(template, dict) else None
-    if not isinstance(cr, dict):
-        return "", []
-    location = cr.get("location") or ""
-    if location not in CLIENT_ROUTE_LOCATIONS:
-        return "", []
-    return location, [p for p in (cr.get("params") or []) if isinstance(p, str) and p]
-
-
-def route_segments_of_template(template: dict | None) -> list[str]:
-    """The `:name` segment names of the client route a coverage template carries."""
-    cr = (template or {}).get("client_route") if isinstance(template, dict) else None
-    if not isinstance(cr, dict) or (cr.get("location") or "") not in CLIENT_ROUTE_LOCATIONS:
-        return []
-    return [s for s in (cr.get("segments") or []) if isinstance(s, str) and _ok_name(s)]
-
-
 @dataclass
 class ClientRoute:
     """One client-side route. `document` is the path of the HTML document the
@@ -404,7 +370,7 @@ class ClientRoute:
 
     def add_params(self, names, source: str) -> None:
         for name in names:
-            if name not in self.params and _ok_name(name) and len(self.params) < MAX_PARAMS:
+            if name not in self.params and ok_param_name(name) and len(self.params) < MAX_PARAMS:
                 self.params.append(name)
         if source and source not in self.sources:
             self.sources.append(source)
@@ -471,7 +437,7 @@ def read_names_of(body: str, limit: int = 64) -> list[str]:
     for pattern in _READS:
         for m in pattern.finditer(text):
             name = m.group(1)
-            if (_ok_name(name) and name not in _READ_STOPWORDS and name not in out
+            if (ok_param_name(name) and name not in _READ_STOPWORDS and name not in out
                     and len(out) < limit):
                 out.append(name)
     return out
@@ -700,7 +666,7 @@ class ClientRouteMap:
         if route is None or _excluded(clean):
             return
         if names:
-            self._put(route, [n for n in names if _ok_name(n)], "probe")
+            self._put(route, [n for n in names if ok_param_name(n)], "probe")
         for method, url, body in calls or ():
             if len(self._pending) >= MAX_PENDING_CALLS:
                 return
@@ -810,7 +776,7 @@ class ClientRouteMap:
                       if len(v) >= 2 and not _volatile(k, v)}
             api_parts = urlsplit(api_url)
             api_params = [(k, v) for k, v in parse_qsl(api_parts.query, keep_blank_values=True)
-                          if _ok_name(k)]
+                          if ok_param_name(k)]
             api_params += _body_params(body)
             api_key = f"{method} {normalize_path(api_url)}"
             if (method == "GET" and api_parts.netloc in ("", parts.netloc)
@@ -920,8 +886,8 @@ def _body_params(body: str) -> list[tuple[str, str]]:
         except ValueError:
             return []
         return [(k, str(v)) for k, v in data.items()
-                if isinstance(k, str) and _ok_name(k) and isinstance(v, (str, int, float))
+                if isinstance(k, str) and ok_param_name(k) and isinstance(v, (str, int, float))
                 and not isinstance(v, bool)][:MAX_PARAMS * 2]
     if "=" in body and "\n" not in body:
-        return [(k, v) for k, v in parse_qsl(body, keep_blank_values=True) if _ok_name(k)][:MAX_PARAMS * 2]
+        return [(k, v) for k, v in parse_qsl(body, keep_blank_values=True) if ok_param_name(k)][:MAX_PARAMS * 2]
     return []

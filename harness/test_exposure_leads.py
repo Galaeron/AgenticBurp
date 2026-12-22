@@ -323,7 +323,7 @@ class AgentLeadCallerTests(_Fixture):
         return {r.validator: r for r in reports}, proofs, list(self.server.received)
 
     def assert_proof_bound(self, proofs, validator):
-        from harness.assessment_health import stored_proof_artifacts_resolve
+        from harness.store import stored_proof_artifacts_resolve
         mine = [p for p in proofs if p.get("validator") == validator and p.get("attack_artifact_id")]
         self.assertTrue(mine, proofs)
         proof = mine[-1]

@@ -9,7 +9,8 @@ import asyncio
 import unittest
 
 from harness.config_model import typed_section
-from harness.coordinator import Coordinator, _curated_fallback, fail_open_stats
+from harness.coordinator import Coordinator, _curated_fallback
+from harness.telemetry import fail_open_stats
 from harness.models import HttpExchange
 from harness.ollama_client import OllamaResult
 
@@ -77,7 +78,7 @@ class RunnerConfigThreadingTests(unittest.TestCase):
         self.assertIn("fallback", reason)
 
     def test_fail_open_stats_and_fingerprint_are_capturable(self):
-        from harness.coordinator import reset_fail_open_stats
+        from harness.telemetry import reset_fail_open_stats
         from harness.config_schema import config_fingerprint
 
         reset_fail_open_stats()

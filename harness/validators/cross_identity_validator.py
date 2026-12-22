@@ -69,6 +69,13 @@ from harness import access_control_gate, identity_compare, identity_headers, sco
 from harness.models import Finding, HttpExchange
 from .base import Validator, ValidationResult
 from . import readiness_rules
+from harness.read_bodies import (
+    _CAMEL_ID_FIELD,
+    _ID_FIELD,
+    _VOLATILE_KEY,
+    _masked_paths,
+    _unwrap_envelope,
+)
 
 # A path segment that looks like an OBJECT IDENTIFIER (the thing an IDOR swaps):
 # all-digits (/orders/1), a long hex/uuid (/tickets/a1b2c3d4-...), or a long hash.
@@ -277,28 +284,6 @@ _WRITE_METHODS = frozenset({"PUT", "PATCH", "DELETE"})
 _UPDATE_FALLBACK_SKIPS = ("No restorable field in the captured write",
                           "Owner baseline did not return a restorable JSON object")
 
-# A value a read MASKS rather than returns ("****", bullet runs, "[REDACTED]"). Sending
-# it back in a full-object write would overwrite the real value with the mask, so
-# a baseline holding one is not safely round-trippable.
-_MASKED_VALUE = re.compile(
-    r"\*{3,}|\u2022{3,}|\u25cf{3,}|^\s*[\[<({]?\s*(redacted|masked|hidden|filtered|"
-    r"removed|omitted|withheld|censored|sensitive)\s*[\]>)}]?\s*$", re.IGNORECASE)
-# Keys the server rewrites on every save (timestamps, versions, etags). Restore
-# verification ignores them; every other key must match the baseline.
-_VOLATILE_KEY = re.compile(
-    r"^(?:(?:created|changed|deleted|last(?:login|seen|access(?:ed)?)?)"
-    r"(?:at|on|date|time|timestamp|ts)|last(?:modified|updated|changed)\w*|modified\w*|"
-    r"updated\w*|timestamp|ts|version|etag|rev|revision|lockversion|v)$")
-
-
-def _masked_paths(obj, prefix: str = "") -> list[str]:
-    """Paths of string values in `obj` that look masked or redacted."""
-    if isinstance(obj, dict):
-        return [p for k, v in obj.items() for p in _masked_paths(v, f"{prefix}{k}.")]
-    if isinstance(obj, list):
-        return [p for i, v in enumerate(obj) for p in _masked_paths(v, f"{prefix}{i}.")]
-    return [prefix.rstrip(".")] if isinstance(obj, str) and _MASKED_VALUE.search(obj) else []
-
 
 def _stable(obj):
     """`obj` without volatile (server-rewritten) keys, recursively."""
@@ -310,14 +295,6 @@ def _stable(obj):
     return obj
 
 
-# r7: the fixed denylist of fields the write leg never mutates, whatever their
-# type: identifiers and foreign keys (`id`, `*Id`, `*_id`, `*ID`, uuids), owner /
-# user references, privilege or role fields, and credentials or secrets. Changing
-# any of them could move the object to another principal, change who may act on
-# it, or lock its owner out -- none of which a restore can be trusted to undo.
-_ID_FIELD = re.compile(r"(?:^(?:id|uid|uuid|guid)$|[_\-.](?:id|uid|uuid|guid)$|uuid$)",
-                       re.IGNORECASE)
-_CAMEL_ID_FIELD = re.compile(r"[a-z0-9](?:Id|ID|Uuid|UUID)$")
 # Matched anywhere in the normalized (lower-case, alphanumeric) key.
 _PROTECTED_FIELD_WORDS = (
     # owner / user / account references
@@ -382,38 +359,6 @@ def _choose_write_field(captured: dict, original: dict):
         if _is_number(original[k]) or isinstance(original[k], bool):
             return k
     return None
-
-
-# Member names that conventionally WRAP a single returned object in a response
-# envelope ({"status": "success", "data": {...}}). Only these are unwrapped, and
-# only when every other member is a scalar (status, message, code): a real object
-# that merely has one nested sub-object is never mistaken for an envelope.
-_ENVELOPE_KEYS = frozenset({"data", "result", "item", "object", "record", "payload",
-                            "resource", "entity", "body", "response", "value"})
-
-
-def _unwrap_envelope(obj):
-    """The single object `obj` wraps, else `obj` unchanged. Unwraps a one-member
-    dict (the earlier rule) or a generic envelope: exactly one non-scalar member,
-    under a conventional envelope key, holding a non-empty dict, with only scalar
-    siblings. A list envelope ({"data": [...]}) returns None: a collection is not
-    a single restorable object."""
-    for _ in range(3):
-        if not isinstance(obj, dict):
-            break
-        if len(obj) == 1 and isinstance(next(iter(obj.values())), dict):
-            obj = next(iter(obj.values()))
-            continue
-        nested = [k for k, v in obj.items() if isinstance(v, (dict, list))]
-        if len(nested) == 1 and str(nested[0]).lower() in _ENVELOPE_KEYS:
-            inner = obj[nested[0]]
-            if isinstance(inner, list):
-                return None   # a collection envelope, not one object
-            if inner:
-                obj = inner
-                continue
-        break
-    return obj
 
 
 def _object_lock_key(url: str) -> str:

@@ -37,13 +37,12 @@ def guessed_body(exchange: HttpExchange) -> bool:
     a mass-assignment probe added privilege fields to `{"name": "probe", "value":
     "probe"}` and was stored as a capture variant). Every key/value of a guess
     still present means the guess is what the endpoint was sent."""
-    from harness.models import request_body_is_placeholder
+    from harness.models import request_body_is_placeholder, synthesized_bodies
     if request_body_is_placeholder(exchange):
         return True
     doc = _json_object(exchange.request_body)
     if not doc:
         return False
-    from harness.role_crawl import synthesized_bodies
     for guess in synthesized_bodies():
         fields = _json_object(guess)
         if fields and all(k in doc and doc[k] == v for k, v in fields.items()):
