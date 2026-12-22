@@ -6,10 +6,13 @@ reads experiment's names through the module (`ex.X`) at call time, so a patch of
 `harness.experiment.<name>` reaches these steps."""
 from __future__ import annotations
 
+import secrets
 import time
 
 from harness import experiment as ex
 from harness import task_graph
+from harness.evidence import ProofRecord, TestCaseRef, Verdict
+from harness.principals import AuthzDecision, OwnershipFact, Principal, object_reference
 
 
 async def run_loop(state, run_context, *, ledger, expectations, sessions, max_runs,
@@ -166,6 +169,113 @@ class _ExperimentLoop:
                 "deferred": [t.id for t in ex.experiment_tasks(state) if t.status == task_graph.READY],
                 "runs": self.runs, "planner": self.counts}
 
+
+
+# --- one run -----------------------------------------------------------------------
+
+
+async def run_one(experiment, run_context, *, ledger, values: dict | None = None):
+    """experiment.run_experiment's body (see its docstring)."""
+    if experiment.kind in ex.BROWSER_KINDS:
+        return await ex._run_browser_experiment(experiment, run_context)
+    owner_pid, other_pid = experiment.principals["owner"], experiment.principals["other"]
+    case = TestCaseRef.make(
+        run_id=run_context.run_id, request_template_id=experiment.read_template,
+        check_id=ex.CHECK_ID, principal_id=other_pid, workflow_state_id=experiment.id,
+        finding_ref=experiment.hypothesis_id)
+    workflow = experiment.to_workflow(case.case_id)
+    bound = {n: (values or {})[n] for n in experiment.consumed_values if (values or {}).get(n)}
+    if experiment.tagged:
+        # One random token per identity and run, never reused: content only that
+        # identity's own create sent.
+        bound[ex._TAG_OWNER], bound[ex._TAG_OTHER] = secrets.token_hex(8), secrets.token_hex(8)
+    result = await ex.execute_workflow(workflow, run_context, initial_values=bound, capability=ex.VALIDATOR)
+    owner_id = result.values.get(experiment.owner_value, "")
+    judged = ex.judge(result, None if experiment.marker_declared else owner_id,
+                      match_object=not experiment.marker_declared,
+                      marker_key=experiment.marker_pointer.rsplit("/", 1)[-1]
+                      .replace("~1", "/").replace("~0", "~"),
+                      owner_tag=bound.get(ex._TAG_OWNER, ""))
+    outcome, reason, fact = judged.outcome, judged.reason, None
+    declared = str(experiment.access_expectation.get("expectation", ""))
+    if declared == "allowed" and outcome in (ex.CONFIRMED, ex.NEGATIVE):
+        # The operator said this read is permitted. The same traffic that would
+        # confirm under owner_only is the expected behaviour here, and an allowed
+        # read establishes no ownership boundary, so no fact is recorded.
+        outcome = ex.NEGATIVE
+        reason = (f"declared allowed ({experiment.access_expectation.get('source', '')}): "
+                  f"the cross-account read is expected; observed: {judged.reason}")
+    if outcome in (ex.CONFIRMED, ex.NEGATIVE) and declared != "allowed":
+        outcome, reason, fact = _against_ledger(experiment, run_context, ledger, result, outcome, reason,
+                                                owner_pid, other_pid)
+    return _persisted(experiment, case, result, judged, outcome, reason, fact)
+
+
+def _against_ledger(experiment, run_context, ledger, result, outcome, reason, owner_pid, other_pid):
+    """The verdict checked against the ownership ledger, and the ownership fact the
+    experiment establishes (created-as the owner) when nothing was known."""
+    declared = str(experiment.access_expectation.get("expectation", ""))
+    inferred = bool(experiment.access_expectation.get("inferred"))
+    fact = None
+    ref = object_reference(ex._bind(experiment.read_url_template, result.values),
+                           run_id=run_context.run_id)
+    session = getattr(getattr(run_context, "sessions", None), "get", lambda _r: None)(
+        experiment.required_identities["other"])
+    other = getattr(session, "principal", None) or Principal(id=other_pid)
+    prior = ledger.lookup(ref)
+    # `lookup` is None both for an object nobody declared anything about and
+    # for one whose equally specific declarations contradict each other.
+    contradictory = prior is None and ledger.has_declaration(ref)
+    # What the ledger already says about the OTHER principal and this object,
+    # from operator declarations (shared, public, any authenticated account,
+    # declared permissions) or earlier observations. A declared entitlement
+    # means the read is not a crossing, whatever the experiment saw.
+    entitled = ledger.authorization(other, ref) == AuthzDecision.AUTHORIZED
+    conflicting = prior is not None and prior.known and (
+        prior.shared_with or prior.public or prior.authenticated
+        or prior.owner_principal_id != owner_pid)
+    if outcome == ex.CONFIRMED and contradictory:
+        outcome, reason = ex.INCONCLUSIVE, "contradictory operator declarations"
+    elif outcome == ex.CONFIRMED and (entitled or conflicting):
+        outcome, reason = ex.INCONCLUSIVE, (
+            "the ownership ledger already holds a conflicting declaration for this object")
+    elif not contradictory and (prior is None or not prior.known):
+        # Establish the declared ownership (created-as the owner) BEFORE the
+        # verdict is persisted. A read that merely worked never does this.
+        fact = ledger.record(OwnershipFact(
+            object_ref=ref, owner_principal_id=owner_pid,
+            provenance=f"{'inferred' if inferred else 'declared'} {declared}; "
+                       f"created-as:{owner_pid} via {experiment.create_key}"))
+    if outcome == ex.CONFIRMED and ledger.authorization(other, ref) != AuthzDecision.UNAUTHORIZED:
+        outcome, reason, fact = ex.INCONCLUSIVE, (
+            "the ownership ledger does not establish the read as an unauthorized crossing"), None
+    return outcome, reason, fact
+
+
+def _persisted(experiment, case, result, judged, outcome, reason, fact):
+    """The proof record persisted, and the run's ExperimentOutcome."""
+    from harness import store
+    inferred = bool(experiment.access_expectation.get("inferred"))
+    cleanup = ex._cleanup_note(experiment, result)
+    verdict = {ex.CONFIRMED: Verdict.CONFIRMED, ex.NEGATIVE: Verdict.CONTROLLED_NEGATIVE}.get(
+        outcome, Verdict.INCONCLUSIVE)
+    art = judged.artifacts
+    proof = ProofRecord(
+        proof_id="", case=case, validator=ex.VALIDATOR, verdict=verdict,
+        validator_version=ex.VALIDATOR_VERSION,
+        baseline_artifact_id=art.get(ex.BASELINE, ""), attack_artifact_id=art.get(ex.ATTACK, ""),
+        control_artifact_ids=(art[ex.CONTROL],) if art.get(ex.CONTROL) else (),
+        expected_invariant=experiment.assertions, observed_result=reason,
+        limitation=(f"{ex.INFERRED_LIMITATION} ({experiment.access_expectation.get('basis', '')}); "
+                    if inferred else "") + f"cleanup: {cleanup}",
+        executed=any(art.values()))
+    ok, why = store.persist_proof_record(proof)
+    if not ok:
+        outcome, reason = ex.INCONCLUSIVE, f"proof was not persisted: {why}"
+    produced = {n: result.values[n] for n in experiment.extracted_values if n in result.values}
+    return ex.ExperimentOutcome(outcome, reason, proof, ok, result, case, produced, cleanup, fact,
+                                needs_tag=bool(judged.needs_tag and not experiment.tagged
+                                               and outcome == ex.INCONCLUSIVE and ok))
 
 # --- the verdict -----------------------------------------------------------------
 

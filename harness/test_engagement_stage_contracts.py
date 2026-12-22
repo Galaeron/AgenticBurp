@@ -102,7 +102,6 @@ MAX_LINES = 80
 RATCHET: dict[str, int] = {
     # experiment.py: outside the long functions split so far; the module may not grow
     # (OVERSIZED_CEILING), so their steps go to a sibling module like experiment_cross_account.
-    "experiment.py:run_experiment": 90,
     "experiment.py:_run_browser_experiment": 83,
     # The leg roster is a data table: one LegCase row per fixture class (its builders are module-level).
     "leg_self_test.py:_default_cases": 93,
