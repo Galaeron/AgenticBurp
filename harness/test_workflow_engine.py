@@ -6,10 +6,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
 from harness.workflow_engine import (
-    Assertion, Extractor, ExtractorKind, StepStatus, Workflow, WorkflowResult,
+    Assertion, Extractor, ExtractorKind, Workflow, WorkflowResult,
     WorkflowStep, bind_template, execute_workflow,
     extract_all, json_pointer, workflow_from_dict,
 )
+from harness.workflow_steps import StepStatus
 
 
 class _Executor:

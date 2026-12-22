@@ -15,21 +15,13 @@ from enum import Enum
 from html.parser import HTMLParser
 from urllib.parse import urljoin
 
+from harness.workflow_steps import StepResult, StepStatus
+
 
 class ExtractorKind(str, Enum):
     JSON_POINTER = "json_pointer"
     LOCATION = "location"
     HTML_HIDDEN = "html_hidden"
-
-
-class StepStatus(str, Enum):
-    PENDING = "pending"
-    RUNNING = "running"
-    PASSED = "passed"
-    BLOCKED = "blocked"
-    FAILED = "failed"
-    CANCELLED = "cancelled"
-    CLEANED = "cleaned"
 
 
 # Version of THIS workflow-execution engine (step/extractor/assertion semantics
@@ -111,18 +103,6 @@ class Workflow:
             if missing:
                 raise ValueError(f"step {step.id} has forward/unknown prerequisites: {sorted(missing)}")
             known.add(step.id)
-
-
-@dataclass
-class StepResult:
-    step_id: str
-    status: StepStatus
-    reason: str = ""
-    status_code: int | None = None
-    artifact_id: str = ""
-    extracted: dict[str, str] = field(default_factory=dict)
-    observation: dict = field(default_factory=dict)
-    executed: bool = False
 
 
 @dataclass

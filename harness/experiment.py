@@ -45,9 +45,9 @@ from harness.config_model import section_of
 from harness.evidence import ProofRecord, TestCaseRef, Verdict, confirm_finding
 from harness.principals import ANON, AuthzDecision, OwnershipFact, Principal, object_reference
 from harness.workflow_engine import (
-    Extractor, ExtractorKind, StepStatus, Workflow, WorkflowResult, WorkflowStep,
-    execute_workflow,
+    Extractor, ExtractorKind, Workflow, WorkflowResult, WorkflowStep, execute_workflow,
 )
+from harness.workflow_steps import StepStatus
 
 KIND = "cross_account_private_object"
 CHECK_ID = "ATHZ-cross-account"

@@ -44,6 +44,7 @@ its own).
 """
 from __future__ import annotations
 import asyncio
+import contextlib
 import html
 import json
 import logging
@@ -71,7 +72,7 @@ from harness.browser_driver_router import (  # noqa: E402
 from harness.browser_driver_uploads import (  # noqa: E402
     _HELD_READS, _FILE_INPUTS_JS, _SUBMIT_FILE_FORM_JS, _FILLABLE_JS, _BENIGN_FIELD_VALUES,
     _BENIGN_TEXT, _MAX_FILLED_FIELDS, _SUBMIT_CONTROL, _submit_script_form, _await_hold,
-    _upload_refusal, _upload_file_input,
+    _upload_refusal, _upload_file_input, UPLOAD_CAPABILITY, view_key,
 )
 
 
@@ -294,6 +295,23 @@ def is_cancelled(cancel) -> bool:
     if hasattr(cancel, "cancelled"):
         return bool(cancel.cancelled)
     return False
+
+
+class ViewRefused(Exception):
+    """A view the run refused to enter (e.g. its navigation redirected out of
+    scope): recorded as refused, not as a crawl error."""
+
+
+# Read by page.evaluate(): every link target the rendered DOM exposes, raw.
+LINK_TARGETS_JS = """() => {
+  const out = new Set();
+  const add = v => { if (typeof v === 'string' && v.trim()) out.add(v.trim()); };
+  document.querySelectorAll('a[href]').forEach(a => add(a.getAttribute('href')));
+  document.querySelectorAll('[routerlink],[ng-reflect-router-link],[data-href],[data-route],[to]')
+    .forEach(e => ['routerlink', 'ng-reflect-router-link', 'data-href', 'data-route', 'to']
+      .forEach(n => add(e.getAttribute(n))));
+  return Array.from(out).slice(0, 500);
+}"""
 
 
 @dataclass
@@ -747,54 +765,31 @@ class PlaywrightDriver:
             await router.aclose()
         return obs
 
-    async def crawl_spa(self, url: str, *, wait_ms: int = 1500,
+    @contextlib.asynccontextmanager
+    async def spa_views(self, url: str, *, scope: ScopePolicy, wait_ms: int = 1500,
                         headers: dict | None = None,
-                        scope: "ScopePolicy | None" = None,
                         cancel: "asyncio.Event | Callable[[], bool] | None" = None,
                         gate: "SafetyGate | None" = None,
                         budget: "RequestBudget | None" = None,
-                        max_views: int = 30, max_depth: int = 4,
-                        max_captured: int = 200, extra_views=(),
-                        declared_views: int = 0, route_probes: int = 0,
-                        file_uploads: bool = False, max_uploads: int = 4,
-                        deadline: float | None = None, run_context=None):
-        """`capture_requests` across the app's client-side views: load `url`, then
-        follow the in-app links and router targets the rendered DOM exposes
-        (harness.spa_navigation.crawl_views decides which), recording the XHR/fetch
-        requests each view fires. One browser context and the SAME identity router
-        as `capture_requests`, so every request -- each view's navigation included
-        -- gets the identical scope/credential/gate/budget decision. A view that
-        differs from the current one only by its hash route is entered by setting
-        `location.hash` (the app stays loaded, as a click would leave it); any
-        other view is a routed main-frame navigation. `declared_views` > 0 keeps
-        the run origin's script bodies so the crawl also visits, up to that many,
-        the parameter-less routes their router config declares (by GET
-        navigation, through the same router). `route_probes` > 0 also keeps them,
-        to load up to that many views once more with a marker in each parameter
-        name the scripts read (spa_navigation.crawl_views; the rendered text and
-        form values are read back). `file_uploads` also tries, up to
-        `max_uploads`, each view's file inputs (_upload_file_input: a benign file
-        attached, the upload request held and captured, never sent). Returns a
-        `spa_navigation.SpaCrawlResult`."""
-        from harness.spa_navigation import (LINK_TARGETS_JS, SpaCrawlResult, ViewRefused,
-                                            crawl_views, describe_error)
-        effective_scope = scope if scope is not None else ScopePolicy(
-            allowed_hosts=frozenset({ScopePolicy.host_of(url)}))
-        if is_cancelled(cancel):
-            result = SpaCrawlResult(start_url=url)
-            result.stopped_by = "cancelled"
-            return result
-        try:
-            from playwright.async_api import async_playwright
-        except Exception as e:  # boundary: guarded by available()  # pragma: no cover
-            result = SpaCrawlResult(start_url=url)
-            result.errors.append(f"playwright import failed: {e}")
-            return result
-        router = _IdentityRouter(url=url, headers=headers, scope=effective_scope,
+                        keep_scripts: bool = False, file_uploads: bool = False,
+                        run_context=None):
+        """The view adapter spa_navigation.crawl_spa walks (spa_navigation.ViewAdapter):
+        one browser context and the SAME identity router as `capture_requests`, so
+        every request -- each view's navigation included -- gets the identical
+        scope/credential/gate/budget decision. A view that differs from the current
+        one only by its hash route is entered by setting `location.hash` (the app
+        stays loaded, as a click would leave it); any other view is a routed
+        main-frame navigation. `keep_scripts` keeps the run origin's script bodies
+        (the adapter's `scripts()`); `file_uploads` adds `file_inputs()` and
+        `upload()` (_upload_file_input: a benign file attached, the upload request
+        held and captured, never sent). The context and the browser close on exit.
+        Raises ImportError without Playwright."""
+        from playwright.async_api import async_playwright
+        router = _IdentityRouter(url=url, headers=headers, scope=scope,
                                  cancel=cancel, gate=gate, budget=budget,
                                  timeout_s=self.launch_timeout_ms / 1000,
                                  label="browser_driver.crawl_spa", run_context=run_context)
-        if declared_views > 0 or route_probes > 0:
+        if keep_scripts:
             router.script_bodies = []
         timeout_ms = self.launch_timeout_ms
         try:
@@ -902,22 +897,11 @@ class PlaywrightDriver:
                                 page, router, desc, gate=gate, headers=headers,
                                 wait_ms=wait_ms)
 
-                    adapter = _UploadAdapter() if file_uploads else _Adapter()
-                    return await crawl_views(
-                        adapter, url, in_scope=effective_scope.in_scope,
-                        max_views=max_views, max_depth=max_depth, max_captured=max_captured,
-                        extra_views=extra_views, declared_views=max(0, int(declared_views)),
-                        route_probes=max(0, int(route_probes)),
-                        uploads=max(0, int(max_uploads)) if file_uploads else 0,
-                        cancel=cancel, budget=budget, deadline=deadline)
+                    yield _UploadAdapter() if file_uploads else _Adapter()
                 finally:
                     if context is not None:
                         await _close_context(context)
                     await _quietly(browser.close())
-        except Exception as e:  # boundary: error recorded in the result's errors
-            result = SpaCrawlResult(start_url=url)
-            result.errors.append(describe_error(e))
-            return result
         finally:
             await router.aclose()
 
@@ -1112,7 +1096,7 @@ async def execute_browser_step(step, url, run_context, case_ref, *, observe_mark
     from dataclasses import asdict
     import json
     from harness import evidence, evidence_ledger, store, security
-    from harness.workflow_engine import StepResult, StepStatus
+    from harness.workflow_steps import StepResult, StepStatus
     session = run_context.sessions.get(step.session_ref)
     if (session is None or session.health == 'expired' or
             ScopePolicy.origin_of(url) not in session.allowed_origins):

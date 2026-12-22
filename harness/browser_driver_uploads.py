@@ -1,15 +1,28 @@
 """File-input helpers (crawl_spa(file_uploads=True)): hold, fill and submit a
-form with a benign file, split from browser_driver.py. Import these
-names from harness.browser_driver.
+form with a benign file, split from browser_driver.py. Import these names
+(UPLOAD_CAPABILITY and view_key, a view's dedup key, included) from
+harness.browser_driver.
 """
 from __future__ import annotations
 
 import asyncio
+from urllib.parse import urlsplit
 
 
 # ---------------------------------------------------------------------------
 # File inputs (crawl_spa(file_uploads=True), driver_capture.file_uploads)
 # ---------------------------------------------------------------------------
+
+# The capability (and mutating-ceiling case prefix) of a file input's upload capture.
+UPLOAD_CAPABILITY = "file_upload_capture"
+
+
+def view_key(url: str) -> str:
+    """Dedup key: path + route fragment, query values ignored (one view per shape)."""
+    parts = urlsplit(url)
+    frag_path = parts.fragment.split("?", 1)[0]
+    return f"{parts.path or '/'}#{frag_path}" if frag_path else (parts.path or "/")
+
 
 # Methods a held upload attempt lets through to the normal routing: reads.
 _HELD_READS = frozenset({"GET", "HEAD", "OPTIONS"})
@@ -87,7 +100,6 @@ async def _await_hold(hold: dict, wait_ms: int) -> None:
 
 def _upload_refusal(gate, case_ref: str) -> str:
     """Why no file may be attached for this input's capture, or ""."""
-    from harness.spa_navigation import UPLOAD_CAPABILITY
     if gate is None:
         return "withheld: no write gate"
     cfg = getattr(gate, "config", None)
@@ -115,7 +127,6 @@ async def _upload_file_input(page, router, desc: dict, *, gate, headers: dict | 
     dict or None, reason)."""
     import secrets
     from harness import upload_files
-    from harness.spa_navigation import UPLOAD_CAPABILITY, view_key
     case_ref = str(desc.get("case_ref") or "")
     accept = str(desc.get("accept") or "")
     refusal = _upload_refusal(gate, case_ref)

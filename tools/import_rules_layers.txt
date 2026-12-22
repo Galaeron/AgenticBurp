@@ -70,6 +70,7 @@ harness.trust_fields
 harness.unsafe_mode
 harness.upload_files
 harness.volatile_params
+harness.workflow_steps
 harness.wstg_ids
 
 [model_io]
