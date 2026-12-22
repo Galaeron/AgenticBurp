@@ -9,39 +9,48 @@ browsing never touched -- the "generateReport unauthenticated" class -- so the
 engagement graph is built on the real surface, not the fraction that happened to
 be exercised.
 
-Four techniques, cheapest-signal first:
-  1. SPEC probe   -- GET the well-known OpenAPI/Swagger locations; if the app
-                     serves its own contract, that IS the surface (jackpot).
-  2. WORDLIST     -- REST + domain nouns across prefixes, bare / id-scoped, and
-                     NESTED two-segment (/api/<collection>/<noun>). Single-segment
-                     lists miss most of a real API (/api/admin/users lives two
-                     deep); nesting is what makes this find the majority.
-  3. ALLOW mining -- a route that exists but rejects GET answers 405 with an
-                     `Allow` header -> learn its real methods (POST-only routes,
-                     otherwise invisible to a GET sweep).
-  4. RESPONSE-driven -- mine 2xx JSON bodies for object ids and enumerate their
-                     siblings (a list of tickets reveals ids 4,5,6...).
+`SurfaceDiscovery.discover` runs these steps in order, each within its share of
+the probe budget (part is held back for the mining and query steps):
+  0. CALIBRATE    -- api_surface_probe requests two random paths; when both get the
+                     same non-404 answer, that catch-all signature is the soft-404
+                     every later check compares against (see the existence oracle).
+  0b. FFUF        -- with Docker and the ffuf image, a container sweep seeds the
+                     route set first, so the Python sweep skips what it found.
+  1. SPEC probe   -- GET the well-known OpenAPI/Swagger locations, or the spec
+                     behind a documentation page there; its paths (under a same-origin
+                     server or basePath) and methods enter the surface.
+  2. WORDLIST     -- caller seed paths, then REST + domain nouns across prefixes,
+                     bare / id-scoped, and NESTED two-segment
+                     (/api/<collection>/<noun>), then the nouns under the prefixes the
+                     app itself exposes.
+  3. RESPONSE mining -- 2xx JSON bodies for object ids (enumerate their siblings)
+                     and for same-host paths fed back as candidates.
+  4. SUB-RESOURCES and ACTIONS under one object per collection, SENSITIVE FILES
+                     (dotfiles, configs, backups, VCS, keys) with backup-suffix
+                     variants, bounded directory RECURSION, deep three-segment
+                     nesting under live prefixes, and QUERY-parameter discovery.
+  5. ALLOW mining -- OPTIONS on routes with no learned verbs reads the `Allow`
+                     header (POST-only routes, otherwise invisible to a GET sweep).
 
-The existence oracle is deliberately app-agnostic: a route is REAL unless the
-response is a not-found. A not-found is a plain 404, a framework "NotFound" marker
-some apps wrap as a 500, or a soft-404: before probing, discovery requests two random
-paths, and when both return the same non-404 answer (status, content type and normalized
-body, or normalized length when only a per-request nonce differs) that catch-all
-signature marks later matches as not-found. A candidate under a sub-prefix is also
-compared with two random siblings in its own namespace (a mounted catch-all such as
-/health/*), and a prefix under which `soft404_prune_after` guesses matched the soft-404
-and none answered live is pruned. Everything else -- 200/401/403/405/400/3xx -- means
-the route is there, only the auth/method/shape differs.
+The existence oracle (api_surface_probe) is deliberately app-agnostic: a route is
+REAL unless the response is a not-found. A not-found is a plain 404, a framework
+"NotFound" marker some apps wrap as a 500, or a match for the soft-404 calibrated in
+step 0 (same status and content type, and the same normalized body, or the same
+normalized length when only a per-request nonce differs). A candidate under a
+sub-prefix is also compared with two random siblings in its own namespace (a mounted
+catch-all such as /health/*), and a prefix under which `soft404_prune_after` guesses
+matched the soft-404 and none answered live is pruned. Everything else --
+200/401/403/405/400/3xx -- means the route is there, only the auth/method/shape differs.
 
-Scope-gated to allowed_hosts and paced by the global throttle, exactly like the
-validators. Discovery is READ-ONLY: every probe is a GET (plus a bounded method
-sweep for Allow mining); it never sends a mutating body.
+Scope-gated to allowed_hosts (an empty scope admits no host) and paced by the global
+throttle, exactly like the validators. Discovery is READ-ONLY: every probe is a GET or
+an OPTIONS; it never sends a mutating body.
 
 The module is split by seam. This module stays the import path and holds
 SurfaceDiscovery's state, `__init__`, `discover` and the spec-behind-UI probe (they read the
 wordlists and thresholds that tests patch here); it re-exports every name below, and
-SurfaceDiscovery is composed of three mixins whose code reads the patched names it needs
-(`_host_in_scope`, `sensitive_file_verdict`) back through this module at call time:
+SurfaceDiscovery is composed of three mixins, which never import this module: they read
+`_host_in_scope` and `sensitive_file_verdict` on their owners at call time (patch them there):
 
     api_surface_data       wordlists, thresholds, Route, SurfaceResult, spec / HTML helpers
     api_surface_sensitive  sensitive-file signatures, verdict, finding

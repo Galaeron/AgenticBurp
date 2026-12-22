@@ -16,7 +16,8 @@ from harness import model_activity
 from harness import cancel_guard
 
 # Parts of this module live in sibling modules; every name stays importable
-# from here. The siblings read this module's names at call time (patches reach them).
+# from here. The siblings import their owner modules, never this one: a patch that
+# must reach a sibling's own call goes on the owner (ollama_client_context, ...).
 from harness.ollama_client_errors import (  # noqa: E402
     OllamaError, OllamaModelNotFoundError, OllamaInvalidJSONError, OllamaOutputCappedError,
     OllamaTransientError, OllamaRateLimitedError, OllamaEmptyResponseError,
@@ -31,7 +32,7 @@ from harness.ollama_client_context import (  # noqa: E402
     _WINDOW_SLACK_TOKENS, _MAX_CHARS_PER_TOKEN, _MIN_PLAUSIBLE_WINDOW,
     _CONTEXT_PROBE_RETRY_SECONDS, _CONTEXT_PROBE_TIMEOUT, ESTIMATED_LARGEST_PROMPT_TOKENS,
     _OPENAI_SERVER_KEY, _model_key, context_overflow, recommended_num_ctx, _announce_warning,
-    run_context_preflight, context_truncated_count, context_window_error,
+    run_context_preflight, context_truncated_count, context_window_error, is_cloud_model,
 )
 from harness.ollama_client_wire import (  # noqa: E402
     OllamaResult, _strip_json_fence, _VALID_JSON_ESCAPE, _repair_json_escapes, _loads_lenient,
@@ -97,15 +98,6 @@ _STAGE_COUNT_FIELDS = ("calls", "completed", "failed", "cancelled", "retried",
                        "prompt_tokens", "completion_tokens", "context_truncated")
 _STAGE_MS_FIELDS = ("prompt_eval_ms", "eval_ms", "load_ms", "wall_ms")
 _STAGE_MAX_FIELDS = ("max_prompt_tokens",)
-
-
-def is_cloud_model(model: str) -> bool:
-    """True for an Ollama cloud model (`gemma4:31b-cloud`, `glm-4.6:cloud`). Those
-    run off-host, ignore options.num_ctx and are not in /api/ps, so the context
-    guard and the preflight leave them alone. OllamaClient refuses them
-    unless `ollama.allow_cloud_models` is true (see parse_allow_cloud_models)."""
-    name = str(model or "").strip().lower()
-    return name.endswith("-cloud") or name.endswith(":cloud")
 
 
 def parse_allow_cloud_models(value) -> bool:

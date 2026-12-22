@@ -2,6 +2,11 @@
 facade over sibling modules, and a patch on the facade must reach every caller exactly as
 when each was one module.
 
+ollama_client's siblings (alias None in FACADES) never import the facade: they import their
+owner modules, so a patch that must reach a sibling's own call goes on the owner. Its checks
+are that no sibling loads the facade and that every name tests patch on the facade is read
+by the facade's own code.
+
 The contract: a sibling ends with `from harness import <facade> as <alias>` and reads, at call
 time, every name a test patches on the facade, and every facade name it does not bind itself,
 as `<alias>.<name>`. A sibling that copied a name at import (`from harness.run_context import
@@ -38,7 +43,7 @@ HARNESS = Path(__file__).resolve().parent
 REPO = HARNESS.parent
 FACADES = {
     "run_context": ("_rc", ("run_context_sessions", "run_context_requests", "run_context_destination")),
-    "ollama_client": ("_oc", ("ollama_client_errors", "ollama_client_context", "ollama_client_wire",
+    "ollama_client": (None, ("ollama_client_errors", "ollama_client_context", "ollama_client_wire",
                                        "ollama_client_window_guard")),
     "browser_driver": ("_bd", ("browser_driver_router", "browser_driver_uploads")),
 }
@@ -49,7 +54,7 @@ KNOWN_PATCHED = {
                     "_drop_transport_controlled", "_pinned_backend", "_target_client",
                     "is_credential_header", "is_identity_credential_header",
                     "standalone_context", "transport_for"},
-    "ollama_client": {"MAX_TIMEOUT_RETRIES", "OllamaTransientError", "_CONTEXT_PROBE_RETRY_SECONDS",
+    "ollama_client": {"MAX_TIMEOUT_RETRIES", "OllamaTransientError",
                       "_DROPPED_CONNECTION_ERRORS", "_MAX_TRANSIENT_RETRIES", "_backoff_sleep",
                       "_cancellation_requested", "_is_transient_status", "_strip_inline_thinking"},
     "browser_driver": {"_MAX_SCRIPT_BODIES", "_ROUTE_DRAIN_SECONDS", "_SCRIPT_BYTES_TOTAL",
@@ -168,6 +173,11 @@ def facade_violations(source: str, facade: str, patched: set[str]) -> list[str]:
     alias, siblings = FACADES[facade]
     problems = []
     tree = ast.parse(source)
+    if alias is None:
+        return [f"line {n.lineno}: imports the facade" for n in ast.walk(tree)
+                if (isinstance(n, ast.ImportFrom) and (n.module == f"harness.{facade}" or (
+                    n.module == "harness" and any(a.name == facade for a in n.names))))
+                or (isinstance(n, ast.Import) and any(a.name == f"harness.{facade}" for a in n.names))]
     binds = runtime_bindings(source)
 
     def walk(table, prefix=""):
@@ -293,7 +303,8 @@ class FacadeShapeTests(unittest.TestCase):
         for facade, (_alias, siblings) in FACADES.items():
             seen = {name: facade for name in top_level_definitions(_source(facade))}
             for sib in siblings:
-                for name in top_level_definitions(_source(sib)):
+                # A module's own `log` is logging.getLogger("harness.<facade>"): one object.
+                for name in top_level_definitions(_source(sib)) - {"log"}:
                     self.assertNotIn(name, seen, f"{name} defined in {seen.get(name)} and {sib}")
                     seen[name] = sib
 
@@ -349,8 +360,8 @@ class FacadeShapeTests(unittest.TestCase):
     def test_callers_outside_the_facades_never_import_a_sibling(self):
         # A caller that imported harness.run_context_sessions (etc.) directly would bind the
         # sibling's objects, not the facade's, and bypass a facade patch.
-        siblings = {s for _a, sibs in FACADES.values() for s in sibs}
-        skip = siblings | set(FACADES)
+        siblings = {s for a, sibs in FACADES.values() if a is not None for s in sibs}
+        skip = {s for _a, sibs in FACADES.values() for s in sibs} | set(FACADES)
         offenders = []
         roots = [HARNESS, REPO / "testing", REPO / "evaluation_integrity", REPO / "evaluation"]
         for path in sorted(p for root in roots if root.is_dir() for p in root.rglob("*.py")):
@@ -376,6 +387,9 @@ class FacadeShapeTests(unittest.TestCase):
                 code = (f"import harness.{sib} as s, sys; f = sys.modules['harness.{facade}']; "
                         f"assert s.{alias} is f, 'alias not bound to the facade'; "
                         f"assert all(getattr(f, n) is getattr(s, n) for n in {names!r}), 'incomplete facade'")
+                if alias is None:
+                    code = (f"import harness.{sib}, sys; "
+                            f"assert 'harness.{facade}' not in sys.modules, 'the sibling loaded the facade'")
                 with self.subTest(sibling=sib):
                     proc = subprocess.run([sys.executable, "-c", code], cwd=REPO, env=env,
                                           capture_output=True, text=True, timeout=120)
@@ -578,9 +592,9 @@ class BrowserRouterReachTests(unittest.TestCase):
 
 
 class OllamaFacadeReachTests(unittest.TestCase):
-    """The patched names that moved are read by OllamaClient (still in ollama_client.py) through
-    the facade's own namespace, or by a sibling as `_oc.<name>` (the window-guard mixin OllamaClient
-    inherits), so a patch on the facade replaces exactly the object that code reads."""
+    """The names tests patch on the facade that moved are read by OllamaClient (still in
+    ollama_client.py) through the facade's own namespace, so a patch on the facade replaces
+    exactly the object that code reads. The siblings read their owners: a patch goes there."""
 
     def test_moved_patched_names_are_read_by_facade_code_through_its_namespace(self):
         siblings = FACADES["ollama_client"][1]
@@ -589,18 +603,24 @@ class OllamaFacadeReachTests(unittest.TestCase):
         self.assertTrue(names)
         readers = {ins.argval for code in _code_objects(ollama_client) for ins in dis.get_instructions(code)
                    if ins.opname in ("LOAD_GLOBAL", "LOAD_NAME")}
-        readers |= {n.attr for sib in siblings for n in ast.walk(ast.parse(_source(sib)))
-                    if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "_oc"}
         for name in sorted(names):
             with self.subTest(name=name):
                 self.assertIn(name, readers, "no facade code reads it; its patch reaches nothing")
 
-    def test_wire_reads_the_error_type_through_the_facade(self):
-        from harness import ollama_client_wire
+    def test_wire_reads_the_error_type_on_its_owner(self):
+        from harness import ollama_client_errors, ollama_client_wire
         sentinel = type("PatchedInvalidJSON", (Exception,), {})
-        with patch.object(ollama_client, "OllamaInvalidJSONError", sentinel):
+        with patch.object(ollama_client_errors, "OllamaInvalidJSONError", sentinel):
             with self.assertRaises(sentinel):
                 ollama_client_wire._openai_envelope({"choices": []})
+        # Negative control: a facade patch does not reach the sibling.
+        with patch.object(ollama_client, "OllamaInvalidJSONError", sentinel):
+            with self.assertRaises(ollama_client_errors.OllamaInvalidJSONError):
+                ollama_client_wire._openai_envelope({"choices": []})
+
+    def test_no_sibling_loads_the_facade_negative_control(self):
+        source = "def f():\n    return _oc.log\n\n\nfrom harness import ollama_client as _oc  # noqa: E402\n"
+        self.assertEqual(len(facade_violations(source, "ollama_client", set())), 1)
 
 
 if __name__ == "__main__":

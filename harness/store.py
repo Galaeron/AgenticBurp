@@ -98,7 +98,8 @@ from harness.store_proofs import (
     proofs_for_run, stored_proof_artifacts_resolve,
 )
 from harness.store_ledger import (
-    persist_ledger_event, _LEDGER_CHAIN_COLUMNS, _LEDGER_CHAIN_LINK, iter_ledger_chain_rows,
+    persist_ledger_event, ledger_row_hash, LEDGER_CHAIN_VERSION, _LEDGER_CHAIN_COLUMNS, _LEDGER_CHAIN_LINK,
+    iter_ledger_chain_rows,
     ledger_events_for, ledger_events_for_many,
 )
 from harness.store_engagement import (
@@ -115,6 +116,7 @@ from harness.store_maintenance import (
     purge_evidence_blobs_older_than, apply_retention_policy, apply_retention_from_config,
     _ledger_blob_hashes, wipe_engagement, list_engagement_stores, close_engagement,
     engagement_retention_days, expired_engagement_stores, apply_engagement_retention,
+    _in_list, _delete_in, _WipeTargets, _wipe_evidence, _wipe_proofs, _wipe_plans, _wipe_host_rows,
 )
 
 

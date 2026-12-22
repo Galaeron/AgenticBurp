@@ -10,6 +10,7 @@ import math
 import re
 from dataclasses import dataclass
 
+from harness import ollama_client_errors
 from harness import rate_limiter
 
 
@@ -266,7 +267,7 @@ def _openai_envelope(data: dict) -> dict:
     choices = data.get("choices")
     choice = choices[0] if isinstance(choices, list) and choices else None
     if not isinstance(choice, dict):
-        raise _oc.OllamaInvalidJSONError("OpenAI-compatible server returned no choices")
+        raise ollama_client_errors.OllamaInvalidJSONError("OpenAI-compatible server returned no choices")
     message = choice.get("message") if isinstance(choice.get("message"), dict) else {}
     content = message.get("content")
     out_message = {"role": "assistant", "content": content if isinstance(content, str) else ""}
@@ -319,4 +320,3 @@ def _chat_options(temperature, num_ctx, seed, num_predict=None) -> dict:
 
 
 # Bound last (ollama_client imports this module): read only at call time.
-from harness import ollama_client as _oc  # noqa: E402

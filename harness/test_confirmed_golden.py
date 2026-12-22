@@ -64,7 +64,7 @@ _RESULTS = (
 def _record_engagement() -> dict:
     """Run the scenario against a fresh store and return every output, normalised."""
     from harness import cache, store
-    from harness.confirmation_gate import lifecycle_counts
+    from harness.finding_lifecycle import lifecycle_counts
     from harness.evidence import ProofRecord, TestCaseRef, Verdict
     from harness.models import ValidationReport
     from harness.report_generator import generate_markdown_report, issue_exports

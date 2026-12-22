@@ -31,7 +31,7 @@ from unittest.mock import patch
 
 import httpx
 
-from harness import data_maintenance, evidence_ledger, evidence_redaction, security, store, store_proofs
+from harness import data_maintenance, evidence_ledger, evidence_redaction, security, store, store_ledger, store_proofs
 from harness.models import Finding, HttpExchange
 from harness.run_context import RunContext, TypedRequest
 
@@ -230,7 +230,7 @@ class TamperDetectionTests(_StoreCase):
     def test_inserted_row_with_a_valid_own_hash_still_breaks_the_chain(self):
         rows = self.sql("SELECT row_hash, seq FROM ledger_chain WHERE event_id = ?", (self.ids[1],))
         anchor_hash, anchor_seq = rows[0]
-        forged_hash = EL.ledger_row_hash(
+        forged_hash = store.ledger_row_hash(
             prev_hash=anchor_hash, seq=anchor_seq, event_id="forged-event", event_type="observation",
             finding_ref="f1", case_ref="", summary="inserted", data_json="{}", provenance_json="{}",
             engagement_id="", captured_principal_id="", created_at=7.0)
@@ -292,7 +292,9 @@ class TamperDetectionTests(_StoreCase):
         shutil.rmtree(self._tmp)
         self._tmp = tempfile.mkdtemp()
         store._DB_PATH = self.db = Path(self._tmp) / "blind.db"
-        with patch.object(EL, "ledger_row_hash", return_value="0" * 64):
+        # The writer calls the owner's name; the verifier calls the facade's.
+        with patch.object(store_ledger, "ledger_row_hash", return_value="0" * 64), \
+                patch.object(store, "ledger_row_hash", return_value="0" * 64):
             self.emit_many("f1", 5)
             self.assertTrue(self.verify()["ok"])
             ids = self.event_ids("f1")

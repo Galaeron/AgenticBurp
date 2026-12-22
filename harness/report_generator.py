@@ -134,7 +134,7 @@ class ReportFinding:
     issue_id: str = ""
     # Explicit CONFIRMED/SUSPECTED/LEAD state (from confirmation_gate).
     lifecycle_state: str = "SUSPECTED"
-    # Why a LEAD is LEAD (confirmation_gate.LEAD_REASONS); "" otherwise.
+    # Why a LEAD is LEAD (finding_lifecycle.LEAD_REASONS); "" otherwise.
     lead_reason: str = ""
     # Oracle-verification axis (precision items #1/#2): "verified" only when the
     # oracle reproduced the finding N-of-N with a clean negative control; else
@@ -185,7 +185,7 @@ def _from_store_dict(d: dict) -> ReportFinding:
     from harness import issues
     from harness.finding_triage import finding_triage, leg_tier
     vc = d.get("vulnerability_class", "")
-    from harness.confirmation_gate import STATE_LEAD, finding_lead_reason, finding_lifecycle_state
+    from harness.finding_lifecycle import STATE_LEAD, finding_lead_reason, finding_lifecycle_state
     state = d.get("lifecycle_state") or finding_lifecycle_state(d)
     return ReportFinding(
         url=d.get("url", ""),
@@ -348,7 +348,7 @@ def _rank_tuple(f: "ReportFinding") -> tuple:
     # Higher is better: confirmed first, then oracle-verified, then not a demoted LEAD
     # (so a collapse never shows a weaker verdict than a member has), then more-severe,
     # then higher confidence.
-    from harness.confirmation_gate import STATE_LEAD
+    from harness.finding_lifecycle import STATE_LEAD
     return (1 if f.confirmed else 0, 0 if f.tool_reported else 1,
             1 if f.verification_state == "verified" else 0,
             0 if f.lifecycle_state == STATE_LEAD else 1,
@@ -465,225 +465,20 @@ def generate_markdown_report(host: str, findings: list[dict], generated_at: date
     When given, a "Tested Clean" section lists them, and a report with zero
     findings states that as its result. None (the default) renders neither.
     """
-    from harness.confirmation_gate import (
-        should_quarantine_as_lead, is_low_confidence_generic_guess,
-        is_uncorroborated_catchall_guess,
-    )
-
+    from harness import report_sections as rs
     generated_at = generated_at or datetime.now(timezone.utc)
-
-    # Parse raw dicts alongside their findings so the quarantine predicate can
-    # read all stored fields (oracle_verified, basis, confirmed, ...) from the
-    # original dict -- the ReportFinding view does not carry every field.
-    pairs = [(raw, _from_store_dict(raw)) for raw in findings]
-
-    individual_pairs = [(r, f) for r, f in pairs if not f.is_chain]
-    chains = [f for _, f in pairs if f.is_chain]
-
-    # Quarantine / gate: route assumed/recalled live-class unverified findings
-    # (quarantine_leads) and/or low-confidence generic-class guesses
-    # (gate_low_confidence_generic) into a shared leads bucket rather than the
-    # main list. Both predicates read the raw dict so they see oracle_verified
-    # / basis / confirmed / confidence exactly as stored. With both flags
-    # False (the shipped default), every finding falls through to `individual`
-    # in the same order as before either flag existed -- byte-for-byte
-    # unchanged output.
-    leads_bucket: list = []
-    individual: list = []
-    # Scanner-equivalent findings, routed before the lead gates so an item
-    # is counted in exactly one place. Empty unless the option is on.
-    appendix: list = []
-    for raw, f in individual_pairs:
-        if scanner_overlap_appendix and _routes_to_scanner_appendix(raw):
-            appendix.append(f)
-        elif quarantine_leads and should_quarantine_as_lead(raw):
-            leads_bucket.append(f)
-        elif gate_low_confidence_generic and is_low_confidence_generic_guess(raw, generic_confidence_floor):
-            leads_bucket.append(f)
-        elif gate_uncorroborated_catchall and is_uncorroborated_catchall_guess(raw):
-            leads_bucket.append(f)
-        else:
-            individual.append(f)
-
-    # Collapse per-(endpoint-family, class) duplicates, floating confirmed. A
-    # max-coverage run's 225 findings / 45 confirmed were heavy duplicates over ~4
-    # endpoint-families (HANDOVER_6 §4/§6.2); this turns that pile into a real
-    # shortlist without dropping any distinct bug.
-    individual, collapsed_count = _collapse_duplicates(individual)
-
-    individual.sort(key=lambda f: (_SEVERITY_ORDER.get(f.severity, 99), -f.confidence))
-
-    # A tool-reported row (an external tool's unreproduced detection) is its own
-    # bucket: neither confirmed nor a generic unconfirmed hypothesis.
-    tool_reported = [f for f in individual if f.confirmed and f.tool_reported]
-    confirmed = [f for f in individual if f.confirmed and not f.tool_reported]
-    unconfirmed = [f for f in individual if not f.confirmed]
-
-    if effort_ledger is not None and unconfirmed:
-        unconfirmed = _rank_unconfirmed_by_value_density(unconfirmed, effort_ledger)
-
-    # Reconstruct every rendered finding's evidence-chain summary ONCE,
-    # up front, via a single batched store read -- rather than each
-    # _render_finding call below doing its own reconstruct_persisted, which
-    # opens a fresh SQLite connection for the events query plus another per
-    # blob field it needs to resolve. Only findings that actually reach a
-    # _render_finding call need this (confirmed/unconfirmed/leads_bucket);
-    # chains render through a separate path that never calls
-    # reconstruct_persisted, so they are deliberately excluded here.
-    from harness import evidence_ledger
-    _recon_targets = confirmed + tool_reported + unconfirmed + leads_bucket
-    _recon_finding_ids = [f.finding_id for f in _recon_targets if f.finding_id]
-    try:
-        ownership = {"engagement_id": engagement_id} if engagement_id is not None else {}
-        if captured_principal is not None:
-            ownership["captured_principal"] = captured_principal
-        recon_map = evidence_ledger.reconstruct_persisted_many(_recon_finding_ids, **ownership)
-    except Exception:  # boundary: report enrichment; the finding renders without ownership
-        # Best-effort, same as the per-finding lookup this replaces: a failure
-        # of the whole lookup degrades to an empty map, and _render_finding's own
-        # per-finding fallback (see below) still reconstructs each finding
-        # individually rather than losing the evidence-chain line entirely.
-        recon_map = {}
-    if engagement_id is not None:
-        # Failed/missing scoped reconstruction may never fall back to an
-        # unfiltered lookup when rendering a shared deterministic finding id.
-        for ref in _recon_finding_ids:
-            recon_map.setdefault(ref, {})
-
-    lines: list[str] = []
-    lines.append(f"# Security Findings Report -- {host}")
-    lines.append("")
-    lines.append(f"Generated: {generated_at.strftime('%Y-%m-%d %H:%M UTC')}")
-    lines.append("")
-    _leads_note = (f", **{len(leads_bucket)} quarantined test suggestion(s)**"
-                   if leads_bucket else "")
-    _tool_note = (f"**{len(tool_reported)} tool-reported finding(s) not reproduced by the harness**, "
-                  if tool_reported else "")
-    _appendix_note = (f", **{len(appendix)} scanner-equivalent item(s) in the appendix**"
-                      if appendix else "")
-    lines.append(f"**{len(confirmed)} confirmed finding(s)**, {_tool_note}"
-                 f"**{len(unconfirmed)} unconfirmed finding(s)**, "
-                 f"**{len(chains)} potential attack chain(s)**{_leads_note}{_appendix_note}.")
-    lines.append("")
-    lines.append(_lifecycle_line(confirmed + tool_reported + unconfirmed + leads_bucket))
-    lines.append("")
-    lines.append(_units_line([raw for raw, _ in individual_pairs],
-                             [raw for raw, f in individual_pairs if f.confirmed and not f.tool_reported]))
-    if collapsed_count:
-        lines.append("")
-        lines.append(f"*{collapsed_count} duplicate finding(s) were collapsed* -- the same class proven or "
-                     f"suspected on the same endpoint family (object ids normalised) is shown once, as one "
-                     f"finding, with the confirmed/highest-confidence instance kept.")
-    if suppressed_count:
-        lines.append("")
-        lines.append(f"*{suppressed_count} previously-suppressed finding(s) from earlier scans are not "
-                      f"shown below.* Suppression means an analyst already reviewed and dismissed these "
-                      f"(typically as false positives) -- not that they were re-checked and cleared this "
-                      f"run. Declared here so the count is never silently missing from the total.")
-    lines.append("")
-    lines.append("> Unconfirmed findings are hypotheses from an LLM agent's analysis of captured "
-                 "traffic, not verified vulnerabilities. Each is labeled with its `basis` -- treat "
-                 "`assumed` and `recalled` findings with extra scrutiny before acting on them. "
-                 "Confirmed findings were independently checked by a validator (an active probe, "
-                 "a byte-level format check, or equivalent) and carry stronger evidence.")
-    lines.append("")
-
-    if confirmed:
-        # Step 4 (2026-09-17 coverage-recovery plan): an exploit a deterministic
-        # leg actually confirmed (SQLi, IDOR, RCE, ...) is a different kind of
-        # claim than a passive header/content OBSERVATION (CORS, CSP,
-        # verbose-error, ...) that happens to also set confirmed=True -- split
-        # them so the reader (and anyone counting "N confirmed") can tell which
-        # is which, without changing the overall confirmed count or heading any
-        # existing caller already relies on.
-        confirmed_exploits = [f for f in confirmed if not f.is_observation]
-        confirmed_observations = [f for f in confirmed if f.is_observation]
-        lines.append("## Confirmed Findings")
-        lines.append("")
-        if confirmed_observations:
-            lines.append(f"Of these, **{len(confirmed_exploits)}** are confirmed EXPLOITS "
-                        f"(a deterministic leg actively proved the vulnerability) and "
-                        f"**{len(confirmed_observations)}** are confirmed OBSERVATIONS "
-                        f"(a passive header/content check, not a live exploit).")
-            lines.append("")
-        if confirmed_exploits:
-            if confirmed_observations:
-                lines.append("### Confirmed Exploits")
-                lines.append("")
-            for f in confirmed_exploits:
-                lines.extend(_render_finding(f, recon_map))
-        if confirmed_observations:
-            lines.append("### Confirmed Observations")
-            lines.append("")
-            lines.append("_Passive header/content checks (CORS, CSP, verbose errors, ...) -- real "
-                        "findings, but not live-exploited the way the findings above were._")
-            lines.append("")
-            for f in confirmed_observations:
-                lines.extend(_render_finding(f, recon_map))
-
-    if tool_reported:
-        lines.append("## Tool-Reported Findings (not reproduced)")
-        lines.append("")
-        lines.append("_An external tool (e.g. sqlmap) reported these, but the harness did not reproduce "
-                     "them with its own exchanges. They are not confirmed findings; reproduce one "
-                     "before reporting it._")
-        lines.append("")
-        for f in tool_reported:
-            lines.extend(_render_finding(f, recon_map))
-
-    if unconfirmed:
-        lines.append("## Unconfirmed Findings")
-        lines.append("")
-        lines.append("_These have not been independently validated. Verify manually before including "
-                     "them in a submission._")
-        lines.append("")
-        for f in unconfirmed:
-            lines.extend(_render_finding(f, recon_map))
-
-    if chains:
-        lines.append("## Potential Attack Chains")
-        lines.append("")
-        lines.append("_Rule-based hypotheses from combining two independently-flagged findings on the "
-                     "same host. These are NOT confirmed exploit paths -- individually-valid findings "
-                     "don't automatically compose. Each requires an explicit, deliberate test to confirm "
-                     "the chain actually works before it's submitted as one finding rather than two._")
-        lines.append("")
-        from harness import issues
-        for f in chains:
-            lines.append(f"### {f.vulnerability_class.replace('potential-attack-chain:', '').replace('+', ' → ')}")
-            lines.append("")
-            lines.append(f"**Severity if confirmed:** {_SEVERITY_BADGE.get(f.severity, f.severity)}")
-            lines.append("")
-            # A chain's evidence/suggested_test can quote a captured
-            # ?token=/Authorization-shaped value; redact it at this boundary with
-            # the same issues.redact _render_finding uses, so export parity holds.
-            lines.append(issues.redact(f.evidence))
-            lines.append("")
-            lines.append(f"**Suggested verification:** {issues.redact(f.suggested_test)}")
-            lines.append("")
-
-    if leads_bucket:
-        lines.append("## Test Suggestions (unverified leads)")
-        lines.append("")
-        lines.append("_These assumed/recalled-basis findings were quarantined from the main list because "
-                     "the class has a live-verified oracle leg that did not run on this exchange, and no "
-                     "leg independently confirmed or refuted them. They are test suggestions, not reported "
-                     "vulnerabilities -- manually trigger the appropriate validator before treating these "
-                     "as real findings._")
-        lines.append("")
-        for f in leads_bucket:
-            lines.extend(_render_finding(f, recon_map))
-
-    if not individual and not chains and not leads_bucket and not appendix:
-        lines.append("_No findings recorded for this host._")
-        lines.append("")
-    if tested_clean is not None:
-        from harness.report_negatives import render_tested_clean
-        lines.extend(render_tested_clean(tested_clean, findings_count=len(individual) + len(chains)
-                                         + len(leads_bucket) + len(appendix)))
-
-    if appendix:
-        lines.extend(_render_scanner_appendix(appendix))
+    opts = rs.ReportOptions(effort_ledger, quarantine_leads, gate_low_confidence_generic,
+                            generic_confidence_floor, gate_uncorroborated_catchall,
+                            scanner_overlap_appendix)
+    routed = rs.route_findings(findings, opts)
+    recon_map = rs.reconstruct_evidence(routed, engagement_id, captured_principal)
+    lines = rs.headline_lines(host, generated_at, routed, suppressed_count)
+    lines.extend(rs.confirmed_lines(routed.confirmed, recon_map))
+    lines.extend(rs.tool_reported_lines(routed.tool_reported, recon_map))
+    lines.extend(rs.unconfirmed_lines(routed.unconfirmed, recon_map))
+    lines.extend(rs.chain_lines(routed.chains))
+    lines.extend(rs.leads_lines(routed.leads_bucket, recon_map))
+    lines.extend(rs.closing_lines(routed, tested_clean))
 
     # Include metadata/headlines and chain sections in the shared export policy.
     return security.sanitize_text("\n".join(lines))
@@ -777,7 +572,7 @@ _LEAD_REASON_WORDS = (("refuted", "refuted by a held negative control"),
 
 def _lifecycle_line(findings: "list[ReportFinding]") -> str:
     """The headline's lifecycle totals, LEAD split by reason."""
-    from harness.confirmation_gate import lifecycle_counts
+    from harness.finding_lifecycle import lifecycle_counts
     counts = lifecycle_counts([{"lifecycle_state": f.lifecycle_state, "lead_reason": f.lead_reason,
                                 "confirmed": f.confirmed} for f in findings])
     by_reason = counts["lead_by_reason"]
@@ -821,7 +616,20 @@ def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None
     evidence = issues.redact(f.evidence)
     suggested_test = issues.redact(f.suggested_test)
 
-    lines = []
+    lines = _finding_status_lines(f, url)
+    lines.extend(_finding_duplicate_lines(f))
+    lines.extend(_finding_context_lines(f))
+    lines.extend(_finding_body_lines(f, summary, evidence, suggested_test))
+    lines.extend(_finding_evidence_chain_lines(f, recon_map))
+    lines.append("")
+    lines.append("---")
+    lines.append("")
+    return lines
+
+
+def _finding_status_lines(f: ReportFinding, url: str) -> list[str]:
+    """The heading and the status, evidence and score badges."""
+    lines: list[str] = []
     status = ("🧰 TOOL-REPORTED (not reproduced by the harness)" if f.tool_reported
               else _LEAD_BADGE.get(f.lead_reason) if f.lifecycle_state == "LEAD" and f.lead_reason
               else _STATE_BADGE.get(f.lifecycle_state, "❓ SUSPECTED (unconfirmed)"))
@@ -838,6 +646,13 @@ def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None
     if f.evidence_maturity == "unverified_no_leg":
         lines.append("_Unverified: no deterministic confirmation leg exists for this class. "
                      "Preserve the captured observation and verify manually; impact and model confidence do not prove it._")
+    return lines
+
+
+def _finding_duplicate_lines(f: ReportFinding) -> list[str]:
+    """The collapsed-duplicates line, by how the group was keyed."""
+    from harness import issues
+    lines: list[str] = []
     if f.duplicate_count > 1 and issues._route_independent_identity(
             {"validator": f.validator, "policy_fingerprint": f.policy_fingerprint}):
         # One host trust policy proven on several routes.
@@ -865,6 +680,12 @@ def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None
     elif f.duplicate_count > 1:
         lines.append(f"**Also observed on {f.duplicate_count - 1} other instance(s)** of this endpoint "
                      f"family (same class, different object id) -- collapsed into this one finding.")
+    return lines
+
+
+def _finding_context_lines(f: ReportFinding) -> list[str]:
+    """OWASP category, captured auth contexts, member ids and the basis note."""
+    lines: list[str] = []
     if f.owasp_category:
         lines.append(f"**OWASP category:** {f.owasp_category}")
     if len(f.principals) > 1:
@@ -878,6 +699,12 @@ def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None
     basis_note = _basis_note(f.basis)
     if basis_note and f.basis != "derived":
         lines.append(f"> ⚠️ {basis_note}")
+    return lines
+
+
+def _finding_body_lines(f: ReportFinding, summary: str, evidence: str, suggested_test: str) -> list[str]:
+    """Description, evidence, reproduction, remediation and the reporter/issue/fingerprint lines."""
+    lines: list[str] = []
     lines.append("")
     lines.append(f"**Description:** {summary}")
     lines.append("")
@@ -911,6 +738,12 @@ def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None
     if f.fingerprint:
         lines.append(f"_Fingerprint: `{f.fingerprint[:16]}` -- use this to suppress if this is a "
                       f"false positive, so it doesn't resurface on a future scan of this host._")
+    return lines
+
+
+def _finding_evidence_chain_lines(f: ReportFinding, recon_map: "dict[str, dict] | None") -> list[str]:
+    """The evidence-chain line, when the ledger has a chain for this finding."""
+    lines: list[str] = []
     # The evidence ledger's audit-grade reconstruction of this exact
     # finding (what was sent, what came back, why it was concluded), when the
     # ledger actually has a chain for it. Best-effort/read-only -- a ledger
@@ -944,9 +777,6 @@ def _render_finding(f: ReportFinding, recon_map: "dict[str, dict] | None" = None
                               f"the findings API without re-reading server logs._")
         except Exception:  # boundary: report enrichment; no recon block
             pass
-    lines.append("")
-    lines.append("---")
-    lines.append("")
     return lines
 
 

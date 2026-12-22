@@ -22,7 +22,15 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
     """The reports routes, bound to the HarnessServer `srv`, added to `router`
     (a new APIRouter when none is given)."""
     router = APIRouter() if router is None else router
+    _add_report_export_routes(srv, router)
+    _add_leads_routes(srv, router)
+    _add_engagement_view_routes(srv, router)
+    _add_evidence_routes(srv, router)
+    return router
 
+
+def _add_report_export_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """The report and its SARIF export."""
     @router.get("/report")
     async def report(url: str, authorization: str | None = Header(default=None),
                      engagement_id: str = Query(default="", max_length=128),
@@ -99,6 +107,9 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
         doc["runs"][0]["properties"]["state_partition"] = "explicit-engagement" if engagement_id else "shared-site-history"
         return JSONResponse(doc)
 
+
+def _add_leads_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """An engagement's leads."""
     def _leads_investigation(host: str, job_id: str) -> tuple[dict, dict]:
         """(result, meta) of the named or newest finished investigation for `host`
         whose durable result is readable; ({}, meta) when there is none."""
@@ -139,6 +150,9 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
         return {"schema_version": leads.SCHEMA_VERSION, "host": host, "engagement_id": engagement_id,
                 "sends_traffic": False, "investigation": meta, "lead_count": len(items), "leads": items}
 
+
+def _add_engagement_view_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """An engagement's handoff, app map and write-ups."""
     @router.get("/engagement/{host}/handoff")
     async def engagement_handoff_view(host: str, authorization: str | None = Header(default=None)):
         """The newest run's handoff for this host (what was not tested) and the
@@ -179,6 +193,9 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
         return {"host": host, "engagement_id": engagement_id, "enabled": enabled, "sends_traffic": False,
                 "writeup_count": len(items), "writeups": items}
 
+
+def _add_evidence_routes(srv: HarnessServer, router: APIRouter) -> None:
+    """A finding's evidence reconstruction."""
     @router.get("/findings/{finding_ref}/evidence")
     async def finding_evidence(finding_ref: str, authorization: str | None = Header(default=None),
                               engagement_id: str = Query(default="", max_length=128),
@@ -201,5 +218,3 @@ def build_router(srv: HarnessServer, router: APIRouter | None = None) -> APIRout
         if not reconstruction.get("event_count"):
             raise HTTPException(status_code=404, detail="no evidence-ledger events for this finding_ref")
         return {"reconstruction": reconstruction, "reproduction_recipe": recipe}
-
-    return router

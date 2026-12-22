@@ -10,7 +10,7 @@ import re
 from dataclasses import dataclass, field as dc_field
 from urllib.parse import quote, urlsplit, urlunsplit
 
-from .cross_identity_validator import _principal_for
+from .cross_identity_fields import _principal_for
 from harness.read_bodies import _unwrap_envelope
 from harness import naming
 from harness.models import Finding, HttpExchange
@@ -173,6 +173,17 @@ def route_set(routes) -> set[tuple[str, str]]:
     return known
 
 
+def foreign_ref(case: "_Case", plan: "_Plan") -> str:
+    """The other principal's object a cross_identity_write plan references (the
+    finding's foreign-object cap counts it): the swapped container path, else the
+    forged body reference."""
+    from harness.run_changes import foreign_object_id
+    attack_url = plan.attacks[0].url if plan.attacks else case.exchange.url
+    if attack_url != case.exchange.url:
+        return foreign_object_id(attack_url)
+    return f"{plan.field}={plan.forged}"
+
+
 def _item_url(collection_url: str, oid: str) -> str:
     parts = urlsplit(collection_url)
     return urlunsplit((parts.scheme, parts.netloc,
@@ -294,29 +305,6 @@ _LOGIN_PATH = re.compile(r"(?:^|/)(?:log[-_]?in|sign[-_]?in|log[-_]?on|authentic
                          re.I)
 _NOT_LOGIN_PATH = re.compile(r"regist|sign[-_]?up|log[-_]?out|sign[-_]?out|reset|forgot|change", re.I)
 _LOGIN_SENDS = 3   # before the create, after it, and the wrong-password control
-
-
-def _login_session(outcome) -> str:
-    """What a 2xx login issued -- "a token in the JSON field 'token'", "a session
-    cookie (sid)" -- or "" when it issued neither. Never the value."""
-    if not _ok2xx(outcome):
-        return ""
-    from types import SimpleNamespace
-    from .auth_sequence_validator import _SESSION_COOKIE_RE, _login_token
-    headers = {str(k).lower(): v for k, v in (getattr(outcome, "headers", None) or {}).items()}
-    minted = _login_token(SimpleNamespace(text=outcome.body or "", headers=headers))
-    if minted is not None:
-        return "a token in " + minted[0].removeprefix("the ")
-    names = re.findall(r"(?:^|,\s*|\n)([^=;,\s]+)=", str(headers.get("set-cookie") or ""))
-    session = [n for n in names if _SESSION_COOKIE_RE.search(n)]
-    return f"a session cookie ({', '.join(session)})" if session else ""
-
-
-def _login_refused(outcome) -> bool:
-    """An answered login that issued no session or token (a 5xx or no answer is
-    not a refusal: it says nothing about the credentials)."""
-    return (outcome is not None and outcome.ok and outcome.status is not None
-            and outcome.status < 500 and not _login_session(outcome))
 
 
 _VARIANT_WORDS = {

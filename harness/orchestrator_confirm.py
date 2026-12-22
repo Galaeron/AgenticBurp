@@ -1027,6 +1027,12 @@ class ConfirmMixin:
             control_outcome=getattr(result, "control_outcome", "") or "",
             manual_verification=getattr(result, "manual_verification", "") or "",
         ))
+        # The host's negative memory: a controlled negative is remembered for later
+        # runs, a confirmation clears it (pattern_memory.enabled; default off).
+        from harness import pattern_memory
+        pattern_memory.remember_validation(
+            getattr(getattr(self, "settings", None), "pattern_memory", None),
+            getattr(self, "config", {}) or {}, exchange, finding, result, validator)
         # A check that cannot confirm automatically but leaves a
         # human-verifiable candidate surfaces its steps as the finding's next
         # step (Burp details pane, reports, API). Guidance, never authority.

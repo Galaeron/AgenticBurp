@@ -314,7 +314,7 @@ CREATE INDEX IF NOT EXISTS idx_ledger_finding_ref ON ledger_events(finding_ref);
 # chained event (keyed on ledger_events.event_id) holds `seq` (a store-wide,
 # increasing append number), `prev_hash` (the `row_hash` of the previous chained
 # event of the SAME finding_ref; '' for the first) and `row_hash` (sha256 over the
-# event's canonical content and prev_hash -- see evidence_ledger.ledger_row_hash).
+# event's canonical content and prev_hash -- see store_ledger.ledger_row_hash).
 # The chain is per finding_ref, not store-wide, because the wipe paths delete a
 # finding_ref's events as a whole: a store-wide chain would break at every
 # legitimate wipe. Events written before this change have no ledger_chain row and

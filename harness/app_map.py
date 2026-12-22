@@ -279,65 +279,48 @@ def _outcome_summary(statuses: list) -> str:
     return "allowed" if "allowed" in outcomes else ("denied" if "denied" in outcomes else "unknown")
 
 
-def build_map(host: str, *, engagement_id: str = "", asm=None, use_stored_asm: bool = True,
-              state=None) -> dict:
-    """The application map for one host. Deterministic for the same store
-    contents; makes no model call and sends no traffic. `asm` (an
-    ApplicationSemanticModel or its dict) overrides the stored one; with
-    `use_stored_asm=False` and no `asm`, nothing is proposed."""
-    from harness.engagement import normalize_path, path_id_values
-    host = (host or "").strip().lower()
-    draft = access_matrix.build_draft(host, engagement_id=engagement_id, state=state)
-    state = state if state is not None else access_matrix._load_state(host, engagement_id)
-    observations = _observations(host, engagement_id)
-    owned = _ownership(host)
+class _MapParts:
+    """The observed roles, objects, endpoints, value fields and capture sequences
+    build_map gathers before it assembles them; one per build_map call."""
 
-    roles: dict = {}
+    def __init__(self) -> None:
+        self.roles: dict = {}
+        self.objects: dict = {}
+        self.endpoints: dict = {}
+        self.value_fields: dict = {}
+        self.sequences: dict = {}
 
-    def role_seen(name, source, principal=""):
+    def role_seen(self, name, source, principal=""):
         if not name:
             return
-        entry = roles.setdefault(name, {"name": name, "basis": OBSERVED, "sources": set(),
-                                        "principals": set()})
+        entry = self.roles.setdefault(name, {"name": name, "basis": OBSERVED, "sources": set(),
+                                             "principals": set()})
         entry["sources"].add(source)
         if principal:
             entry["principals"].add(_principal_label(principal))
 
-    for name in draft["roles"]:
-        role_seen(name, "engagement")
-    for ident in (getattr(state, "identities", None) or []):
-        role_seen(str(ident.get("role") or ""), "identity", str(ident.get("name") or ""))
-
-    objects: dict = {}
-
-    def obj_for(name):
+    def obj_for(self, name):
         key = access_matrix.object_key(name)
-        return objects.setdefault(key, {"object_type": name, "key": key, "basis": OBSERVED,
-                                        "actions": set(), "endpoints": set(), "owners": {},
-                                        "id_patterns": {}, "sensitive_fields": set()})
+        return self.objects.setdefault(key, {"object_type": name, "key": key, "basis": OBSERVED,
+                                             "actions": set(), "endpoints": set(), "owners": {},
+                                             "id_patterns": {}, "sensitive_fields": set()})
 
-    for o in draft["objects"]:
-        obj = obj_for(o["object_type"])
-        obj["actions"] |= set(o["actions"])
-        obj["sensitive_fields"] |= set(o["sensitive_fields"])
-
-    endpoints: dict = {}
-
-    def endpoint(method, path):
+    def endpoint(self, method, path):
         method = (method or "").upper()
         key = f"{method} {path}"
-        if key not in endpoints:
+        if key not in self.endpoints:
             shape = access_matrix.object_and_action(method, path)
-            endpoints[key] = {"key": key, "method": method, "path": path, "basis": OBSERVED,
-                              "object_type": shape[0] if shape else None,
-                              "action": shape[1] if shape else None, "sources": set(),
-                              "roles": {}}
+            self.endpoints[key] = {"key": key, "method": method, "path": path, "basis": OBSERVED,
+                                   "object_type": shape[0] if shape else None,
+                                   "action": shape[1] if shape else None, "sources": set(),
+                                   "roles": {}}
             if shape:
-                obj = obj_for(shape[0])
+                obj = self.obj_for(shape[0])
                 obj["actions"].add(shape[1])
                 obj["endpoints"].add(key)
-        return endpoints[key]
+        return self.endpoints[key]
 
+    @staticmethod
     def role_outcome(ep, role, principal, status, source):
         cell = ep["roles"].setdefault(role, {"statuses": [], "principals": set()})
         cell["statuses"].append(status)
@@ -345,14 +328,15 @@ def build_map(host: str, *, engagement_id: str = "", asm=None, use_stored_asm: b
             cell["principals"].add(_principal_label(principal))
         ep["sources"].add(source)
 
-    def id_pattern(concrete_path, template, source):
+    def id_pattern(self, concrete_path, template, source):
+        from harness.engagement import path_id_values
         values = path_id_values(concrete_path)
         if not values:
             return
         shape = access_matrix.object_and_action("GET", template)
         if not shape:
             return
-        obj = obj_for(shape[0])
+        obj = self.obj_for(shape[0])
         kind = _id_pattern(values[-1])
         slot = obj["id_patterns"].setdefault((template, kind), {"route": template,
                                                                 "pattern": kind, "count": 0,
@@ -360,51 +344,102 @@ def build_map(host: str, *, engagement_id: str = "", asm=None, use_stored_asm: b
         slot["count"] += 1
         slot["sources"].add(source)
 
-    value_fields: dict = {}
-
-    def value_field(name, value, location, ep_key, source):
+    def value_field(self, name, value, location, ep_key, source):
         if not _FIELD_NAME.fullmatch(str(name)):
             return
         kind = value_kind(name, value)
         if not kind:
             return
-        entry = value_fields.setdefault((name, location), {
+        entry = self.value_fields.setdefault((name, location), {
             "field": name, "kind": kind, "location": location, "basis": OBSERVED,
             "endpoints": set(), "sources": set()})
         entry["endpoints"].add(ep_key)
         entry["sources"].add(source)
 
-    # 1. The persisted engagement snapshot: per-principal cells and templates.
+
+def build_map(host: str, *, engagement_id: str = "", asm=None, use_stored_asm: bool = True,
+              state=None) -> dict:
+    """The application map for one host. Deterministic for the same store
+    contents; makes no model call and sends no traffic. `asm` (an
+    ApplicationSemanticModel or its dict) overrides the stored one; with
+    `use_stored_asm=False` and no `asm`, nothing is proposed."""
+    host = (host or "").strip().lower()
+    draft = access_matrix.build_draft(host, engagement_id=engagement_id, state=state)
+    state = state if state is not None else access_matrix._load_state(host, engagement_id)
+    observations = _observations(host, engagement_id)
+    owned = _ownership(host)
+
+    parts = _MapParts()
+    _map_step_draft(parts, draft, state)
+    _map_step_snapshot(parts, state)
+    _map_step_captures(parts, observations)
+    _map_step_ownership(parts, owned)
+    lists = _map_step_assemble(parts)
+    asm_doc, asm_source = _map_step_semantic_model(host, asm, use_stored_asm)
+    hypotheses = _map_step_overlay(lists, parts, asm_doc) if asm_doc else []
+
+    from harness import security
+    return security.sanitize_data({
+        "schema_version": SCHEMA_VERSION, "host": host, "engagement_id": engagement_id,
+        "sends_traffic": False, "model_calls": 0,
+        "sources": {"engagement_snapshot": state is not None,
+                    "observations": len(observations), "ownership_facts": len(owned),
+                    "semantic_model": asm_source if asm_doc else None,
+                    "semantic_model_note": "" if asm_doc else asm_source},
+        "roles": lists["roles"], "objects": lists["objects"], "endpoints": lists["endpoints"],
+        "value_fields": lists["value_fields"], "workflows": lists["workflows"],
+        "hypotheses": hypotheses,
+        "note": "observed items are in the store; proposed items are model hypotheses, "
+                "never facts, and nothing here confirms a finding"})
+
+
+def _map_step_draft(parts: _MapParts, draft: dict, state) -> None:
+    """The access-matrix draft's roles and objects, and the snapshot's identities."""
+    for name in draft["roles"]:
+        parts.role_seen(name, "engagement")
+    for ident in (getattr(state, "identities", None) or []):
+        parts.role_seen(str(ident.get("role") or ""), "identity", str(ident.get("name") or ""))
+    for o in draft["objects"]:
+        obj = parts.obj_for(o["object_type"])
+        obj["actions"] |= set(o["actions"])
+        obj["sensitive_fields"] |= set(o["sensitive_fields"])
+
+
+def _map_step_snapshot(parts: _MapParts, state) -> None:
+    """1. The persisted engagement snapshot: per-principal cells and templates."""
     for ep in sorted((getattr(state, "endpoints", None) or {}).values(), key=lambda e: e.key):
-        entry = endpoint(ep.method, ep.path)
+        entry = parts.endpoint(ep.method, ep.path)
         entry["sources"].add("engagement")
         for pid, cell in sorted((ep.access_by_principal or {}).items()):
             role = str(cell.get("role") or pid)
-            role_seen(role, "access_cell", pid)
+            parts.role_seen(role, "access_cell", pid)
             for status in access_matrix._statuses(cell.get("status")):
-                role_outcome(entry, role, pid, status, "access_cell")
+                parts.role_outcome(entry, role, pid, status, "access_cell")
         body = (ep.template or {}).get("body")
         for name, value in _request_fields(body):
-            value_field(name, value, "body", entry["key"], "template")
+            parts.value_field(name, value, "body", entry["key"], "template")
 
-    # 2. Retained captures, in capture order.
-    sequences: dict = {}
+
+def _map_step_captures(parts: _MapParts, observations: list) -> None:
+    """2. Retained captures, in capture order."""
+    from harness.engagement import normalize_path
     for obs in observations:
         path = normalize_path(obs["url"])
-        entry = endpoint(obs["method"], path)
+        entry = parts.endpoint(obs["method"], path)
         attribution = obs["attribution"]
         principal = attribution.get("principal_ref") or obs["principal"]
         role = attribution.get("role") or ("anonymous" if obs["principal"] == "anonymous"
                                            else "unattributed")
-        role_seen(role, "capture", principal)
-        role_outcome(entry, role, principal, obs["facts"].get("status"), "capture")
-        id_pattern(urlsplit(obs["url"]).path if "://" in obs["url"] else obs["url"], path, "capture")
+        parts.role_seen(role, "capture", principal)
+        parts.role_outcome(entry, role, principal, obs["facts"].get("status"), "capture")
+        parts.id_pattern(urlsplit(obs["url"]).path if "://" in obs["url"] else obs["url"], path,
+                         "capture")
         for name, value in _request_fields(obs["request_body"]):
-            value_field(name, value, "body", entry["key"], "capture")
+            parts.value_field(name, value, "body", entry["key"], "capture")
         query = urlsplit(obs["url"]).query if "://" in obs["url"] else ""
         for name, value in parse_qsl(query, keep_blank_values=True):
-            value_field(name, value, "query", entry["key"], "capture")
-        seq = sequences.setdefault(_principal_label(principal), {
+            parts.value_field(name, value, "query", entry["key"], "capture")
+        seq = parts.sequences.setdefault(_principal_label(principal), {
             "principal": _principal_label(principal), "roles": set(), "steps": [],
             "order_bases": set()})
         seq["roles"].add(role)
@@ -414,16 +449,21 @@ def build_map(host: str, *, engagement_id: str = "", asm=None, use_stored_asm: b
                                  "action": entry["action"],
                                  "status": obs["facts"].get("status")})
 
-    # 3. Ownership facts: owners and the concrete id shapes of owned objects.
-    for key, name, owner, concrete in owned:
-        obj = obj_for(name)
-        obj["owners"][owner] = obj["owners"].get(owner, 0) + 1
-        id_pattern(concrete, normalize_path(concrete), "ownership_fact")
 
-    # --- assemble (sorted, sets to lists) ---
+def _map_step_ownership(parts: _MapParts, owned: list) -> None:
+    """3. Ownership facts: owners and the concrete id shapes of owned objects."""
+    from harness.engagement import normalize_path
+    for key, name, owner, concrete in owned:
+        obj = parts.obj_for(name)
+        obj["owners"][owner] = obj["owners"].get(owner, 0) + 1
+        parts.id_pattern(concrete, normalize_path(concrete), "ownership_fact")
+
+
+def _map_step_assemble(parts: _MapParts) -> dict:
+    """The observed parts as sorted lists (sets to lists), keyed by map section."""
     endpoint_list = []
-    for key in sorted(endpoints):
-        ep = endpoints[key]
+    for key in sorted(parts.endpoints):
+        ep = parts.endpoints[key]
         endpoint_list.append({
             "key": key, "method": ep["method"], "path": ep["path"],
             "object_type": ep["object_type"], "action": ep["action"], "basis": OBSERVED,
@@ -433,8 +473,8 @@ def build_map(host: str, *, engagement_id: str = "", asm=None, use_stored_asm: b
                                "principals": sorted(cell["principals"]), "basis": OBSERVED}
                               for role, cell in sorted(ep["roles"].items())]})
     object_list = []
-    for key in sorted(objects):
-        obj = objects[key]
+    for key in sorted(parts.objects):
+        obj = parts.objects[key]
         object_list.append({
             "object_type": obj["object_type"], "key": key, "basis": OBSERVED,
             "actions": sorted(obj["actions"], key=lambda a: access_matrix.ACTIONS.index(a)
@@ -446,11 +486,11 @@ def build_map(host: str, *, engagement_id: str = "", asm=None, use_stored_asm: b
                             for _, v in sorted(obj["id_patterns"].items())],
             "sensitive_fields": sorted(obj["sensitive_fields"])})
     role_list = [{"name": r["name"], "basis": OBSERVED, "sources": sorted(r["sources"]),
-                  "principals": sorted(r["principals"])} for _, r in sorted(roles.items())]
+                  "principals": sorted(r["principals"])} for _, r in sorted(parts.roles.items())]
     value_list = [dict(v, endpoints=sorted(v["endpoints"]), sources=sorted(v["sources"]))
-                  for _, v in sorted(value_fields.items())]
+                  for _, v in sorted(parts.value_fields.items())]
     workflow_list = []
-    for label, seq in sorted(sequences.items()):
+    for label, seq in sorted(parts.sequences.items()):
         if len(seq["steps"]) < 2:
             continue
         bases = seq["order_bases"]
@@ -459,70 +499,69 @@ def build_map(host: str, *, engagement_id: str = "", asm=None, use_stored_asm: b
             "principal": label, "roles": sorted(seq["roles"]),
             "order_basis": next(iter(bases)) if len(bases) == 1 else "mixed",
             "steps": [dict(step, order=i) for i, step in enumerate(seq["steps"], start=1)]})
+    return {"roles": role_list, "objects": object_list, "endpoints": endpoint_list,
+            "value_fields": value_list, "workflows": workflow_list}
 
-    # --- overlay: the model's hypotheses, always `proposed` ---
+
+def _map_step_semantic_model(host: str, asm, use_stored_asm: bool) -> tuple[dict | None, str]:
+    """The semantic model to overlay (passed in, else the stored one) and its source."""
     asm_source = "passed in" if asm is not None else ""
     asm_doc = _asm_dict(asm)
     if asm_doc is None and use_stored_asm:
         asm_doc, asm_source = stored_semantic_model(host)
     elif asm_doc is None:
         asm_source = "not requested"
-    hypotheses: list = []
-    if asm_doc:
-        observed_roles = {r["name"].lower() for r in role_list}
-        for r in asm_doc.get("roles") or []:
-            role_list.append({"name": str(r.get("name") or ""), "basis": PROPOSED,
-                              "privilege_rank": r.get("privilege_rank", 0),
-                              "also_observed": str(r.get("name") or "").lower() in observed_roles})
-        for o in asm_doc.get("business_objects") or []:
-            name = str(o.get("name") or "")
-            object_list.append({
-                "object_type": name, "key": access_matrix.object_key(name), "basis": PROPOSED,
-                "also_observed": access_matrix.object_key(name) in objects,
-                "id_params": list(o.get("id_params") or []),
-                "object_scoped": bool(o.get("object_scoped")),
-                "endpoints": sorted(set(o.get("read_endpoints") or [])
-                                    | set(o.get("write_endpoints") or []))})
-        for v in asm_doc.get("value_flows") or []:
-            value_list.append({"field": str(v.get("param") or ""), "kind": v.get("kind") or "",
-                               "location": "", "basis": PROPOSED,
-                               "endpoints": sorted(v.get("endpoints") or []),
-                               "note": v.get("note") or "",
-                               "also_observed": any(f["field"] == v.get("param")
-                                                    for f in value_list if f["basis"] == OBSERVED)})
-        for w in asm_doc.get("workflows") or []:
-            steps = list(w.get("steps") or [])
-            stages = list(w.get("stages") or [])
-            workflow_list.append({
-                "name": str(w.get("name") or ""), "basis": PROPOSED,
-                "category": w.get("category") or "",
-                "steps": [{"order": i, "endpoint": s,
-                           "stage": stages[i - 1] if i - 1 < len(stages) else ""}
-                          for i, s in enumerate(steps, start=1)]})
-        for s in asm_doc.get("sensitive_sinks") or []:
-            hypotheses.append({"kind": "sensitive_sink", "basis": PROPOSED,
-                               "name": s.get("name") or "", "category": s.get("category") or "",
-                               "endpoints": sorted(s.get("endpoints") or [])})
-        for h in asm_doc.get("chaining_hypotheses") or []:
-            hypotheses.append({"kind": "chaining_hypothesis", "basis": PROPOSED,
-                               "id": h.get("id") or "", "source": h.get("source") or "",
-                               "target": h.get("target") or "",
-                               "rationale": h.get("rationale") or "",
-                               "rank": h.get("rank", 0.0), "classes": list(h.get("classes") or []),
-                               "endpoints": sorted(h.get("endpoints") or [])})
+    return asm_doc, asm_source
 
-    from harness import security
-    return security.sanitize_data({
-        "schema_version": SCHEMA_VERSION, "host": host, "engagement_id": engagement_id,
-        "sends_traffic": False, "model_calls": 0,
-        "sources": {"engagement_snapshot": state is not None,
-                    "observations": len(observations), "ownership_facts": len(owned),
-                    "semantic_model": asm_source if asm_doc else None,
-                    "semantic_model_note": "" if asm_doc else asm_source},
-        "roles": role_list, "objects": object_list, "endpoints": endpoint_list,
-        "value_fields": value_list, "workflows": workflow_list, "hypotheses": hypotheses,
-        "note": "observed items are in the store; proposed items are model hypotheses, "
-                "never facts, and nothing here confirms a finding"})
+
+def _map_step_overlay(lists: dict, parts: _MapParts, asm_doc: dict) -> list:
+    """The model's hypotheses, always `proposed`: appended to the lists; returns the
+    sink and chaining hypotheses."""
+    role_list, object_list = lists["roles"], lists["objects"]
+    value_list, workflow_list = lists["value_fields"], lists["workflows"]
+    hypotheses: list = []
+    observed_roles = {r["name"].lower() for r in role_list}
+    for r in asm_doc.get("roles") or []:
+        role_list.append({"name": str(r.get("name") or ""), "basis": PROPOSED,
+                          "privilege_rank": r.get("privilege_rank", 0),
+                          "also_observed": str(r.get("name") or "").lower() in observed_roles})
+    for o in asm_doc.get("business_objects") or []:
+        name = str(o.get("name") or "")
+        object_list.append({
+            "object_type": name, "key": access_matrix.object_key(name), "basis": PROPOSED,
+            "also_observed": access_matrix.object_key(name) in parts.objects,
+            "id_params": list(o.get("id_params") or []),
+            "object_scoped": bool(o.get("object_scoped")),
+            "endpoints": sorted(set(o.get("read_endpoints") or [])
+                                | set(o.get("write_endpoints") or []))})
+    for v in asm_doc.get("value_flows") or []:
+        value_list.append({"field": str(v.get("param") or ""), "kind": v.get("kind") or "",
+                           "location": "", "basis": PROPOSED,
+                           "endpoints": sorted(v.get("endpoints") or []),
+                           "note": v.get("note") or "",
+                           "also_observed": any(f["field"] == v.get("param")
+                                                for f in value_list if f["basis"] == OBSERVED)})
+    for w in asm_doc.get("workflows") or []:
+        steps = list(w.get("steps") or [])
+        stages = list(w.get("stages") or [])
+        workflow_list.append({
+            "name": str(w.get("name") or ""), "basis": PROPOSED,
+            "category": w.get("category") or "",
+            "steps": [{"order": i, "endpoint": s,
+                       "stage": stages[i - 1] if i - 1 < len(stages) else ""}
+                      for i, s in enumerate(steps, start=1)]})
+    for s in asm_doc.get("sensitive_sinks") or []:
+        hypotheses.append({"kind": "sensitive_sink", "basis": PROPOSED,
+                           "name": s.get("name") or "", "category": s.get("category") or "",
+                           "endpoints": sorted(s.get("endpoints") or [])})
+    for h in asm_doc.get("chaining_hypotheses") or []:
+        hypotheses.append({"kind": "chaining_hypothesis", "basis": PROPOSED,
+                           "id": h.get("id") or "", "source": h.get("source") or "",
+                           "target": h.get("target") or "",
+                           "rationale": h.get("rationale") or "",
+                           "rank": h.get("rank", 0.0), "classes": list(h.get("classes") or []),
+                           "endpoints": sorted(h.get("endpoints") or [])})
+    return hypotheses
 
 
 # --- report --------------------------------------------------------------------------

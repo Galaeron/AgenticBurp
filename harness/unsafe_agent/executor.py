@@ -3,6 +3,7 @@
 The single loop, every wave and every parallel agent call `Executor.execute`;
 none of them calls a tool directly. A step is checked, in order:
 
+  0. a paused run (an environment failure) refuses every step;
   1. the tool is known (else the three-state gate's DENY);
   2. in the wrap-up reserve only `propose_lead` and `finish` run;
   3. after the no-progress limit a send waits for an accepted re-plan;
@@ -10,10 +11,15 @@ none of them calls a tool directly. A step is checked, in order:
      phase is fixed, so `advance_phase` is refused there; only the top
      agent may start a wave (`run_wave`), so waves never nest;
   5. the recon budget, for recon steps;
-  6. a dangerous tool needs the operator's confirmation (ToolGate);
+  6. a dangerous tool needs the operator's confirmation, and the operator's
+     approval rules may make any call need it or refuse it (ToolGate);
   7. a send is built on the pinned target and takes one send from the
      run's budget (500 by default) before it goes to the TargetTransport.
      Writes are serialized (one mutex group).
+
+Every step is recorded in the run's TraceBook (read by `search_traces`).
+Repeated transport errors (the target not answering) or a sandbox failure pause
+the run (operations.EnvironmentPause) instead of spending its budget.
 
 Leads come only from `propose_lead`, through `lead_proof.intake`, and change
 state only in `prove_all`, through `lead_proof.prove`. Model text that claims
@@ -29,12 +35,15 @@ from typing import Any
 from harness import lead_proof, leads
 from harness.unsafe_agent import http_send
 from harness.unsafe_agent.gates import ACTIVE, RECON, Budgets, PhaseGate, ToolGate
+from harness.unsafe_agent.operations import (SANDBOX_UNAVAILABLE, TARGET_FAILURES,
+                                             TARGET_UNREACHABLE, EnvironmentPause, SteerBox,
+                                             TraceBook, sandbox_unavailable)
 from harness.unsafe_agent.loop_control import (AxisLedger, Growth, Productivity, Progress,
                                                ReconBudget, axes_of, check_replan)
 from harness.unsafe_agent.precondition import PinnedTarget
 from harness.unsafe_agent.traffic import TrafficLog
 
-READ_TOOLS = frozenset({"search_traffic", "diff_traffic", "list_parameters"})
+READ_TOOLS = frozenset({"search_traffic", "diff_traffic", "list_parameters", "search_traces"})
 TOOLS = READ_TOOLS | frozenset({"http_send", "advance_phase", "replan", "propose_lead",
                                 "run_wave", "finish"})
 WRAP_UP_TOOLS = frozenset({"propose_lead", "finish"})
@@ -83,6 +92,10 @@ class Executor:
         self.notes: list[str] = []
         self.decisions: list[dict] = []
         self._write_lock = asyncio.Lock()
+        self.traces = TraceBook()
+        self.steer = SteerBox()
+        self.paused: EnvironmentPause | None = None
+        self._target_errors = 0
         # Set by the entry point in wave and parallel modes: hypotheses -> rows.
         self.wave_runner: Callable[[list[str]], Awaitable[dict]] | None = None
         for ref in traffic.refs():
@@ -100,11 +113,30 @@ class Executor:
             outcome = StepOutcome(tool, {"refused": refusal})
             self._account(outcome, None, ctx)
         else:
-            outcome = await self._run(tool, args, ctx)
+            try:
+                outcome = await self._run(tool, args, ctx)
+            except EnvironmentPause as e:
+                outcome = self._paused_by(tool, e)
+            except Exception as e:  # boundary: a sandbox failure pauses the run; others re-raise
+                if not sandbox_unavailable(e):
+                    raise
+                outcome = self._paused_by(tool, EnvironmentPause(SANDBOX_UNAVAILABLE, str(e)[:300]))
         self._decide(ctx, tool, str(outcome.result.get("refused") or ""))
+        self.traces.record(ctx.agent, tool, args, outcome.result)
         return outcome
 
+    def pause(self, cause: str, detail: str = "") -> None:
+        """Pause the run (the first cause stays): every later step is refused."""
+        if self.paused is None:
+            self.paused = EnvironmentPause(cause, detail)
+
+    def _paused_by(self, tool: str, e: EnvironmentPause) -> StepOutcome:
+        self.pause(e.cause, e.detail)
+        return StepOutcome(tool, {"refused": f"refused: the run is paused ({e.cause})"})
+
     async def _refusal(self, tool: str, args: dict, ctx: StepContext) -> str:
+        if self.paused is not None:
+            return f"refused: the run is paused ({self.paused.cause})"
         if tool not in TOOLS:
             return await self.tool_gate.decide(tool, args, agent=ctx.agent)
         if self.budgets.in_wrap_up and tool not in WRAP_UP_TOOLS:
@@ -132,7 +164,8 @@ class Executor:
         base = self.traffic.get(self.traffic.resolve(str(args.get("base_ref") or ""))) \
             if tool == "http_send" else None
         return await self.tool_gate.decide(tool, args, agent=ctx.agent,
-                                           base_method=str((base or {}).get("method") or ""))
+                                           base_method=str((base or {}).get("method") or ""),
+                                           base_url=str((base or {}).get("url") or ""))
 
     def _decide(self, ctx: StepContext, tool: str, refusal: str) -> None:
         self.decisions.append({"agent": ctx.agent, "tool": tool, "phase":
@@ -149,6 +182,10 @@ class Executor:
             return self._done(tool, self.traffic.search(str(args.get("pattern") or ""),
                                                         field_name=str(args.get("field") or "")),
                               ctx)
+        if tool == "search_traces":
+            return self._done(tool, self.traces.search(str(args.get("pattern") or ""),
+                                                       reader=ctx.agent,
+                                                       agent=str(args.get("agent") or "")), ctx)
         if tool == "list_parameters":
             return self._done(tool, {"parameters": self.traffic.parameters()}, ctx)
         if tool == "diff_traffic":
@@ -195,6 +232,7 @@ class Executor:
         else:
             result = await http_send.send(self.transport, self.traffic, request,
                                           session_ref=self.session_ref)
+        self._watch_target(result)
         outcome = StepOutcome("http_send", result)
         sent = [(request.method, request.url, result.get("status"),
                  (self.traffic.get(result["ref"]) or {}).get("response_body"))] \
@@ -206,6 +244,18 @@ class Executor:
         if advice:
             result["advice"] = advice
         return outcome
+
+    def _watch_target(self, result: dict) -> None:
+        """Count transport errors in a row (the target did not answer); at
+        TARGET_FAILURES the run pauses."""
+        if result.get("status") is not None:
+            self._target_errors = 0
+        elif result.get("refused") == "error":
+            self._target_errors += 1
+            if self._target_errors >= TARGET_FAILURES:
+                self.pause(TARGET_UNREACHABLE,
+                           f"{self._target_errors} sends in a row got no answer from "
+                           f"{self.target.origin}: {str(result.get('detail') or '')[:200]}")
 
     def _done(self, tool: str, result: dict, ctx: StepContext) -> StepOutcome:
         outcome = StepOutcome(tool, result)

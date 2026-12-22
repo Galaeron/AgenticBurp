@@ -272,12 +272,12 @@ class OverridePrecedenceTests(unittest.TestCase):
         config = _load_committed_config()
         policy = EngagementPolicy.from_config(config)
         self.assertFalse(policy.engagement_driver_execute)
-        # orchestrator.py assigns: self.engagement_driver_execute =
+        # Orchestrator._init_engagement_policy assigns: self.engagement_driver_execute =
         # self.engagement_policy.engagement_driver_execute -- verify that
         # wiring directly in source, without constructing a full
         # Orchestrator (which needs a live Ollama/store/config stack).
         import inspect
-        init_src = inspect.getsource(Orchestrator.__init__)
+        init_src = inspect.getsource(Orchestrator._init_engagement_policy)
         self.assertIn(
             "self.engagement_driver_execute = self.engagement_policy.engagement_driver_execute",
             init_src,

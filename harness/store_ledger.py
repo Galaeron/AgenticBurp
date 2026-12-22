@@ -9,6 +9,7 @@ call time (`store_ledger.<name>`), so a patch reaches them on the owner; the mut
 store_state.
 """
 from __future__ import annotations
+import hashlib
 import time
 import json
 from harness import store_layout
@@ -22,6 +23,29 @@ from harness import store_writer
 # perspective: nothing here is consulted by any verdict, severity, scope, or
 # gate decision -- it is purely a record of what already happened.
 # ---------------------------------------------------------------------------
+
+# Version tag hashed into every chained row (see ledger_row_hash).
+LEDGER_CHAIN_VERSION = "ledger-chain-v1"
+
+
+def ledger_row_hash(*, prev_hash: str, seq: int, event_id: str, event_type: str,
+                    finding_ref: str, case_ref: str, summary: str, data_json: str,
+                    provenance_json: str, engagement_id: str, captured_principal_id: str,
+                    created_at: float) -> str:
+    """sha256 over one ledger row's canonical content and its predecessor's hash.
+
+    The content is a JSON array of the stored column values, not a re-serialisation
+    of the event: the exact `data_json` / `provenance_json` text is hashed, so the
+    verifier needs no knowledge of how they were produced. A JSON array of strings
+    has no delimiter ambiguity. `created_at` is hashed as its float repr, which
+    SQLite's REAL round-trips exactly."""
+    payload = json.dumps(
+        [LEDGER_CHAIN_VERSION, prev_hash, int(seq), event_id, event_type, finding_ref, case_ref,
+         summary, data_json, provenance_json, engagement_id, captured_principal_id,
+         repr(float(created_at))],
+        ensure_ascii=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("ascii")).hexdigest()
+
 
 def persist_ledger_event(event: dict, *, engagement_id: str = "",
                          captured_principal_id: str = "") -> None:
@@ -42,7 +66,6 @@ def persist_ledger_event(event: dict, *, engagement_id: str = "",
     `engagement_id` and `captured_principal_id` attribute the row to the analysis
     that emitted it (evidence_ledger.LedgerAttribution, passed by the caller);
     "" outside an analysis."""
-    from harness.evidence_ledger import ledger_row_hash
     fields = {
         "event_id": event.get("event_id", ""), "event_type": event.get("event_type", ""),
         "finding_ref": event.get("finding_ref", ""), "case_ref": event.get("case_ref", ""),

@@ -29,7 +29,6 @@ MODULE_LINE_LIMIT = 1200
 # (test_coverage_split), the four validators (test_validator_split), run_context.py,
 # ollama_client.py, browser_driver.py (test_runtime_split_facade).
 OVERSIZED_CEILING = {
-    "experiment.py": 1721,
     "engagement.py": 1446,
     "validators/cross_identity_validator.py": 1381,
     "issues.py": 1226,

@@ -10,8 +10,8 @@
    outputs (orchestrator_detect_stages.py), and `_analyze_inner` wires them in order.
 4. _validate_findings steps (static, AST): `ConfirmMixin._validate_findings` is a driver
    that calls its `_confirm_step_*` steps in order.
-5. Function size (static, AST): no function in the engagement, analyze() and confirmation
-   modules is longer than MAX_LINES. RATCHET lists the ones not split yet, each with its current length: an
+5. Function size (static, AST): no function in the engagement, analyze(), confirmation, crawl,
+   app-map and report modules is longer than MAX_LINES. RATCHET lists the ones not split yet, each with its current length: an
    entry may only shrink or go, and a function on it may not grow.
 """
 from __future__ import annotations
@@ -73,7 +73,7 @@ CONFIRM_DRIVER_CALLS = (
     "_downgrade_cross_identity_rejects(results, dispatch.metas)",
 )
 
-# The engagement, analyze(), confirmation and server-router modules under the size limit.
+# The engagement, analyze(), confirmation, server-router, crawl, app-map and report modules under the size limit.
 SIZE_MODULES = sorted(
     [p.name for p in HARNESS.glob("orchestrator_chain*.py")]
     + [p.name for p in HARNESS.glob("orchestrator_detect*.py")]
@@ -81,12 +81,35 @@ SIZE_MODULES = sorted(
     + ["worklist_investigator.py", "engagement_builder.py", "run_queue.py"]
     # The server routers whose handlers are module-level steps or handler-class methods.
     + ["server_routes_investigate.py", "server_routes_ingest.py", "server_routes_admin.py",
-       "server_routes_active.py"])
+       "server_routes_active.py", "server_routes_unsafe_agent.py"]
+    # The crawl, app-map, report and orchestrator-constructor modules.
+    + ["orchestrator.py", "role_crawl.py", "crawler.py", "spa_navigation.py", "app_map.py",
+       "report_generator.py", "report_sections.py"]
+    # The agent loop, maintenance, data/report routers, experiment, health, wire and self-test modules.
+    + ["iterative_agent.py", "iterative_agent_request.py", "store_maintenance.py", "server_routes_data.py",
+       "experiment.py", "experiment_cross_account.py", "experiment_loop.py",
+       "experiment_browser.py", "assessment_health.py",
+       "server_routes_reports.py", "wire_raw.py", "leg_self_test.py"]
+    # The validators whose validate() / probes are drivers over named steps.
+    + [f"validators/{name}.py" for name in (
+        "sqlmap", "sqlmap_probes", "jwt_forge_validator", "ssti_validator", "verb_tamper_validator",
+        "race_condition_validator", "command_injection_validator", "nosql_validator",
+        "path_traversal_validator", "registry",
+        # The identity validators and the write-integrity update legs.
+        "cross_identity_validator", "cross_identity_fields", "idor_read_validator",
+        "write_integrity_validator", "write_integrity_updates")])
 # 80 lines: the 90th percentile of these modules' functions is under 40 and the median 13;
 # above 80 sat only the pre-split stage bodies and a few drivers.
 MAX_LINES = 80
 # "module.py:qualname" -> current length. May only shrink; delete an entry once it fits.
-RATCHET: dict[str, int] = {}
+RATCHET: dict[str, int] = {
+    # The leg roster is a data table: one LegCase row per fixture class (its builders are module-level).
+    "leg_self_test.py:_default_cases": 93,
+    # The read-back verdict of the race burst: not among the functions split so far.
+    "validators/race_condition_validator.py:RaceConditionValidator._readback_verdict": 105,
+    # The create engine of the write-integrity leg: not among the functions split so far.
+    "validators/write_integrity_validator.py:WriteIntegrityValidator._run_creates": 114,
+}
 
 
 def _functions(tree, prefix=""):

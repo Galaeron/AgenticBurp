@@ -35,6 +35,8 @@ import hmac
 import json
 import re
 import secrets
+from dataclasses import dataclass, field
+from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
@@ -301,6 +303,43 @@ def judge_forged_token(variant: str, original_status: int, original_body_length:
                                "path: worth a manual comparison rather than treating this as confirmed.")
 
 
+@dataclass
+class _JwtCase:
+    """One validation's captured token, decoded, and the answers the later steps reuse."""
+    exchange: HttpExchange
+    hdr_name: str
+    token: str
+    header: dict
+    payload: dict
+    sig: str
+    probes: int = 0
+    n_sent: Any = None  # the tokenless request's answer
+    r_sent: Any = None  # the captured token's replay, kept as the proof baseline
+    g_sent: Any = None  # the garbage-signature control's answer
+
+    def headers_with(self, tok: str) -> dict:
+        """The captured headers with `tok` in place of the JWT."""
+        request_headers = self.exchange.request_headers or {}
+        h = {k: v for k, v in request_headers.items() if k.lower() != self.hdr_name.lower()}
+        orig = request_headers.get(self.hdr_name, "")
+        h[self.hdr_name] = _JWT_RE.sub(tok, orig) if _JWT_RE.search(orig) else f"Bearer {tok}"
+        return h
+
+    def headers_without_token(self) -> dict:
+        """The unauthenticated baseline: drop the JWT-bearing header entirely."""
+        return {k: v for k, v in (self.exchange.request_headers or {}).items()
+                if k.lower() != self.hdr_name.lower()}
+
+
+@dataclass
+class _ForgeryPlan:
+    """The forged tokens to send, and the JWKS fetches made (and missed) building them."""
+    forgeries: list[tuple[str, str]]
+    misses: list[str] = field(default_factory=list)
+    jwks_probes: int = 0
+    captured_key_forgeries: int = 0
+
+
 class JwtForgeValidator(Validator):
     name = "jwt_forge"
 
@@ -430,6 +469,20 @@ class JwtForgeValidator(Validator):
             return None, e.__class__.__name__
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult:
+        case = self._jwt_case(exchange)
+        if isinstance(case, ValidationResult):
+            return case
+        skipped = await self._jwt_step_discriminator(case)
+        if skipped is not None:
+            return skipped
+        decided = await self._jwt_step_garbage_control(case)
+        if decided is not None:
+            return decided
+        plan = await self._jwt_step_forgeries(case)
+        return await self._jwt_step_verdict(case, plan)
+
+    def _jwt_case(self, exchange: HttpExchange) -> _JwtCase | ValidationResult:
+        """The decoded token this exchange carries, or the skip that says why there is none."""
         if (exchange.method or "GET").upper() != "GET":
             return self._skip("jwt-forge replay is GET-only (safe)")
         host = urlsplit(exchange.url).hostname or ""
@@ -443,157 +496,156 @@ class JwtForgeValidator(Validator):
         if not decoded:
             return self._skip("token is not a decodable JWT")
         header, payload, sig = decoded
+        return _JwtCase(exchange, hdr_name, token, header, payload, sig)
 
-        def _hdrs(tok: str) -> dict:
-            h = {k: v for k, v in (exchange.request_headers or {}).items() if k.lower() != hdr_name.lower()}
-            orig = (exchange.request_headers or {}).get(hdr_name, "")
-            h[hdr_name] = _JWT_RE.sub(tok, orig) if _JWT_RE.search(orig) else f"Bearer {tok}"
-            return h
+    async def _jwt_send(self, case: _JwtCase, url: str, headers: dict):
+        """Every probe goes through here so the verdict can record how many were sent."""
+        case.probes += 1
+        return await self._probe(url, headers)
 
-        def _hdrs_no_token() -> dict:
-            # The unauthenticated baseline: drop the JWT-bearing header entirely.
-            return {k: v for k, v in (exchange.request_headers or {}).items()
-                    if k.lower() != hdr_name.lower()}
+    def _jwt_counted(self, case: _JwtCase, result: ValidationResult) -> ValidationResult:
+        """The result with the probe count appended, and a confirmed one's verification-policy fingerprint."""
+        note = f"probes sent: {case.probes}"
+        result.evidence = f"{result.evidence} [{note}]" if result.evidence else note
+        if result.confirmed:
+            # Batch 08: the verification policy this token is judged under (algorithm,
+            # key id, issuer, audience), so equivalent routes group as one issue and a
+            # token from another issuer or key never merges with it.
+            from harness.validators.base import header_fingerprint
+            header, payload = case.header, case.payload
+            result.header_fingerprint = header_fingerprint(
+                "jwt", header.get("alg"), header.get("kid"), header.get("typ"),
+                payload.get("iss"), json.dumps(payload.get("aud"), sort_keys=True))
+        return result
 
-        # Every probe goes through here so the verdict can record how many were sent.
-        probes = 0
+    async def _jwt_baseline(self, case: _JwtCase):
+        """The captured token itself, replayed: the authenticated answer a
+        confirming exchange is audited against (Ticket 6 proof baseline).
+        Reuses the tokenless-first replay when one answered; named only when
+        it was still accepted; outside a run it names nothing."""
+        if self.run_context is None:
+            return None
+        r_sent = case.r_sent
+        sent = r_sent if r_sent is not None and r_sent[0] is not None \
+            else await self._jwt_send(case, case.exchange.url, case.headers_with(case.token))
+        return sent if sent[0] is not None and map_._substantive(*sent) else None
 
-        async def _send(url: str, headers: dict):
-            nonlocal probes
-            probes += 1
-            return await self._probe(url, headers)
+    async def _jwt_step_discriminator(self, case: _JwtCase) -> ValidationResult | None:
+        """CHEAP DISCRIMINATOR FIRST: one tokenless request. When it already gets a
+        real payload, the captured token is replayed once; the same answer for
+        both means the token does not gate this route, so neither a forged nor an
+        invalid-signature token can show a signature bug -- stop before the probes."""
+        url = case.exchange.url
+        n_sent = case.n_sent = await self._jwt_send(case, url, case.headers_without_token())
+        if not map_._substantive(*n_sent):
+            return None
+        r_sent = case.r_sent = await self._jwt_send(case, url, case.headers_with(case.token))
+        if not (r_sent[0] is not None and map_._substantive(*r_sent)
+                and _answers_materially_same(n_sent, r_sent)):
+            return None
+        a_sent = (await self._jwt_send(case, url, case.headers_with(
+                      _forge_alg_none(case.header, case.payload)))
+                  if _FORGED_PROBE_BEFORE_SKIP else None)
+        # A rejected or identical forged answer keeps the skip; only a forged
+        # token that gets a DIFFERENT real answer sends the route through the
+        # full flow below, where the forgery leg can confirm it.
+        if a_sent is None or not map_._substantive(*a_sent) \
+                or _answers_materially_same(a_sent, r_sent):
+            return self._jwt_counted(case, self._skip(
+                "token does not gate this route: a tokenless request returns the same "
+                "answer as the authenticated one, and a forged admin token changes "
+                "nothing; a signature check cannot change access here"))
+        return None
 
-        def _counted(result: ValidationResult) -> ValidationResult:
-            note = f"probes sent: {probes}"
-            result.evidence = f"{result.evidence} [{note}]" if result.evidence else note
-            if result.confirmed:
-                # Batch 08: the verification policy this token is judged under (algorithm,
-                # key id, issuer, audience), so equivalent routes group as one issue and a
-                # token from another issuer or key never merges with it.
-                from harness.validators.base import header_fingerprint
-                result.header_fingerprint = header_fingerprint(
-                    "jwt", header.get("alg"), header.get("kid"), header.get("typ"),
-                    payload.get("iss"), json.dumps(payload.get("aud"), sort_keys=True))
-            return result
-
-        # CHEAP DISCRIMINATOR FIRST: one tokenless request. When it already gets a
-        # real payload, the captured token is replayed once; the same answer for
-        # both means the token does not gate this route, so neither a forged nor an
-        # invalid-signature token can show a signature bug -- stop before the probes.
-        n_sent = await _send(exchange.url, _hdrs_no_token())
-        r_sent = None  # the captured token's replay, kept as the proof baseline
-        if map_._substantive(*n_sent):
-            r_sent = await _send(exchange.url, _hdrs(token))
-            if (r_sent[0] is not None and map_._substantive(*r_sent)
-                    and _answers_materially_same(n_sent, r_sent)):
-                a_sent = (await _send(exchange.url, _hdrs(_forge_alg_none(header, payload)))
-                          if _FORGED_PROBE_BEFORE_SKIP else None)
-                # A rejected or identical forged answer keeps the skip; only a forged
-                # token that gets a DIFFERENT real answer sends the route through the
-                # full flow below, where the forgery leg can confirm it.
-                if a_sent is None or not map_._substantive(*a_sent)                         or _answers_materially_same(a_sent, r_sent):
-                    return _counted(self._skip(
-                        "token does not gate this route: a tokenless request returns the same "
-                        "answer as the authenticated one, and a forged admin token changes "
-                        "nothing; a signature check cannot change access here"))
-
-        # CONTROL: a garbage-signature token must be rejected, else the endpoint
-        # isn't verifying anything and "forged accepted" would be meaningless.
+    async def _jwt_step_garbage_control(self, case: _JwtCase) -> ValidationResult | None:
+        """CONTROL: a garbage-signature token must be rejected, else the endpoint
+        isn't verifying anything and "forged accepted" would be meaningless."""
+        token = case.token
         garbage = f"{token.rsplit('.', 1)[0]}.{_b64url_encode(b'not-a-valid-signature-xxxx')}"
-        g_sent = await _send(exchange.url, _hdrs(garbage))
+        g_sent = case.g_sent = await self._jwt_send(case, case.exchange.url, case.headers_with(garbage))
         g_status, g_body = g_sent
-
-        async def _baseline():
-            # The captured token itself, replayed: the authenticated answer a
-            # confirming exchange is audited against (Ticket 6 proof baseline).
-            # Reuses the tokenless-first replay when one answered; named only when
-            # it was still accepted; outside a run it names nothing.
-            if self.run_context is None:
-                return None
-            sent = r_sent if r_sent is not None and r_sent[0] is not None \
-                else await _send(exchange.url, _hdrs(token))
-            return sent if sent[0] is not None and map_._substantive(*sent) else None
         if g_status is None:
-            return _counted(ValidationResult(self.name, "error", "jwt", summary=f"garbage-token control probe failed ({g_body or 'no response'})"))
+            return self._jwt_counted(case, ValidationResult(self.name, "error", "jwt", summary=f"garbage-token control probe failed ({g_body or 'no response'})"))
         if map_._substantive(g_status, g_body):
-            # The endpoint accepts an INVALID-signature token. That is EITHER the
-            # unverified-signature bug (the server never checks the signature) OR a
-            # public endpoint that ignores the token. Disambiguate with the TOKENLESS
-            # control: if removing the token is DENIED while the invalid-signature
-            # token is accepted, the token DOES gate access yet its signature is not
-            # checked -- confirmed, safely (GET only, no forged privileged action).
-            # The tokenless answer is already in hand; only an unanswered one resends.
-            if n_sent[0] is None:
-                n_sent = await _send(exchange.url, _hdrs_no_token())
-            n_status, n_body = n_sent
-            if n_status is None:
-                return _counted(ValidationResult(
-                    self.name, "inconclusive", "jwt", confidence=0.0,
-                    summary=f"JWT check incomplete: a garbage-signature token was accepted (HTTP "
-                            f"{g_status}) but the tokenless control got no response "
-                            f"({n_body or 'no response'}), so an unverified signature cannot be told "
-                            f"from an endpoint that ignores the token; not a negative result",
-                    evidence=f"invalid-signature token -> HTTP {g_status} at {exchange.url}; the "
-                             f"same request with no token was never answered."))
-            if not map_._substantive(n_status, n_body):
-                return _counted(ValidationResult(
-                    self.name, "confirmed", "jwt", confidence=0.9,
-                    summary="JWT signature not verified: a token with an INVALID signature was accepted "
-                            "for authenticated access that a tokenless request is denied -- the server "
-                            "does not check the signature (authentication bypass / privilege escalation).",
-                    evidence=(f"invalid-signature token returned a protected payload (HTTP {g_status}) at "
-                              f"{exchange.url}; the same request with NO token returned a non-authenticated "
-                              f"response (login page/redirect, HTTP {n_status}). Because the signature is "
-                              f"unchecked, any claim (e.g. an admin identity) can be forged."),
-                    raw_output=(g_body or "")[:600]).with_artifacts(
-                        baseline=await _baseline(), attack=g_sent, controls=[n_sent]))
-            return _counted(self._skip(
-                "endpoint accepts a garbage-signature token AND a tokenless request -- it "
-                "does not gate on the token at all (an access-control leg covers that, not a "
-                "signature-verification bug)"))
+            return await self._jwt_garbage_accepted(case)
+        return None
 
+    async def _jwt_garbage_accepted(self, case: _JwtCase) -> ValidationResult:
+        """The endpoint accepts an INVALID-signature token. That is EITHER the
+        unverified-signature bug (the server never checks the signature) OR a
+        public endpoint that ignores the token. Disambiguate with the TOKENLESS
+        control: if removing the token is DENIED while the invalid-signature
+        token is accepted, the token DOES gate access yet its signature is not
+        checked -- confirmed, safely (GET only, no forged privileged action).
+        The tokenless answer is already in hand; only an unanswered one resends."""
+        exchange, g_sent = case.exchange, case.g_sent
+        g_status, g_body = g_sent
+        if case.n_sent[0] is None:
+            case.n_sent = await self._jwt_send(case, exchange.url, case.headers_without_token())
+        n_sent = case.n_sent
+        n_status, n_body = n_sent
+        if n_status is None:
+            return self._jwt_counted(case, ValidationResult(
+                self.name, "inconclusive", "jwt", confidence=0.0,
+                summary=f"JWT check incomplete: a garbage-signature token was accepted (HTTP "
+                        f"{g_status}) but the tokenless control got no response "
+                        f"({n_body or 'no response'}), so an unverified signature cannot be told "
+                        f"from an endpoint that ignores the token; not a negative result",
+                evidence=f"invalid-signature token -> HTTP {g_status} at {exchange.url}; the "
+                         f"same request with no token was never answered."))
+        if not map_._substantive(n_status, n_body):
+            return self._jwt_counted(case, ValidationResult(
+                self.name, "confirmed", "jwt", confidence=0.9,
+                summary="JWT signature not verified: a token with an INVALID signature was accepted "
+                        "for authenticated access that a tokenless request is denied -- the server "
+                        "does not check the signature (authentication bypass / privilege escalation).",
+                evidence=(f"invalid-signature token returned a protected payload (HTTP {g_status}) at "
+                          f"{exchange.url}; the same request with NO token returned a non-authenticated "
+                          f"response (login page/redirect, HTTP {n_status}). Because the signature is "
+                          f"unchecked, any claim (e.g. an admin identity) can be forged."),
+                raw_output=(g_body or "")[:600]).with_artifacts(
+                    baseline=await self._jwt_baseline(case), attack=g_sent, controls=[n_sent]))
+        return self._jwt_counted(case, self._skip(
+            "endpoint accepts a garbage-signature token AND a tokenless request -- it "
+            "does not gate on the token at all (an access-control leg covers that, not a "
+            "signature-verification bug)"))
+
+    async def _jwt_step_forgeries(self, case: _JwtCase) -> _ForgeryPlan:
+        """Every forged token to try: alg:none, reused signature, algorithm confusion, kid tricks."""
+        header, payload = case.header, case.payload
         # Probes that got no response: a forgery that never answered
         # was not rejected, and a JWKS fetch that never answered leaves the
         # algorithm-confusion forgery unbuilt.
-        misses: list[str] = []
-        jwks_probes = 0
-        forgeries = [("alg:none", _forge_alg_none(header, payload)),
-                     ("payload-tamper (original signature reused)", _forge_keep_sig(header, payload, sig))]
+        plan = _ForgeryPlan(forgeries=[
+            ("alg:none", _forge_alg_none(header, payload)),
+            ("payload-tamper (original signature reused)", _forge_keep_sig(header, payload, case.sig))])
         # RS256 -> HS256 algorithm confusion.  Fetch only standard same-origin
         # JWKS endpoints and treat the exposed RSA public key bytes as the HMAC
         # secret.  A robust verifier rejects this because it pins the algorithm
         # and key type; a confused verifier validates our attacker-signed token.
         # Public keys the run already captured anywhere in scope (a PEM or a JWK
         # in any answer) are used the same way, without fetching anything.
-        captured_key_forgeries = 0
         if str(header.get("alg") or "").upper().startswith("RS"):
-            origin = f"{urlsplit(exchange.url).scheme}://{urlsplit(exchange.url).netloc}"
             jwks_seen: set[str] = set()
-            for path in ("/jwks.json", "/.well-known/jwks.json"):
-                jwks_probes += 1
-                key_status, key_body = await _send(origin + path, {})
-                if key_status is None:
-                    misses.append(f"GET {path}: {key_body or 'no response'}")
-                    continue
-                if key_status >= 400:
-                    continue
-                for key_kid, pem in _rsa_jwks_to_pem(key_body, str(header.get("kid") or "") or None):
-                    fingerprint = hashlib.sha256(pem).hexdigest()
-                    if fingerprint in jwks_seen:
-                        continue
-                    jwks_seen.add(fingerprint)
-                    confused_header = dict(header)
-                    confused_header["alg"] = "HS256"
-                    if key_kid:
-                        confused_header["kid"] = key_kid
-                    forgeries.append(("RS256 public-key/HMAC algorithm confusion",
-                                      _hs256(confused_header, payload, pem)))
-            header_kid = str(header.get("kid") or "") or None
-            for key_kid, secret in _captured_key_secrets(self._captured_public_keys(exchange),
-                                                         header_kid):
-                if captured_key_forgeries >= _MAX_CAPTURED_KEY_FORGERIES:
-                    break
-                fingerprint = hashlib.sha256(secret).hexdigest()
+            await self._jwt_jwks_forgeries(case, plan, jwks_seen)
+            self._jwt_captured_key_forgeries(case, plan, jwks_seen)
+        plan.forgeries += _kid_forgeries(header, payload)
+        return plan
+
+    async def _jwt_jwks_forgeries(self, case: _JwtCase, plan: _ForgeryPlan, jwks_seen: set[str]) -> None:
+        """HS256 forgeries signed with each RSA key the same-origin JWKS endpoints publish."""
+        exchange, header = case.exchange, case.header
+        origin = f"{urlsplit(exchange.url).scheme}://{urlsplit(exchange.url).netloc}"
+        for path in ("/jwks.json", "/.well-known/jwks.json"):
+            plan.jwks_probes += 1
+            key_status, key_body = await self._jwt_send(case, origin + path, {})
+            if key_status is None:
+                plan.misses.append(f"GET {path}: {key_body or 'no response'}")
+                continue
+            if key_status >= 400:
+                continue
+            for key_kid, pem in _rsa_jwks_to_pem(key_body, str(header.get("kid") or "") or None):
+                fingerprint = hashlib.sha256(pem).hexdigest()
                 if fingerprint in jwks_seen:
                     continue
                 jwks_seen.add(fingerprint)
@@ -601,19 +653,42 @@ class JwtForgeValidator(Validator):
                 confused_header["alg"] = "HS256"
                 if key_kid:
                     confused_header["kid"] = key_kid
-                captured_key_forgeries += 1
-                forgeries.append(("RS256 public-key/HMAC algorithm confusion (a public key "
-                                  "the run captured)", _hs256(confused_header, payload, secret)))
-        forgeries += _kid_forgeries(header, payload)
-        for label, forged in forgeries:
-            f_sent = await _send(exchange.url, _hdrs(forged))
+                plan.forgeries.append(("RS256 public-key/HMAC algorithm confusion",
+                                       _hs256(confused_header, case.payload, pem)))
+
+    def _jwt_captured_key_forgeries(self, case: _JwtCase, plan: _ForgeryPlan, jwks_seen: set[str]) -> None:
+        """HS256 forgeries signed with public keys the run already captured in scope, capped."""
+        header = case.header
+        header_kid = str(header.get("kid") or "") or None
+        for key_kid, secret in _captured_key_secrets(self._captured_public_keys(case.exchange),
+                                                     header_kid):
+            if plan.captured_key_forgeries >= _MAX_CAPTURED_KEY_FORGERIES:
+                break
+            fingerprint = hashlib.sha256(secret).hexdigest()
+            if fingerprint in jwks_seen:
+                continue
+            jwks_seen.add(fingerprint)
+            confused_header = dict(header)
+            confused_header["alg"] = "HS256"
+            if key_kid:
+                confused_header["kid"] = key_kid
+            plan.captured_key_forgeries += 1
+            plan.forgeries.append(("RS256 public-key/HMAC algorithm confusion (a public key "
+                                   "the run captured)", _hs256(confused_header, case.payload, secret)))
+
+    async def _jwt_step_verdict(self, case: _JwtCase, plan: _ForgeryPlan) -> ValidationResult:
+        """Send each forgery: the first one accepted confirms; else inconclusive or not_confirmed."""
+        exchange = case.exchange
+        g_status = case.g_sent[0]
+        for label, forged in plan.forgeries:
+            f_sent = await self._jwt_send(case, exchange.url, case.headers_with(forged))
             f_status, f_body = f_sent
             if f_status is None:
-                misses.append(f"{label}: {f_body or 'no response'}")
+                plan.misses.append(f"{label}: {f_body or 'no response'}")
                 continue
             if f_status is not None and map_._substantive(f_status, f_body):
                 kidnote = " (kid key-confusion)" if "kid" in label else ""
-                return _counted(ValidationResult(
+                return self._jwt_counted(case, ValidationResult(
                     self.name, "confirmed", "jwt", confidence=0.9,
                     summary=f"JWT signature not verified: a forged token ({label}) was accepted where a "
                             f"garbage-signature token was rejected -- authentication bypass / privilege "
@@ -621,10 +696,16 @@ class JwtForgeValidator(Validator):
                     evidence=(f"garbage token -> HTTP {g_status} (rejected); forged {label} with elevated claims -> "
                               f"HTTP {f_status} (accepted) at {exchange.url}. The verifier honours the forged token."),
                     raw_output=(f_body or "")[:600]).with_artifacts(
-                        baseline=await _baseline(), attack=f_sent, controls=[g_sent]))
+                        baseline=await self._jwt_baseline(case), attack=f_sent, controls=[case.g_sent]))
+        return self._jwt_unconfirmed(case, plan)
+
+    def _jwt_unconfirmed(self, case: _JwtCase, plan: _ForgeryPlan) -> ValidationResult:
+        """No forgery accepted: inconclusive when a probe went unanswered, else not_confirmed."""
+        exchange, g_status = case.exchange, case.g_sent[0]
+        forgeries, misses = plan.forgeries, plan.misses
         if misses:
-            total = len(forgeries) + jwks_probes
-            return _counted(ValidationResult(
+            total = len(forgeries) + plan.jwks_probes
+            return self._jwt_counted(case, ValidationResult(
                 self.name, "inconclusive", "jwt", confidence=0.0,
                 summary=f"JWT forgery check incomplete: {len(misses)} of {total} probe(s) got no "
                         f"response ({'; '.join(misses[:3])}); not a negative result",
@@ -636,9 +717,11 @@ class JwtForgeValidator(Validator):
         # every forgery were rejected. Without that replay a rejection could be the
         # route rejecting every token (an expired capture), so it is not a held
         # control and the gate reports the finding unverified, not refuted.
+        r_sent = case.r_sent
         replay_accepted = (r_sent is not None and r_sent[0] is not None
                            and map_._substantive(*r_sent))
-        return _counted(ValidationResult(
+        captured_key_forgeries = plan.captured_key_forgeries
+        return self._jwt_counted(case, ValidationResult(
             self.name, "not_confirmed", "jwt", confidence=0.6,
             control_outcome=CONTROL_HELD if replay_accepted else "",
             summary="JWT signature appears to be verified: alg:none, reused-signature, and kid "

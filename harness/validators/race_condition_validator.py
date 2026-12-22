@@ -384,6 +384,51 @@ class _ReadBack:
         return urlsplit(self.url).path or "/"
 
 
+@dataclass(frozen=True)
+class _RaceBurst:
+    """One fired burst: the copies sent, the answered responses, the dispatch timing and its note."""
+    copies: int
+    responses: list
+    dispatch: dict
+    dispatch_note: str
+
+
+@dataclass
+class _EmailRace:
+    """One email-race check's session and addresses, and what its rounds have sent and seen."""
+    finding: Finding
+    exchange: HttpExchange
+    executor: Any
+    session_ref: Any
+    request_headers: dict
+    mailbox_host: str
+    controlled: str
+    account_url: str
+    current_pairs: list[tuple[str, str]]
+    seen_links: set[str] = field(default_factory=set)
+    sent_pairs: int = 0
+    pair_spreads: list[float | None] = field(default_factory=list)
+    failures: SendFailures = field(default_factory=SendFailures)
+
+    def spread_note(self) -> str:
+        """The widest pair dispatch spread seen, as a sentence; empty when none was measured."""
+        known = [s for s in self.pair_spreads if s is not None]
+        return (f" Max pair dispatch spread {max(known):.3f} ms." if known else "")
+
+    def body_for(self, email_value: str) -> str:
+        """The current form body with `email_value` in its email field."""
+        return urlencode([(k, email_value if k.lower() == "email" else v)
+                          for k, v in self.current_pairs])
+
+
+def _links_from(base: str, text: str) -> list[str]:
+    """Every href and bare http(s) URL in an HTML-unescaped page, resolved against `base`."""
+    decoded = html.unescape(text or "")
+    values = re.findall(r'''(?:href=["']([^"']+)|
+                             (https?://[^\s<>"']+))''', decoded, re.I | re.X)
+    return [urljoin(base, a or b).rstrip(".,)") for a, b in values]
+
+
 @dataclass
 class RaceConditionTestResult:
     test_name: str
@@ -470,182 +515,7 @@ class RaceConditionValidator(Validator):
 
     async def validate(self, finding: Finding, exchange: HttpExchange) -> Any:
         try:
-            if exchange.method.upper() == "GET":
-                return ValidationResult(
-                    validator=self.get_name(), status="skipped",
-                    finding_class=finding.vulnerability_class, confidence=0.0,
-                    summary="GET requests are (should be) idempotent -- no check-then-act state "
-                            "change to race. This validator only tests mutating methods.",
-                    evidence="", raw_output="[]",
-                )
-
-            if is_session_issuing(exchange):
-                return ValidationResult(
-                    validator=self.get_name(), status="skipped",
-                    finding_class=finding.vulnerability_class, confidence=0.0,
-                    summary="Not applicable: this endpoint issues a session or token. Repeated "
-                            "concurrent logins/token grants are expected to succeed; they are not "
-                            "a single-use operation whose limit a race could exceed.",
-                    evidence="", raw_output="[]",
-                )
-
-            if self._is_email_race(exchange):
-                return await self._validate_email_race(finding, exchange)
-
-            headers = {k: v for k, v in (exchange.request_headers or {}).items()
-                       if k.lower() not in ("content-length", "host")}
-            headers.setdefault("User-Agent", self.user_agent)
-
-            gate = self.run_context.gate
-            gate_decision = gate.authorize_burst(
-                validator_name=self.get_name(), method=exchange.method, url=exchange.url,
-                requested_burst_size=self.burst_size, body=exchange.request_body,
-            )
-            if not gate_decision.allowed:
-                return ValidationResult(
-                    validator=self.get_name(), status="blocked",
-                    finding_class=finding.vulnerability_class, confidence=0.0,
-                    summary=f"Blocked by safety gate: {gate_decision.reason}",
-                    evidence="", raw_output="[]",
-                )
-            effective_burst_size = gate_decision.allowed_burst_size
-            # Read the named object back before the burst; when a reader exists, one
-            # copy of the authorized allowance is kept for the sequential repeat
-            # (the control), so the leg never sends more than the gate allowed.
-            readback = await self._open_readback(exchange, headers)
-            burst_copies = effective_burst_size
-            if readback is not None and effective_burst_size >= 3:
-                burst_copies = effective_burst_size - 1
-                readback.control = True
-
-            failures = SendFailures()
-            label = SendFailures.label(exchange.method, exchange.url)
-
-            def send_failed(e: Exception) -> None:
-                failures.exception(label, e)
-
-            # Every copy is fully prepared (session binding, typed
-            # request, client) BEFORE the shared release, so the copies'
-            # sends are separated only by event-loop scheduling, not by
-            # per-copy setup. The overlap is the point: all N requests are
-            # genuinely in flight together. effective_burst_size, not
-            # self.burst_size: the gate may have clamped it down to the
-            # operator's or the hard ceiling.
-            # Only through the run (Validator's no-run guard).
-            from types import SimpleNamespace
-            from harness.run_context import TypedRequest
-            from .transport import bind_session
-            executor = self.run_context.executor()
-
-            def prepare_one():
-                failures.attempted += 1
-                try:
-                    session_ref, request_headers = bind_session(self.run_context, headers)
-                    typed = TypedRequest(exchange.method, exchange.url,
-                                         headers=request_headers,
-                                         body=exchange.request_body or None)
-                except Exception as e:  # boundary: logged at debug
-                    failures.exception(label, e)
-                    log.debug(f"Burst request preparation failed: {e}")
-                    return None
-
-                async def send():
-                    result = await executor.execute(
-                        typed, capability=self.get_name(), session_ref=session_ref)
-                    if not result.ok:
-                        failures.outcome(label, result)
-                        return None
-                    return SimpleNamespace(status_code=result.status, text=result.body,
-                                           headers=result.headers)
-                return send
-
-            fired = await self._fire_h2(exchange, headers, burst_copies, failures, label)
-            if fired is None:
-                sends = [prepare_one() for _ in range(burst_copies)]
-                fired = await self._fire_together(sends, on_error=send_failed)
-            raw_responses, dispatch = fired
-            responses = [r for r in raw_responses if r is not None]
-            dispatch_note = self._dispatch_note(dispatch)
-
-            if len(responses) < 2:
-                if failures.refused or (responses and failures.failures):
-                    return failures.result(self.get_name(), finding.vulnerability_class, "Race burst")
-                return ValidationResult(
-                    validator=self.get_name(), status="error",
-                    finding_class=finding.vulnerability_class, confidence=0.0,
-                    summary=f"Only {len(responses)}/{burst_copies} burst requests completed -- "
-                            "too few to draw a conclusion, target may be rate-limiting the burst itself",
-                    evidence=dispatch_note, raw_output="[]",
-                )
-
-            original_status = exchange.response_status
-            clean_successes = 0
-            status_counts: dict[int, int] = {}
-            for r in responses:
-                status_counts[r.status_code] = status_counts.get(r.status_code, 0) + 1
-                if looks_clean(r.status_code, r.text or "", original_status):
-                    clean_successes += 1
-
-            # Repeated success is only a LEAD: many operations are legitimately
-            # repeatable. Confirmation needs a state read-back showing more effects
-            # than a one-time limit allows; without a reader the burst never confirms.
-            repeated = clean_successes >= 2
-            if failures.failures and not repeated:
-                return failures.result(self.get_name(), finding.vulnerability_class, "Race burst")
-            readback_note = ""
-            if readback is not None and repeated:
-                verdict = await self._readback_verdict(
-                    readback, finding, exchange, headers, completed=len(responses),
-                    clean=clean_successes,
-                    evidence=f"Status code distribution across burst: {status_counts}; {dispatch_note}",
-                    raw={"burst_size": burst_copies, "requested_burst_size": self.burst_size,
-                         "completed": len(responses), "clean_successes": clean_successes,
-                         "status_counts": status_counts, "dispatch": dispatch})
-                if isinstance(verdict, ValidationResult):
-                    return verdict
-                readback_note = verdict
-            limitation = ""
-            if repeated:
-                detail = (
-                    f"{clean_successes} of {len(responses)} concurrent requests came back looking like "
-                    f"a clean success (status matching the original, no rejection-language markers) -- "
-                    f"if this operation is meant to succeed at most once, this is evidence the "
-                    f"check-then-act isn't atomic"
-                )
-                limitation = (
-                    "Lead only: repeated success does not show a one-time limit was exceeded. "
-                    + (f"The state read-back did not decide it: {readback_note}." if readback_note else
-                       "No state read-back of the operation's effect (balance, redemption count, "
-                       "stock) was available to prove more effects than allowed."))
-            else:
-                detail = (
-                    f"{clean_successes} of {len(responses)} concurrent requests looked like clean "
-                    f"successes -- no evidence of a race condition from this heuristic (note: this "
-                    f"can't distinguish a well-locked operation from one that simply doesn't have a "
-                    f"'succeed once' business rule at all)"
-                )
-
-            return ValidationResult(
-                validator=self.get_name(),
-                status="not_confirmed",
-                finding_class=finding.vulnerability_class,
-                confidence=0.3 if repeated else 0.2,
-                summary=(f"Lead, not confirmed ("
-                         f"{'state read-back not decisive' if readback_note else 'no state read-back'}"
-                         f"): {detail}" if repeated else detail),
-                limitation=limitation,
-                manual_verification=(
-                    "Read back the operation's effect (e.g. balance, coupon use count, stock) "
-                    "after the burst; confirm only if it exceeds the one-time limit."
-                    if repeated else ""),
-                evidence=(f"Status code distribution across burst: {status_counts}; {dispatch_note}"
-                          + (f"; read-back {readback.where}: {readback_note}" if readback_note else "")),
-                raw_output=str({"burst_size": burst_copies, "requested_burst_size": self.burst_size,
-                                 "completed": len(responses),
-                                 "clean_successes": clean_successes, "status_counts": status_counts,
-                                 "dispatch": dispatch}
-                               | ({"readback": readback.where} if readback is not None else {})),
-            )
+            return await self._race_validate(finding, exchange)
         except Exception as e:  # boundary: error outcome recorded
             log.error(f"Race condition validation error: {e}")
             return ValidationResult(
@@ -653,6 +523,213 @@ class RaceConditionValidator(Validator):
                 finding_class=finding.vulnerability_class, confidence=0.0,
                 summary=f"Race condition validation failed: {e}", evidence="", raw_output=str(e),
             )
+
+    async def _race_validate(self, finding: Finding, exchange: HttpExchange) -> Any:
+        """The burst check: applicability, the gate's burst size, the burst, the verdict."""
+        skipped = self._race_not_applicable(finding, exchange)
+        if skipped is not None:
+            return skipped
+
+        if self._is_email_race(exchange):
+            return await self._validate_email_race(finding, exchange)
+
+        headers = {k: v for k, v in (exchange.request_headers or {}).items()
+                   if k.lower() not in ("content-length", "host")}
+        headers.setdefault("User-Agent", self.user_agent)
+
+        gate = self.run_context.gate
+        gate_decision = gate.authorize_burst(
+            validator_name=self.get_name(), method=exchange.method, url=exchange.url,
+            requested_burst_size=self.burst_size, body=exchange.request_body,
+        )
+        if not gate_decision.allowed:
+            return ValidationResult(
+                validator=self.get_name(), status="blocked",
+                finding_class=finding.vulnerability_class, confidence=0.0,
+                summary=f"Blocked by safety gate: {gate_decision.reason}",
+                evidence="", raw_output="[]",
+            )
+        effective_burst_size = gate_decision.allowed_burst_size
+        # Read the named object back before the burst; when a reader exists, one
+        # copy of the authorized allowance is kept for the sequential repeat
+        # (the control), so the leg never sends more than the gate allowed.
+        readback = await self._open_readback(exchange, headers)
+        burst_copies = effective_burst_size
+        if readback is not None and effective_burst_size >= 3:
+            burst_copies = effective_burst_size - 1
+            readback.control = True
+
+        failures = SendFailures()
+        label = SendFailures.label(exchange.method, exchange.url)
+        raw_responses, dispatch = await self._race_fire(exchange, headers, burst_copies, failures, label)
+        burst = _RaceBurst(burst_copies, [r for r in raw_responses if r is not None], dispatch,
+                           self._dispatch_note(dispatch))
+        if len(burst.responses) < 2:
+            if failures.refused or (burst.responses and failures.failures):
+                return failures.result(self.get_name(), finding.vulnerability_class, "Race burst")
+            return ValidationResult(
+                validator=self.get_name(), status="error",
+                finding_class=finding.vulnerability_class, confidence=0.0,
+                summary=f"Only {len(burst.responses)}/{burst_copies} burst requests completed -- "
+                        "too few to draw a conclusion, target may be rate-limiting the burst itself",
+                evidence=burst.dispatch_note, raw_output="[]",
+            )
+        return await self._race_verdict(finding, exchange, headers, readback, failures, burst)
+
+    def _race_not_applicable(self, finding: Finding, exchange: HttpExchange) -> ValidationResult | None:
+        """The skip for a GET or a session-issuing endpoint; None when the burst applies."""
+        if exchange.method.upper() == "GET":
+            return ValidationResult(
+                validator=self.get_name(), status="skipped",
+                finding_class=finding.vulnerability_class, confidence=0.0,
+                summary="GET requests are (should be) idempotent -- no check-then-act state "
+                        "change to race. This validator only tests mutating methods.",
+                evidence="", raw_output="[]",
+            )
+
+        if is_session_issuing(exchange):
+            return ValidationResult(
+                validator=self.get_name(), status="skipped",
+                finding_class=finding.vulnerability_class, confidence=0.0,
+                summary="Not applicable: this endpoint issues a session or token. Repeated "
+                        "concurrent logins/token grants are expected to succeed; they are not "
+                        "a single-use operation whose limit a race could exceed.",
+                evidence="", raw_output="[]",
+            )
+        return None
+
+    async def _race_fire(self, exchange: HttpExchange, headers: dict, burst_copies: int,
+                         failures: SendFailures, label: str) -> tuple[list, dict]:
+        """Send the burst: HTTP/2 frames sent together when available, else concurrently released sends."""
+        def send_failed(e: Exception) -> None:
+            failures.exception(label, e)
+
+        # Every copy is fully prepared (session binding, typed
+        # request, client) BEFORE the shared release, so the copies'
+        # sends are separated only by event-loop scheduling, not by
+        # per-copy setup. The overlap is the point: all N requests are
+        # genuinely in flight together. effective_burst_size, not
+        # self.burst_size: the gate may have clamped it down to the
+        # operator's or the hard ceiling.
+        # Only through the run (Validator's no-run guard).
+        executor = self.run_context.executor()
+        fired = await self._fire_h2(exchange, headers, burst_copies, failures, label)
+        if fired is None:
+            sends = [self._race_prepare_one(exchange, headers, failures, label, executor)
+                     for _ in range(burst_copies)]
+            fired = await self._fire_together(sends, on_error=send_failed)
+        return fired
+
+    def _race_prepare_one(self, exchange: HttpExchange, headers: dict, failures: SendFailures,
+                          label: str, executor):
+        """One burst copy, bound and typed ahead of the release; None when preparing it failed."""
+        from types import SimpleNamespace
+        from harness.run_context import TypedRequest
+        from .transport import bind_session
+        failures.attempted += 1
+        try:
+            session_ref, request_headers = bind_session(self.run_context, headers)
+            typed = TypedRequest(exchange.method, exchange.url,
+                                 headers=request_headers,
+                                 body=exchange.request_body or None)
+        except Exception as e:  # boundary: logged at debug
+            failures.exception(label, e)
+            log.debug(f"Burst request preparation failed: {e}")
+            return None
+
+        async def send():
+            result = await executor.execute(
+                typed, capability=self.get_name(), session_ref=session_ref)
+            if not result.ok:
+                failures.outcome(label, result)
+                return None
+            return SimpleNamespace(status_code=result.status, text=result.body,
+                                   headers=result.headers)
+        return send
+
+    async def _race_verdict(self, finding: Finding, exchange: HttpExchange, headers: dict,
+                            readback: _ReadBack | None, failures: SendFailures,
+                            burst: _RaceBurst) -> Any:
+        """Count the clean successes; a read-back may decide it, else a lead or not_confirmed."""
+        responses, dispatch_note = burst.responses, burst.dispatch_note
+        original_status = exchange.response_status
+        clean_successes = 0
+        status_counts: dict[int, int] = {}
+        for r in responses:
+            status_counts[r.status_code] = status_counts.get(r.status_code, 0) + 1
+            if looks_clean(r.status_code, r.text or "", original_status):
+                clean_successes += 1
+
+        # Repeated success is only a LEAD: many operations are legitimately
+        # repeatable. Confirmation needs a state read-back showing more effects
+        # than a one-time limit allows; without a reader the burst never confirms.
+        repeated = clean_successes >= 2
+        if failures.failures and not repeated:
+            return failures.result(self.get_name(), finding.vulnerability_class, "Race burst")
+        readback_note = ""
+        if readback is not None and repeated:
+            verdict = await self._readback_verdict(
+                readback, finding, exchange, headers, completed=len(responses),
+                clean=clean_successes,
+                evidence=f"Status code distribution across burst: {status_counts}; {dispatch_note}",
+                raw={"burst_size": burst.copies, "requested_burst_size": self.burst_size,
+                     "completed": len(responses), "clean_successes": clean_successes,
+                     "status_counts": status_counts, "dispatch": burst.dispatch})
+            if isinstance(verdict, ValidationResult):
+                return verdict
+            readback_note = verdict
+        return self._race_lead(finding, readback, burst, clean_successes, status_counts,
+                               readback_note)
+
+    def _race_lead(self, finding: Finding, readback: _ReadBack | None, burst: _RaceBurst,
+                   clean_successes: int, status_counts: dict[int, int],
+                   readback_note: str) -> ValidationResult:
+        """not_confirmed: a lead when two or more copies looked like clean successes."""
+        responses, dispatch_note = burst.responses, burst.dispatch_note
+        repeated = clean_successes >= 2
+        limitation = ""
+        if repeated:
+            detail = (
+                f"{clean_successes} of {len(responses)} concurrent requests came back looking like "
+                f"a clean success (status matching the original, no rejection-language markers) -- "
+                f"if this operation is meant to succeed at most once, this is evidence the "
+                f"check-then-act isn't atomic"
+            )
+            limitation = (
+                "Lead only: repeated success does not show a one-time limit was exceeded. "
+                + (f"The state read-back did not decide it: {readback_note}." if readback_note else
+                   "No state read-back of the operation's effect (balance, redemption count, "
+                   "stock) was available to prove more effects than allowed."))
+        else:
+            detail = (
+                f"{clean_successes} of {len(responses)} concurrent requests looked like clean "
+                f"successes -- no evidence of a race condition from this heuristic (note: this "
+                f"can't distinguish a well-locked operation from one that simply doesn't have a "
+                f"'succeed once' business rule at all)"
+            )
+
+        return ValidationResult(
+            validator=self.get_name(),
+            status="not_confirmed",
+            finding_class=finding.vulnerability_class,
+            confidence=0.3 if repeated else 0.2,
+            summary=(f"Lead, not confirmed ("
+                     f"{'state read-back not decisive' if readback_note else 'no state read-back'}"
+                     f"): {detail}" if repeated else detail),
+            limitation=limitation,
+            manual_verification=(
+                "Read back the operation's effect (e.g. balance, coupon use count, stock) "
+                "after the burst; confirm only if it exceeds the one-time limit."
+                if repeated else ""),
+            evidence=(f"Status code distribution across burst: {status_counts}; {dispatch_note}"
+                      + (f"; read-back {readback.where}: {readback_note}"
+                         if readback_note and readback is not None else "")),
+            raw_output=str({"burst_size": burst.copies, "requested_burst_size": self.burst_size,
+                             "completed": len(responses),
+                             "clean_successes": clean_successes, "status_counts": status_counts,
+                             "dispatch": burst.dispatch}
+                           | ({"readback": readback.where} if readback is not None else {})),
+        )
 
     async def _open_readback(self, exchange: HttpExchange, headers: dict) -> _ReadBack | None:
         """Read the object the request names before the burst, through the run's
@@ -941,7 +1018,29 @@ class RaceConditionValidator(Validator):
         the account contains the *target* address, so ordinary repeatable 200s and
         an ordinary controlled-address confirmation are both negative controls.
         """
-        from harness.run_context import TypedRequest
+        race = self._email_race_setup(finding, exchange)
+        if isinstance(race, ValidationResult):
+            return race
+        for _ in range(self.email_race_rounds):
+            confirmed = await self._email_race_round(race)
+            if confirmed is not None:
+                return confirmed
+
+        if race.failures.failures:
+            return race.failures.result(self.get_name(), finding.vulnerability_class, "Email race")
+        return ValidationResult(
+            validator=self.get_name(), status="not_confirmed",
+            finding_class=finding.vulnerability_class, confidence=0.1,
+            summary=("Bounded concurrent email changes did not produce a controlled-mailbox "
+                     "confirmation whose account readback contained the target address."),
+            evidence=(f"Tried {race.sent_pairs} request pair(s); no target-address readback."
+                      + race.spread_note()),
+            raw_output=str({"pairs": race.sent_pairs, "readback": False,
+                            "pair_spread_ms": race.pair_spreads}))
+
+    def _email_race_setup(self, finding: Finding,
+                          exchange: HttpExchange) -> _EmailRace | ValidationResult:
+        """The session, controlled address and account page the rounds share; or the skip/block result."""
         from .transport import bind_session
 
         pairs = parse_qsl(exchange.request_body or "", keep_blank_values=True)
@@ -971,132 +1070,127 @@ class RaceConditionValidator(Validator):
         mailbox_host = urlsplit(self.mailbox_url).hostname or ""
         controlled = f"race-{uuid.uuid4().hex[:12]}@{mailbox_host}"
         account_url = urljoin(exchange.url, "/my-account")
-        seen_links: set[str] = set()
-        sent_pairs = 0
-        pair_spreads: list[float | None] = []
+        return _EmailRace(finding, exchange, executor, session_ref, request_headers, mailbox_host,
+                          controlled, account_url, list(pairs))
 
-        def spread_note() -> str:
-            known = [s for s in pair_spreads if s is not None]
-            return (f" Max pair dispatch spread {max(known):.3f} ms." if known else "")
+    async def _email_execute(self, race: _EmailRace, request, **kwargs):
+        """One send, counted in the race's failures; a raised send answers ok=False."""
+        race.failures.attempted += 1
+        label = SendFailures.label(request.method, request.url)
+        try:
+            result = await race.executor.execute(request, **kwargs)
+        except Exception as e:  # boundary: error recorded in failures; answer ok=False
+            race.failures.exception(label, e)
+            from types import SimpleNamespace
+            return SimpleNamespace(ok=False, body="")
+        race.failures.outcome(label, result)
+        return result
 
-        current_pairs = list(pairs)
+    def _email_prepare_change(self, race: _EmailRace, email_value: str):
+        """The email-change send for `email_value`, built before the shared release."""
+        from harness.run_context import TypedRequest
+        exchange = race.exchange
+        # Build the typed request before the shared release.
+        typed = TypedRequest(exchange.method, exchange.url,
+                             headers=race.request_headers, body=race.body_for(email_value))
 
-        def body_for(email_value: str) -> str:
-            return urlencode([(k, email_value if k.lower() == "email" else v)
-                              for k, v in current_pairs])
+        async def send():
+            return await self._email_execute(
+                race, typed, capability=self.get_name(), session_ref=race.session_ref)
+        return send
 
-        failures = SendFailures()
+    async def _email_fetch(self, race: _EmailRace, url: str, *, bound: bool = False):
+        """A GET, in the request's session when `bound`, else with no credentials."""
+        from harness.run_context import TypedRequest
+        return await self._email_execute(
+            race, TypedRequest("GET", url, headers=race.request_headers if bound else {}),
+            capability=self.get_name(), session_ref=race.session_ref if bound else None)
 
-        async def execute(request, **kwargs):
-            failures.attempted += 1
-            label = SendFailures.label(request.method, request.url)
-            try:
-                result = await executor.execute(request, **kwargs)
-            except Exception as e:  # boundary: error recorded in failures; answer ok=False
-                failures.exception(label, e)
-                from types import SimpleNamespace
-                return SimpleNamespace(ok=False, body="")
-            failures.outcome(label, result)
-            return result
+    async def _email_race_round(self, race: _EmailRace) -> ValidationResult | None:
+        """One fresh form, one concurrent pair, then the mailbox's confirmation links followed."""
+        await self._email_refresh_form(race)
+        responses, dispatch = await self._fire_together(
+            [self._email_prepare_change(race, self.target_email),
+             self._email_prepare_change(race, race.controlled)])
+        race.pair_spreads.append(dispatch["spread_ms"])
+        race.sent_pairs += 1
+        if not any(r is not None and getattr(r, "ok", False)
+                   for r in responses):
+            return None
+        pages = await self._email_mailbox_pages(race)
+        if pages is None:
+            return None
+        return await self._email_follow_confirmations(race, self._email_confirmation_links(race, pages))
 
-        def prepare_change(email_value: str):
-            # Build the typed request before the shared release.
-            typed = TypedRequest(exchange.method, exchange.url,
-                                 headers=request_headers, body=body_for(email_value))
+    async def _email_refresh_form(self, race: _EmailRace) -> None:
+        """Stateful feature crawling submitted this form once to capture its
+        shape, so its anti-CSRF value may already be spent.  Mint a fresh
+        session-bound form immediately before every pair."""
+        exchange = race.exchange
+        form_page = await self._email_fetch(race, race.account_url, bound=True)
+        if form_page.ok:
+            from harness.feature_workflow import extract_forms
+            wanted_path = urlsplit(exchange.url).path
+            form = next((f for f in extract_forms(form_page.body or "", race.account_url)
+                         if urlsplit(f.action).path == wanted_path
+                         and f.method.upper() == (exchange.method or "POST").upper()), None)
+            if form is not None:
+                fresh_pairs = parse_qsl(form.body(), keep_blank_values=True)
+                if any(k.lower() == "email" for k, _ in fresh_pairs):
+                    race.current_pairs = fresh_pairs
 
-            async def send():
-                return await execute(
-                    typed, capability=self.get_name(), session_ref=session_ref)
-            return send
+    async def _email_mailbox_pages(self, race: _EmailRace) -> list[tuple[Any, str]] | None:
+        """The mailbox page and each new same-host message it links; None when the mailbox did not answer."""
+        mailbox = await self._email_fetch(race, self.mailbox_url)
+        if not mailbox.ok:
+            return None
+        pages = [(self.mailbox_url, mailbox.body or "")]
+        for link in _links_from(self.mailbox_url, mailbox.body or ""):
+            if urlsplit(link).hostname == race.mailbox_host and link not in race.seen_links:
+                race.seen_links.add(link)
+                message = await self._email_fetch(race, link)
+                if message.ok:
+                    pages.append((link, message.body or ""))
+        return pages
 
-        async def fetch(url: str, *, bound: bool = False):
-            return await execute(
-                TypedRequest("GET", url, headers=request_headers if bound else {}),
-                capability=self.get_name(), session_ref=session_ref if bound else None)
-
-        def links_from(base: str, text: str) -> list[str]:
-            decoded = html.unescape(text or "")
-            values = re.findall(r'''(?:href=["']([^"']+)|
-                                     (https?://[^\s<>"']+))''', decoded, re.I | re.X)
-            return [urljoin(base, a or b).rstrip(".,)") for a, b in values]
-
-        for _ in range(self.email_race_rounds):
-            # Stateful feature crawling submitted this form once to capture its
-            # shape, so its anti-CSRF value may already be spent.  Mint a fresh
-            # session-bound form immediately before every pair.
-            form_page = await fetch(account_url, bound=True)
-            if form_page.ok:
-                from harness.feature_workflow import extract_forms
-                wanted_path = urlsplit(exchange.url).path
-                form = next((f for f in extract_forms(form_page.body or "", account_url)
-                             if urlsplit(f.action).path == wanted_path
-                             and f.method.upper() == (exchange.method or "POST").upper()), None)
-                if form is not None:
-                    fresh_pairs = parse_qsl(form.body(), keep_blank_values=True)
-                    if any(k.lower() == "email" for k, _ in fresh_pairs):
-                        current_pairs = fresh_pairs
-            responses, dispatch = await self._fire_together(
-                [prepare_change(self.target_email), prepare_change(controlled)])
-            pair_spreads.append(dispatch["spread_ms"])
-            sent_pairs += 1
-            if not any(r is not None and getattr(r, "ok", False)
-                       for r in responses):
+    def _email_confirmation_links(self, race: _EmailRace, pages: list[tuple[Any, str]]) -> list[str]:
+        """The application's confirm/change-email links on the pages that name the controlled address."""
+        confirmation_links: list[str] = []
+        app_host = urlsplit(race.exchange.url).hostname
+        for page_url, text in pages:
+            if race.controlled.lower() not in text.lower() and page_url != self.mailbox_url:
                 continue
+            for link in _links_from(page_url, text):
+                if (urlsplit(link).hostname == app_host
+                        and ("confirm" in link.lower()
+                             or "change-email" in link.lower())):
+                    confirmation_links.append(link)
+        return confirmation_links
 
-            mailbox = await fetch(self.mailbox_url)
-            if not mailbox.ok:
+    async def _email_follow_confirmations(self, race: _EmailRace,
+                                          confirmation_links: list[str]) -> ValidationResult | None:
+        """Follow each new link, then read the account back: confirmed when it shows the target address."""
+        for link in confirmation_links:
+            if link in race.seen_links:
                 continue
-            pages = [(self.mailbox_url, mailbox.body or "")]
-            for link in links_from(self.mailbox_url, mailbox.body or ""):
-                if urlsplit(link).hostname == mailbox_host and link not in seen_links:
-                    seen_links.add(link)
-                    message = await fetch(link)
-                    if message.ok:
-                        pages.append((link, message.body or ""))
-
-            confirmation_links: list[str] = []
-            app_host = urlsplit(exchange.url).hostname
-            for page_url, text in pages:
-                if controlled.lower() not in text.lower() and page_url != self.mailbox_url:
-                    continue
-                for link in links_from(page_url, text):
-                    if (urlsplit(link).hostname == app_host
-                            and ("confirm" in link.lower()
-                                 or "change-email" in link.lower())):
-                        confirmation_links.append(link)
-
-            for link in confirmation_links:
-                if link in seen_links:
-                    continue
-                seen_links.add(link)
-                await fetch(link, bound=True)
-                readback = await fetch(account_url, bound=True)
-                visible = html.unescape(re.sub(r"<[^>]+>", " ", readback.body or ""))
-                visible = " ".join(visible.lower().split())
-                target_is_current = (
-                    f"your email is: {self.target_email.lower()}" in visible)
-                if readback.ok and target_is_current:
-                    return ValidationResult(
-                        validator=self.get_name(), status="confirmed",
-                        finding_class=finding.vulnerability_class, confidence=0.95,
-                        summary=("Concurrent email changes crossed their validation state: "
-                                 "a link delivered to the controlled mailbox changed the "
-                                 "authenticated account to the independently declared target address."),
-                        evidence=(f"Independent account readback contained target address after "
-                                  f"{sent_pairs} bounded request pair(s); mailbox/token values redacted."
-                                  + spread_note()),
-                        raw_output=str({"pairs": sent_pairs, "readback": True,
-                                        "controlled_mailbox": "[REDACTED]",
-                                        "pair_spread_ms": pair_spreads}))
-
-        if failures.failures:
-            return failures.result(self.get_name(), finding.vulnerability_class, "Email race")
-        return ValidationResult(
-            validator=self.get_name(), status="not_confirmed",
-            finding_class=finding.vulnerability_class, confidence=0.1,
-            summary=("Bounded concurrent email changes did not produce a controlled-mailbox "
-                     "confirmation whose account readback contained the target address."),
-            evidence=(f"Tried {sent_pairs} request pair(s); no target-address readback."
-                      + spread_note()),
-            raw_output=str({"pairs": sent_pairs, "readback": False,
-                            "pair_spread_ms": pair_spreads}))
+            race.seen_links.add(link)
+            await self._email_fetch(race, link, bound=True)
+            readback = await self._email_fetch(race, race.account_url, bound=True)
+            visible = html.unescape(re.sub(r"<[^>]+>", " ", readback.body or ""))
+            visible = " ".join(visible.lower().split())
+            target_is_current = (
+                f"your email is: {self.target_email.lower()}" in visible)
+            if readback.ok and target_is_current:
+                return ValidationResult(
+                    validator=self.get_name(), status="confirmed",
+                    finding_class=race.finding.vulnerability_class, confidence=0.95,
+                    summary=("Concurrent email changes crossed their validation state: "
+                             "a link delivered to the controlled mailbox changed the "
+                             "authenticated account to the independently declared target address."),
+                    evidence=(f"Independent account readback contained target address after "
+                              f"{race.sent_pairs} bounded request pair(s); mailbox/token values redacted."
+                              + race.spread_note()),
+                    raw_output=str({"pairs": race.sent_pairs, "readback": True,
+                                    "controlled_mailbox": "[REDACTED]",
+                                    "pair_spread_ms": race.pair_spreads}))
+        return None

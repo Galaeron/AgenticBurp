@@ -9,8 +9,10 @@ phase; the prompt saying so is not the control.
 Dangerous tools. A tool call in the dangerous set (today: an http_send with a
 writing method) goes through a three-state gate: ALLOW (not dangerous),
 CONFIRM (needs the operator's yes: the harness asks its approver, and no answer
-or no approver is a refusal), DENY (unknown tool). Each decision is logged with
-its actor.
+or no approver is a refusal), DENY (unknown tool). The operator's approval
+rules (approvals.py) can only make a state stricter. Each decision is logged
+with its actor, the rule it matched and its answer, and handed to the sink
+(the run's ledger) when one is set.
 
 Budgets. Turns, model tokens, sends (500 by default) and wall-clock seconds.
 The last `wrap_up_turns` turns, and the last `wrap_up_seconds`, are a reserve:
@@ -37,7 +39,9 @@ class ToolDecision(str, Enum):
     DENY = "deny"
 
 
-# approver(tool, args) -> True (yes), False (no) or None (no answer).
+# An approver: an object with `ask(request)` (approvals.CliApprover,
+# approvals.QueueApprover) or a callable approver(tool, args); either answers
+# True (yes), False (no) or None (no answer), directly or awaited.
 Approver = Callable[[str, dict], "Awaitable[bool | None] | bool | None"]
 
 
@@ -66,10 +70,13 @@ class PhaseGate:
 
 @dataclass
 class ToolGate:
-    """The three-state confirmation gate for a dangerous-tool set."""
+    """The three-state confirmation gate for a dangerous-tool set, narrowed by
+    the operator's approval rules (approvals.RuleSet: the stricter state wins)."""
     known: frozenset[str]
-    approver: Approver | None = None
+    approver: Any = None
     log: list[dict] = field(default_factory=list)
+    rules: Any = None
+    sink: Callable[[dict], None] | None = None
 
     @staticmethod
     def dangerous(tool: str, args: dict) -> bool:
@@ -87,30 +94,55 @@ class ToolGate:
             probe["method"] = base_method
         return ToolDecision.CONFIRM if self.dangerous(tool, probe) else ToolDecision.ALLOW
 
-    async def decide(self, tool: str, args: dict, *, agent: str, base_method: str = "") -> str:
+    async def decide(self, tool: str, args: dict, *, agent: str, base_method: str = "",
+                     base_url: str = "") -> str:
         """"" when the call may run, else the refusal."""
+        from harness.unsafe_agent import approvals
         state = self.classify(tool, args, base_method=base_method)
+        request = approvals.request_of(tool, args, agent=agent, base_method=base_method,
+                                       base_url=base_url)
+        rule = self.rules.match(request) if self.rules is not None else None
+        if rule is not None:
+            state = approvals.stricter(state, rule.decision)
+        label = rule.label if rule is not None else ""
         if state is ToolDecision.ALLOW:
+            if rule is not None:
+                self._record(request, state, "operator-rule", True, label, "allow")
             return ""
         if state is ToolDecision.DENY:
-            self._record(tool, agent, state, "harness", False)
-            return f"refused: unknown tool {tool!r}"
+            ruled = rule is not None and rule.decision is ToolDecision.DENY
+            self._record(request, state, "operator-rule" if ruled else "harness", False, label,
+                         "deny")
+            if tool not in self.known:
+                return f"refused: unknown tool {tool!r}"
+            return f"refused: the operator's approval rule {label!r} denies this call"
         answer = None
         if self.approver is not None:
-            answer = self.approver(tool, dict(args or {}))
+            ask = getattr(self.approver, "ask", None)
+            answer = ask(request) if ask is not None else self.approver(tool, dict(args or {}))
             if isinstance(answer, Awaitable):
                 answer = await answer
         approved = answer is True
-        self._record(tool, agent, state, "operator" if self.approver else "harness", approved)
+        # The one who answered when the approver records it (QueueApprover), else its own name.
+        answered_by = getattr(self.approver, "answered_by", None)
+        answerer = answered_by.get(request.request_id) if isinstance(answered_by, dict) else None
+        actor = str(answerer or (getattr(self.approver, "actor", "operator")
+                                 if self.approver is not None else "harness"))
+        self._record(request, state, actor, approved, label,
+                     "yes" if approved else "no" if answer is False else "none")
         if approved:
             return ""
         return ("refused: this tool call needs the operator's confirmation, and "
                 + ("the operator declined it" if answer is False else "none was given"))
 
-    def _record(self, tool: str, agent: str, state: ToolDecision, actor: str,
-                approved: bool) -> None:
-        self.log.append({"tool": tool, "agent": agent, "state": state.value, "actor": actor,
-                         "approved": approved, "at": time.time()})
+    def _record(self, request: Any, state: ToolDecision, actor: str, approved: bool,
+                rule: str, answer: str) -> None:
+        entry = {"tool": request.tool, "agent": request.agent, "state": state.value,
+                 "actor": actor, "approved": approved, "rule": rule,
+                 "request": request.summary, "answer": answer, "at": time.time()}
+        self.log.append(entry)
+        if self.sink is not None:
+            self.sink(dict(entry))
 
 
 @dataclass(frozen=True)

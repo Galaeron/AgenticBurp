@@ -189,6 +189,171 @@ def _ledger_blob_hashes(conn: sqlite3.Connection, refs: set[str]) -> set[str]:
     return hashes
 
 
+def _in_list(values: set[str]) -> str:
+    """The `?,?,...` placeholder list for one IN clause over `values`."""
+    return ",".join("?" for _ in values)
+
+
+def _delete_in(conn: sqlite3.Connection, sql: str, values: set[str]) -> int:
+    """Run `sql` (its `{}` is the IN list) over `values`; 0 without SQL when the set is empty."""
+    if not values:
+        return 0
+    return conn.execute(sql.format(_in_list(values)), list(values)).rowcount
+
+
+class _WipeTargets:
+    """The target host's identity sets and the evidence blobs only it references, all read
+    before any delete (see the blob-guard comment above)."""
+
+    def __init__(self, conn: sqlite3.Connection, host: str) -> None:
+        # (a) The target host's identity sets, read from `findings` -- the
+        # only table where `host` is a directly-owned column tying every
+        # other identity (case_id/finding_id/fingerprint/proof_id) back to
+        # one engagement.
+        target_rows = conn.execute(
+            "SELECT case_id, finding_id, fingerprint, proof_id FROM findings WHERE host = ?",
+            (host,),
+        ).fetchall()
+        self.case_ids = {r[0] for r in target_rows if r[0]}
+        self.finding_ids = {r[1] for r in target_rows if r[1]}
+        self.fingerprints = {r[2] for r in target_rows if r[2]}
+        self.proof_ids = {r[3] for r in target_rows if r[3]}
+        self.refs = self.case_ids | self.finding_ids
+
+        # (b) Snapshot every OTHER host's identity space now, before any
+        # delete below -- so the blob-sharing guard can never be corrupted
+        # mid-wipe by our own deletes of the target host's rows.
+        other_rows = conn.execute(
+            "SELECT case_id, finding_id FROM findings WHERE host != ?", (host,)
+        ).fetchall()
+        other_refs = {r[0] for r in other_rows if r[0]} | {r[1] for r in other_rows if r[1]}
+
+        candidate = _ledger_blob_hashes(conn, self.refs)
+        other_referenced = _ledger_blob_hashes(conn, other_refs)
+        # Observation evidence follows the same shared-blob rule -- the
+        # target host's observation blobs are candidates, and any blob another
+        # host's observation names is protected.
+        target_observations = conn.execute(
+            "SELECT observation_id, evidence_sha256 FROM exchange_observations WHERE host = ?",
+            (host,)).fetchall()
+        self.observation_ids = {r[0] for r in target_observations}
+        candidate |= {r[1] for r in target_observations if r[1]}
+        other_referenced |= {r[0] for r in conn.execute(
+            "SELECT evidence_sha256 FROM exchange_observations WHERE host != ? AND evidence_sha256 != ''",
+            (host,))}
+        self.blobs_to_delete = candidate - other_referenced
+
+
+def _wipe_evidence(conn: sqlite3.Connection, host: str, t: _WipeTargets, counts: dict[str, int]) -> None:
+    """Observations, the target-only evidence blobs and the findings' ledger events."""
+    counts["observation_attributions"] = _delete_in(
+        conn, "DELETE FROM observation_attributions WHERE observation_id IN ({})", t.observation_ids)
+    counts["exchange_observations"] = conn.execute(
+        "DELETE FROM exchange_observations WHERE host = ?", (host,)).rowcount
+    # (c) evidence_blobs -- ONLY the target-only subset computed above.
+    counts["evidence_blobs"] = _delete_in(
+        conn, "DELETE FROM evidence_blobs WHERE sha256 IN ({})", t.blobs_to_delete)
+    # (d) ledger_events -- finding_ref IN (case_ids UNION finding_ids).
+    # Their ledger_chain rows go first (the subquery needs the events).
+    counts["ledger_chain"] = _delete_in(
+        conn, "DELETE FROM ledger_chain WHERE event_id IN (SELECT event_id FROM ledger_events "
+              "WHERE finding_ref IN ({}))", t.refs)
+    counts["ledger_events"] = _delete_in(
+        conn, "DELETE FROM ledger_events WHERE finding_ref IN ({})", t.refs)
+
+
+def _wipe_proofs(conn: sqlite3.Connection, t: _WipeTargets, counts: dict[str, int]) -> None:
+    """(e) proof_records -- case_id, finding_ref, and proof_id are all
+    real, confirmed columns on this table; a row matching any of them
+    belongs to one of the target host's findings."""
+    if t.refs or t.proof_ids:
+        clauses = []
+        params: list[str] = []
+        if t.refs:
+            clauses.append(f"case_id IN ({_in_list(t.refs)})")
+            params.extend(t.refs)
+            clauses.append(f"finding_ref IN ({_in_list(t.refs)})")
+            params.extend(t.refs)
+        if t.proof_ids:
+            clauses.append(f"proof_id IN ({_in_list(t.proof_ids)})")
+            params.extend(t.proof_ids)
+        counts["proof_records"] = conn.execute(
+            f"DELETE FROM proof_records WHERE {' OR '.join(clauses)}", params
+        ).rowcount
+    else:
+        counts["proof_records"] = 0
+    # A proof's persisted fingerprint goes with the proof.
+    counts["proof_identity"] = conn.execute(
+        "DELETE FROM proof_identity WHERE proof_id NOT IN (SELECT proof_id FROM proof_records)"
+    ).rowcount
+    conn.execute("DELETE FROM proof_evidence_source "
+                 "WHERE proof_id NOT IN (SELECT proof_id FROM proof_records)")
+    conn.execute("DELETE FROM proof_assessment "
+                 "WHERE proof_id NOT IN (SELECT proof_id FROM proof_records)")
+    # (f) finding_observations -- fingerprint IN fingerprints.
+    counts["finding_observations"] = _delete_in(
+        conn, "DELETE FROM finding_observations WHERE fingerprint IN ({})", t.fingerprints)
+    # Finding dedup: the inputs the target host's findings named.
+    counts["finding_inputs"] = _delete_in(
+        conn, "DELETE FROM finding_inputs WHERE fingerprint IN ({})", t.fingerprints)
+
+
+def _wipe_plans(conn: sqlite3.Connection, host: str, counts: dict[str, int]) -> None:
+    """(g) The host's test plans and the rows keyed on their plan_id.
+    validation_runs has no host column and no ON DELETE CASCADE (and
+    _connect() does not enable PRAGMA foreign_keys), so it must be wiped
+    via its plan_id FK into test_plans BEFORE test_plans is deleted --
+    otherwise the subquery finds no plan_ids and the rows orphan. The
+    correlated subquery makes an unknown/empty host a clean 0-row no-op."""
+    counts["validation_runs"] = conn.execute(
+        "DELETE FROM validation_runs WHERE plan_id IN "
+        "(SELECT plan_id FROM test_plans WHERE host = ?)",
+        (host,),
+    ).rowcount
+    conn.execute("DELETE FROM plan_dispatch_notes WHERE plan_id IN "
+                 "(SELECT plan_id FROM test_plans WHERE host = ?)", (host,))
+    # The plane's dispatch nonces, and the dispatch/submission/refusal
+    # ledger events the server keys on "plan:<plan_id>".
+    conn.execute("DELETE FROM plane_dispatches WHERE plan_id IN "
+                 "(SELECT plan_id FROM test_plans WHERE host = ?)", (host,))
+    counts["ledger_chain"] += conn.execute(
+        "DELETE FROM ledger_chain WHERE event_id IN (SELECT event_id FROM ledger_events "
+        "WHERE finding_ref IN (SELECT 'plan:' || plan_id FROM test_plans WHERE host = ?))",
+        (host,)).rowcount
+    counts["ledger_events"] += conn.execute(
+        "DELETE FROM ledger_events WHERE finding_ref IN "
+        "(SELECT 'plan:' || plan_id FROM test_plans WHERE host = ?)", (host,)).rowcount
+    counts["test_plans"] = conn.execute("DELETE FROM test_plans WHERE host = ?", (host,)).rowcount
+
+
+def _wipe_host_rows(conn: sqlite3.Connection, host: str, t: _WipeTargets, counts: dict[str, int]) -> None:
+    """Every other host/fingerprint-scoped table, then the findings and engagement state."""
+    for table in ("chains_detected", "coverage_overrides", "sessions", "issue_merges"):
+        counts[table] = conn.execute(f"DELETE FROM {table} WHERE host = ?", (host,)).rowcount
+    counts["finding_suppressions"] = _delete_in(
+        conn, "DELETE FROM finding_suppressions WHERE fingerprint IN ({})", t.fingerprints)
+    # (h) findings itself -- last, since (a) above already captured
+    # every identity this call needs from it.
+    counts["findings"] = conn.execute("DELETE FROM findings WHERE host = ?", (host,)).rowcount
+    # (i) engagement_state.
+    for table in ("engagement_state", "scoped_engagement_state", "engagement_parts"):
+        counts[table] = conn.execute(f"DELETE FROM {table} WHERE host = ?", (host,)).rowcount
+    # The operator's saved declarations for this host (any port when the
+    # caller names the bare host, one port when it names host:port).
+    counts["engagement_declarations"] = conn.execute(
+        "DELETE FROM engagement_declarations WHERE host = lower(?) OR host || ':' || port = lower(?)",
+        (host, host)).rowcount
+    # The operator's access-matrix answers for this host, every
+    # engagement (the bare host covers every port, host:port only that one).
+    # The table is created on first save, so a store without it has none.
+    try:
+        counts["access_matrix_answers"] = conn.execute(
+            "DELETE FROM access_matrix_answers WHERE host = lower(?) "
+            "OR substr(host, 1, length(?) + 1) = lower(?) || ':'", (host, host, host)).rowcount
+    except sqlite3.OperationalError:
+        counts["access_matrix_answers"] = 0
+
+
 def wipe_engagement(host: str) -> dict:
     """Explicit, callable-only "wipe engagement" action: permanently delete
     every row this store persisted for `host`, across every table where a
@@ -213,210 +378,12 @@ def wipe_engagement(host: str) -> dict:
     store_writer.drain_deferred_writes()
     conn = store_schema._connect()
     try:
-        # (a) The target host's identity sets, read from `findings` -- the
-        # only table where `host` is a directly-owned column tying every
-        # other identity (case_id/finding_id/fingerprint/proof_id) back to
-        # one engagement.
-        target_rows = conn.execute(
-            "SELECT case_id, finding_id, fingerprint, proof_id FROM findings WHERE host = ?",
-            (host,),
-        ).fetchall()
-        target_case_ids = {r[0] for r in target_rows if r[0]}
-        target_finding_ids = {r[1] for r in target_rows if r[1]}
-        target_fingerprints = {r[2] for r in target_rows if r[2]}
-        target_proof_ids = {r[3] for r in target_rows if r[3]}
-        target_refs = target_case_ids | target_finding_ids
-
-        # (b) Snapshot every OTHER host's identity space now, before any
-        # delete below -- so the blob-sharing guard can never be corrupted
-        # mid-wipe by our own deletes of the target host's rows.
-        other_rows = conn.execute(
-            "SELECT case_id, finding_id FROM findings WHERE host != ?", (host,)
-        ).fetchall()
-        other_refs = {r[0] for r in other_rows if r[0]} | {r[1] for r in other_rows if r[1]}
-
-        candidate = _ledger_blob_hashes(conn, target_refs)
-        other_referenced = _ledger_blob_hashes(conn, other_refs)
-        # Observation evidence follows the same shared-blob rule -- the
-        # target host's observation blobs are candidates, and any blob another
-        # host's observation names is protected.
-        target_observations = conn.execute(
-            "SELECT observation_id, evidence_sha256 FROM exchange_observations WHERE host = ?",
-            (host,)).fetchall()
-        target_observation_ids = {r[0] for r in target_observations}
-        candidate |= {r[1] for r in target_observations if r[1]}
-        other_referenced |= {r[0] for r in conn.execute(
-            "SELECT evidence_sha256 FROM exchange_observations WHERE host != ? AND evidence_sha256 != ''",
-            (host,))}
-        blobs_to_delete = candidate - other_referenced
-
+        targets = _WipeTargets(conn, host)
         counts: dict[str, int] = {}
-
-        if target_observation_ids:
-            placeholders = ",".join("?" for _ in target_observation_ids)
-            cur = conn.execute(
-                f"DELETE FROM observation_attributions WHERE observation_id IN ({placeholders})",
-                list(target_observation_ids))
-            counts["observation_attributions"] = cur.rowcount
-        else:
-            counts["observation_attributions"] = 0
-        cur = conn.execute("DELETE FROM exchange_observations WHERE host = ?", (host,))
-        counts["exchange_observations"] = cur.rowcount
-
-        # (c) evidence_blobs -- ONLY the target-only subset computed above.
-        if blobs_to_delete:
-            placeholders = ",".join("?" for _ in blobs_to_delete)
-            cur = conn.execute(
-                f"DELETE FROM evidence_blobs WHERE sha256 IN ({placeholders})",
-                list(blobs_to_delete),
-            )
-            counts["evidence_blobs"] = cur.rowcount
-        else:
-            counts["evidence_blobs"] = 0
-
-        # (d) ledger_events -- finding_ref IN (case_ids UNION finding_ids).
-        # Their ledger_chain rows go first (the subquery needs the events).
-        if target_refs:
-            placeholders = ",".join("?" for _ in target_refs)
-            counts["ledger_chain"] = conn.execute(
-                "DELETE FROM ledger_chain WHERE event_id IN (SELECT event_id FROM ledger_events "
-                f"WHERE finding_ref IN ({placeholders}))", list(target_refs)).rowcount
-            cur = conn.execute(
-                f"DELETE FROM ledger_events WHERE finding_ref IN ({placeholders})",
-                list(target_refs),
-            )
-            counts["ledger_events"] = cur.rowcount
-        else:
-            counts["ledger_chain"] = counts["ledger_events"] = 0
-
-        # (e) proof_records -- case_id, finding_ref, and proof_id are all
-        # real, confirmed columns on this table; a row matching any of them
-        # belongs to one of the target host's findings.
-        if target_refs or target_proof_ids:
-            clauses = []
-            params: list[str] = []
-            if target_refs:
-                clauses.append(f"case_id IN ({','.join('?' for _ in target_refs)})")
-                params.extend(target_refs)
-                clauses.append(f"finding_ref IN ({','.join('?' for _ in target_refs)})")
-                params.extend(target_refs)
-            if target_proof_ids:
-                clauses.append(f"proof_id IN ({','.join('?' for _ in target_proof_ids)})")
-                params.extend(target_proof_ids)
-            cur = conn.execute(
-                f"DELETE FROM proof_records WHERE {' OR '.join(clauses)}", params
-            )
-            counts["proof_records"] = cur.rowcount
-        else:
-            counts["proof_records"] = 0
-        # A proof's persisted fingerprint goes with the proof.
-        counts["proof_identity"] = conn.execute(
-            "DELETE FROM proof_identity WHERE proof_id NOT IN (SELECT proof_id FROM proof_records)"
-        ).rowcount
-        conn.execute("DELETE FROM proof_evidence_source "
-                     "WHERE proof_id NOT IN (SELECT proof_id FROM proof_records)")
-        conn.execute("DELETE FROM proof_assessment "
-                     "WHERE proof_id NOT IN (SELECT proof_id FROM proof_records)")
-
-        # (f) finding_observations -- fingerprint IN fingerprints.
-        if target_fingerprints:
-            placeholders = ",".join("?" for _ in target_fingerprints)
-            cur = conn.execute(
-                f"DELETE FROM finding_observations WHERE fingerprint IN ({placeholders})",
-                list(target_fingerprints),
-            )
-            counts["finding_observations"] = cur.rowcount
-        else:
-            counts["finding_observations"] = 0
-        # Finding dedup: the inputs the target host's findings named.
-        if target_fingerprints:
-            placeholders = ",".join("?" for _ in target_fingerprints)
-            counts["finding_inputs"] = conn.execute(
-                f"DELETE FROM finding_inputs WHERE fingerprint IN ({placeholders})",
-                list(target_fingerprints)).rowcount
-        else:
-            counts["finding_inputs"] = 0
-
-        # (g) every other confirmed host/fingerprint-scoped table.
-        # validation_runs has no host column and no ON DELETE CASCADE (and
-        # _connect() does not enable PRAGMA foreign_keys), so it must be wiped
-        # via its plan_id FK into test_plans BEFORE test_plans is deleted --
-        # otherwise the subquery finds no plan_ids and the rows orphan. The
-        # correlated subquery makes an unknown/empty host a clean 0-row no-op.
-        cur = conn.execute(
-            "DELETE FROM validation_runs WHERE plan_id IN "
-            "(SELECT plan_id FROM test_plans WHERE host = ?)",
-            (host,),
-        )
-        counts["validation_runs"] = cur.rowcount
-
-        conn.execute("DELETE FROM plan_dispatch_notes WHERE plan_id IN "
-                     "(SELECT plan_id FROM test_plans WHERE host = ?)", (host,))
-        # The plane's dispatch nonces, and the dispatch/submission/refusal
-        # ledger events the server keys on "plan:<plan_id>".
-        conn.execute("DELETE FROM plane_dispatches WHERE plan_id IN "
-                     "(SELECT plan_id FROM test_plans WHERE host = ?)", (host,))
-        counts["ledger_chain"] += conn.execute(
-            "DELETE FROM ledger_chain WHERE event_id IN (SELECT event_id FROM ledger_events "
-            "WHERE finding_ref IN (SELECT 'plan:' || plan_id FROM test_plans WHERE host = ?))",
-            (host,)).rowcount
-        counts["ledger_events"] += conn.execute(
-            "DELETE FROM ledger_events WHERE finding_ref IN "
-            "(SELECT 'plan:' || plan_id FROM test_plans WHERE host = ?)", (host,)).rowcount
-        cur = conn.execute("DELETE FROM test_plans WHERE host = ?", (host,))
-        counts["test_plans"] = cur.rowcount
-
-        cur = conn.execute("DELETE FROM chains_detected WHERE host = ?", (host,))
-        counts["chains_detected"] = cur.rowcount
-
-        cur = conn.execute("DELETE FROM coverage_overrides WHERE host = ?", (host,))
-        counts["coverage_overrides"] = cur.rowcount
-
-        cur = conn.execute("DELETE FROM sessions WHERE host = ?", (host,))
-        counts["sessions"] = cur.rowcount
-
-        cur = conn.execute("DELETE FROM issue_merges WHERE host = ?", (host,))
-        counts["issue_merges"] = cur.rowcount
-
-        if target_fingerprints:
-            placeholders = ",".join("?" for _ in target_fingerprints)
-            cur = conn.execute(
-                f"DELETE FROM finding_suppressions WHERE fingerprint IN ({placeholders})",
-                list(target_fingerprints),
-            )
-            counts["finding_suppressions"] = cur.rowcount
-        else:
-            counts["finding_suppressions"] = 0
-
-        # (h) findings itself -- last, since (a) above already captured
-        # every identity this call needs from it.
-        cur = conn.execute("DELETE FROM findings WHERE host = ?", (host,))
-        counts["findings"] = cur.rowcount
-
-        # (i) engagement_state.
-        cur = conn.execute("DELETE FROM engagement_state WHERE host = ?", (host,))
-        counts["engagement_state"] = cur.rowcount
-        cur = conn.execute("DELETE FROM scoped_engagement_state WHERE host = ?", (host,))
-        counts["scoped_engagement_state"] = cur.rowcount
-        cur = conn.execute("DELETE FROM engagement_parts WHERE host = ?", (host,))
-        counts["engagement_parts"] = cur.rowcount
-        # The operator's saved declarations for this host (any port when the
-        # caller names the bare host, one port when it names host:port).
-        cur = conn.execute(
-            "DELETE FROM engagement_declarations WHERE host = lower(?) OR host || ':' || port = lower(?)",
-            (host, host))
-        counts["engagement_declarations"] = cur.rowcount
-        # The operator's access-matrix answers for this host, every
-        # engagement (the bare host covers every port, host:port only that one).
-        # The table is created on first save, so a store without it has none.
-        try:
-            cur = conn.execute(
-                "DELETE FROM access_matrix_answers WHERE host = lower(?) "
-                "OR substr(host, 1, length(?) + 1) = lower(?) || ':'", (host, host, host))
-            counts["access_matrix_answers"] = cur.rowcount
-        except sqlite3.OperationalError:
-            counts["access_matrix_answers"] = 0
-
+        _wipe_evidence(conn, host, targets, counts)
+        _wipe_proofs(conn, targets, counts)
+        _wipe_plans(conn, host, counts)
+        _wipe_host_rows(conn, host, targets, counts)
         conn.commit()
         return counts
     finally:

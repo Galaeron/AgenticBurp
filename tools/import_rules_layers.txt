@@ -34,6 +34,7 @@ harness.evidence_audit
 harness.evidence_redaction
 harness.proof_assessment
 harness.exchange_text
+harness.finding_lifecycle
 harness.finding_triage
 harness.flow_kinds
 harness.global_throttle
@@ -163,7 +164,7 @@ harness.fast_path
 harness.feature_projection
 harness.github_advisories
 harness.header_noise_gate
-harness.iterative_agent
+harness.iterative_agent*
 harness.kev_check
 harness.leg_self_test
 harness.negative_controls
@@ -206,6 +207,7 @@ harness.pivot_memory
 harness.plan_dispatch
 harness.report_generator
 harness.report_negatives
+harness.report_sections
 harness.run_handoff
 harness.run_manifest
 harness.unsafe_agent*
@@ -219,6 +221,7 @@ harness.server*
 
 [tooling]
 # Developer and CI entry points and test support: nothing imports them.
+harness.data_maintenance_cli
 harness.chain_stage_patch
 harness.config_settings_gen
 harness.coverage_evidence_case

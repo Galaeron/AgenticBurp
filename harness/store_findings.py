@@ -421,7 +421,7 @@ def all_host_findings(url: str, include_suppressed: bool = False, *, engagement_
     # method + the finding's case coordinates (parameter_location/parameter_name/
     # principal_id, from its linked proof) are surfaced for issue grouping and
     # export -- additive keys; existing consumers read by name and are unaffected.
-    from harness import confirmation_gate, security
+    from harness import finding_lifecycle, security
     results = [
         {"url": u, "vulnerability_class": vc, "severity": sev, "confidence": conf, "summary": s,
          "evidence": ev, "suggested_test": st, "owasp_category": oc, "basis": basis,
@@ -431,10 +431,10 @@ def all_host_findings(url: str, include_suppressed: bool = False, *, engagement_
          # Explicit CONFIRMED/SUSPECTED/LEAD state so the findings API, the
          # report and the Burp tab can show status at a glance rather than a raw
          # confidence number.
-         "lifecycle_state": confirmation_gate.lifecycle_state(bool(confirmed), rv, evidence_source),
+         "lifecycle_state": finding_lifecycle.lifecycle_state(bool(confirmed), rv, evidence_source),
          # Why a LEAD is LEAD (refuted / untested / rejected / environment),
          # "" otherwise -- a refuted finding and an untested one are not the same.
-         "lead_reason": confirmation_gate.lead_reason(bool(confirmed), rv, evidence_source),
+         "lead_reason": finding_lifecycle.lead_reason(bool(confirmed), rv, evidence_source),
          "parameter_location": ploc or "", "parameter_name": pname or "",
          # Finding dedup: False only for a row written before finding_inputs existed
          # (no side row, no proof record) -- issues.issue_key then keeps
@@ -505,15 +505,15 @@ def _resolve_confirmation_proofs(results: list[dict]) -> None:
                 f"WHERE proof_id IN ({marks}) AND verdict = 'confirmed'", ids).fetchall()}
         finally:
             conn.close()
-    from harness import confirmation_gate
+    from harness import finding_lifecycle
     for r in pointed:
         if (r["proof_id"], r["case_id"]) in resolved:
             r["proof_status"] = "resolved"
         else:
             r["proof_status"] = "unavailable"
             r["confirmed"] = False
-            r["lifecycle_state"] = confirmation_gate.lifecycle_state(False, r["review_verdict"])
-            r["lead_reason"] = confirmation_gate.lead_reason(False, r["review_verdict"])
+            r["lifecycle_state"] = finding_lifecycle.lifecycle_state(False, r["review_verdict"])
+            r["lead_reason"] = finding_lifecycle.lead_reason(False, r["review_verdict"])
             r["oracle_verified"] = False
             r["verification_state"] = "candidate"
 

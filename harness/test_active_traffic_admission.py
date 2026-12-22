@@ -333,6 +333,9 @@ class _AdmissionFixture(unittest.TestCase):
             ("POST", "/ui/api/engagement/{host}/investigate"): (
                 f"/ui/api/engagement/{_IN_SCOPE}/investigate",
                 {"base_url": origin + "/", "operating_profile": "deep-assessment"}),
+            ("POST", "/unsafe-agent/runs"): ("/unsafe-agent/runs", {
+                "target_url": origin + "/", "exchanges": [self.exchange()]}),
+            ("POST", "/unsafe-agent/runs/{run_id}/resume"): ("/unsafe-agent/runs/r1/resume", {}),
         }
 
     def assert_refused_without_sends(self, key):

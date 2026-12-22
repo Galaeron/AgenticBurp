@@ -22,6 +22,7 @@ from unittest.mock import AsyncMock, patch
 import httpx
 
 import harness.ollama_client as mod
+from harness import ollama_client_context
 from harness.ollama_client import (
     ESTIMATED_LARGEST_PROMPT_TOKENS,
     OllamaClient,
@@ -245,7 +246,7 @@ class GuardCallerTests(_FreshBreaker, unittest.IsolatedAsyncioTestCase):
         # result does not depend on how fast this machine runs the calls.
         fake = FakeOllama(prompt_eval_count=2051, ps_status=500)
         client = self._client(fake)
-        with patch.object(mod, "_CONTEXT_PROBE_RETRY_SECONDS", 3600.0):
+        with patch.object(ollama_client_context, "_CONTEXT_PROBE_RETRY_SECONDS", 3600.0):
             for _ in range(3):
                 result = await client.chat_json_metered(model="qwen3:8b", system_prompt="s",
                                                         user_prompt=LONG_PROMPT)

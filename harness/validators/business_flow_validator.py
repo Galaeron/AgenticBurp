@@ -65,6 +65,7 @@ import secrets
 import string
 from urllib.parse import quote, urlsplit, urlunsplit
 
+from harness import run_changes
 from harness.models import Finding, HttpExchange
 from .base import Validator, ValidationResult
 from .readiness import Refusal, needs_writes
@@ -222,6 +223,7 @@ class BusinessFlowValidator(Validator):
         fields, body_kind = _parse(exchange.request_body or "")
         case_ref = finding.finding_id or finding.case_id or "business-flow-" + secrets.token_hex(8)
         case = _Case(finding, exchange, kind, case_ref, actor, headers, fields, body_kind)
+        case.objects = run_changes.finding_objects(self.run_context, finding, exchange.url, exchange.method)
         # One flow at a time per run-owned account: two flows on one basket or one
         # 2FA setting would read each other's effects.
         async with _object_lock(_origin(exchange.url) + "/__business_flow__/" + actor.session_id):
@@ -229,7 +231,7 @@ class BusinessFlowValidator(Validator):
                 if kind == MFA_DISABLE:
                     return await self._mfa(case)
                 if kind == COUPON_MISUSE:
-                    return await self._coupon(case)
+                    return case.objects.stamp(await self._coupon(case))
                 return await self._settlement(case)
             finally:
                 self._record_residue(case)
@@ -791,9 +793,11 @@ class BusinessFlowValidator(Validator):
 
     # -- 2. coupon / voucher misuse -----------------------------------------------------------
 
-    def _codes(self, case: _Case, original: str) -> list[tuple[str, str, bool]]:
+    def _codes(self, case: _Case, original: str, *,
+               confirming_only: bool = False) -> list[tuple[str, str, bool]]:
         """(label, code, may confirm) to try: a forged code of the captured code's
-        shape, then an expired code and another identity's code when the run knows one."""
+        shape, then an expired code and another identity's code when the run knows one
+        (`confirming_only`: only codes that may confirm, the ones a settlement sends)."""
         alphabet = (string.digits if original.isdigit() else
                     string.ascii_uppercase + string.digits if original.isupper() or not original else
                     string.ascii_letters + string.digits)
@@ -825,7 +829,10 @@ class BusinessFlowValidator(Validator):
             if code != original:
                 out.append(("an expired code", code, True))
         for code, declared_own in list(others.items())[:1]:
-            if code != original:
+            # Another identity's code is an object it owns: not sent past the cap.
+            if code == original or (confirming_only and not declared_own):
+                continue
+            if case.objects is None or case.objects.admit(f"coupon:{code}"):
                 out.append(("another identity's code", code, declared_own))
         return out
 
@@ -975,7 +982,7 @@ class BusinessFlowValidator(Validator):
         if not case.reads:
             return self._skip(case.finding.vulnerability_class,
                               "no read-back of the settled state was captured or declared")
-        codes = self._codes(case, loc[2])
+        codes = self._codes(case, loc[2], confirming_only=True)
         tampers = [_Tamper(-1, loc[1], "coupon", loc[2], code) for _l, code, ok in codes if ok]
         cleared = _with(case.fields, loc[1], "")
         flow_writes = len(case.prereqs) + 1
