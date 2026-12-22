@@ -43,7 +43,7 @@ import httpx
 from harness import global_throttle
 from harness.models import Finding, HttpExchange
 from .routing import LabelRule
-from .base import Validator, ValidationResult
+from .base import IMPACT_CONCURRENT_CLEAN, Validator, ValidationResult
 # reuse the sequence leg's authority-field machinery so routing/detection agree
 from .sequence_validator import _PRIV_FIELDS, _AUTHORITY_RE, _walk, _is_priv, _present_privileged
 from harness.validators.sqlmap import _looks_like_json, _content_type_of
@@ -301,7 +301,8 @@ class ToctouValidator(Validator):
                          f"{method}s were fired {burst_how}, {clean} returned a clean success, and "
                          f"a fresh GET shows the privileged value set. A single serialized write is the "
                          f"sequence leg's case; requiring concurrency + a state re-read isolates a "
-                         f"check-then-write atomicity failure on a privilege boundary.")
+                         f"check-then-write atomicity failure on a privilege boundary.",
+                impact_hits=clean, impact_trials=n, impact_unit=IMPACT_CONCURRENT_CLEAN)
         if failed:
             return ValidationResult(
                 self.name, "inconclusive", "toctou", confidence=0.0,

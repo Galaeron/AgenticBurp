@@ -63,7 +63,7 @@ from urllib.parse import parse_qsl, quote, unquote, urlencode, urljoin, urlsplit
 import httpx
 
 from .routing import LabelRule
-from .base import Validator, ValidationResult
+from .base import IMPACT_CONCURRENT_CLEAN, Validator, ValidationResult
 from .send_failures import SendFailures
 
 if TYPE_CHECKING:
@@ -799,7 +799,10 @@ class RaceConditionValidator(Validator):
                       f"left the object unchanged."
                       + (f" Volatile fields ignored: {', '.join(rb.volatile[:5])}." if rb.volatile
                          else "")),
-            raw_output=str(dict(raw, control_status=status, control_refused=refused)))
+            raw_output=str(dict(raw, control_status=status, control_refused=refused)),
+            # Measured impact: clean successes of the copies the burst fired.
+            impact_hits=clean, impact_trials=int(raw["burst_size"]),
+            impact_unit=IMPACT_CONCURRENT_CLEAN)
         result.baseline_artifact_id = rb.baseline_artifact
         result.attack_artifact_id = getattr(after_result, "artifact_id", "") or ""
         result.control_artifact_ids = tuple(
