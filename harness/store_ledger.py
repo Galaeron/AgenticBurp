@@ -12,7 +12,7 @@ from __future__ import annotations
 import hashlib
 import time
 import json
-from harness import store_layout
+from harness import store_rows
 from harness import store_schema
 from harness import store_writer
 
@@ -157,7 +157,7 @@ def ledger_events_for(finding_ref: str, *, engagement_id: str | None = None,
     conn = store_schema._connect()
     try:
         ownership = " AND engagement_id = ?" if engagement_id is not None else ""
-        params = (finding_ref, store_layout._engagement_partition(engagement_id)) if engagement_id is not None else (finding_ref,)
+        params = (finding_ref, store_rows._engagement_partition(engagement_id)) if engagement_id is not None else (finding_ref,)
         if captured_principal is not None:
             ownership += " AND captured_principal_id = ?"
             params += (captured_principal,)
@@ -201,7 +201,7 @@ def ledger_events_for_many(finding_refs: "list[str]", *, engagement_id: str | No
     try:
         placeholders = ",".join("?" for _ in refs)
         ownership = " AND engagement_id = ?" if engagement_id is not None else ""
-        params = refs + [store_layout._engagement_partition(engagement_id)] if engagement_id is not None else refs
+        params = refs + [store_rows._engagement_partition(engagement_id)] if engagement_id is not None else refs
         if captured_principal is not None:
             ownership += " AND captured_principal_id = ?"
             params = params + [captured_principal]

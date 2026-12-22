@@ -14,8 +14,9 @@ import hashlib
 import json
 
 from harness.categories import CANONICAL_CATEGORIES
+from harness import store_rows
+from harness import store_ddl
 from harness import store_findings
-from harness import store_layout
 from harness import store_schema
 from harness import store_state
 
@@ -24,69 +25,12 @@ class EngagementRevisionConflict(ValueError):
     """A caller tried to replace an engagement snapshot using a stale revision."""
 
 
-# Snapshot keys whose dict value is stored one row per entry (see
-# store_migrations._ENGAGEMENT_PARTS_SCHEMA). The endpoints map is nearly all of a
-# real snapshot (101.7 of 104.4 KB, 150 endpoints); one passive exchange changes one
-# or two endpoints, so a save rewrites those rows, not the whole map.
-_SPLIT_KEYS = frozenset({"endpoints"})
-
-
-def _engagement_rows(state: dict) -> dict:
-    """{(part, item): (ord, split, value_json)} for one snapshot."""
-    rows = {}
-    for position, (key, value) in enumerate(state.items()):
-        if key in _SPLIT_KEYS and isinstance(value, dict):
-            rows[(key, "")] = (position, 1, "{}")
-            for index, (entry, entry_value) in enumerate(value.items()):
-                rows[(key, "/" + entry)] = (index, 0, json.dumps(entry_value))
-        else:
-            rows[(key, "")] = (position, 0, json.dumps(value))
-    return rows
-
-
-def _read_engagement_parts(conn, host: str, engagement_id: str) -> dict:
-    """Reassemble a snapshot stored as parts, keys and entries in their saved order."""
-    state, split = {}, {}
-    for part, item, _, is_split, value_json in conn.execute(
-            "SELECT part, item, ord, split, value_json FROM engagement_parts "
-            "WHERE engagement_id = ? AND host = ? ORDER BY item != '', ord",
-            (engagement_id, host)):
-        if not item:
-            state[part] = {} if is_split else json.loads(value_json)
-            if is_split:
-                split[part] = state[part]
-        elif part in split:
-            split[part][item[1:]] = json.loads(value_json)
-    return state
-
-
-def _write_engagement_parts(conn, host: str, engagement_id: str, state: dict) -> int:
-    """Store `state` as parts, writing only rows that changed; returns bytes written."""
-    stored = {(part, item): (ord_, is_split, value_json) for part, item, ord_, is_split, value_json in conn.execute(
-        "SELECT part, item, ord, split, value_json FROM engagement_parts WHERE engagement_id = ? AND host = ?",
-        (engagement_id, host))}
-    wanted = _engagement_rows(state)
-    changed = [(engagement_id, host, part, item, *row) for (part, item), row in wanted.items()
-               if stored.get((part, item)) != row]
-    gone = [(engagement_id, host, part, item) for (part, item) in stored if (part, item) not in wanted]
-    if changed:
-        conn.executemany(
-            "INSERT INTO engagement_parts (engagement_id, host, part, item, ord, split, value_json) "
-            "VALUES (?,?,?,?,?,?,?) ON CONFLICT(engagement_id, host, part, item) DO UPDATE SET "
-            "ord = excluded.ord, split = excluded.split, value_json = excluded.value_json", changed)
-    if gone:
-        conn.executemany("DELETE FROM engagement_parts WHERE engagement_id = ? AND host = ? "
-                         "AND part = ? AND item = ?", gone)
-    # ensure_ascii JSON: one byte per char. Keys count too: they are written with the row.
-    return sum(len(row[2]) + len(row[3]) + len(row[6]) for row in changed)
-
-
 def _read_engagement(conn, host: str, engagement_id: str) -> tuple[dict | None, int]:
     row = conn.execute(
         "SELECT state_json, revision FROM scoped_engagement_state WHERE engagement_id=? AND host=?",
         (engagement_id, host)).fetchone()
     if row is not None and row[0] == "":
-        return _read_engagement_parts(conn, host, engagement_id), row[1]
+        return store_rows._read_engagement_parts(conn, host, engagement_id), row[1]
     if row is None and not engagement_id:
         legacy = conn.execute("SELECT state_json FROM engagement_state WHERE host=?", (host,)).fetchone()
         row = (legacy[0], 0) if legacy else None
@@ -101,7 +45,7 @@ def _read_engagement(conn, host: str, engagement_id: str) -> tuple[dict | None, 
 def _write_engagement(conn, host, engagement_id, state, revision):
     snapshot = dict(state)
     snapshot.update(host=host, _engagement_id=engagement_id, _snapshot_revision=revision)
-    store_state._ENGAGEMENT_WRITE.bytes = _write_engagement_parts(conn, host, engagement_id, snapshot)
+    store_state._ENGAGEMENT_WRITE.bytes = store_rows._write_engagement_parts(conn, host, engagement_id, snapshot)
     conn.execute(
         "INSERT INTO scoped_engagement_state (engagement_id,host,revision,state_json,updated_at) "
         "VALUES (?,?,?,'',?) ON CONFLICT(engagement_id,host) DO UPDATE SET "
@@ -117,7 +61,7 @@ def save_engagement(host: str, state: dict, *, engagement_id: str = "",
     New read/modify/write callers should use mutate_engagement. Legacy callers
     supplying an unversioned whole snapshot retain replacement semantics.
     """
-    engagement_id = store_layout._engagement_partition(engagement_id)
+    engagement_id = store_rows._engagement_partition(engagement_id)
     if "_engagement_id" in state and state["_engagement_id"] != engagement_id:
         raise EngagementRevisionConflict("engagement snapshot belongs to another partition")
     if expected_revision is None:
@@ -148,7 +92,7 @@ def save_engagement(host: str, state: dict, *, engagement_id: str = "",
 
 def load_engagement(host: str, *, engagement_id: str = "") -> dict | None:
     """Read only the requested (engagement_id, host) partition, with revision."""
-    engagement_id = store_layout._engagement_partition(engagement_id)
+    engagement_id = store_rows._engagement_partition(engagement_id)
     conn = store_schema._connect()
     try:
         state, revision = _read_engagement(conn, host, engagement_id)
@@ -167,7 +111,7 @@ def mutate_engagement(host: str, mutator, *, engagement_id: str = "",
     BEGIN IMMEDIATE serializes writers across connections/processes. Errors
     roll back without publishing a partial snapshot; revisions are monotonic.
     """
-    engagement_id = store_layout._engagement_partition(engagement_id)
+    engagement_id = store_rows._engagement_partition(engagement_id)
     conn = store_schema._connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
@@ -250,7 +194,7 @@ def list_knowledge_notes(limit: int = 500, engagement_id: str | None = None) -> 
 
 def is_chain_already_detected(url: str, signature: str, *, engagement_id: str = "") -> bool:
     if engagement_id:
-        signature = json.dumps([store_layout._engagement_partition(engagement_id), signature])
+        signature = json.dumps([store_rows._engagement_partition(engagement_id), signature])
     host = store_findings.host_of(url)
     conn = store_schema._connect()
     try:
@@ -265,7 +209,7 @@ def is_chain_already_detected(url: str, signature: str, *, engagement_id: str = 
 
 def mark_chain_detected(url: str, signature: str, *, engagement_id: str = "") -> None:
     if engagement_id:
-        signature = json.dumps([store_layout._engagement_partition(engagement_id), signature])
+        signature = json.dumps([store_rows._engagement_partition(engagement_id), signature])
     host = store_findings.host_of(url)
     conn = store_schema._connect()
     try:
@@ -581,7 +525,7 @@ def save_engagement_declarations(host: str, port: int, *, protected_paths: list[
                 "INSERT OR REPLACE INTO engagement_declarations (host, port, protected_paths_json, "
                 "owners_json, declarations_version, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
                 (host, port, json.dumps(list(protected_paths)), json.dumps(list(owners)),
-                 store_schema._DECLARATIONS_VERSION, time.time()))
+                 store_ddl._DECLARATIONS_VERSION, time.time()))
         conn.commit()
     finally:
         conn.close()
@@ -595,7 +539,7 @@ def load_engagement_declarations(host: str, port: int) -> dict | None:
         row = conn.execute(
             "SELECT protected_paths_json, owners_json, updated_at FROM engagement_declarations "
             "WHERE host = ? AND port = ? AND declarations_version = ?",
-            ((host or "").lower(), port, store_schema._DECLARATIONS_VERSION)).fetchone()
+            ((host or "").lower(), port, store_ddl._DECLARATIONS_VERSION)).fetchone()
     finally:
         conn.close()
     if row is None:

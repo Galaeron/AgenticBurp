@@ -23,7 +23,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from harness import evidence_ledger, store, store_engagement, store_migrations, store_writer
+from harness import evidence_ledger, store, store_engagement, store_migrations, store_rows, store_writer
 
 _FIXTURES = Path(__file__).resolve().parent / "testing_fixtures"
 _C1D0DB35_SQL = _FIXTURES / "state_schema_c1d0db35.sql"
@@ -317,7 +317,7 @@ class EngagementPartsTests(_TempStore):
             return real(conn, host, engagement_id, state)
 
         saved = store.save_engagement("ctl.example", _real_snapshot())
-        with patch.object(store_engagement, "_write_engagement_parts", rewrite_all):
+        with patch.object(store_rows, "_write_engagement_parts", rewrite_all):
             again, _ = self._bytes_of(lambda: store.save_engagement("ctl.example", saved))
         self.assertGreater(again, len(json.dumps(saved)) * 0.9)
 

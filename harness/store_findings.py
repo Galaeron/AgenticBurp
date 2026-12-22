@@ -1,7 +1,7 @@
 """Findings repository of the harness state store.
 
-Finding identity (fingerprint), persistence, reads, suppressions and
-issue merges.
+Finding persistence, reads, suppressions and issue merges (the fingerprint is
+store_rows.finding_fingerprint).
 
 Part of the split of harness.store. Callers outside the store import these names from
 harness.store, the facade. Other store modules import this module and read its names at
@@ -11,62 +11,13 @@ store_state.
 from __future__ import annotations
 import sqlite3
 import time
-import hashlib
-import json
 from urllib.parse import urlparse
 
 from harness.models import HttpExchange, Finding
+from harness import store_rows
+from harness import store_ddl
 from harness import store_layout
 from harness import store_schema
-
-
-# Bump when finding_fingerprint's formula changes, so _connect re-fingerprints
-# existing rows once (guarded by PRAGMA user_version).
-_FINGERPRINT_ALGO_VERSION = 3
-
-
-def _normalize_endpoint(url: str) -> str:
-    """Endpoint identity with volatile query VALUES stripped but structure kept:
-    scheme://netloc/path plus the sorted set of query PARAM NAMES. So ?id=1 and
-    ?id=2 collapse to the same endpoint, while ?a= and ?b= stay distinct."""
-    from urllib.parse import urlsplit, parse_qsl
-    parts = urlsplit(url or "")
-    names = sorted({k for k, _ in parse_qsl(parts.query, keep_blank_values=True)})
-    query = ("?" + ",".join(names)) if names else ""
-    return f"{parts.scheme}://{parts.netloc}{parts.path}{query}"
-
-
-def finding_fingerprint(host: str, method: str, url: str, vulnerability_class: str,
-                        *, parameter_location: str = "", parameter_name: str = "",
-                        principal_id: str = "", engagement_id: str = "") -> str:
-    """Stable STRUCTURAL identity for a finding.
-
-    Keyed on canonical vulnerability class + host + normalized endpoint +
-    parameter/object + identity context -- deliberately NOT the LLM-written
-    summary. The old formula hashed `summary`, so re-running with differently
-    worded prose for the same underlying issue produced a different
-    fingerprint, defeating suppression and duplicating findings. Two runs that
-    word the same issue differently now hash identically.
-    """
-    # legacy_canonicalize, not canonicalize: suppressions and observations key on this
-    # hash, so the finding-dedup class readings (2026-11-03) live in issues.issue_key.
-    from harness.categories import legacy_canonicalize
-    check = legacy_canonicalize(vulnerability_class) or (vulnerability_class or "").lower()
-    fingerprint = hashlib.sha256("\x1f".join([
-        host or "",
-        (method or "").upper(),
-        _normalize_endpoint(url),
-        check,
-        (parameter_location or "").lower(),
-        # parameter_name is a case-sensitive input identity (e.g. `userId`
-        # vs `userid` are distinct fields on many APIs) -- do not fold its case,
-        # unlike parameter_location which is a fixed, case-irrelevant enum.
-        parameter_name or "",
-        principal_id or "",
-    ]).encode("utf-8")).hexdigest()
-    if engagement_id:
-        return hashlib.sha256(json.dumps([store_layout._engagement_partition(engagement_id), fingerprint]).encode()).hexdigest()
-    return fingerprint
 
 
 def host_of(url: str) -> str:
@@ -83,7 +34,7 @@ def persist_findings(exchange: HttpExchange, agent_name: str, findings: list[Fin
     if not findings:
         return
     host = host_of(exchange.url)
-    engagement_id = store_layout._engagement_partition(engagement_id)
+    engagement_id = store_rows._engagement_partition(engagement_id)
     # Always record the captured principal. prior_findings_summary filters
     # by it in every partition, so storing "" for the default (host-wide) pile
     # made a site's earlier findings invisible to later analyses by the same
@@ -97,14 +48,13 @@ def persist_findings(exchange: HttpExchange, agent_name: str, findings: list[Fin
     # bodies/headers still get distinct ids even without an explicit capture_id.
     # exchange_identity is shared with record_observation so the two
     # stay joinable; it returns the same id as before for legacy exchanges.
-    from harness import store_observations   # local: observations build on this module's helpers
-    exchange_id, _ = store_observations.exchange_identity(exchange)
+    exchange_id, _ = store_rows.exchange_identity(exchange)
     conn = store_schema._connect()
     try:
         rows = []
         fingerprints = []
         for f in findings:
-            fingerprint = finding_fingerprint(
+            fingerprint = store_rows.finding_fingerprint(
                 host, exchange.method, exchange.url, f.vulnerability_class,
                 parameter_location=getattr(f, "parameter_location", "") or "",
                 parameter_name=getattr(f, "parameter_name", "") or "",
@@ -207,11 +157,11 @@ def bind_confirmation_proof(exchange: HttpExchange, finding: Finding, agent_name
     check = _check(finding.vulnerability_class)
     param = finding.parameter_name or ""
     host = host_of(exchange.url)
-    route = _normalize_endpoint(exchange.url)
+    route = store_rows._normalize_endpoint(exchange.url)
     parts = urlsplit(exchange.url or "")
     base = f"{parts.scheme}://{parts.netloc}{parts.path}"
     principal = store_layout.captured_principal_id(exchange) if principal_bound else None
-    engagement_id = store_layout._engagement_partition(engagement_id)
+    engagement_id = store_rows._engagement_partition(engagement_id)
     conn = store_schema._connect()
     try:
         rows = conn.execute(
@@ -226,7 +176,7 @@ def bind_confirmation_proof(exchange: HttpExchange, finding: Finding, agent_name
                  AND f.engagement_id IN (?, '')""",
             (host, (exchange.method or "").upper(), exchange.url, base, len(base) + 1, base + "?",
              engagement_id)).fetchall()
-        same = [r for r in rows if _normalize_endpoint(r[5]) == route and _check(r[1]) == check
+        same = [r for r in rows if store_rows._normalize_endpoint(r[5]) == route and _check(r[1]) == check
                 and r[3] in (param, "") and (principal is None or r[6] == principal)]
         if accepts_class is not None:
             same = [r for r in same if r[8] == agent_name or _accepts(r[1])]
@@ -330,7 +280,7 @@ def prior_findings_summary(url: str, exclude_url: str | None = None, limit: int 
                AND (? IS NULL OR captured_principal_id = ?) AND url != COALESCE(?, '')
                AND vulnerability_class NOT LIKE 'potential-attack-chain:%'
                ORDER BY created_at DESC LIMIT ?""",
-            (host, store_layout._engagement_partition(engagement_id), captured_principal, captured_principal, exclude_url, limit),
+            (host, store_rows._engagement_partition(engagement_id), captured_principal, captured_principal, exclude_url, limit),
         ).fetchall()
     finally:
         conn.close()
@@ -413,7 +363,7 @@ def all_host_findings(url: str, include_suppressed: bool = False, *, engagement_
                  AND (? IS NULL OR f.captured_principal_id = ?)
                  AND (? IS NULL OR f.run_id = ?)
                ORDER BY f.created_at ASC""",
-            (store_schema._PROOF_IDENTITY_VERSION, host, store_layout._engagement_partition(engagement_id),
+            (store_ddl._PROOF_IDENTITY_VERSION, host, store_rows._engagement_partition(engagement_id),
              captured_principal, captured_principal, run_id, run_id),
         ).fetchall()
     finally:

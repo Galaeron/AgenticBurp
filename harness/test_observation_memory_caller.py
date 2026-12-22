@@ -31,7 +31,7 @@ from unittest.mock import patch
 import httpx
 import yaml
 
-from harness import cache, safety_gate, store, store_observations
+from harness import cache, safety_gate, store, store_observations, store_rows
 from harness.models import HttpExchange
 from harness.ollama_client import OllamaResult
 from harness.testing_fixtures.server_app import make_app, server_of
@@ -242,7 +242,7 @@ class TimeOrderTests(_CallerBase):
     def test_fault_arrival_order_replacing_capture_time_is_detected(self):
         original = store._supplied_capture_fields
         without_time = lambda e: {k: v for k, v in original(e).items() if k != "captured_at"}
-        with patch.object(store_observations, "_supplied_capture_fields", without_time):
+        with patch.object(store_rows, "_supplied_capture_fields", without_time):
             response, _ = self._late_arrival(_PLACED)
         self.assertEqual(_cited(response), set(), "arrival order makes the late 'placed' look latest")
 

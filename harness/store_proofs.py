@@ -12,6 +12,7 @@ import sqlite3
 import time
 import hashlib
 import json
+from harness import store_ddl
 from harness import store_ledger
 from harness import store_schema
 from harness import store_state
@@ -49,7 +50,7 @@ def persist_proof_record(proof) -> tuple[bool, str]:
             conn.execute(
                 "INSERT OR IGNORE INTO proof_identity (proof_id, policy_fingerprint, identity_version, "
                 "created_at) VALUES (?,?,?,?)",
-                (proof.proof_id, proof.policy_fingerprint, store_schema._PROOF_IDENTITY_VERSION, proof.created_at))
+                (proof.proof_id, proof.policy_fingerprint, store_ddl._PROOF_IDENTITY_VERSION, proof.created_at))
         if getattr(proof, "evidence_source", ""):
             conn.execute(
                 "INSERT OR IGNORE INTO proof_evidence_source (proof_id, evidence_source, created_at) "
