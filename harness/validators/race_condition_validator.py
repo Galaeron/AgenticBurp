@@ -394,6 +394,42 @@ class _RaceBurst:
 
 
 @dataclass
+class _EmailRace:
+    """One email-race check's session and addresses, and what its rounds have sent and seen."""
+    finding: Finding
+    exchange: HttpExchange
+    executor: Any
+    session_ref: Any
+    request_headers: dict
+    mailbox_host: str
+    controlled: str
+    account_url: str
+    current_pairs: list[tuple[str, str]]
+    seen_links: set[str] = field(default_factory=set)
+    sent_pairs: int = 0
+    pair_spreads: list[float | None] = field(default_factory=list)
+    failures: SendFailures = field(default_factory=SendFailures)
+
+    def spread_note(self) -> str:
+        """The widest pair dispatch spread seen, as a sentence; empty when none was measured."""
+        known = [s for s in self.pair_spreads if s is not None]
+        return (f" Max pair dispatch spread {max(known):.3f} ms." if known else "")
+
+    def body_for(self, email_value: str) -> str:
+        """The current form body with `email_value` in its email field."""
+        return urlencode([(k, email_value if k.lower() == "email" else v)
+                          for k, v in self.current_pairs])
+
+
+def _links_from(base: str, text: str) -> list[str]:
+    """Every href and bare http(s) URL in an HTML-unescaped page, resolved against `base`."""
+    decoded = html.unescape(text or "")
+    values = re.findall(r'''(?:href=["']([^"']+)|
+                             (https?://[^\s<>"']+))''', decoded, re.I | re.X)
+    return [urljoin(base, a or b).rstrip(".,)") for a, b in values]
+
+
+@dataclass
 class RaceConditionTestResult:
     test_name: str
     passed: bool
@@ -982,7 +1018,29 @@ class RaceConditionValidator(Validator):
         the account contains the *target* address, so ordinary repeatable 200s and
         an ordinary controlled-address confirmation are both negative controls.
         """
-        from harness.run_context import TypedRequest
+        race = self._email_race_setup(finding, exchange)
+        if isinstance(race, ValidationResult):
+            return race
+        for _ in range(self.email_race_rounds):
+            confirmed = await self._email_race_round(race)
+            if confirmed is not None:
+                return confirmed
+
+        if race.failures.failures:
+            return race.failures.result(self.get_name(), finding.vulnerability_class, "Email race")
+        return ValidationResult(
+            validator=self.get_name(), status="not_confirmed",
+            finding_class=finding.vulnerability_class, confidence=0.1,
+            summary=("Bounded concurrent email changes did not produce a controlled-mailbox "
+                     "confirmation whose account readback contained the target address."),
+            evidence=(f"Tried {race.sent_pairs} request pair(s); no target-address readback."
+                      + race.spread_note()),
+            raw_output=str({"pairs": race.sent_pairs, "readback": False,
+                            "pair_spread_ms": race.pair_spreads}))
+
+    def _email_race_setup(self, finding: Finding,
+                          exchange: HttpExchange) -> _EmailRace | ValidationResult:
+        """The session, controlled address and account page the rounds share; or the skip/block result."""
         from .transport import bind_session
 
         pairs = parse_qsl(exchange.request_body or "", keep_blank_values=True)
@@ -1012,132 +1070,127 @@ class RaceConditionValidator(Validator):
         mailbox_host = urlsplit(self.mailbox_url).hostname or ""
         controlled = f"race-{uuid.uuid4().hex[:12]}@{mailbox_host}"
         account_url = urljoin(exchange.url, "/my-account")
-        seen_links: set[str] = set()
-        sent_pairs = 0
-        pair_spreads: list[float | None] = []
+        return _EmailRace(finding, exchange, executor, session_ref, request_headers, mailbox_host,
+                          controlled, account_url, list(pairs))
 
-        def spread_note() -> str:
-            known = [s for s in pair_spreads if s is not None]
-            return (f" Max pair dispatch spread {max(known):.3f} ms." if known else "")
+    async def _email_execute(self, race: _EmailRace, request, **kwargs):
+        """One send, counted in the race's failures; a raised send answers ok=False."""
+        race.failures.attempted += 1
+        label = SendFailures.label(request.method, request.url)
+        try:
+            result = await race.executor.execute(request, **kwargs)
+        except Exception as e:  # boundary: error recorded in failures; answer ok=False
+            race.failures.exception(label, e)
+            from types import SimpleNamespace
+            return SimpleNamespace(ok=False, body="")
+        race.failures.outcome(label, result)
+        return result
 
-        current_pairs = list(pairs)
+    def _email_prepare_change(self, race: _EmailRace, email_value: str):
+        """The email-change send for `email_value`, built before the shared release."""
+        from harness.run_context import TypedRequest
+        exchange = race.exchange
+        # Build the typed request before the shared release.
+        typed = TypedRequest(exchange.method, exchange.url,
+                             headers=race.request_headers, body=race.body_for(email_value))
 
-        def body_for(email_value: str) -> str:
-            return urlencode([(k, email_value if k.lower() == "email" else v)
-                              for k, v in current_pairs])
+        async def send():
+            return await self._email_execute(
+                race, typed, capability=self.get_name(), session_ref=race.session_ref)
+        return send
 
-        failures = SendFailures()
+    async def _email_fetch(self, race: _EmailRace, url: str, *, bound: bool = False):
+        """A GET, in the request's session when `bound`, else with no credentials."""
+        from harness.run_context import TypedRequest
+        return await self._email_execute(
+            race, TypedRequest("GET", url, headers=race.request_headers if bound else {}),
+            capability=self.get_name(), session_ref=race.session_ref if bound else None)
 
-        async def execute(request, **kwargs):
-            failures.attempted += 1
-            label = SendFailures.label(request.method, request.url)
-            try:
-                result = await executor.execute(request, **kwargs)
-            except Exception as e:  # boundary: error recorded in failures; answer ok=False
-                failures.exception(label, e)
-                from types import SimpleNamespace
-                return SimpleNamespace(ok=False, body="")
-            failures.outcome(label, result)
-            return result
+    async def _email_race_round(self, race: _EmailRace) -> ValidationResult | None:
+        """One fresh form, one concurrent pair, then the mailbox's confirmation links followed."""
+        await self._email_refresh_form(race)
+        responses, dispatch = await self._fire_together(
+            [self._email_prepare_change(race, self.target_email),
+             self._email_prepare_change(race, race.controlled)])
+        race.pair_spreads.append(dispatch["spread_ms"])
+        race.sent_pairs += 1
+        if not any(r is not None and getattr(r, "ok", False)
+                   for r in responses):
+            return None
+        pages = await self._email_mailbox_pages(race)
+        if pages is None:
+            return None
+        return await self._email_follow_confirmations(race, self._email_confirmation_links(race, pages))
 
-        def prepare_change(email_value: str):
-            # Build the typed request before the shared release.
-            typed = TypedRequest(exchange.method, exchange.url,
-                                 headers=request_headers, body=body_for(email_value))
+    async def _email_refresh_form(self, race: _EmailRace) -> None:
+        """Stateful feature crawling submitted this form once to capture its
+        shape, so its anti-CSRF value may already be spent.  Mint a fresh
+        session-bound form immediately before every pair."""
+        exchange = race.exchange
+        form_page = await self._email_fetch(race, race.account_url, bound=True)
+        if form_page.ok:
+            from harness.feature_workflow import extract_forms
+            wanted_path = urlsplit(exchange.url).path
+            form = next((f for f in extract_forms(form_page.body or "", race.account_url)
+                         if urlsplit(f.action).path == wanted_path
+                         and f.method.upper() == (exchange.method or "POST").upper()), None)
+            if form is not None:
+                fresh_pairs = parse_qsl(form.body(), keep_blank_values=True)
+                if any(k.lower() == "email" for k, _ in fresh_pairs):
+                    race.current_pairs = fresh_pairs
 
-            async def send():
-                return await execute(
-                    typed, capability=self.get_name(), session_ref=session_ref)
-            return send
+    async def _email_mailbox_pages(self, race: _EmailRace) -> list[tuple[Any, str]] | None:
+        """The mailbox page and each new same-host message it links; None when the mailbox did not answer."""
+        mailbox = await self._email_fetch(race, self.mailbox_url)
+        if not mailbox.ok:
+            return None
+        pages = [(self.mailbox_url, mailbox.body or "")]
+        for link in _links_from(self.mailbox_url, mailbox.body or ""):
+            if urlsplit(link).hostname == race.mailbox_host and link not in race.seen_links:
+                race.seen_links.add(link)
+                message = await self._email_fetch(race, link)
+                if message.ok:
+                    pages.append((link, message.body or ""))
+        return pages
 
-        async def fetch(url: str, *, bound: bool = False):
-            return await execute(
-                TypedRequest("GET", url, headers=request_headers if bound else {}),
-                capability=self.get_name(), session_ref=session_ref if bound else None)
-
-        def links_from(base: str, text: str) -> list[str]:
-            decoded = html.unescape(text or "")
-            values = re.findall(r'''(?:href=["']([^"']+)|
-                                     (https?://[^\s<>"']+))''', decoded, re.I | re.X)
-            return [urljoin(base, a or b).rstrip(".,)") for a, b in values]
-
-        for _ in range(self.email_race_rounds):
-            # Stateful feature crawling submitted this form once to capture its
-            # shape, so its anti-CSRF value may already be spent.  Mint a fresh
-            # session-bound form immediately before every pair.
-            form_page = await fetch(account_url, bound=True)
-            if form_page.ok:
-                from harness.feature_workflow import extract_forms
-                wanted_path = urlsplit(exchange.url).path
-                form = next((f for f in extract_forms(form_page.body or "", account_url)
-                             if urlsplit(f.action).path == wanted_path
-                             and f.method.upper() == (exchange.method or "POST").upper()), None)
-                if form is not None:
-                    fresh_pairs = parse_qsl(form.body(), keep_blank_values=True)
-                    if any(k.lower() == "email" for k, _ in fresh_pairs):
-                        current_pairs = fresh_pairs
-            responses, dispatch = await self._fire_together(
-                [prepare_change(self.target_email), prepare_change(controlled)])
-            pair_spreads.append(dispatch["spread_ms"])
-            sent_pairs += 1
-            if not any(r is not None and getattr(r, "ok", False)
-                       for r in responses):
+    def _email_confirmation_links(self, race: _EmailRace, pages: list[tuple[Any, str]]) -> list[str]:
+        """The application's confirm/change-email links on the pages that name the controlled address."""
+        confirmation_links: list[str] = []
+        app_host = urlsplit(race.exchange.url).hostname
+        for page_url, text in pages:
+            if race.controlled.lower() not in text.lower() and page_url != self.mailbox_url:
                 continue
+            for link in _links_from(page_url, text):
+                if (urlsplit(link).hostname == app_host
+                        and ("confirm" in link.lower()
+                             or "change-email" in link.lower())):
+                    confirmation_links.append(link)
+        return confirmation_links
 
-            mailbox = await fetch(self.mailbox_url)
-            if not mailbox.ok:
+    async def _email_follow_confirmations(self, race: _EmailRace,
+                                          confirmation_links: list[str]) -> ValidationResult | None:
+        """Follow each new link, then read the account back: confirmed when it shows the target address."""
+        for link in confirmation_links:
+            if link in race.seen_links:
                 continue
-            pages = [(self.mailbox_url, mailbox.body or "")]
-            for link in links_from(self.mailbox_url, mailbox.body or ""):
-                if urlsplit(link).hostname == mailbox_host and link not in seen_links:
-                    seen_links.add(link)
-                    message = await fetch(link)
-                    if message.ok:
-                        pages.append((link, message.body or ""))
-
-            confirmation_links: list[str] = []
-            app_host = urlsplit(exchange.url).hostname
-            for page_url, text in pages:
-                if controlled.lower() not in text.lower() and page_url != self.mailbox_url:
-                    continue
-                for link in links_from(page_url, text):
-                    if (urlsplit(link).hostname == app_host
-                            and ("confirm" in link.lower()
-                                 or "change-email" in link.lower())):
-                        confirmation_links.append(link)
-
-            for link in confirmation_links:
-                if link in seen_links:
-                    continue
-                seen_links.add(link)
-                await fetch(link, bound=True)
-                readback = await fetch(account_url, bound=True)
-                visible = html.unescape(re.sub(r"<[^>]+>", " ", readback.body or ""))
-                visible = " ".join(visible.lower().split())
-                target_is_current = (
-                    f"your email is: {self.target_email.lower()}" in visible)
-                if readback.ok and target_is_current:
-                    return ValidationResult(
-                        validator=self.get_name(), status="confirmed",
-                        finding_class=finding.vulnerability_class, confidence=0.95,
-                        summary=("Concurrent email changes crossed their validation state: "
-                                 "a link delivered to the controlled mailbox changed the "
-                                 "authenticated account to the independently declared target address."),
-                        evidence=(f"Independent account readback contained target address after "
-                                  f"{sent_pairs} bounded request pair(s); mailbox/token values redacted."
-                                  + spread_note()),
-                        raw_output=str({"pairs": sent_pairs, "readback": True,
-                                        "controlled_mailbox": "[REDACTED]",
-                                        "pair_spread_ms": pair_spreads}))
-
-        if failures.failures:
-            return failures.result(self.get_name(), finding.vulnerability_class, "Email race")
-        return ValidationResult(
-            validator=self.get_name(), status="not_confirmed",
-            finding_class=finding.vulnerability_class, confidence=0.1,
-            summary=("Bounded concurrent email changes did not produce a controlled-mailbox "
-                     "confirmation whose account readback contained the target address."),
-            evidence=(f"Tried {sent_pairs} request pair(s); no target-address readback."
-                      + spread_note()),
-            raw_output=str({"pairs": sent_pairs, "readback": False,
-                            "pair_spread_ms": pair_spreads}))
+            race.seen_links.add(link)
+            await self._email_fetch(race, link, bound=True)
+            readback = await self._email_fetch(race, race.account_url, bound=True)
+            visible = html.unescape(re.sub(r"<[^>]+>", " ", readback.body or ""))
+            visible = " ".join(visible.lower().split())
+            target_is_current = (
+                f"your email is: {self.target_email.lower()}" in visible)
+            if readback.ok and target_is_current:
+                return ValidationResult(
+                    validator=self.get_name(), status="confirmed",
+                    finding_class=race.finding.vulnerability_class, confidence=0.95,
+                    summary=("Concurrent email changes crossed their validation state: "
+                             "a link delivered to the controlled mailbox changed the "
+                             "authenticated account to the independently declared target address."),
+                    evidence=(f"Independent account readback contained target address after "
+                              f"{race.sent_pairs} bounded request pair(s); mailbox/token values redacted."
+                              + race.spread_note()),
+                    raw_output=str({"pairs": race.sent_pairs, "readback": True,
+                                    "controlled_mailbox": "[REDACTED]",
+                                    "pair_spread_ms": race.pair_spreads}))
+        return None
