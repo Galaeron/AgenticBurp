@@ -170,3 +170,21 @@ def _looks_like_db_syntax_error(resp: httpx.Response) -> bool:
     except (UnicodeError, LookupError, RuntimeError):
         return False
     return any(marker in lowered for marker in _DB_SYNTAX_ERROR_MARKERS)
+
+
+def _decode_output(x) -> str:
+    """A process stream as text, whether it came back as None, bytes or str."""
+    # Found live, against a real target: subprocess.run's
+    # TimeoutExpired can carry .stdout/.stderr as bytes even
+    # though the call passed text=True -- confirmed by
+    # triggering a genuine sqlmap timeout (a slower, more
+    # thorough level=2 scan against a real target legitimately
+    # exceeded the configured timeout). A str+bytes concatenation
+    # crashed outright, turning a normal "sqlmap took too long"
+    # outcome into an unhandled TypeError instead of the intended
+    # graceful ValidationResult.
+    if x is None:
+        return ""
+    if isinstance(x, bytes):
+        return x.decode("utf-8", errors="replace")
+    return x

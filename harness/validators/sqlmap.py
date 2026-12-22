@@ -4,6 +4,7 @@ import os
 import secrets
 import tempfile
 import subprocess
+from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qsl
 
@@ -27,10 +28,10 @@ from .sqlmap_params import (
     _error_probe_values, _extract_token, _form_top_level_params, _inferred_content_type_for_body,
     _json_top_level_params, _looks_like_auth_request, _looks_like_json, _marked_path_url,
     _mutate_form_param, _mutate_json_param, _mutate_query_param, _named_input,
-    _query_top_level_params, _responses_differ,
+    _query_top_level_params, response_code_args, _responses_differ,
 )
 from .sqlmap_signals import (
-    _blip_note, _connection_failure, _DB_ERROR_MARKERS, _looks_like_db_error,
+    _blip_note, _connection_failure, _decode_output, _DB_ERROR_MARKERS, _looks_like_db_error,
     _looks_like_db_syntax_error, _PARAMETER_VERDICT_RE, _PROXY_STOP_WHY,
     _text_has_db_error_markers, _transient, _with_light_note,
 )
@@ -39,6 +40,23 @@ from .sqlmap_report import (
     _point_label, _point_technique, _points_evidence, _union_column_count, _verdict_evidence,
     verdict_lines,
 )
+
+
+@dataclass(frozen=True)
+class _LaunchLimits:
+    """What bounds one sqlmap launch: a write endpoint, the light-scan reason and cap, the case it counts against."""
+    write_endpoint: bool
+    create_reason: str
+    cap: int
+    write_case: str
+
+
+@dataclass(frozen=True)
+class _ContainerLaunch:
+    """sqlmap's argv inside the pinned container, its egress policy and the docker command line."""
+    args: list[str]
+    egress: object
+    run_cmd: list[str]
 
 
 class SqlmapValidator(Validator):
@@ -231,116 +249,17 @@ class SqlmapValidator(Validator):
     async def _validate_request(self, finding: Finding, exchange: HttpExchange,
                                 only: list[tuple[str, str]] | None,
                                 light: dict) -> ValidationResult:
-        if exchange.method.upper() != "GET":
-            # sqlmap fuzzes a parameter by sending many requests with
-            # different payloads to the SAME endpoint via the SAME
-            # method. If that endpoint is a real mutating action (a
-            # checkout, a transfer, a coupon redemption), sqlmap will
-            # fire that real action repeatedly while fuzzing -- no
-            # destructive SQL payload (DROP TABLE etc.) is required for
-            # this to cause real harm, just the sheer repetition against
-            # a live mutating endpoint. GET is exempted because it's
-            # the one method HTTP semantics itself says shouldn't have
-            # side effects; anything else requires the same explicit,
-            # separate opt-in the rest of this harness's mutating-replay
-            # techniques require.
-            gate = self.run_context.gate
-            gate_decision = gate.authorize(
-                validator_name=self.name, method=exchange.method, url=exchange.url,
-                body=exchange.request_body,
-            )
-            if not gate_decision.allowed:
-                return ValidationResult(
-                    self.name, "blocked", finding.vulnerability_class,
-                    summary=f"Blocked by safety gate: {gate_decision.reason} "
-                            f"(sqlmap would fuzz a {exchange.method.upper()} endpoint, sending many "
-                            f"requests to what may be a real mutating action)",
-                )
-
-        # A two-request boolean differential is both cheaper and more tightly
-        # bounded than launching sqlmap. Run it first for parameterized GETs;
-        # if it proves injection, avoid the heavier tool entirely. If it is
-        # inconclusive, retain the existing sqlmap path for broader techniques.
-        # This also keeps external authorized targets testable when a container
-        # runtime's network policy cannot route directly to that hostname.
-        if exchange.method.upper() == "GET":
-            quick = await self._boolean_probe_fallback(finding, exchange, only_params=only)
-            if quick is not None and quick.confirmed:
-                quick.summary = "Bounded boolean preflight confirmed SQL injection: " + quick.summary
-                return quick
-            if self.quick_only and quick is None and only and only[0][0] == "path":
-                # The preflight mutates query and body parameters only: a path input
-                # it could not reach is untested, not a negative.
-                from .injection_targets import NAMED_PARAMETER_UNTESTED
-                return ValidationResult(
-                    self.name, "skipped", finding.vulnerability_class,
-                    summary="the bounded boolean preflight cannot inject into a path "
-                            "segment, and sqlmap is not launched (quick_only); untested",
-                    control_outcome=NAMED_PARAMETER_UNTESTED)
-            if self.quick_only:
-                return quick or ValidationResult(
-                    self.name, "not_confirmed", finding.vulnerability_class,
-                    summary="bounded boolean preflight found no injectable parameter",
-                )
-
-        # Sqlmap is a separate process with its own traffic. Inside a run it
-        # launches only while that run could still send: not cancelled, budget left,
-        # URL in the run's scope. The run's cancel token then reaches the process.
-        run = self.run_context
-        refusal = None
-        if run is not None:
-            remaining = run.budget.remaining
-            if run.cancel.cancelled:
-                refusal = "the run was cancelled"
-            elif remaining is not None and remaining <= 0:
-                refusal = "the run's request budget is exhausted"
-            elif not run.scope.in_scope(exchange.url):
-                refusal = "the URL is outside the run's scope"
-        if refusal:
-            return ValidationResult(self.name, "skipped", finding.vulnerability_class,
-                                    summary=f"sqlmap not launched: {refusal}")
-        _cancel = run.cancel if run is not None else None
-        write_endpoint = exchange.method.upper() in WRITE_METHODS
-        write_case = ""
-        if exchange.method.upper() in NO_SCAN_WRITE_METHODS:
-            why = (f"{exchange.method.upper()} {urlsplit(exchange.url).path} is not scanned: "
-                   "every sqlmap request may delete an object and a deletion has no restore")
-            return ValidationResult(self.name, "skipped", finding.vulnerability_class,
-                                    summary=f"sqlmap not launched: {why}",
-                                    limitation=f"skipped: {why}; not a negative result")
-        if write_endpoint:
-            create_reason = f"write endpoint: {exchange.method.upper()} {urlsplit(exchange.url).path}"
-            cap = min(self.create_endpoint_max_requests, WRITE_ENDPOINT_MAX_REQUESTS)
-            if run is not None:
-                # Every proxied write is counted against the case's mutating ceiling,
-                # so the scan's cap is also what that ceiling has left.
-                from harness.run_context import case_ref_of
-                write_case = finding.finding_id or case_ref_of(self.run_context)
-                left = (run.gate.mutating_headroom(write_case, _TOOL_CAPABILITY)[0]
-                        if write_case else 0)
-                if left <= 0:
-                    why = ("the case's mutating-request ceiling is spent" if write_case
-                           else "no case reference to count its writes against")
-                    return ValidationResult(
-                        self.name, "skipped", finding.vulnerability_class,
-                        summary=f"sqlmap not launched on {create_reason}: {why}",
-                        limitation=f"skipped: {why}; not a negative result")
-                cap = min(cap, left)
-        else:
-            create = create_endpoint_reason(exchange)
-            create_reason = f"create endpoint: {create}" if create else ""
-            cap = self.create_endpoint_max_requests
-        if create_reason and run is None:
-            # The cap is enforced by the run's tool proxy; without a run nothing
-            # would bound how many objects the scan creates.
-            note = _light_note(create_reason, cap, None)
-            return ValidationResult(
-                self.name, "skipped", finding.vulnerability_class,
-                summary=f"sqlmap not launched: {note} needs a run to enforce the cap",
-                limitation=f"skipped: {note}; not launched without a run to enforce the cap")
-        if create_reason:
-            light.update(reason=create_reason, cap=cap)
-
+        """Gate, bounded preflight, launch limits, then one bounded sqlmap scan of the captured request."""
+        stop = self._request_step_gate(finding, exchange)
+        if stop is None and exchange.method.upper() == "GET":
+            stop = await self._request_step_preflight(finding, exchange, only)
+        if stop is not None:
+            return stop
+        limits = self._request_step_limits(finding, exchange)
+        if isinstance(limits, ValidationResult):
+            return limits
+        if limits.create_reason:
+            light.update(reason=limits.create_reason, cap=limits.cap)
         with tempfile.TemporaryDirectory(prefix="harness-sqlmap-") as td:
             # Keep the raw request text around as an audit artifact (it's
             # what the original design intended an analyst to be able to
@@ -360,351 +279,443 @@ class SqlmapValidator(Validator):
             # sqlmap invocation shape, so prefer it outright.
             request_file = Path(td) / "request.txt"
             request_file.write_text(self._raw_request(exchange), encoding="utf-8")
+            cmd, target_url = self._request_step_command(exchange, only, limits)
+            ran = await self._request_step_run(finding, exchange, only, limits, cmd, target_url, light)
+            if isinstance(ran, ValidationResult):
+                return ran
+            proc, proxy = ran
+            return await self._request_step_verdict(finding, exchange, only, limits, cmd, proc, proxy)
 
-            # A path input is marked in the URL itself (sqlmap has no `-p` name for it).
-            path_point = bool(only) and only[0][0] == "path"
-            target_url = _marked_path_url(exchange.url, only[0][1]) if path_point else exchange.url
-            cmd = [self.binary, "-u", target_url, "--batch",
-                   "--level", "1" if create_reason else str(self.level),
-                   "--risk", "1" if create_reason else str(self.risk),
-                   "--threads", "1", "--timeout", "10", "--retries", "1",
-                   "--flush-session", "--disable-coloring",
-                   # sqlmap's heuristic WAF/IPS probe sends one request with a random
-                   # parameter carrying a UNION/xp_cmdshell/script payload; the run's
-                   # gate hard-denies it as destructive (91 blocked sends in r7), so
-                   # the probe only spends budget and never learns anything.
-                   "--skip-waf"]
-            if create_reason:
-                cmd += ["--technique", LIGHT_TECHNIQUES]
-            if path_point:
-                cmd += ["--param-filter", "URI"]
-            elif only:
-                cmd += ["-p", ",".join(name for _, name in only)]
-            # Deliberately no --smart: verified directly against a live
-            # target (OWASP Juice Shop's login endpoint, a genuinely
-            # injectable, well-known case) that --smart's cheap "is this
-            # parameter dynamic" heuristic incorrectly judges a real JSON
-            # boolean-blind injection point as not worth testing, and
-            # skips it -- a false negative on exactly the kind of finding
-            # this validator exists to confirm. --smart trades completeness
-            # for fewer requests; for a single bounded, analyst-approved
-            # confirmatory run (not a broad unattended crawl), a missed
-            # real vulnerability is a worse failure than a few extra
-            # seconds of testing.
-            if exchange.request_body:
-                cmd += ["--data", exchange.request_body]
-            if exchange.method.upper() not in ("GET", "POST"):
-                cmd += ["--method", exchange.method.upper()]
-            for k, v in exchange.request_headers.items():
-                if k.lower() in ("host", "content-length"):
-                    continue  # sqlmap derives these itself from -u/--data
-                cmd += ["-H", f"{k}: {v}"]
-            # If the capture lacked a Content-Type but the body is JSON/form-
-            # shaped, add it explicitly so the server actually parses the body
-            # sqlmap is injecting into (same root cause as the probe fix above;
-            # sqlmap's own JSON auto-detection is reliable but this makes the
-            # invocation correct regardless of it).
-            _inferred_ct = _inferred_content_type_for_body(
-                exchange.request_body or "", _content_type_of(exchange)
+    def _request_step_gate(self, finding: Finding, exchange: HttpExchange) -> ValidationResult | None:
+        """The safety gate's refusal of a non-GET scan, or None."""
+        if exchange.method.upper() == "GET":
+            return None
+        # sqlmap fuzzes a parameter by sending many requests with
+        # different payloads to the SAME endpoint via the SAME
+        # method. If that endpoint is a real mutating action (a
+        # checkout, a transfer, a coupon redemption), sqlmap will
+        # fire that real action repeatedly while fuzzing -- no
+        # destructive SQL payload (DROP TABLE etc.) is required for
+        # this to cause real harm, just the sheer repetition against
+        # a live mutating endpoint. GET is exempted because it's
+        # the one method HTTP semantics itself says shouldn't have
+        # side effects; anything else requires the same explicit,
+        # separate opt-in the rest of this harness's mutating-replay
+        # techniques require.
+        gate = self.run_context.gate
+        gate_decision = gate.authorize(
+            validator_name=self.name, method=exchange.method, url=exchange.url,
+            body=exchange.request_body,
+        )
+        if gate_decision.allowed:
+            return None
+        return ValidationResult(
+            self.name, "blocked", finding.vulnerability_class,
+            summary=f"Blocked by safety gate: {gate_decision.reason} "
+                    f"(sqlmap would fuzz a {exchange.method.upper()} endpoint, sending many "
+                    f"requests to what may be a real mutating action)",
+        )
+
+    async def _request_step_preflight(self, finding: Finding, exchange: HttpExchange,
+                                      only: list[tuple[str, str]] | None) -> ValidationResult | None:
+        """A GET's bounded boolean preflight: its result when it ends the case, else None."""
+        # A two-request boolean differential is both cheaper and more tightly
+        # bounded than launching sqlmap. Run it first for parameterized GETs;
+        # if it proves injection, avoid the heavier tool entirely. If it is
+        # inconclusive, retain the existing sqlmap path for broader techniques.
+        # This also keeps external authorized targets testable when a container
+        # runtime's network policy cannot route directly to that hostname.
+        quick = await self._boolean_probe_fallback(finding, exchange, only_params=only)
+        if quick is not None and quick.confirmed:
+            quick.summary = "Bounded boolean preflight confirmed SQL injection: " + quick.summary
+            return quick
+        if self.quick_only and quick is None and only and only[0][0] == "path":
+            # The preflight mutates query and body parameters only: a path input
+            # it could not reach is untested, not a negative.
+            from .injection_targets import NAMED_PARAMETER_UNTESTED
+            return ValidationResult(
+                self.name, "skipped", finding.vulnerability_class,
+                summary="the bounded boolean preflight cannot inject into a path "
+                        "segment, and sqlmap is not launched (quick_only); untested",
+                control_outcome=NAMED_PARAMETER_UNTESTED)
+        if self.quick_only:
+            return quick or ValidationResult(
+                self.name, "not_confirmed", finding.vulnerability_class,
+                summary="bounded boolean preflight found no injectable parameter",
             )
-            if _inferred_ct is not None:
-                cmd += ["-H", f"Content-Type: {_inferred_ct}"]
-            ignore_codes: list[str] = []
-            if exchange.response_status is not None and not (200 <= exchange.response_status < 300):
-                # Verified against a live target (OWASP Juice Shop's login
-                # endpoint, which returns 401 for invalid credentials --
-                # the normal, expected baseline response): without this,
-                # sqlmap's default behavior is to treat ANY non-2xx
-                # response as "not authorized to test this target" and
-                # skip it entirely, producing zero injection attempts and
-                # no error -- indistinguishable from "tested, not
-                # injectable" unless you read the raw output closely. Any
-                # endpoint whose normal/expected response is non-2xx
-                # (failed auth attempts, permission-gated endpoints, etc.)
-                # would silently never be tested. Ignoring the exchange's
-                # OWN baseline status code (rather than hardcoding 401) is
-                # the general form of this fix: it tells sqlmap "this is
-                # this endpoint's normal response," not "ignore all
-                # errors everywhere."
-                ignore_codes.append(str(exchange.response_status))
-            if _looks_like_auth_request(exchange):
-                # The other half of the same problem (HANDOVER_6 §3/§6.3): a login
-                # captured with VALID credentials has a 2xx baseline, so the branch
-                # above never fires -- yet sqlmap's injection payloads break the
-                # credential predicate and get 401/403, which sqlmap then skips as
-                # "target not testable." The 2xx-vs-401 flip IS the boolean-blind
-                # signal; tell sqlmap those auth-rejection codes are valid responses
-                # to analyse. Scoped to credential/auth-shaped requests, not a
-                # blanket ignore-all. `--ignore-code` accepts a comma list (verified
-                # against the pinned image).
-                for code in _AUTH_REJECTION_CODES:
-                    if code not in ignore_codes:
-                        ignore_codes.append(code)
-                if exchange.response_status is not None and 200 <= exchange.response_status < 300:
-                    # live-v8: a successful login answers with a per-request token, so
-                    # two identical requests differ in content and sqlmap's stability
-                    # check passes or fails by timing. Failed, it compares page content
-                    # and never reads the 2xx-vs-401 flip (v8, 191 requests, nothing
-                    # found); passed, it picks --code itself (v7). Naming the success
-                    # status makes the flip the comparison either way.
-                    cmd += ["--code", str(exchange.response_status)]
-            if ignore_codes:
-                cmd += ["--ignore-code", ",".join(ignore_codes)]
+        return None
 
-            # Defense in depth, independent of the level/risk clamping in
-            # __init__: assert none of sqlmap's destructive/exfiltration
-            # flags are present in the final command, regardless of how
-            # cmd got built. This exists so a future edit to this method
-            # that adds a flag without realizing its implications fails
-            # loudly here rather than silently shipping a validator that
-            # can dump a database or open a shell on the target. See
-            # test_safety_gate.py's test_sqlmap_command_never_contains_
-            # destructive_flags for the corresponding test.
-            _DENIED_SQLMAP_FLAGS = (
-                "--dump", "--dump-all", "--os-shell", "--os-pwn", "--os-cmd",
-                "--sql-shell", "--file-write", "--file-dest", "--file-read",
-                "--reg-read", "--reg-add", "--reg-del", "--privesc",
-            )
-            # NOTE: these are `if ... raise`, NOT `assert`. A safety invariant must
-            # never be a Python assert -- `python -O` strips assert statements, which
-            # would silently remove the only guard stopping a --dump/--os-shell from
-            # reaching the target. RuntimeError always runs regardless of -O.
-            for denied in _DENIED_SQLMAP_FLAGS:
-                if denied in cmd:
-                    raise RuntimeError(
-                        f"Refusing to run sqlmap: denied flag {denied!r} present in constructed "
-                        f"command. This is a hard-coded safety invariant, not a config option.")
-            if self.risk > 2:
-                raise RuntimeError(f"Refusing to run sqlmap: risk={self.risk} exceeds the hard ceiling of 2.")
-            if self.level > 2:
-                raise RuntimeError(f"Refusing to run sqlmap: level={self.level} exceeds the hard ceiling of 2.")
+    def _request_step_limits(self, finding: Finding,
+                             exchange: HttpExchange) -> _LaunchLimits | ValidationResult:
+        """Whether sqlmap may launch for this request, and with which request cap."""
+        # Sqlmap is a separate process with its own traffic. Inside a run it
+        # launches only while that run could still send: not cancelled, budget left,
+        # URL in the run's scope. The run's cancel token then reaches the process.
+        run = self.run_context
+        refusal = None
+        if run is not None:
+            remaining = run.budget.remaining
+            if run.cancel.cancelled:
+                refusal = "the run was cancelled"
+            elif remaining is not None and remaining <= 0:
+                refusal = "the run's request budget is exhausted"
+            elif not run.scope.in_scope(exchange.url):
+                refusal = "the URL is outside the run's scope"
+        if refusal:
+            return ValidationResult(self.name, "skipped", finding.vulnerability_class,
+                                    summary=f"sqlmap not launched: {refusal}")
+        method = exchange.method.upper()
+        if method in NO_SCAN_WRITE_METHODS:
+            why = (f"{method} {urlsplit(exchange.url).path} is not scanned: "
+                   "every sqlmap request may delete an object and a deletion has no restore")
+            return ValidationResult(self.name, "skipped", finding.vulnerability_class,
+                                    summary=f"sqlmap not launched: {why}",
+                                    limitation=f"skipped: {why}; not a negative result")
+        limits = (self._write_limits(finding, exchange) if method in WRITE_METHODS
+                  else self._create_limits(exchange))
+        if isinstance(limits, _LaunchLimits) and limits.create_reason and run is None:
+            # The cap is enforced by the run's tool proxy; without a run nothing
+            # would bound how many objects the scan creates.
+            note = _light_note(limits.create_reason, limits.cap, None)
+            return ValidationResult(
+                self.name, "skipped", finding.vulnerability_class,
+                summary=f"sqlmap not launched: {note} needs a run to enforce the cap",
+                limitation=f"skipped: {note}; not launched without a run to enforce the cap")
+        return limits
 
-            # Container mode: wrap the (already safety-checked) sqlmap args in a
-            # `docker run --rm` and rewrite the -u target to host.docker.internal.
-            # The safety-flag assertions above ran on the raw sqlmap `cmd`, so the
-            # denied-flag invariant holds regardless of how the process is spawned.
-            # Inside a run sqlmap never sees the real target. It is pointed at a
-            # loopback proxy that replays each of its requests through the run --
-            # budget, scope, gate, cancellation, TLS -- so its own traffic is counted,
-            # and the run's budget running out stops it. `cmd` keeps the real target
-            # as the record of what was tested; only the launched argv is proxied.
-            proxy = None
-            launch_cmd = cmd
-            if run is not None:
-                from harness.tool_proxy import ToolProxy
-                proxy = await ToolProxy(run, exchange.url, capability=_TOOL_CAPABILITY,
-                                        case_ref=write_case,
-                                        **({"max_forwarded": cap, "cap_stops": True}
-                                           if create_reason else {})).start()
-                light["proxy"] = proxy
-                launch_cmd = list(cmd)
-                launch_cmd[launch_cmd.index("-u") + 1] = proxy.url_for(target_url)
-                _cancel = lambda: run.cancel.cancelled or proxy.stop_requested  # noqa: E731
-            run_cmd = launch_cmd
-            _use_container = False
-            _container_args: list[str] = []
-            _egress_policy = None
-            _tool_receipt: dict = {}
-            if self.container_image:
-                from harness import tool_runner
-                if tool_runner.available()[0]:
-                    _use_container = True
-                    _container_args = list(launch_cmd[1:])  # drop self.binary; the image entrypoint IS sqlmap
-                    for i in range(1, len(_container_args)):
-                        if _container_args[i - 1] == "-u":
-                            _container_args[i] = tool_runner.localhost_url(_container_args[i])
-                    # A containerised sqlmap makes its OWN outbound
-                    # requests, so this run's egress is constrained by a per-run
-                    # EgressPolicy (the container should only reach the in-container
-                    # host alias the target was rewritten to), it FAILS CLOSED if
-                    # that control is unavailable, and it goes through
-                    # tool_runner.run's force-clean wrapper -- a Python-side timeout
-                    # does not bound container activity -- rather than a bare
-                    # docker_cmd + subprocess.run.
-                    _egress_policy = tool_runner.EgressPolicy(
-                        allowed_hosts=(tool_runner._HOST_ALIAS,))
-                    run_cmd = tool_runner.docker_cmd(
-                        self.container_image, _container_args, egress=_egress_policy)
-
-            light["launched"] = bool(create_reason)
-            try:
-                if _use_container:
-                    from harness import tool_runner
-                    # Cancellable -- a cancelled run or task stops the CLI tree
-                    # and removes the exact container before this returns.
-                    rc, out, err = await tool_runner.call_cancellable(
-                        tool_runner.run,
-                        self.container_image,
-                        _container_args,
-                        timeout=self.timeout_seconds,
-                        egress=_egress_policy,
-                        enforce_egress=True,
-                        receipt=_tool_receipt,
-                        cancel=_cancel,
-                        category="sql_injection", phase="exploitation",
-                        target_url=exchange.url,
-                    )
-                    proc = subprocess.CompletedProcess(
-                        _tool_receipt.get("argv", run_cmd), rc, out, err)
-                else:
-                    from harness import tool_runner
-                    # An owned process tree with bounded output, stopped as a
-                    # whole on cancel/timeout. stdin is DEVNULL there: sqlmap can block
-                    # on a stdin read even with --batch (verified: it hung silently
-                    # until the timeout, indistinguishable from a slow scan).
-                    proc = await tool_runner.call_cancellable(
-                        tool_runner.run_process,
-                        run_cmd,
-                        timeout=self.timeout_seconds,
-                        env=os.environ.copy(),
-                        cancel=_cancel,
-                        category="sql_injection", phase="exploitation",
-                        target_url=exchange.url,
-                    )
-            except FileNotFoundError:
-                # sqlmap is an optional, heavier dependency -- don't let its
-                # absence silently mean "SQL injection can never be
-                # actively confirmed on this machine." Found live, this
-                # session: sqlmap wasn't installed at all, so every SQLi
-                # confirmation attempt (including one against a request
-                # that already carried a real, working injection payload)
-                # failed with this exact error, and every sqli finding
-                # stayed confirmed=False all session with no visible sign
-                # why. Fall back to a lightweight, dependency-free boolean-
-                # differential probe over every query/body parameter
-                # (not just auth fields -- see _boolean_probe_fallback's
-                # own docstring) rather than doing nothing.
-                fallback = await self._boolean_probe_fallback(finding, exchange, only_params=only)
-                if fallback is not None:
-                    return fallback
-                return ValidationResult(self.name, "error", finding.vulnerability_class,
-                                        summary="sqlmap executable not found; install sqlmap for full active SQLi "
-                                                "validation (a lightweight boolean-probe fallback also ran and did "
-                                                "not apply to this exchange -- no query or body parameters to mutate)",
-                                        command=cmd)
-            except subprocess.TimeoutExpired as exc:
-                # Found live, against a real target: subprocess.run's
-                # TimeoutExpired can carry .stdout/.stderr as bytes even
-                # though the call passed text=True -- confirmed by
-                # triggering a genuine sqlmap timeout (a slower, more
-                # thorough level=2 scan against a real target legitimately
-                # exceeded the configured timeout), which this exception
-                # handler had never been exercised against before: every
-                # prior real run either completed within the timeout or
-                # hit a different exception path. The str+bytes
-                # concatenation below crashed outright, turning a normal
-                # "sqlmap took too long" outcome into an unhandled
-                # TypeError instead of the intended graceful ValidationResult.
-                # _decode() below normalizes either type to str so this
-                # can't happen regardless of which form subprocess hands
-                # back for a given Python/OS combination.
-                def _decode(x) -> str:
-                    if x is None:
-                        return ""
-                    if isinstance(x, bytes):
-                        return x.decode("utf-8", errors="replace")
-                    return x
-                partial = (_decode(exc.stdout) + "\n" + _decode(exc.stderr))[-4000:]
-                return ValidationResult(self.name, "error", finding.vulnerability_class,
-                                        summary=f"sqlmap timed out after {self.timeout_seconds}s",
-                                        evidence=partial, raw_output=partial, command=cmd)
-            except Exception as exc:  # boundary: error outcome recorded
-                from harness import tool_runner
-                if isinstance(exc, tool_runner.ToolCleanupFailed):
-                    raise   # never report a clean result while sqlmap may still run
-                if isinstance(exc, tool_runner.ToolRunCancelled):
-                    why = ("the run's request budget is exhausted "
-                           f"({proxy.forwarded} sqlmap request(s) were sent through the run)"
-                           if proxy is not None and proxy.stop_reason == "budget_exhausted"
-                           else _PROXY_STOP_WHY.get(proxy.stop_reason if proxy is not None else "",
-                                                    "the run was cancelled"))
-                    return ValidationResult(self.name, "skipped", finding.vulnerability_class,
-                                            summary=f"sqlmap stopped: {why}", command=cmd,
-                                            transient_stop=_transient(proxy))
-                return ValidationResult(self.name, "error", finding.vulnerability_class,
-                                        summary=f"sqlmap execution failed: {exc}", command=cmd)
-            finally:
-                if proxy is not None:
-                    await proxy.close()
-
-            output = ((proc.stdout or "") + "\n" + (proc.stderr or ""))[-12000:]
-            lower = output.lower()
-            confirmed = proc.returncode == 0 and "is vulnerable" in lower
-            if confirmed:
-                return await self._sqlmap_confirmation(finding, exchange, output, cmd)
-            verdict_evidence, verdict = _verdict_evidence(output)
-            if proxy is not None and proxy.stop_reason:
-                # The run refused part of the scan: an incomplete scan is not a negative.
-                why = _PROXY_STOP_WHY.get(proxy.stop_reason, "the run was cancelled")
+    def _write_limits(self, finding: Finding, exchange: HttpExchange) -> _LaunchLimits | ValidationResult:
+        """A write endpoint's light scan: capped by the case's mutating ceiling inside a run."""
+        create_reason = f"write endpoint: {exchange.method.upper()} {urlsplit(exchange.url).path}"
+        cap = min(self.create_endpoint_max_requests, WRITE_ENDPOINT_MAX_REQUESTS)
+        write_case = ""
+        run = self.run_context
+        if run is not None:
+            # Every proxied write is counted against the case's mutating ceiling,
+            # so the scan's cap is also what that ceiling has left.
+            from harness.run_context import case_ref_of
+            write_case = finding.finding_id or case_ref_of(self.run_context)
+            left = (run.gate.mutating_headroom(write_case, _TOOL_CAPABILITY)[0]
+                    if write_case else 0)
+            if left <= 0:
+                why = ("the case's mutating-request ceiling is spent" if write_case
+                       else "no case reference to count its writes against")
                 return ValidationResult(
                     self.name, "skipped", finding.vulnerability_class,
-                    summary=f"sqlmap incomplete: {why} after {proxy.forwarded} request(s) "
-                            "were sent through the run -- not a negative result",
-                    evidence=verdict_evidence, raw_output=output, command=cmd, limitation=verdict,
-                    transient_stop=_transient(proxy))
-            unreachable = _connection_failure(output, proxy)
-            if unreachable:
-                # sqlmap never got an answer to test: "we don't know", not a negative.
-                return ValidationResult(
-                    self.name, "error", finding.vulnerability_class,
-                    summary=f"sqlmap could not reach the target ({unreachable}) -- not a negative result",
-                    evidence=verdict_evidence, raw_output=output, command=cmd,
-                    limitation=f"transport failure: {unreachable}; not a negative result")
-            # Secondary confirmation for auth/login endpoints (HANDOVER_6 §3/§6.3):
-            # sqlmap's own analysis is fragile on a valid-cred (2xx) login capture
-            # even with --ignore-code, because it must infer the 2xx<->401 flip
-            # through its heuristics. The dependency-free boolean-differential probe
-            # reads that flip DIRECTLY (tautology -> 200, contradiction -> 401), so
-            # run it as a fallback and prefer a real CONFIRMED over sqlmap's miss.
-            # Bounded to auth-shaped requests so a normal not_confirmed doesn't pay
-            # for extra probes. The mutating method (if any) was already authorised
-            # by the safety gate above before sqlmap ran.
-            if not write_endpoint and _looks_like_auth_request(exchange):
-                secondary = await self._boolean_probe_fallback(finding, exchange, only_params=only)
-                if secondary is not None and secondary.confirmed:
-                    secondary.summary = ("sqlmap did not confirm, but a boolean-differential probe did "
-                                         "(auth endpoint): " + secondary.summary)
-                    secondary.raw_output = (secondary.raw_output or "") + "\n\n--- sqlmap output ---\n" + output
-                    return secondary
-            if only and "not present within" in lower:
-                # A `-p` sqlmap could not find tested nothing: never a negative.
-                from .injection_targets import NAMED_PARAMETER_UNTESTED
-                return ValidationResult(
-                    self.name, "inconclusive", finding.vulnerability_class,
-                    summary=f"sqlmap did not find parameter {only[0][1]!r} to test "
-                            "-- not a negative result",
-                    evidence=verdict_evidence, raw_output=output, command=cmd,
-                    control_outcome=NAMED_PARAMETER_UNTESTED, limitation=verdict)
-            blips = _blip_note(output)
-            if proc.returncode != 0 and not _PARAMETER_VERDICT_RE.search(output):
-                # Sqlmap exited nonzero WITHOUT reaching its own "not
-                # injectable" verdict (a crash, a bad option, a tool error). Nothing
-                # was compared, so this is "we don't know", never a negative. A
-                # nonzero exit that carries the verdict is sqlmap's normal negative
-                # (it exits 1 on "all tested parameters do not appear to be
-                # injectable") and stays not_confirmed below.
-                return ValidationResult(
-                    self.name, "inconclusive", finding.vulnerability_class,
-                    confidence=0.0,
-                    summary=f"sqlmap exited {proc.returncode} without its parameter verdict "
-                            "-- not a negative result",
-                    evidence=verdict_evidence, raw_output=output, command=cmd,
-                    control_outcome=CONTROL_NOT_RUN,
-                    limitation="; ".join(x for x in (
-                        f"sqlmap exit code {proc.returncode} and no tested-parameter verdict",
-                        blips, verdict) if x),
-                )
-            # Not a held control: sqlmap's "not injectable" is the absence of its
-            # oracle signal, so control_outcome stays unset and the confirmation
-            # gate reports the finding UNVERIFIED, not refuted.
-            return ValidationResult(
-                self.name, "not_confirmed", finding.vulnerability_class,
-                confidence=0.2 if proc.returncode == 0 else 0.0,
-                summary="sqlmap did not establish SQL injection for the captured request"
-                        + (f" ({verdict_lines(output)[-1]})" if verdict else ""),
-                evidence=verdict_evidence, raw_output=output, command=cmd,
-                limitation="; ".join(x for x in (blips, verdict) if x),
+                    summary=f"sqlmap not launched on {create_reason}: {why}",
+                    limitation=f"skipped: {why}; not a negative result")
+            cap = min(cap, left)
+        return _LaunchLimits(write_endpoint=True, create_reason=create_reason, cap=cap,
+                             write_case=write_case)
+
+    def _create_limits(self, exchange: HttpExchange) -> _LaunchLimits:
+        """A read or create endpoint: light only when the request creates objects."""
+        create = create_endpoint_reason(exchange)
+        return _LaunchLimits(write_endpoint=False,
+                             create_reason=f"create endpoint: {create}" if create else "",
+                             cap=self.create_endpoint_max_requests, write_case="")
+
+    def _request_step_command(self, exchange: HttpExchange, only: list[tuple[str, str]] | None,
+                              limits: _LaunchLimits) -> tuple[list[str], str]:
+        """The safety-checked sqlmap argv for the real target, and the -u URL."""
+        create_reason = limits.create_reason
+        # A path input is marked in the URL itself (sqlmap has no `-p` name for it).
+        path_point = bool(only) and only[0][0] == "path"
+        marked = _marked_path_url(exchange.url, only[0][1]) if path_point else None
+        target_url = marked if marked is not None else exchange.url
+        cmd = [self.binary, "-u", target_url, "--batch",
+               "--level", "1" if create_reason else str(self.level),
+               "--risk", "1" if create_reason else str(self.risk),
+               "--threads", "1", "--timeout", "10", "--retries", "1",
+               "--flush-session", "--disable-coloring",
+               # sqlmap's heuristic WAF/IPS probe sends one request with a random
+               # parameter carrying a UNION/xp_cmdshell/script payload; the run's
+               # gate hard-denies it as destructive (91 blocked sends in r7), so
+               # the probe only spends budget and never learns anything.
+               "--skip-waf"]
+        if create_reason:
+            cmd += ["--technique", LIGHT_TECHNIQUES]
+        if path_point:
+            cmd += ["--param-filter", "URI"]
+        elif only:
+            cmd += ["-p", ",".join(name for _, name in only)]
+        # Deliberately no --smart: verified directly against a live
+        # target (OWASP Juice Shop's login endpoint, a genuinely
+        # injectable, well-known case) that --smart's cheap "is this
+        # parameter dynamic" heuristic incorrectly judges a real JSON
+        # boolean-blind injection point as not worth testing, and
+        # skips it -- a false negative on exactly the kind of finding
+        # this validator exists to confirm. --smart trades completeness
+        # for fewer requests; for a single bounded, analyst-approved
+        # confirmatory run (not a broad unattended crawl), a missed
+        # real vulnerability is a worse failure than a few extra
+        # seconds of testing.
+        if exchange.request_body:
+            cmd += ["--data", exchange.request_body]
+        if exchange.method.upper() not in ("GET", "POST"):
+            cmd += ["--method", exchange.method.upper()]
+        for k, v in exchange.request_headers.items():
+            if k.lower() in ("host", "content-length"):
+                continue  # sqlmap derives these itself from -u/--data
+            cmd += ["-H", f"{k}: {v}"]
+        # If the capture lacked a Content-Type but the body is JSON/form-
+        # shaped, add it explicitly so the server actually parses the body
+        # sqlmap is injecting into (same root cause as the probe fix above;
+        # sqlmap's own JSON auto-detection is reliable but this makes the
+        # invocation correct regardless of it).
+        _inferred_ct = _inferred_content_type_for_body(
+            exchange.request_body or "", _content_type_of(exchange)
+        )
+        if _inferred_ct is not None:
+            cmd += ["-H", f"Content-Type: {_inferred_ct}"]
+        cmd += response_code_args(exchange)
+        self._check_command_safety(cmd)
+        return cmd, target_url
+
+    def _check_command_safety(self, cmd: list[str]) -> None:
+        """Raise unless the argv is free of destructive flags and within the level/risk ceilings."""
+        # Defense in depth, independent of the level/risk clamping in
+        # __init__: assert none of sqlmap's destructive/exfiltration
+        # flags are present in the final command, regardless of how
+        # cmd got built. This exists so a future edit to the command
+        # step that adds a flag without realizing its implications fails
+        # loudly here rather than silently shipping a validator that
+        # can dump a database or open a shell on the target. See
+        # test_safety_gate.py's test_sqlmap_command_never_contains_
+        # destructive_flags for the corresponding test.
+        _DENIED_SQLMAP_FLAGS = (
+            "--dump", "--dump-all", "--os-shell", "--os-pwn", "--os-cmd",
+            "--sql-shell", "--file-write", "--file-dest", "--file-read",
+            "--reg-read", "--reg-add", "--reg-del", "--privesc",
+        )
+        # NOTE: these are `if ... raise`, NOT `assert`. A safety invariant must
+        # never be a Python assert -- `python -O` strips assert statements, which
+        # would silently remove the only guard stopping a --dump/--os-shell from
+        # reaching the target. RuntimeError always runs regardless of -O.
+        for denied in _DENIED_SQLMAP_FLAGS:
+            if denied in cmd:
+                raise RuntimeError(
+                    f"Refusing to run sqlmap: denied flag {denied!r} present in constructed "
+                    f"command. This is a hard-coded safety invariant, not a config option.")
+        if self.risk > 2:
+            raise RuntimeError(f"Refusing to run sqlmap: risk={self.risk} exceeds the hard ceiling of 2.")
+        if self.level > 2:
+            raise RuntimeError(f"Refusing to run sqlmap: level={self.level} exceeds the hard ceiling of 2.")
+
+    async def _request_step_run(self, finding: Finding, exchange: HttpExchange,
+                                only: list[tuple[str, str]] | None, limits: _LaunchLimits,
+                                cmd: list[str], target_url: str, light: dict):
+        """Launch sqlmap (through the run's proxy inside a run): (process, proxy), or the result that ends it."""
+        # Inside a run sqlmap never sees the real target. It is pointed at a
+        # loopback proxy that replays each of its requests through the run --
+        # budget, scope, gate, cancellation, TLS -- so its own traffic is counted,
+        # and the run's budget running out stops it. `cmd` keeps the real target
+        # as the record of what was tested; only the launched argv is proxied.
+        run = self.run_context
+        proxy = None
+        launch_cmd = cmd
+        cancel = run.cancel if run is not None else None
+        if run is not None:
+            from harness.tool_proxy import ToolProxy
+            proxy = await ToolProxy(run, exchange.url, capability=_TOOL_CAPABILITY,
+                                    case_ref=limits.write_case,
+                                    **({"max_forwarded": limits.cap, "cap_stops": True}
+                                       if limits.create_reason else {})).start()
+            light["proxy"] = proxy
+            launch_cmd = list(cmd)
+            launch_cmd[launch_cmd.index("-u") + 1] = proxy.url_for(target_url)
+            cancel = lambda: run.cancel.cancelled or proxy.stop_requested  # noqa: E731
+        container = self._container_launch(launch_cmd)
+        light["launched"] = bool(limits.create_reason)
+        try:
+            return await self._launch(launch_cmd, container, exchange, cancel), proxy
+        except FileNotFoundError:
+            # sqlmap is an optional, heavier dependency -- don't let its
+            # absence silently mean "SQL injection can never be
+            # actively confirmed on this machine." Found live, this
+            # session: sqlmap wasn't installed at all, so every SQLi
+            # confirmation attempt (including one against a request
+            # that already carried a real, working injection payload)
+            # failed with this exact error, and every sqli finding
+            # stayed confirmed=False all session with no visible sign
+            # why. Fall back to a lightweight, dependency-free boolean-
+            # differential probe over every query/body parameter
+            # (not just auth fields -- see _boolean_probe_fallback's
+            # own docstring) rather than doing nothing.
+            fallback = await self._boolean_probe_fallback(finding, exchange, only_params=only)
+            if fallback is not None:
+                return fallback
+            return ValidationResult(self.name, "error", finding.vulnerability_class,
+                                    summary="sqlmap executable not found; install sqlmap for full active SQLi "
+                                            "validation (a lightweight boolean-probe fallback also ran and did "
+                                            "not apply to this exchange -- no query or body parameters to mutate)",
+                                    command=cmd)
+        except subprocess.TimeoutExpired as exc:
+            partial = (_decode_output(exc.stdout) + "\n" + _decode_output(exc.stderr))[-4000:]
+            return ValidationResult(self.name, "error", finding.vulnerability_class,
+                                    summary=f"sqlmap timed out after {self.timeout_seconds}s",
+                                    evidence=partial, raw_output=partial, command=cmd)
+        except Exception as exc:  # boundary: error outcome recorded
+            return self._launch_failure(finding, exc, proxy, cmd)
+        finally:
+            if proxy is not None:
+                await proxy.close()
+
+    def _container_launch(self, launch_cmd: list[str]) -> _ContainerLaunch | None:
+        """The pinned-container form of the launched argv, or None to run on the host."""
+        from harness import tool_runner
+        if not (self.container_image and tool_runner.available()[0]):
+            return None
+        # Container mode: wrap the (already safety-checked) sqlmap args in a
+        # `docker run --rm` and rewrite the -u target to host.docker.internal.
+        # The safety-flag assertions ran on the raw sqlmap `cmd`, so the
+        # denied-flag invariant holds regardless of how the process is spawned.
+        args = list(launch_cmd[1:])  # drop self.binary; the image entrypoint IS sqlmap
+        for i in range(1, len(args)):
+            if args[i - 1] == "-u":
+                args[i] = tool_runner.localhost_url(args[i])
+        # A containerised sqlmap makes its OWN outbound
+        # requests, so this run's egress is constrained by a per-run
+        # EgressPolicy (the container should only reach the in-container
+        # host alias the target was rewritten to), it FAILS CLOSED if
+        # that control is unavailable, and it goes through
+        # tool_runner.run's force-clean wrapper -- a Python-side timeout
+        # does not bound container activity -- rather than a bare
+        # docker_cmd + subprocess.run.
+        egress = tool_runner.EgressPolicy(allowed_hosts=(tool_runner._HOST_ALIAS,))
+        return _ContainerLaunch(args=args, egress=egress,
+                                run_cmd=tool_runner.docker_cmd(self.container_image, args, egress=egress))
+
+    async def _launch(self, launch_cmd: list[str], container: _ContainerLaunch | None,
+                      exchange: HttpExchange, cancel) -> subprocess.CompletedProcess:
+        """Run sqlmap in the pinned container when one is prepared, else as an owned host process."""
+        from harness import tool_runner
+        if container is not None:
+            receipt: dict = {}
+            # Cancellable -- a cancelled run or task stops the CLI tree
+            # and removes the exact container before this returns.
+            rc, out, err = await tool_runner.call_cancellable(
+                tool_runner.run, self.container_image, container.args,
+                timeout=self.timeout_seconds, egress=container.egress, enforce_egress=True,
+                receipt=receipt, cancel=cancel,
+                category="sql_injection", phase="exploitation", target_url=exchange.url,
             )
+            return subprocess.CompletedProcess(receipt.get("argv", container.run_cmd), rc, out, err)
+        # An owned process tree with bounded output, stopped as a
+        # whole on cancel/timeout. stdin is DEVNULL there: sqlmap can block
+        # on a stdin read even with --batch (verified: it hung silently
+        # until the timeout, indistinguishable from a slow scan).
+        return await tool_runner.call_cancellable(
+            tool_runner.run_process, launch_cmd,
+            timeout=self.timeout_seconds, env=os.environ.copy(), cancel=cancel,
+            category="sql_injection", phase="exploitation", target_url=exchange.url,
+        )
+
+    def _launch_failure(self, finding: Finding, exc: Exception, proxy,
+                        cmd: list[str]) -> ValidationResult:
+        """The result of a launch that raised: a stop the run asked for, or an execution error."""
+        from harness import tool_runner
+        if isinstance(exc, tool_runner.ToolCleanupFailed):
+            raise exc   # never report a clean result while sqlmap may still run
+        if isinstance(exc, tool_runner.ToolRunCancelled):
+            why = ("the run's request budget is exhausted "
+                   f"({proxy.forwarded} sqlmap request(s) were sent through the run)"
+                   if proxy is not None and proxy.stop_reason == "budget_exhausted"
+                   else _PROXY_STOP_WHY.get(proxy.stop_reason if proxy is not None else "",
+                                            "the run was cancelled"))
+            return ValidationResult(self.name, "skipped", finding.vulnerability_class,
+                                    summary=f"sqlmap stopped: {why}", command=cmd,
+                                    transient_stop=_transient(proxy))
+        return ValidationResult(self.name, "error", finding.vulnerability_class,
+                                summary=f"sqlmap execution failed: {exc}", command=cmd)
+
+    async def _request_step_verdict(self, finding: Finding, exchange: HttpExchange,
+                                    only: list[tuple[str, str]] | None, limits: _LaunchLimits,
+                                    cmd: list[str], proc: subprocess.CompletedProcess,
+                                    proxy) -> ValidationResult:
+        """Read sqlmap's output: confirmed, not a negative (stopped, unreachable, untested), or not confirmed."""
+        output = ((proc.stdout or "") + "\n" + (proc.stderr or ""))[-12000:]
+        lower = output.lower()
+        if proc.returncode == 0 and "is vulnerable" in lower:
+            return await self._sqlmap_confirmation(finding, exchange, output, cmd)
+        verdict_evidence, verdict = _verdict_evidence(output)
+        if proxy is not None and proxy.stop_reason:
+            # The run refused part of the scan: an incomplete scan is not a negative.
+            why = _PROXY_STOP_WHY.get(proxy.stop_reason, "the run was cancelled")
+            return ValidationResult(
+                self.name, "skipped", finding.vulnerability_class,
+                summary=f"sqlmap incomplete: {why} after {proxy.forwarded} request(s) "
+                        "were sent through the run -- not a negative result",
+                evidence=verdict_evidence, raw_output=output, command=cmd, limitation=verdict,
+                transient_stop=_transient(proxy))
+        unreachable = _connection_failure(output, proxy)
+        if unreachable:
+            # sqlmap never got an answer to test: "we don't know", not a negative.
+            return ValidationResult(
+                self.name, "error", finding.vulnerability_class,
+                summary=f"sqlmap could not reach the target ({unreachable}) -- not a negative result",
+                evidence=verdict_evidence, raw_output=output, command=cmd,
+                limitation=f"transport failure: {unreachable}; not a negative result")
+        # Secondary confirmation for auth/login endpoints (HANDOVER_6 §3/§6.3):
+        # sqlmap's own analysis is fragile on a valid-cred (2xx) login capture
+        # even with --ignore-code, because it must infer the 2xx<->401 flip
+        # through its heuristics. The dependency-free boolean-differential probe
+        # reads that flip DIRECTLY (tautology -> 200, contradiction -> 401), so
+        # run it as a fallback and prefer a real CONFIRMED over sqlmap's miss.
+        # Bounded to auth-shaped requests so a normal not_confirmed doesn't pay
+        # for extra probes. The mutating method (if any) was already authorised
+        # by the safety gate before sqlmap ran.
+        if not limits.write_endpoint and _looks_like_auth_request(exchange):
+            secondary = await self._boolean_probe_fallback(finding, exchange, only_params=only)
+            if secondary is not None and secondary.confirmed:
+                secondary.summary = ("sqlmap did not confirm, but a boolean-differential probe did "
+                                     "(auth endpoint): " + secondary.summary)
+                secondary.raw_output = (secondary.raw_output or "") + "\n\n--- sqlmap output ---\n" + output
+                return secondary
+        return self._unconfirmed_verdict(finding, only, cmd, proc, output, verdict_evidence, verdict)
+
+    def _unconfirmed_verdict(self, finding: Finding, only: list[tuple[str, str]] | None,
+                             cmd: list[str], proc: subprocess.CompletedProcess, output: str,
+                             verdict_evidence: str, verdict: str) -> ValidationResult:
+        """sqlmap found nothing: untested, inconclusive (no verdict reached) or not confirmed."""
+        if only and "not present within" in output.lower():
+            # A `-p` sqlmap could not find tested nothing: never a negative.
+            from .injection_targets import NAMED_PARAMETER_UNTESTED
+            return ValidationResult(
+                self.name, "inconclusive", finding.vulnerability_class,
+                summary=f"sqlmap did not find parameter {only[0][1]!r} to test "
+                        "-- not a negative result",
+                evidence=verdict_evidence, raw_output=output, command=cmd,
+                control_outcome=NAMED_PARAMETER_UNTESTED, limitation=verdict)
+        blips = _blip_note(output)
+        if proc.returncode != 0 and not _PARAMETER_VERDICT_RE.search(output):
+            # Sqlmap exited nonzero WITHOUT reaching its own "not
+            # injectable" verdict (a crash, a bad option, a tool error). Nothing
+            # was compared, so this is "we don't know", never a negative. A
+            # nonzero exit that carries the verdict is sqlmap's normal negative
+            # (it exits 1 on "all tested parameters do not appear to be
+            # injectable") and stays not_confirmed below.
+            return ValidationResult(
+                self.name, "inconclusive", finding.vulnerability_class,
+                confidence=0.0,
+                summary=f"sqlmap exited {proc.returncode} without its parameter verdict "
+                        "-- not a negative result",
+                evidence=verdict_evidence, raw_output=output, command=cmd,
+                control_outcome=CONTROL_NOT_RUN,
+                limitation="; ".join(x for x in (
+                    f"sqlmap exit code {proc.returncode} and no tested-parameter verdict",
+                    blips, verdict) if x),
+            )
+        # Not a held control: sqlmap's "not injectable" is the absence of its
+        # oracle signal, so control_outcome stays unset and the confirmation
+        # gate reports the finding UNVERIFIED, not refuted.
+        return ValidationResult(
+            self.name, "not_confirmed", finding.vulnerability_class,
+            confidence=0.2 if proc.returncode == 0 else 0.0,
+            summary="sqlmap did not establish SQL injection for the captured request"
+                    + (f" ({verdict_lines(output)[-1]})" if verdict else ""),
+            evidence=verdict_evidence, raw_output=output, command=cmd,
+            limitation="; ".join(x for x in (blips, verdict) if x),
+        )
 
     async def _sqlmap_confirmation(self, finding: Finding, exchange: HttpExchange,
                                    output: str, cmd: list[str]) -> ValidationResult:
