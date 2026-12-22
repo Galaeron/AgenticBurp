@@ -14,14 +14,17 @@ runs in the writer thread's own context, not the caller's. Every reader of the
 deferred tables calls `drain_deferred_writes()` first, so a reader on any other
 thread sees every write queued before it.
 
-Split out of harness.store: import these names from harness.store.
-The facade owns the mutable state (`_WRITE_BEHIND*`, `_DB_OVERRIDE`).
+Part of the split of harness.store. Callers outside the store import these names from
+harness.store, the facade. Other store modules import this module and read its names at
+call time (`store_writer.<name>`), so a patch reaches them on the owner; the mutable state lives in
+store_state.
 """
 from __future__ import annotations
 import asyncio
 import concurrent.futures
 import logging
 import threading
+from harness import store_state
 
 _WRITER_THREAD_NAME = "harness-store-writer"
 
@@ -38,27 +41,27 @@ def on_event_loop() -> bool:
 def _db_path():
     """The database this thread connects to: the path a deferred write captured
     when it was queued, else the store's current _DB_PATH."""
-    return getattr(_store._DB_OVERRIDE, "path", None) or _store._DB_PATH
+    return getattr(store_state._DB_OVERRIDE, "path", None) or store_state._DB_PATH
 
 
 def _writer() -> concurrent.futures.ThreadPoolExecutor:
-    with _store._WRITE_BEHIND_LOCK:
-        if _store._WRITE_BEHIND is None:
+    with store_state._WRITE_BEHIND_LOCK:
+        if store_state._WRITE_BEHIND is None:
             # One worker: deferred writes run strictly in submission order.
             # ThreadPoolExecutor joins its worker at interpreter exit, so queued
             # writes are not lost on a clean shutdown.
-            _store._WRITE_BEHIND = concurrent.futures.ThreadPoolExecutor(
-                max_workers=1, thread_name_prefix=_store._WRITER_THREAD_NAME)
-        return _store._WRITE_BEHIND
+            store_state._WRITE_BEHIND = concurrent.futures.ThreadPoolExecutor(
+                max_workers=1, thread_name_prefix=_WRITER_THREAD_NAME)
+        return store_state._WRITE_BEHIND
 
 
 def _run_deferred(db_path, fn, args, kwargs, on_error):
-    _store._DB_OVERRIDE.path = db_path
+    store_state._DB_OVERRIDE.path = db_path
     try:
         return fn(*args, **kwargs)
     except Exception as exc:  # boundary: logged
-        with _store._STATS_LOCK:
-            _store._DEFERRED_WRITE_STATS["failed"] += 1
+        with store_state._STATS_LOCK:
+            store_state._DEFERRED_WRITE_STATS["failed"] += 1
         if on_error is not None:
             try:
                 on_error(exc)
@@ -69,7 +72,7 @@ def _run_deferred(db_path, fn, args, kwargs, on_error):
                          type(exc).__name__)
         return None
     finally:
-        _store._DB_OVERRIDE.path = None
+        store_state._DB_OVERRIDE.path = None
 
 
 def defer_write(fn, *args, on_error=None, **kwargs) -> concurrent.futures.Future:
@@ -81,11 +84,11 @@ def defer_write(fn, *args, on_error=None, **kwargs) -> concurrent.futures.Future
     raised to the caller, who has already moved on. Queued from an event loop,
     the loop does not finish (asyncio.run, a server's shutdown) before the
     write has run: see _hold_loop_open."""
-    db_path = _store._db_path()
-    with _store._STATS_LOCK:
-        _store._DEFERRED_WRITE_STATS["queued"] += 1
-    future = _store._writer().submit(_store._run_deferred, db_path, fn, args, kwargs, on_error)
-    _store._hold_loop_open()
+    db_path = _db_path()
+    with store_state._STATS_LOCK:
+        store_state._DEFERRED_WRITE_STATS["queued"] += 1
+    future = _writer().submit(_run_deferred, db_path, fn, args, kwargs, on_error)
+    _hold_loop_open()
     return future
 
 
@@ -99,26 +102,26 @@ def _hold_loop_open() -> None:
         loop = asyncio.get_running_loop()
     except RuntimeError:
         return
-    with _store._WRITE_BEHIND_LOCK:
-        state = _store._LOOP_WAITERS.setdefault(loop, {"pending": 0, "active": False})
+    with store_state._WRITE_BEHIND_LOCK:
+        state = store_state._LOOP_WAITERS.setdefault(loop, {"pending": 0, "active": False})
         state["pending"] += 1
         if state["active"]:
             return
         state["active"] = True
     try:
-        loop.run_in_executor(None, _store._loop_waiter, loop, state)
+        loop.run_in_executor(None, _loop_waiter, loop, state)
     except RuntimeError:            # the loop is already shutting its executor down
-        with _store._WRITE_BEHIND_LOCK:
+        with store_state._WRITE_BEHIND_LOCK:
             state["active"] = False
 
 
 def _loop_waiter(loop, state: dict) -> None:
     while True:
-        _store.drain_deferred_writes(timeout=None)
-        with _store._WRITE_BEHIND_LOCK:
+        drain_deferred_writes(timeout=None)
+        with store_state._WRITE_BEHIND_LOCK:
             if not state["pending"]:
                 state["active"] = False
-                _store._LOOP_WAITERS.pop(loop, None)
+                store_state._LOOP_WAITERS.pop(loop, None)
                 return
             state["pending"] = 0
 
@@ -126,8 +129,8 @@ def _loop_waiter(loop, state: dict) -> None:
 def drain_deferred_writes(timeout: float | None = 30.0) -> None:
     """Block until every write queued before this call has run. A no-op on the
     writer thread itself (it would wait on itself) and when nothing was queued."""
-    executor = _store._WRITE_BEHIND
-    if executor is None or threading.current_thread().name.startswith(_store._WRITER_THREAD_NAME):
+    executor = store_state._WRITE_BEHIND
+    if executor is None or threading.current_thread().name.startswith(_WRITER_THREAD_NAME):
         return
     try:
         executor.submit(lambda: None).result(timeout=timeout)
@@ -138,11 +141,15 @@ def drain_deferred_writes(timeout: float | None = 30.0) -> None:
 def write_or_defer(fn, *args, on_error=None, **kwargs):
     """Run `fn` now off the event loop; on an event-loop thread, queue it instead.
     Returns fn's result when run now, None when queued."""
-    if _store.on_event_loop():
-        _store.defer_write(fn, *args, on_error=on_error, **kwargs)
+    if on_event_loop():
+        defer_write(fn, *args, on_error=on_error, **kwargs)
         return None
     return fn(*args, **kwargs)
 
 
-# The facade, bound last (see store_schema).
-from harness import store as _store  # noqa: E402
+def _drain_before_switch() -> None:
+    drain_deferred_writes()
+
+
+# Rebinding store_state._DB_PATH first waits for the writes queued against the current database.
+store_state._DB_SWITCH_HOOKS.append(_drain_before_switch)

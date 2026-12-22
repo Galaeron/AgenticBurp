@@ -2,11 +2,10 @@
 
 Observation piles, their revisions and attributions.
 
-Split out of harness.store. Import these names from harness.store, the facade,
-not from this module. A function here reads every store-level name through the facade at
-call time (`_store.<name>`), so a patch or assignment on harness.store (`store._DB_PATH = ...`,
-`patch.object(store, "_connect")`) reaches it. The facade owns the mutable state; this
-module defines functions and constants only.
+Part of the split of harness.store. Callers outside the store import these names from
+harness.store, the facade. Other store modules import this module and read its names at
+call time (`store_observations.<name>`), so a patch reaches them on the owner; the mutable state lives in
+store_state.
 """
 from __future__ import annotations
 import sqlite3
@@ -18,6 +17,10 @@ import re
 from urllib.parse import urlparse
 
 from harness.models import HttpExchange
+from harness import store_findings
+from harness import store_layout
+from harness import store_proofs
+from harness import store_schema
 
 
 # ---------------------------------------------------------------------------
@@ -60,7 +63,7 @@ class ObservationDeleted(LookupError):
 def _supplied_capture_fields(exchange) -> dict:
     """The optional capture fields the client actually supplied (absent = unknown)."""
     return {name: getattr(exchange, name, default)
-            for name, default in _store._CAPTURE_FIELD_DEFAULTS.items()
+            for name, default in _CAPTURE_FIELD_DEFAULTS.items()
             if getattr(exchange, name, default) != default}
 
 
@@ -77,7 +80,7 @@ def exchange_identity(exchange) -> tuple[str, str]:
         return capture_id, "client"
     from harness import cache as _cache
     content = _cache.ExchangeCache.compute_exchange_hash(exchange)
-    supplied = _store._supplied_capture_fields(exchange)
+    supplied = _supplied_capture_fields(exchange)
     if supplied:
         content = hashlib.sha256(json.dumps([content, supplied], sort_keys=True).encode()).hexdigest()
     return content[:16], "content"
@@ -92,7 +95,7 @@ def _observation_host(url: str) -> str:
 def _observation_endpoint(url: str) -> str:
     from urllib.parse import urlsplit, urlunsplit
     parts = urlsplit(url or "")
-    return _store._normalize_endpoint(urlunsplit(parts._replace(netloc=parts.netloc.rpartition("@")[2])))
+    return store_findings._normalize_endpoint(urlunsplit(parts._replace(netloc=parts.netloc.rpartition("@")[2])))
 
 
 def _observation_id(host: str, engagement_id: str, exchange_id: str) -> str:
@@ -100,7 +103,7 @@ def _observation_id(host: str, engagement_id: str, exchange_id: str) -> str:
 
 
 def _structural_label(value, limit: int = _OBSERVATION_LABEL_MAX) -> str:
-    return _store._UNSAFE_STRUCTURAL.sub("?", str(value or ""))[:limit]
+    return _UNSAFE_STRUCTURAL.sub("?", str(value or ""))[:limit]
 
 
 def _store_key(conn: sqlite3.Connection) -> bytes:
@@ -120,7 +123,7 @@ def _observation_digest(exchange, key: bytes) -> str:
         "request_headers": strip(exchange.request_headers), "request_body": exchange.request_body,
         "response_status": exchange.response_status,
         "response_headers": strip(exchange.response_headers), "response_body": exchange.response_body,
-        "capture": _store._supplied_capture_fields(exchange),
+        "capture": _supplied_capture_fields(exchange),
     }, sort_keys=True, default=str)
     return hmac.new(key, b"observation-digest-v1\x1f" + canonical.encode(), hashlib.sha256).hexdigest()
 
@@ -134,7 +137,7 @@ def _observation_facts(exchange) -> dict:
                          if k.lower() == "content-type"), "")
     body = exchange.response_body or ""
     facts: dict = {"status": exchange.response_status,
-                   "content_type": _store._structural_label(content_type.split(";")[0].strip()),
+                   "content_type": _structural_label(content_type.split(";")[0].strip()),
                    "body_bytes": len(body.encode("utf-8", "surrogatepass"))}
     if body.lstrip().startswith("{"):
         try:
@@ -142,13 +145,13 @@ def _observation_facts(exchange) -> dict:
         except (ValueError, RecursionError):
             parsed = None
         if isinstance(parsed, dict):
-            keys = sorted({_store._structural_label(security.sanitize_text(k)) for k in parsed
+            keys = sorted({_structural_label(security.sanitize_text(k)) for k in parsed
                            if isinstance(k, str)} - {""})
             if keys:
-                facts["json_keys"] = keys[:_store._OBSERVATION_KEYS_MAX]
-                if len(keys) > _store._OBSERVATION_KEYS_MAX:
+                facts["json_keys"] = keys[:_OBSERVATION_KEYS_MAX]
+                if len(keys) > _OBSERVATION_KEYS_MAX:
                     facts["json_keys_truncated"] = True
-    while len(json.dumps(facts)) > _store._OBSERVATION_FACTS_MAX_BYTES and facts.get("json_keys"):
+    while len(json.dumps(facts)) > _OBSERVATION_FACTS_MAX_BYTES and facts.get("json_keys"):
         facts["json_keys"] = facts["json_keys"][:-1]
         facts["json_keys_truncated"] = True
     return facts
@@ -162,23 +165,23 @@ def _observation_evidence(exchange) -> tuple[bytes, bool]:
     doc = {"url": clean.url, "method": clean.method,
            "request_headers": clean.request_headers, "request_body": clean.request_body,
            "response_status": clean.response_status, "response_headers": clean.response_headers,
-           "response_body": clean.response_body, "capture": _store._supplied_capture_fields(exchange)}
+           "response_body": clean.response_body, "capture": _supplied_capture_fields(exchange)}
 
     def encoded() -> bytes:
         return json.dumps(doc, sort_keys=True, default=str).encode("utf-8", "surrogatepass")
 
     data = encoded()
-    if len(data) <= _store._OBSERVATION_EVIDENCE_MAX_BYTES:
+    if len(data) <= _OBSERVATION_EVIDENCE_MAX_BYTES:
         return data, False
     doc["evidence_truncated"] = True
     for name in ("response_body", "request_body"):
-        while doc[name] and len(encoded()) > _store._OBSERVATION_EVIDENCE_MAX_BYTES:
+        while doc[name] and len(encoded()) > _OBSERVATION_EVIDENCE_MAX_BYTES:
             doc[name] = doc[name][: len(doc[name]) // 2]
-    if len(encoded()) > _store._OBSERVATION_EVIDENCE_MAX_BYTES:
+    if len(encoded()) > _OBSERVATION_EVIDENCE_MAX_BYTES:
         doc.update(request_headers={}, response_headers={}, url=doc["url"][:2048])
     data = encoded()
-    if len(data) > _store._OBSERVATION_EVIDENCE_MAX_BYTES:
-        data = json.dumps({"method": _store._structural_label(clean.method), "evidence_truncated": True}).encode()
+    if len(data) > _OBSERVATION_EVIDENCE_MAX_BYTES:
+        data = json.dumps({"method": _structural_label(clean.method), "evidence_truncated": True}).encode()
     return data, True
 
 
@@ -188,26 +191,26 @@ def clean_observation_attribution(attribution: dict | None) -> dict:
     stored: a label must survive the shared sanitizer unchanged."""
     from harness import security
     attribution = dict(attribution or {})
-    unknown_fields = set(attribution) - set(_store._ATTRIBUTION_FIELDS)
+    unknown_fields = set(attribution) - set(_ATTRIBUTION_FIELDS)
     if unknown_fields:
         raise ValueError(f"unknown attribution field(s): {sorted(unknown_fields)}")
     clean: dict = {}
-    for name in _store._ATTRIBUTION_FIELDS:
+    for name in _ATTRIBUTION_FIELDS:
         value = attribution.get(name)
         if value is None or value == "":
             clean[name] = None
             continue
-        if (not isinstance(value, str) or len(value) > _store._OBSERVATION_LABEL_MAX
-                or value != value.strip() or _store._UNSAFE_ATTRIBUTION.search(value)):
+        if (not isinstance(value, str) or len(value) > _OBSERVATION_LABEL_MAX
+                or value != value.strip() or _UNSAFE_ATTRIBUTION.search(value)):
             raise ValueError(f"attribution {name} must be a short plain label")
-        if security.sanitize_text(value) != value or _store._CREDENTIAL_SHAPED.search(value):
+        if security.sanitize_text(value) != value or _CREDENTIAL_SHAPED.search(value):
             raise ValueError(f"attribution {name} looks like a credential; use a label")
         clean[name] = value
     return clean
 
 
 def _unknown_attribution() -> dict:
-    return {"revision": 0, "source": "unknown", **{name: None for name in _store._ATTRIBUTION_FIELDS}}
+    return {"revision": 0, "source": "unknown", **{name: None for name in _ATTRIBUTION_FIELDS}}
 
 
 def _current_attributions(conn: sqlite3.Connection, ids: list[str]) -> dict[str, dict]:
@@ -238,26 +241,26 @@ def record_observation(exchange: HttpExchange, *, engagement_id: str = "",
     Credentials are never stored: the evidence is the sanitized exchange, the
     captured context is the existing keyed label and the digest is keyed.
     """
-    engagement_id = _store._engagement_partition(engagement_id)
-    host = _store._observation_host(exchange.url)
+    engagement_id = store_layout._engagement_partition(engagement_id)
+    host = _observation_host(exchange.url)
     if not host:
         raise ValueError("an observation needs an absolute URL with a host")
-    declared = _store.clean_observation_attribution(attribution)
+    declared = clean_observation_attribution(attribution)
     if captured_principal is None:
-        captured_principal = _store.captured_principal_id(exchange)
-    exchange_id, id_source = _store.exchange_identity(exchange)
-    observation_id = _store._observation_id(host, engagement_id, exchange_id)
-    facts = _store._observation_facts(exchange)
-    evidence, truncated = _store._observation_evidence(exchange)
+        captured_principal = store_layout.captured_principal_id(exchange)
+    exchange_id, id_source = exchange_identity(exchange)
+    observation_id = _observation_id(host, engagement_id, exchange_id)
+    facts = _observation_facts(exchange)
+    evidence, truncated = _observation_evidence(exchange)
     evidence_hash = hashlib.sha256(evidence).hexdigest()
-    supplied = _store._supplied_capture_fields(exchange)
+    supplied = _supplied_capture_fields(exchange)
     now = time.time() if now is None else now
     from harness import security
     result = {"observation_id": observation_id, "exchange_id": exchange_id}
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
-        digest = _store._observation_digest(exchange, _store._store_key(conn))
+        digest = _observation_digest(exchange, _store_key(conn))
         existing = conn.execute(
             "SELECT observation_id, content_digest, status FROM exchange_observations "
             "WHERE host = ? AND engagement_id = ? AND exchange_id = ?",
@@ -280,7 +283,7 @@ def record_observation(exchange: HttpExchange, *, engagement_id: str = "",
             "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (observation_id, host, engagement_id, exchange_id, id_source, digest, captured_principal,
              exchange.method, security.redact_secrets_in_url(exchange.url),
-             _store._observation_endpoint(exchange.url), supplied.get("captured_at"), now,
+             _observation_endpoint(exchange.url), supplied.get("captured_at"), now,
              supplied.get("capture_source") or "unknown", supplied.get("completeness", "unknown"),
              supplied.get("state_version"), json.dumps(facts, sort_keys=True), evidence_hash,
              int(truncated), run_id or ""))
@@ -288,7 +291,7 @@ def record_observation(exchange: HttpExchange, *, engagement_id: str = "",
             "INSERT INTO observation_attributions (observation_id, revision, engagement_id, "
             "principal_ref, role, tenant, session_ref, source, reason, created_at) "
             "VALUES (?, 1, ?, ?, ?, ?, ?, ?, '', ?)",
-            (observation_id, engagement_id, *(declared[name] for name in _store._ATTRIBUTION_FIELDS),
+            (observation_id, engagement_id, *(declared[name] for name in _ATTRIBUTION_FIELDS),
              "analyst" if any(declared.values()) else "unknown", now))
         conn.commit()
         return {**result, "status": "stored"}
@@ -338,14 +341,14 @@ def select_observations(url: str, *, engagement_id: str = "", captured_principal
     capture order. `digest` changes whenever the selection, an attribution
     revision, a deletion or an evidence expiry changes.
     """
-    engagement_id = _store._engagement_partition(engagement_id)
-    host = _store._observation_host(url)
-    endpoint = _store._observation_endpoint(url)
-    current = {**_store._unknown_attribution(), **_store.clean_observation_attribution(attribution)}
+    engagement_id = store_layout._engagement_partition(engagement_id)
+    host = _observation_host(url)
+    endpoint = _observation_endpoint(url)
+    current = {**_unknown_attribution(), **clean_observation_attribution(attribution)}
     selected: list[dict] = []
     unavailable: list[dict] = []
     excluded: dict[str, int] = {}
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         if exclude_exchange_id:
             own = conn.execute(
@@ -353,7 +356,7 @@ def select_observations(url: str, *, engagement_id: str = "", captured_principal
                 "WHERE host = ? AND engagement_id = ? AND exchange_id = ?",
                 (host, engagement_id, exclude_exchange_id)).fetchone()
             if own is not None:
-                current = _store._current_attributions(conn, [own[0]]).get(own[0], current)
+                current = _current_attributions(conn, [own[0]]).get(own[0], current)
         rows = conn.execute(
             "SELECT observation_id, method, normalized_endpoint, captured_at, ingested_at, "
             "captured_principal_id, facts_json, state_version, completeness, capture_source, "
@@ -361,11 +364,11 @@ def select_observations(url: str, *, engagement_id: str = "", captured_principal
             "WHERE host = ? AND engagement_id = ? AND normalized_endpoint = ? AND exchange_id != ? "
             "ORDER BY ingested_at DESC LIMIT ?",
             (host, engagement_id, endpoint, exclude_exchange_id, max(0, int(scan_limit)))).fetchall()
-        attributions = _store._current_attributions(conn, [r[0] for r in rows])
+        attributions = _current_attributions(conn, [r[0] for r in rows])
         for (oid, method, norm, captured_at, ingested_at, context, facts_json, state_version,
              completeness, capture_source, evidence_sha, evidence_truncated, status) in rows:
-            attribution_now = attributions.get(oid, _store._unknown_attribution())
-            joined, reason = _store._attribution_join(captured_principal, current, context, attribution_now)
+            attribution_now = attributions.get(oid, _unknown_attribution())
+            joined, reason = _attribution_join(captured_principal, current, context, attribution_now)
             if not joined:
                 excluded[reason] = excluded.get(reason, 0) + 1
             elif status == "deleted":
@@ -381,7 +384,7 @@ def select_observations(url: str, *, engagement_id: str = "", captured_principal
                     "capture_source": capture_source, "facts": json.loads(facts_json or "{}"),
                     "attribution": attribution_now, "evidence_ref": evidence_sha,
                     "evidence_truncated": bool(evidence_truncated),
-                    "evidence_status": ("resolved" if _store.evidence_blob_resolves(evidence_sha, conn=conn)
+                    "evidence_status": ("resolved" if store_proofs.evidence_blob_resolves(evidence_sha, conn=conn)
                                         else "unavailable"),
                     "reason": reason})
     finally:
@@ -417,13 +420,13 @@ def observation_context_block(selection: dict) -> str:
         if facts.get("json_keys"):
             shape += ", keys " + ",".join(facts["json_keys"]) + (" (truncated)" if facts.get("json_keys_truncated") else "")
         attribution = o.get("attribution") or {}
-        declared = ", ".join(f"{name} {attribution[name]}" for name in _store._ATTRIBUTION_FIELDS
+        declared = ", ".join(f"{name} {attribution[name]}" for name in _ATTRIBUTION_FIELDS
                              if attribution.get(name)) or "identity unknown"
         lines.append(" | ".join([
             f"- obs {o['observation_id']}",
-            f"{_store._structural_label(o['method'], 16)} {_store._strip_backticks(o['normalized_endpoint'])}",
+            f"{_structural_label(o['method'], 16)} {store_findings._strip_backticks(o['normalized_endpoint'])}",
             when, shape,
-            f"state_version {_store._structural_label(o['state_version']) if o.get('state_version') else 'unknown'}",
+            f"state_version {_structural_label(o['state_version']) if o.get('state_version') else 'unknown'}",
             f"completeness {o.get('completeness', 'unknown')}",
             f"attribution {declared} (rev {attribution.get('revision', 0)}, {attribution.get('source', 'unknown')})",
             f"evidence {o.get('evidence_status')}", f"selected: {o.get('reason')}"]))
@@ -461,14 +464,14 @@ def correct_observation_attribution(observation_id: str, *, engagement_id: str =
     `expected_revision` must be the current revision (optimistic concurrency, as
     in mutate_engagement). Earlier revisions stay on record.
     """
-    engagement_id = _store._engagement_partition(engagement_id)
-    declared = _store.clean_observation_attribution(attribution)
+    engagement_id = store_layout._engagement_partition(engagement_id)
+    declared = clean_observation_attribution(attribution)
     if isinstance(expected_revision, bool) or not isinstance(expected_revision, int):
         raise ValueError("expected_revision must be an integer")
     from harness import security
     reason = security.sanitize_text(str(reason or "").strip())[:200]
     now = time.time() if now is None else now
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT status FROM exchange_observations WHERE observation_id = ? "
@@ -476,18 +479,18 @@ def correct_observation_attribution(observation_id: str, *, engagement_id: str =
         if row is None:
             raise LookupError("no such observation in this pile")
         if row[0] == "deleted":
-            raise _store.ObservationDeleted("the observation was deleted")
+            raise ObservationDeleted("the observation was deleted")
         current = conn.execute("SELECT COALESCE(MAX(revision), 0) FROM observation_attributions "
                                "WHERE observation_id = ?", (observation_id,)).fetchone()[0]
         if current != expected_revision:
-            raise _store.ObservationRevisionConflict(
+            raise ObservationRevisionConflict(
                 f"attribution revision is {current}, not {expected_revision}")
         conn.execute(
             "INSERT INTO observation_attributions (observation_id, revision, engagement_id, "
             "principal_ref, role, tenant, session_ref, source, reason, created_at) "
             "VALUES (?, ?, ?, ?, ?, ?, ?, 'analyst', ?, ?)",
             (observation_id, current + 1, engagement_id,
-             *(declared[name] for name in _store._ATTRIBUTION_FIELDS), reason, now))
+             *(declared[name] for name in _ATTRIBUTION_FIELDS), reason, now))
         conn.commit()
         return {"observation_id": observation_id, "revision": current + 1, "attribution": declared}
     finally:
@@ -503,9 +506,9 @@ def delete_observation(observation_id: str, *, engagement_id: str = "",
     label, URL and evidence go). The evidence blob is deleted unless another
     observation or a ledger event still references it. A tombstone is never
     selected again and its id resolves as deleted."""
-    engagement_id = _store._engagement_partition(engagement_id)
+    engagement_id = store_layout._engagement_partition(engagement_id)
     now = time.time() if now is None else now
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute("SELECT status, evidence_sha256 FROM exchange_observations "
@@ -521,7 +524,7 @@ def delete_observation(observation_id: str, *, engagement_id: str = "",
             "state_version = NULL, url_redacted = '', evidence_sha256 = '', evidence_truncated = 0 "
             "WHERE observation_id = ?", (now, observation_id))
         evidence_deleted = False
-        if row[1] and not _store._blob_still_referenced(conn, row[1]):
+        if row[1] and not _blob_still_referenced(conn, row[1]):
             evidence_deleted = conn.execute("DELETE FROM evidence_blobs WHERE sha256 = ?",
                                             (row[1],)).rowcount > 0
         conn.commit()
@@ -536,12 +539,12 @@ def delete_observation(observation_id: str, *, engagement_id: str = "",
 def resolve_observation_refs(observation_ids: list[str], *, engagement_id: str = "") -> dict[str, str]:
     """Citation check: each id -> resolved | evidence_unavailable | deleted |
     unknown, within one pile. An id from another pile is unknown here."""
-    engagement_id = _store._engagement_partition(engagement_id)
+    engagement_id = store_layout._engagement_partition(engagement_id)
     ids = [i for i in dict.fromkeys(observation_ids) if i]
     out = {i: "unknown" for i in ids}
     if not ids:
         return out
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         marks = ",".join("?" for _ in ids)
         for oid, status, evidence_sha in conn.execute(
@@ -550,7 +553,7 @@ def resolve_observation_refs(observation_ids: list[str], *, engagement_id: str =
             if status == "deleted":
                 out[oid] = "deleted"
             else:
-                out[oid] = ("resolved" if _store.evidence_blob_resolves(evidence_sha, conn=conn)
+                out[oid] = ("resolved" if store_proofs.evidence_blob_resolves(evidence_sha, conn=conn)
                             else "evidence_unavailable")
     finally:
         conn.close()
@@ -560,8 +563,8 @@ def resolve_observation_refs(observation_ids: list[str], *, engagement_id: str =
 def get_observation(observation_id: str, *, engagement_id: str = "") -> dict | None:
     """One observation within its pile, with its attribution history; a
     tombstone shows only that it was deleted. None when unknown here."""
-    engagement_id = _store._engagement_partition(engagement_id)
-    conn = _store._connect()
+    engagement_id = store_layout._engagement_partition(engagement_id)
+    conn = store_schema._connect()
     try:
         row = conn.execute(
             "SELECT observation_id, method, normalized_endpoint, captured_at, ingested_at, "
@@ -582,15 +585,10 @@ def get_observation(observation_id: str, *, engagement_id: str = "") -> dict | N
                 "normalized_endpoint": row[2], "captured_at": row[3], "ingested_at": row[4],
                 "capture_source": row[5], "completeness": row[6], "state_version": row[7],
                 "facts": json.loads(row[8] or "{}"),
-                "evidence_status": ("resolved" if _store.evidence_blob_resolves(row[9], conn=conn)
+                "evidence_status": ("resolved" if store_proofs.evidence_blob_resolves(row[9], conn=conn)
                                     else "unavailable"),
                 "evidence_truncated": bool(row[10]),
-                "attribution": history[-1] if history else _store._unknown_attribution(),
+                "attribution": history[-1] if history else _unknown_attribution(),
                 "attribution_history": history}
     finally:
         conn.close()
-
-
-# The facade, bound last: the functions above read harness.store names through it at call
-# time, and binding it here lets this module be imported before harness.store.
-from harness import store as _store  # noqa: E402

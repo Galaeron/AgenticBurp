@@ -3,11 +3,10 @@
 Test plans, validation submissions, plane and plan dispatch, and the
 work-item queue.
 
-Split out of harness.store. Import these names from harness.store, the facade,
-not from this module. A function here reads every store-level name through the facade at
-call time (`_store.<name>`), so a patch or assignment on harness.store (`store._DB_PATH = ...`,
-`patch.object(store, "_connect")`) reaches it. The facade owns the mutable state; this
-module defines functions and constants only.
+Part of the split of harness.store. Callers outside the store import these names from
+harness.store, the facade. Other store modules import this module and read its names at
+call time (`store_plans.<name>`), so a patch reaches them on the owner; the mutable state lives in
+store_state.
 """
 from __future__ import annotations
 import time
@@ -17,6 +16,8 @@ import hmac
 import secrets
 
 from harness.models import HttpExchange, TestPlan, ValidationSubmission
+from harness import store_findings
+from harness import store_schema
 
 
 def _persist_test_plans_for(host: str, url: str, plans: list[TestPlan]) -> list[TestPlan]:
@@ -27,7 +28,7 @@ def _persist_test_plans_for(host: str, url: str, plans: list[TestPlan]) -> list[
     must not submit or dispatch it as if the row were its own."""
     if not plans:
         return []
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         conn.executemany(
             """INSERT OR IGNORE INTO test_plans
@@ -53,7 +54,7 @@ def _persist_test_plans_for(host: str, url: str, plans: list[TestPlan]) -> list[
 
 def persist_test_plans(exchange: HttpExchange, plans: list[TestPlan]) -> list[TestPlan]:
     """See _persist_test_plans_for: returns the plans bound to this capture."""
-    return _store._persist_test_plans_for(_store.host_of(exchange.url), exchange.url, plans)
+    return _persist_test_plans_for(store_findings.host_of(exchange.url), exchange.url, plans)
 
 
 def persist_retry_plan(plan: TestPlan) -> None:
@@ -61,11 +62,11 @@ def persist_retry_plan(plan: TestPlan) -> None:
     Unlike persist_test_plans, there is no original HttpExchange in hand at
     this call site (only the plan itself, built from a stored plan row) --
     host is derived the same way persist_test_plans derives it."""
-    _store._persist_test_plans_for(_store.host_of(plan.source_exchange_url), plan.source_exchange_url, [plan])
+    _persist_test_plans_for(store_findings.host_of(plan.source_exchange_url), plan.source_exchange_url, [plan])
 
 
 def get_test_plan(plan_id: str) -> dict | None:
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         row = conn.execute(
             """SELECT plan_id, host, url, capability, finding_class, status,
@@ -97,7 +98,7 @@ def get_lineage_attempts(category: str, source_exchange_hash: str) -> list[dict]
     a slow/never-responding execution plane silently exhaust the retry
     budget without ever supplying real evidence.
     """
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         rows = conn.execute(
             """SELECT tp.mutation_json, tp.severity, tp.confidence, tp.escalated,
@@ -168,7 +169,7 @@ def capability_can_confirm(capability: str) -> bool:
     """The one confirmation policy: whether a plan's capability may mark a
     vulnerability confirmed. Evidence-only capabilities (header, CSP and recon
     observations) may still be recorded, as status "observed"."""
-    return capability in _store._CONFIRMATION_CAPABILITIES
+    return capability in _CONFIRMATION_CAPABILITIES
 
 
 # The in-process writer's wording for each content refusal code (the
@@ -197,7 +198,7 @@ def _submission_content_refusal(row, submission: ValidationSubmission) -> str:
     # actual assertion.
     if submission.executor != f"{row[3]}:{row[2]}":
         return "executor_mismatch"
-    if submission.confirmed and not _store.capability_can_confirm(row[2]):
+    if submission.confirmed and not capability_can_confirm(row[2]):
         return "capability_cannot_confirm"
     # The flag must agree with the status, both ways -- a stored
     # status "confirmed" with confirmed=0 read as confirmed in test_plans and as
@@ -209,17 +210,17 @@ def _submission_content_refusal(row, submission: ValidationSubmission) -> str:
 
 
 def persist_validation_submission(submission: ValidationSubmission) -> tuple[bool, str]:
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         row = conn.execute(
             "SELECT source_exchange_hash, status, capability, execution_plane FROM test_plans WHERE plan_id = ?",
             (submission.plan_id,)).fetchone()
         if not row:
             return False, "unknown test plan"
-        refusal = _store._submission_content_refusal(row, submission)
+        refusal = _submission_content_refusal(row, submission)
         if refusal:
-            return False, _store._CONTENT_REFUSAL_MESSAGES[refusal]
-        if row[1] not in _store._PLANE_DISPATCHABLE_STATUSES and conn.execute(
+            return False, _CONTENT_REFUSAL_MESSAGES[refusal]
+        if row[1] not in _PLANE_DISPATCHABLE_STATUSES and conn.execute(
                 "SELECT 1 FROM plane_dispatches WHERE plan_id = ? AND consumed_at IS NOT NULL",
                 (submission.plan_id,)).fetchone():
             # A verdict the Burp plane returned under a dispatch nonce is
@@ -274,7 +275,7 @@ def issue_plane_dispatch(plan_id: str, source_exchange_hash: str,
     exchange binding matches and that holds no verdict yet is dispatched. A
     new dispatch supersedes an outstanding one, so a result from the earlier
     run no longer matches. Only the nonce's sha256 is stored."""
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
@@ -283,14 +284,14 @@ def issue_plane_dispatch(plan_id: str, source_exchange_hash: str,
         reason = ("unknown_plan" if not row
                   else "wrong_execution_plane" if row[2] != "burp"
                   else "binding_mismatch" if source_exchange_hash != row[0]
-                  else "plan_terminal" if row[1] not in _store._PLANE_DISPATCHABLE_STATUSES
+                  else "plan_terminal" if row[1] not in _PLANE_DISPATCHABLE_STATUSES
                   else "")
         if reason:
             conn.rollback()
             return False, reason, ""
         nonce = secrets.token_urlsafe(32)
         conn.execute("INSERT OR REPLACE INTO plane_dispatches VALUES (?, ?, ?, ?, NULL)",
-                     (plan_id, _store._nonce_digest(nonce), json.dumps(policy, sort_keys=True), time.time()))
+                     (plan_id, _nonce_digest(nonce), json.dumps(policy, sort_keys=True), time.time()))
         conn.commit()
         return True, "issued", nonce
     finally:
@@ -306,7 +307,7 @@ def persist_plane_submission(submission: ValidationSubmission) -> tuple[bool, st
     of the same submission is refused. A refused submission consumes nothing.
     The content checks are the same as persist_validation_submission's."""
     nonce = getattr(submission, "dispatch_nonce", "") or ""
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         conn.execute("BEGIN IMMEDIATE")
         row = conn.execute(
@@ -321,14 +322,14 @@ def persist_plane_submission(submission: ValidationSubmission) -> tuple[bool, st
             reason = "not_dispatched"
         elif not nonce:
             reason = "dispatch_nonce_required"
-        elif not hmac.compare_digest(_store._nonce_digest(nonce), dispatch[0]):
+        elif not hmac.compare_digest(_nonce_digest(nonce), dispatch[0]):
             reason = "dispatch_nonce_mismatch"
         elif dispatch[1] is not None:
             reason = "duplicate_submission"
-        elif row[1] not in _store._PLANE_DISPATCHABLE_STATUSES:
+        elif row[1] not in _PLANE_DISPATCHABLE_STATUSES:
             reason = "plan_terminal"
         else:
-            reason = _store._submission_content_refusal(row, submission)
+            reason = _submission_content_refusal(row, submission)
         if reason:
             conn.rollback()
             return False, reason
@@ -361,7 +362,7 @@ def record_plan_dispatch(plan_id: str, *, status: str, validator: str, summary: 
     under the same confirmation policy as persist_validation_submission: a
     capability that cannot confirm records `observed`. Only a `proposed` plan is
     bound, so a Burp or earlier result is never overwritten."""
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         row = conn.execute("SELECT capability, status FROM test_plans WHERE plan_id = ?",
                            (plan_id,)).fetchone()
@@ -369,7 +370,7 @@ def record_plan_dispatch(plan_id: str, *, status: str, validator: str, summary: 
             return False, "unknown test plan"
         if row[1] != "proposed":
             return False, "plan already has a result"
-        observed = bool(confirmed) and not _store.capability_can_confirm(row[0])
+        observed = bool(confirmed) and not capability_can_confirm(row[0])
         if confirmed and not observed and status != "confirmed":
             return False, "confirmed result has invalid status"
         out_status = "observed" if observed else status
@@ -393,7 +394,7 @@ def mark_plan_not_dispatchable(plan_id: str, reason: str) -> bool:
     """Record why the harness could not run a proposed plan itself (no local
     validator, active mode off, validator declined). No validation_runs row is
     written: nothing ran. The Burp plane may still execute the plan later."""
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         cur = conn.execute(
             "UPDATE test_plans SET status = 'not_dispatchable' "
@@ -409,7 +410,7 @@ def mark_plan_not_dispatchable(plan_id: str, reason: str) -> bool:
 
 def plan_dispatch_notes(host: str) -> list[dict]:
     """Status and dispatch note per plan for a host, for reports and tests."""
-    conn = _store._connect()
+    conn = store_schema._connect()
     try:
         rows = conn.execute(
             "SELECT p.plan_id, p.capability, p.finding_class, p.status, COALESCE(n.note, '') "
@@ -419,8 +420,3 @@ def plan_dispatch_notes(host: str) -> list[dict]:
         conn.close()
     return [{"plan_id": r[0], "capability": r[1], "finding_class": r[2], "status": r[3],
              "dispatch_note": r[4]} for r in rows]
-
-
-# The facade, bound last: the functions above read harness.store names through it at call
-# time, and binding it here lets this module be imported before harness.store.
-from harness import store as _store  # noqa: E402

@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from harness.cache import ExchangeCache
-from harness import store
+from harness import store, store_schema
 from harness.models import HttpExchange, AnalysisResponse
 
 
@@ -121,7 +121,7 @@ class SQLiteLifetimeTests(unittest.TestCase):
         for error in (sqlite3.OperationalError('synthetic setup failure'),
                       ValueError('synthetic setup failure'), KeyboardInterrupt()):
             with self.subTest(error=type(error).__name__), patch.object(store, '_DB_PATH', self.path), \
-                    patch.object(store, '_initialise_connection', side_effect=error):
+                    patch.object(store_schema, '_initialise_connection', side_effect=error):
                 with self.assertRaises(type(error)):
                     store.all_host_findings('https://ordinary.invalid')
             self.assert_closed()
@@ -135,7 +135,7 @@ class SQLiteLifetimeTests(unittest.TestCase):
             return conn
 
         with patch.object(store, '_DB_PATH', self.path), \
-                patch.object(store, '_connect', side_effect=failing_begin):
+                patch.object(store_schema, '_connect', side_effect=failing_begin):
             with self.assertRaises(sqlite3.OperationalError):
                 store.mutate_engagement('synthetic.invalid', lambda state: state)
         self.assert_closed()
