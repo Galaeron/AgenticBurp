@@ -8,8 +8,10 @@
    cannot be set, and the call's arguments are frozen.
 3. analyze() steps (static, AST): every `_detect_step_*` method takes only typed step
    outputs (orchestrator_detect_stages.py), and `_analyze_inner` wires them in order.
-4. Function size (static, AST): no function in the engagement and analyze() modules is
-   longer than MAX_LINES. RATCHET lists the ones not split yet, each with its current length: an
+4. _validate_findings steps (static, AST): `ConfirmMixin._validate_findings` is a driver
+   that calls its `_confirm_step_*` steps in order.
+5. Function size (static, AST): no function in the engagement, analyze() and confirmation
+   modules is longer than MAX_LINES. RATCHET lists the ones not split yet, each with its current length: an
    entry may only shrink or go, and a function on it may not grow.
 """
 from __future__ import annotations
@@ -61,26 +63,30 @@ DETECT_DRIVER_CALLS = (
     "self._detect_step_finish(args, ctx, inf, val, fnd, response)",
 )
 
-# The engagement and analyze() modules under the size limit.
+# _validate_findings' steps, in the order the driver reaches them.
+CONFIRM_DRIVER_CALLS = (
+    "call = self._confirm_step_admit(exchange, run_context, attribution)",
+    "validators = self._confirm_step_bind(call, finding, case, validators, only_validators)",
+    "await self._confirm_step_record(call, exchange, result, plan, meta, out)",
+    "await self._file_split_offs(",
+    "_downgrade_cross_identity_rejects(results, dispatch.metas)",
+)
+
+# The engagement, analyze() and confirmation modules under the size limit.
 SIZE_MODULES = sorted(
     [p.name for p in HARNESS.glob("orchestrator_chain*.py")]
     + [p.name for p in HARNESS.glob("orchestrator_detect*.py")]
+    + [p.name for p in HARNESS.glob("orchestrator_confirm*.py")]
     + ["worklist_investigator.py", "engagement_builder.py", "run_queue.py"])
 # 80 lines: the 90th percentile of these modules' functions is under 40 and the median 13;
 # above 80 sat only the pre-split stage bodies and a few drivers.
 MAX_LINES = 80
 # "module.py:qualname" -> current length. May only shrink; delete an entry once it fits.
 RATCHET = {
-    "orchestrator_chain_coverage.py:ChainCoverageMixin._engagement_stage_coverage": 589,
-    "orchestrator_chain_legs.py:ChainLegsMixin._engagement_stage_legs": 480,
     "worklist_investigator.py:investigate_worklist": 419,
-    "orchestrator_chain_worklist.py:ChainWorklistMixin._engagement_stage_worklist": 376,
     "orchestrator_chain_discovery.py:ChainDiscoveryMixin._engagement_stage_discovery": 282,
     "engagement_builder.py:build_engagement": 234,
-    "orchestrator_chain_worklist.py:ChainWorklistMixin._engagement_stage_rounds": 215,
-    "orchestrator_chain_legs.py:ChainLegsMixin._engagement_stage_legs._confirm": 179,
-    "orchestrator_chain_coverage.py:ChainCoverageMixin._engagement_stage_coverage._run_leg_core": 129,
-    "orchestrator_chain_coverage.py:ChainCoverageMixin._engagement_stage_coverage._run_captured_leg": 105,
+    "orchestrator_chain_worklist.py:ChainWorklistMixin._engagement_stage_rounds": 214,
     "orchestrator_chain.py:ChainMixin._auto_escalate": 94,
     "engagement_builder.py:feature_crawl_captures": 84,
 }
@@ -243,6 +249,31 @@ class DetectStepContractTest(unittest.TestCase):
         args = detect_stages.AnalyzeArgs(exchange=None)
         with self.assertRaises(dataclasses.FrozenInstanceError):
             args.bypass_cache = True
+
+
+def _confirm_driver_body():
+    tree = ast.parse((HARNESS / "orchestrator_confirm.py").read_text(encoding="utf-8"))
+    node = next(n for n in ast.walk(tree)
+                if isinstance(n, ast.AsyncFunctionDef) and n.name == "_validate_findings")
+    return "\n".join(ast.unparse(stmt) for stmt in node.body)
+
+
+class ConfirmStepContractTest(unittest.TestCase):
+    def test_the_driver_runs_the_steps_in_order(self):
+        body = _confirm_driver_body()
+        at = [body.find(call) for call in CONFIRM_DRIVER_CALLS]
+        self.assertNotIn(-1, at, "a step call is missing from _validate_findings")
+        self.assertEqual(at, sorted(at), "the steps run out of order")
+
+    def test_every_step_is_called_by_the_driver(self):
+        tree = ast.parse((HARNESS / "orchestrator_confirm.py").read_text(encoding="utf-8"))
+        steps = {n.name for n in ast.walk(tree)
+                 if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+                 and n.name.startswith("_confirm_step_")}
+        called = {n.attr for n in ast.walk(tree)
+                  if isinstance(n, ast.Attribute) and n.attr.startswith("_confirm_step_")}
+        self.assertTrue(steps)
+        self.assertEqual(steps, called, "a _confirm_step_ method is defined but never called")
 
 
 class FunctionSizeTest(unittest.TestCase):
