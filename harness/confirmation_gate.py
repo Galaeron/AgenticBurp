@@ -37,6 +37,7 @@ from typing import TYPE_CHECKING
 from harness.evidence import confirm_finding  # noqa: F401
 
 from harness.finding_triage import leg_tier
+from harness.unsafe_mode import UNSAFE_REPRODUCED
 
 if TYPE_CHECKING:
     from harness.models import AgentReport, Finding, ValidationReport
@@ -76,6 +77,33 @@ _LEAD_VERDICTS = frozenset({
     # loopback target (a fact of the test deployment, a hardening item)
     "environment_observation",
 })
+
+
+# --------------------------------------------------------------------------- #
+# Proof tiers of an explored lead (harness.lead_proof). A lead a coded validator
+# proved against its own control is TIER_CONFIRMED, the normal confirmed tier. A
+# lead with no coded validator whose baseline/proof difference the harness
+# reproduced by replay is TIER_UNSAFE_REPRODUCED: reported below confirmed, and
+# reachable only while unsafe mode is on. Anything else stays TIER_LEAD. These
+# are lead states, not lifecycle states: a finding's CONFIRMED / SUSPECTED /
+# LEAD mapping above is unchanged.
+# --------------------------------------------------------------------------- #
+TIER_CONFIRMED = "confirmed"
+TIER_UNSAFE_REPRODUCED = UNSAFE_REPRODUCED
+TIER_LEAD = "lead"
+TIER_ORDER = (TIER_CONFIRMED, TIER_UNSAFE_REPRODUCED, TIER_LEAD)
+
+
+def tier_rank(tier: str) -> int:
+    """Report order of a proof tier (0 = first); an unknown tier sorts last."""
+    return TIER_ORDER.index(tier) if tier in TIER_ORDER else len(TIER_ORDER)
+
+
+def tier_reachable(tier: str, *, unsafe_on: bool) -> bool:
+    """Whether a lead may reach `tier`: unsafe-reproduced only with unsafe mode on."""
+    if tier == TIER_UNSAFE_REPRODUCED:
+        return bool(unsafe_on)
+    return tier in TIER_ORDER
 
 
 def is_demoting_verdict(review_verdict: str | None) -> bool:

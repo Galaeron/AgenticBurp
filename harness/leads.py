@@ -1,4 +1,6 @@
-"""A ranked queue of unproven leads, each with a ready-to-send request.
+"""A ranked queue of unproven leads, each with a ready-to-send request, and the
+structured `Lead` record an exploration hands the harness (proven only by
+harness.lead_proof.prove).
 
 Read-only. Nothing here sends traffic: every field is derived from what the
 pipeline already recorded (stored findings, retained captures, the evidence
@@ -59,11 +61,126 @@ though stored captures and blobs are already sanitized at write time.
 """
 from __future__ import annotations
 
+import contextvars
 import hashlib
 import json
+from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
 SCHEMA_VERSION = 1
+
+
+# --------------------------------------------------------------------------- #
+# The structured lead record (what an unsafe-mode exploration hands the harness)
+# --------------------------------------------------------------------------- #
+
+# A lead's states. Every lead starts as LEAD_STATE; only the harness proof call
+# (harness.lead_proof.prove) may build one in another state.
+LEAD_STATE = "lead"
+CONFIRMED_STATE = "confirmed"
+UNSAFE_REPRODUCED_STATE = "unsafe-reproduced"   # unsafe_mode.UNSAFE_REPRODUCED
+LEAD_STATES = (LEAD_STATE, CONFIRMED_STATE, UNSAFE_REPRODUCED_STATE)
+
+# Set only while harness.lead_proof.prove builds its result; a Lead built in a
+# proven state outside it is refused.
+_PROOF_CALL: contextvars.ContextVar[bool] = contextvars.ContextVar("lead_proof_call",
+                                                                  default=False)
+
+
+class LeadStateError(ValueError):
+    """A lead's state was set other than through the harness proof call."""
+
+
+@dataclass(frozen=True)
+class Lead:
+    """One lead: a claim the harness has not proven.
+
+    `baseline_ref` and `proof_ref` name stored exchanges (the sha256 of their
+    evidence blob, the experiment roles baseline and attack); `control_ref`
+    optionally names a control the explorer sent. `claimed_oracle` is the text
+    whose presence in the proof response (and absence from the baseline) the
+    explorer says shows the effect. `impact_*` is the explorer's measured impact
+    with its denominator. `quotes` are the passages of model-written text that
+    claim to come from a stored body; the proof call checks each one.
+    `attempts` is the attempt log and `counterevidence` what argues against the
+    lead; both only grow. `state` is LEAD_STATE unless the proof call set it."""
+    vulnerability_class: str
+    url: str
+    method: str = "GET"
+    parameter_location: str = ""
+    parameter_name: str = ""
+    baseline_ref: str = ""
+    proof_ref: str = ""
+    control_ref: str = ""
+    claimed_oracle: str = ""
+    impact_hits: int = 0
+    impact_trials: int = 0
+    impact_unit: str = ""
+    quotes: tuple[str, ...] = ()
+    explanation: str = ""
+    attempts: tuple[dict, ...] = ()
+    counterevidence: tuple[str, ...] = ()
+    state: str = LEAD_STATE
+    proof: dict = field(default_factory=dict)
+    lead_id: str = ""
+
+    def __post_init__(self) -> None:
+        from harness.proof_assessment import check_impact
+        for name in ("quotes", "attempts", "counterevidence"):
+            object.__setattr__(self, name, tuple(getattr(self, name) or ()))
+        if self.state not in LEAD_STATES:
+            raise LeadStateError(f"unknown lead state {self.state!r}")
+        if self.state != LEAD_STATE and not _PROOF_CALL.get():
+            raise LeadStateError(f"a lead becomes {self.state!r} only through the harness "
+                                 "proof call (harness.lead_proof.prove)")
+        check_impact(self.impact_hits, self.impact_trials)
+        if not self.lead_id:
+            ref = "|".join((self.vulnerability_class, (self.method or "GET").upper(), self.url,
+                            self.parameter_location, self.parameter_name, self.proof_ref))
+            object.__setattr__(self, "lead_id", _lead_id("explored", ref))
+
+    @property
+    def proven(self) -> bool:
+        return self.state != LEAD_STATE
+
+    def to_dict(self) -> dict:
+        return {"lead_id": self.lead_id, "state": self.state,
+                "vulnerability_class": self.vulnerability_class,
+                "method": (self.method or "GET").upper(), "url": self.url,
+                "parameter": {"location": self.parameter_location, "name": self.parameter_name},
+                "baseline_ref": self.baseline_ref, "proof_ref": self.proof_ref,
+                "control_ref": self.control_ref, "claimed_oracle": self.claimed_oracle,
+                "impact": {"hits": self.impact_hits, "trials": self.impact_trials,
+                           "unit": self.impact_unit},
+                "quotes": list(self.quotes), "attempts": [dict(a) for a in self.attempts],
+                "counterevidence": list(self.counterevidence), "proof": dict(self.proof)}
+
+    @classmethod
+    def from_model(cls, raw: dict) -> "Lead":
+        """A lead from a model's structured output. The model sets the claim only:
+        any state, proof, lead id, attempt log or counterevidence it writes is
+        dropped, so the lead always starts unproven."""
+        def text(key: str) -> str:
+            value = raw.get(key)
+            return value.strip()[:2000] if isinstance(value, str) else ""
+
+        def count(key: str) -> int:
+            value = raw.get(key)
+            return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+        quotes = raw.get("quotes")
+        hits, trials = count("impact_hits"), count("impact_trials")
+        if hits > trials:
+            hits = trials = 0   # an impact without a sound denominator is not recorded
+        return cls(vulnerability_class=text("vulnerability_class"), url=text("url"),
+                   method=text("method") or "GET",
+                   parameter_location=text("parameter_location"),
+                   parameter_name=text("parameter_name"), baseline_ref=text("baseline_ref"),
+                   proof_ref=text("proof_ref"), control_ref=text("control_ref"),
+                   claimed_oracle=text("claimed_oracle"), impact_hits=hits,
+                   impact_trials=trials, impact_unit=text("impact_unit"),
+                   quotes=tuple(q[:2000] for q in quotes if isinstance(q, str) and q)
+                   if isinstance(quotes, list) else (),
+                   explanation=text("explanation"))
 
 NO_LEG = "no_leg"
 IDENTITY_MISSING = "identity_missing"

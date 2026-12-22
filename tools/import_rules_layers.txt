@@ -196,6 +196,8 @@ harness.experiment*
 harness.instrumentation
 harness.issue_retest
 harness.issues
+harness.lead_proof
+harness.lead_tiers
 harness.leads
 harness.objective_completion
 harness.orchestrator*

@@ -1008,11 +1008,13 @@ def generate_report_for_host(url: str, effort_ledger: EffortLedger | None = None
         scanner_overlap_appendix=reporting.scanner_overlap_appendix,
         tested_clean=_tested_clean_for(host, findings),
     )
-    from harness import access_matrix, app_map, run_handoff
+    from harness import access_matrix, app_map, lead_tiers, run_handoff
     # Each section is "" unless its report option is on. The UNSAFE MODE banner
-    # opens the report when any unsafe-mode run targeted this host ("" otherwise).
+    # opens the report when any unsafe-mode run targeted this host ("" otherwise);
+    # the explored-leads section follows the findings only when leads were recorded.
     return (unsafe_mode_banner(host, config) + preface
             + report
+            + lead_tiers.report_section(host, config)
             + access_matrix.report_section(host, config=config, engagement_id=engagement_id)
             + run_handoff.report_section(host, config)
             + app_map.report_section(host, config=config, engagement_id=engagement_id)

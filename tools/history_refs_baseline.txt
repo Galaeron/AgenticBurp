@@ -2,4 +2,3 @@
 # docstrings per file (tools/history_refs.py). A file may only go DOWN: rewrite the comment
 # to say what the code does now, then lower or delete its line. Never add a line for new code.
 harness/validators/factory.py 1
-harness/validators/registry.py 9
