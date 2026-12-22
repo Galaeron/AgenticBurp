@@ -31,6 +31,7 @@ from .sqlmap_signals import (
     _looks_like_db_syntax_error, _PARAMETER_VERDICT_RE, _PROXY_STOP_WHY,
     _text_has_db_error_markers, _transient, _with_light_note,
 )
+from .impact_count import ImpactCount, counting_enabled
 from .sqlmap_probes import SqlmapProbes
 from .sqlmap_report import (
     _DIFFERENTIAL_LOCATIONS, _MAX_REPRODUCED_POINTS, parse_injection_points, _payload_boundary,
@@ -54,6 +55,10 @@ class _ContainerLaunch:
     args: list[str]
     egress: object
     run_cmd: list[str]
+
+
+# The reported points' measured impact: points the harness reproduced of points it attacked.
+_IMPACT_POINTS = "reported injection points reproduced by the harness"
 
 
 class SqlmapValidator(SqlmapProbes, Validator):
@@ -727,6 +732,9 @@ class SqlmapValidator(SqlmapProbes, Validator):
         column value. The first one that reproduces gives the result its
         baseline/attack/control artifacts; otherwise the result is marked
         tool-reported and names no exchanges, so its proof stays a candidate.
+        In active mode the eligible points after the first reproduced one are
+        reproduced too, for the measured impact only (points reproduced of points
+        whose attack was sent); a refusal or failed send ends that count.
         A write endpoint (PUT/PATCH/DELETE) is never replayed: every send may change
         state, and its scan already stopped at the write cap."""
         points = parse_injection_points(output)
@@ -740,21 +748,28 @@ class SqlmapValidator(SqlmapProbes, Validator):
         write = exchange.method.upper() in WRITE_METHODS
         eligible = [] if write else [p for p in points if p["place"] in _DIFFERENTIAL_LOCATIONS
                                      and _point_technique(p)]
+        count = ImpactCount(_IMPACT_POINTS)
+        counting = counting_enabled(self.run_context)
+        first = None
         for point in eligible[:_MAX_REPRODUCED_POINTS]:
-            technique = _point_technique(point)
-            if technique == "boolean":
-                repro = await self._boolean_probe_fallback(
-                    finding, exchange, only_params=[(point["place"], point["parameter"])])
-                how = "a true/false differential"
-            else:
-                repro = await self._technique_probe(finding, exchange, point, technique)
-                how = ("a DB error for a breaking value that a balanced control did not produce"
-                       if technique == "error" else "a fresh UNION marker returned as a column value")
-            if repro is None or not repro.confirmed:
+            if first is None:
+                repro, how = await self._reproduce_point(finding, exchange, point, count)
+                if repro is not None and repro.confirmed:
+                    first = (point, repro, how)
                 continue
+            if count.stopped or not counting:
+                break
+            try:
+                await self._reproduce_point(finding, exchange, point, count)
+            except Exception as exc:  # boundary: a counting send never changes the verdict
+                count.stop(f"a send failed ({type(exc).__name__})")
+        if first is not None:
+            point, repro, how = first
             result.summary = (f"sqlmap reported injection at {_point_label(point)} ({point['type']}); "
                               f"the harness reproduced {how} on the same parameter")
             result.evidence = _points_evidence(points, output, repro.evidence)
+            if counting:
+                count.stamp(result)
             return result.with_artifacts(
                 baseline=repro.baseline_artifact_id, attack=repro.attack_artifact_id,
                 controls=repro.control_artifact_ids)
@@ -763,3 +778,16 @@ class SqlmapValidator(SqlmapProbes, Validator):
         result.limitation = ("tool-reported: the harness did not reproduce the reported technique"
                              + (" (write endpoints are not replayed)" if write else ""))
         return result
+
+    async def _reproduce_point(self, finding: Finding, exchange: HttpExchange, point: dict,
+                               count: ImpactCount) -> tuple[ValidationResult | None, str]:
+        """The harness's own reproduction of one reported point, and how it reproduces;
+        `count` gains the point's trial (a hit when it reproduced)."""
+        technique = _point_technique(point)
+        if technique == "boolean":
+            repro = await self._boolean_probe_fallback(
+                finding, exchange, only_params=[(point["place"], point["parameter"])], count=count)
+            return repro, "a true/false differential"
+        repro = await self._technique_probe(finding, exchange, point, technique, count=count)
+        return repro, ("a DB error for a breaking value that a balanced control did not produce"
+                       if technique == "error" else "a fresh UNION marker returned as a column value")
