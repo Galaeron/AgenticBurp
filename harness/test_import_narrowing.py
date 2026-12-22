@@ -8,11 +8,13 @@ with a named reason) and a narrowing control (the import still works):
                             openapi_ingest.operations_from_spec
   operating profile         config_schema.resolve_operating_profile
   objective profile         objective_profiles.ObjectiveDeclaration.from_mapping
+                            and its oracle_scope_refusal (checked when read)
   ownership declarations    ownership_declarations.load_ownership (authz.owners
                             and an engagement's owners)
   saved declarations        store.load_engagement_declarations and the
                             investigate route's opt-in (_apply_saved_declarations)
-  agent plugins             agents.plugin entry points, agent_manager
+  agent plugins             agents.plugin entry points, agent_manager (a plugin
+                            cannot take a built-in agent's name)
 
 There is no HAR importer in the tree; a new one belongs in this module.
 """
@@ -186,6 +188,36 @@ class ObjectiveProfileTests(unittest.TestCase):
         self.assertEqual(objective_profiles.ACCESS_ADMIN_READ.max_completion_requests, 2)
 
 
+class ObjectiveOracleScopeTests(unittest.TestCase):
+    """The oracle URL is checked when the declaration is read."""
+
+    ALLOWED = ["target.test"]
+
+    def _decl(self, oracle_url: str):
+        return objective_profiles.ObjectiveDeclaration.from_mapping(_objective(
+            required_end_state={"target_path": "/admin", "oracle_url": oracle_url}))
+
+    def test_an_oracle_on_another_host_is_refused(self):
+        reason = self._decl("http://evil.test/admin").oracle_scope_refusal(
+            TARGET, self.ALLOWED + ["evil.test"])
+        self.assertIn("is not the target host", reason)
+
+    def test_an_oracle_outside_the_allowed_hosts_is_refused(self):
+        reason = self._decl(f"{TARGET}/admin").oracle_scope_refusal(TARGET, ["other.test"])
+        self.assertIn("out of scope", reason)
+        self.assertTrue(self._decl(f"{TARGET}/admin").oracle_scope_refusal(TARGET, []))
+
+    def test_a_relative_or_non_http_oracle_is_refused(self):
+        for url in ("/admin", "file:///etc/passwd", "ftp://target.test/x"):
+            self.assertIn("absolute http(s)", self._decl(url).oracle_scope_refusal(
+                TARGET, self.ALLOWED), url)
+
+    def test_control_an_in_scope_oracle_and_no_oracle_load(self):
+        self.assertEqual(self._decl(f"{TARGET}/admin").oracle_scope_refusal(
+            TARGET, self.ALLOWED), "")
+        self.assertEqual(self._decl("").oracle_scope_refusal(TARGET, self.ALLOWED), "")
+
+
 _IDENTITIES = [{"name": "alice"}, {"name": "bob"}]
 
 
@@ -271,6 +303,49 @@ class AgentPluginTests(unittest.TestCase):
 
     def test_control_an_agent_left_on_is_loaded(self):
         self.assertIn("sqli", self._manager({}).get_enabled_agents())
+
+    def _with_entry_points(self, *specs):
+        from importlib.metadata import EntryPoint
+        from harness.agents.plugin import AgentPluginSystem, ENTRY_POINT_GROUP
+        eps = [EntryPoint(name, value, ENTRY_POINT_GROUP) for name, value in specs]
+        patcher = mock.patch("importlib.metadata.entry_points", return_value=eps)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return AgentPluginSystem()
+
+    def test_an_entry_point_named_like_a_built_in_is_refused(self):
+        plugins = self._with_entry_points(("sqli", "harness.agents.xss_agent:XssAgent"))
+        with self.assertLogs("harness.agents.plugin", "WARNING") as logs:
+            self.assertEqual(plugins.load_agent_class("sqli").__name__, "SqliAgent")
+            plugins.list_agents()
+            plugins.discover_agents()
+        self.assertEqual(len([r for r in logs.output if "Refused" in r]), 1)
+        refused = plugins.refused_plugins()
+        self.assertEqual([(r["name"], r["plugin"], r["source"]) for r in refused],
+                         [("sqli", "harness.agents.xss_agent.XssAgent", "entry_points")])
+        self.assertIn("cannot replace a built-in agent", refused[0]["reason"])
+
+    def test_a_manual_registration_cannot_replace_a_built_in(self):
+        from harness.agents.plugin import AgentPluginSystem
+        before, after = AgentPluginSystem(), AgentPluginSystem()
+        before.register_agent("sqli", "harness.agents.xss_agent", "XssAgent")
+        after.discover_agents()
+        with self.assertLogs("harness.agents.plugin", "WARNING"):
+            after.register_agent("sqli", "harness.agents.xss_agent", "XssAgent")
+        for plugins in (before, after):
+            self.assertEqual(plugins.load_agent_class("sqli").__name__, "SqliAgent")
+            self.assertEqual(len(plugins.refused_plugins()), 1)
+
+    def test_control_a_plugin_with_a_new_name_loads(self):
+        plugins = self._with_entry_points(("custom_probe", "harness.agents.xss_agent:XssAgent"))
+        self.assertEqual(plugins.load_agent_class("custom_probe").__name__, "XssAgent")
+        self.assertEqual(plugins.load_agent_class("sqli").__name__, "SqliAgent")
+        self.assertEqual(plugins.refused_plugins(), [])
+
+    def test_control_registering_a_built_in_as_itself_is_kept(self):
+        plugins = self._with_entry_points(("sqli", "harness.agents.sqli_agent:SqliAgent"))
+        self.assertEqual(plugins.load_agent_class("sqli").__name__, "SqliAgent")
+        self.assertEqual(plugins.refused_plugins(), [])
 
 
 if __name__ == "__main__":

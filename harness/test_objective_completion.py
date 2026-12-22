@@ -324,6 +324,25 @@ class ObjectiveAccessReadPositiveTests(unittest.TestCase):
         self.assertEqual(ctx.budget.used, 2)
         self.assertEqual(fixture.calls, 2)
 
+    def test_an_out_of_scope_oracle_is_still_refused_when_sent(self):
+        """The task here skips the read-time check; the send-time scope check
+        still keeps the oracle GET off the other host."""
+        fixture = _FakeAccessFixture(vulnerable=True)
+        seen: list[str] = []
+
+        async def _recording(method, url, **kw):
+            seen.append(url)
+            return await fixture(method, url, **kw)
+
+        task = ObjectiveTask(profile=ACCESS_ADMIN_READ, target_path="http://t.test/admin/secret",
+                             oracle_url="http://evil.test/admin/secret",
+                             oracle_marker=_FakeAccessFixture.MARKER)
+        with patch("httpx.AsyncClient.request", _recording):
+            r = asyncio.run(attempt_completion(task, _access_finding(), _exchange(),
+                                               _access_confirmed(), run_context=_ctx()))
+        self.assertNotEqual(r.status, COMPLETED)
+        self.assertFalse(any("evil.test" in u for u in seen), seen)
+
     def test_action_is_a_plain_get_never_a_mutation(self):
         # A callable INSTANCE, not a plain function: `httpx.AsyncClient.request`
         # is patched at the class level, and a plain function assigned there is

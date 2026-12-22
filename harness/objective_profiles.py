@@ -18,6 +18,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
+from harness import scope_lock
+
 # How much an objective's action may change the target. A DESTRUCTIVE objective
 # is never attempted unless the run's caller opted in explicitly
 # (`ObjectiveTask.destructive_opt_in`), even when the safety gate itself would
@@ -175,6 +177,25 @@ class ObjectiveDeclaration:
                    oracle_url=str(end_state.get("oracle_url") or ""),
                    oracle_marker=str(end_state.get("oracle_marker") or ""),
                    max_completion_requests=ceiling, **declared)
+
+    def oracle_scope_refusal(self, target: str, allowed_hosts) -> str:
+        """The named reason this declaration's `oracle_url` may not be used
+        against `target`, or "" when it may. Checked when the declaration is
+        read, before the run starts: the oracle must be an absolute http(s) URL
+        on the target's own host and inside `allowed_hosts`. An empty scope
+        refuses. The send-time transport scope check still applies to the GET."""
+        if not self.oracle_url:
+            return ""
+        parsed = scope_lock.parse_scope_url(self.oracle_url)
+        if parsed is None or parsed.scheme not in ("http", "https"):
+            return f"oracle_url {self.oracle_url!r} is not an absolute http(s) URL"
+        target_host = scope_lock.host_of(target)
+        if parsed.host != target_host:
+            return (f"oracle_url host {parsed.host!r} is not the target host "
+                    f"{target_host!r}")
+        if not scope_lock.scope_matches(self.oracle_url, allowed_hosts):
+            return "oracle_url " + scope_lock.out_of_scope_reason(self.oracle_url, allowed_hosts)
+        return ""
 
     def to_task(self, *, allow_destructive: bool = False) -> ObjectiveTask:
         profile = replace(self.profile, max_completion_requests=self.max_completion_requests)
