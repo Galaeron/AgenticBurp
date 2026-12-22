@@ -1,12 +1,12 @@
-"""orchestrator_chain.py -- ChainMixin mixin for Orchestrator (W-15 decomposition).
+"""orchestrator_chain.py -- ChainMixin mixin for Orchestrator.
 
 The graph-driven engagement loop: plan/run_engagement, auto-escalation,
 credential-grant checks, and the investigate_engagement driver.
 
-ARC-9: investigate_engagement's body is six stage methods in the five
+investigate_engagement's body is six stage methods in the five
 orchestrator_chain_{discovery,legs,worklist,coverage,finish}.py mixins; each takes the typed
-outputs it reads and returns its own (orchestrator_chain_stages.py, refactor item 3); the helpers they use are in orchestrator_chain_support.py. `self` state is
-initialised in Orchestrator.__init__ and resolved across mixins via the MRO.
+outputs it reads and returns its own (orchestrator_chain_stages.py); the helpers they use
+are in orchestrator_chain_support.py. `self` state is initialised in Orchestrator.__init__ and resolved across mixins via the MRO.
 """
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ import threading
 import time
 from urllib.parse import urlsplit
 
-# FR-6: need the module too -- aliased because
+# Need the module too -- aliased because
 # investigate_engagement and several methods have a `run_context` parameter that would shadow it.
 from harness import run_context as _run_context_mod
 from harness import global_throttle, identity_headers, run_queue, scope_discovery, store
@@ -33,7 +33,7 @@ from harness.orchestrator_chain_support import (
 )
 from harness.orchestrator_chain_worklist import ChainWorklistMixin
 from harness.orchestrator_helpers import log, per_run_gate_config
-# W-16: the single TargetTransport. Imported by name (not as the module) because
+# The single TargetTransport. Imported by name (not as the module) because
 # investigate_engagement has a `run_context` parameter that would shadow the module;
 # `transport_for(run_context, ...)` then reads as "use this run's transport, or a
 # standalone one when it is None".
@@ -120,11 +120,11 @@ class ChainMixin(
         Plan-only unless `execute` is asked AND engagement.driver_execute is
         enabled in config (double-gated -- never tests automatically).
 
-        WL-12 (E40): an executing call owns ONE run for all its rounds (or borrows
+        An executing call owns ONE run for all its rounds (or borrows
         the `run_context` it is given). Every target GET and every page
         analysis (which borrows the run instead of creating its own) spends that
         run's single request ceiling under its scope, gate, TLS policy and
-        cancellation. The owned run mirrors the RV-G route run
+        cancellation. The owned run mirrors the crawl route's run
         (server._crawl_route_run): runs.max_requests -- falling back to the
         standalone-analysis ceiling, analyze.max_requests (1000), so the call is
         never unbounded -- runs.request_timeout_seconds, the live validator gate
@@ -224,7 +224,7 @@ class ChainMixin(
                     url=url, method="GET", request_headers={}, request_body="",
                     response_status=out.status, response_headers=dict(out.headers),
                     response_body=(out.body or "")[: self.max_body_chars])
-                # Harness-fetched traffic, not a supplied capture (I02-C); the
+                # Harness-fetched traffic, not a supplied capture; the
                 # page analysis borrows this run rather than owning another.
                 result = await self.analyze(exchange, retain_observation=False,
                                             run_context=run)
@@ -251,7 +251,7 @@ class ChainMixin(
         surface into the engagement state. The credential headers are used here
         and discarded -- never persisted.
 
-        I05: every probe and crawl request spends `run_context` (the analysis run
+        Every probe and crawl request spends `run_context` (the analysis run
         that learned the credential) -- its budget, scope, gate and cancellation.
         The learned identity gets an escalation-only session in that run, removed
         again after the crawl, so it never joins the run's other checks.
@@ -263,7 +263,7 @@ class ChainMixin(
              same leaked token never triggers a second full crawl.
           2. VERIFY -- each credential is probed against the source URL, together
              with anonymous and invalid-token controls, before a crawl is spent
-             on it (FR-6/F10); a stale/rejected token (>=400), or one that is no
+             on it; a stale/rejected token (>=400), or one that is no
              better than the anonymous/invalid baseline (a public resource or a
              login redirect), is discarded, not crawled.
           3. CAP -- a hard per-host ceiling (engagement.max_auto_escalations) on
@@ -287,7 +287,7 @@ class ChainMixin(
         if not fresh:
             return
 
-        # Guard 3: per-host session cap. ARC-11: the slot is RESERVED here, before
+        # Guard 3: per-host session cap. The slot is RESERVED here, before
         # the first await, so concurrent escalations of one host cannot all pass
         # the check and then all count; it is given back if no crawl lands.
         if not self._reserve_escalation(host):
@@ -345,7 +345,7 @@ class ChainMixin(
         return self.__dict__.setdefault("_escalation_counts_lock", threading.Lock())
 
     def _reserve_escalation(self, host: str) -> bool:
-        """ARC-11: take one of `host`'s auto-escalation slots, or False when the
+        """Take one of `host`'s auto-escalation slots, or False when the
         cap (engagement_max_escalations) is reached. Check and count are one step."""
         with self._escalation_lock():
             used = self._escalation_counts.get(host, 0)
@@ -355,7 +355,7 @@ class ChainMixin(
             return True
 
     def _release_escalation(self, host: str) -> None:
-        """ARC-11: give back a reserved slot whose escalation crawled nothing."""
+        """Give back a reserved slot whose escalation crawled nothing."""
         with self._escalation_lock():
             used = self._escalation_counts.get(host, 0)
             if used > 0:
@@ -363,10 +363,10 @@ class ChainMixin(
 
     async def _credential_grants_access(self, url: str, headers: dict, *,
                                         run_context=None) -> bool:
-        """FR-6 (F10): a learned credential "grants access" only when it produces
+        """A learned credential "grants access" only when it produces
         a response DISTINGUISHABLE from both an anonymous control and an
         invalid-token control on the same URL -- not merely a non-error (<400)
-        response. A single-probe <400 check (the old behaviour) is satisfied by
+        response. A single-probe <400 check would be satisfied by
         a public resource (anonymous 200) or a login redirect just as well as by
         a real credential, which falsely "grants" access, inflates chain
         plausibility, and wastes crawl budget.
@@ -392,9 +392,9 @@ class ChainMixin(
         risk exactly the false grant this fix targets."""
         if not headers or not scope_discovery.is_host_allowed(url, self.allowed_hosts):
             return False
-        # W-16: the credential probe goes through the single TargetTransport;
+        # The credential probe goes through the single TargetTransport;
         # send_creds forwards the learned credential (ephemeral session scoped to the
-        # URL's origin), matching a raw client that just sent it to `url`. I05: it
+        # URL's origin), matching a raw client that just sent it to `url`. It
         # spends the analysis run when there is one; a standalone context otherwise.
         _tt, _owned = transport_for(
             run_context, allowed_hosts=self.allowed_hosts, config=self.config,
@@ -421,7 +421,7 @@ class ChainMixin(
 
             if _responses_materially_same(cred, anon) or _responses_materially_same(cred, invalid):
                 return False  # public resource, or the token made no difference
-            # R1: dissimilarity alone is not authorization (random/nonce bodies or
+            # Dissimilarity alone is not authorization (random/nonce bodies or
             # status jitter on a public endpoint would pass). Require a positive
             # access fact: BOTH controls were actually denied (401/403 or a
             # redirect away) while the credentialed request succeeded.
@@ -436,7 +436,7 @@ class ChainMixin(
                 await _owned.aclose()
 
     def _relink_chains(self, state, all_findings, responses: dict) -> list:
-        """RB-5/INV-3 seam: pure chain-link recompute, no confirmation/severity/scope
+        """Seam: pure chain-link recompute, no confirmation/severity/scope
         decision of its own -- that already happened upstream in `_confirm` /
         the second-order auto-confirm phase / the coverage-driven phase. Split out
         of `investigate_engagement` so a test can monkeypatch this one method to
@@ -447,7 +447,7 @@ class ChainMixin(
         return list(link["chain_findings"])
 
     def _apply_business_context(self, state, captured, roles, *, run_id: str = ""):
-        """P2-1 seam: run the ONE business-context planning pass and fold its
+        """Seam: run the ONE business-context planning pass and fold its
         Application Semantic Model into `state`.
 
         Behind `self.business_context_enabled` (default off). When off, returns
@@ -511,7 +511,7 @@ class ChainMixin(
         return cached[origin]
 
     def _experiment_selection_readiness(self, action, run_context):
-        """AR-09: every check a selection must pass before the controller may send,
+        """Every check a selection must pass before the controller may send,
         with no send and no graph change. Returns (refusal, ready); exactly one is
         None. `refusal` is a typed disposition; `ready` carries what the handoff
         needs to run the selected hypothesis."""
@@ -564,7 +564,7 @@ class ChainMixin(
                           expectations=expectations, sessions=sessions)
 
     def _experiment_catalog(self, run_context) -> dict:
-        """AR-09: the mechanisms the iterative worker may be offered right now.
+        """The mechanisms the iterative worker may be offered right now.
         `ready` passes every pre-send check; `unavailable` names each declared
         candidate that does not, with its typed reason. Pure: nothing is sent."""
         from harness import experiment, security
@@ -688,7 +688,7 @@ class ChainMixin(
         token; no bound is raised. A READY task left unrun is marked deferred with
         the bound that stopped it. Disabled experiments or no owning run: None, and
         nothing is sent. Split out of investigate_engagement so a test can unplug it
-        (the RB-5 `_relink_chains` precedent)."""
+        (as with `_relink_chains`)."""
         cfg = self._experiments_config()
         if run_context is None or asm is None or not cfg.enabled:
             return None
@@ -796,9 +796,9 @@ class ChainMixin(
         `discovery_max_endpoints` caps the method+path operations discovery probes
         with every role; None takes `engagement.discovery_max_endpoints` (default 0:
         every discovered operation, so the worklist sees the whole surface).
-        `protected_paths` and `owners` are the operator's engagement declarations
-        (I16): merged into the state after discovery, where the missing-auth (RV-S)
-        and ownership (RV-T) confirmations read them. None or empty changes nothing."""
+        `protected_paths` and `owners` are the operator's engagement declarations:
+        merged into the state after discovery, where the missing-auth and
+        ownership confirmations read them. None or empty changes nothing."""
         args = EngagementArgs(
             base_url=base_url, roles=roles, max_nodes=max_nodes, step_budget=step_budget,
             discovery_max_probes=discovery_max_probes,

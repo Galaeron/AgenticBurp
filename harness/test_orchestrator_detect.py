@@ -1,4 +1,4 @@
-"""Caller-level coverage for AnalysisResponse.coordinator_fallback (RB-2 / P0.9).
+"""Caller-level coverage for AnalysisResponse.coordinator_fallback.
 
 orchestrator_detect.py's analyze() stamps coordinator_fallback on the response
 it builds from coordinator.is_fallback_reason(reason), where reason comes from
@@ -86,7 +86,7 @@ def _build(ollama) -> Orchestrator:
 
 
 class CoordinatorFallbackResponseFlagTests(unittest.IsolatedAsyncioTestCase):
-    """RB-2: a coordinator fail-open must be observable on the AnalysisResponse
+    """A coordinator fail-open must be observable on the AnalysisResponse
     itself (coordinator_fallback), not just in telemetry/logs."""
 
     @classmethod

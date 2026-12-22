@@ -25,7 +25,7 @@ config.yaml does not ship (`validators.<name>`: `enabled`/`timeout` are typed,
 validator-specific keys are accepted until each validator declares its own; code
 reaches one through validator_section(), never as an attribute).
 
-Removed features (refactor batch I2): a `critique:` section, an `agents.<name>`
+Removed features: a `critique:` section, an `agents.<name>`
 entry for a deleted agent, and a `critique` label in `ollama.think` still parse,
 so an existing config.local.yaml or run kit keeps starting. Each is ignored and
 named in one startup warning (LoadedConfig.warnings, logged by the server).
@@ -231,8 +231,8 @@ _DEPRECATED_SECTIONS: dict[str, str] = {
     "critique": "the adversarial critique pass was removed (refactor batch I2: the "
                 "item-13 ablation measured it as no better, at +32% wall time)",
 }
-# Agents deleted per the item-13 ablation (no unique true positive; removed in
-# refactor batch I3). An `agents.<name>` entry for one is ignored with a warning.
+# Agents deleted after an ablation found no unique true positive for them. An
+# `agents.<name>` entry for one is ignored with a warning.
 # Their vulnerability CLASSES stay (categories, coverage, validators): only the
 # specialists are gone.
 REMOVED_AGENTS: frozenset[str] = frozenset(
@@ -420,7 +420,7 @@ def _read_yaml(path: Path, source: str) -> dict:
 class LoadedConfig:
     """The merged config: `data` is the plain dict every consumer reads today,
     `typed` the validated model, `explicit_keys` the dotted paths config.local.yaml
-    set (P0-5 provenance for resolve_operating_profile)."""
+    set (the provenance resolve_operating_profile reads)."""
     data: dict
     typed: Settings  # the generated model (see Settings below): read `typed.<section>.<key>`
     explicit_keys: frozenset[str] = frozenset()

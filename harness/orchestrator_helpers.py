@@ -1,11 +1,10 @@
 """orchestrator_helpers.py -- shared module constants and free helper functions
-lifted out of orchestrator.py (W-15 decomposition).
+of the Orchestrator mixins.
 
 LEAF MODULE: it imports only external / sibling modules, never the mixin modules or
 the Orchestrator class, so orchestrator_detect/confirm/chain*/report and orchestrator.py
 can import from it with no import cycle. Every consumer imports the names it uses
-explicitly (the old star-import namespace is gone); the capture-review passes now live in
-orchestrator_review.py.
+explicitly; the capture-review passes are in orchestrator_review.py.
 """
 from __future__ import annotations
 

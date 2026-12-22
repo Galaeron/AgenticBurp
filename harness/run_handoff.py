@@ -7,7 +7,7 @@ run_changes.ChangeLog; the handoff holds it and lists its failed restores first.
   every phase boundary so a cancelled or timed-out run still leaves one:
   unreviewed captures (by review tier), untouched worklist nodes (worklist rank),
   legs skipped with the reason (count), and the phases that never ran (run order).
-  `lead_recommendations` is a named slot for the manual checks HU-2's leads give;
+  `lead_recommendations` is a named slot for the manual checks the run's leads give;
   this module fills nothing there itself.
 
 Artifacts (beside the run manifest, in `runs.output_dir`):
