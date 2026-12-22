@@ -17,8 +17,9 @@ _EXCHANGE = HttpExchange(
     response_body="<pre>Traceback (most recent call last):</pre>")
 
 
-def _routed(label: str) -> set[str]:
-    registry = ValidatorRegistry({"server": {"allowed_hosts": ["127.0.0.1"]}, "validators": {}})
+def _routed(label: str, validators: dict | None = None) -> set[str]:
+    registry = ValidatorRegistry({"server": {"allowed_hosts": ["127.0.0.1"]},
+                                  "validators": dict(validators or {})})
     finding = Finding(vulnerability_class=label, confidence=0.5, severity="medium",
                       summary=label, evidence="", suggested_test="", basis="derived")
     return {getattr(v, "name", "?") for v in registry.for_finding(finding, _EXCHANGE.model_copy())}
@@ -54,6 +55,31 @@ class SpacedLabelRoutingTests(unittest.TestCase):
         with mock.patch.object(base_module, "class_key", lambda label: (label or "").lower()):
             self.assertNotIn("verbose_error_validator", _routed("Stack Trace"))
         self.assertIn("verbose_error_validator", _routed("Stack Trace"))
+
+
+class DeclaredPhraseRoutingTests(unittest.TestCase):
+    """Validators that declare a spaced or hyphenated phrase are reached by every form."""
+    ACTIVE = {"active_enabled": True}
+
+    def test_declared_phrases_route_every_label_form_in_active_mode(self):
+        cases = {"dom_xss": ("Client Side Cross Site Scripting", "client-side cross-site scripting",
+                             "Dom Based Cross Site Scripting"),
+                 "api_security_validator": ("excessive_data_exposure", "Excessive Data Exposure",
+                                            "excessive-data-exposure")}
+        for name, labels in cases.items():
+            for label in labels:
+                with self.subTest(label=label):
+                    self.assertIn(name, _routed(label, self.ACTIVE))
+
+    def test_passive_default_still_skips_the_active_legs(self):
+        for label in ("Client Side Cross Site Scripting", "excessive_data_exposure"):
+            with self.subTest(label=label):
+                self.assertFalse({"dom_xss", "api_security_validator"} & _routed(label))
+
+    def test_negative_control_without_the_key_the_phrase_is_missed(self):
+        with mock.patch.object(base_module, "class_key", lambda label: (label or "").lower()):
+            self.assertNotIn("api_security_validator",
+                             _routed("excessive_data_exposure", self.ACTIVE))
 
 
 if __name__ == "__main__":

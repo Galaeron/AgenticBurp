@@ -67,14 +67,15 @@ from urllib.parse import quote, urlsplit, urlunsplit
 
 from harness import run_changes
 from harness.models import Finding, HttpExchange
-from .base import Validator, ValidationResult
+from .base import class_key, Validator, ValidationResult
 from .readiness import Refusal, needs_writes
 from .client_trust_validator import _discounts, _flat, _flatten, _json
 from .cross_identity_validator import _auth_signature, _object_lock
 # These helpers moved verbatim into sibling modules. The names below are what this
 # module's own code reads, or what callers import from it.
-from .business_flow_support import (_CART_PATH, _Case, _claimed_kind, _CLASS_TOKENS, _doc, _Effect,
-                                    _effect, _encode, FINDING_CLASSES, _GENERIC_CLASSES, _get,
+from .business_flow_support import (_CART_PATH, _Case, _claimed_kind, _CLASS_KEYS, _doc, _Effect,
+                                    _effect, _encode, FINDING_CLASSES, _GENERIC_KEYS, _get,
+                                    _KIND_KEYS,
                                     _MAX_AMOUNT_VARIANTS, _MAX_CAPTURED, _MAX_PREREQS,
                                     _MAX_RACE_COPIES, _MAX_READS, _MAX_VARIANTS_HARD, _MFA_ON_PATH,
                                     _norm, _ok, _origin, _OTP_FIELD, _path, _read_state,
@@ -96,12 +97,12 @@ log = logging.getLogger(__name__)
 
 def kind_for(vulnerability_class: str, exchange: HttpExchange) -> str | None:
     """The kind this leg runs for a finding class on a capture, or None."""
-    cls = (vulnerability_class or "").strip().lower()
+    cls = class_key(vulnerability_class)
     shape = flow_kind(exchange.method, exchange.url, exchange.request_body or "")
-    for kind, tokens in _CLASS_TOKENS.items():
-        if cls in tokens:
+    for kind, keys in _KIND_KEYS.items():
+        if cls in keys:
             return kind if shape == kind else None
-    if cls in _GENERIC_CLASSES:
+    if cls in _GENERIC_KEYS:
         # client_trust owns a plain cart tamper; this leg takes the multi-step shapes.
         return shape
     return None
@@ -160,8 +161,7 @@ class BusinessFlowValidator(Validator):
         return self.allow_writes and kind_for(finding.vulnerability_class, exchange) is not None
 
     def claims_class(self, finding: Finding, exchange: HttpExchange | None = None) -> bool:
-        cls = (finding.vulnerability_class or "").strip().lower()
-        return cls in FINDING_CLASSES
+        return class_key(finding.vulnerability_class) in _CLASS_KEYS
 
     def _result(self, status: str, case_or_fc, summary: str, **kw) -> ValidationResult:
         if isinstance(case_or_fc, _Case):
