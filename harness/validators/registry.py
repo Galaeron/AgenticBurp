@@ -7,10 +7,6 @@ from harness.safety_gate import (SafetyGateConfig, get_default_gate, record_acti
 
 log = logging.getLogger(__name__)
 
-# The model's spaced Title Case for a class the validators declare only in its
-# underscore form, matched case-insensitively: routed like that form.
-SPACED_CLASS_LABELS = {"verbose error": "verbose_error"}
-
 
 def lead_finding(lead):
     """The finding a validator judges for an explored lead: its class and
@@ -237,9 +233,6 @@ class ValidatorRegistry:
         # without manufacturing confirmations. agent=None keeps the legacy
         # label-only behaviour for callers with no agent context.
         candidates = [finding]
-        underscored = SPACED_CLASS_LABELS.get((finding.vulnerability_class or "").strip().lower())
-        if underscored:
-            candidates.append(finding.model_copy(update={"vulnerability_class": underscored}))
         if agent:
             candidates.append(finding.model_copy(update={"vulnerability_class": agent}))
 
