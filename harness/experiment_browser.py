@@ -1,18 +1,24 @@
 """The steps of experiment's browser mechanisms: compiling one declared browser binding
-into a ready plan (or a blocked one naming the missing input).
+into a ready plan (or a blocked one naming the missing input), and running a plan.
 
-experiment.translate_browser is the entry point and delegates here. This module reads
+experiment.translate_browser and experiment._run_browser_experiment are the entry
+points and delegate here. This module reads
 experiment's names through the module (`ex.X`) at call time, so a patch of
 `harness.experiment.<name>` reaches these steps."""
 from __future__ import annotations
 
 import hashlib
+import html
 import json
-from urllib.parse import parse_qsl, urlsplit
+import secrets
+from dataclasses import replace
+from urllib.parse import parse_qsl, quote, unquote_plus, urlsplit
 
 from harness import experiment as ex
 from harness.config_model import section_of
+from harness.evidence import ProofRecord, Verdict
 from harness.workflow_engine import WorkflowStep
+from harness.workflow_steps import StepStatus
 
 
 class _Blocked(Exception):
@@ -166,3 +172,106 @@ class _BrowserTranslation:
         except (ValueError,TypeError,KeyError,IndexError):
             raise _Blocked('existing JSON string pointer required') from None
         return write
+
+
+async def run(plan, run_context):
+    """experiment._run_browser_experiment's body: plant (stored) and visit baseline,
+    attack and escaped control under one case, then judge and persist the proof."""
+    from harness import store
+    a,b = secrets.randbelow(800)+100, secrets.randbelow(800)+100
+    markers = {phase:'av_'+secrets.token_hex(12)+':'+phase+':' for phase in (ex.BASELINE,ex.ATTACK,ex.CONTROL)}
+    def payload(phase):
+        return '<img src=x onerror="alert(\'' + markers[phase] + "'+(" + str(a) + '*' + str(b) + '))">'
+    raw = {ex.BASELINE:'baseline_'+markers[ex.BASELINE], ex.ATTACK:payload(ex.ATTACK), ex.CONTROL:html.escape(payload(ex.CONTROL),quote=True)}
+    values = _phase_values(plan, run_context, raw, markers)
+    case = ex._browser_case(plan,run_context)
+    wf = _pinned_workflow(plan, run_context, case, values, raw)
+    result = await ex.execute_workflow(wf,run_context,initial_values=values,
+        capability='browser_stored_experiment' if plan.kind == ex.BROWSER_STORED else plan.kind)
+    observations = {s.step_id:s for s in result.steps if s.step_id in (ex.BASELINE,ex.ATTACK,ex.CONTROL)}
+    arts = {phase:observations[phase].artifact_id for phase in observations}
+    verdict, reason = _verdict(result, observations, arts, markers, markers[ex.ATTACK]+str(a*b))
+    from harness.store import stored_proof_artifacts_resolve
+    if verdict in (Verdict.CONFIRMED,Verdict.CONTROLLED_NEGATIVE) and not stored_proof_artifacts_resolve({'case':case.to_dict(),'baseline_artifact_id':arts.get(ex.BASELINE,''),'attack_artifact_id':arts.get(ex.ATTACK,''),'control_artifact_ids':[arts.get(ex.CONTROL,'')]}):
+        verdict,reason = Verdict.INCONCLUSIVE,'durable browser evidence unavailable'
+    control_verified = (any(s.step_id == 'plant_control' and s.status == StepStatus.PASSED for s in result.steps)
+                        and ex.CONTROL in observations and observations[ex.CONTROL].status == StepStatus.PASSED
+                        and observations[ex.CONTROL].observation.get('marker_present',False))
+    cleanup = ('none declared; final stored state is escaped control' if control_verified else
+               'none declared; escaped control state unverified') if plan.kind == ex.BROWSER_STORED else 'none declared'
+    proof = ProofRecord('',case,plan.kind,verdict,validator_version='1',
+        baseline_artifact_id=arts.get(ex.BASELINE,''),attack_artifact_id=arts.get(ex.ATTACK,''),
+        control_artifact_ids=(arts[ex.CONTROL],) if arts.get(ex.CONTROL) else (),
+        expected_invariant=plan.assertions,observed_result=reason,limitation='cleanup: '+cleanup,
+        executed=any(s.executed for s in result.steps))
+    ok,why = store.persist_proof_record(proof)
+    outcome = ex.CONFIRMED if verdict == Verdict.CONFIRMED else ex.NEGATIVE if verdict == Verdict.CONTROLLED_NEGATIVE else ex.INCONCLUSIVE
+    if not ok:
+        outcome,reason = ex.INCONCLUSIVE,'proof persistence failed: '+why
+    return ex.ExperimentOutcome(outcome,reason,proof,ok,result,case,{},cleanup)
+
+
+def _phase_values(plan, run_context, raw: dict, markers: dict) -> dict:
+    """The workflow's initial values: each phase's input (URL- or JSON-escaped), its
+    marker, and the route suffix the visits use (rechecked against the compiled route)."""
+    values = {'browser_'+phase: (quote(value,safe='') if plan.kind == ex.BROWSER_HASH else json.dumps(value)[1:-1])
+              for phase,value in raw.items()}
+    private = ex._browser_private_binding(plan,run_context)
+    route = private['route' if plan.kind == ex.BROWSER_HASH else 'consumer_url']
+    values.update({'browser_marker_'+phase:marker for phase,marker in markers.items()})
+    if plan.kind == ex.BROWSER_HASH:
+        prefix, query = route.split('#',1)[1].split('?',1)
+        for phase in (ex.BASELINE,ex.ATTACK,ex.CONTROL):
+            pairs = query.split('&')
+            replaced = [pair.split('=',1)[0]+'='+quote(raw[phase],safe='') if unquote_plus(pair.split('=',1)[0]) == private['parameter'] else pair for pair in pairs]
+            values['browser_url_suffix_'+phase] = ('?'+route.split('#',1)[0].split('?',1)[1] if '?' in route.split('#',1)[0] else '')+'#'+prefix+'?'+'&'.join(replaced)
+    else:
+        values['browser_consumer_suffix'] = route[len(ex._browser_url_base(route)):]
+    return values
+
+
+def _pinned_workflow(plan, run_context, case, values: dict, raw: dict):
+    """The plan's workflow under `case`, each plant's body the pinned write capture
+    with the phase's input at the pointer (its value added to `values`)."""
+    wf = plan.to_workflow(case.case_id)
+    # The three plants share this exact case; policy cannot be reset by a phase label.
+    steps=[]
+    for step in wf.steps:
+        if step.action == 'http':
+            phase=step.id.removeprefix('plant_')
+            capture = ex._browser_capture(run_context,plan.binding['write_capture'])
+            pin = plan.binding['write']
+            if (capture.method.upper() != pin['method'] or hashlib.sha256(capture.url.encode()).hexdigest() != pin['url_sha256'] or
+                    hashlib.sha256((capture.request_body or '').encode()).hexdigest() != pin['body_sha256']):
+                raise ValueError('declared write capture changed after compilation')
+            values['browser_write_suffix'] = capture.url[len(ex._browser_url_base(capture.url)):]
+            data=json.loads(capture.request_body)
+            container=data
+            tokens=[t.replace('~1','/').replace('~0','~') for t in plan.binding['pointer'][1:].split('/')]
+            for token in tokens[:-1]:
+                container=container[ex._array_index(token)] if isinstance(container,list) else container[token]
+            key=ex._array_index(tokens[-1]) if isinstance(container,list) else tokens[-1]
+            container[key]=raw[phase]
+            name='browser_body_'+phase
+            values[name]=json.dumps(data)
+            step=replace(step,body_template='{{'+name+'}}')
+        steps.append(replace(step,case_ref=case.case_id))
+    return replace(wf,steps=tuple(steps))
+
+
+def _verdict(result, observations: dict, arts: dict, markers: dict, expected: str):
+    """CONFIRMED when the computed nonce ran only in the attack visit, CONTROLLED_NEGATIVE
+    when no visit ran input; otherwise INCONCLUSIVE with the reason."""
+    verdict,reason = Verdict.INCONCLUSIVE,'required browser writes/visits incomplete'
+    if result.complete and len(arts) == 3 and len(set(arts.values())) == 3 and all(observations[p].observation.get('marker_present') for p in (ex.BASELINE,ex.ATTACK,ex.CONTROL)):
+        dialogs = {phase:observations[phase].observation.get('dialogs',[]) for phase in observations}
+        console = {phase:[text for text in observations[phase].observation.get('console',[]) if markers[phase] in text] for phase in observations}
+        attack = dialogs[ex.ATTACK] == ['alert:'+expected] or (not dialogs[ex.ATTACK] and console[ex.ATTACK] == [expected])
+        silent_controls = not dialogs[ex.BASELINE] and not dialogs[ex.CONTROL] and not console[ex.BASELINE] and not console[ex.CONTROL]
+        if silent_controls and attack:
+            verdict,reason = Verdict.CONFIRMED,'computed nonce executed only in attack visit'
+        elif not any(dialogs.values()) and not any(console.values()):
+            verdict,reason = Verdict.CONTROLLED_NEGATIVE,'all three observations completed without input execution'
+        else:
+            reason = 'unmatched or control browser signal; execution boundary inconclusive'
+    return verdict, reason

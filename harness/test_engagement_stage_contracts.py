@@ -100,9 +100,6 @@ SIZE_MODULES = sorted(
 MAX_LINES = 80
 # "module.py:qualname" -> current length. May only shrink; delete an entry once it fits.
 RATCHET: dict[str, int] = {
-    # experiment.py: outside the long functions split so far; the module may not grow
-    # (OVERSIZED_CEILING), so their steps go to a sibling module like experiment_cross_account.
-    "experiment.py:_run_browser_experiment": 83,
     # The leg roster is a data table: one LegCase row per fixture class (its builders are module-level).
     "leg_self_test.py:_default_cases": 93,
     # The read-back verdict of the race burst: not among the functions split so far.
