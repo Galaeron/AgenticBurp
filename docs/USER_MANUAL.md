@@ -403,6 +403,21 @@ tab only), and use:
 - **Tools**: every API route with a form built from its schema. Routes that send
   live traffic carry a red badge and need an explicit tick; flags that default
   on start off there.
+- **Unsafe agent**: the unsafe-mode agent on the `/unsafe-agent/runs` routes.
+  While unsafe mode is off, or its acknowledgement is not valid now, the page
+  shows only the reason and nothing to start; it can never turn unsafe mode on
+  (that is `config.local.yaml` only). Otherwise: a start form with the
+  acknowledged target (read-only), a capture source (an earlier unsafe agent run
+  of this server, or exchanges pasted as a JSON list), mode, model, and limits
+  that can only lower the server's caps (empty = the cap); a start asks for
+  confirmation and shows a refusal verbatim. The live view (every 2 s) shows
+  status, phase, budgets used / cap, the pause cause and leads by tier
+  (UNSAFE-REPRODUCED sits below CONFIRMED and is never counted as confirmed).
+  Each pending approval is shown in full with its own **Approve** (asks first)
+  and **Deny**; there is no "approve all", and the server records your token,
+  not anything the page sends, as the answering actor. **Send note** steers the
+  next turn; **Pause**, **Resume** and **Cancel run** (asks first) control the
+  run. Runs are held in server memory and are gone after a restart.
 
 A run sends live traffic, so it is refused (403) until the master switch is on
 and the target is in scope. The page holds no data and loads without a token;

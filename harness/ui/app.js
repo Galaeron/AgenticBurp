@@ -135,6 +135,7 @@
       try {
         if (S.tab === "runs") await UI.refreshRuns(false);
         else if (S.tab === "agents") await UI.refreshAgents(false);
+        else if (S.tab === "unsafe") await UI.refreshUnsafe();
       } catch (e) { /* status already set */ } finally { S.busy = false; }
     }, POLL_MS);
   }

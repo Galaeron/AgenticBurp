@@ -127,6 +127,7 @@ WEB_UI_ROUTES = [
     ('GET', '/ui/agents.js', 'server_routes_ui', 'ui_agents_js'),
     ('GET', '/ui/settings.js', 'server_routes_ui', 'ui_settings_js'),
     ('GET', '/ui/tools.js', 'server_routes_ui', 'ui_tools_js'),
+    ('GET', '/ui/unsafe_agent.js', 'server_routes_ui', 'ui_unsafe_agent_js'),
     ('GET', '/ui/boot.js', 'server_routes_ui', 'ui_boot_js'),
     ('GET', '/ui/api/agents', 'server_routes_ui', 'ui_agents'),
     ('GET', '/ui/api/catalog', 'server_routes_ui', 'ui_catalog'),

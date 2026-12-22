@@ -653,6 +653,23 @@ class WebUiRouteTests(unittest.TestCase):
         unsafe_mode.record_run(out, run_id="r2", target=HOST, ack={}, kind="analyze")
         self.assertEqual(set(index.runs(out)), {"r1", "r2"})
 
+    def test_overview_gives_the_agent_caps_and_lists_its_runs_only_while_available(self):
+        from harness import server_routes_unsafe_agent as agent_routes
+        from harness.unsafe_agent.gates import Limits
+        held = agent_routes.AgentRun(run_id="agentrun1", target_url=f"https://{HOST}/", mode="single", model="m",
+                                     limits=None, approver=None, steer=None, handle=None, status="paused")
+        agent_routes.runs_of(self.server)["agentrun1"] = held
+        self.addCleanup(agent_routes.runs_of(self.server).clear)
+        view = self.client.get("/ui/api/overview", headers=self.auth).json()["unsafe_agent"]
+        self.assertEqual(view["limits"], {n: getattr(Limits(), n) for n in agent_routes.LIMIT_NAMES})
+        self.assertNotIn("wrap_up_turns", view["limits"])
+        self.assertEqual(view["runs"], [])   # off: a held run is not listed (every agent route refuses)
+        self._unsafe_on()
+        view = self.client.get("/ui/api/overview", headers=self.auth).json()["unsafe_agent"]
+        self.assertEqual([(r["run_id"], r["status"], r["target"]) for r in view["runs"]],
+                         [("agentrun1", "paused", f"https://{HOST}/")])
+        self.assertEqual(set(view["runs"][0]), {"run_id", "status", "target", "mode", "started_at", "finished_at"})
+
     def test_no_ui_route_can_change_unsafe_mode(self):
         writes = [(m, r.path) for r in self.server.app.routes
                   if getattr(r, "path", "").startswith("/ui") for m in (getattr(r, "methods", None) or ())
