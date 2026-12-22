@@ -577,7 +577,7 @@ def shape_precondition_findings(exchange: HttpExchange) -> list[Finding]:
     # Capture-level exposure sweep: a captured GET whose response holds an
     # unmasked allowlisted credential-secret field is tried against the exposure
     # oracle even when no agent raised a finding on it (kept only if confirmed).
-    from harness.validators.api_security_validator import exposure_evidence
+    from harness.validators.api_security_exposure import exposure_evidence
     if exposure_evidence(None, exchange):
         out.append(Finding(
             vulnerability_class="excessive data exposure", confidence=0.3, severity="high",

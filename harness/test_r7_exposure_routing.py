@@ -32,7 +32,8 @@ from harness.models import AgentReport, Finding, HttpExchange
 from harness.orchestrator import Orchestrator
 from harness.run_context import RunContext
 from harness.test_default_history_caller import _config, _RecordingModel
-from harness.validators.api_security_validator import ApiSecurityValidator, exposure_evidence
+from harness.validators.api_security_exposure import exposure_evidence
+from harness.validators.api_security_validator import ApiSecurityValidator
 from harness.validators.base import ValidationResult, Validator
 
 BOLA = "Broken Object-Level Authorization (BOLA)"
@@ -188,8 +189,11 @@ class EvidenceRoutingPlanPathTests(_Base):
         """Defect injection: without the evidence signal the BOLA label reaches
         cross_identity only, as in r7, so the positive case is not vacuous."""
         from unittest.mock import patch
-        with patch("harness.validators.api_security_validator.exposure_evidence",
-                   return_value=[]):
+        # The planner reads the owner at call time; the validator its bound name.
+        with patch("harness.validators.api_security_exposure.exposure_evidence",
+                   return_value=[]), \
+                patch("harness.validators.api_security_validator.exposure_evidence",
+                      return_value=[]):
             plans, reports, _ = self.dispatch(OTHER_HASH)
         self.assertNotIn("api_security_validation", [p.capability for p in plans])
         self.assertEqual([r.validator for r in reports], ["cross_identity"])
@@ -281,8 +285,11 @@ class CaptureSweepTests(_Base):
 
     def test_removing_the_sweep_leg_loses_the_finding(self):
         from unittest.mock import patch
-        with patch("harness.validators.api_security_validator.exposure_evidence",
-                   return_value=[]):
+        # The planner reads the owner at call time; the validator its bound name.
+        with patch("harness.validators.api_security_exposure.exposure_evidence",
+                   return_value=[]), \
+                patch("harness.validators.api_security_validator.exposure_evidence",
+                      return_value=[]):
             self.assertEqual(self.analyze(OTHER_HASH), [])
 
     def test_capture_without_a_secret_yields_nothing_and_sends_nothing(self):

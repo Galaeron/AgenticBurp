@@ -72,7 +72,7 @@ from harness.orchestrator_helpers import (
 from harness.orchestrator_report import ReportMixin
 from harness.orchestrator_review import review_captured_exchanges
 from harness.package_registry_checks import PackageRegistryClient
-from harness.validators import ValidatorRegistry
+from harness.validators.registry import ValidatorRegistry
 
 
 # Names other modules and tests import from `harness.orchestrator` (it used to expose the whole

@@ -191,3 +191,16 @@ def _json(text):
         return json.loads(text) if isinstance(text, str) and text.strip() else None
     except ValueError:
         return None
+
+
+# Fields whose value the SERVER should own; a client-supplied one is the bug.
+_VALUE_KEYS = re.compile(
+    r"^(price|amount|cost|total|subtotal|unit[_-]?price|fee|balance|discount|"
+    r"pay(?:ment)?_?amount|value)$", re.I)
+
+
+def _value_field(fields: dict) -> str | None:
+    for k, v in fields.items():
+        if _VALUE_KEYS.match(str(k)) and re.fullmatch(r"-?\d+", str(v) or ""):
+            return k
+    return None

@@ -69,7 +69,7 @@ from .cross_identity_validator import (_PRIVILEGED_ROLE, _auth_signature,
 # module's own code reads, or what callers import from it.
 from .write_integrity_support import (
     _absent, BUSINESS_RULE_TAMPER, _Case, CREATE_VALIDATION, _created_id, CROSS_IDENTITY_WRITE,
-    _ends_with_id, FINDING_CLASSES, foreign_ref, _flat, FORGED_AUTHORSHIP, _item_url, _json_object,
+    _ends_with_id, FINDING_CLASSES, _is_create, kind_for, foreign_ref, _flat, FORGED_AUTHORSHIP, _item_url, _json_object,
     _KIND_ALIASES, _LOGIN_SENDS, _Made, MASS_ASSIGNMENT_CREATE,
     _object_of, _ok2xx, _PASSWORD_KEY, _pid, _Plan, _polluted, _refused,
     route_set, _run_identities, UNAUTHORIZED_UPDATE, _unique_keys,
@@ -84,40 +84,6 @@ log = logging.getLogger(__name__)
 def _kind_of(finding: Finding, exchange: HttpExchange) -> str | None:
     """The sub-check a finding asks for, or None when this leg has nothing to test."""
     return kind_for(finding.vulnerability_class, exchange)
-
-
-def kind_for(vulnerability_class: str, exchange: HttpExchange) -> str | None:
-    """The sub-check a vulnerability class names for this capture, or None."""
-    from harness.categories import canonicalize
-    raw = re.sub(r"[\s-]+", "_", (vulnerability_class or "").strip().lower())
-    for kind, aliases in _KIND_ALIASES.items():
-        if raw in aliases:
-            return kind
-    if "mass_assign" in raw and _is_create(exchange):
-        return MASS_ASSIGNMENT_CREATE   # a create is this leg's; updates stay sequence's
-    if canonicalize(vulnerability_class or "") == "business_logic" or raw == "write_integrity":
-        return BUSINESS_RULE_TAMPER
-    return None
-
-
-def chain_routes(vulnerability_class: str, exchange: HttpExchange) -> bool:
-    """The chain's routing rule: does a finding of this class on this capture go to
-    this leg rather than its keyword-matched neighbour? An explicit write-integrity
-    class always does; a mass-assignment finding on a create does (sequence could
-    not undo it); a business-logic finding does only when the capture carries a
-    quantity/rating/price/total this leg tampers with and no integer value field
-    client_trust owns."""
-    kind = kind_for(vulnerability_class, exchange)
-    if kind is None or (exchange.method or "").upper() not in ("POST", "PUT", "PATCH"):
-        return False
-    body = _json_object(exchange.request_body)
-    if body is None:
-        return False
-    raw = re.sub(r"[\s-]+", "_", (vulnerability_class or "").strip().lower())
-    if any(raw in aliases for aliases in _KIND_ALIASES.values()) or kind == MASS_ASSIGNMENT_CREATE:
-        return True
-    from .client_trust_validator import _value_field
-    return _value_field(body) is None and bool(WriteIntegrityValidator._tamper_field(body)[0])
 
 
 def _login_session(outcome) -> str:
@@ -141,10 +107,6 @@ def _login_refused(outcome) -> bool:
     not a refusal: it says nothing about the credentials)."""
     return (outcome is not None and outcome.ok and outcome.status is not None
             and outcome.status < 500 and not _login_session(outcome))
-
-
-def _is_create(exchange: HttpExchange) -> bool:
-    return (exchange.method or "").upper() == "POST" and not _ends_with_id(exchange.url)
 
 
 class WriteIntegrityValidator(_PlanningMixin, _JudgingMixin, Validator):

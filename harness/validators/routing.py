@@ -93,7 +93,7 @@ def missing_auth_class(vc: str, method: str) -> bool:
 def engagement_leg(label: str, method: str, exchange, *, write_integrity_enabled: bool) -> str:
     """The leg _confirm dispatches `label` on `exchange` to."""
     from harness import access_control_gate
-    from .write_integrity_validator import chain_routes
+    from .write_integrity_support import chain_routes
     vc = label or ""
     if missing_auth_class(vc, method):
         return MISSING_AUTH

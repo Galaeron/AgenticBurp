@@ -150,7 +150,7 @@ def plans_for_findings(exchange: HttpExchange, findings: list[Finding]) -> list[
         # the plan its own class earns (r7: BOLA/BFLA-labelled findings on
         # responses carrying other accounts' secrets reached cross_identity only).
         if "api_security" not in candidates:
-            from harness.validators.api_security_validator import exposure_evidence
+            from harness.validators.api_security_exposure import exposure_evidence
             if exposure_evidence(finding, exchange):
                 candidates.append("api_security")
         for hint in candidates:
