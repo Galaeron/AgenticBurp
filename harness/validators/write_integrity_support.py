@@ -10,6 +10,7 @@ import re
 from dataclasses import dataclass, field as dc_field
 from urllib.parse import quote, urlsplit, urlunsplit
 
+from .base import class_key
 from .cross_identity_fields import _principal_for
 from harness.read_bodies import _unwrap_envelope
 from harness import naming
@@ -349,9 +350,10 @@ def _is_create(exchange: HttpExchange) -> bool:
 
 
 def kind_for(vulnerability_class: str, exchange: HttpExchange) -> str | None:
-    """The sub-check a vulnerability class names for this capture, or None."""
+    """The sub-check a vulnerability class names for this capture, or None. The
+    label is matched under class_key, as Validator.applies matches it."""
     from harness.categories import canonicalize
-    raw = re.sub(r"[\s-]+", "_", (vulnerability_class or "").strip().lower())
+    raw = class_key(vulnerability_class)
     for kind, aliases in _KIND_ALIASES.items():
         if raw in aliases:
             return kind
@@ -375,7 +377,7 @@ def chain_routes(vulnerability_class: str, exchange: HttpExchange) -> bool:
     body = _json_object(exchange.request_body)
     if body is None:
         return False
-    raw = re.sub(r"[\s-]+", "_", (vulnerability_class or "").strip().lower())
+    raw = class_key(vulnerability_class)
     if any(raw in aliases for aliases in _KIND_ALIASES.values()) or kind == MASS_ASSIGNMENT_CREATE:
         return True
     from harness.trust_fields import _value_field
